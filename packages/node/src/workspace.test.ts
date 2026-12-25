@@ -105,6 +105,11 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     git(ws.dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     await wm.push('p', 'A', r, branch);
     expect(await paths(true)).toEqual([proposal, 'src/app.ts']);
+    // Names git would quote are given as they are (VM-2282).
+    await writeFile(join(ws.dir, 'grüße "neu".md'), 'x');
+    git(ws.dir, 'add', '-A');
+    commit(ws.dir, 'commit', '-qm', 'Odd name');
+    expect(await paths(false)).toContain('grüße "neu".md');
   });
 
   it('prepares a session: workspace + code worktrees on the run branch, reference detached, nested repos excluded', async () => {
@@ -271,6 +276,7 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
       ['C1', 'core.123'],
       ['C2', 'packages/x/core'],
       ['C3', 'tsc.core'],
+      ['C4', 'küche/"x"/core'], // a name git would quote (VM-2282)
     ] as const) {
       await session(id, { [name]: 'ELF' });
       await expect(strict.push('p', id, r, `vibem/run-${id}`)).rejects.toThrow(
@@ -941,6 +947,7 @@ describe('the session commit identity (VM-1337)', () => {
     await writeFile(file, sessionGitConfig('/h', [], []));
     expect(get('user.name')).toBe('VibeMachine agent');
     expect(get('user.email')).toBe('agent@vibemachine.invalid');
+    expect(get('push.negotiate')).toBe('true'); // small pushes after the remote moved on (VM-2959)
     await writeFile(
       file,
       sessionGitConfig('/h', [], [], [], undefined, { name: "Shop Bot; O'Neil #1", email: 'bot@shop.example' }),
@@ -951,7 +958,7 @@ describe('the session commit identity (VM-1337)', () => {
 });
 
 describe('the read proxy over TLS (VM-580)', () => {
-  it("git trusts the master's CA for the proxy URL only", async () => {
+  it("git trusts the master's CA for the master only", async () => {
     const proxy = 'https://vibem-master:3100/git-proxy';
     const config = sessionGitConfig(
       '/h',
@@ -976,7 +983,9 @@ describe('the read proxy over TLS (VM-580)', () => {
     };
     expect(get(`${proxy}/code.git`)).toBe('/tmp/vibem-master-ca.pem');
     expect(get('https://git.example/o/code.git')).toBeNull();
-    expect(get('https://vibem-master:3100/api/v1')).toBeNull();
+    // By host too: git-lfs finds no CA under a URL with a path (VM-2902). Another port is another server.
+    expect(get('https://vibem-master:3100/')).toBe('/tmp/vibem-master-ca.pem');
+    expect(get('https://vibem-master:3101/')).toBeNull();
     expect(get(`${proxy}/code.git`, 'http.curloptResolve')).toBeNull();
     // Host-runtime runs (VM-660): the name pinned to the master's address, for the proxy URL only.
     await writeFile(
@@ -1092,6 +1101,11 @@ describe('node-side merges (task 333)', () => {
     });
     expect(head(bare, 'main')).toBe(ff);
     expect(branches(bare)).toEqual(['main']);
+    // The same merge again, its first answer lost (VM-2265): the commit tells that it is done.
+    const lost = { head: 'vibem/run-1', base: 'main', title: 'Merge 1', deleteHead: true };
+    expect(await wm.mergeBranch('p', r, { ...lost, sha: ff })).toEqual({ status: 'up_to_date' });
+    expect(await wm.mergeBranch('p', r, { ...lost, sha: 'f'.repeat(40) })).toMatchObject({ status: 'missing' });
+    expect(await wm.mergeBranch('p', r, lost)).toMatchObject({ status: 'missing' });
 
     // Diverged without conflicts → merge commit by VibeMachine with both parents.
     const side = commitOn(bare, 'vibem/run-2', { 'b.txt': 'b2\n' }, 'main');

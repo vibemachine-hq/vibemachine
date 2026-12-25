@@ -11,11 +11,12 @@ import {
   type ChatRequestQuestionsSpec,
 } from '@vibem/shared';
 import { ListChecks } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { errorMessage } from '../lib/api.js';
 import { AREA, Button, INPUT } from '../pages/controls.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
+import { useRequestDraft } from './requestDraft.js';
 
 /** One question's state in the window. */
 export interface QuestionState {
@@ -90,7 +91,7 @@ function AnsweredList({ spec, answer }: { spec: ChatRequestQuestionsSpec; answer
 
 function PendingQuestions({ request, spec }: { request: ChatRequest; spec: ChatRequestQuestionsSpec }) {
   const { answer, dismiss, busy, error } = useRequestActions(request);
-  const [state, setState] = useState(() => initialQuestions(spec));
+  const [state, setState] = useRequestDraft(request.id, () => initialQuestions(spec));
   const missing = missingQuestions(spec, state);
   const count = spec.questions.filter((q) => answered(state[q.id])).length;
   const set = (id: string, next: QuestionState) => setState((s) => ({ ...s, [id]: next }));
@@ -101,7 +102,7 @@ function PendingQuestions({ request, spec }: { request: ChatRequest; spec: ChatR
     <RequestShell
       request={request}
       title={spec.title}
-      icon={<ListChecks size={13} className="shrink-0 text-ac" aria-hidden="true" />}
+      icon={<ListChecks size={13} className="shrink-0" aria-hidden="true" />}
     >
       {spec.text ? <Markdown text={spec.text} className="mt-1 text-[13px]" /> : null}
       <form
@@ -252,7 +253,6 @@ function QuestionField({
                 placeholder="Your own answer…"
                 value={state.other}
                 disabled={disabled}
-                onFocus={() => !state.otherOn && setOther(true)}
                 onChange={(e) => setOther(true, e.target.value)}
               />
             </div>

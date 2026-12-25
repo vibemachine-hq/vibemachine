@@ -1,7 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { CheckPill, scopeLine, TestRemote } from './GitSettings.js';
+import { INTEGRATIONS_KEY } from '../integrations/query.js';
+import {
+  CheckPill,
+  GIT_PROVIDER_KEY,
+  GIT_PROVIDERS_KEY,
+  gapLine,
+  GitSettings,
+  ProviderDetails,
+  providerGaps,
+  scopeLine,
+  TestRemote,
+} from './GitSettings.js';
 import { SECRETS_KEY } from './VaultSettings.js';
 
 describe('Test a remote credential picker', () => {
@@ -23,7 +34,7 @@ describe('Test a remote credential picker', () => {
     ]);
     const html = renderToString(
       <QueryClientProvider client={client}>
-        <TestRemote />
+        <TestRemote onClose={() => undefined} />
       </QueryClientProvider>,
     );
     expect(html).toContain('<option value="GITHUB_TOKEN">GITHUB_TOKEN</option>');
@@ -50,5 +61,134 @@ describe('Git providers check pill (VM-2187)', () => {
       /^Missing scope write:repository: the server answers, the token may not do this/,
     );
     expect(scopeLine(null)).toBe('unreachable');
+  });
+});
+
+describe('A provider whose token cannot push or merge (VM-2516)', () => {
+  const lacking = (name: string) => ({ name, ok: false, missing_scopes: ['write:repository'], detail: null });
+  const mirror = (items: ReturnType<typeof lacking>[], enabled = true) => ({
+    id: '01JINT00000000000000000001',
+    name: 'gitea-hunt',
+    kinds: ['git' as const],
+    enabled,
+    allowed_projects: [],
+    migrated_from: { table: 'git_providers', key: 'gitea-hunt' },
+    capabilities: { items, detected_at: '2026-12-22T00:00:00Z' },
+  });
+  const render = (integration: unknown, last_check: unknown) => {
+    const client = new QueryClient();
+    const capabilities = { repos: true, scoped_tokens: false, pull_requests: true, branch_protection: true };
+    const info = { kind: 'gitea', url: 'http://gitea.example.com', owner: null, error: null };
+    const caps = { ...capabilities, merge: true, push_events: true };
+    client.setQueryData(GIT_PROVIDERS_KEY, [
+      { ...info, name: 'gitea-hunt', version: 1, is_default: true, projects: 0, capabilities: caps, last_check },
+    ]);
+    client.setQueryData(GIT_PROVIDER_KEY, {
+      ...info,
+      ok: true,
+      version: '1.23.4',
+      capabilities: caps,
+      poll_minutes: 5,
+    });
+    client.setQueryData(INTEGRATIONS_KEY, [integration]);
+    return renderToString(
+      <QueryClientProvider client={client}>
+        <GitSettings />
+      </QueryClientProvider>,
+    );
+  };
+  const passed = { ok: true, error: null, version: '1.23.4', at: '2026-12-22T00:00:00Z' };
+
+  it('its row and its details say so, checked or not; never green "reachable"', () => {
+    const items = [lacking('push'), lacking('merge')];
+    for (const check of [null, passed]) {
+      const html = render(mirror(items), check);
+      expect(html).toContain('>missing scope write:repository<');
+      expect(html).not.toContain('>reachable<');
+    }
+    expect(gapLine(providerGaps(mirror(items)))).toBe(
+      'Missing scope write:repository: the server answers, but the token cannot push or merge',
+    );
+  });
+
+  it('scopes the git role does not need, a disabled integration and an unreachable server stay as they were', () => {
+    expect(render(mirror([lacking('webhooks')]), passed)).toContain('>reachable<');
+    expect(providerGaps(mirror([lacking('push')], false))).toEqual([]);
+    expect(providerGaps(null)).toEqual([]);
+    const down = render(mirror([lacking('push')]), { ...passed, ok: false, error: 'connect ECONNREFUSED' });
+    expect(down).toContain('>unreachable<');
+  });
+});
+
+describe('the details of a provider row (VM-2789)', () => {
+  type Info = Parameters<typeof ProviderDetails>[0]['info'];
+  const info: Info = {
+    kind: 'gitea',
+    ok: true,
+    owner: 'dev',
+    version: null,
+    error: null,
+    capabilities: {
+      repos: true,
+      scoped_tokens: false,
+      pull_requests: false,
+      branch_protection: true,
+      merge: true,
+      push_events: true,
+    },
+  };
+  const details = (over: Partial<Info> = {}, props: Partial<Parameters<typeof ProviderDetails>[0]> = {}) =>
+    renderToString(
+      <ProviderDetails
+        info={{ ...info, ...over }}
+        checked
+        gaps={[]}
+        events={null}
+        failed={null}
+        test={<button type="button">Test</button>}
+        {...props}
+      />,
+    );
+
+  it('a Gitea regular (non-admin) token shows its mode and what is degraded (VM-64)', () => {
+    const lost = 'No per-run Gitea tokens: runs cannot clone or push repos of this provider.';
+    const html = details({ mode: 'regular', degraded: [lost] });
+    expect(html).toContain('regular token');
+    expect(html).toContain('Regular mode: the token&#x27;s user is not a Gitea site admin');
+    expect(html).toContain(lost);
+    expect(html).toContain('Scoped tokens<span class="sr-only">(no)</span>');
+    expect(html).toContain('Branch protection<span class="sr-only">(yes)</span>');
+    const admin = details({ mode: 'admin', degraded: [] });
+    expect(admin).toContain('admin token');
+    expect(admin).not.toContain('Regular mode');
+  });
+
+  it('names what the token cannot do (VM-2516)', () => {
+    const html = details({}, { gaps: [{ capability: 'merge', missing_scopes: ['write:repository'] } as never] });
+    expect(html).toContain('the token cannot merge.');
+    expect(html).toContain('Server merges<span class="sr-only">(missing scope)</span>');
+  });
+
+  it('says how changes arrive, and never calls an unchecked provider unreachable', () => {
+    const html = details(
+      { ok: false },
+      {
+        checked: false,
+        events: {
+          mode: 'auto',
+          active: 'webhook',
+          poll_seconds: 300,
+          last_poll_at: null,
+          next_poll_at: null,
+          last_webhook_at: null,
+          last_error: null,
+          failures: 0,
+          rate_limit: null,
+        } as never,
+      },
+    );
+    expect(html).toContain('webhooks (they arrive, no polling)');
+    expect(html).toContain('not checked yet');
+    expect(html).not.toContain('unreachable');
   });
 });

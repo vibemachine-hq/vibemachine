@@ -12,12 +12,15 @@ import {
   IntegrationDialog,
   IntegrationsPage,
   ProviderTokenHelp,
+  RemoveDialog,
 } from './IntegrationsPage.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import {
   cardHealthError,
+  currentTest,
   INTEGRATION_TABS,
   presetLabel,
+  removalBlockers,
   roleLabel,
   sentence,
   allowedText,
@@ -31,6 +34,7 @@ import {
   webhookText,
   externalRefAllowed,
   generatedFrom,
+  branchListsText,
   eventsText,
   extraSecretFieldsOf,
   extraSecretsPatch,
@@ -52,6 +56,8 @@ import {
   healthText,
   managedElsewhere,
   nameProblem,
+  showsUrlField,
+  projectRolesKey,
   providerChoices,
   gitRemoteCredentials,
   tokenGuideFor,
@@ -65,6 +71,8 @@ import {
   settingProblem,
   settingValues,
   suggestName,
+  foldedField,
+  gitProviderNameProblem,
   tabOf,
   urlProblem,
   usedBy,
@@ -182,15 +190,27 @@ function render(
 }
 
 describe('integrations page (VM-1037)', () => {
-  it('the MCP tab has one header: the catalog’s, with Add integration beside Add server (VM-1087)', () => {
+  it('every tab has one add button, primary and named after what it adds (VM-1087, VM-2784)', () => {
     const html = render('/integrations/mcp');
     expect(html).not.toContain('MCP servers that agents can use.');
     expect(html.match(/MCP servers that runs and controllers can use\./g)).toHaveLength(1);
-    expect(html).toContain('Add integration');
-    expect(html.match(/Add server/g)).toHaveLength(1);
-    expect(html).not.toMatch(/<\/svg> ?Add<\/button>/);
-    // Other tabs keep their own header.
-    expect(render('/integrations/trackers')).toMatch(/<\/svg> ?Add<\/button>/);
+    // Import JSON and Check all are in the ⋮ menu beside the button.
+    expect(html).toContain('aria-label="More actions"');
+    expect(html).not.toContain('Import JSON');
+    const adds = (path: string) =>
+      [...render(path).matchAll(/<button[^>]*class="([^"]*)"[^>]*><svg[^>]*lucide-plus.*?<\/svg>(.*?)<\/button>/g)]
+        .filter((m) => m[1]!.includes('bg-ac'))
+        .map((m) => m[2]!.replaceAll('<!-- -->', '').trim());
+    expect(INTEGRATION_TABS.map((t) => adds(`/integrations/${t.path}`))).toEqual([
+      ['Add git provider'],
+      ['Add registry'],
+      ['Add channel'],
+      ['Add AI account'],
+      ['Add tracker'],
+      ['Add deploy target'],
+      ['Add secret store'],
+      ['Add MCP server'],
+    ]);
   });
 
   it('lists the tab kind as cards with health, capabilities, missing scopes, roles and Test', () => {
@@ -204,16 +224,78 @@ describe('integrations page (VM-1037)', () => {
     expect(html).toContain('Missing scopes: write:repository');
     expect(html).toContain('MCP for agents');
     expect(html).toContain('default Git');
-    expect(html).toContain('all projects');
+    expect(html).not.toContain('all projects');
     expect(html).toContain('aria-label="Test gitea-lab"');
     expect(html).toContain('aria-label="Edit gitea-lab"');
-    // A tab without a legacy panel has no "Other integrations" heading.
-    expect(html).not.toContain('Other integrations');
     // Env rows: no Edit/Remove, but a note.
     const deploy = render('/integrations/deploy');
     expect(deploy).toContain('prod-ssh');
     expect(deploy).not.toContain('aria-label="Edit prod-ssh"');
     expect(deploy).toContain('Configured by the master&#x27;s environment');
+  });
+
+  it('a card has its state and reason in the head, one kind of switch and only facts that are set (VM-2806)', () => {
+    const reg: Integration = {
+      ...list[4]!,
+      name: 'ghcr',
+      provider: 'ghcr',
+      kinds: ['registry'],
+      health: { state: 'failing', error: 'the token was rejected', checked_at: now, since: now, failures: 2 },
+    };
+    const page = render('/integrations/registry', [reg]).replace(/<!-- -->/g, '');
+    expect(page).toContain('>Registries</h2>');
+    const at = page.indexOf('aria-label="Registry integrations"');
+    expect(page.slice(page.lastIndexOf('<ul', at), at)).not.toContain('lg:grid-cols-2'); // one card: the whole row
+    const card = page.slice(at);
+    const order = [
+      '>failing<',
+      'aria-label="ghcr enabled"',
+      'The token was rejected',
+      'Use for project images',
+      'aria-label="Test ghcr"',
+    ];
+    const places = order.map((t) => card.indexOf(t));
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    expect(places).not.toContain(-1);
+    expect(card).not.toContain('type="checkbox"');
+    for (const t of ['>registry<', 'Used by', '>Projects<', 'MCP for agents']) expect(card).not.toContain(t);
+
+    // Set facts are there: the other tabs it is on, the projects it is limited to.
+    const two = [
+      { ...reg, kinds: ['git', 'registry'], allowed_projects: [projects[0]!.id] },
+      { ...reg, id: base.id },
+    ];
+    const both = render('/integrations/registry', two as Integration[]).replace(/<!-- -->/g, '');
+    expect(both).toMatch(/>Also on<\/dt><dd[^>]*>Git<\/dd>/);
+    expect(both).toMatch(/>Projects<\/dt><dd[^>]*>shop<\/dd>/);
+    expect(both).toContain('lg:grid-cols-2');
+  });
+
+  it('a tracker without a project key says so in text; what it does not use is grey, not yellow (VM-2700)', () => {
+    const jira: Integration = {
+      ...base,
+      id: '01JINT00000000000000000009',
+      name: 'jira-x',
+      provider: 'jira',
+      kinds: ['tracker'],
+      source: 'owner',
+      migrated_from: null,
+      capabilities: {
+        items: [
+          { name: 'issues.read', ok: false, missing_scopes: [], detail: 'no project key set (setting project)' },
+          { name: 'webhooks', ok: false, missing_scopes: [], detail: 'not used: the issues are polled' },
+        ],
+        detected_at: now,
+      },
+    };
+    const html = render('/integrations/trackers', [jira]).replace(/<!-- -->/g, '');
+    expect(html).toMatch(/>issues\.read<\/span>: no project key set \(setting project\)<\/p>/);
+    expect(html).toContain('title="not used: the issues are polled"');
+    expect(html).not.toContain('</span>: not used');
+    const pill = (name: string) => new RegExp(`<span ([^>]*)>${name}</span></span>`).exec(html)?.[1];
+    expect(pill('issues.read')).toContain('yellow');
+    expect(pill('webhooks')).toBeDefined();
+    expect(pill('webhooks')).not.toContain('yellow');
   });
 
   it('panel tabs (VM-1038) host the legacy page and list only integrations not mirrored from it', () => {
@@ -223,21 +305,49 @@ describe('integrations page (VM-1037)', () => {
     expect(git).not.toContain('aria-label="Test builtin"');
     expect(git).not.toContain('No git integrations yet');
     const notif = render('/integrations/notifications');
-    expect(notif).toContain('Other integrations');
-    expect(notif).toContain('aria-label="Test team-discord"');
-    expect(notif).not.toContain('aria-label="Test ntfy"');
+    expect(notif).toContain('>Channels</h2>');
+    expect(notif).toContain('aria-label="Check team-discord"');
+  });
+
+  it('notifications: a card with Send test per channel that is set up, one line of buttons for more (VM-2800)', () => {
+    const line = (html: string) => {
+      const at = html.indexOf('aria-label="Add a channel"');
+      return [...html.slice(at + 5).matchAll(/aria-label="Add (\w+) channel"/g)].map((m) => m[1]);
+    };
+    const all = ['Telegram', 'ntfy', 'Discord', 'Slack', 'Matrix', 'Email', 'Webhook'];
+    const routes = { run_failed: ['ntfy'] };
+    const notif = render('/integrations/notifications', list, 'owner', { routes });
+    expect([...notif.matchAll(/aria-label="Send test through ([\w-]+)"/g)].map((m) => m[1])).toEqual([
+      'ntfy',
+      'team-discord',
+    ]);
+    expect(notif).toContain('notifications: 1 event<');
+    expect(notif.indexOf('Send test through')).toBeLessThan(notif.indexOf('aria-label="Add a channel"'));
+    expect(line(notif)).toEqual(all);
+    // Nothing set up: only the line; while the list loads nothing says a channel is missing.
+    const none = render('/integrations/notifications', []);
+    expect(none).not.toContain('Send test');
+    expect(none).not.toContain('not set up');
+    expect(line(none)).toEqual(all);
+    expect(render('/integrations/notifications', null)).not.toContain('aria-label="Add a channel"');
+    // A channel that is off cannot send.
+    const off = render('/integrations/notifications', [{ ...list[4]!, enabled: false }]);
+    expect(off).toMatch(/<button(?=[^>]*aria-label="Send test through team-discord")(?=[^>]*disabled="")/);
   });
 
   it('an added notify integration says how to route it, and once routed what reaches it (VM-1353)', () => {
     const notif = render('/integrations/notifications');
     const card = notif.slice(notif.indexOf('team-discord'));
-    expect(card).toContain('not routed');
     expect(card).toContain('Gets notifications once routed by its name');
     expect(card).toContain('href="/settings/notifications"');
-    expect(notif.match(/data-testid="notify-route-hint"/g)).toHaveLength(1);
+    expect(notif.match(/data-testid="notify-route-hint"/g)).toHaveLength(2); // ntfy has no events either
     expect(notif).not.toContain('not used yet');
     // Routed: the card counts its events and drops the hint.
-    const routes = { inbox_blocking: ['webpush', 'team-discord'], run_failed: ['team-discord'], digest: ['webpush'] };
+    const routes = {
+      inbox_blocking: ['webpush', 'team-discord'],
+      run_failed: ['team-discord'],
+      digest: ['webpush', 'ntfy'],
+    };
     const on = render('/integrations/notifications', list, 'owner', { routes });
     expect(on.slice(on.indexOf('team-discord'))).toContain('notifications: 2 events');
     expect(on).not.toContain('notify-route-hint');
@@ -246,7 +356,7 @@ describe('integrations page (VM-1037)', () => {
     expect(notifyEventsOf('pager', { routes })).toEqual([]);
     // Rows of other kinds keep the bare dash.
     const deploy = render('/integrations/deploy');
-    expect(deploy).not.toContain('not routed');
+    expect(deploy).not.toContain('notify-route-hint');
     expect(deploy).not.toContain('notify-route-hint');
     // The Add dialog of the Notifications tab says how to route it; editing a mirrored row does not.
     const mirrored = list.find((i) => i.name === 'ntfy')!;
@@ -258,7 +368,16 @@ describe('integrations page (VM-1037)', () => {
   });
 
   it('empty tabs and loading say so', () => {
-    expect(render('/integrations/secrets')).toContain('No secrets integrations yet');
+    // An own title per tab, the tab's text and its one add button in the message (VM-2742).
+    for (const [path, title, button] of [
+      ['secrets', 'No external secret stores yet', 'Add secret store'],
+      ['trackers', 'No issue trackers yet', 'Add tracker'],
+      ['deploy', 'No deploy targets yet', 'Add deploy target'],
+    ] as const) {
+      const html = render(`/integrations/${path}`, []);
+      expect(html).toContain(title);
+      expect(html.split(button)).toHaveLength(2);
+    }
     expect(render('/integrations/trackers', null)).toContain('Loading…');
   });
 });
@@ -267,7 +386,10 @@ describe('integrations model (VM-1037)', () => {
   it('cards of a tab: its kind, without mirrored rows on panel tabs', () => {
     expect(cardsFor({ path: 'git', kind: 'git' }, list).map((i) => i.name)).toEqual([]);
     expect(cardsFor({ path: 'trackers', kind: 'tracker' }, list).map((i) => i.name)).toEqual(['gitea-lab']);
-    expect(cardsFor({ path: 'notifications', kind: 'notify' }, list).map((i) => i.name)).toEqual(['team-discord']);
+    expect(cardsFor({ path: 'notifications', kind: 'notify' }, list).map((i) => i.name)).toEqual([
+      'ntfy',
+      'team-discord',
+    ]);
   });
 
   it('tabs by URL segment', () => {
@@ -326,7 +448,6 @@ describe('integrations model (VM-1037)', () => {
             entry={null}
             taken={[]}
             choices={providerChoices('git')}
-            projects={[]}
             sources={[]}
             onClose={() => undefined}
           />
@@ -352,6 +473,38 @@ describe('integrations model (VM-1037)', () => {
       scopes: expect.stringContaining('write:repository:bitbucket'),
     });
     expect(tokenGuideFor('forgejo', '')).toBeNull();
+  });
+
+  it('the git form folds what the chosen sign-in does not need under More options (VM-2784)', () => {
+    const dialog = (entry: Integration | null) =>
+      renderToString(
+        <QueryClientProvider client={new QueryClient()}>
+          <StaticRouter location="/integrations/git">
+            <IntegrationDialog
+              tab={tabOf('git')!}
+              entry={entry}
+              taken={[]}
+              choices={providerChoices('git')}
+              sources={[]}
+              onClose={() => undefined}
+            />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    const html = dialog(null);
+    const fold = html.indexOf('data-testid="more-options"');
+    expect(html).toMatch(/<details(?![^>]*open)[^>]*data-testid="more-options"/);
+    expect(html.indexOf('>Owner<')).toBeLessThan(fold);
+    for (const t of ['GitHub App id', 'App installation id', 'GitHub App private key', 'Poll every'])
+      expect(html.indexOf(t), t).toBeGreaterThan(fold);
+    expect(html).toContain('Make it the default for new projects');
+    // Stored values are never hidden behind a closed fold.
+    const stored = dialog({ ...base, provider: 'github', settings: { app_id: '12345' } });
+    expect(stored).toMatch(/<details[^>]*open=""[^>]*data-testid="more-options"/);
+    // App sign-in needs the App's fields; a Registry tab shows its registry fields.
+    expect(foldedField('git', 'app', 'app_id')).toBe(false);
+    expect(foldedField('git', 'token', 'registry')).toBe(true);
+    expect(foldedField('registry', 'token', 'registry_url')).toBe(false);
   });
 
   it('the HTTP remote credential picker omits platform-owned vault secrets', () => {
@@ -380,10 +533,10 @@ describe('integrations model (VM-1037)', () => {
 
   it('add titles and role labels read as the tabs do (VM-1250)', () => {
     expect(INTEGRATION_TABS.map((t) => t.addTitle)).toEqual([
-      'Add a git integration',
+      'Add a git provider',
       'Add a container registry',
       'Add a notification channel',
-      'Add an AI integration',
+      'Add an AI provider',
       'Add an issue tracker',
       'Add a deploy target',
       'Add a secret store',
@@ -399,6 +552,32 @@ describe('integrations model (VM-1037)', () => {
     expect(roleLabel('some_future_role')).toBe('some future role');
   });
 
+  it('a pressed Test counts until the integration is changed or tested again (VM-2561)', () => {
+    const tested = (tested_at: string, ok = false) => ({
+      ok,
+      reachable: true,
+      version: null,
+      identity: null,
+      capabilities: [],
+      missing_scopes: [],
+      error: ok ? null : 'not a Jira site',
+      tested_at,
+    });
+    const [t1, t2] = ['2026-12-24T10:00:00.000Z', '2026-12-24T10:05:00.000Z'];
+    const failed = { result: tested(t1), version: 1, before: null };
+    // The list is not refetched yet, then holds this very test.
+    expect(currentTest(failed, { version: 1, last_test: null })).toBe(failed.result);
+    expect(currentTest(failed, { version: 1, last_test: tested(t1) })).toBe(failed.result);
+    // Edited, and tested again (from the dialog, another tab, the CLI).
+    expect(currentTest(failed, { version: 2, last_test: tested(t1) })).toBeNull();
+    expect(currentTest(failed, { version: 1, last_test: tested(t2, true) })).toBeNull();
+    // A request that failed has no time of its own: the next stored test replaces it.
+    const refused = { result: 'The master is not reachable.', version: 1, before: t1 };
+    expect(currentTest(refused, { version: 1, last_test: tested(t1) })).toBe(refused.result);
+    expect(currentTest(refused, { version: 1, last_test: tested(t2) })).toBeNull();
+    expect(currentTest(null, base)).toBeNull();
+  });
+
   it('a card prints a failure once: the health error hides while the fresh test says the same (VM-1250)', () => {
     const health = { error: 'the registry is unreachable (DNS lookup failed)' };
     expect(cardHealthError(health, true, null)).toBe(health.error);
@@ -407,11 +586,18 @@ describe('integrations model (VM-1037)', () => {
     expect(cardHealthError(health, false, null)).toBeNull();
     expect(cardHealthError({ error: null }, true, 'x')).toBeNull();
     expect(sentence('the registry is unreachable')).toBe('The registry is unreachable');
+    expect(sentence('ntfy is unreachable (connection refused)')).toBe('ntfy is unreachable (connection refused)');
     expect(sentence('')).toBe('');
   });
 
   it('names: suggested unique, checked like the server', () => {
-    expect(suggestName({ id: 'gitea', provider: 'gitea' }, ['Gitea'])).toBe('gitea-2');
+    expect(suggestName({ id: 'gitea', provider: 'gitea' }, ['Gitea'])).toBe('gitea-home');
+    expect(suggestName({ id: 'gitea', provider: 'gitea' }, ['gitea-home'])).toBe('gitea-home-2');
+    // A git provider record's own rules (VM-2514): `gitea` is reserved for the environment's.
+    expect(gitProviderNameProblem('gitea')).toMatch(/reserved/);
+    expect(gitProviderNameProblem('My Gitea')).toMatch(/Lower-case/);
+    expect(gitProviderNameProblem('a'.repeat(41))).toMatch(/At most 40/);
+    expect(gitProviderNameProblem('gitea-home')).toBeNull();
     expect(suggestName({ id: 'github.com', provider: 'github' }, [])).toBe('github');
     expect(suggestName({ id: 'codeberg', provider: 'forgejo' }, [])).toBe('codeberg');
     expect(nameProblem('', [])).toMatch(/name/);
@@ -422,6 +608,59 @@ describe('integrations model (VM-1037)', () => {
     expect(nameProblem('Мой гитея', [])).toBeNull();
   });
 
+  it('deploy targets: what the dialog asks for, and which have no test (VM-2703)', () => {
+    const info = (provider: string, adapter: boolean, needs_url: boolean | null) => ({
+      provider,
+      kinds: ['deploy' as const],
+      adapter,
+      auth_methods: adapter ? ['token' as const] : [],
+      needs_url,
+      presets: [],
+    });
+    const byId = Object.fromEntries(
+      providerChoices('deploy', [
+        info('docker', true, false),
+        info('kubernetes', true, false),
+        info('portainer', true, true),
+        info('ssh', false, null),
+      ]).map((c) => [c.id, c]),
+    );
+    expect(byId.docker).toMatchObject({ needsUrl: false });
+    expect(byId.docker?.extraSecrets?.map((f) => f.key)).toEqual(['ca', 'cert']);
+    expect(byId.kubernetes).toMatchObject({ needsUrl: false, optionalUrl: true });
+    expect(byId.kubernetes?.extraSecrets?.map((f) => f.key)).toEqual(['ca']);
+    expect(byId.portainer).toMatchObject({ needsUrl: true });
+    expect(byId.portainer?.untestable).toBeUndefined();
+    expect(byId.ssh?.untestable).toBe(true);
+    // Its address is a setting: a URL is http(s) without a user (VM-2920).
+    expect(byId.ssh).toMatchObject({ needsUrl: false, settings: [{ key: 'ssh_host', required: true }] });
+  });
+
+  it('a card says why a test could not tell, without calling it failed (VM-2703)', () => {
+    const row: Integration = {
+      ...base,
+      name: 'port',
+      provider: 'portainer',
+      kinds: ['deploy'],
+      health: { state: 'unknown', error: null, checked_at: now, since: now, failures: 0 },
+      last_test: {
+        ok: false,
+        reachable: false,
+        not_tested: true,
+        version: null,
+        identity: null,
+        capabilities: [],
+        missing_scopes: [],
+        error: 'not tested: the master cannot reach it',
+        tested_at: now,
+      },
+    };
+    const out = render('/integrations/deploy', [row]);
+    expect(out).toContain('Not tested: the master cannot reach it');
+    expect(out).toMatch(/>not tested · /);
+    expect(out).not.toMatch(/>failed · /);
+  });
+
   it('urls', () => {
     expect(urlProblem('', true)).toMatch(/needs a URL/);
     expect(urlProblem('', false)).toBeNull();
@@ -430,11 +669,18 @@ describe('integrations model (VM-1037)', () => {
     expect(urlProblem('https://x.example.com', true)).toBeNull();
   });
 
+  it('the URL field stays once edited, also when emptied (VM-2605)', () => {
+    const github = { needsUrl: false };
+    expect(showsUrlField(github, 'https://github.example.com', false)).toBe(true);
+    expect(showsUrlField(github, '', true)).toBe(true);
+    expect(showsUrlField(github, '', false)).toBe(false);
+    expect(showsUrlField({ needsUrl: true }, '', false)).toBe(true);
+    expect(showsUrlField({ needsUrl: false, optionalUrl: true }, '', false)).toBe(true);
+  });
+
   it('health text, managed elsewhere, used by, global roles, allowed projects', () => {
     expect(healthText({ ...base, enabled: false })).toBe('disabled');
-    expect(healthText({ ...base, adapter: false, health: { ...base.health, state: 'unknown' } })).toBe(
-      'no adapter yet',
-    );
+    expect(healthText({ ...base, adapter: false, health: { ...base.health, state: 'unknown' } })).toBe('no test yet');
     expect(healthText({ ...base, health: { ...base.health, state: 'unknown' } })).toBe('not checked');
     expect(managedElsewhere(base)).toBeNull();
     expect(managedElsewhere({ source: 'env', migrated_from: null, provider: 'gitea' })).toMatch(/environment/);
@@ -474,6 +720,109 @@ describe('integrations model (VM-1037)', () => {
     expect(allowedText([], projects)).toBe('all projects');
     expect(allowedText([projects[1]!.id], projects)).toBe('docs');
     expect(allowedText(['a', 'b', 'c', 'd'], projects)).toBe('4 projects');
+  });
+});
+
+describe('removing an integration in use (VM-2560)', () => {
+  const role = (source: 'project' | 'global', effective = true): ProjectIntegrations => ({
+    project_id: '01JPROJ0000000000000000001',
+    roles: [
+      {
+        role: 'issue_sources',
+        kind: 'tracker',
+        multiple: true,
+        value: ['gitea-lab'],
+        source,
+        effective: effective ? [{ id: base.id, name: 'gitea-lab', provider: 'gitea' }] : [],
+        warnings: [],
+      },
+    ],
+  });
+  const dialog = (blockers: ReturnType<typeof removalBlockers>, entry = base, rolesRead = true) =>
+    renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/integrations/trackers">
+          <RemoveDialog entry={entry} blockers={blockers} rolesRead={rolesRead} onClose={() => {}} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  const removeOff = (html: string) => /<button[^>]*\sdisabled=""[^>]*>Remove<\/button>/.test(html);
+
+  it('blockers are the global default and own choices, not the projects that inherit; disabled names count', () => {
+    const shop = { slug: 'shop', name: 'Shop', roles: role('project', false) };
+    const docs = { slug: 'docs', name: 'Docs', roles: role('global') };
+    expect(removalBlockers(base, [shop, docs, { slug: 'x', name: 'X' }], { issue_sources: ['gitea-lab'] })).toEqual({
+      global: ['issue_sources'],
+      projects: [{ slug: 'shop', name: 'Shop', roles: ['issue_sources'] }],
+    });
+    // The config not read yet: a project that inherits the role tells it.
+    expect(removalBlockers(base, [docs], undefined)).toEqual({ global: ['issue_sources'], projects: [] });
+    expect(removalBlockers(base, [], { repo_host: 'builtin', issue_sources: ['other'] })).toEqual({
+      global: [],
+      projects: [],
+    });
+  });
+
+  it('pipelines that name it are listed and Remove waits for the tick (VM-2562)', () => {
+    const used_by = [{ kind: 'pipeline', id: '01JPIPE0000000000000000001', label: 'pipeline deploy (shop)' }];
+    const html = dialog({ global: [], projects: [] }, { ...base, used_by });
+    expect(html).toContain('pipeline deploy (shop)');
+    expect(html).toContain('Remove it anyway');
+    expect(html).not.toContain('No project uses it');
+    expect(removeOff(html)).toBe(true);
+    expect(removeOff(dialog({ global: [], projects: [] }, { ...base, used_by: [] }))).toBe(false);
+  });
+
+  it('the dialog says where to change it, with Remove off; a free one can be removed', () => {
+    const used = dialog({
+      global: ['issue_sources'],
+      projects: [{ slug: 'shop', name: 'Shop', roles: ['issue_sources'] }],
+    });
+    expect(used).toContain('cannot be removed yet');
+    expect(used).toContain('switch off “Use as issue source” on its card');
+    expect(used).toContain('Project Shop: Issue source');
+    expect(used).toContain('href="/projects/shop/settings?section=integrations"');
+    expect(used).not.toContain('fall back');
+    expect(used).not.toContain('Also delete its secret');
+    expect(removeOff(used)).toBe(true);
+
+    const free = dialog({ global: [], projects: [] });
+    expect(free).toContain('No project uses it.');
+    expect(free).toContain('Also delete its secret');
+    expect(removeOff(free)).toBe(false);
+    // The projects' roles not read (yet): no claim that nobody uses it (VM-2688).
+    expect(dialog({ global: [], projects: [] }, base, false)).not.toContain('No project uses it');
+  });
+
+  it('with more than 50 projects the card names a later one too; roles that failed to load are not "unused" (VM-2688)', () => {
+    const many = Array.from({ length: 54 }, (_, n) => ({ id: `p${n}`, slug: `many-${n}`, name: `Many ${n}` }));
+    const page = (read: number) => {
+      const c = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+      c.setQueryData(ME_KEY, { scope: 'owner' });
+      const reg = { ...base, provider: 'harbor', kinds: ['registry'], source: 'owner', migrated_from: null };
+      c.setQueryData(INTEGRATIONS_KEY, [reg]);
+      c.setQueryData(PROJECTS_KEY, many);
+      c.setQueryData(['config', 'effective'], { effective: {} });
+      many.slice(0, read).forEach((p, n) => {
+        c.setQueryData(projectRolesKey(p.id), n === 53 ? role('project') : { project_id: p.id, roles: [] });
+      });
+      many.slice(read).forEach((p) => {
+        const q = c.getQueryCache().build(c, { queryKey: projectRolesKey(p.id) });
+        q.setState({ status: 'error', error: new Error('locked') });
+      });
+      return renderToString(
+        <QueryClientProvider client={c}>
+          <StaticRouter location="/integrations/registry">
+            <Routes>
+              <Route path="/integrations/:tab" element={<IntegrationsPage />} />
+            </Routes>
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    expect(page(54)).toContain('many-53: Trackers');
+    expect(page(54)).not.toContain('could not be read');
+    expect(page(53)).toContain('some projects could not be read');
   });
 });
 
@@ -517,15 +866,17 @@ describe('MCP for agents on the card (VM-1057)', () => {
     expect(html).toContain('id="integration-01JINT00000000000000000009"');
   });
 
-  it('owner-only: others see it read-only; off rows without a server invite to set one', () => {
+  it('owner-only: others see it read-only; off, the card has one line in its menu (VM-2806)', () => {
     const html = render('/integrations/trackers', [mcpRow], 'controller:shop');
     expect(html).toMatch(/role="switch" aria-checked="true" aria-label="MCP for agents of Linear Team" disabled=""/);
     expect(html).not.toContain('aria-label="Configure MCP for agents');
     expect(html).toContain('Only the owner changes it.');
     const off = render('/integrations/trackers', [{ ...mcpRow, mcp: { enabled: false } }]);
-    expect(off).toContain('aria-checked="false" aria-label="MCP for agents of Linear Team"');
-    expect(off).toContain('MCP server through the master');
-    expect(off).not.toContain('integration-linear-team<');
+    expect(off).not.toContain('aria-label="MCP for agents of Linear Team"');
+    expect(off).toContain('aria-label="More for Linear Team"');
+    // Others may not switch it on: no menu for them.
+    const other = render('/integrations/trackers', [{ ...mcpRow, mcp: { enabled: false } }], 'controller:shop');
+    expect(other).not.toContain('aria-label="More for Linear Team"');
   });
 
   it('a stdio server shows its command and node (VM-1058)', () => {
@@ -667,7 +1018,7 @@ describe('webhooks or polling and the API budget (VM-859)', () => {
     },
   };
 
-  it('a card shows how changes arrive and the budget; mirrored git rows get the Webhooks and polling list', () => {
+  it('a card shows how changes arrive and the budget; a mirrored git row has no card', () => {
     const cloud: Integration = {
       ...base,
       id: '01JINT00000000000000000009',
@@ -685,8 +1036,8 @@ describe('webhooks or polling and the API budget (VM-859)', () => {
     expect(html).toContain('polling every 5 min');
     expect(html).toContain('400 of 5,000 requests left · resets ');
     expect(html).toContain('polling waits for the reset');
-    expect(html).toContain('aria-label="Webhooks and polling"');
-    expect(html).toContain('webhooks (they arrive, no polling)');
+    // Its events are in the details of its Git providers row (VM-2789).
+    expect(html).not.toContain('webhooks (they arrive, no polling)');
   });
 
   it('texts, the Poll every check and the settings sent', () => {
@@ -698,6 +1049,10 @@ describe('webhooks or polling and the API budget (VM-859)', () => {
     );
     expect(eventsText({ ...events, mode: 'webhook', active: 'webhook' })).toBe('webhooks only');
     expect(eventsText({ ...events, active: 'off' })).toBe('polling off (interval 0)');
+    expect(branchListsText({})).toBeNull();
+    expect(branchListsText({ branch_lists_cut: ['a/1', 'a/2', 'b/3', 'b/4'] })).toMatch(
+      /^too many branches in a\/1, a\/2, b\/3 and 1 more: /,
+    );
     const hhmm = (iso: string) => iso.slice(11, 16);
     expect(budgetText(events.rate_limit, hhmm)).toBe('400 of 5,000 requests left · resets 14:05');
     expect(budgetText({ ...events.rate_limit, remaining: null, limit: null, reset_at: null }, hhmm)).toBe(
@@ -740,6 +1095,10 @@ describe('provider settings fields in the add/edit dialog (VM-1176)', () => {
       expect.objectContaining({ key: 'project', label: 'Project', required: true }),
       expect.objectContaining({ key: 'pull_robot', required: false }),
     ]);
+    // The secret of that robot (VM-2883).
+    expect(registry.find((c) => c.provider === 'harbor')?.extraSecrets).toEqual([
+      expect.objectContaining({ key: 'pull_secret', label: 'Registry pull token' }),
+    ]);
     expect(registry.find((c) => c.provider === 'oci')?.settings.map((f) => f.key)).toEqual(['namespace']);
     const git = providerChoices('git');
     expect(git.find((c) => c.id === 'codeberg')?.settings.map((f) => f.label)).toEqual(['Owner']);
@@ -747,7 +1106,11 @@ describe('provider settings fields in the add/edit dialog (VM-1176)', () => {
       label: 'Workspace',
       required: true,
     });
-    expect(providerChoices('notify').find((c) => c.provider === 'ntfy')?.settings).toEqual([]);
+    const notify = providerChoices('notify');
+    expect(notify.find((c) => c.provider === 'ntfy')?.settings).toEqual([
+      expect.objectContaining({ key: 'topic', label: 'Topic', required: true }), // VM-2630
+    ]);
+    expect(notify.find((c) => c.provider === 'webhook')?.settings).toEqual([]);
     // A preset's own settings prefill the fields.
     const withPreset = providerChoices('registry', [
       {
@@ -870,6 +1233,11 @@ describe('GitHub App for per-run MCP tokens in the dialogs (VM-1210)', () => {
     expect((giteaChoice?.extraSecrets ?? []).map((f) => f.key)).toEqual(['registry', 'pull_secret']);
     expect(needsIntegrationCard(base)).toBe(false);
     expect(needsIntegrationCard({ ...base, kinds: ['git', 'registry'] })).toBe(true);
+    // The same for a GitLab and the pull token of its registry (VM-2965).
+    const gitlabChoice = providerChoices('git').find((c) => c.provider === 'gitlab');
+    expect((gitlabChoice?.extraSecrets ?? []).map((f) => f.key)).toEqual(['pull_secret']);
+    expect(needsIntegrationCard({ ...base, provider: 'gitlab' })).toBe(false);
+    expect(needsIntegrationCard({ ...base, provider: 'gitlab', kinds: ['git', 'registry'] })).toBe(true);
     // The master's list wins.
     expect(
       extraSecretFieldsOf({
@@ -939,8 +1307,7 @@ describe('mirrored GitHub git providers keep a card on the Git tab (VM-1210)', (
     expect(git).toContain('aria-label="MCP for agents of github"');
     expect(git).toContain('Also listed under Git providers');
     expect(git).toContain('the GitHub App and MCP for agents');
-    expect(git).toContain('>Integrations</h2>');
-    expect(git).not.toContain('Other integrations');
+    expect(git).toContain('>Git integrations</h2>');
     // gitea-lab stays with the panel only.
     expect(git).not.toContain('aria-label="Edit gitea-lab"');
   });

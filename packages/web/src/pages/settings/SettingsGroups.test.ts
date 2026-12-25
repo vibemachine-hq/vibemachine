@@ -120,10 +120,11 @@ describe('How agents work: the Task types block (VM-1841)', () => {
   const of = (id: string) => parts.find((p) => p.id === id)!.rows.map((r) => r.path);
 
   it('splits the section into models, model policy, context limits and task types; every key has its block', () => {
-    expect(parts.map((p) => p.title)).toEqual(['Models', 'Model policy', 'Context limits', 'Task types']);
+    expect(parts.map((p) => p.title)).toEqual(['Models and effort', 'Model rules', 'Context limits', 'Task types']);
     expect(of('task_types')).toEqual([
       'task_types.research.write_paths',
       'task_types.research.max_tasks',
+      'task_types.research.test_verification',
       'task_types.design.write_paths',
       'task_types.design.max_tasks',
       'task_types.design.approval',

@@ -12,18 +12,35 @@ import {
   isProtected,
   REASON_MIN,
   type InboxBulkAction,
-  type InboxBulkResult,
   type InboxItem,
   type InboxType,
 } from '@vibem/shared';
 import { ChevronDown, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
-import { useModal } from '../../ui/useModal.js';
+import { useEffect, useRef, useState } from 'react';
+import { useDiscardGuard } from '../DiscardGuard.js';
 import { errorMessage } from '../../lib/api.js';
 import { toneVar } from '../../ui/kit.js';
 import { Button } from '../controls.js';
-import { actionCounts, checkState, resultText, selectChoices, selectionText, type SelectItem } from './bulk.js';
-import { bulkItemLabel, sendInChunks, type BulkItemLabel, type HeldBulkActions } from './bulk-pending.js';
+import {
+  actionCounts,
+  bulkAnswers,
+  checkState,
+  resultText,
+  selectChoices,
+  selectionText,
+  type SelectItem,
+} from './bulk.js';
+import {
+  bulkItemLabel,
+  retryRequest,
+  sendInChunks,
+  type BulkItemLabel,
+  type BulkOutcome,
+  type BulkRequest,
+  type HeldBulkActions,
+} from './bulk-pending.js';
+import { useBackCloses } from '../../ui/backClose.js';
+import { DialogFrame } from '../../ui/frames.js';
 
 /** A selection checkbox (20 px; the label names what it selects). `mixed` for a head with some cards selected. */
 export function SelectBox({
@@ -33,20 +50,34 @@ export function SelectBox({
 }: {
   state: 'all' | 'some' | 'none';
   label: string;
-  onChange: (on: boolean) => void;
+  /** `shift`: Shift was held (a range, VM-2825). */
+  onChange: (on: boolean, shift: boolean) => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
+  const shift = useRef(false);
   useEffect(() => {
     if (ref.current) ref.current.indeterminate = state === 'some';
   }, [state]);
   return (
-    <label className="grid size-8 shrink-0 cursor-pointer place-items-center max-md:size-11" data-testid="bulk-check">
+    <label
+      className="grid size-8 shrink-0 cursor-pointer place-items-center max-md:size-11"
+      data-testid="bulk-check"
+      onMouseDown={(e) => {
+        shift.current = e.shiftKey;
+        // Shift-click would select the text between the two rows.
+        if (e.shiftKey) e.preventDefault();
+      }}
+      onKeyDown={(e) => (shift.current = e.shiftKey)}
+    >
       <input
         ref={ref}
         type="checkbox"
         aria-label={label}
         checked={state === 'all'}
-        onChange={() => onChange(state !== 'all')}
+        onChange={() => {
+          onChange(state !== 'all', shift.current);
+          shift.current = false;
+        }}
         className="size-[18px] cursor-pointer accent-[var(--ac)]"
       />
     </label>
@@ -126,7 +157,7 @@ export function useBulkApply() {
   const qc = useQueryClient();
   return useMutation({
     // In pieces of at most INBOX_BULK_MAX ids (VM-2068).
-    mutationFn: (v: { action: InboxBulkAction; ids: string[]; reason?: string }) => sendInChunks(v),
+    mutationFn: (v: BulkRequest) => sendInChunks(v),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['inbox'] });
       void qc.invalidateQueries({ queryKey: ['tasks'] });
@@ -162,8 +193,8 @@ export function BulkBar({
   /** The held batch (VM-1055): a confirmed action waits the bulk undo window before it is sent. */
   bulk: Pick<HeldBulkActions, 'hold' | 'held'>;
   /** The last sent batch's per-item result (kept by the inbox: it arrives after the undo window). */
-  result: InboxBulkResult | null;
-  setResult: (r: InboxBulkResult | null) => void;
+  result: BulkOutcome | null;
+  setResult: (r: BulkOutcome | null) => void;
 }) {
   const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState<InboxBulkAction | null>(null);
@@ -173,6 +204,7 @@ export function BulkBar({
   const counts = actionCounts(items);
   const choices = selectChoices(visible, typeLabel).filter((c) => c.ids.length > 0);
   const menuRef = useRef<HTMLDivElement>(null);
+  useBackCloses(menu, () => setMenu(false));
   useEffect(() => {
     if (!menu) return;
     const close = (e: MouseEvent) => {
@@ -198,18 +230,15 @@ export function BulkBar({
     selection.only([]);
   };
 
-  const run = (action: InboxBulkAction, ids: string[], reason?: string) =>
-    apply.mutate(
-      { action, ids, ...(reason ? { reason } : {}) },
-      {
-        onSuccess: (r) => {
-          setResult(r);
-          setConfirm(null);
-          // What failed stays selected for Retry; the rest leaves the selection.
-          selection.only(r.results.filter((x) => x.outcome === 'failed').map((x) => x.id));
-        },
+  const retry = (failed: BulkOutcome) =>
+    apply.mutate(retryRequest(failed), {
+      onSuccess: (r) => {
+        setResult(r);
+        setConfirm(null);
+        // What failed stays selected for Retry; the rest leaves the selection.
+        selection.only(retryRequest(r).ids);
       },
-    );
+    });
 
   return (
     <div
@@ -306,13 +335,8 @@ export function BulkBar({
               <span className="text-tx3">{result.results.find((r) => r.outcome === 'failed')?.message ?? ''}</span>
               <button
                 type="button"
-                className="font-semibold text-ac hover:underline max-md:min-h-11"
-                onClick={() =>
-                  run(
-                    result.action,
-                    result.results.filter((r) => r.outcome === 'failed').map((r) => r.id),
-                  )
-                }
+                className="font-semibold text-blue hover:underline max-md:min-h-11"
+                onClick={() => retry(result)}
               >
                 Retry
               </button>
@@ -345,7 +369,7 @@ const DOES: Record<InboxBulkAction, string> = {
 
 /**
  * The confirmation (design VM-928 artboard 10): "Apply 'Accept recommended' to 11 of 12 items?", one row per type
- * with what happens (the options it picks) and the skipped rows with why. *Resolve…* asks for one reason here.
+ * with what happens (the answer, or each item's own when they differ) and the skipped rows with why. *Resolve…* asks for one reason here.
  */
 export function BulkConfirmDialog({
   action,
@@ -364,140 +388,123 @@ export function BulkConfirmDialog({
   onCancel: () => void;
   onApply: (reason: string | undefined) => void;
 }) {
-  const id = useId();
   const [reason, setReason] = useState('');
-  const modalRoot = useRef<HTMLDivElement>(null);
-  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
-  useModal(modalRoot);
+  const { requestClose, question } = useDiscardGuard({ dirty: !!reason.trim(), what: 'the reason', onClose: onCancel });
   const summary = bulkSummary(items, action, action === 'resolve' ? reason : null);
   const protectedCount = action === 'resolve' ? items.filter((i) => isProtected(i)).length : 0;
-  const optionLabel = (type: InboxType, key: string) => {
-    const opt = items.find((i) => i.type === type)?.options.find((o) => o.key === key);
-    return opt ? opt.label : key;
-  };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
   const short = protectedCount > 0 && reason.trim().length > 0 && reason.trim().length < REASON_MIN;
 
   return (
-    <div
-      ref={modalRoot}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 max-md:items-end max-md:p-0"
-      style={{ background: 'var(--scrim)' }}
-    >
-      <button
-        type="button"
-        aria-label="Close"
-        tabIndex={-1}
-        className="absolute inset-0 cursor-default"
-        onClick={onCancel}
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={id}
+    <>
+      <DialogFrame
+        title={`Apply “${INBOX_BULK_LABELS[action]}” to ${summary.apply} of ${items.length} ${items.length === 1 ? 'item' : 'items'}?`}
+        size="form"
+        onClose={requestClose}
+        closeLabel="Cancel"
         data-testid="bulk-confirm"
-        className="relative flex max-h-full w-full max-w-[560px] flex-col rounded-lg border border-bd bg-s1 text-tx shadow-lg max-md:max-h-[92dvh] max-md:max-w-none max-md:rounded-t-[14px] max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0"
+        bodyClass="flex flex-col gap-3"
+        error={
+          error ? (
+            <p role="alert" className="shrink-0 px-4 pb-2 text-[12px] break-words text-red">
+              {error}
+            </p>
+          ) : null
+        }
+        actions={
+          <>
+            <Button onClick={requestClose}>Cancel</Button>
+            <Button
+              kind="primary"
+              disabled={busy || summary.apply === 0}
+              onClick={() => onApply(reason.trim() ? reason.trim() : undefined)}
+            >
+              {busy ? 'Applying…' : `${INBOX_BULK_LABELS[action]} · ${summary.apply}`}
+            </Button>
+          </>
+        }
       >
-        <div className="mx-auto mt-2 hidden h-1 w-10 shrink-0 rounded-full bg-s3 max-md:block" aria-hidden />
-        <header className="flex shrink-0 items-start gap-3 border-b border-bd px-4 py-3">
-          <h2 id={id} className="min-w-0 flex-1 text-[15px] leading-snug font-[650] break-words">
-            {`Apply “${INBOX_BULK_LABELS[action]}” to ${summary.apply} of ${items.length} ${items.length === 1 ? 'item' : 'items'}?`}
-          </h2>
-          <button
-            type="button"
-            aria-label="Cancel"
-            onClick={onCancel}
-            className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
-          >
-            <X size={16} aria-hidden />
-          </button>
-        </header>
-        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3 text-[13px]">
-          <table className="w-full table-fixed border-collapse text-[13px]" data-testid="bulk-summary">
-            <thead className="sr-only">
-              <tr>
-                <th>Type</th>
-                <th>Count</th>
-                <th>What happens</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.rows.flatMap((r) => {
-                const rows = [];
-                if (r.apply) {
-                  rows.push(
-                    <tr key={`${r.type}-apply`} className="border-b border-bd align-top">
-                      <td className="w-[38%] py-1.5 pr-2 break-words">{typeLabel(r.type)}</td>
-                      <td className="w-10 py-1.5 pr-2 font-mono font-semibold">{r.apply}</td>
-                      <td className="py-1.5 break-words text-tx2">
-                        {action === 'accept_recommended' || (action === 'acknowledge' && r.options.length)
-                          ? `${DOES.accept_recommended} ${r.options.map((o) => optionLabel(r.type, o)).join(', ')}`
+        <table className="w-full table-fixed border-collapse text-[13px]" data-testid="bulk-summary">
+          <thead className="sr-only">
+            <tr>
+              <th>Type</th>
+              <th>Count</th>
+              <th>What happens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {summary.rows.flatMap((r) => {
+              const rows = [];
+              if (r.apply) {
+                const answers = bulkAnswers(items, action, r.type);
+                // One answer for all is said once; different ones are listed with their item (VM-2656).
+                const differ = new Set(answers.map((a) => a.answer)).size > 1;
+                rows.push(
+                  <tr key={`${r.type}-apply`} className={`align-top ${differ ? '' : 'border-b border-bd'}`}>
+                    <td className="w-[38%] py-1.5 pr-2 break-words">{typeLabel(r.type)}</td>
+                    <td className="w-10 py-1.5 pr-2 font-mono font-semibold">{r.apply}</td>
+                    <td className="py-1.5 break-words text-tx2">
+                      {differ
+                        ? 'each answered with:'
+                        : answers.length
+                          ? `${DOES.accept_recommended} ${answers[0]!.answer}`
                           : DOES[action]}
+                    </td>
+                  </tr>,
+                );
+                if (differ) {
+                  rows.push(
+                    <tr key={`${r.type}-answers`} className="border-b border-bd">
+                      <td colSpan={3} className="pb-2">
+                        <ul data-testid="bulk-answers" className="flex flex-col gap-1.5 border-l-2 border-bd pl-2.5">
+                          {answers.map((a) => (
+                            <li key={a.id} className="min-w-0 [overflow-wrap:anywhere]">
+                              <span className="text-tx3">{`${a.title} → `}</span>
+                              <span className="font-semibold">{a.answer}</span>
+                            </li>
+                          ))}
+                        </ul>
                       </td>
                     </tr>,
                   );
                 }
-                if (r.skip) {
-                  rows.push(
-                    <tr key={`${r.type}-skip`} className="border-b border-bd bg-s2 align-top text-tx3">
-                      <td className="py-1.5 pr-2 pl-1 break-words">{typeLabel(r.type)}</td>
-                      <td className="py-1.5 pr-2 font-mono">{r.skip}</td>
-                      <td className="py-1.5 break-words">{`skipped: ${r.why.join('; ')}`}</td>
-                    </tr>,
-                  );
-                }
-                return rows;
-              })}
-            </tbody>
-          </table>
-          {action === 'resolve' ? (
-            <label className="flex flex-col gap-1">
-              <span className="text-[12px] text-tx2">
-                {protectedCount
-                  ? `Reason (needed for ${protectedCount} gated ${protectedCount === 1 ? 'approval or owner check' : 'approvals and owner checks'}, at least ${REASON_MIN} characters)`
-                  : 'Reason (optional, noted on each item)'}
-              </span>
-              <textarea
-                value={reason}
-                rows={3}
-                aria-invalid={short || undefined}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Why these items are not needed any more"
-                className={`w-full min-w-0 resize-y rounded-md border bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px] ${
-                  short ? 'border-red' : 'border-bd focus:border-ac'
-                }`}
-              />
-            </label>
-          ) : null}
-          {action === 'accept_recommended' || action === 'resolve' ? (
-            <p className="text-[12px] text-tx3">Gated approvals and owner checks are never approved in bulk.</p>
-          ) : null}
-        </div>
-        {error ? (
-          <p role="alert" className="shrink-0 px-4 pb-2 text-[12px] break-words text-red">
-            {error}
-          </p>
+              }
+              if (r.skip) {
+                rows.push(
+                  <tr key={`${r.type}-skip`} className="border-b border-bd bg-s2 align-top text-tx3">
+                    <td className="py-1.5 pr-2 pl-1 break-words">{typeLabel(r.type)}</td>
+                    <td className="py-1.5 pr-2 font-mono">{r.skip}</td>
+                    <td className="py-1.5 break-words">{`skipped: ${r.why.join('; ')}`}</td>
+                  </tr>,
+                );
+              }
+              return rows;
+            })}
+          </tbody>
+        </table>
+        {action === 'resolve' ? (
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] text-tx2">
+              {protectedCount
+                ? `Reason (needed for ${protectedCount} gated ${protectedCount === 1 ? 'approval or owner check' : 'approvals and owner checks'}, at least ${REASON_MIN} characters)`
+                : 'Reason (optional, noted on each item)'}
+            </span>
+            <textarea
+              value={reason}
+              rows={3}
+              aria-invalid={short || undefined}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Why these items are not needed any more"
+              className={`w-full min-w-0 resize-y rounded-md border bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px] ${
+                short ? 'border-red' : 'border-bd focus:border-ac'
+              }`}
+            />
+          </label>
         ) : null}
-        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-bd px-4 py-3 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
-          <Button onClick={onCancel}>Cancel</Button>
-          <Button
-            kind="primary"
-            disabled={busy || summary.apply === 0}
-            onClick={() => onApply(reason.trim() ? reason.trim() : undefined)}
-          >
-            {busy ? 'Applying…' : `${INBOX_BULK_LABELS[action]} · ${summary.apply}`}
-          </Button>
-        </footer>
-      </div>
-    </div>
+        {action === 'accept_recommended' || action === 'resolve' ? (
+          <p className="text-[12px] text-tx3">Gated approvals and owner checks are never approved in bulk.</p>
+        ) : null}
+      </DialogFrame>
+      {question}
+    </>
   );
 }

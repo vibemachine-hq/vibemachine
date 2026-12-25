@@ -14,10 +14,15 @@ import type {
   GpuRequest,
   NodeRunStartMessage,
 } from '@vibem/shared';
+import { gpuName, pickDevices, pickGpus, sharedHolders } from '@vibem/shared';
+
+// Pure picking rules, shared with the web UI's requirements warning (VM-2826).
+export { pickDevices, pickGpus, sharedHolders };
+export { describeGpuRequest, type DeviceShortage } from '@vibem/shared';
 
 export type RunDevice = NonNullable<NodeRunStartMessage['run']['devices']>[number];
 import type { Repositories } from '../db/index.js';
-import { HttpError } from '../errors.js';
+import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 
 export interface DeviceServiceOptions {
@@ -33,158 +38,12 @@ export function deviceKey(kind: DeviceKind, m: DeviceMatch): string {
   return [kind, m.vendor ?? '', m.product ?? '', m.serial ? `s:${m.serial}` : `p:${m.path ?? ''}`].join('|');
 }
 
-/** Why a node cannot give a run the devices it requires (first missing label). */
-export interface DeviceShortage {
-  label: string;
-  reason: 'device_unavailable' | 'device_locked';
-  /** `no device has that label`, `it is not plugged in`, `it is in use by run …`. */
-  why: string;
-  run_id?: string;
-}
-
-/**
- * The devices of one node a run gets for its required labels (task 519; shared by dispatch, placement and next-task
- * selection, VM-2): per label (case-insensitive) an exposed, connected device the project may use (`all_projects` or
- * listed in `allowed_projects`) that no other active run holds (`exclusive` + `lock_run_id`; a lock of an ended run is
- * stale). `runId` = the run asking (its own locks are free); null = a run that does not exist yet.
- */
-export function pickDevices(
-  all: readonly Device[],
-  labels: readonly string[],
-  projectId: string,
-  runId: string | null,
-  runActive?: (runId: string) => boolean,
-): { picked: Device[] } | { short: DeviceShortage } {
-  const wanted = [...new Set(labels.map((l) => l.trim().toLowerCase()).filter(Boolean))];
-  const picked: Device[] = [];
-  for (const label of wanted) {
-    const candidates = all.filter((d) => d.label.trim().toLowerCase() === label);
-    const allowed = candidates.filter((d) => d.all_projects || d.allowed_projects.includes(projectId));
-    const usable = allowed.filter((d) => d.expose && d.connected && d.dev_path);
-    if (!usable.length) {
-      const why = !candidates.length
-        ? 'no device has that label'
-        : !allowed.length
-          ? 'it is not allowed for this project'
-          : allowed.some((d) => !d.expose)
-            ? 'it is not exposed'
-            : 'it is not plugged in';
-      return { short: { label, reason: 'device_unavailable', why } };
-    }
-    const free = usable.find(
-      (d) => !d.exclusive || !d.lock_run_id || d.lock_run_id === runId || !runActive?.(d.lock_run_id),
-    );
-    if (!free) {
-      const holder = usable[0]!.lock_run_id!;
-      return { short: { label, reason: 'device_locked', why: `it is in use by run ${holder}`, run_id: holder } };
-    }
-    picked.push(free);
-  }
-  return { picked };
-}
-
-/** `1 nvidia GPU with ≥ 8192 MB VRAM` — a GPU request in words. */
-export function describeGpuRequest(req: GpuRequest): string {
-  const vram = Math.max(req.min_vram_mb ?? 0, req.vram_mb ?? 0);
-  return `${req.count}${req.vendor ? ` ${req.vendor}` : ''} GPU${req.count === 1 ? '' : 's'}${vram ? ` with ≥ ${vram} MB VRAM` : ''}`;
-}
-
-/** The runs on a shared GPU that are still active (an ended run's entry is stale). */
-export function sharedHolders(d: Device, runId: string | null, runActive?: (runId: string) => boolean): string[] {
-  return d.shared_run_ids.filter((id) => id !== runId && (runActive ? runActive(id) : true));
-}
-
-/**
- * The GPUs of one node a run gets for its request (task VM-271; shared by placement and dispatch): `count` devices of
- * kind `gpu` of the vendor and with the VRAM asked for that the run's project may use, exposed, plugged in, usable on
- * this node (`gpu.unavailable` null), and free: an `exclusive` GPU when no other active run holds its lock, a `shared`
- * one while fewer than `max_shared_runs` (default 1) other active runs use it. Free GPUs are taken in index order,
- * exclusive ones before shared ones only when they tie on index. `runId` = the run asking (what it holds is free);
- * null = a run that does not exist yet. The shortage says why, naming the first reason that left too few GPUs.
- */
-export function pickGpus(
-  all: readonly Device[],
-  req: GpuRequest,
-  projectId: string,
-  runId: string | null,
-  runActive?: (runId: string) => boolean,
-): { picked: Device[] } | { short: string } {
-  const want = describeGpuRequest(req);
-  let left = all.filter((d) => d.kind === 'gpu');
-  const steps: [string, (d: Device) => boolean][] = [
-    ['no GPU', () => true],
-    [`not ${req.vendor}`, (d) => !req.vendor || d.gpu?.vendor === req.vendor],
-    [
-      'too little VRAM',
-      (d) => {
-        const need = Math.max(req.min_vram_mb ?? 0, req.vram_mb ?? 0);
-        return !need || (d.gpu?.vram_mb ?? 0) >= need;
-      },
-    ],
-    ['not allowed for this project', (d) => d.all_projects || d.allowed_projects.includes(projectId)],
-    ['not exposed', (d) => d.expose],
-    ['not plugged in', (d) => d.connected && !!d.dev_path],
-    ['unusable here', (d) => !d.gpu?.unavailable],
-  ];
-  for (const [why, keep] of steps) {
-    const next = left.filter(keep);
-    if (next.length < req.count) {
-      const dropped = left.filter((d) => !keep(d));
-      const detail =
-        why === 'unusable here'
-          ? dropped
-              .map((d) => d.gpu?.unavailable)
-              .filter(Boolean)
-              .slice(0, 2)
-              .join('; ')
-          : '';
-      const plural = (n: number) => `${n} GPU${n === 1 ? '' : 's'}`;
-      return {
-        short: `needs ${want}: ${
-          why === 'no GPU'
-            ? left.length
-              ? `the node has only ${plural(left.length)}`
-              : 'the node has no GPU'
-            : `${dropped.length} of ${plural(left.length)} ${why}${detail ? ` (${detail})` : ''}`
-        }`,
-      };
-    }
-    left = next;
-  }
-  const free = left.filter((d) =>
-    d.share === 'shared'
-      ? sharedHolders(d, runId, runActive).length < (d.max_shared_runs ?? 1)
-      : !d.lock_run_id || d.lock_run_id === runId || !runActive?.(d.lock_run_id),
-  );
-  if (free.length < req.count) {
-    const busy = left.filter((d) => !free.includes(d));
-    const users = busy
-      .slice(0, 3)
-      .map((d) =>
-        d.share === 'shared'
-          ? `${gpuName(d)} shared by ${sharedHolders(d, runId, runActive).length}/${d.max_shared_runs ?? 1} runs`
-          : `${gpuName(d)} in use by run ${d.lock_run_id}`,
-      );
-    return { short: `needs ${want}: ${free.length ? `only ${free.length} free` : 'none free'} (${users.join('; ')})` };
-  }
-  const order = (d: Device) => d.gpu?.index ?? Number.MAX_SAFE_INTEGER;
-  const picked = [...free]
-    .sort((a, b) => order(a) - order(b) || Number(a.share === 'shared') - Number(b.share === 'shared'))
-    .slice(0, req.count);
-  return { picked };
-}
-
 /**
  * GPUs on a node that runs could get (task VM-18): exposed, plugged in and usable here. Placement steers runs that
  * ask for no GPU away from such nodes, so GPU runs find them free.
  */
 export function spareGpus(all: readonly Device[]): number {
   return all.filter((d) => d.kind === 'gpu' && d.expose && d.connected && !!d.dev_path && !d.gpu?.unavailable).length;
-}
-
-/** `gpu0` or the owner's label. */
-function gpuName(d: Device): string {
-  return d.label || (d.gpu?.index != null ? `gpu${d.gpu.index}` : d.name || d.id);
 }
 
 /**
@@ -398,9 +257,9 @@ export class DeviceService {
   }
 
   /** `PATCH /nodes/:id/devices/:dev` (owner): label, expose, exclusive, protect, the projects that may use it. */
-  patch(nodeRef: string, devId: string, body: DevicePatch, actor: string): Device {
+  patch(nodeRef: string, devId: string, body: DevicePatch, actor: string, ifMatch?: number[]): Device {
     const node = this.node(nodeRef);
-    const d = this.resolve(node.id, devId);
+    const d = checkVersion(this.resolve(node.id, devId), ifMatch);
     const label = body.label?.trim();
     if (label !== undefined && label.length > 100) throw HttpError.badRequest('label: at most 100 characters');
     if ((body.share !== undefined || body.max_shared_runs !== undefined) && d.kind !== 'gpu') {

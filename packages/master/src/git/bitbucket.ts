@@ -13,7 +13,7 @@
  * project's secret (`X-Hub-Signature`, VM-1162).
  */
 import type { FetchLike } from './fetch.js';
-import { fetchFailure } from './fetch.js';
+import { fetchFailure, followSameOrigin } from './fetch.js';
 import {
   blobSha,
   DEFAULT_AUTHOR,
@@ -104,9 +104,15 @@ interface BbPull {
   state: string;
   links?: { html?: { href?: string } };
   /** `repository` is null once the source repo is gone. */
-  source?: { branch?: { name?: string }; repository?: { full_name?: string } | null };
+  source?: {
+    branch?: { name?: string };
+    commit?: { hash?: string } | null;
+    repository?: { full_name?: string } | null;
+  };
   destination?: { branch?: { name?: string }; repository?: { full_name?: string } | null };
   merge_commit?: { hash?: string } | null;
+  summary?: { raw?: string } | null;
+  author?: { nickname?: string; display_name?: string } | null;
   participants?: {
     user?: { uuid?: string; nickname?: string; display_name?: string };
     state?: string | null;
@@ -162,6 +168,8 @@ interface Page<T> {
 interface Opts {
   body?: unknown;
   allow?: number[];
+  /** Follow the redirect of a renamed repo within the API's origin. */
+  follow?: boolean;
 }
 
 export class BitbucketProvider implements GitProvider {
@@ -258,6 +266,11 @@ export class BitbucketProvider implements GitProvider {
     return toRemote(res.body, await this.isEmpty(name));
   }
 
+  async resolveRepo(name: string): Promise<RemoteRepo | null> {
+    const res = await this.request<BbRepo>('GET', this.repoPath(name), { allow: [404], follow: true });
+    return res.status === 404 || !res.body ? null : toRemote(res.body, false);
+  }
+
   async deleteRepo(name: string): Promise<boolean> {
     const res = await this.request('DELETE', this.repoPath(name), { allow: [404] });
     return res.status !== 404;
@@ -349,11 +362,22 @@ export class BitbucketProvider implements GitProvider {
     throw new GitProviderError('invalid', `Bitbucket refused the tag ${input.name}${serverMessage(r.body)}`, r.status);
   }
 
-  /** The CI checks of the commit `ref` names (task VM-1367): its build statuses (Pipelines and other apps). */
-  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+  /**
+   * The CI checks of the commit `ref` names (task VM-1367): its build statuses (Pipelines and other apps), all of them
+   * or an error (VM-2904).
+   */
+  async commitChecks(name: string, ref: string, opts: { partial?: boolean } = {}): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
     if (!sha) return null;
-    const statuses = await this.pages<BbStatus>(`${this.repoPath(name)}/commit/${sha}/statuses`);
+    const { items: statuses, complete } = await this.readPages<BbStatus>(
+      `${this.repoPath(name)}/commit/${sha}/statuses`,
+    );
+    if (!complete && !opts.partial) {
+      throw new GitProviderError(
+        'unavailable',
+        `${ref} has more build statuses on Bitbucket than the ${statuses.length} read: not all of them were read`,
+      );
+    }
     return { sha, checks: statuses.map(bbCheck) };
   }
 
@@ -467,21 +491,34 @@ export class BitbucketProvider implements GitProvider {
 
   async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
     const r = await this.request<BbPull>('GET', `${this.repoPath(name)}/pullrequests/${number}`, { allow: [404] });
-    return r.status === 404 || !r.body ? null : toPull(r.body);
+    return r.status === 404 || !r.body
+      ? null
+      : {
+          ...toPull(r.body),
+          body: r.body.summary?.raw ?? '',
+          ...(r.body.source?.commit?.hash ? { headSha: r.body.source.commit.hash } : {}),
+        };
   }
 
   /** One page, newest first; `closed` = merged, declined and superseded. */
   async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
     const limit = pullListLimit(opts.limit);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
     const states =
       opts.state === 'closed'
         ? ['MERGED', 'DECLINED', 'SUPERSEDED']
         : opts.state === 'all'
           ? ['OPEN', 'MERGED', 'DECLINED', 'SUPERSEDED']
           : ['OPEN'];
-    const query = `${states.map((s) => `state=${s}`).join('&')}&sort=-created_on&pagelen=${limit}`;
+    const query = `${states.map((s) => `state=${s}`).join('&')}&sort=-created_on&pagelen=${limit}&page=${page}`;
     const r = await this.request<Page<BbPull>>('GET', `${this.repoPath(name)}/pullrequests?${query}`);
     return (r.body?.values ?? []).map(toPull).slice(0, limit);
+  }
+
+  async commentPullRequest(name: string, number: number, body: string): Promise<void> {
+    await this.request('POST', `${this.repoPath(name)}/pullrequests/${number}/comments`, {
+      body: { content: { raw: body } },
+    });
   }
 
   /**
@@ -746,15 +783,22 @@ export class BitbucketProvider implements GitProvider {
 
   /** A paged list, following `next` (on the API host only), at most 10 pages of 100. */
   private async pages<T>(path: string): Promise<T[]> {
+    return (await this.readPages<T>(path)).items;
+  }
+
+  /** {@link pages}, and whether that was the whole list: Bitbucket named no further page. */
+  private async readPages<T>(path: string): Promise<{ items: T[]; complete: boolean }> {
     const out: T[] = [];
+    let complete = false;
     let next: string | undefined = `${path}${path.includes('?') ? '&' : '?'}pagelen=100`;
     for (let i = 0; i < 10 && next; i++) {
       const r: JsonResponse<Page<T>> = await this.request<Page<T>>('GET', next);
       out.push(...(r.body?.values ?? []));
       const n = r.body?.next;
+      complete = !!r.body && !n;
       next = n && n.startsWith(`${BITBUCKET_API}/`) ? n.slice(BITBUCKET_API.length) : undefined;
     }
-    return out;
+    return { items: out, complete };
   }
 
   private auth(): string {
@@ -774,7 +818,7 @@ export class BitbucketProvider implements GitProvider {
     }
     return jsonRequest<T>({
       label: 'Bitbucket',
-      fetch: this.fetchFn,
+      fetch: opts.follow ? followSameOrigin(this.fetchFn) : this.fetchFn,
       timeoutMs: this.timeoutMs,
       url: `${BITBUCKET_API}${path}`,
       method,
@@ -825,6 +869,7 @@ function numericId(s: string): number {
 
 function toPull(p: BbPull): PullRequestInfo {
   const merged = p.state === 'MERGED';
+  const author = p.author?.nickname ?? p.author?.display_name;
   return {
     number: p.id,
     url: p.links?.html?.href ?? '',
@@ -833,6 +878,7 @@ function toPull(p: BbPull): PullRequestInfo {
     head: p.source?.branch?.name ?? '',
     base: p.destination?.branch?.name ?? '',
     mergeSha: merged ? (p.merge_commit?.hash ?? null) : null,
+    ...(author ? { author } : {}),
   };
 }
 

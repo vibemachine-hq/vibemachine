@@ -25,14 +25,29 @@ describe('controller chat (task 406)', () => {
     expect(sessionHint(null)).toMatch(/first message starts/);
     expect(sessionHint(null, null, true)).toBe('Your next message starts a new session.');
     expect(sessionHint(run({ status: 'starting' }))).toMatch(/starting/);
+    // Whether the node is connected is not read (VM-2628): no promise about the next message.
+    expect(sessionHint(run({ status: 'idle' }), null, false, 'failed')).toContain('Could not read whether');
+    expect(sessionHint(run({ status: 'running' }), null, false, 'loading')).toBe('Loading the session…');
     expect(sessionHint(run({ status: 'running' }))).toMatch(/straight into the session/);
-    expect(sessionHint(run({ status: 'idle' }))).toMatch(/^Sleeping — it wakes on your next message/);
+    expect(sessionHint(run({ status: 'idle', session_ref: 'S1' }))).toMatch(
+      /^Sleeping — it wakes on your next message/,
+    );
+    // Nothing to resume (VM-2631): the master refuses a chat's next message; a controller starts over with it.
+    expect(sessionHint(run({ status: 'idle', session_ref: null, mode: 'chat' }))).toMatch(
+      /can't wake.*start a new chat/,
+    );
+    expect(sessionHint(run({ status: 'idle', session_ref: null, mode: 'controller' }))).toMatch(/starts a new one/);
     expect(sessionHint(run({ status: 'stopped' }))).toMatch(/starts a new one/);
     // Its node is unreachable (task 430): say so instead of promising delivery.
     expect(sessionHint(run({ status: 'running' }), 'pi')).toBe(
       'Node pi is not connected — messages reach the session once it is back.',
     );
     expect(sessionHint(run({ status: 'stopped' }), 'pi')).toMatch(/starts a new one/);
+    // Simple mode's words (VM-2977).
+    expect(sessionHint(run({ status: 'idle' }), 'pi', false, null, true)).toBe(
+      'Machine pi is offline — your message waits until it is back.',
+    );
+    expect(sessionHint(run({ status: 'idle' }), null, false, 'failed', true)).toContain('the session’s machine is');
   });
 
   it('follows a session the platform started in place of the shown one (VM-453)', () => {
@@ -125,7 +140,7 @@ describe('controller chat (task 406)', () => {
   });
 
   it('renders the intro without a session and the state with one', () => {
-    const render = (data: Run | null, refresh?: () => Promise<Run>) => {
+    const render = (data: Run | null) => {
       const c = new QueryClient();
       c.setQueryData(['controller', 'global'], data);
       if (data) {
@@ -137,7 +152,6 @@ describe('controller chat (task 406)', () => {
             queryKey={['controller', 'global']}
             load={() => Promise.reject(new Error('unused'))}
             send={() => Promise.reject(new Error('unused'))}
-            {...(refresh ? { refresh } : {})}
             scope="controller:global"
             intro={<p>Describe a project</p>}
             placeholder="Describe"
@@ -148,28 +162,18 @@ describe('controller chat (task 406)', () => {
     const empty = render(null);
     expect(empty).toContain('Describe a project');
     expect(empty).toContain('controller:global');
-    const idle = render(run({ status: 'idle' }));
+    const idle = render(run({ status: 'idle', session_ref: 'S1' }));
     expect(idle).toContain('wakes on your next message');
-    // An idle session reads 'sleeping' and offers no Sleep; a running one does (task VM-957).
+    // An idle session reads 'sleeping' (task VM-957).
     expect(idle).toContain('>sleeping<');
-    expect(idle).not.toContain('aria-label="Sleep"');
-    const running = render(run({ status: 'running' }));
-    expect(running).toContain('aria-label="Sleep"');
-    // Narrow cards (phones) reach Sleep through the session menu (task VM-967); with no action there is no menu.
-    expect(running).toContain('aria-label="Session actions"');
-    expect(idle).not.toContain('Session actions');
+    // The actions and the session's facts are in one menu (tasks VM-967, VM-2766); without a session there is none.
+    expect(idle).toContain('aria-label="Session actions"');
+    expect(empty).not.toContain('Session actions');
     // The model sits in the composer's toolbar (task VM-70), the provider in its title.
     expect(idle).toMatch(/title="claude claude-haiku-5-5"[^>]*>.*claude-haiku-5-5/);
     expect(idle).not.toContain('Describe a project');
     // While a session starts the box waits (409 controller_starting otherwise).
     expect(render(run({ status: 'starting' }))).toMatch(/<button[^>]*type="submit"[^>]*disabled=""/);
-    // Refresh (task 78) is offered for a running or idle session only, and only where the page can refresh.
-    const refresh = () => Promise.reject(new Error('unused'));
-    expect(render(run({ status: 'idle' }), refresh)).toContain('aria-label="Fresh context"');
-    expect(render(run({ status: 'running' }), refresh)).toContain('aria-label="Fresh context"');
-    expect(render(run({ status: 'starting' }), refresh)).not.toContain('Fresh context');
-    expect(render(null, refresh)).not.toContain('Fresh context');
-    expect(idle).not.toContain('Fresh context');
   });
 
   it("before the first message: the next session's model chip, the hint before the scope, unbroken inline code (VM-708)", () => {
@@ -218,7 +222,7 @@ describe('controller chat (task 406)', () => {
     expect(html).toContain('[&amp;_code[data-wrap]]:[overflow-wrap:anywhere]');
   });
 
-  it('keeps the session in one sticky status bar: state tooltip, context meter, icon actions (VM-76)', () => {
+  it('keeps the session in one sticky status bar: state tooltip, context meter (VM-76)', () => {
     const c = new QueryClient();
     const r = run({
       status: 'running',
@@ -248,7 +252,6 @@ describe('controller chat (task 406)', () => {
     // assumed 200k, VM-1679) is the limit, and past it the bar explains when the refresh happens and offers it now.
     expect(html).toMatch(/165k<span[^>]*> \/ 160k<\/span>/);
     expect(html).toContain('text-yellow');
-    expect(html).toMatch(/aria-label="Fresh context"[^>]*><svg/);
     expect(html).toContain('Context past the refresh threshold (160k)');
     expect(html).toContain('A running session is never cut off');
     expect(html).toContain('Fresh context now');
@@ -266,6 +269,14 @@ describe('controller chat (task 406)', () => {
       'text-yellow',
     );
     expect(renderToString(<ContextMeter used={192_000} window={200_000} threshold={160_000} />)).toContain('text-red');
+    // Narrow cards (phones) show it only from 80 % or past the threshold (VM-2766).
+    const narrow = (used: number, threshold = 190_000) =>
+      renderToString(<ContextMeter used={used} window={200_000} threshold={threshold} />).includes(
+        'hidden @md:inline-flex',
+      );
+    expect(narrow(158_000)).toBe(true);
+    expect(narrow(160_000)).toBe(false);
+    expect(narrow(90_000, 80_000)).toBe(false);
     // No window known: the threshold is the limit, said so.
     const fallback = renderToString(<ContextMeter used={30_000} window={null} threshold={150_000} source="fallback" />);
     expect(fallback).toMatch(/30k<span[^>]*> \/ 150k<\/span>/);

@@ -29,3 +29,23 @@ export function menuPlacement(
     overflowY: 'auto',
   };
 }
+
+/** Narrowest list under a field: model ids and their hints need it in a table's narrow column. */
+const LIST_MIN_WIDTH = 260;
+
+/**
+ * The same for the list of a field (VM-2811, the model picker): as wide as the field and aligned to its left edge, and
+ * never higher than `maxHeight`.
+ */
+export function listPlacement(
+  field: Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right' | 'width'>,
+  listHeight: number,
+  viewport: { width: number; height: number },
+  bottomInset: number,
+  maxHeight: number,
+): CSSProperties {
+  const { right: _right, ...place } = menuPlacement(field, Math.min(listHeight, maxHeight), viewport, bottomInset);
+  const width = Math.min(Math.max(field.width, LIST_MIN_WIDTH), viewport.width - 2 * EDGE);
+  const left = Math.max(EDGE, Math.min(field.left, viewport.width - EDGE - width));
+  return { ...place, left, width, maxHeight: Math.min(maxHeight, Number(place.maxHeight)) };
+}

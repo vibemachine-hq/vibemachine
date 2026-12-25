@@ -33,6 +33,17 @@ export function reactivateLabel(status: Project['status']): 'Resume' | 'Unarchiv
   return status === 'paused' ? 'Resume' : status === 'archived' ? 'Unarchive' : status === 'done' ? 'Reopen' : null;
 }
 
+/**
+ * A project put away: it starts nothing — no run, schedule, rule, pipeline or chat — until it is active again (SPEC §4.1;
+ * VM-2716). The trash is another matter (`inTrash`): there nothing can be changed at all.
+ */
+export const isPutAway = (project: Pick<Project, 'status'>): boolean =>
+  project.status === 'archived' || project.status === 'done';
+
+/** What the action of `reactivateLabel` is called in a sentence: "until you unarchive it". */
+export const reactivateVerb = (project: Pick<Project, 'status'>): string =>
+  (reactivateLabel(project.status) ?? 'Resume').toLowerCase();
+
 /** Query key of the project behind a route's `:slug` (shared by the project page and the shell, VM-707). */
 export const projectKey = (slug: string) => ['projects', 'one', slug] as const;
 
@@ -48,9 +59,15 @@ export const projectRefQuery = (ref: string) =>
     filter: { ...(ULID_REF.test(ref) ? { id: ref } : { slug: ref }), status: PROJECT_STATUSES.join(',') },
   }) as const;
 
-/** The project behind a route's `:slug`; null = no such project (VM-616: an empty page, not a 404). */
+/**
+ * The project behind a route's `:slug`; null = no such project (VM-616: an empty page, not a 404). Until its own request
+ * answers it is the project of the list, when the sidebar or a page has loaded that (VM-2815).
+ */
 export function useProjectByRef(slug: string, enabled = true) {
+  // Only listens to the list: a phone page has no sidebar and does not load it for this.
+  const listed = useProjects(false).data?.find((p) => p.slug === slug || p.id === slug);
   return useQuery({
+    placeholderData: listed,
     queryKey: projectKey(slug),
     queryFn: async () =>
       ((await api.ops.listProjects({ query: projectRefQuery(slug) })).items[0] ?? null) as Project | null,
@@ -58,8 +75,9 @@ export function useProjectByRef(slug: string, enabled = true) {
   });
 }
 
-export function useProjects() {
+export function useProjects(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: PROJECTS_KEY,
     queryFn: async () => (await api.ops.listProjects({ query: { limit: 200 } })).items as Project[],
     staleTime: 60_000,
@@ -81,6 +99,34 @@ export function useProjectMap(): Map<string, Pick<Project, 'id' | 'slug' | 'name
   const plain = useProjects();
   const all = useAllProjects();
   return new Map([...(plain.data ?? []), ...(all.data ?? [])].map((p) => [p.id, p]));
+}
+
+/** Query key of the projects in the trash. */
+export const trashKey = ['projects', 'trash'] as const;
+
+/** The projects in the trash. */
+export function useTrash(enabled = true) {
+  return useQuery({
+    queryKey: trashKey,
+    enabled,
+    queryFn: async () =>
+      (await api.ops.listProjects({ query: { filter: { status: 'deleted' }, limit: 500 } as never }))
+        .items as Project[],
+  });
+}
+
+/**
+ * Names projects the lists leave out (VM-2546): one in the trash by its name, any other as "deleted project"; undefined
+ * while unknown. The trash is read only when one of `ids` is not among `known`.
+ */
+export function useGoneProjectName(
+  known: ReadonlyMap<string, unknown>,
+  ids: readonly (string | null)[] | undefined,
+): (id: string) => string | undefined {
+  // Until the lists answered every id looks unknown.
+  const settled = useAllProjects().isSuccess;
+  const trash = useTrash(settled && !!ids?.some((id) => id && !known.has(id)));
+  return (id) => trash.data && (trash.data.find((p) => p.id === id)?.name ?? 'deleted project');
 }
 
 /** Where a run of a project opens: the Controller's runs on its page, others under their project. */

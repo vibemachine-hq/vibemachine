@@ -6,9 +6,9 @@ import { useEffect, useRef } from 'react';
  */
 export const ACTIVE_ITEM = '[aria-current="page"], [data-current-tab]';
 
-/** Scrolls `row` sideways so its active item (`ACTIVE_ITEM`) is fully in view; never vertically. */
-export function bringActiveIntoView(row: HTMLElement): void {
-  const el = row.querySelector<HTMLElement>(ACTIVE_ITEM);
+/** Scrolls `row` sideways so its active item is fully in view; never vertically. */
+export function bringActiveIntoView(row: HTMLElement, active: string = ACTIVE_ITEM): void {
+  const el = row.querySelector<HTMLElement>(active);
   if (!el) return;
   const r = row.getBoundingClientRect();
   const e = el.getBoundingClientRect();
@@ -83,10 +83,19 @@ const BROWSER_CLOCK: HoldClock = {
   now: () => performance.now(),
 };
 
+/** Flashes the element a link jumped to; again on a repeated jump. */
+export function flash(el: Element): void {
+  el.classList.remove('vm-flash');
+  void (el as HTMLElement).offsetWidth; // restart the animation
+  el.classList.add('vm-flash');
+}
+
 /**
  * Scrolls `el` into view and keeps it there while the page settles (VM-1374): cards and hints that load above it
  * after the jump (a `?setting=` link opens a long page whose groups arrive one by one) would push it off screen, and
- * the jump looked lost. Every frame the element moved, it is brought back; the hold ends once it has stayed put for
+ * the jump looked lost. Every frame the element moved, it is brought back; so it is when the page (`<main>`) got longer
+ * or shorter: content that loads below makes the room a jump to the last section lacked (VM-2675). The hold ends once
+ * all has stayed put for
  * `quietMs`, after `maxMs`, when it leaves the page, or as soon as the owner scrolls, clicks, touches or types.
  * Returns a function that ends it early (an effect's cleanup).
  */
@@ -109,6 +118,8 @@ export function holdInView(
   holds += 1;
   el.scrollIntoView?.({ block });
   const start = clock.now();
+  const page = el.closest?.('main');
+  let length = page?.scrollHeight;
   let top = el.getBoundingClientRect().top;
   let movedAt = start;
   let frame = 0;
@@ -125,7 +136,8 @@ export function holdInView(
     if (done) return;
     const now = clock.now();
     if (!el.isConnected || now - start >= maxMs || now - movedAt >= quietMs) return stop();
-    if (Math.abs(el.getBoundingClientRect().top - top) > 1) {
+    if (Math.abs(el.getBoundingClientRect().top - top) > 1 || page?.scrollHeight !== length) {
+      length = page?.scrollHeight;
       el.scrollIntoView?.({ block });
       top = el.getBoundingClientRect().top;
       movedAt = now;

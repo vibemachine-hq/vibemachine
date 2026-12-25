@@ -256,6 +256,7 @@ export const laneCommands: Command[] = [
     path: ['lane', 'close'],
     summary: 'close a lane (its open tasks go back to the main stream)',
     args: [{ name: 'lane', required: true }],
+    write: true,
     options: { project: projectOpt, message: { type: 'string', short: 'm', value: '<reason>', description: 'why' } },
     async run(ctx) {
       const reason = ctx.str('message');

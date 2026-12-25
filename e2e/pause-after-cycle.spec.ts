@@ -6,7 +6,7 @@
 import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, check, settle, watch, type Item } from './helpers.js';
+import { api, check, openProjectStatus, settle, watch, type Item } from './helpers.js';
 
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const base = () => process.env.VIBEM_E2E_BASE!;
@@ -66,9 +66,17 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
       await shot(page, info, 'vm945-pause-menu');
 
       await menu.getByRole('menuitem', { name: /Pause after cycle/ }).click();
+      // Expert mode asks what happens to fixes (VM-2846).
+      const ask = page.getByRole('dialog', { name: 'Pause after cycle' });
+      await ask.getByRole('radio', { name: /Fix it before the pause/ }).check();
+      await ask.getByRole('button', { name: 'Pause after cycle' }).click();
+      await expect(ask).toHaveCount(0);
+      // The header keeps one status line (VM-2756): the draining line with Cancel opens on a click.
+      await openProjectStatus(page);
       const line = page.getByTestId('draining');
       await expect(line).toContainText('Draining');
       await expect(line).toContainText(`${task.key} in review, waits for a test run`);
+      await expect(line).toContainText('fixes of this cycle’s tasks');
       await expect(head).toContainText('draining');
       await shot(page, info, 'vm945-draining');
 
@@ -81,12 +89,13 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
       await line.getByRole('button', { name: 'Cancel' }).click();
       await expect(line).toHaveCount(0);
       await expect(head).not.toContainText('draining');
-      await expect(head).toContainText('active');
+      await expect(head.getByTestId('project-headline')).not.toHaveAttribute('data-kind', 'draining');
 
       // Nothing in flight: Pause after cycle pauses at once.
       await post(page, `/tasks/${task.key}/verify`);
       await head.getByRole('button', { name: 'Pause' }).click();
       await page.getByRole('menuitem', { name: /Pause after cycle/ }).click();
+      await ask.getByRole('button', { name: 'Pause after cycle' }).click();
       await expect(head.getByRole('button', { name: 'Resume' })).toBeVisible();
       await expect(head).toContainText('paused');
       await shot(page, info, 'vm945-paused-at-once');
@@ -106,7 +115,7 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
         const head = page.getByTestId('project-head');
         await expect(head).toContainText('paused');
         // Paused stops only automatic starts: the scheduler line says so, and a start by hand stays offered.
-        // (below the sticky head on phones)
+        await openProjectStatus(page);
         await expect(page.locator('#main')).toContainText(
           'automatic runs stopped; manual runs and active runs continue',
         );
@@ -167,6 +176,10 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
       }),
     );
     await page.goto(`${base()}/projects/shop/board`);
+    const line = page.getByTestId('project-headline');
+    await expect(line).toHaveAttribute('data-kind', 'blocked');
+    await expect(line).toContainText('Runs cannot start: ');
+    await openProjectStatus(page);
     const banner = page.getByTestId('project-cannot-start');
     await expect(banner).toBeVisible();
     await expect(banner).toContainText('memory 6656 MB > 6014 MB');
@@ -200,7 +213,7 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
         await settle(page);
         await expect(line).toHaveAttribute('data-kind', 'no_task');
         await expect(line).toContainText('Waiting: no task yet — a run needs one to work on.');
-        await expect(page.getByTestId('project-scheduler-line').filter({ visible: true })).toHaveCount(0);
+        await expect(page.getByTestId('project-headline')).toHaveCount(0);
         await expect(runNow).toBeDisabled();
         await expect(runNow).toHaveAttribute('title', /^Nothing can start: no task yet/);
         await check(page, w, info, `project-blocker-task-${theme}`);
@@ -221,11 +234,11 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
       await expect(line).toHaveAttribute('data-kind', 'no_account');
       await expect(line.getByRole('button', { name: 'Add account' })).toBeVisible();
       await page.unroute(ACCOUNTS);
-      // Seeded projects are unchanged: the scheduler line and an enabled Run now.
+      // Seeded projects are unchanged: the status line and an enabled Run now.
       await page.goto(`${base()}/projects/shop/milestones`);
       await settle(page);
       await expect(line).toHaveCount(0);
-      await expect(page.getByTestId('project-scheduler-line').filter({ visible: true })).toBeVisible();
+      await expect(page.getByTestId('project-headline')).toBeVisible();
       await expect(runNow).toBeEnabled();
       await page.evaluate(() => localStorage.removeItem('vm-theme'));
     },
@@ -233,7 +246,7 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
 
   await step(
     page,
-    'project header: lane and side-slot lines fold into one summary, expand on click, remembered (VM-737)',
+    'project header: one status line; lane and side-slot lines open on a click and close with the section (VM-737, VM-2756)',
     async () => {
       const w = watch(page);
       const design =
@@ -272,21 +285,17 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
       {
         const theme = 'light';
         await page.goto(`${base()}/projects/sync-music/board`);
-        await page.evaluate((t) => {
-          localStorage.setItem('vm-theme', t);
-          localStorage.removeItem('vm-scheduler-lines-open');
-        }, theme);
+        await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
         await page.reload();
         await settle(page);
-        const toggle = page.getByTestId('project-scheduler-toggle').filter({ visible: true });
-        await expect(toggle).toHaveText('1 lane waiting, 3 idle · design waiting');
-        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        const line = page.getByTestId('project-headline');
+        await expect(line).toHaveAttribute('aria-expanded', 'false');
         await expect(page.getByTestId('project-stream-line')).toHaveCount(0);
         await check(page, w, info, `project-scheduler-collapsed-${theme}`);
         // Keyboard: Enter expands; the lines are one line each, the full text in the title.
-        await toggle.focus();
+        await line.focus();
         await page.keyboard.press('Enter');
-        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(line).toHaveAttribute('aria-expanded', 'true');
         await expect(page.getByTestId('project-stream-line')).toHaveCount(4);
         const designLine = page.locator('[data-testid="project-side-line"][data-mode="design"] button');
         await expect(designLine).toHaveAttribute('title', `Design · waiting: ${design}`);
@@ -297,12 +306,12 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
         await designLine.click();
         await expect(designLine).toHaveAttribute('aria-expanded', 'true');
         expect((await designLine.boundingBox())!.height).toBeGreaterThan(box!.height);
-        // Remembered per browser: another project's page and a reload keep it open.
-        await page.goto(`${base()}/projects/shop/board`);
-        await page.goto(`${base()}/projects/sync-music/board`);
-        await settle(page);
+        // Another section starts closed, with its full height; a second click closes the details too.
+        await page.getByRole('navigation', { name: 'Project sections' }).getByRole('link', { name: /^Runs/ }).click();
+        await expect(line).toHaveAttribute('aria-expanded', 'false');
+        await line.click();
         await expect(page.getByTestId('project-stream-line')).toHaveCount(4);
-        await page.getByTestId('project-scheduler-toggle').filter({ visible: true }).click();
+        await line.click();
         await expect(page.getByTestId('project-stream-line')).toHaveCount(0);
       }
     },

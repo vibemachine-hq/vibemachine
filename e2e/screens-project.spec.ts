@@ -1,12 +1,55 @@
 /** Split from screens.spec.ts (VM-1428): the project area. */
 import { expect, loadMs, test, type Page } from './fixtures.js';
 import { join } from 'node:path';
-import { watch, settle, check, api, SHOTS, base, type Item } from './helpers.js';
+import { zip } from '../packages/master/test/folder-archives.js';
+import { fakeCi, FakeIntegrationAdapter, fakeReviews } from '../packages/shared/src/testing/index.js';
+import { watch, openProjectStatus, settle, check, api, SHOTS, base, type Item } from './helpers.js';
 
 /** A former test as one step of its flow; the routes it played back end with it (VM-1436). */
 async function step(page: Page, title: string, body: () => Promise<void>): Promise<void> {
   await test.step(title, body);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+}
+
+/** A repo `shop` on a host that answers its operations from `adapter`: the seeded shop has no repo and no such provider. */
+async function playHost(page: Page, adapter: FakeIntegrationAdapter): Promise<void> {
+  await page.route('**/api/v1/projects/*/repos?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+            version: 1,
+            project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+            name: 'shop',
+            role: 'workspace',
+            remote: 'https://hub.example.com/acme/shop.git',
+            path: '.',
+            default_branch: 'main',
+            merge_to: 'main',
+            readonly: false,
+            push_allow: ['origin'],
+            push_deny: [],
+            agent_branch_pattern: 'vibem/run-{run}',
+            integration: 'direct',
+            issue_sync: false,
+            credential: null,
+            mirrors: [],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/v1/integrations/repo_host/ops?*', (route) =>
+    route.fulfill({ json: { items: adapter.ops.map((o) => ({ ...o, allowed: true })) } }),
+  );
+  await page.route('**/api/v1/integrations/repo_host/ops/*', async (route) => {
+    const name = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    const { args } = route.request().postDataJSON() as { args: Record<string, string | number | boolean> };
+    const op = adapter.ops.find((o) => o.name === name)!;
+    const result = await op.run({ auth: { secret: null } } as never, args, { repo: 'shop' });
+    await route.fulfill({ json: { integration: 'hub', op: name, untrusted: true, result, ms: 1 } });
+  });
 }
 
 test('repos: mirrors, remotes, pull requests and workbench files', async ({ page }, info) => {
@@ -146,7 +189,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         await expect(gates.getByRole('checkbox')).toHaveCount(4);
         await expect(gates).toContainText('Push to public remotes');
         await expect(gates).toContainText('auto pushes to repo mirrors');
-        await expect(gates.getByText('default', { exact: true }).first()).toBeVisible();
+        await expect(gates.locator('[data-provenance]')).toHaveCount(0);
         await check(page, w, info, 'vm870-settings-gates-light');
         await page
           .locator('[data-setting="gates"]')
@@ -155,11 +198,11 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         await expect(pushPublic).toBeChecked();
         await pushPublic.uncheck();
         await gates.getByLabel('Add a custom value to Gated actions').fill('send_email');
-        await gates.getByRole('button', { name: 'Add', exact: true }).click();
+        // Not added with its button: Save takes the typed entry along (VM-2714).
         await page.getByTestId('save-bar').getByRole('button', { name: 'Save' }).click();
         await expect(page.getByTestId('save-bar')).toHaveCount(0);
         expect(await gatesOf()).toEqual(['publish', 'delete_data', 'hardware_write', 'send_email']);
-        await expect(gates.getByText('project', { exact: true }).first()).toBeVisible();
+        await expect(gates.getByText('this project', { exact: true }).first()).toBeVisible();
         await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
         await page.reload();
         await settle(page);
@@ -181,6 +224,131 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     },
   );
 
+  await step(page, 'repos: the push rules of a repo are edited and kept (VM-2831)', async () => {
+    const w = watch(page);
+    const repo = `ruled-${info.project.name}`;
+    const created = await page.request.post(`${base()}/api/v1/projects/shop/repos`, {
+      data: { name: repo, remote: `https://git.example.test/team/${repo}.git` },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    try {
+      await page.goto(`${base()}/projects/shop/settings?section=repos`);
+      await settle(page);
+      const dialog = page.getByRole('dialog');
+      await page.getByRole('button', { name: `Edit ${repo}` }).click();
+      await dialog.getByLabel('Example branch').fill('main');
+      await expect(dialog.getByRole('status')).toContainText('No. Runs push only their own branch');
+      // A branch is no remote: refused at the field, nothing to save.
+      await dialog.getByLabel('Denied remotes').fill('release/*');
+      await expect(dialog.getByRole('alert')).toContainText('not branches');
+      await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+      await dialog.getByLabel('Denied remotes').fill('');
+      await dialog.getByLabel('Allowed remotes').fill('origin');
+      await expect(dialog.getByRole('status')).toContainText('The git server decides');
+      await check(page, w, info, 'vm2831-push-rules');
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog).toHaveCount(0);
+      await page.reload();
+      await settle(page);
+      await page.getByRole('button', { name: `Edit ${repo}` }).click();
+      await expect(dialog.getByLabel('Allowed remotes')).toHaveValue('origin');
+    } finally {
+      await page.request.delete(`${base()}/api/v1/projects/shop/repos/${repo}`);
+    }
+  });
+
+  await step(page, 'repos: the check of a move names a repo the new provider does not host (VM-2832)', async () => {
+    const w = watch(page);
+    // Played back: the seed has no second provider with repos.
+    const provider = {
+      kind: 'gitea',
+      name: 'office',
+      url: 'https://git.example.test',
+      owner: 'team',
+      is_default: false,
+    };
+    await page.route('**/api/v1/git/providers*', async (route) => {
+      const res = await route.fetch();
+      const list = (await res.json()) as { items: object[] };
+      await route.fulfill({
+        response: res,
+        json: { ...list, items: [...list.items, { ...list.items[0], ...provider }] },
+      });
+    });
+    await page.route('**/api/v1/projects/*/git-provider', (route) => {
+      expect(route.request().postDataJSON()).toEqual({ provider: 'office', dry_run: true });
+      const repo = (name: string, hosted: boolean) => ({
+        name,
+        remote: `https://git.example.test/team/${name}.git`,
+        hosted,
+        provider_access_before: true,
+        provider_access: hosted,
+      });
+      return route.fulfill({
+        json: {
+          dry_run: true,
+          from: 'builtin',
+          to: 'office',
+          repos: [repo('shop', true), repo('shop-infra', false)],
+          blocking: ['shop-infra'],
+          links_removed: 0,
+          project: {},
+        },
+      });
+    });
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto(`${base()}/projects/shop/settings?section=repos`);
+      await settle(page);
+      await page.getByRole('button', { name: 'Move to another provider…' }).click();
+      const dialog = page.getByRole('dialog', { name: /to another provider$/ });
+      await dialog.getByLabel('New provider').selectOption('office');
+      await dialog.getByRole('button', { name: 'Check', exact: true }).click();
+      await expect(dialog.getByRole('alert')).toContainText('shop-infra is not on office');
+      await expect(dialog.getByRole('button', { name: 'Move project' })).toHaveCount(0);
+      await check(page, w, info, `vm2832-move-check-${width}`);
+    }
+    await page.unroute('**/api/v1/git/providers*');
+    await page.unroute('**/api/v1/projects/*/git-provider');
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+  await step(page, 'repos: the CI card lists a failed run and opens its log at the first error (VM-2838)', async () => {
+    const w = watch(page);
+    const adapter = new FakeIntegrationAdapter().withCi(fakeCi());
+    await playHost(page, adapter);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto(`${base()}/projects/shop/settings?section=repos`);
+      await settle(page);
+      const card = page.getByRole('group', { name: 'CI of shop' });
+      await card.getByRole('button', { name: /Cart: <i>tax<\/i>.*failure/ }).click();
+      await card.getByRole('button', { name: 'Show the log of test' }).click();
+      const log = card.getByRole('log', { name: 'Log of test' });
+      await expect(log.getByText('FAIL src/cart.test.ts > <b>total</b> adds the tax')).toBeInViewport();
+      await expect(card.getByRole('button', { name: 'Download the log of test' })).toBeVisible();
+      await check(page, w, info, `vm2838-ci-log-${width}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+  await step(page, 'repos: the reviews switch to All and open a pull request of the team (VM-2839)', async () => {
+    const w = watch(page);
+    const adapter = new FakeIntegrationAdapter().withReviews(fakeReviews());
+    await playHost(page, adapter);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto(`${base()}/projects/shop/settings?section=repos&repo=shop`);
+      await settle(page);
+      await expect(page.getByTestId('blocking-rule')).toContainText('Reviewed main');
+      await page.getByRole('radiogroup', { name: 'Which pull requests and issues' }).getByText('All').click();
+      const list = page.getByRole('group', { name: 'All pull requests of shop' });
+      await list.getByRole('button', { name: /#72 Cart: <b>round<\/b> the tax per line/ }).click();
+      await expect(list.getByText('Does it cover <i>refunds</i>?')).toBeVisible();
+      await expect(list.getByRole('region', { name: 'Checks' }).getByText('1 failed')).toBeVisible();
+      await expect(list.getByRole('button', { name: 'Make a task of it…' })).toBeVisible();
+      await check(page, w, info, `vm2839-review-all-${width}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
   await step(page, 'repos: adding an empty remote shows its warning', async () => {
     const w = watch(page);
     await page.route('**/api/v1/projects/*/repos', async (r) => {
@@ -668,6 +836,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
 
       // The task drawer lists the task's pull request and issue.
       await page.goto(`${base()}/projects/shop/board?task=${tasks[1]!.key}`);
+      await page.locator('[aria-label="Task details"] details[data-fold="All fields"] > summary').click();
       const links2 = page.locator('[data-testid="task-git-links"]');
       await expect(links2.getByRole('link', { name: /#12/ })).toHaveAttribute('href', prUrl);
       await expect(links2.getByRole('link', { name: /#31/ })).toBeVisible();
@@ -706,11 +875,13 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     // Shop keeps the default workflow.mode direct; the seeded Sync Music project runs in parallel mode.
     const w = watch(page);
     await page.goto(`${base()}/projects/shop/board`);
+    await openProjectStatus(page);
     const line = page.getByTestId('project-phase-line');
     await expect(line).toHaveAttribute('data-phase', /^(dev|merge|test|idle)$/);
     await expect(line).toContainText(/^(Dev|Merge|Test) phase( · \d+ (min|h)[^:]* of \d+ h)?: \S|^Idle: \S/);
     await check(page, w, info, 'vm1787-project-phase');
     await page.goto(`${base()}/projects/sync-music/board`);
+    await openProjectStatus(page);
     await expect(page.getByTestId('project-scheduler-line').or(page.getByTestId('project-cannot-start'))).toBeVisible();
     await expect(line).toHaveCount(0);
   });
@@ -732,9 +903,43 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     await expect(form.getByRole('textbox', { name: 'Definition of done' })).toHaveValue(`${text}\ndone`);
     await check(page, w, info, 'project-details');
   });
+
+  await step(page, 'memory: an entry is marked as replaced by another, links lead both ways (VM-2837)', async () => {
+    const w = watch(page);
+    // Runs at 1280 and 390 px: entries of their own.
+    const add = async (title: string) => {
+      const data = { kind: 'note', title: `${title} ${info.project.name}`, body: 'zephyr' };
+      const r = await page.request.post(`${base()}/api/v1/projects/sync-music/memory`, { data });
+      expect(r.ok(), await r.text()).toBe(true);
+      return (await r.json()) as { id: string; title: string };
+    };
+    const old = await add('Sync every hour');
+    const kept = await add('Sync every night');
+    await page.goto(`${base()}/projects/sync-music/memory?entry=${kept.id}`);
+    await settle(page);
+    const entry = page.getByRole('region', { name: 'Entry', exact: true });
+    await entry.getByRole('button', { name: 'Replaces…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Replaces…' });
+    await dialog.getByRole('searchbox', { name: 'Search entries to replace' }).fill(old.title);
+    await dialog.getByRole('checkbox', { name: `Replace ${old.title}` }).check();
+    await check(page, w, info, 'memory-replaces');
+    await dialog.getByRole('button', { name: 'Replace 1 entry' }).click();
+    await expect(dialog).toBeHidden();
+    await entry.getByTestId('memory-supersedes').getByRole('button', { name: old.title }).click();
+    await expect(entry.getByRole('heading', { name: old.title })).toBeVisible();
+    await expect(entry).toContainText(`Replaced by ${kept.title}`);
+    await check(page, w, info, 'memory-replaced-by');
+    await entry.getByRole('button', { name: kept.title }).click();
+    await expect(entry.getByRole('heading', { name: kept.title })).toBeVisible();
+    // Notes are not in the default list, so the entry is open by its link only: deleting it closes it (VM-2610).
+    await entry.getByRole('button', { name: 'Delete entry' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page).not.toHaveURL(/entry=/);
+    await expect(page.getByText('Entry not found')).toHaveCount(0);
+  });
   await step(
     page,
-    'project header in simple mode at 1280 and 390 px: no meta line, active pill, phase line or lane fold; expert keeps them (VM-2198)',
+    'project header at 1280 and 390 px: one row, the name only in the top bar; simple mode has no phase line in its details (VM-2198, VM-2756)',
     async () => {
       const w = watch(page);
       const head = page.getByTestId('project-head');
@@ -746,19 +951,23 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         await page.setViewportSize({ width: 1280, height: 860 });
         await page.goto(`${base()}/projects/shop/board`);
         await settle(page);
-        // Expert (the e2e master's mode): the meta line, the state pill and the direct-mode phase line.
-        await expect(head.getByTestId('project-meta')).toContainText('shop · prio');
-        await expect(head.getByText('active', { exact: true })).toBeVisible();
+        // One row under the top bar, which has the name with pencil and pin beside it.
+        const top = page.getByRole('banner');
+        await expect(top.getByRole('heading', { level: 1, name: 'Shop' })).toBeVisible();
+        await expect(top.getByRole('button', { name: 'Rename project' })).toBeVisible();
+        await expect(head.getByRole('heading', { name: 'Shop' })).toHaveCount(0);
+        await expect(head.getByText('active', { exact: true })).toHaveCount(0);
+        expect((await head.boundingBox())!.height, 'one row and the tabs').toBeLessThanOrEqual(110);
+        // Expert (the e2e master's mode): the direct-mode phase line in the details.
+        await openProjectStatus(page);
         await expect(page.getByTestId('project-phase-line')).toBeVisible();
 
         await setMode('simple');
         await page.reload();
         await settle(page);
-        await expect(head.getByRole('heading', { name: 'Shop' })).toBeVisible();
-        await expect(head.getByTestId('project-meta')).toHaveCount(0);
         await expect(head.getByText('active', { exact: true })).toHaveCount(0);
+        await openProjectStatus(page);
         await expect(page.getByTestId('project-phase-line')).toHaveCount(0);
-        await expect(head.getByTestId('project-scheduler-toggle')).toHaveCount(0);
         await check(page, w, info, 'vm2198-simple-header-1280');
 
         // Phones: the status strip has no phase item.
@@ -791,7 +1000,7 @@ test('workshop: automations and schedules', async ({ page }, info) => {
     await page.getByRole('button', { name: 'Add rule' }).click();
     const dialog = page.getByRole('dialog', { name: 'New rule' });
     await dialog.getByLabel('Name').fill('notify ci');
-    await dialog.getByPlaceholder('run.ended, task.updated').fill('run.ended');
+    await expect(dialog.getByRole('combobox', { name: 'When', exact: true })).toHaveValue('run.ended');
     await dialog.locator('label:has-text("Then") select').selectOption('webhook');
     await dialog.getByPlaceholder('https://example.com/hooks/vibemachine').fill('https://hooks.example.test/in');
     await dialog.getByLabel('Signing secret (optional) value').fill('pasted-hmac-0123456789');
@@ -815,9 +1024,12 @@ test('workshop: automations and schedules', async ({ page }, info) => {
       .getByRole('button', { name: 'Run Re-apply debloat now' })
       .click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('button', { name: 'Run now' })).toBeDisabled();
+    // What is missing shows after the first try (VM-2768).
+    await expect(dialog.getByText('Fill ip.')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Run now' }).click();
+    await expect(dialog.getByText('Fill ip.')).toBeVisible();
     await dialog.getByLabel('Input ip').fill('10.0.1.61');
-    await expect(dialog.getByRole('button', { name: 'Run now' })).toBeEnabled();
+    await expect(dialog.getByText('Fill ip.')).toHaveCount(0);
     await check(page, w, info, 'runbook-run-dialog');
   });
 
@@ -879,8 +1091,9 @@ test('workshop: automations and schedules', async ({ page }, info) => {
           // A required input with a trigger: nobody could give its value.
           await dialog.getByRole('button', { name: 'Input' }).click();
           await dialog.getByRole('textbox', { name: 'Input 1 name' }).fill('ip');
+          // Named after the first try, the dialog stays open (VM-2768).
+          await dialog.getByRole('button', { name: 'Save' }).click();
           await expect(dialog).toContainText('A device trigger needs a default for every input (ip).');
-          await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
           await settle(page);
           await check(page, w, info, 'workshop-runbook-trigger-dialog');
           await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -961,7 +1174,7 @@ test('workshop: automations and schedules', async ({ page }, info) => {
 
   await step(
     page,
-    'workshop overview in simple mode at 1280 and 390 px: no slug/repo meta, repo URL or fetch line; Promote, runbook switch, last run and summaries on demand; expert keeps them (VM-2204)',
+    'workshop overview in simple mode at 1280 and 390 px: no repo URL or fetch line; Promote, runbook switch, last run and summaries on demand; expert keeps them (VM-2204)',
     async () => {
       const w = watch(page);
       const setMode = async (mode: 'simple' | 'expert') => {
@@ -971,7 +1184,7 @@ test('workshop: automations and schedules', async ({ page }, info) => {
       const side = page.getByRole('complementary', { name: 'Workshop' });
       const repo = side.getByLabel('Repo uad');
       const reconnect = side.getByRole('listitem', { name: 'Runbook Check ads after reconnect' });
-      const summaries = side.getByRole('region', { name: 'Memory · chat summaries' });
+      const summaries = page.getByRole('region', { name: 'Memory · chat summaries' });
       const SUMMARY = 'the ads are back after the update';
       try {
         for (const [width, height] of [
@@ -986,7 +1199,6 @@ test('workshop: automations and schedules', async ({ page }, info) => {
             await expect(repo).toBeVisible();
             await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
             if (mode === 'simple') {
-              await expect(page.getByTestId('project-meta')).toHaveCount(0);
               await expect(repo).toContainText('tools/uad');
               await expect(repo).toContainText('read-only');
               await expect(repo).not.toContainText('github.com');
@@ -1012,13 +1224,13 @@ test('workshop: automations and schedules', async ({ page }, info) => {
                 await head.getByRole('button', { name: 'More actions' }).click();
                 await expect(head.getByRole('menuitem', { name: 'Turn into a software project…' })).toBeVisible();
                 await check(page, w, info, `vm2204-workshop-simple-menu-${width}`);
-                await head.getByRole('button', { name: 'More actions' }).click();
+                // A click beside it closes it (VM-2713).
+                await page.locator('#main').click({ position: { x: 4, y: 4 } });
                 await expect(head.getByRole('menu')).toHaveCount(0);
               }
             } else {
               if (width === 1280) {
                 const head = page.getByTestId('project-head');
-                await expect(head.getByTestId('project-meta')).toContainText('tcl-tv-cleanup · 1 repo');
                 await expect(head.getByText('dormant', { exact: true })).toBeVisible();
                 await expect(head.getByRole('button', { name: 'Promote to product…' })).toBeVisible();
                 await expect(head.getByRole('button', { name: 'More actions' })).toHaveCount(0);
@@ -1026,7 +1238,9 @@ test('workshop: automations and schedules', async ({ page }, info) => {
               await expect(repo).toContainText('github.com/');
               await expect(repo.getByTestId('repo-fetch')).toBeVisible();
               await expect(reconnect.getByRole('radiogroup')).toBeVisible();
-              await expect(side.getByRole('listitem', { name: /^Runbook / }).first()).toContainText('last run');
+              // No last run line until it ran; Send is the only main button (VM-2763).
+              await expect(side).not.toContainText('last run');
+              await expect(side.getByRole('button', { name: 'Run Firmware check now' })).not.toHaveClass(/bg-ac/);
               await expect(page.locator('#main')).toContainText('files auto-committed after each turn');
               await expect(summaries.getByText(SUMMARY)).toBeVisible();
               await expect(summaries.locator('details[data-on-demand]')).toHaveCount(0);
@@ -1096,6 +1310,43 @@ test('workshop: automations and schedules', async ({ page }, info) => {
       expect(w.problems).toEqual([]);
     },
   );
+
+  await step(page, 'New: a zip is checked, imported and opens as a workshop (VM-2834)', async () => {
+    const w = watch(page);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto(`${base()}/projects`);
+      await settle(page);
+      await page.getByRole('button', { name: /^New/ }).first().click();
+      await page.getByRole('menuitem', { name: /^Import a folder/ }).click();
+      const dialog = page.getByRole('dialog', { name: 'Import a folder' });
+      await expect(dialog.getByRole('button', { name: 'Choose a folder' })).toBeVisible({ visible: width > 768 });
+      await dialog.getByLabel('Archive file').setInputFiles({
+        name: 'tv.zip',
+        mimeType: 'application/zip',
+        buffer: zip([
+          { path: 'TV/README.md', data: '# TV' },
+          { path: 'TV/.env', data: 'TOKEN=x' },
+        ]),
+      });
+      const preview = dialog.getByTestId('folder-preview');
+      await expect(preview).toContainText('1 file, 4 B will be imported.');
+      await expect(preview.getByRole('listitem')).toHaveText(['.envlooks like a secret']);
+      await expect(dialog.getByLabel('Name')).toHaveValue('TV');
+      await check(page, w, info, `import-folder-${width}`);
+      const slug = `imported-folder-${width}`;
+      await dialog.getByLabel('Name').fill(`Imported folder ${width}`);
+      await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/projects/${slug}`));
+      await settle(page);
+      await expect(page.getByText(`Imported folder ${width}`).first()).toBeVisible();
+      // The other tests of this worker count the seeded projects.
+      await page.goto(`${base()}/projects`);
+      const gone = await page.request.delete(`${base()}/api/v1/projects/${slug}`, { data: { confirm: slug } });
+      expect(gone.ok()).toBe(true);
+    }
+    expect(w.problems).toEqual([]);
+  });
 });
 
 // VM-69: adding a repo whose remote is empty shows the master's warnings until dismissed; the form never autofills

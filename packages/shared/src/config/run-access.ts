@@ -113,9 +113,13 @@ const list = (modes: readonly string[]) =>
 
 /**
  * The step a layer reaches (the highest whose own key is on) and how its values differ from that step's: one line per
- * difference, e.g. `Docker in runs off`, `test and merge runs in containers`.
+ * difference, e.g. `Docker in runs off`, `test and merge runs in containers`. `modeName` = the word for a run mode (the
+ * UI's simple mode has its own).
  */
-export function runAccessOf(v: RunAccessValues): { step: RunAccessStep; exceptions: string[] } {
+export function runAccessOf(
+  v: RunAccessValues,
+  modeName: (mode: WorkMode) => string = (m) => m,
+): { step: RunAccessStep; exceptions: string[] } {
   const hostModes = WORK_MODES.filter((m) => v.runtime[m] === 'host');
   const step: RunAccessStep = v.full_access
     ? 'full'
@@ -139,7 +143,7 @@ export function runAccessOf(v: RunAccessValues): { step: RunAccessStep; exceptio
   const odd = WORK_MODES.filter((m) => v.runtime[m] !== wantRuntime);
   if (odd.length) {
     const where = v.runtime[odd[0]!] === 'host' ? 'on the host' : 'in containers';
-    exceptions.push(`${list(odd)} runs ${where}`);
+    exceptions.push(`${list(odd.map(modeName))} runs ${where}`);
   }
   return { step, exceptions };
 }

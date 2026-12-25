@@ -15,6 +15,7 @@ import {
   type GpuRequest,
   type InboxItem,
   type JsonObject,
+  type Project,
   type Run,
   type RunMode,
   type RunProfile,
@@ -42,6 +43,7 @@ import {
 } from '@vibem/shared';
 import { cycleMoved } from './cycles.js';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
+import { DOCUMENTS_ONLY_PREFIX } from './document-review.js';
 import {
   DUPLICATE_NOTICE_KEEP,
   DUPLICATE_NOTICE_PREFIX,
@@ -314,6 +316,12 @@ const OWNER_WAIT_FROM: readonly TaskStatus[] = ['in_progress', 'review'];
 /** Statuses a calling task may leave to wait on a cross-project request. */
 const REQUEST_WAIT_FROM: readonly TaskStatus[] = ['backlog', 'ready', 'in_progress'];
 
+/** A project in the trash is frozen; the route guard sees only the project of the path (VM-2360). */
+function refuseTrashed(project: Pick<Project, 'slug' | 'status'> | undefined): void {
+  if (project?.status !== 'deleted') return;
+  throw HttpError.conflict(`project ${project.slug} is in the trash; restore it first`, { reason: 'project_deleted' });
+}
+
 /** Owners and controllers may also close a task from any open status. */
 const OWNER_DONE_FROM: readonly TaskStatus[] = [
   'backlog',
@@ -339,6 +347,11 @@ const MACHINE_ACTORS: ReadonlySet<string> = new Set(['system', 'auto']);
 /** Who may approve an untrusted task for work (VM-844): the owner or a controller, never a run or the system. */
 export function canApproveUntrusted(who: TaskActor): boolean {
   return who.kind === 'owner' || (who.kind === 'controller' && !MACHINE_ACTORS.has(who.actor));
+}
+
+/** Whether a restored version may set the `untrusted` mark to `value`: anyone puts it on, who may approve takes it off. */
+export function mayRestoreMark(value: unknown, who: TaskActor): boolean {
+  return value === true || canApproveUntrusted(who);
 }
 
 /** Statuses an untrusted task reaches only with an approval (VM-844): from there a run works on it. */
@@ -373,6 +386,9 @@ const RUN_LOCKED_FIELDS = [
  */
 /** Fields of an older version to write back; the status moves through the actions instead. */
 export type TaskRestore = Omit<Parameters<Repositories['tasks']['update']>[1], 'status'>;
+
+/** Statuses in which a task waits for nothing any more. */
+const CLOSED: ReadonlySet<TaskStatus> = new Set(['done', 'cancelled']);
 
 /** Links tasks are about to get, by task id. */
 export type PlannedLinks = ReadonlyMap<string, Pick<Task, 'depends_on' | 'parent_id'>>;
@@ -805,7 +821,7 @@ export class TaskService {
           : `${t.key} has its own run profile (${key}): only a run started with it takes it — the scheduler starts one`;
       }
       if (testScope && !testScope(t))
-        return `${t.key} waits for the next test pass (it reached review after this session started, or its run had not ended then)`;
+        return `${t.key} waits for the next test pass (it reached review or was merged after this session started, or its run had not ended then)`;
       if (filedLater(t)) return `${t.key} was filed after this merge run started: the next merge run takes it`;
       if (variantHeld(t)) {
         return isVariant(t)
@@ -1047,6 +1063,9 @@ export class TaskService {
    * either way) or as parent/child, or a footprint ({@link taskFootprint}: its lane's owned paths, its `paths`, the
    * paths in its text, the directories related merged tasks changed — VM-1610) overlapping one of theirs, hot files
    * ({@link hotFiles}) left out. A task without a footprint overlaps nothing.
+   *
+   * A task a run was started for counts from that start on, not only once the run began it, so the runs of one scheduler
+   * pass see each other (VM-2478). For the scheduler (no `runId`) also the task a main-stream run without one takes next.
    */
   private parallelGuard(projectId: string, runId: string | null): (t: Task) => string | null {
     const repos = this.repos;
@@ -1055,9 +1074,24 @@ export class TaskService {
       if (r.id === runId || r.ended_at || !(ACTIVE_RUN as readonly string[]).includes(r.status)) continue;
       for (const id of claimIds(r)) held.add(id);
     }
-    const others = [...held]
+    const dispatched = dispatchedFor(repos, projectId, runId ?? undefined);
+    if (runId === null) {
+      for (const r of repos.runs.list({ project_id: projectId })) {
+        if ((r.status !== 'queued' && r.status !== 'starting') || r.mode !== 'dev') continue;
+        if (r.lane_id !== null || claimIds(r).length > 0) continue;
+        const id = this.next(projectId, 'dev', { runId: r.id }).task?.id;
+        if (id) dispatched.add(id);
+      }
+    }
+    const others = [...new Set([...held, ...dispatched])]
       .map((id) => repos.tasks.get(id))
-      .filter((t): t is Task => !!t && t.status === 'in_progress');
+      .filter((t): t is Task => !!t)
+      // Not a parent back in `ready` for a new subtask (VM-247): no run can take it, its former one may still be active.
+      .filter(
+        (t) =>
+          t.status === 'in_progress' ||
+          (t.status === 'ready' && dispatched.has(t.id) && this.openSubtasks(t).length === 0),
+      );
     if (others.length === 0) return () => null;
     // The lane globs of a task in an open lane (lanes own their paths).
     const lanes = repos.lanes?.list(projectId, { status: 'open' }) ?? [];
@@ -1215,12 +1249,12 @@ export class TaskService {
   private duplicateGate(projectId: string, input: ParsedCreate, who: TaskActor): Task | undefined {
     const settings = this.duplicateSettings(projectId);
     if (!settings.enabled) return undefined;
+    // Before the list: reading every task of the project is most of a create's cost (VM-2940).
+    if (who.kind !== 'run' && input.allow_duplicate) return undefined;
     const tasks = this.repos.tasks.list(projectId);
     if (who.kind === 'run') {
       const prior = repeatedCreate(tasks, who.actor, input.title, settings.window_seconds, this.now());
       if (prior) return prior;
-    } else if (input.allow_duplicate) {
-      return undefined;
     }
     const candidates = findDuplicates(tasks, input.title, input.description, settings.threshold);
     const first = candidates[0];
@@ -1332,6 +1366,7 @@ export class TaskService {
         input.milestone_id !== undefined
           ? this.checkMilestone(projectId, input.milestone_id)
           : this.inheritedMilestone(projectId, [parent_id, for_task_id], who);
+      this.checkWaits({ depends_on, parent_id, for_task_id, type: input.type ?? 'feature' });
       return this.repos.tasks.create({
         project_id: projectId,
         title: input.title,
@@ -1357,6 +1392,7 @@ export class TaskService {
         ...(input.max_attempts !== undefined ? { max_attempts: input.max_attempts } : {}),
         ...(input.paths?.length ? { paths: normTaskPaths(input.paths) } : {}),
         ...(input.verification?.trim() ? { verification: input.verification.trim() } : {}),
+        ...(input.test_verification !== undefined ? { test_verification: input.test_verification } : {}),
         created_by: who.actor,
       });
     });
@@ -1715,6 +1751,7 @@ export class TaskService {
         field: 'to_project',
       });
     }
+    refuseTrashed(target);
     if (target.status === 'archived' || target.status === 'done') {
       throw new HttpError(409, 'invalid_transition', `project ${target.slug} is ${target.status}`, {
         status: target.status,
@@ -1733,6 +1770,7 @@ export class TaskService {
           from: caller.status,
         });
       }
+      this.checkClaim(caller, who, 'wait');
     }
     const intro = `Requested by project ${from.name} (${from.slug})${caller ? `, task ${caller.key}: ${caller.title}` : ''}.`;
     return this.atomic(() => {
@@ -1753,6 +1791,7 @@ export class TaskService {
       let waiting: Task | null = null;
       if (caller) {
         const current = this.repos.tasks.get(caller.id) ?? caller;
+        const held = who.kind === 'run' ? [] : this.activeHolders(current).map((r) => r.id);
         waiting = this.repos.tasks.update(current.id, { status: 'waiting', waiting_on: request.id }) ?? current;
         this.publish('task.updated', waiting, who, `${current.key}: ${current.status} → waiting (on ${request.key})`, {
           action: 'wait',
@@ -1760,8 +1799,36 @@ export class TaskService {
           to: 'waiting',
           waiting_on: request.id,
         });
+        // The owner or a controller may park a task a run works on: the run is told, as at a block (VM-2023).
+        if (held.length) {
+          const why = `it waits for the request ${request.key} to project ${target.name}`;
+          const by = who.kind === 'owner' ? 'owner' : 'controller';
+          this.steerHolders(waiting, current.status, 'waiting', why, by, held);
+        }
       }
       return { request, waiting };
+    });
+  }
+
+  /**
+   * Before the purge of a project removes its tasks from the database (VM-2360): what tasks of other projects lose with
+   * them is settled as at a delete. Tasks waiting on one of its requests go back to `ready` with a note, dependencies on
+   * its tasks are dropped.
+   */
+  projectPurged(project: Pick<Project, 'id' | 'name'>): void {
+    const who: TaskActor = { kind: 'controller', actor: 'system' };
+    this.atomic(() => {
+      for (const gone of this.repos.tasks.list(project.id)) {
+        this.releaseWaiters(gone, 'deleted', `project ${project.name} was deleted`, who);
+        for (const t of this.repos.tasks.dependents(gone.id)) {
+          if (t.project_id === project.id) continue;
+          const depends_on = t.depends_on.filter((d) => d !== gone.id);
+          const updated = this.repos.tasks.update(t.id, { depends_on }) ?? t;
+          this.publish('task.updated', updated, who, `${t.key}: no longer depends on ${gone.key} (project deleted)`, {
+            fields: ['depends_on'],
+          });
+        }
+      }
     });
   }
 
@@ -1920,6 +1987,7 @@ export class TaskService {
       if (patch.labels !== undefined) values.labels = normLabels(patch.labels);
       if (patch.paths !== undefined) values.paths = normTaskPaths(patch.paths);
       if (patch.verification !== undefined) values.verification = patch.verification?.trim() || null;
+      if (patch.test_verification !== undefined) values.test_verification = patch.test_verification;
       if (patch.depends_on !== undefined) {
         values.depends_on = this.resolveDeps(task.project_id, patch.depends_on, task.id, aliases);
       }
@@ -1929,6 +1997,15 @@ export class TaskService {
       if (patch.for_task_id !== undefined) {
         values.for_task_id = this.resolveFor(task.project_id, patch.for_task_id, task.id, aliases);
       }
+      this.checkWaits(
+        {
+          depends_on: values.depends_on ?? task.depends_on,
+          parent_id: values.parent_id === undefined ? task.parent_id : values.parent_id,
+          for_task_id: values.for_task_id === undefined ? task.for_task_id : values.for_task_id,
+          type: patch.type ?? task.type,
+        },
+        task,
+      );
       if (patch.allow_tasks !== undefined) values.allow_tasks = patch.allow_tasks;
       // A changed mark starts over: a newly untrusted task waits for an approval again (VM-844).
       if (patch.untrusted !== undefined && patch.untrusted !== task.untrusted) {
@@ -1986,26 +2063,39 @@ export class TaskService {
       const { depends_on, parent_id, milestone_id, ...fields } = values;
       const links: Partial<Pick<Task, 'depends_on' | 'parent_id' | 'milestone_id'>> = {};
       const left: string[] = [];
-      if (depends_on !== undefined) {
-        links.depends_on = depends_on.filter((id) => {
-          const dep = this.repos.tasks.get(id);
-          if (dep && !this.reaches([id], task.id, planned)) return true;
-          if (dep) left.push(`dependency ${dep.key}`);
-          return false;
-        });
-      }
+      // The parent first: it waits for this task, so the dependencies are judged with it (VM-2305).
+      const kept = depends_on === undefined ? task.depends_on : [];
+      const linked = (parent: string | null, deps: string[]): PlannedLinks =>
+        new Map([...(planned ?? []), [task.id, { depends_on: deps, parent_id: parent }]]);
       if (parent_id !== undefined) {
         const parent = parent_id ? this.repos.tasks.get(parent_id) : undefined;
-        const fits = (id: string | null) => !id || !this.isBelow(id, task.id, planned);
+        const fits = (id: string | null) =>
+          !id ||
+          (!this.isBelow(id, task.id, planned) &&
+            (id === task.parent_id || !this.reaches([task.id], id, linked(id, kept))));
         links.parent_id = parent?.id ?? null;
         if (parent && !fits(parent.id)) {
           left.push(`parent ${parent.key}`);
           links.parent_id = fits(task.parent_id) ? task.parent_id : null;
         }
       }
+      if (depends_on !== undefined) {
+        const parent = links.parent_id === undefined ? task.parent_id : links.parent_id;
+        links.depends_on = depends_on.filter((id) => {
+          const dep = this.repos.tasks.get(id);
+          if (dep && !this.reaches([id], task.id, linked(parent, []))) return true;
+          if (dep) left.push(`dependency ${dep.key}`);
+          return false;
+        });
+      }
       if (milestone_id !== undefined) {
         links.milestone_id = milestone_id && this.repos.milestones.get(milestone_id) ? milestone_id : null;
       }
+      // The task it answers may be deleted since (VM-2826).
+      if (fields.for_task_id && !this.repos.tasks.get(fields.for_task_id)) fields.for_task_id = null;
+      // The mark goes with the text by the rules of an edit (VM-844): a change drops the approval.
+      if (fields.untrusted !== undefined && !mayRestoreMark(fields.untrusted, who)) delete fields.untrusted;
+      if (fields.untrusted !== undefined && fields.untrusted !== task.untrusted) fields.trust_approved_by = null;
       const updated = this.repos.tasks.update(task.id, { ...fields, ...links }) ?? task;
       const note = left.length ? ` (left out, it would form a cycle: ${left.join(', ')})` : '';
       this.publish('task.updated', updated, who, `${task.key} ${why}${note}`, {
@@ -2121,6 +2211,7 @@ export class TaskService {
           );
         }
         const next = repos.tasks.update(task.id, base);
+        if (next) this.checkReopened(from, next);
         // A move out of the filling work cycle leaves it, like an action's (VM-1607, VM-2241).
         return next ? cycleMoved(repos, next, from, false) : next;
       }) ?? task;
@@ -2143,12 +2234,12 @@ export class TaskService {
    * Active work runs that hold the task in their `task_ids` (task VM-344). A running one is steered off it (or told to
    * check it, when the task stays in its hands); one not running yet (queued, starting, idle) cannot hear a steer, so
    * the task is taken out of its `task_ids` unless it was set back to in_progress — it then picks work with `vibem
-   * next` like any run.
+   * next` like any run. A deleted task is taken away the same way (VM-2306).
    */
   private steerHolders(
     task: Task,
     from: TaskStatus,
-    to: TaskStatus,
+    to: TaskStatus | 'deleted',
     reason: string,
     by: string,
     holderIds?: string[],
@@ -2158,8 +2249,12 @@ export class TaskService {
     const keep = to === 'in_progress' || (to === 'review' && from === 'in_progress');
     const next = keep
       ? 'Check whether it still needs your work before you go on.'
-      : 'Stop working on it: commit what you have, write its handoff and take your next task with `vibem next`.';
-    const text = `[VibeMachine] The ${by} set ${task.key} from ${from} to ${to}: ${reason}\n${next}`;
+      : to === 'deleted'
+        ? 'Stop working on it: commit what you have, name in your run summary what of it is in your branch (the task takes ' +
+          'no handoff or review any more) and take your next task with `vibem next`.'
+        : 'Stop working on it: commit what you have, write its handoff and take your next task with `vibem next`.';
+    const what = to === 'deleted' ? `deleted ${task.key}` : `set ${task.key} from ${from} to ${to}`;
+    const text = `[VibeMachine] The ${by} ${what}: ${reason}\n${next}`;
     for (const run of holders) {
       if (run.status === 'running') {
         const withdrawn = !claimIds(run).includes(task.id); // a reopen withdrew it already
@@ -2179,6 +2274,11 @@ export class TaskService {
     // Read before the delete: deleting an already settled subtask changes nothing for the parent.
     const parent = task.parent_id ? this.repos.tasks.get(task.parent_id) : undefined;
     const wasOpen = parent && !subtaskSettled(task.status, this.completeParentOn(parent.project_id));
+    // The runs working on it are told, as at a cancel (VM-2306); listers of a review may be stale (VM-2023).
+    const held =
+      task.status === 'in_progress' || task.status === 'ready'
+        ? this.activeHolders(task).flatMap((r) => (who.kind === 'run' && r.id === who.runId ? [] : [r.id]))
+        : [];
     this.opts.db.transaction(() => {
       // Drop the task from other tasks' dependencies (they may live in other projects).
       for (const t of this.repos.tasks.dependents(task.id)) {
@@ -2186,6 +2286,7 @@ export class TaskService {
       }
       for (const child of this.repos.tasks.children(task.id)) this.repos.tasks.update(child.id, { parent_id: null });
       for (const t of this.repos.tasks.filedFor(task.id)) this.repos.tasks.update(t.id, { for_task_id: null });
+      for (const t of this.repos.tasks.duplicatesOf(task.id)) this.repos.tasks.update(t.id, { duplicate_of: null });
       this.repos.tasks.delete(task.id);
     });
     if (task.type === 'request') this.releaseWaiters(task, 'deleted', undefined, who);
@@ -2198,6 +2299,9 @@ export class TaskService {
       data: { id: task.id, key: task.key },
     });
     if (deleted) this.repos.history?.linkEvent('task', task.id, deleted.seq);
+    if (held.length) {
+      this.steerHolders(task, task.status, 'deleted', task.title, who.kind === 'owner' ? 'owner' : 'controller', held);
+    }
     // The third way an open subtask leaves its parent, next to detaching and moving (VM-2242).
     if (parent && wasOpen) this.settleParent(parent.id, task, 'deleted');
     if (task.milestone_id) this.opts.milestoneTouched?.(task.milestone_id, who.actor);
@@ -2226,7 +2330,7 @@ export class TaskService {
     who: TaskActor,
     note?: string,
     /**
-     * `duplicateOf`: a run cancelling a duplicate (task VM-243). `atDispatch`: the master starting a run's task when it
+     * `duplicateOf`: the task a cancelled one duplicates (tasks VM-243, VM-2826). `atDispatch`: the master starting a run's task when it
      * dispatches the run (VM-195, VM-1606) — recorded as `at_dispatch` so it is not the run's progress (VM-1883).
      */
     opts: {
@@ -2235,6 +2339,9 @@ export class TaskService {
       atDispatch?: boolean;
       /** The run whose own blocking inbox item parks the task (VM-2047): it keeps the task and is not steered. */
       byRun?: string;
+      /** A reopen that only passes `ready` (a restore on its way to the backlog): approves no untrusted task. */
+      passing?: boolean;
+      planned?: PlannedLinks;
     } = {},
   ): Task {
     // A run starting a task the master already started for it at dispatch (a merge run's, VM-195; a dev run's first,
@@ -2268,7 +2375,7 @@ export class TaskService {
    * but once another live run holds it the filer gets the same 409 as any other run. A run that lost a race (the task already moved on in another run's hands) hears who took it
    * instead of a bare transition error. 409 `taken_by_run` with the holder.
    */
-  checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff' | 'wait_owner'): void {
+  checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff' | 'wait_owner' | 'wait'): void {
     if (who.kind !== 'run' || who.mode === 'chat' || who.mode === 'controller') return;
     const run = this.repos.runs.get(who.runId);
     if (!run) return;
@@ -2277,8 +2384,9 @@ export class TaskService {
     if (testAction && run.mode === 'test') this.checkTestScope(task, run);
     if (holds(this.repos, run, task)) return;
     const workAction = action === 'start' || action === 'review' || action === 'release' || action === 'handoff';
-    // Parking a task (block, an owner check) takes it out of its holder's hands: only the holder does it (VM-2009).
-    const parkAction = action === 'block' || action === 'wait_owner';
+    // Parking a task (block, an owner check, a wait for another project's request, VM-2360) takes it out of its holder's
+    // hands: only the holder does it (VM-2009).
+    const parkAction = action === 'block' || action === 'wait_owner' || action === 'wait';
     if (!testAction && !workAction && !parkAction) return;
     const others = this.activeHolders(task).filter((r) => r.id !== run.id && r.mode !== 'chat');
     let holder: Run | undefined;
@@ -2301,8 +2409,12 @@ export class TaskService {
         throw HttpError.conflict(`${task.key} was handed back by this run; take another task with \`vibem next\``);
       return;
     }
-    const verb =
-      action === 'handoff' ? 'write the handoff of' : action === 'wait_owner' ? 'send to an owner check' : action;
+    const verbs: Partial<Record<typeof action, string>> = {
+      handoff: 'write the handoff of',
+      wait_owner: 'send to an owner check',
+      wait: 'let wait for a request',
+    };
+    const verb = verbs[action] ?? action;
     throw new HttpError(
       409,
       'taken_by_run',
@@ -2313,15 +2425,16 @@ export class TaskService {
   }
 
   /**
-   * A parallel test session verifies only what its checkout holds (VM-1962): a task that reached review after the
-   * session started ({@link reviewedAfterCheckout}, as `tasks/next` filters it) waits for the next pass. 409 `conflict` (`details.reason: not_in_checkout`). A later session, whose checkout has the work, verifies it.
+   * A parallel test session verifies only what its checkout holds (VM-1962): a task that reached review or
+   * was merged after the session started ({@link reviewedAfterCheckout}, as `tasks/next` filters it) waits for the next
+   * pass. 409 `conflict` (`details.reason: not_in_checkout`). A later session, whose checkout has the work, verifies it.
    */
   private checkTestScope(task: Task, run: Run): void {
     if (!reviewedAfterCheckout(this.repos, run, task)) return;
     throw new HttpError(
       409,
       'conflict',
-      `${task.key} reached review after this test session started: its work is not ` +
+      `${task.key} reached review or was merged after this test session started: its work is not ` +
         `in this session's checkout, so it waits for the next test pass — leave it and take your next task with ` +
         '`vibem next`',
       { reason: 'not_in_checkout', key: task.key, run_id: run.id },
@@ -2378,6 +2491,11 @@ export class TaskService {
     }
     if (!note?.trim()) throw HttpError.badRequest('cancelling a duplicate needs a reason (-m/--message)');
     if (!duplicateOf) throw HttpError.badRequest('cancelling a duplicate needs duplicate_of (--duplicate-of <KEY>)');
+    return this.duplicateTarget(task, duplicateOf);
+  }
+
+  /** The task a cancelled one duplicates: another task of the project that is not cancelled itself (400 otherwise). */
+  private duplicateTarget(task: Task, duplicateOf: string): Task {
     const original = this.repos.tasks.resolve(duplicateOf);
     if (!original || original.project_id !== task.project_id || original.id === task.id) {
       throw new HttpError(400, 'validation_failed', `duplicate_of ${duplicateOf} is not another task of this project`, {
@@ -2621,11 +2739,21 @@ export class TaskService {
     who: TaskActor,
     note?: string,
     /** `force`: the system completing a parent (task VM-108) — no role or source-status check. */
-    opts: { blockedBy?: InboxItem; force?: boolean; duplicateOf?: string; atDispatch?: boolean; byRun?: string } = {},
+    opts: {
+      blockedBy?: InboxItem;
+      force?: boolean;
+      duplicateOf?: string;
+      atDispatch?: boolean;
+      byRun?: string;
+      passing?: boolean;
+      /** Links of tasks the same undo restores after this one (as in {@link restore}). */
+      planned?: PlannedLinks;
+    } = {},
   ): Task {
     // A run cancels only a backlog/ready duplicate no other run holds (tasks VM-243, VM-885); the note records what it
     // duplicates and the owner gets a notice with Reopen.
     let duplicate: Task | undefined;
+    let byRunRule = false;
     if (
       !opts.force &&
       who.kind === 'run' &&
@@ -2640,6 +2768,7 @@ export class TaskService {
         });
       }
       duplicate = this.checkRunCancel(task, who, note, opts.duplicateOf);
+      byRunRule = true;
       note = `Duplicate of ${duplicate.key}: ${note!.trim()}`;
     } else if (!opts.force) {
       // Role refusals come first; a transition error of a run that lost a race names who took the task (VM-1772).
@@ -2650,6 +2779,11 @@ export class TaskService {
         throw err;
       }
       this.checkClaim(task, who, action);
+      // Whoever may cancel any task may name the one it duplicates (VM-2826); a reason is not required then.
+      if (action === 'cancel' && opts.duplicateOf) {
+        duplicate = this.duplicateTarget(task, opts.duplicateOf);
+        note = `Duplicate of ${duplicate.key}${note?.trim() ? `: ${note.trim()}` : ''}`;
+      }
     }
     // Giving a task back says why (task VM-885): the next run reads it.
     if (action === 'release' && !note?.trim()) {
@@ -2658,7 +2792,9 @@ export class TaskService {
     // Starting or reopening an untrusted task nobody approved needs the owner or a controller (VM-844); doing it
     // approves it.
     const approval =
-      !opts.force && (action === 'start' || action === 'reopen') ? this.trustApproval(task, who, action) : {};
+      !opts.force && !opts.passing && (action === 'start' || action === 'reopen')
+        ? this.trustApproval(task, who, action)
+        : {};
     const from = task.status;
 
     const now = new Date().toISOString();
@@ -2676,7 +2812,8 @@ export class TaskService {
     const updated =
       this.opts.db.transaction(() => {
         if (approval.trust_approved_by) task = this.repos.tasks.update(task.id, approval) ?? task;
-        const next = this.applyAction(task, action, who, now, created, note, opts.blockedBy);
+        const next = this.applyAction(task, action, who, now, created, note, opts.blockedBy, duplicate?.id);
+        if (next) this.checkReopened(from, next, opts.planned);
         // A task a run acts on is the run's task (task 301): summaries, memory links, handoff enforcement and
         // `vibem next` of that run follow `run.task_ids`. A released task leaves them (task VM-885).
         if (who.kind === 'run' && action === 'release') this.unclaimForRun(who.runId, task.id);
@@ -2687,7 +2824,7 @@ export class TaskService {
             withdraw(this.repos, holder, task.id);
           }
         }
-        if (duplicate && next && who.kind === 'run')
+        if (duplicate && byRunRule && next && who.kind === 'run')
           created.push(this.duplicateNotice(next, duplicate, from, note!, who));
         resolved.push(...this.resolveStaleItems(task, next?.status ?? task.status, created, action === 'block'));
         // Work cycles (VM-1607): a dev run's start joins the filling cycle, a move back out of it leaves.
@@ -2697,14 +2834,17 @@ export class TaskService {
     const settledParent = updated.parent_id && from !== updated.status ? updated.parent_id : null;
 
     // A verify without a browser check names its reason in the summary the Activity page shows (task VM-161).
-    const reason = note?.startsWith(NO_BROWSER_PREFIX) ? ` — ${note.slice(0, 200)}` : '';
+    // So does one without a test run (VM-2736).
+    const reason = [NO_BROWSER_PREFIX, DOCUMENTS_ONLY_PREFIX].some((p) => note?.startsWith(p))
+      ? ` — ${note!.slice(0, 200)}`
+      : '';
     const notice = duplicate ? created.find(isDuplicateNotice) : undefined;
     this.publish('task.updated', updated, who, `${task.key}: ${from} → ${updated.status} (${action})${reason}`, {
       action,
       from,
       to: updated.status,
       ...(note ? { note } : {}),
-      // Audit of a run's duplicate cancel (task VM-885): what it duplicates and the owner's notice.
+      // Audit of a duplicate cancel (tasks VM-885, VM-2826): what it duplicates and, for a run's, the owner's notice.
       ...(duplicate ? { duplicate_of: duplicate.key, notice_id: notice?.id ?? null } : {}),
       ...(opts.atDispatch ? { at_dispatch: true } : {}),
     });
@@ -2787,6 +2927,7 @@ export class TaskService {
     created: InboxItem[],
     note: string | undefined,
     blockedBy?: InboxItem,
+    duplicateOf?: string,
   ): Task | undefined {
     const repos = this.repos;
     switch (action) {
@@ -2873,7 +3014,11 @@ export class TaskService {
       case 'unready':
         return repos.tasks.update(task.id, { status: 'backlog' });
       case 'cancel':
-        return repos.tasks.update(task.id, { status: 'cancelled', waiting_on: null });
+        return repos.tasks.update(task.id, {
+          status: 'cancelled',
+          waiting_on: null,
+          duplicate_of: duplicateOf ?? null,
+        });
       case 'release': {
         // The note goes into the handoff (task VM-885), so the next run starts from why it was given back.
         const by = who.kind === 'run' ? `${who.mode} run ${who.runId}` : who.kind;
@@ -2926,7 +3071,11 @@ export class TaskService {
     const task = m ? this.repos.tasks.get(m[2]!) : undefined;
     if (!m || !task || task.status !== 'cancelled') return task;
     const to = m[1] as 'backlog' | 'ready';
-    const updated = this.repos.tasks.update(task.id, { status: to, done_at: null, waiting_on: null }) ?? task;
+    const updated = this.opts.db.transaction(() => {
+      const next = this.repos.tasks.update(task.id, { status: to, done_at: null, waiting_on: null }) ?? task;
+      this.checkReopened(task.status, next);
+      return next;
+    });
     this.publish('task.updated', updated, who, `${task.key}: cancelled → ${to} (reopened from the duplicate notice)`, {
       action: 'reopen',
       from: 'cancelled',
@@ -3101,6 +3250,7 @@ export class TaskService {
         const target = (ref: string, expected?: number) => {
           const task = this.repos.tasks.resolve(aliases.get(ref) ?? ref);
           if (!task || (own !== null && task.project_id !== own)) throw HttpError.notFound(`task not found: ${ref}`);
+          refuseTrashed(this.repos.projects.get(task.project_id));
           return checkVersion(task, expected === undefined ? undefined : [expected]);
         };
         // The single route's capability per op (VM-2010): an explicit deny of tasks.create, tasks.edit or tasks.delete
@@ -3126,6 +3276,7 @@ export class TaskService {
             const project = this.repos.projects.get(op.project_id);
             if (!project || (own !== null && project.id !== own)) throw HttpError.notFound('project not found');
             confine(project.id);
+            refuseTrashed(project);
             allowed('tasks.create', project.id);
             // A ref names one task per request; rebinding it would retarget later ops silently (task 128).
             if (op.ref && seenRefs.has(op.ref)) {
@@ -3232,7 +3383,13 @@ export class TaskService {
     this.checkClaim(task, who, 'wait_owner');
     // Never ask the owner to answer an item that is answered already (VM-1074): the run gets the answer instead.
     if (who.kind !== 'owner') {
-      refuseAnsweredAsk(`${input.steps}\n${input.verified ?? ''}`, task.project_id, inboxRefLookup(this.repos));
+      const confined = who.actor !== 'controller:global' && who.actor !== SYSTEM.actor;
+      refuseAnsweredAsk(
+        `${input.steps}\n${input.verified ?? ''}`,
+        task.project_id,
+        inboxRefLookup(this.repos),
+        confined,
+      );
     }
     const from = task.status;
     const dropped = this.droppedCriteria(task);
@@ -3329,6 +3486,23 @@ export class TaskService {
    */
   waitPullRequest(task: Task, url: string, who: TaskActor): Task {
     if (!['review', 'verified'].includes(task.status)) return task;
+    return this.toPullRequest(task, url, who);
+  }
+
+  /**
+   * The pull request was opened again (VM-2317): the task its close sent back to `ready` waits for it once more. Only
+   * when that move, known by its note `sentBack`, is the task's last one and no run holds it.
+   */
+  rejoinPullRequest(task: Task, url: string, sentBack: string, who: TaskActor): Task {
+    if (task.status !== 'ready' || this.activeHolders(task).length) return task;
+    const last = this.repos.events
+      ?.list({ type: 'task.updated', task_id: task.id, limit: 50 })
+      .map((e) => e.data as { from?: unknown; to?: unknown; note?: unknown })
+      .find((d) => typeof d.to === 'string' && d.to !== d.from);
+    return last?.to === 'ready' && last.note === sentBack ? this.toPullRequest(task, url, who) : task;
+  }
+
+  private toPullRequest(task: Task, url: string, who: TaskActor): Task {
     return this.atomic(() => {
       const from = task.status;
       const updated = this.repos.tasks.update(task.id, { status: 'waiting', waiting_on: url }) ?? task;
@@ -3388,7 +3562,7 @@ export class TaskService {
     return this.repos.tasks.resolve(aliases?.get(ref) ?? ref);
   }
 
-  /** Dependency refs → ids (any project); rejects unknown refs, self-dependencies and cycles. */
+  /** Dependency refs → ids (any project); rejects unknown refs and self-dependencies. */
   private resolveDeps(projectId: string, refs: string[], selfId?: string, aliases?: Map<string, string>): string[] {
     void projectId;
     const ids: string[] = [];
@@ -3398,13 +3572,82 @@ export class TaskService {
       if (dep.id === selfId) throw new HttpError(400, 'validation_failed', 'a task cannot depend on itself');
       if (!ids.includes(dep.id)) ids.push(dep.id);
     }
-    if (selfId && ids.length > 0 && this.reaches(ids, selfId)) {
-      throw new HttpError(400, 'validation_failed', 'dependencies would form a cycle');
-    }
     return ids;
   }
 
-  /** Whether `target` is reachable from `start` along depends_on edges (`planned` ones instead of a task's own). */
+  /**
+   * Refuses links that would make tasks wait for each other for ever (VM-2305). Besides its dependencies a parent waits
+   * for its open subtasks and an asking task for its design. Only links that are new count, so a loop stored before
+   * does not make other edits fail. `task`: absent = a task being created.
+   */
+  private checkWaits(next: Pick<Task, 'depends_on' | 'parent_id' | 'type' | 'for_task_id'>, task?: Task): void {
+    const cycle = (why = '') => new HttpError(400, 'validation_failed', `dependencies would form a cycle${why}`);
+    const planned: PlannedLinks | undefined = task && new Map([[task.id, next]]);
+    const added = next.depends_on.filter((id) => !task?.depends_on.includes(id));
+    if (task && added.length && this.reaches(added, task.id, planned)) throw cycle();
+    if (task && CLOSED.has(task.status)) return;
+    const from = task ? [task.id] : next.depends_on;
+    const waits = (id: string | null, what: string) => {
+      const waiting = id ? this.repos.tasks.get(id) : undefined;
+      if (!waiting || CLOSED.has(waiting.status) || !this.reaches(from, waiting.id, planned)) return;
+      throw cycle(`: ${waiting.key} waits for its ${what}`);
+    };
+    if (next.parent_id !== task?.parent_id) waits(next.parent_id, 'open subtasks');
+    if (next.type === 'design' && (task?.type !== 'design' || next.for_task_id !== task.for_task_id)) {
+      waits(next.for_task_id, 'design');
+    }
+  }
+
+  /**
+   * Refuses to open a closed task (done, cancelled) that would then wait for itself (VM-2943): closed, it held nobody,
+   * so its links were free to change. Called after the write, in its transaction. Tasks that wait for nothing any more
+   * end the search: closed ones, and the dependencies of one in review.
+   */
+  private checkReopened(from: TaskStatus, task: Task, planned?: PlannedLinks): void {
+    if (!CLOSED.has(from) || CLOSED.has(task.status)) return;
+    const waits = (t: Task) =>
+      t.status === 'review' || t.status === 'verified'
+        ? this.openSubtasks(t).map((c) => c.id)
+        : this.waitsFor(t, planned);
+    const seen = new Set<string>();
+    let paths = [[task]];
+    while (paths.length > 0) {
+      const longer: Task[][] = [];
+      for (const path of paths) {
+        for (const next of this.repos.tasks.getMany(waits(path.at(-1)!))) {
+          if (next.id === task.id) {
+            const loop = [...path, task].map((t) => t.key).join(' waits for ');
+            throw new HttpError(
+              400,
+              'validation_failed',
+              `cannot reopen ${task.key}: its dependencies would form a cycle (${loop}); change its dependencies or parent first`,
+            );
+          }
+          if (seen.has(next.id) || CLOSED.has(next.status)) continue;
+          seen.add(next.id);
+          longer.push([...path, next]);
+        }
+      }
+      paths = longer;
+    }
+  }
+
+  /** What a task waits for: its dependencies and, while it is open, its open subtasks. */
+  private waitsFor(task: Task, planned?: PlannedLinks): string[] {
+    const deps = planned?.get(task.id)?.depends_on ?? task.depends_on;
+    if (CLOSED.has(task.status)) return deps;
+    const children = this.openSubtasks(task)
+      .map((c) => c.id)
+      .filter((id) => !planned?.has(id));
+    const moved = [...(planned ?? [])]
+      .filter(([, links]) => links.parent_id === task.id)
+      .map(([id]) => this.repos.tasks.get(id))
+      .filter((c) => c && !CLOSED.has(c.status))
+      .map((c) => c!.id);
+    return [...deps, ...children, ...moved];
+  }
+
+  /** Whether `target` is among what `start` waits for, directly or not (`planned` links instead of a task's own). */
   private reaches(start: string[], target: string, planned?: PlannedLinks): boolean {
     const seen = new Set<string>();
     let frontier = start;
@@ -3413,7 +3656,7 @@ export class TaskService {
       frontier.forEach((id) => seen.add(id));
       frontier = this.repos.tasks
         .getMany(frontier)
-        .flatMap((t) => planned?.get(t.id)?.depends_on ?? t.depends_on)
+        .flatMap((t) => this.waitsFor(t, planned))
         .filter((id) => !seen.has(id));
     }
     return false;

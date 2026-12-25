@@ -10,8 +10,8 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { DiffBlocks } from '../../transcript/Transcript.js';
-import { parseUnified, type DiffFile } from '../../transcript/diff.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
+import { plural } from '../../ui/format.js';
 import { Button } from '../controls.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { reposKey } from '../repos/ReposPage.js';
@@ -21,21 +21,26 @@ import {
   baseName,
   changedDirs,
   childrenOf,
+  diffAnchor,
+  diffBlocks,
   filesKey,
   filesParams,
   filterFiles,
   isImagePath,
+  OTHER_REF,
   parseFilesState,
   shownRepo,
   sourceQuery,
+  sourceValue,
   uncommitted,
+  withDiff,
   type FilesState,
   type TreeEntry,
 } from './model.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { BAR_INPUT } from '../../ui/fields.js';
 
-const field =
-  'h-8 min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[12px] text-tx placeholder:text-tx3 max-md:h-11';
+const field = BAR_INPUT;
 
 const STATUS_TONE: Record<string, Tone> = { A: 'green', M: 'teal', D: 'red', R: 'blue', '?': 'yellow' };
 
@@ -84,6 +89,21 @@ export function FilesPane({ project }: { project: Project }) {
   });
   const detailOpen = state.diff || state.path !== null;
   const base = state.base ?? repo?.merge_to ?? null;
+  const diffQuery = { ...source, ...(state.base ? { base: state.base } : {}) };
+  const diff = useQuery({
+    queryKey: filesKey(project.id, 'diff', diffQuery),
+    queryFn: () =>
+      api.ops.getFilesDiff({ params: { id: project.id }, query: diffQuery as never }) as Promise<FilesDiff>,
+    retry: false,
+    enabled: state.diff && !!nodes.data && !noNode,
+  });
+  const changes = state.diff ? diff.data?.files : undefined;
+  // The changed file jumped to last: marked in the tree and in the diff.
+  const [jumped, setJumped] = useState<string | null>(null);
+  const jump = (path: string) => {
+    setJumped(path);
+    jumpToDiff(path);
+  };
 
   if (repos.data && repos.data.length === 0) {
     return (
@@ -116,7 +136,10 @@ export function FilesPane({ project }: { project: Project }) {
         </Note>
       ) : null}
       <div className="grid min-w-0 grid-cols-[minmax(240px,320px)_minmax(0,1fr)] items-start gap-3 max-lg:grid-cols-1">
-        <Card className={detailOpen ? 'max-lg:hidden' : ''}>
+        {/* Beside a long diff the tree stays in view: it jumps between the changed files (VM-2810). */}
+        <Card
+          className={`${detailOpen ? 'max-lg:hidden' : ''} ${state.diff ? 'lg:sticky lg:top-[calc(var(--vm-head,0px)-12px)]' : ''}`}
+        >
           {noNode ? (
             // VM-619: the one next action — Add node without any node, else the node that is down.
             <div className="p-3">
@@ -142,8 +165,12 @@ export function FilesPane({ project }: { project: Project }) {
               projectId={project.id}
               source={source}
               tree={tree.data}
-              selected={state.path}
-              onOpen={(path, line) => update({ path, line: line ?? null, diff: false, compare: null }, true)}
+              changes={changes}
+              selected={state.diff ? jumped : state.path}
+              onOpen={(path, line) => {
+                if (line === undefined && changes?.some((f) => f.path === path)) jump(path);
+                else update({ path, line: line ?? null, diff: false, compare: null }, true);
+              }}
             />
           )}
         </Card>
@@ -163,8 +190,11 @@ export function FilesPane({ project }: { project: Project }) {
             <DiffPane
               projectId={project.id}
               source={source}
-              base={state.base}
+              diff={diff.data}
+              error={diff.error}
               baseLabel={base}
+              current={jumped}
+              onJump={jump}
               onOpen={(path) => update({ path, diff: false }, true)}
             />
           ) : state.path ? (
@@ -190,6 +220,13 @@ export function FilesPane({ project }: { project: Project }) {
       </div>
     </div>
   );
+}
+
+/** Scrolls to a changed file's block in the diff and moves the keyboard there. */
+function jumpToDiff(path: string) {
+  const block = document.getElementById(diffAnchor(path));
+  block?.scrollIntoView({ block: 'start' });
+  block?.querySelector('button')?.focus({ preventScroll: true });
 }
 
 /** Why Diff is disabled without a node (VM-619). */
@@ -223,17 +260,20 @@ function SourceBar({
   onChange: (patch: Partial<FilesState>, push?: boolean) => void;
 }) {
   const [otherRef, setOtherRef] = useState(state.ref ?? '');
+  // "Other ref…" is chosen but nothing opened yet: the URL cannot say so (VM-2579).
+  const [typing, setTyping] = useState(false);
+  // The URL follows a moment later: typing ends when the source changes, so the select never shows the old one between.
+  useEffect(() => setTyping(false), [state.run, state.ref]);
+  const show = (run: string | null, ref: string | null) => {
+    if (run === state.run && ref === state.ref) setTyping(false);
+    onChange({ run, ref, path: null, compare: null });
+  };
   const branches = [...new Set([repo?.default_branch, repo?.merge_to].filter((b): b is string => !!b))];
-  // The select's value: a run, a listed branch, or "other" for a typed ref.
-  const value = state.run
-    ? `run:${state.run}`
-    : state.ref && !branches.includes(state.ref)
-      ? 'other'
-      : (state.ref ?? '');
+  const value = sourceValue(state, branches, typing);
   const changes = state.run && tree ? uncommitted(tree.entries) : 0;
   const applyRef = (e: FormEvent) => {
     e.preventDefault();
-    onChange({ ref: otherRef.trim() || null, run: null, path: null, compare: null });
+    show(null, otherRef.trim() || null);
   };
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -257,9 +297,9 @@ function SourceBar({
         value={value}
         onChange={(e) => {
           const v = e.target.value;
-          if (v.startsWith('run:')) onChange({ run: v.slice(4), ref: null, path: null, compare: null });
-          else if (v === 'other') onChange({ run: null, ref: otherRef.trim() || state.ref || null });
-          else onChange({ run: null, ref: v || null, path: null, compare: null });
+          if (v === OTHER_REF) setTyping(true);
+          else if (v.startsWith('run:')) show(v.slice(4), null);
+          else show(null, v || null);
         }}
         className={`${field} max-w-[280px] truncate pr-7 max-md:max-w-[calc(50%-4px)]`}
       >
@@ -276,13 +316,14 @@ function SourceBar({
             {`live run ${r.id.slice(-8).toLowerCase()} · ${r.mode}`}
           </option>
         ))}
-        <option value="other">Other ref…</option>
+        <option value={OTHER_REF}>Other ref…</option>
       </select>
-      {value === 'other' ? (
+      {value === OTHER_REF ? (
         <form onSubmit={applyRef} className="flex items-center gap-2">
           <input
             aria-label="Ref"
             value={otherRef}
+            autoFocus={typing}
             onChange={(e) => setOtherRef(e.target.value)}
             placeholder="vibem/run-…, tag or commit"
             className={`${field} w-56 font-mono`}
@@ -298,7 +339,7 @@ function SourceBar({
       ) : null}
       <span className="flex-1" />
       <Button
-        kind={state.diff ? 'primary' : 'secondary'}
+        pressed={state.diff}
         disabled={noNode}
         title={noNode ? NO_NODE_DIFF : undefined}
         onClick={() => onChange({ diff: !state.diff, compare: null }, true)}
@@ -316,20 +357,30 @@ function TreePanel({
   projectId,
   source,
   tree,
+  changes,
   selected,
   onOpen,
 }: {
   projectId: string;
   source: Record<string, string>;
   tree: FilesTree;
+  /** The diff's files while it shows: the tree marks these instead of the uncommitted ones. */
+  changes: FilesDiff['files'] | undefined;
   selected: string | null;
   onOpen: (path: string, line?: number) => void;
 }) {
   const [filter, setFilter] = useState('');
   const [query, setQuery] = useState<string | null>(null);
-  const children = useMemo(() => childrenOf(tree.entries), [tree.entries]);
-  const changed = useMemo(() => changedDirs(tree.entries), [tree.entries]);
-  const [open, setOpen] = useState<Set<string>>(() => new Set(selected ? ancestors(selected) : []));
+  const entries = useMemo(() => (changes ? withDiff(tree.entries, changes) : tree.entries), [tree.entries, changes]);
+  const children = useMemo(() => childrenOf(entries), [entries]);
+  const changed = useMemo(() => changedDirs(entries), [entries]);
+  const [open, setOpen] = useState<Set<string>>(
+    () => new Set([...(selected ? ancestors(selected) : []), ...(changes ? changed : [])]),
+  );
+  // The diff opens the folders of its files.
+  useEffect(() => {
+    if (changes) setOpen((s) => new Set([...s, ...changed]));
+  }, [changes, changed]);
   // A file opened from the filter, search or diff shows in the tree with its folders open.
   useEffect(() => {
     if (selected)
@@ -342,7 +393,7 @@ function TreePanel({
       else n.add(dir);
       return n;
     });
-  const matches = useMemo(() => filterFiles(tree.entries, filter), [tree.entries, filter]);
+  const matches = useMemo(() => filterFiles(entries, filter), [entries, filter]);
   const files = tree.entries.filter((e) => e.type !== 'dir').length;
   return (
     <>
@@ -369,7 +420,11 @@ function TreePanel({
         </label>
       </form>
       {tree.truncated ? <Note>Large repo: the tree shows the first entries only — use search.</Note> : null}
-      <div className="max-h-[calc(100vh-260px)] min-h-40 overflow-auto py-1 max-lg:max-h-none">
+      <div
+        className={`min-h-40 overflow-auto py-1 max-lg:max-h-none ${
+          changes ? 'max-h-[calc(100dvh-var(--vm-head,0px)-205px)]' : 'max-h-[calc(100vh-260px)]'
+        }`}
+      >
         {query ? (
           <SearchResults
             projectId={projectId}
@@ -385,12 +440,19 @@ function TreePanel({
             <ul aria-label="Matching files">
               {matches.map((e) => (
                 <li key={e.path}>
-                  <FileRow entry={e} label={e.path} depth={0} selected={selected === e.path} onOpen={onOpen} />
+                  <FileRow
+                    entry={e}
+                    label={e.path}
+                    depth={0}
+                    selected={selected === e.path}
+                    inDiff={!!changes}
+                    onOpen={onOpen}
+                  />
                 </li>
               ))}
             </ul>
           )
-        ) : tree.entries.length === 0 ? (
+        ) : entries.length === 0 ? (
           <Note>The repo is empty.</Note>
         ) : (
           <ul role="tree" aria-label="File tree">
@@ -401,6 +463,7 @@ function TreePanel({
               changed={changed}
               open={open}
               selected={selected}
+              inDiff={!!changes}
               onToggle={toggle}
               onOpen={onOpen}
             />
@@ -418,6 +481,7 @@ function TreeLevel({
   changed,
   open,
   selected,
+  inDiff,
   onToggle,
   onOpen,
 }: {
@@ -428,6 +492,7 @@ function TreeLevel({
   changed: ReadonlySet<string>;
   open: ReadonlySet<string>;
   selected: string | null;
+  inDiff: boolean;
   onToggle: (dir: string) => void;
   onOpen: (path: string) => void;
 }) {
@@ -471,6 +536,7 @@ function TreeLevel({
                   changed={changed}
                   open={open}
                   selected={selected}
+                  inDiff={inDiff}
                   onToggle={onToggle}
                   onOpen={onOpen}
                 />
@@ -479,7 +545,14 @@ function TreeLevel({
           </li>
         ) : (
           <li key={e.path} role="treeitem" aria-selected={selected === e.path}>
-            <FileRow entry={e} label={baseName(e.path)} depth={depth} selected={selected === e.path} onOpen={onOpen} />
+            <FileRow
+              entry={e}
+              label={baseName(e.path)}
+              depth={depth}
+              selected={selected === e.path}
+              inDiff={inDiff}
+              onOpen={onOpen}
+            />
           </li>
         ),
       )}
@@ -492,20 +565,23 @@ function FileRow({
   label,
   depth,
   selected,
+  inDiff,
   onOpen,
 }: {
   entry: TreeEntry;
   label: string;
   depth: number;
   selected: boolean;
+  /** The tree marks the diff's files: a deleted one leads to its block there. */
+  inDiff: boolean;
   onOpen: (path: string) => void;
 }) {
   const deleted = entry.status === 'D';
   return (
     <button
       type="button"
-      onClick={() => !deleted && onOpen(entry.path)}
-      disabled={deleted || entry.type === 'submodule'}
+      onClick={() => onOpen(entry.path)}
+      disabled={(deleted && !inDiff) || entry.type === 'submodule'}
       title={entry.path}
       className={`flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-start text-[13px] max-md:h-10 ${
         selected ? 'bg-s3 font-semibold' : 'hover:bg-s2'
@@ -594,83 +670,80 @@ function SearchResults({
 function DiffPane({
   projectId,
   source,
-  base,
+  diff,
+  error,
   baseLabel,
+  current,
+  onJump,
   onOpen,
 }: {
   projectId: string;
   source: Record<string, string>;
-  base: string | null;
+  diff: FilesDiff | undefined;
+  error: Error | null;
   baseLabel: string | null;
+  current: string | null;
+  onJump: (path: string) => void;
   onOpen: (path: string) => void;
 }) {
-  const q = { ...source, ...(base ? { base } : {}) };
-  const res = useQuery({
-    queryKey: filesKey(projectId, 'diff', q),
-    queryFn: () => api.ops.getFilesDiff({ params: { id: projectId }, query: q as never }) as Promise<FilesDiff>,
-    retry: false,
-  });
-  // The node's status per file wins over the patch's guess (VM-693: binary records carry no ---/+++ lines).
-  const files = useMemo(() => {
-    if (!res.data) return [];
-    const status = new Map(res.data.files.map((f) => [f.path, f.status]));
-    return parseUnified(res.data.patch).map((f) => {
-      const s = status.get(f.path);
-      return { ...f, status: s === 'A' || s === '?' ? 'A' : s === 'D' ? 'D' : s === 'M' ? 'M' : f.status } as DiffFile;
-    });
-  }, [res.data]);
-  const adds = res.data?.files.reduce((n, f) => n + (f.additions ?? 0), 0) ?? 0;
-  const dels = res.data?.files.reduce((n, f) => n + (f.deletions ?? 0), 0) ?? 0;
+  const files = useMemo(() => (diff ? diffBlocks(diff) : []), [diff]);
+  const untracked = new Set(diff?.files.flatMap((f) => (f.status === '?' ? [f.path] : [])));
+  const adds = diff?.files.reduce((n, f) => n + (f.additions ?? 0), 0) ?? 0;
+  const dels = diff?.files.reduce((n, f) => n + (f.deletions ?? 0), 0) ?? 0;
   return (
     <Card>
       <CardHeader
         title={`Diff vs ${baseLabel ?? 'merge target'}`}
         right={
-          res.data ? (
-            <span className="font-mono" title={`${res.data.base} → ${res.data.head}`}>
-              {`${res.data.files.length} files `}
+          diff ? (
+            <span className="font-mono" title={`${diff.base} → ${diff.head}`}>
+              {`${plural(diff.files.length, 'file')} `}
               <span className="text-green">{`+${adds}`}</span> <span className="text-red">{`−${dels}`}</span>
             </span>
           ) : undefined
         }
       />
-      {res.error ? (
-        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(res.error)}</ErrorLine>
-      ) : !res.data ? (
+      {error ? (
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(error)}</ErrorLine>
+      ) : !diff ? (
         <Note>Loading the diff…</Note>
-      ) : res.data.files.length === 0 ? (
+      ) : diff.files.length === 0 ? (
         <Note>No changes against the base.</Note>
       ) : (
         <div className="flex flex-col gap-3 p-3">
-          <ul aria-label="Changed files" className={`flex gap-1.5 overflow-x-auto ${SCROLL_FADE}`}>
-            {res.data.files.map((f) => (
-              <li key={f.path} className="shrink-0">
-                <button
-                  type="button"
-                  onClick={() => f.status !== 'D' && onOpen(f.path)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-bd px-2 font-mono text-[11px] hover:bg-s2 max-md:h-10"
-                  title={f.status === 'D' ? 'deleted' : `Open ${f.path}`}
-                >
-                  <Pill tone={STATUS_TONE[f.status] ?? 'gray'} mono>
-                    {f.status}
-                  </Pill>
+          {/* Below lg the tree is not beside the diff: one select jumps to a file instead. */}
+          {files.length > 1 ? (
+            <select
+              aria-label="Jump to a changed file"
+              value=""
+              onChange={(e) => onJump(e.target.value)}
+              className={`${field} w-full pr-7 lg:hidden`}
+            >
+              <option value="">Jump to a file…</option>
+              {files.map((f) => (
+                <option key={f.path} value={f.path}>
                   {f.path}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {res.data.truncated ? <Note>The diff is large: only the first part is shown.</Note> : null}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {diff.truncated ? <Note>The diff is large: only the first part is shown.</Note> : null}
           <DiffBlocks
             files={files}
+            foldLong
+            anchor={diffAnchor}
+            current={current}
+            onOpen={onOpen}
+            empty={(f) =>
+              untracked.has(f.path)
+                ? 'New file, not added to git yet: Open shows it.'
+                : diff.truncated && f.add + f.del > 0
+                  ? 'Its lines are past the part of the diff shown here.'
+                  : null
+            }
             binary={(f) =>
               isImagePath(f.path) ? (
-                <DiffImages
-                  projectId={projectId}
-                  source={source}
-                  base={res.data!.base}
-                  path={f.path}
-                  status={f.status}
-                />
+                <DiffImages projectId={projectId} source={source} base={diff.base} path={f.path} status={f.status} />
               ) : null
             }
           />

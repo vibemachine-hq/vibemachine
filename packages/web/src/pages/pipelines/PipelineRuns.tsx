@@ -4,15 +4,16 @@
  * steps the master allows it for, Rerun (from the first step that did not succeed) and Cancel. Active runs refresh
  * every 2 s (step progress has no event of its own); pipeline events refresh the rest.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Pipeline, PipelineRun, PipelineRunDetail, PipelineRunStep } from '@vibem/shared';
 import { ArrowLeft, ChevronDown, ChevronRight, RotateCcw, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { EntityLink, type EntityRef } from '../../ui/EntityLink.js';
-import { EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { ENTITY_HIT, EntityLink, type EntityRef } from '../../ui/EntityLink.js';
+import { Pill, EmptyState, ErrorLine, Note, QueryRefreshError, QueryLoadError } from '../../ui/kit.js';
+import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../../ui/LoadOlder.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
@@ -21,6 +22,7 @@ import {
   defaultRerunStep,
   durationText,
   isActiveRun,
+  PIPELINE_DISABLED,
   pipelineRemoved,
   rerunnableSteps,
   runStatusTone,
@@ -31,6 +33,7 @@ import {
   targetEntity,
   type TargetEntity,
 } from './model.js';
+import { latestError } from '../../lib/latestError.js';
 
 export const runsKey = (pipelineId: string) => ['pipelines', 'runs', pipelineId] as const;
 export const runKey = (runId: string) => ['pipelines', 'run', runId] as const;
@@ -40,61 +43,77 @@ export function RunStatus({ status }: { status: string }) {
 }
 
 export function PipelineRunsList({ pipeline, base }: { pipeline: Pipeline; base: string }) {
-  const q = useQuery({
+  const q = useInfiniteQuery({
     queryKey: runsKey(pipeline.id),
-    queryFn: async () =>
-      (await api.ops.listPipelineRuns({ params: { id: pipeline.id }, query: { limit: 50 } as never }))
-        .items as PipelineRun[],
-    refetchInterval: (query) => ((query.state.data ?? []).some(isActiveRun) ? 3000 : false),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      (await api.ops.listPipelineRuns({
+        params: { id: pipeline.id },
+        query: { limit: 50, ...(pageParam ? { cursor: pageParam } : {}) } as never,
+      })) as ListPage<PipelineRun>,
+    getNextPageParam: nextCursor,
+    // A refresh reads every loaded page again: the more pages, the slower.
+    refetchInterval: (query) =>
+      pageItems(query.state.data).some(isActiveRun) ? 3000 * query.state.data!.pages.length : false,
   });
-  const runs = q.data ?? [];
+  const runs = pageItems(q.data);
   const projects = useProjectMap();
   const slug = pipeline.project_id ? projects.get(pipeline.project_id)?.slug : undefined;
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <QueryLoadError what="the runs" q={q} />;
   if (q.isPending) return <Note>Loading…</Note>;
+  const failed = <QueryRefreshError what="the runs" q={refreshOf(q)} />;
   if (runs.length === 0) {
-    return <EmptyState title="No runs yet">Press Run, or wait for a trigger.</EmptyState>;
+    return (
+      <>
+        {failed}
+        <EmptyState title="No runs yet">Press Run, or wait for a trigger.</EmptyState>
+      </>
+    );
   }
   return (
-    <ul aria-label="Runs" className="flex min-w-0 flex-col divide-y divide-bd rounded-lg border border-bd bg-s1">
-      {runs.map((r) => {
-        const task = runTriggerTask(r);
-        // The row pattern (task 534): the run id opens the run, a click on empty space follows it, and the trigger's
-        // task keeps its own link (VM-2162).
-        return (
-          <li
-            key={r.id}
-            {...rowProps()}
-            className={`${ROW} flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 max-md:px-3`}
-          >
-            <RunStatus status={r.status} />
-            <RowLink
-              to={`${base}/${pipeline.name}/runs/${r.id}`}
-              aria-label={`Run ${r.id.slice(-8).toLowerCase()}: ${statusLabel(r.status)}`}
-              className="inline-flex items-center font-mono text-[12px] text-blue hover:underline max-md:min-h-11"
+    <>
+      {failed}
+      <ul aria-label="Runs" className="flex min-w-0 flex-col divide-y divide-bd rounded-lg border border-bd bg-s1">
+        {runs.map((r) => {
+          const task = runTriggerTask(r);
+          // The row pattern (task 534): the run id opens the run, a click on empty space follows it, and the trigger's
+          // task keeps its own link (VM-2162).
+          return (
+            <li
+              key={r.id}
+              {...rowProps()}
+              className={`${ROW} flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 max-md:px-3`}
             >
-              {r.id.slice(-8).toLowerCase()}
-            </RowLink>
-            <span className="min-w-0 flex-1 truncate text-[12px] text-tx2">
-              {runTriggerText(r)}
-              {task ? (
-                <>
-                  {' · '}
-                  <EntityLink to={slug ? { kind: 'task', project: slug, key: task } : null} className="font-mono">
-                    {task}
-                  </EntityLink>
-                </>
-              ) : null}
-              {r.rerun_of ? ` · rerun from ${r.from_step ?? 'start'}` : ''}
-            </span>
-            <StepDots steps={r.steps} />
-            <span className="text-[12px] text-tx3" title={fullTime(r.created_at)}>
-              {ago(r.created_at)}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+              <RunStatus status={r.status} />
+              <RowLink
+                to={`${base}/${pipeline.name}/runs/${r.id}`}
+                aria-label={`Run ${r.id.slice(-8).toLowerCase()}: ${statusLabel(r.status)}`}
+                className="inline-flex items-center font-mono text-[12px] text-blue hover:underline max-md:min-h-11"
+              >
+                {r.id.slice(-8).toLowerCase()}
+              </RowLink>
+              <span className="min-w-0 flex-1 truncate text-[12px] text-tx2">
+                {runTriggerText(r)}
+                {task ? (
+                  <>
+                    {' · '}
+                    <EntityLink to={slug ? { kind: 'task', project: slug, key: task } : null} className="font-mono">
+                      {task}
+                    </EntityLink>
+                  </>
+                ) : null}
+                {r.rerun_of ? ` · rerun from ${r.from_step ?? 'start'}` : ''}
+              </span>
+              <StepDots steps={r.steps} />
+              <span className="text-[12px] text-tx3" title={fullTime(r.created_at)}>
+                {ago(r.created_at)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <LoadOlder q={q} shown={runs.length} what="runs" className="mt-3" />
+    </>
   );
 }
 
@@ -173,10 +192,10 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
       <ArrowLeft size={13} aria-hidden="true" /> {removed ? 'Pipelines' : name}
     </Link>
   );
-  if (q.error) {
+  if (q.error && (!q.data || isNotFound(q.error))) {
     return (
-      <EmptyState title="Run not found">
-        {isNotFound(q.error) ? 'This pipeline run does not exist.' : errorMessage(q.error)} {back}
+      <EmptyState title={isNotFound(q.error) ? 'Run not found' : 'Run not loaded'}>
+        {isNotFound(q.error) ? 'This pipeline run does not exist.' : <QueryLoadError what="the run" q={q} />} {back}
       </EmptyState>
     );
   }
@@ -185,9 +204,10 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
   const active = isActiveRun(run);
   const allowed = removed ? new Set<string>() : rerunnableSteps(run);
   const firstFailed = removed ? null : defaultRerunStep(run);
+  const rerunWhy = pipeline.data?.enabled === false ? PIPELINE_DISABLED : undefined;
   const main = run.steps.filter((s) => s.phase === 'main');
   const rollback = run.steps.filter((s) => s.phase === 'rollback');
-  const error = cancel.error ?? rerun.error;
+  const error = latestError(cancel, rerun);
   const owner = run.project_id ? projects.get(run.project_id) : undefined;
   const task = runTriggerTask(run);
   // The nodes and integrations its steps use (VM-2162): from the definition, while it is the version this run used.
@@ -203,6 +223,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
   const runRef = (id: string): EntityRef => ({ kind: 'pipeline', project: owner?.slug, name, run: id });
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label={`Pipeline run ${run.id}`}>
+      <QueryRefreshError what="this run" q={q} />
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         {back}
         <h2 className="font-mono text-[15px] font-semibold">run {run.id.slice(-8).toLowerCase()}</h2>
@@ -213,7 +234,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
               <Square size={12} aria-hidden="true" /> Cancel
             </Button>
           ) : firstFailed ? (
-            <Button onClick={() => setRerunFrom(firstFailed)}>
+            <Button disabled={!!rerunWhy} title={rerunWhy} onClick={() => setRerunFrom(firstFailed)}>
               <RotateCcw size={13} aria-hidden="true" /> Rerun from {firstFailed}
             </Button>
           ) : null}
@@ -233,6 +254,13 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
               </EntityLink>{' '}
               was deleted — this run stays as a record and cannot be rerun
             </dd>
+          </>
+        ) : null}
+        {/* In words too: a phone shows no tooltip on the greyed-out Rerun. */}
+        {!removed && !active && rerunWhy ? (
+          <>
+            <dt className="text-tx3">Pipeline</dt>
+            <dd className="min-w-0 break-words text-tx2">disabled: enable it to rerun</dd>
           </>
         ) : null}
         {run.project_id && !base.startsWith('/projects/') ? (
@@ -257,6 +285,21 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
             </>
           ) : null}
         </dd>
+        {run.status === 'waiting_approval' ? (
+          <>
+            <dt className="text-tx3">Approval</dt>
+            <dd className="min-w-0 break-words text-yellow" data-testid="waiting-approval">
+              waits for your approval:{' '}
+              {run.approval_item_id ? (
+                <EntityLink to={{ kind: 'inbox', id: run.approval_item_id }} className={ENTITY_HIT}>
+                  open the approval card
+                </EntityLink>
+              ) : (
+                'see the inbox'
+              )}
+            </dd>
+          </>
+        ) : null}
         {ownStartApproved(run, pipeline.data) ? (
           <>
             <dt className="text-tx3">Approval</dt>
@@ -322,6 +365,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
         active={active}
         rerunnable={allowed}
         onRerun={(s) => setRerunFrom(s)}
+        rerunWhy={rerunWhy}
         entities={entities}
       />
       {rollback.length ? (
@@ -363,6 +407,7 @@ function StepList({
   active,
   rerunnable,
   onRerun,
+  rerunWhy,
   entities,
 }: {
   title: string;
@@ -371,6 +416,8 @@ function StepList({
   active: boolean;
   rerunnable: Set<string>;
   onRerun?: (step: string) => void;
+  /** Why Rerun is greyed out; absent = it works. */
+  rerunWhy?: string | undefined;
   /** `<phase>-<step>` → the node or integration its target names (VM-2162). */
   entities: ReadonlyMap<string, TargetEntity>;
 }) {
@@ -431,7 +478,12 @@ function StepList({
                   <StepCode step={s} />
                   <StepTime step={s} />
                   {onRerun && rerunnable.has(s.name) ? (
-                    <Button onClick={() => onRerun(s.name)} label={`Rerun from ${s.name}`}>
+                    <Button
+                      disabled={!!rerunWhy}
+                      title={rerunWhy}
+                      onClick={() => onRerun(s.name)}
+                      label={`Rerun from ${s.name}`}
+                    >
                       <RotateCcw size={12} aria-hidden="true" /> Rerun from here
                     </Button>
                   ) : null}

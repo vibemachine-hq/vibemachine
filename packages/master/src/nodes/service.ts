@@ -17,6 +17,7 @@ import {
 import type { NodeAgentMemoryMonitor } from './agent-memory.js';
 import type { NodeThermalMonitor } from './thermal.js';
 import type { NodeResourceHistory } from './resource-history.js';
+import type { OnExecOutput } from './exec-output.js';
 import type { NodeUpdateMonitor } from './updates.js';
 import {
   MasterToNodeMessage as MasterToNodeMessageSchema,
@@ -99,6 +100,7 @@ import {
   MCP_SIDECAR_PROTOCOL,
   type NodeMcpSidecarSpec,
   nodeSettingIssue,
+  perRunMaxProblems,
   nodeSettingMeta,
   nodeSettingsProblems,
   NodeToolChange,
@@ -129,6 +131,7 @@ import type { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { TunnelClient } from './tunnel.js';
+import { RejectedMessages, repairMessage, messageType, type RejectedNodeMessage } from './rejected.js';
 import { normalArch } from './node-image.js';
 import { DISK_GC_PROTOCOL, gcTargetMb, type NodeDiskMonitor } from './disk.js';
 import type { NodeVramMonitor } from './vram.js';
@@ -140,10 +143,15 @@ const RESERVED_LABEL_PREFIX = 'vibem.test-';
 
 /** Nodes that report their mount sources (`mounts.watch`, task VM-226). */
 const MOUNTS_WATCH_PROTOCOL = 32;
+/**
+ * A node refused for its protocol counts as on for this long after its last try (VM-2364): its container restarts and
+ * tries again about once a minute, without heartbeats.
+ */
+const REFUSED_SILENCE_MS = 5 * 60_000;
 import { HealthItems } from '../inbox/health.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
-import { dockerDownSince, OVERLOAD_SILENCE_MS, overloadedBeat } from './problems.js';
+import { dockerDownSince, dockerLastOkAt, OVERLOAD_SILENCE_MS, overloadedBeat } from './problems.js';
 import { resolveNodeItems } from '../inbox/health.js';
 
 /** The part of a WebSocket the hub uses (the `ws` socket in production, a fake in unit tests). */
@@ -158,14 +166,14 @@ export interface NodeSocket {
 
 export interface NodeServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
-    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> &
+    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'projects' | 'nodePurges'> &
       Partial<Pick<Repositories, 'events' | 'inbox' | 'runs'>>;
   };
   tokens: TokenService;
   events?: EventBus;
   now?: () => number;
   /** Account registry: node-local logins from heartbeats (task 41). */
-  accounts?: Pick<AccountService, 'syncNodeLogins'>;
+  accounts?: Pick<AccountService, 'syncNodeLogins'> & Partial<Pick<AccountService, 'nodeLoginsWiped'>>;
   /** Device registry: what the node discovered, from heartbeats (task 518). */
   devices?: Pick<DeviceService, 'sync'>;
   /** Sweep interval of `start()` (default 10 s). */
@@ -202,6 +210,8 @@ export interface NodeServiceOptions {
   /** Stores `run.event` transcripts (task 39); without it run events are acknowledged and dropped. */
   transcripts?: Pick<TranscriptService, 'ingest'>;
   onError?: (err: unknown) => void;
+  /** Logs a node message that failed the schema: type and field paths, no values (VM-2919). */
+  onRejected?: (entry: RejectedNodeMessage) => void;
   /** The built-in registry's `host:port` for `welcome` (task VM-292), null when another kind is configured. */
   registryCaHost?: () => string | null;
   /** Stores the node's own log lines from `hello` and heartbeats (task VM-470); without it they are dropped. */
@@ -220,7 +230,7 @@ interface Pending {
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
   /** `command.progress` of a long command (protocol 30, task VM-277); `stream` for `node.exec` output (VM-347). */
-  progress?: (percent: number | null, lines: string[], stream?: 'stdout' | 'stderr') => void;
+  progress?: (percent: number | null, lines: string[], stream?: 'stdout' | 'stderr', continues?: boolean) => void;
 }
 
 interface Connection {
@@ -384,6 +394,8 @@ export const BROWSER_PROTOCOL = 15;
 /** Opening may install the playwright tool (Chromium) first. */
 export const BROWSER_OPEN_TIMEOUT_MS = 10 * 60_000;
 export const FILES_TIMEOUT_MS = 60_000;
+/** A closed workspace terminal commits (up to 60 s per repo) and pushes before it answers (VM-2479). */
+const TERMINAL_CLOSE_TIMEOUT_MS = 180_000;
 /** Terminals (task 480): TTY execs in containers, `terminal.attach` streams. */
 export const TERMINAL_PROTOCOL = 21;
 /** Limits refresh (task 541): one cheap provider call with an account. */
@@ -415,6 +427,11 @@ export const PACKAGES_TIMEOUT_MS = 60 * 60_000;
 export class NodeService {
   private readonly now: () => number;
   private readonly connections = new Map<string, Connection>();
+  private readonly rejected = new RejectedMessages({
+    now: () => this.now(),
+    items: () => this.healthItems(),
+    log: (entry) => this.opts.onRejected?.(entry),
+  });
   /**
    * When each node last joined or greeted (VM-715, this master process only): a node without a heartbeat yet counts as
    * offline only when it is not connected and was not seen within the unreachable limit — the same rule as heartbeats.
@@ -454,6 +471,8 @@ export class NodeService {
         lost(nodeId: string, activeRuns: readonly string[], previousExit?: NodePreviousExit): void;
         /** The node has been unreachable past {@link NODE_LOST_AFTER_MS}: its active runs are lost (task VM-4). */
         unreachable?(node: Node, minutes: number): void;
+        /** The owner removes the node: its active and kept runs are lost (VM-2330). */
+        removed?(node: Node): void;
       }
     | undefined;
 
@@ -840,6 +859,12 @@ export class NodeService {
     return seen === undefined || this.now() - seen > limit;
   }
 
+  /** Whether the master refused the node's protocol within {@link REFUSED_SILENCE_MS}. */
+  private refusedLately(nodeId: string): boolean {
+    const refused = this.mismatches.get(nodeId);
+    return refused !== undefined && this.now() - Date.parse(refused.at) <= REFUSED_SILENCE_MS;
+  }
+
   /**
    * How long the node may stay silent before it counts as offline: the unreachable limit, or {@link OVERLOAD_SILENCE_MS}
    * after a heartbeat that showed overload (VM-1043: a starved agent beats late; its channel and runs are kept).
@@ -914,7 +939,7 @@ export class NodeService {
   async exec(
     nodeId: string,
     input: { command: string; as: NodeExecAs; timeout_s: number; memory_mb: number; cwd?: string | undefined },
-    opts: { onOutput?: (stream: 'stdout' | 'stderr', lines: string[]) => void; signal?: AbortSignal } = {},
+    opts: { onOutput?: OnExecOutput; signal?: AbortSignal } = {},
   ): Promise<NodeExecResult> {
     let requestId: string | undefined;
     const onAbort = () => {
@@ -942,7 +967,7 @@ export class NodeService {
           };
         },
         // Output lines (`stream` set); a node never sends progress lines without one for an exec.
-        (_percent, lines, stream) => opts.onOutput?.(stream ?? 'stdout', lines),
+        (_percent, lines, stream, continues) => opts.onOutput?.(stream ?? 'stdout', lines, continues),
       );
     } finally {
       opts.signal?.removeEventListener('abort', onAbort);
@@ -983,6 +1008,8 @@ export class NodeService {
       });
     }
     const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+    // The accounts show it at once, not with the next heartbeat (VM-2830).
+    this.opts.accounts?.nodeLoginsWiped?.(node.id, ids(res.result?.removed));
     this.opts.events?.publish({
       type: 'node.accounts_wiped',
       actor: 'owner',
@@ -1539,7 +1566,14 @@ export class NodeService {
   }
 
   /** `run.stop` on the run's node; false when the node is not connected or does not know the run. */
-  async stopRun(nodeId: string, runId: string, reason: string, kill = false, keep = false): Promise<boolean> {
+  async stopRun(
+    nodeId: string,
+    runId: string,
+    reason: string,
+    kill = false,
+    keep = false,
+    salvage = false,
+  ): Promise<boolean> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
       keep ? TAKEOVER_PROTOCOL : RUNS_PROTOCOL,
@@ -1553,6 +1587,7 @@ export class NodeService {
         reason,
         ...(kill ? { kill: true } : {}),
         ...(keep ? { keep: true } : {}),
+        ...(salvage ? { salvage: true } : {}),
       }),
     );
     return res.ok;
@@ -1756,14 +1791,18 @@ export class NodeService {
       | { type: 'terminal.open'; terminal: NodeTerminalOpenMessage['terminal'] }
       | { type: 'terminal.close'; id: string }
       | { type: 'terminal.history'; id: string }
-      | { type: 'terminal.list' },
+      | { type: 'terminal.list'; ack?: string[] },
   ): Promise<Record<string, unknown>> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
       TERMINAL_PROTOCOL,
       'terminals',
       // A workspace terminal clones the repos and starts a container first.
-      msg.type === 'terminal.open' && msg.terminal.workspace ? BROWSER_OPEN_TIMEOUT_MS : 30_000,
+      msg.type === 'terminal.open' && msg.terminal.workspace
+        ? BROWSER_OPEN_TIMEOUT_MS
+        : msg.type === 'terminal.close'
+          ? TERMINAL_CLOSE_TIMEOUT_MS
+          : 30_000,
       (request_id) => ({ ...msg, request_id }) as MasterToNodeMessage,
     );
     if (!res.ok) {
@@ -1816,7 +1855,7 @@ export class NodeService {
 
   /**
    * Removes a purged project's data on every node (protocol 20, task 452): one line per node. A node that is offline,
-   * speaks an older protocol or fails keeps a pending purge (task 454) that is sent again when it next says hello.
+   * speaks an older protocol or fails (also in part) keeps a pending purge (task 454) that is sent again when it next says hello.
    */
   async purgeProject(project: { id: string; slug: string }): Promise<string[]> {
     const lines: string[] = [];
@@ -1861,7 +1900,10 @@ export class NodeService {
       dirs?: string[];
       errors?: string[];
     };
-    return `removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`;
+    const line = `removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`;
+    // Part of the data is still there: the purge stays pending and is sent again (VM-2456).
+    if (r.errors?.length) throw new Error(line);
+    return line;
   }
 
   /**
@@ -1913,9 +1955,12 @@ export class NodeService {
     try {
       for (const p of pending) {
         const project = { id: p.project_id, slug: p.slug };
+        // The slug names the workspaces folder, and a new project may have it by now: its folder stays. The id in its
+        // place names none; the old project's leftover session folders go at the node's next start.
+        const taken = this.repos.projects.getBySlug(p.slug) !== undefined;
         const name = this.repos.nodes.get(nodeId)?.name ?? nodeId;
         try {
-          const line = await this.sendPurge(nodeId, project);
+          const line = await this.sendPurge(nodeId, taken ? { ...project, slug: p.project_id.toLowerCase() } : project);
           this.repos.nodePurges.remove(nodeId, p.project_id);
           done++;
           this.opts.events?.publish({
@@ -2035,7 +2080,7 @@ export class NodeService {
     nodeId: string,
     timeoutMs: number,
     message: (requestId: string) => MasterToNodeMessage,
-    onOutput?: (stream: 'stdout' | 'stderr', lines: string[]) => void,
+    onOutput?: OnExecOutput,
   ): Promise<NodeCommandResultMessage> {
     return this.request<NodeCommandResultMessage>(
       nodeId,
@@ -2043,7 +2088,7 @@ export class NodeService {
       'test machines',
       timeoutMs,
       message,
-      onOutput ? (_percent, lines, stream) => onOutput(stream ?? 'stdout', lines) : undefined,
+      onOutput ? (_percent, lines, stream, continues) => onOutput(stream ?? 'stdout', lines, continues) : undefined,
     );
   }
 
@@ -2219,7 +2264,7 @@ export class NodeService {
     ownerSettings?: () => boolean,
   ): Node {
     const node = checkVersion(this.load(ref), ifMatch);
-    const input = routeSettings(rawInput);
+    const input = routeSettings(rawInput, node);
     // Owner-only node settings (task VM-36): only the owner gives a machine away to full-access projects.
     if (actor !== 'owner' && input.settings) {
       const denied = OWNER_ONLY_NODE_SETTINGS.filter((k) => k in input.settings!);
@@ -2283,13 +2328,16 @@ export class NodeService {
       };
       const problem = nodeResourceProblems(parsed.data, eff.totals).find((p) => changed(p.split(' ')[0]!));
       if (problem) throw HttpError.badRequest(problem);
-      for (const k of ['cpus', 'memory_mb', 'disk_gb'] as const) {
-        const max = eff.limits_per_run_max[k];
-        const alloc = eff.allocatable[k];
-        if (max !== null && alloc !== null && max > alloc) {
-          throw HttpError.badRequest(`limits_per_run_max.${k} (${max}) exceeds allocatable.${k} (${alloc})`);
-        }
-      }
+      // A per-run max that was too high before (the machine shrank) blocks nothing either (VM-2471): it is a warning.
+      const stale = new Set(
+        perRunMaxProblems(node.resources, effectiveNodeResources(node.resources, node.last_heartbeat)).map(
+          (p) => p.key,
+        ),
+      );
+      const tooHigh = perRunMaxProblems(parsed.data, eff).find(
+        (p) => input.resources?.limits_per_run_max?.[p.key] != null || !stale.has(p.key),
+      );
+      if (tooHigh) throw HttpError.badRequest(tooHigh.message);
       patch.resources = parsed.data;
       resources = parsed.data;
     }
@@ -2426,14 +2474,32 @@ export class NodeService {
     });
   }
 
-  /** Creates a single-use join token (`join` scope, 1 h by default). */
-  createJoinToken(input: NodeJoinTokenCreate): ApiTokenCreated {
+  /**
+   * Creates a single-use join token (`join` scope, 1 h by default). With an `actor` it is audited as `token.created`,
+   * like the tokens of `POST /tokens`, and open Nodes pages list it (VM-2913); the master's own local node uses its
+   * token up at once and names none.
+   */
+  createJoinToken(input: NodeJoinTokenCreate, actor?: string): ApiTokenCreated {
     const ttl = input.expires_in_s ?? NODE_JOIN_TOKEN_TTL_S;
-    return this.opts.tokens.create({
-      name: input.name ?? 'node join',
-      scope: 'join',
-      expires_at: new Date(this.now() + ttl * 1000).toISOString(),
-    });
+    const { events } = this.opts;
+    const create = () => {
+      const created = this.opts.tokens.create({
+        name: input.name ?? 'node join',
+        scope: 'join',
+        expires_at: new Date(this.now() + ttl * 1000).toISOString(),
+      });
+      const { id, name, scope } = created.token;
+      if (actor) {
+        events?.publish({
+          type: 'token.created',
+          actor,
+          summary: `node join token ${name ? `"${name}" ` : ''}created`,
+          data: { id, name, scope },
+        });
+      }
+      return created;
+    };
+    return events ? events.atomic(create) : create();
   }
 
   /**
@@ -2488,7 +2554,14 @@ export class NodeService {
     this.seenAt.set(result.node.id, this.now());
     // A re-registered node may still be connected with its old token: drop that socket.
     this.connections.get(result.node.id)?.socket.close(NODE_WS_CLOSE.replaced, 'node re-registered');
-    this.publish('node.status', result.node, `node ${result.node.name} ${result.rejoined ? 're-joined' : 'joined'}`);
+    // The token's id tells a used token from a revoked one, which is gone from the list as well (VM-2569).
+    this.publish(
+      'node.status',
+      result.node,
+      `node ${result.node.name} ${result.rejoined ? 're-joined' : 'joined'}`,
+      'system',
+      { join_token_id: granted.token.id },
+    );
     return {
       node: { ...result.node, status: this.shownStatus(result.node) },
       token: result.token,
@@ -2499,7 +2572,8 @@ export class NodeService {
   /**
    * Removes a joined node (task VM-274): its node tokens are revoked and its record deleted (runs keep their history
    * with no node; devices, mounts and settings go with it), its channel is closed. The machine keeps its data and the
-   * node process, which can no longer connect; joining again creates a new node. Audited as `node.removed`.
+   * node process, which can no longer connect; joining again creates a new node. Audited as `node.removed`. Its active
+   * and kept runs end `lost` first, as on a node that stays unreachable (VM-2330).
    *
    * `wipe` (task VM-275): first the connected node is told (`node.remove`) and acknowledges what it will delete — its
    * runs, data dir and own container — and does so once the channel closes. An offline, older or built-in node cannot:
@@ -2545,6 +2619,8 @@ export class NodeService {
         }
       }
     }
+    // Before the record goes: deleting it clears `node_id` of its runs, and nothing finds them by their node any more.
+    this.runReports?.removed?.(node);
     this.opts.db.transaction(() => {
       for (const t of this.repos.apiTokens.list({ scope: `node:${node.id}` })) this.repos.apiTokens.delete(t.id);
       this.repos.nodes.delete(node.id);
@@ -2554,6 +2630,7 @@ export class NodeService {
       this.connections.delete(node.id);
       conn.socket.close(NODE_WS_CLOSE.replaced, 'node removed');
     }
+    this.rejected.forget(node.id);
     // Its health and node items end with it (task VM-326).
     const inbox = this.repos.inbox;
     if (inbox) resolveNodeItems({ repos: { inbox }, events: this.opts.events }, node);
@@ -2575,8 +2652,16 @@ export class NodeService {
     return { id: node.id, name: node.name, removed: true, wiped: !!wipe, ...(wipe ? { wipe } : {}), notes };
   }
 
-  /** Attaches the WS of an authenticated node (`node:<id>` token). */
-  attach(nodeId: string, socket: NodeSocket, channel: NodeChannelInfo = { secure: false }): void {
+  /**
+   * Attaches the WS of an authenticated node (`node:<id>` token). `allowed` says before each message whether that token
+   * still counts; its owner closes the socket and calls {@link detach} when it does not.
+   */
+  attach(
+    nodeId: string,
+    socket: NodeSocket,
+    channel: NodeChannelInfo = { secure: false },
+    allowed: () => boolean = () => true,
+  ): void {
     const previous = this.connections.get(nodeId);
     if (previous) {
       this.connections.delete(nodeId);
@@ -2600,6 +2685,7 @@ export class NodeService {
     this.connections.set(nodeId, conn);
     socket.on('message', (data) => {
       try {
+        if (!allowed()) return;
         this.onMessage(nodeId, conn, data);
       } catch (err) {
         this.opts.onError?.(err);
@@ -2608,6 +2694,12 @@ export class NodeService {
       }
     });
     socket.on('close', () => this.dropConnection(nodeId, conn));
+  }
+
+  /** Forgets this socket's connection at once, without waiting for the node to answer the close. */
+  detach(nodeId: string, socket: NodeSocket): void {
+    const conn = this.connections.get(nodeId);
+    if (conn?.socket === socket) this.dropConnection(nodeId, conn);
   }
 
   /** Forgets a connection: pending requests fail as disconnected, tunnel streams end (socket closed or given up). */
@@ -2647,21 +2739,25 @@ export class NodeService {
     }
   }
 
+  private healthItems(): HealthItems | undefined {
+    const inbox = this.repos.inbox;
+    if (!inbox) return undefined;
+    return new HealthItems({
+      repos: { inbox },
+      ...(this.opts.events ? { events: this.opts.events } : {}),
+      now: this.now,
+    });
+  }
+
   /**
    * One health item per node and episode when a node message fails inside the master (VM-630): the channel closes and
    * the node reconnects and replays, so a message that fails every time would otherwise only show as a node that keeps
    * dropping. The open item absorbs the repeats.
    */
   private reportChannelError(nodeId: string, err: unknown): void {
-    const inbox = this.repos.inbox;
-    if (!inbox) return;
     try {
       const node = this.repos.nodes.get(nodeId);
-      new HealthItems({
-        repos: { inbox },
-        ...(this.opts.events ? { events: this.opts.events } : {}),
-        now: this.now,
-      }).raise({
+      this.healthItems()?.raise({
         key: `node-channel-error:${nodeId}`,
         title: `Node ${node?.name ?? nodeId}: the master closed its channel after an internal error`,
         context:
@@ -2687,12 +2783,78 @@ export class NodeService {
       raw = undefined;
     }
     const parsed = NodeToMasterMessage.safeParse(raw);
-    if (!parsed.success) {
-      this.send(conn.socket, { type: 'error', code: 'bad_message', message: 'malformed or unknown message' });
+    if (parsed.success) this.handle(nodeId, conn, parsed.data);
+    else this.onInvalid(nodeId, conn, raw, parsed.error.issues);
+  }
+
+  /**
+   * A message that failed the schema (VM-2919). A greeted node keeps its channel, else it would reconnect and send the
+   * same again forever: the usable rest is handled, and whoever waits for the message gets an answer. Closed (4400) are
+   * what is no message of the protocol and everything before a valid hello.
+   */
+  private onInvalid(
+    nodeId: string,
+    conn: Connection,
+    raw: unknown,
+    issues: readonly { path: PropertyKey[]; code: string }[],
+  ): void {
+    const type = messageType(raw);
+    const report = (closed: boolean) => {
+      try {
+        const name = this.repos.nodes.get(nodeId)?.name ?? nodeId;
+        const entry = this.rejected.add({ id: nodeId, name }, raw, issues, closed);
+        if (!entry && !closed) return;
+      } catch (err) {
+        this.opts.onError?.(err); // reporting must not decide about the channel
+      }
+      const message = type === 'unknown' ? 'malformed or unknown message' : `invalid ${type} message`;
+      this.send(conn.socket, { type: 'error', code: 'bad_message', message });
+    };
+    if (type === 'hello' && !conn.greeted) {
+      // Its log lines are the only part of a hello the node can do without.
+      const parsed = NodeToMasterMessage.safeParse({ ...(raw as object), log: undefined });
+      if (parsed.success) {
+        report(false);
+        this.handle(nodeId, conn, parsed.data);
+        return;
+      }
+    }
+    if (type === 'unknown' || type === 'hello' || !conn.greeted) {
+      report(true);
       conn.socket.close(NODE_WS_CLOSE.badMessage, 'bad message');
       return;
     }
-    const msg = parsed.data;
+    const repaired = repairMessage(raw, this.now());
+    // An older node's inventory that only had to be clipped is no fault.
+    if (type !== 'inventory' || repaired.kind !== 'message') report(false);
+    switch (repaired.kind) {
+      case 'message':
+        this.handle(nodeId, conn, repaired.message, repaired.ack);
+        return;
+      case 'refuse':
+        this.send(conn.socket, {
+          type: repaired.answer,
+          request_id: repaired.request_id,
+          ok: false,
+          error: { code: 'bad_message', message: 'the master could not read the request' },
+        });
+        return;
+      case 'fail_stream':
+        conn.tunnel.handle({
+          type: 'tunnel.error',
+          stream_id: repaired.stream_id,
+          code: 'bad_message',
+          message: 'the node sent an invalid message on this stream',
+        });
+        return;
+      case 'drop':
+        if (Array.isArray(repaired.ack)) this.send(conn.socket, { type: 'watchdog.ack', ids: repaired.ack });
+        else if (repaired.ack) this.send(conn.socket, { type: 'run.ack', ...repaired.ack });
+    }
+  }
+
+  /** `ack`: what to confirm of a repaired batch (`run.event` seq, `watchdog.events` ids), dropped parts included. */
+  private handle(nodeId: string, conn: Connection, msg: NodeToMasterMessage, ack?: number | string[]): void {
     if (msg.type === 'hello') {
       this.onHello(nodeId, conn, msg);
       return;
@@ -2711,10 +2873,12 @@ export class NodeService {
           : Math.max(...entries.map((e) => e.seq));
       } catch (err) {
         // A batch the master cannot store must not close the channel (VM-630): the node would reconnect and replay the
-        // same entries forever, and every drop ended its runs as lost. Reported, acknowledged and dropped.
+        // same entries forever, and every drop ended its runs as lost. Reported, acknowledged and dropped; the
+        // transcript goes on after the gap (VM-2430).
         this.opts.onError?.(err);
         seq = Math.max(0, ...entries.map((e) => e.seq));
       }
+      if (typeof ack === 'number') seq = Math.max(seq, ack);
       this.send(conn.socket, { type: 'run.ack', run_id: msg.run_id, seq });
       return;
     }
@@ -2764,7 +2928,7 @@ export class NodeService {
       return;
     }
     if (msg.type === 'command.progress') {
-      conn.pending.get(msg.request_id)?.progress?.(msg.percent, msg.lines, msg.stream);
+      conn.pending.get(msg.request_id)?.progress?.(msg.percent, msg.lines, msg.stream, msg.continues);
       return;
     }
     if (msg.type === 'docker.result' || msg.type === 'command.result') {
@@ -2778,7 +2942,7 @@ export class NodeService {
     }
     if (msg.type === 'watchdog.events') {
       this.watchdog?.events(nodeId, msg.events);
-      this.send(conn.socket, { type: 'watchdog.ack', ids: msg.events.map((e) => e.id) });
+      this.send(conn.socket, { type: 'watchdog.ack', ids: Array.isArray(ack) ? ack : msg.events.map((e) => e.id) });
       return;
     }
     if (msg.type === 'inventory') {
@@ -2787,6 +2951,11 @@ export class NodeService {
     }
     if (msg.log) this.ingestLog(nodeId, msg.log);
     this.onHeartbeat(nodeId, msg.heartbeat);
+    try {
+      this.rejected.settled(nodeId, conn.greetedAt ?? this.now());
+    } catch (err) {
+      this.opts.onError?.(err); // a health item problem must not break the heartbeat
+    }
     // The node's liveness signal (task VM-601): it reconnects when these stop coming.
     this.send(conn.socket, { type: 'heartbeat.ack', at: new Date(this.now()).toISOString() });
   }
@@ -2939,18 +3108,21 @@ export class NodeService {
         arch: normalArch(hello.arch),
         at: new Date(this.now()).toISOString(),
       });
-      // An existing cordon of another kind (the owner's) keeps its reason: only that one lifts it (task VM-450).
-      const keep = node.status === 'cordoned' && node.cordon_reason && node.cordon_reason !== 'protocol_mismatch';
+      // An existing cordon of another kind (the owner's) keeps its reason: only that one lifts it (task VM-450). Also
+      // one held while the node was offline, and a drain still waiting for its runs (VM-2364).
+      const held = node.status === 'draining' ? 'drain' : node.cordon_reason;
+      const keep = held && held !== 'protocol_mismatch' ? held : null;
       const updated = this.repos.nodes.setState(nodeId, {
         status: 'cordoned',
-        ...(keep ? {} : { cordon_reason: 'protocol_mismatch' as const }),
+        cordon_reason: keep ?? 'protocol_mismatch',
         vibem_version: hello.vibem_version,
       });
       if (updated && node.status !== 'cordoned') {
         this.publish(
           'node.status',
           updated,
-          `node ${node.name} cordoned: protocol ${hello.proto} ≠ ${PROTOCOL_VERSION}`,
+          `node ${node.name} cordoned: protocol ${hello.proto} ≠ ${PROTOCOL_VERSION}` +
+            (keep ? ` (stays cordoned after its update: ${keep})` : ''),
         );
       }
       // The owner started an update (task VM-448): the offer rides on the error, whatever the node's protocol.
@@ -3048,14 +3220,16 @@ export class NodeService {
     // The node's own clock in `at` gives the clock skew for the self-test (task VM-121); `at` becomes receipt time.
     const received = this.now();
     const sent = typeof rest.at === 'string' ? Date.parse(rest.at) : NaN;
-    const { clock_skew_ms: _ignored, docker_down_since: _ignoredDown, ...fields } = rest;
+    const { clock_skew_ms: _ignored, docker_down_since: _ignoredDown, docker_last_ok_at: _ignoredOk, ...fields } = rest;
     const at = new Date(received).toISOString();
     const downSince = dockerDownSince(node.last_heartbeat, fields.docker_ok, at);
+    const lastOk = dockerLastOkAt(node.last_heartbeat, fields.docker_ok, at);
     const stamped: NodeHeartbeat = {
       ...fields,
       at,
       ...(Number.isFinite(sent) ? { clock_skew_ms: sent - received } : {}),
       ...(downSince ? { docker_down_since: downSince } : {}),
+      ...(lastOk ? { docker_last_ok_at: lastOk } : {}),
     };
     this.repos.nodes.recordHeartbeat(nodeId, stamped);
     try {
@@ -3114,7 +3288,9 @@ export class NodeService {
    * is older than 60 s (or they never sent one, are not connected and were not seen within 60 s: {@link stale}); 5 min
    * after a heartbeat that showed overload (VM-1043). The cordon reason stays, so the node comes back cordoned
    * ({@link backStatus}). Cordons the master manages itself (protocol mismatch, node updates) are left alone: a
-   * mismatched node reconnects without heartbeats and an updating one restarts, and their flows read `cordoned`.
+   * mismatched node reconnects without heartbeats and an updating one restarts, and their flows read `cordoned`; their
+   * runs are still given up after the grace ({@link sweepLost}, VM-2359).
+   * An owner's or a drain's cordon is left alone too while the node keeps being refused for its protocol (VM-2364).
    * Connections silent for as long are closed first (VM-642). Returns the nodes that changed.
    */
   sweep(): Node[] {
@@ -3124,6 +3300,8 @@ export class NodeService {
     for (const node of this.repos.nodes.list()) {
       if (node.status !== 'ready' && node.status !== 'draining' && !heldCordon(node)) continue;
       if (!this.stale(node)) continue;
+      // Refused for its protocol a moment ago: it is on and sends no heartbeats, so it is not offline (VM-2364).
+      if (node.status === 'cordoned' && this.refusedLately(node.id)) continue;
       // A draining node holds its drain while offline (VM-5): it comes back cordoned, not ready.
       const updated = this.repos.nodes.setState(node.id, {
         status: 'unreachable',
@@ -3150,15 +3328,17 @@ export class NodeService {
 
   /**
    * Nodes unreachable for longer than the grace (default {@link NODE_LOST_AFTER_MS}, task VM-4): their active runs
-   * are given up (the dispatcher ends them `lost`, which releases their tasks). Called every sweep; the dispatcher
-   * only acts on runs still active, so repeats are free.
+   * are given up (the dispatcher ends them `lost`, which releases their tasks). So are those of a node as silent under
+   * one of the master's own cordons, which never becomes `unreachable` (VM-2359: it died during its update, or this
+   * master refuses its protocol). Called every sweep; the dispatcher only acts on runs still active, so repeats are free.
    */
   private sweepLost(): void {
     const report = this.runReports?.unreachable;
     if (!report) return;
     const grace = this.opts.lostAfterMs ?? NODE_LOST_AFTER_MS;
     for (const node of this.repos.nodes.list()) {
-      if (node.status !== 'unreachable' || this.connected(node.id)) continue;
+      if (this.connected(node.id)) continue;
+      if (node.status !== 'unreachable' && !(node.status === 'cordoned' && this.stale(node))) continue;
       // Without any heartbeat it never ran anything (runs are placed on connected nodes only).
       const at = node.last_heartbeat?.at ? Date.parse(node.last_heartbeat.at) : NaN;
       if (!Number.isFinite(at) || this.now() - at <= grace) continue;
@@ -3228,7 +3408,13 @@ export class NodeService {
     socket.send(JSON.stringify(msg));
   }
 
-  private publish(type: 'node.status', node: Node, summary: string, actor = 'system'): void {
+  private publish(
+    type: 'node.status',
+    node: Node,
+    summary: string,
+    actor = 'system',
+    more: { join_token_id?: string } = {},
+  ): void {
     this.opts.events?.publish({
       type,
       actor,
@@ -3239,6 +3425,7 @@ export class NodeService {
         name: node.name,
         status: node.status,
         ...(node.cordon_reason ? { cordon_reason: node.cordon_reason } : {}),
+        ...more,
       } as never,
     });
   }
@@ -3264,19 +3451,49 @@ type PatchInput = Omit<NodePatch, 'settings' | 'resources' | 'capacity'> & {
 };
 
 /**
+ * The part of a new value the node does not have yet: the new items of a list (the whole list when it grows past its
+ * limit), null for an unchanged capacity value.
+ */
+function added(key: string, value: unknown, node?: Parameters<typeof routeSettings>[1]): unknown {
+  if (!node) return value;
+  if ((key === 'taints' || key === 'work_windows') && Array.isArray(value)) {
+    const max = nodeSettingMeta(key)?.maxItems ?? Infinity;
+    if (value.length > max && value.length > node[key].length) return value;
+    return value.filter((v) => !node[key].includes(v as string));
+  }
+  return key in node.capacity && node.capacity[key as 'max_runs'] === value ? null : value;
+}
+
+/**
  * Splits the flat `settings` map of a patch (task VM-134) into the node fields its keys live in: `reserve.*`,
  * `allocatable.*` and `per_run_max.*` → `resources`, capacity keys → `capacity` (null = the default), labels/taints/
- * work windows → their fields; the rest stays in `settings`. Each value is checked against the catalog (400).
+ * work windows → their fields; the rest stays in `settings`. Each value is checked against the catalog (400), also one
+ * sent in its own field (`taints`, `capacity.max_runs`; VM-2471). What `node` has already is not checked again: an old
+ * value must not block a change.
  */
-export function routeSettings(input: NodePatch): PatchInput {
+export function routeSettings(
+  input: NodePatch,
+  node?: Pick<Node, 'labels' | 'taints' | 'work_windows' | 'capacity'>,
+): PatchInput {
   const { settings, ...rest } = input as NodePatch & { settings?: Record<string, unknown> };
   const out = structuredClone(rest) as PatchInput;
+  const check = (key: string, value: unknown, path: string) => {
+    const problem = nodeSettingMeta(key)
+      ? nodeSettingIssue(key, added(key, value, node))
+      : `${key} is not a node setting`;
+    if (problem) throw HttpError.badRequest(problem, { issues: [{ path, message: problem }] });
+  };
+  for (const key of ['labels', 'taints', 'work_windows'] as const) {
+    if (rest[key] !== undefined) check(key, rest[key], key);
+  }
+  for (const [key, value] of Object.entries(rest.capacity ?? {})) {
+    if (value !== undefined) check(key, value, `capacity.${key}`);
+  }
   if (!settings) return out;
   const stored: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(settings)) {
     const meta = nodeSettingMeta(key);
-    const problem = meta ? nodeSettingIssue(key, value) : `${key} is not a node setting`;
-    if (problem) throw HttpError.badRequest(problem, { issues: [{ path: `settings.${key}`, message: problem }] });
+    check(key, value, `settings.${key}`);
     switch (meta!.storage) {
       case 'resource': {
         const [section, k] = key.split('.') as [string, string];

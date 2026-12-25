@@ -5,6 +5,7 @@ import type { NodeInventoryView, Project, ProjectContainers } from '@vibem/share
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { boardKey } from '../board/model.js';
 import { ContainersPanel, containersKey, splitMiddle } from './ContainersPanel.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -110,10 +111,16 @@ describe('containers panel (task 182)', () => {
     expect(html).toContain('Runs · 1');
     expect(html).toContain('Test stacks · 1');
     expect(html).toContain('orphaned · auto-stop in 8 min');
-    expect(html).toContain('5432→5432/tcp');
-    expect(html).toContain('aria-label="Logs of shop-db-1"');
-    expect(html).toContain('aria-label="Stop shop-db-1"');
-    expect(html).toContain('aria-label="Remove vibem-run-01jrun"');
+    // Ports: `/tcp` on hover only.
+    expect(html).toContain('title="5432→5432/tcp">5432→5432<');
+    // Two worded buttons and a menu per row, no red button and no main button that deletes (VM-2808).
+    expect(html).toMatch(/aria-label="Logs of shop-db-1"[^>]*>Logs</);
+    expect(html).toMatch(/aria-label="Terminal in shop-db-1"[^>]*>Terminal</);
+    expect(html).toContain('aria-label="More actions for vibem-run-01jrun"');
+    expect(html).not.toContain('border-red');
+    expect(html).not.toContain('bg-ac');
+    // Column titles all in one style.
+    expect(html.slice(0, html.indexOf('</thead>'))).not.toContain('uppercase');
     expect(html).toContain('/projects/shop/runs/01JRUN000000000000000ABCDE');
     expect(html).toContain('vibem-proj-shop:3');
     expect(html).toContain('>current<');
@@ -121,7 +128,40 @@ describe('containers panel (task 182)', () => {
     expect(html).toContain('>Clean up…</button>');
   });
 
-  it('node: unmanaged containers are a read-only group without actions', () => {
+  it('a run container is named by its task, a compose one by its service; the full name on hover (VM-2808)', () => {
+    const c = new QueryClient();
+    const run = '01JRUN000000000000000ABCDE';
+    c.setQueryData(containersKey({ project }), {
+      ...data,
+      containers: [
+        data.containers[0],
+        {
+          ...data.containers[1],
+          name: 'shop-e2e-db-2',
+          labels: { 'com.docker.compose.service': 'db', 'com.docker.compose.project': 'shop-e2e' },
+        },
+      ],
+    });
+    c.setQueryData(['nodes', 'list'], READY);
+    c.setQueryData(['runs', 'container-tasks', P, run], [{ id: run, task_ids: ['T1', 'T2'] }]);
+    c.setQueryData(boardKey(P), [
+      { id: 'T1', key: 'SH-1', title: 'Old task' },
+      { id: 'T2', key: 'SH-2', title: 'Fix the cart' },
+    ]);
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location="/">
+          <ContainersPanel project={project} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('title="SH-2 Fix the cart · vibem-run-01jrun · created by system"');
+    expect(html).toContain('>SH-2 Fix the cart<');
+    expect(html).toContain('title="db 2 · shop-e2e-db-2"');
+    expect(html).toContain('>shop-e2e<');
+  });
+
+  it('node: unmanaged containers are a read-only group; the menu has only Details (VM-2849)', () => {
     const view = {
       node_id: 'N1',
       node_name: 'pi',
@@ -161,12 +201,11 @@ describe('containers panel (task 182)', () => {
     });
     expect(html).toContain('Unmanaged (read-only) · 1');
     expect(html).toContain('aria-label="Logs of other-app"');
-    expect(html).not.toContain('aria-label="Stop other-app"');
-    expect(html).not.toContain('aria-label="Remove other-app"');
+    expect(html).toContain('More actions for other-app');
     expect(html).toContain('reported');
   });
 
-  it('capped lists read as lower bounds; a stopped container offers "Start again" by name (task 365)', () => {
+  it('capped lists read as lower bounds (task 365)', () => {
     const volumes = Array.from({ length: 500 }, (_, i) => ({ ...data.volumes[0]!, name: `v${i}` }));
     const exited = { ...data.containers[0]!, id: 'c9', name: 'vibem-run-old', state: 'exited', status: 'Exited (0)' };
     const html = render(<ContainersPanel nodeId="N1" />, containersKey({ nodeId: 'N1' }), {
@@ -178,7 +217,7 @@ describe('containers panel (task 182)', () => {
       error: null,
     });
     expect(html).toContain('500+ volumes');
-    expect(html).toContain('aria-label="Start again vibem-run-old"');
+    expect(html).toContain('exited');
   });
 
   it('node: Docker unreadable shows the error and what to do, no zero counts, no empty state (VM-607)', () => {

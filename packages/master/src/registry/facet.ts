@@ -160,7 +160,7 @@ export function builtinRegistryFacet(cfg: IntegrationConfig, deps: BuiltinRegist
   if (!host) {
     throw new CatalogError(
       'failed',
-      'the address of the built-in registry is unknown: set the URL of its integration (Integrations › builtin) to https://<master host>:<port>',
+      'the address of the built-in registry is unknown: enter the address nodes use (Integrations › Registry), https://<master host>:<port>',
     );
   }
   const namespace = str(cfg.settings.namespace) ?? BUILTIN_NAMESPACE;

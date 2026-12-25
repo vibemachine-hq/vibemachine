@@ -1,5 +1,5 @@
 /**
- * Accounts › "+ Account" (task 527, owner M5.5 feedback): one wizard, no detour through Settings › Secrets.
+ * Integrations › AI › "Add AI account" (task 527, owner M5.5 feedback): one wizard, no detour through Settings › Secrets.
  * 1. Method — Claude: "Log in here" (a node runs `claude setup-token`, task 545; recommended, the default) or paste a
  *    setup token; Codex: device login on a node; Anthropic / OpenAI API key.
  * 2. Details — name (prefilled), the token/key (sent as `credential`; the master stores it as `VIBEM_ACCOUNT_<NAME>`)
@@ -12,16 +12,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, AccountKind, AccountRefreshResult, IntegrationTestResult, Node, Provider } from '@vibem/shared';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { api, ApiError, errorMessage } from '../lib/api.js';
-import { useProjectMap } from '../ui/projects.js';
-import { LOGIN_HELP, SetupTokenLogin } from './AccountAddLogin.js';
+import { api, ApiError, conflictVersion, errorMessage } from '../lib/api.js';
+import { readSecrets } from '../lib/secrets.js';
+import { ChoiceButton } from '../ui/ChoiceButton.js';
+import { allowedIds, CHOOSE_PROJECTS, choiceOf, noneChosen, ProjectsField } from '../ui/ProjectsField.js';
+import { LOGIN_HELP, LoginNeedsNode, SetupTokenLogin } from './AccountAddLogin.js';
 import { CopyRow, DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { useNodeList } from './NodesPage.js';
+import { useHasReadyNode } from './NoReadyNode.js';
 import { ErrorLine } from '../ui/kit.js';
 import { fromIntegrationTest } from '../ui/connectionTest.js';
 import { TestConnection, useConnectionTest } from '../ui/TestConnection.js';
 import { INTEGRATIONS_KEY } from './integrations/query.js';
+import { INPUT } from '../ui/fields.js';
 
 export type Credential = 'secret' | 'node';
 
@@ -35,6 +39,9 @@ export function credentialOptions(provider: Provider, kind: AccountKind): Creden
 export type Method = 'claude-login' | 'claude-token' | 'anthropic-key' | 'codex-device' | 'openai-key';
 
 export const DEFAULT_METHOD: Method = 'claude-login';
+
+/** "Log in here" is recommended while it can be used: not when no node is ready to run it (VM-2818). */
+const recommended = (label: string, hasNode: boolean | null) => (hasNode === false ? label : `${label} (recommended)`);
 
 /** The wizard's methods in display order (Claude first: "Log in here" is recommended and the default). */
 export const METHODS: Record<
@@ -53,7 +60,7 @@ export const METHODS: Record<
   'claude-login': {
     provider: 'claude',
     kind: 'subscription',
-    title: 'Claude subscription — Log in here (recommended)',
+    title: 'Claude subscription — Log in here',
     heading: 'Claude subscription',
     hint: 'A node runs claude setup-token; you sign in in a new tab and paste the code it shows.',
   },
@@ -161,11 +168,20 @@ export function createBody(input: {
   };
 }
 
-const field = 'h-9 w-full rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx max-md:h-11';
+const field = INPUT;
 
 type Step = 'method' | 'details' | 'test';
 
-export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; onCreated?: (a: Account) => void }) {
+export function AddAccountDialog({
+  onClose,
+  onCreated,
+  onOther,
+}: {
+  onClose: () => void;
+  onCreated?: (a: Account) => void;
+  /** Offers "Another AI provider" in the first step (Integrations › AI, VM-2784): an integration, not an account. */
+  onOther?: (() => void) | undefined;
+}) {
   const qc = useQueryClient();
   const [step, setStep] = useState<Step>('method');
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
@@ -179,21 +195,23 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
   const [advanced, setAdvanced] = useState(false);
   const [existingSecret, setExistingSecret] = useState('');
   const [priority, setPriority] = useState('');
-  const [projects, setProjects] = useState<string[]>([]);
+  const [projectChoice, setProjectChoice] = useState(() => choiceOf([]));
+  const projects = allowedIds(projectChoice);
+  const noProject = noneChosen(projectChoice);
   const [nodeId, setNodeId] = useState('');
   const [created, setCreated] = useState<Account | null>(null);
   const [device, setDevice] = useState<{ account: Account; node: Node } | null>(null);
   const m = METHODS[method];
   const nodes = useNodeList();
+  const hasNode = useHasReadyNode();
   const ready = (nodes.data ?? []).filter((n) => n.status === 'ready');
   const node = ready.find((n) => n.id === nodeId) ?? ready[0];
   const secrets = useQuery({
     queryKey: ['secrets', 'account-picker'],
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as { name: string }[],
+    queryFn: readSecrets,
     enabled: advanced && !!m.field,
   });
   const secretNames = (secrets.data ?? []).map((s) => s.name).filter((n) => !n.startsWith('VIBEM_DEPLOY_KEY_'));
-  const projectMap = useProjectMap();
 
   // An API key is checked first (VM-2189: the provider's model list, no tokens); a refused or unchecked key offers
   // "Add anyway", which sends it without the check.
@@ -224,6 +242,13 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
   if (device) return <DeviceLoginDialog {...device} onClose={onClose} />;
 
   const chooseMethod = (next: Method) => {
+    if (next !== method) {
+      // The key, secret and refusal belong to the method left: kept, the hidden key went unchecked to another provider
+      // with "Add anyway" (VM-2572).
+      setCredential('');
+      setExistingSecret('');
+      create.reset();
+    }
     setMethod(next);
     setName(
       suggestName(
@@ -237,6 +262,7 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
   const login = method === 'claude-login';
   const valid =
     !login &&
+    !noProject &&
     name.trim().length > 0 &&
     (!needsCredential || credential.trim().length > 0) &&
     (method !== 'codex-device' || !!node);
@@ -246,26 +272,38 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
     if (valid && !create.isPending) create.mutate(keyProblem !== null);
   };
 
-  if (step === 'test' && created) return <TestStep account={created} onClose={onClose} />;
+  if (step === 'test' && created)
+    return <TestStep account={created} title={`${created.name} added`} onClose={onClose} />;
 
   if (step === 'method') {
     return (
-      <Dialog title="Add a provider account" onClose={onClose} actions={<Button onClick={onClose}>Cancel</Button>}>
+      <Dialog
+        size="form"
+        title="Add an AI account"
+        onClose={onClose}
+        actions={<Button onClick={onClose}>Cancel</Button>}
+      >
         <p className="mb-3 text-[13px] text-tx2">How does this account sign in?</p>
         {/* A list of native buttons (VM-420): role=listitem on the button hid it from assistive tech as a button. */}
         <ul className="grid grid-cols-2 gap-2 max-md:grid-cols-1" aria-label="Sign-in methods">
           {(Object.keys(METHODS) as Method[]).map((k) => (
             <li key={k} className={k === DEFAULT_METHOD ? 'col-span-2 max-md:col-span-1' : undefined}>
-              <button
-                type="button"
+              <ChoiceButton
+                title={k === DEFAULT_METHOD ? recommended(METHODS[k].title, hasNode) : METHODS[k].title}
+                hint={METHODS[k].hint}
                 onClick={() => chooseMethod(k)}
-                className="flex size-full min-h-[72px] flex-col items-start gap-1 rounded-md border border-bd bg-s2 px-3 py-2.5 text-start hover:border-ac hover:bg-s3"
-              >
-                <span className="text-[13px] font-[650] text-tx">{METHODS[k].title}</span>
-                <span className="text-[12px] text-tx3">{METHODS[k].hint}</span>
-              </button>
+              />
             </li>
           ))}
+          {onOther ? (
+            <li>
+              <ChoiceButton
+                title="Another AI provider"
+                hint="A model server you run, e.g. Ollama: added as an integration."
+                onClick={onOther}
+              />
+            </li>
+          ) : null}
         </ul>
       </Dialog>
     );
@@ -273,6 +311,7 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
 
   return (
     <Dialog
+      size="form"
       title={`Add ${m.heading ?? m.title}`}
       onClose={onClose}
       actions={
@@ -389,32 +428,15 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
                 onChange={(e) => setPriority(e.target.value.replace(/[^\d-]/g, ''))}
               />
             </label>
-            <fieldset className="flex flex-col gap-1">
-              <legend className="mb-1 text-[12px] text-tx3">Projects (none checked = all projects)</legend>
-              <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
-                {[...projectMap.values()]
-                  .filter((p) => !p.internal)
-                  .map((p) => (
-                    <label key={p.id} className="flex min-w-0 items-center gap-2 text-[13px] max-md:min-h-11">
-                      <input
-                        type="checkbox"
-                        checked={projects.includes(p.id)}
-                        onChange={(e) =>
-                          setProjects((cur) => (e.target.checked ? [...cur, p.id] : cur.filter((x) => x !== p.id)))
-                        }
-                      />
-                      <span className="truncate">{p.name}</span>
-                    </label>
-                  ))}
-              </div>
-            </fieldset>
+            <ProjectsField choice={projectChoice} onChange={setProjectChoice} />
           </div>
         </details>
+        {noProject && !advanced ? <p className="text-[12px] text-yellow">{CHOOSE_PROJECTS}</p> : null}
         {login ? (
           <>
             <p className="text-[12px] text-tx2">{LOGIN_HELP}</p>
             <SetupTokenLogin
-              target={loginTarget(name, priority, projects)}
+              target={noProject ? null : loginTarget(name, priority, projects)}
               onDone={added}
               onFallback={() => setMethod('claude-token')}
               actionSlot={actionSlot}
@@ -443,7 +465,7 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
  * (its AI integration's test: the account state, node logins, an API key against the provider's model list, no model
  * call), and the optional test call of task 541 (one tiny call) fills the limit bars.
  */
-function TestStep({ account, onClose }: { account: Account; onClose: () => void }) {
+function TestStep({ account, title, onClose }: { account: Account; title: string; onClose: () => void }) {
   const qc = useQueryClient();
   const conn = useConnectionTest(async () => {
     const r = (await api.ops.testIntegration({ params: { ref: account.id } })) as IntegrationTestResult;
@@ -479,7 +501,7 @@ function TestStep({ account, onClose }: { account: Account; onClose: () => void 
     );
   return (
     <Dialog
-      title={`${account.name} added`}
+      title={title}
       onClose={onClose}
       actions={
         <>
@@ -515,30 +537,58 @@ export function reloginModes(account: Pick<Account, 'provider' | 'kind'>): Relog
   return account.provider === 'claude' && account.kind === 'subscription' ? ['login', 'paste'] : ['paste'];
 }
 
+/** The titles of {@link CredentialDialog} (VM-2573): `start` says what its button said, `done` what was saved. */
+export function credentialTitles(a: Pick<Account, 'name' | 'kind' | 'state'>): { start: string; done: string } {
+  const what = a.kind === 'api_key' ? 'API key' : 'token';
+  return {
+    start: a.state === 'invalid' ? `Re-login ${a.name}` : `Replace the ${what} of ${a.name}`,
+    done: `${a.kind === 'api_key' ? what : 'Token'} of ${a.name} replaced`,
+  };
+}
+
+/** Why a change of an account was refused; after a conflict the dialogs hold its new version (VM-2571). */
+export function accountError(err: unknown): string {
+  return err instanceof ApiError && err.code === 'version_conflict'
+    ? 'The account changed meanwhile — reloaded, try again.'
+    : errorMessage(err);
+}
+
 /**
  * Re-login of a vault account (task 527): paste a fresh token/key; the master replaces the secret's value and sets the
  * account back to ok. Claude subscriptions can instead "Log in here" (task 545, the default): the token from a node's
- * `claude setup-token` replaces the credential the same way. Then the same optional test.
+ * `claude setup-token` replaces the credential the same way. Without a ready node it opens on the paste (VM-2818). Then
+ * the same optional test.
  */
 export function CredentialDialog({ account, onClose }: { account: Account; onClose: () => void }) {
   const qc = useQueryClient();
   const modes = reloginModes(account);
-  const [mode, setMode] = useState<ReloginMode>(modes[0]!);
+  const hasNode = useHasReadyNode();
+  // Decided once the nodes are known, then the owner's: a node that goes away must not take a started login with it.
+  const [picked, setMode] = useState<ReloginMode | null>(null);
+  if (picked === null && hasNode !== null) setMode(hasNode ? modes[0]! : 'paste');
+  const mode = picked ?? modes[0]!;
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [value, setValue] = useState('');
   const [done, setDone] = useState<Account | null>(null);
+  // Changed meanwhile (VM-2571): the next Save goes to the account as it is now.
+  const [version, setVersion] = useState(account.version);
   const save = useMutation({
     mutationFn: () =>
       api.ops.updateAccount(
         { params: { id: account.id }, body: { credential: value.trim() } },
-        { ifVersion: account.version },
+        { ifVersion: version },
       ) as Promise<Account>,
+    onError: (err) => {
+      setVersion((v) => conflictVersion(err) ?? v);
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+    },
     onSuccess: (a) => {
       void qc.invalidateQueries({ queryKey: ['accounts'] });
       setValue('');
       setDone(a);
     },
   });
-  if (done) return <TestStep account={done} onClose={onClose} />;
+  if (done) return <TestStep account={done} title={credentialTitles(done).done} onClose={onClose} />;
   const claude = account.provider === 'claude' && account.kind === 'subscription';
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
@@ -546,7 +596,7 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
   };
   return (
     <Dialog
-      title={`Re-login ${account.name}`}
+      title={credentialTitles(account).start}
       onClose={onClose}
       actions={
         <>
@@ -555,7 +605,10 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
             <Button kind="primary" disabled={!value.trim() || save.isPending} onClick={() => submit()}>
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>
-          ) : null}
+          ) : (
+            // The login's Start goes here (a portal from SetupTokenLogin).
+            <span ref={setActionSlot} className="contents" />
+          )}
         </>
       }
     >
@@ -566,20 +619,21 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
             value={mode}
             options={modes}
             onChange={setMode}
-            labels={{ login: 'Log in here (recommended)', paste: 'Paste a setup token' }}
+            labels={{ login: recommended('Log in here', hasNode), paste: 'Paste a setup token' }}
           />
         </div>
       ) : null}
       {mode === 'login' ? (
         <div className="flex min-w-0 flex-col gap-3">
           <p className="text-[12px] text-tx2">{LOGIN_HELP}</p>
-          <SetupTokenLogin target={{ account: account.id }} onDone={setDone} onFallback={() => setMode('paste')} />
+          <SetupTokenLogin target={{ account: account.id }} onDone={setDone} actionSlot={actionSlot} />
           <p className="text-[12px] text-tx3">
             {`Replaces the value of ${account.secret ?? 'its vault secret'}; the account is back to ok.`}
           </p>
         </div>
       ) : (
         <form className="flex flex-col gap-3" onSubmit={submit}>
+          {claude && hasNode === false ? <LoginNeedsNode /> : null}
           {claude ? (
             <div className="flex flex-col gap-1.5 text-[12px] text-tx2">
               <span>Create a fresh token with Claude Code and paste it below:</span>
@@ -606,7 +660,7 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
               </span>
             ) : null}
           </label>
-          {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
+          {save.error ? <ErrorLine className="text-[12px]">{accountError(save.error)}</ErrorLine> : null}
           <button type="submit" hidden />
         </form>
       )}

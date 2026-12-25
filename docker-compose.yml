@@ -80,6 +80,22 @@ services:
       VIBEM_INSTALL_DIR: ${VIBEM_INSTALL_DIR:-}
       # The first-run wizard uses this to show the matching setup-code log command.
       VIBEM_INSTALL_KIND: ${VIBEM_INSTALL_KIND:-compose}
+      VIBEM_MASTER_KEY: ${VIBEM_MASTER_KEY:-}
+      VIBEM_SETUP_CODE: ${VIBEM_SETUP_CODE:-}
+      VIBEM_NODE_SECRETS_INSECURE: ${VIBEM_NODE_SECRETS_INSECURE:-}
+      VIBEM_NODE_LOST_AFTER_S: ${VIBEM_NODE_LOST_AFTER_S:-}
+      VIBEM_DB_TIMING: ${VIBEM_DB_TIMING:-1}
+      # What only Compose reads, for Settings › About › Server settings (VM-2847); nothing else uses it.
+      VIBEM_COMPOSE_SETTINGS: |
+        VIBEM_PORT=${VIBEM_PORT:-}
+        VIBEM_MEM_LIMIT=${VIBEM_MEM_LIMIT:-}
+        VIBEM_UID=${VIBEM_UID:-}
+        VIBEM_GID=${VIBEM_GID:-}
+        VIBEM_DOCKER_GID=${VIBEM_DOCKER_GID:-}
+        VIBEM_TAG=${VIBEM_TAG:-}
+        VIBEM_REGISTRY=${VIBEM_REGISTRY:-}
+        VIBEM_IMAGE=${VIBEM_IMAGE:-}
+        VIBEM_RUN_IMAGE=${VIBEM_RUN_IMAGE:-}
     # The process runs as the owner of the node data dir (files in the data dir and workspaces keep that uid; run
     # containers are started with the same uid). Default 1000 = the image's `node` user.
     user: '${VIBEM_UID:-1000}:${VIBEM_GID:-1000}'

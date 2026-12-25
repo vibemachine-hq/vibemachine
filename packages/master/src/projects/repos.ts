@@ -5,12 +5,14 @@
  */
 import type {
   GitIdentity,
+  GitLink,
   Project,
   Repo,
   RepoCreate,
   RepoPatch,
   RepoPushToken,
   RepoPushTokenDelete,
+  TrackerSource,
 } from '@vibem/shared';
 import type { ResolvedRepoInput } from './repo-secrets.js';
 
@@ -22,8 +24,11 @@ import type { EventBus } from '../events/bus.js';
 import type { ProjectGit } from '../git/providers.js';
 import { resolveProviderRef, type RefProvider } from '../git/provider-ref.js';
 import type { RemoteInfo } from '../git/poll.js';
+import { dropLinks, sameRepository } from '../git/links.js';
 import { GitProviderError } from '../git/provider.js';
 import { sshRemote } from '../git/ssh.js';
+import { trackerRepo } from '../integrations/tracker-scope.js';
+import type { TaskService } from '../tasks/service.js';
 import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
 import {
   checkMirrorCredentials,
@@ -38,7 +43,9 @@ import {
 } from './service.js';
 
 export interface RepoServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'projects' | 'repos'> };
+  db: Pick<MasterDatabase, 'transaction'> & {
+    repos: Pick<Repositories, 'projects' | 'repos'> & Partial<Pick<Repositories, 'gitLinks' | 'tasks' | 'inbox'>>;
+  };
   git: GitProvider;
   /** Providers per project (decision 59, task 411); without it every project uses `git`. */
   gitFor?: ProjectGit;
@@ -49,6 +56,12 @@ export interface RepoServiceOptions {
   secrets?: SecretLookup;
   /** The project's commit identity (task VM-1337, config `git.identity`): folder imports commit and merge as it. */
   identity?: (projectId: string) => GitIdentity;
+  /** Tasks waiting for a pull request of a repo's old remote go back to ready (VM-2312); without it they stay. */
+  tasks?: Pick<TaskService, 'act'>;
+  /** The project's issue tracker (VM-846): its issue links do not depend on the remote unless its scope does. */
+  trackerFor?: (projectId: string) => Promise<TrackerSource | null>;
+  /** Whether the project has such a tracker; it may be unusable just now (VM-2319). */
+  hasTracker?: (projectId: string) => boolean;
   /**
    * What a remote has (task VM-69: default branch from its HEAD, warnings for an empty remote or a missing branch);
    * null when it cannot be read (ssh, no access, unreachable). `credential` is the repo's vault secret name;
@@ -163,7 +176,7 @@ export class RepoService {
     checkRepoCredential(input.credential, input.remote, this.opts.secrets);
     checkMirrorCredentials(input.mirrors, this.opts.secrets);
     const git = this.git(project.id);
-    checkIntegration(input, git);
+    checkIntegration(input, git, { tracker: this.opts.hasTracker?.(project.id) });
     await refuseProviderRemote(input.remote, actor, git, trusted);
     // Provider refs become the provider's clone URL before anything is saved (task VM-48).
     const given = input.remote;
@@ -183,6 +196,7 @@ export class RepoService {
       project_id: project.id,
       provider_access: provision || bound,
       remote_trusted: provision || trustedRepoActor(actor, trusted),
+      name_trusted: trustedRepoActor(actor, trusted),
     });
     let remote = input.remote ?? '';
     if (provision) {
@@ -274,8 +288,11 @@ export class RepoService {
         remote: values.remote ?? repo.remote,
       },
       this.git(project.id),
-      values.integration !== undefined || values.issue_sync !== undefined,
-      values.issue_sync === true,
+      {
+        changed: values.integration !== undefined || values.issue_sync !== undefined,
+        issueSyncSet: values.issue_sync === true,
+        tracker: this.opts.hasTracker?.(project.id),
+      },
     );
     if (values.credential !== undefined || values.remote !== undefined) {
       checkRepoCredential(
@@ -295,7 +312,12 @@ export class RepoService {
     if (values.remote && !fields.includes('remote') && !repo.remote_trusted && trustedRepoActor(actor, trusted)) {
       fields.push('remote');
     }
+    // The same for the name (VM-2272).
+    if (values.name && !fields.includes('name') && !repo.name_trusted && trustedRepoActor(actor, trusted)) {
+      fields.push('name');
+    }
     if (fields.length === 0) return repo;
+    const naming = fields.includes('name') ? { name_trusted: trustedRepoActor(actor, trusted) } : {};
     // A new remote is the owner's (controllers cannot change it, task 337): it carries provider access (task 414) when
     // the provider hosts it — never the provider's credential for another host (VM-1364).
     const access = fields.includes('remote')
@@ -307,17 +329,44 @@ export class RepoService {
           remote_trusted: Boolean(values.remote) && trustedRepoActor(actor, trusted),
         }
       : {};
+    // Pull request and issue links name objects of the old repository by number (VM-2312): they go with it.
+    const stale = fields.includes('remote')
+      ? await this.staleLinks(repo, values.remote ?? '', access.provider_access === true)
+      : () => [];
+    let dropped: ReturnType<typeof dropLinks> = { removed: 0, reopened: [] };
     const result = this.atomic(() => {
-      const updated = this.repos.update(repo.id, { ...values, ...access }) ?? repo;
+      const updated = this.repos.update(repo.id, { ...values, ...access, ...naming }) ?? repo;
+      dropped = dropLinks(
+        {
+          repos: this.opts.db.repos,
+          ...(this.opts.tasks ? { tasks: this.opts.tasks } : {}),
+          ...(this.opts.events ? { events: this.opts.events } : {}),
+          log: (msg, data) => this.opts.log?.(`${msg}: ${JSON.stringify(data ?? {})}`),
+        },
+        updated,
+        stale(),
+      );
       this.opts.events?.publish({
         type: 'repo.updated',
         project_id: project.id,
         actor,
         summary: `repo ${updated.name} of ${project.name} updated (${fields.join(', ')})`,
-        data: { repo: updated, fields },
+        data: { repo: updated, fields, ...(dropped.removed ? { links_removed: dropped.removed } : {}) },
       });
       return updated;
     });
+    if (dropped.removed) {
+      const keys = dropped.reopened.map((t) => t.key);
+      notes.push({
+        code: 'links_dropped',
+        message:
+          `${dropped.removed} pull request and issue link${dropped.removed === 1 ? '' : 's'} of the old repository ` +
+          `${dropped.removed === 1 ? 'was' : 'were'} removed: the numbers name other objects in the new one` +
+          (keys.length
+            ? `; back to ready because their pull request is no longer followed: ${keys.slice(0, 20).join(', ')}${keys.length > 20 ? ` and ${keys.length - 20} more` : ''}`
+            : ''),
+      });
+    }
     // New branches (or a new hosted remote) get the protection too (task 287), in the background.
     if (result.provider_access && fields.some((f) => f === 'default_branch' || f === 'merge_to' || f === 'remote')) {
       void protectRepoBranches(this.git(result.project_id), result).catch((err: unknown) =>
@@ -335,6 +384,37 @@ export class RepoService {
       notes.push(...remoteWarnings(info, result));
     }
     return notes.length ? { ...result, warnings: notes } : result;
+  }
+
+  /**
+   * The links a remote change leaves without their repository (VM-2312), read in the change's transaction: all of them,
+   * none when the provider says it is the same repository (renamed, another spelling). Issue links of the project's
+   * tracker stay while the tracker's scope for the repo stays; a tracker that cannot be asked keeps them.
+   */
+  private async staleLinks(repo: Repo, remote: string, hosted: boolean): Promise<() => GitLink[]> {
+    const { gitLinks } = this.opts.db.repos;
+    if (!gitLinks?.list({ repo_id: repo.id }).length) return () => gitLinks?.list({ repo_id: repo.id }) ?? [];
+    const git = this.git(repo.project_id);
+    try {
+      const same = await sameRepository(hosted ? git : { getRepo: () => Promise.resolve(null) }, repo.remote, remote);
+      if (same) return () => [];
+    } catch (err) {
+      throw providerHttpError(err);
+    }
+    let keepIssues = false;
+    try {
+      const tracker = await this.opts.trackerFor?.(repo.project_id);
+      if (tracker) {
+        const project = this.opts.db.repos.projects.get(repo.project_id);
+        const scope = (r: string) => tracker.scope({ ...trackerRepo(project, repo), remote: r });
+        const now = scope(repo.remote);
+        // An unconfirmed name hides the scope for now; the links are its issues again once the owner confirms it.
+        keepIssues = now.unconfirmed || (now.scope !== null && now.scope === scope(remote).scope);
+      }
+    } catch {
+      keepIssues = true;
+    }
+    return () => gitLinks.list({ repo_id: repo.id, ...(keepIssues ? { kind: 'pull_request' as const } : {}) });
   }
 
   /**
@@ -477,7 +557,8 @@ function parseHttpUrl(remote: string): URL | null {
  * Integration `pull_request` and issue sync (SPEC §17.13, task VM-21) need a git provider that opens pull requests
  * and a repo on it (not a generic remote with its own credential); issue sync also one that lists issues (VM-1230:
  * Bitbucket syncs pull requests only). `changed`: only checked when the request sets them; `issueSyncSet`: the request
- * turns issue sync on (a repo that already has it keeps it when other fields change).
+ * turns issue sync on (a repo that already has it keeps it when other fields change). `tracker`: the project's issues
+ * come from an issue tracker (VM-846), so the git provider and the remote do not matter for issue sync (VM-2319).
  */
 export function checkIntegration(
   input: {
@@ -487,11 +568,12 @@ export function checkIntegration(
     remote?: string | undefined;
   },
   git: Pick<GitProvider, 'name' | 'capabilities' | 'listIssues'>,
-  changed = true,
-  issueSyncSet = input.issue_sync === true,
+  opts: { changed?: boolean; issueSyncSet?: boolean; tracker?: boolean | undefined } = {},
 ): void {
+  const { changed = true, issueSyncSet = input.issue_sync === true, tracker = false } = opts;
   if (!changed) return;
-  if (issueSyncSet && git.capabilities.pullRequests && !git.listIssues) {
+  const hostIssues = input.issue_sync === true && !tracker;
+  if (issueSyncSet && !tracker && git.capabilities.pullRequests && !git.listIssues) {
     throw new HttpError(
       400,
       'validation_failed',
@@ -499,8 +581,7 @@ export function checkIntegration(
       { field: 'issue_sync' },
     );
   }
-  const wants =
-    input.integration === 'pull_request' ? 'integration pull_request' : input.issue_sync ? 'issue_sync' : null;
+  const wants = input.integration === 'pull_request' ? 'integration pull_request' : hostIssues ? 'issue_sync' : null;
   if (!wants) return;
   if (!git.capabilities.pullRequests) {
     throw new HttpError(

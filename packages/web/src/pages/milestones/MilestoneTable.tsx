@@ -29,12 +29,17 @@ import {
   type Breakdown,
   type MilestoneGroups,
 } from './model.js';
+import { AREA } from '../../ui/fields.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
-/** Grid of the header and the rows: phone = key · name · chevron (progress on a second line). */
+/**
+ * Grid of the header and the rows: phone = key · name · chevron (progress on a second line); below 900 px (VM-2749) no
+ * Done by and Status columns, so the name has room. The two ranges must not overlap: Tailwind may put `md:` (rem) after
+ * `min-[900px]:` (px).
+ */
 const GRID =
-  'grid grid-cols-[40px_minmax(0,1fr)_32px] gap-x-3 gap-y-1.5 md:grid-cols-[44px_minmax(0,1fr)_200px_112px_92px_32px]';
+  'grid grid-cols-[40px_minmax(0,1fr)_32px] gap-x-3 gap-y-1.5 md:max-[900px]:grid-cols-[44px_minmax(0,1fr)_200px_32px] min-[900px]:grid-cols-[44px_minmax(0,1fr)_200px_148px_92px_32px]';
 
 /** A draggable row (the open group in plan order). */
 interface RowDrag {
@@ -46,7 +51,7 @@ interface RowDrag {
 /** What a row shows besides the milestone itself. */
 export interface RowInfo {
   breakdown: Breakdown | undefined;
-  /** "Done by" cell: "≈ Dec 10", "—". Undefined while the tasks load. */
+  /** "Done by" cell: "≈ 10 Dec", "—". Undefined while the tasks load. */
   eta: string | undefined;
   /** Own pace, "21/day", when the milestone finished tasks lately. */
   pace: string | undefined;
@@ -63,10 +68,11 @@ export function breakdownText(m: MilestoneView, b: Breakdown | undefined): strin
 /** The row's status line under the name. */
 export function statusLine(m: MilestoneView, info: Pick<RowInfo, 'breakdown' | 'pace'>): string {
   if (isFinished(m)) return m.checked ? `done · checked ${ago(m.checked.at)}` : 'done';
-  if (progressOf(m).total === 0) return 'no tasks yet';
-  if (nothingLeft(m)) return 'nothing left · acceptance not checked';
+  const failed = m.failed_check ? 'last check failed' : '';
+  if (progressOf(m).total === 0) return [failed, 'no tasks yet'].filter(Boolean).join(' · ');
+  if (nothingLeft(m)) return `nothing left · ${failed || 'acceptance not checked'}`;
   const rest = breakdownText(m, info.breakdown);
-  return [rest, info.pace ? `pace ${info.pace}` : ''].filter(Boolean).join(' · ');
+  return [failed, rest, info.pace ? `pace ${info.pace}` : ''].filter(Boolean).join(' · ');
 }
 
 /** The stacked progress bar (6 px): done green, then review, in progress… ("to do" is the empty track). */
@@ -186,8 +192,8 @@ export function MilestoneTable({
         <span>Key</span>
         <span>Milestone</span>
         <span>Progress</span>
-        <span>Done by</span>
-        <span>Status</span>
+        <span className="max-[900px]:hidden">Done by</span>
+        <span className="max-[900px]:hidden">Status</span>
         <span />
       </div>
       {groups.current ? (
@@ -362,7 +368,9 @@ function MilestoneRow({
       >
         <span className="font-mono text-[12px] text-tx3">{m.key}</span>
         <span className="min-w-0" title={m.title}>
-          <b className="block truncate leading-[18px] font-semibold text-tx">{m.title}</b>
+          <b className="block leading-[18px] font-semibold text-tx max-md:truncate md:max-[900px]:line-clamp-2 min-[900px]:truncate">
+            {m.title}
+          </b>
           <small className="block truncate text-[12px] leading-4 text-tx3" data-testid="milestone-status-line">
             {statusLine(m, info)}
           </small>
@@ -375,13 +383,13 @@ function MilestoneRow({
           >{`${done}/${total}`}</span>
         </span>
         <span
-          className="truncate text-[12px] whitespace-nowrap text-tx2 max-md:hidden"
+          className="text-[12px] text-tx2 max-[900px]:hidden"
           data-testid="milestone-eta"
           title={info.eta && info.eta !== '—' ? 'Expected finish at the pace of the last 7–28 days' : undefined}
         >
           {info.eta ?? ''}
         </span>
-        <span className="max-md:hidden">
+        <span className="max-[900px]:hidden">
           {check ? (
             <Button onClick={onCheck} title={`Check the acceptance of ${m.key}`}>
               Check…
@@ -397,7 +405,7 @@ function MilestoneRow({
           onClick={onToggle}
           aria-expanded={open}
           aria-label={`${open ? 'Collapse' : 'Expand'} ${m.key}`}
-          className="col-start-3 row-start-1 flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s3 hover:text-tx md:col-start-6 max-md:row-span-2 max-md:size-11"
+          className="col-start-3 row-start-1 flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s3 hover:text-tx md:max-[900px]:col-start-4 min-[900px]:col-start-6 max-md:row-span-2 max-md:size-11"
         >
           {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
         </button>
@@ -424,6 +432,9 @@ function MilestoneRow({
           <p className="mt-1">
             <CheckedMeta project={project} m={m} />
           </p>
+          {m.failed_check?.note ? (
+            <p className="line-clamp-4 break-words whitespace-pre-line text-tx">{m.failed_check.note}</p>
+          ) : null}
           <div className="mt-2 flex flex-wrap gap-2">
             <Link
               to={boardHref(project, `milestone=${encodeURIComponent(m.id)}`)}
@@ -441,8 +452,9 @@ function MilestoneRow({
 }
 
 export function CheckedMeta({ project, m }: { project: Project; m: MilestoneView }) {
-  if (!m.checked) return <span className="text-tx3">Acceptance not checked yet</span>;
-  const by = m.checked.by;
+  const check = m.checked ?? m.failed_check;
+  if (!check) return <span className="text-tx3">Acceptance not checked yet</span>;
+  const by = check.by;
   const who = by.startsWith('run:') ? (
     <Link
       className="font-mono text-blue hover:underline"
@@ -453,17 +465,25 @@ export function CheckedMeta({ project, m }: { project: Project; m: MilestoneView
   ) : (
     <span>{actorLabel(by)}</span>
   );
+  if (!m.checked) {
+    return (
+      <span className="text-tx2">
+        <X size={12} className="mr-1 inline text-red" aria-hidden="true" />
+        <span className="font-semibold text-red">Last check failed</span> · by {who} · {ago(check.at)}
+      </span>
+    );
+  }
   return (
     <span className="text-tx2">
       <Check size={12} className="mr-1 inline text-green" aria-hidden="true" />
-      Checked by {who} · {ago(m.checked.at)}
+      Checked by {who} · {ago(check.at)}
     </span>
   );
 }
 
 /**
  * "Check acceptance…" (VM-1443): the criteria, an optional note and the verdict — Record pass sets the check (the
- * milestone is done once its tasks are), Record failure clears it.
+ * milestone is done once its tasks are), Record failure clears it and stays on the milestone with its note.
  */
 export function CheckDialog({ m, onClose }: { m: MilestoneView; onClose: () => void }) {
   const client = useQueryClient();
@@ -507,18 +527,12 @@ export function CheckDialog({ m, onClose }: { m: MilestoneView; onClose: () => v
       )}
       <p className="mb-2 text-[12px] text-tx2">
         A pass marks the acceptance as checked: the milestone is done once all its tasks are done too. A failure clears
-        the last check, so it stays (or goes back to) open.
+        the last pass, so it stays (or goes back to) open and shows your note.
       </p>
       <label htmlFor={id} className="mb-1 block text-[12px] text-tx2">
         Note (optional)
       </label>
-      <textarea
-        id={id}
-        value={note}
-        rows={3}
-        onChange={(e) => setNote(e.target.value)}
-        className="w-full rounded-md border border-bd bg-bg px-2 py-1.5 text-[13px] text-tx"
-      />
+      <textarea id={id} value={note} rows={3} onChange={(e) => setNote(e.target.value)} className={AREA} />
       {save.error ? <ErrorLine className="mt-2">{errorMessage(save.error)}</ErrorLine> : null}
     </Dialog>
   );

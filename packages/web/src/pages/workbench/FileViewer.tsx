@@ -32,6 +32,7 @@ import {
   type TreeEntry,
   type Zoom,
 } from './model.js';
+import { BAR_INPUT } from '../../ui/fields.js';
 
 /** Lines rendered before "Show all" (big generated files stay responsive). */
 const CODE_PREVIEW_LINES = 3000;
@@ -395,7 +396,7 @@ function ImageView({ file, compare }: { file: FilesRead; compare?: CompareProps 
                 aria-label="Compare with"
                 value={compare.path ?? ''}
                 onChange={(e) => compare.onChange(e.target.value || null)}
-                className="h-8 max-w-[240px] min-w-0 rounded-md border border-bd bg-bg px-2 text-[12px] text-tx max-md:h-11"
+                className={`${BAR_INPUT} max-w-[240px]`}
               >
                 <option value="">Compare with…</option>
                 {compare.candidates.map((p) => (

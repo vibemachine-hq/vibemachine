@@ -127,6 +127,16 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
         .get();
     },
 
+    /** The items whose mute still runs at `nowIso`, the longest first. */
+    muted(nowIso: string): InboxItem[] {
+      return db
+        .select()
+        .from(inboxItems)
+        .where(gt(inboxItems.muted_until, nowIso))
+        .orderBy(desc(inboxItems.muted_until))
+        .all();
+    },
+
     /** The newest item with this dedup key (any status), if any. */
     byDedupKey(key: string): InboxItem | undefined {
       return db

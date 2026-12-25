@@ -101,6 +101,24 @@ describe('ScheduleService (task 104)', () => {
     expect(db.repos.schedules.get(s.id)!.next_run_at).toBe('2026-12-03T03:00:00.000Z');
   });
 
+  it('a fire, Run now and a moved next fire keep the version, so an open edit still saves (VM-2578)', async () => {
+    const { fake, service } = setup();
+    const s = service.create(
+      { project: 'shop', name: 'often', cron: '*/5 * * * *', action: { kind: 'create_task', title: 'x' } },
+      owner,
+    );
+    t += 5 * 60_000;
+    expect(await service.tick()).toBe(1);
+    fake.failWith('no');
+    const ran = await service.runNow(s.id, owner);
+    expect(ran).toMatchObject({ last_status: 'failed', version: s.version });
+    expect(ran.next_run_at).not.toBe(s.next_run_at);
+    const saved = service.patch(s.id, { name: 'often 2' }, [s.version], owner);
+    expect(saved).toMatchObject({ name: 'often 2', last_status: 'failed', version: s.version + 1 });
+    // Another edit is still a conflict.
+    expect(() => service.patch(s.id, { name: 'often 3' }, [s.version], owner)).toThrow(/stale version/i);
+  });
+
   // Task 459: app.ts onReady runs recompute() before the first tick(); a past-due next fire must survive it.
   it('a master restart (recompute, then tick) still fires one catch-up (task 459)', async () => {
     const { fake, service } = setup();
@@ -125,6 +143,22 @@ describe('ScheduleService (task 104)', () => {
     db.repos.config.put({ schedule: { timezone: 'Asia/Tokyo' } });
     service.recompute();
     expect(db.repos.schedules.get(s.id)!.next_run_at).toBe('2026-11-28T00:00:00.000Z');
+  });
+
+  it('a new timezone moves regular fires but not an earlier postponed one (VM-2298)', () => {
+    const { service } = setup();
+    const add = (name: string) =>
+      service.create({ project: 'shop', name, cron: '0 9 * * mon', action: { kind: 'event' } }, owner);
+    const regular = add('regular');
+    const postponed = add('postponed');
+    const later = new Date(t + 24 * 3_600_000).toISOString();
+    db.repos.schedules.update(postponed.id, { next_run_at: later });
+    db.repos.config.put({ schedule: { timezone: 'America/New_York' } });
+    service.recompute();
+    // 09:00 in New York is later than 09:00 UTC: the stored regular time is earlier, but no postponed one.
+    const moved = db.repos.schedules.get(regular.id)!.next_run_at!;
+    expect(Date.parse(moved) - Date.parse(regular.next_run_at!)).toBe(5 * 3_600_000);
+    expect(db.repos.schedules.get(postponed.id)!.next_run_at).toBe(later);
   });
 
   it('a failure is recorded, published and reported once per schedule; the next success resolves it', async () => {

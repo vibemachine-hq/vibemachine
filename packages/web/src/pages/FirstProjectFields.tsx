@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react';
 import { useTemplates, TemplatePicker } from './templates/Templates.js';
 import { SecretField } from '../ui/SecretField.js';
 import { SshKeyField } from '../ui/SshKeyField.js';
+import { INPUT } from '../ui/fields.js';
 
 /** A repo name from a remote URL (`https://host/me/app.git` → `app`). */
 export function repoNameFromUrl(url: string): string {
@@ -84,8 +85,7 @@ export function firstProjectBody(f: FirstProjectForm): { body: Record<string, un
   return { body };
 }
 
-const field =
-  'h-9 w-full rounded-md border border-bd bg-s1 px-3 text-tx placeholder:text-tx3 aria-[invalid=true]:border-red max-md:h-12 max-md:text-[15px]';
+const field = INPUT;
 
 export function FirstProjectFields({
   form,
@@ -139,13 +139,13 @@ export function FirstProjectFields({
                   ['description', 'From a description', 'Say what it should do; the first run plans and starts it.'],
                 ] as const)
               : []),
-            ['new', 'New project', 'An empty repository is created for it.'],
+            ['new', 'Empty repository', 'A new one is created for the project.'],
             ['existing', 'Existing repository', 'Agents work on a repository you already have.'],
           ] as const
         ).map(([key, label, hint]) => (
           <label
             key={key}
-            className={`flex min-w-[220px] flex-1 cursor-pointer items-start gap-3 rounded-md border px-4 py-3 ${
+            className={`flex min-w-[180px] flex-1 cursor-pointer max-md:basis-full items-start gap-3 rounded-md border px-4 py-3 ${
               form.source === key
                 ? 'border-2 border-[var(--ac)] bg-[color-mix(in_srgb,var(--ac)_6%,transparent)]'
                 : 'border-bd'

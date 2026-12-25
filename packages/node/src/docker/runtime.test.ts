@@ -440,6 +440,23 @@ describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {
     const all = await rt.reapOrphans(new Set(['R2']));
     expect(all.map((c) => c.id)).toEqual(['mine-old', 'other-node', 'unlabelled']);
   });
+
+  it('leaves containers alone that were created since `before` (VM-2494)', async () => {
+    const labels = { 'vibem.managed': 'true', 'vibem.kind': 'terminal', 'vibem.node': 'N1' };
+    const engine = {
+      json: (_method: string, path: string) =>
+        Promise.resolve(
+          path.startsWith('/containers/json')
+            ? [
+                { Id: 'left', State: 'exited', Created: 99, Labels: labels },
+                { Id: 'opened-meanwhile', State: 'running', Created: 101, Labels: labels },
+              ]
+            : [],
+        ),
+    };
+    const rt = new DockerRuntime({ engine: engine as never, selfContainer: null });
+    expect((await rt.reapOrphans(new Set(), 'N1', 100_000)).map((c) => c.id)).toEqual(['left']);
+  });
 });
 
 describe('DockerRuntime exit OOM detection (task 212)', () => {

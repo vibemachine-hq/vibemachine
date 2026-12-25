@@ -127,6 +127,8 @@ describe('usage limits (task 50)', () => {
   it('ask: one limit item per provider; answering fallback lets runs switch until the reset', async () => {
     setConfig({ on_limit: 'ask' });
     const run = hitLimit(3);
+    // A short throttle is over before the owner could answer (VM-2334).
+    expect(limits.afterRun({ ...run, reason: 'API Error: Request rejected (429)' })).toBeNull();
     const item = limits.afterRun(run)!;
     expect(item).toMatchObject({ type: 'limit', status: 'open', default_option: 'wait' });
     expect(item.title).toBe('claude accounts are limited until 2026-11-26T11:00:00.000Z');

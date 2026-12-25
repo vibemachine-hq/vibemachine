@@ -22,6 +22,7 @@ import type {
 } from '@vibem/shared';
 import { z } from 'zod';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
+import { redirectTarget } from '../redirect.js';
 
 const TIMEOUT_MS = 10_000;
 /** ntfy shows at most three action buttons. */
@@ -38,7 +39,10 @@ export interface NtfyTransport {
   ): Promise<{ status: number; body: string }>;
 }
 
-/** The real transport; `auth` is the full `Authorization` header (Bearer token or Basic). */
+/**
+ * The real transport; `auth` is the full `Authorization` header (Bearer token or Basic). A redirect is not followed
+ * (VM-2399): fetch would repeat a 301/302/303 as a GET without the message and take the web page's 200 for a delivery.
+ */
 export function fetchNtfyTransport(fetchFn: FetchLike = (url, init) => fetch(url, init)): NtfyTransport {
   return {
     async publish(server, body, auth) {
@@ -46,8 +50,14 @@ export function fetchNtfyTransport(fetchFn: FetchLike = (url, init) => fetch(url
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(auth ? { authorization: auth } : {}) },
         body: JSON.stringify(body),
+        redirect: 'manual',
         signal: AbortSignal.timeout(15_000),
       });
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel();
+        const to = redirectTarget(server, res.headers.get('location')).replace(/\/+$/, '');
+        return { status: res.status, body: `it redirects to ${to}; set the server's final address as the URL` };
+      }
       return { status: res.status, body: res.ok ? (await res.body?.cancel(), '') : (await res.text()).slice(0, 300) };
     },
   };
@@ -126,7 +136,7 @@ export class NtfyIntegrationAdapter implements IntegrationAdapter {
     .object({
       topic: z
         .string()
-        .regex(/^[-_A-Za-z0-9]{1,64}$/)
+        .regex(/^[-_A-Za-z0-9]{1,64}$/, 'Only letters, digits, - and _ are allowed, at most 64 characters')
         .optional(),
     })
     .passthrough();
@@ -187,7 +197,7 @@ export class NtfyIntegrationAdapter implements IntegrationAdapter {
       };
     }
     const topic = str(cfg.settings.topic);
-    if (!topic) return { ok: false, reachable: true, revoked: false, error: 'settings.topic is not set' };
+    if (!topic) return { ok: false, reachable: true, revoked: false, error: 'no topic is set' };
     let identity: string | null = null;
     if (ntfyAuth(cfg)) {
       const acc = await this.get(cfg, '/v1/account', true);

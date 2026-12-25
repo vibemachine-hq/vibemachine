@@ -2,13 +2,13 @@
  * Node settings (tasks VM-134, VM-363): every resource, runtime, scheduling and maintenance knob of a node from the
  * shared catalog (`NODE_SETTINGS`), regrouped by meaning (VM-220 design, artboard 05-settings): Capacity & reserve,
  * Per-run limits, Concurrency, Placement, Runtime & isolation, Disk & cleanup, Health & thermal, Maintenance, then
- * Mounts & env. A section index and a search over label, key and description; each row is label + key + description |
- * value | effective value + source (`default` built in, `detected` measured on the machine, `node` set here).
- * Numbers, text, switches and choices are edited in the row and staged: changed rows turn orange and a save bar names
- * them, Save sends one `PATCH /nodes/:id` `settings` (If-Match). Lists keep their dialog (also offered on every other
- * row: range, default, Reset to default); labels, taints and work windows are edited inline as tags. "Reset section"
- * sends null for every key of the section the owner set. Node settings are a ceiling: project values above them are
- * capped for this node's runs, with a note on the run.
+ * Mounts & env. One section at a time, chosen in the menu (`?section=`); a search goes over all of them (VM-2787). A row
+ * is one line: name, field, unit. An empty field shows the default in force as its placeholder; what the owner set says
+ * `set here` with Reset. The `?` of a row holds its description, default, range, key and what it applies to.
+ * Edits are staged: changed rows turn orange and a save bar names them (of every section), Save sends one
+ * `PATCH /nodes/:id` `settings` (If-Match). Lists keep a dialog; labels, taints and work windows are edited inline as
+ * tags. "Reset section" sends null for every key of the section the owner set. Node settings are a ceiling: project
+ * values above them are capped for this node's runs, with a note on the run.
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -20,14 +20,17 @@ import {
   type NodePatch,
   type NodeSettingMeta,
 } from '@vibem/shared';
-import { Pencil, Search } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { CircleHelp, Pencil, Search } from 'lucide-react';
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { SettingsSubNav } from '../ui/ConfigEditor.js';
 import { Card, CardHeader, ErrorLine } from '../ui/kit.js';
-import { Button, Dialog, Segmented, TagListEditor, Toggle } from './controls.js';
+import { Button, Dialog, TagListEditor, Toggle } from './controls.js';
 import { NodeMountsPanel } from './NodeMountsPanel.js';
 import { STICKY_SAVE_BAR } from '../ui/phoneBars.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
+import { draftsOf, useNodeDrafts } from './node-drafts.js';
+import { INPUT as FORM_INPUT } from '../ui/fields.js';
 
 /** The sections of the Settings tab (VM-220), in order; Mounts & env (VM-135) has its own lists. */
 export const NODE_SETTING_SECTIONS = [
@@ -53,18 +56,6 @@ export function nodeSettingSection(key: string): Exclude<NodeSettingSection, 'mo
   if (key.startsWith('disk.') || key === 'maintenance.prune_window') return 'disk';
   if (key === 'min_free_ram_mb' || key === 'max_temp_c' || key === 'thermal_policy') return 'health';
   return 'maintenance';
-}
-
-/** Unset keys whose default is measured on the machine (the source `detected`). */
-const DETECTED = new Set(['reserve.memory_mb', 'allocatable.cpus', 'allocatable.memory_mb', 'allocatable.disk_gb']);
-
-/** Where a row's effective value comes from. */
-export function settingSource(
-  node: Parameters<typeof isSettingSet>[0],
-  meta: NodeSettingMeta,
-): 'node' | 'detected' | 'default' {
-  if (isSettingSet(node, meta)) return 'node';
-  return DETECTED.has(meta.key) ? 'detected' : 'default';
 }
 
 /** Whether a search query matches a knob (label, key or description, case-insensitive). */
@@ -104,7 +95,7 @@ export function isSettingSet(
   }
 }
 
-/** The dialog's text for a value (lists one per line). */
+/** A field's text for a value (lists one per line). */
 export function settingText(meta: NodeSettingMeta, value: unknown): string {
   if (value === null || value === undefined) return '';
   if (Array.isArray(value)) return value.join('\n');
@@ -132,22 +123,22 @@ export function unknownOptions(meta: NodeSettingMeta, value: unknown): string[] 
 }
 
 /**
- * The value a dialog's text means for a key, or an error. Empty text is null (the default) for keys whose default is
- * "none"/"no limit"; `enum_list` values come from the checkboxes, booleans and enums from their controls. `original`
+ * The value a field's text means for a key, or an error. An empty number or text is null, back to the default
+ * (VM-2787), as is a null `text` (Reset, also of a switch or choice); `enum_list` values come from the checkboxes, booleans and enums from their controls. `original`
  * (the stored value) limits list checks to the items the owner added (see editedListIssue).
  */
 export function parseSettingInput(
   meta: NodeSettingMeta,
-  text: string,
+  text: string | null,
   original?: unknown,
 ): { value: unknown } | { error: string } {
+  if (text === null) return { value: null };
   const t = text.trim();
   let value: unknown;
   switch (meta.type) {
     case 'number':
     case 'int':
       if (t === '') {
-        if (meta.default !== null) return { error: 'Enter a number, or reset to the default.' };
         value = null;
       } else {
         value = Number(t);
@@ -176,18 +167,40 @@ export function parseSettingInput(
   return problem ? { error: problem } : { value };
 }
 
-/** The text a row's control starts from (empty = the computed default, shown as placeholder). */
+/** The text a row's control starts from; numbers and texts the owner did not set start empty (VM-2787). */
 function initialText(n: Node, m: NodeSettingMeta): string {
   const current = n.effective_settings?.[m.key];
   if (m.type === 'boolean' || m.type === 'enum') return String(current ?? m.default);
-  return isSettingSet(n, m) || m.default !== null ? settingText(m, current) : '';
+  return isSettingSet(n, m) ? settingText(m, current) : '';
 }
 
-/** Where to cordon or drain: the header buttons when the page has them, else the CLI (VM-350 audit). */
+/** What an empty field shows: the number in force (`806`, measured or built in), else the default's name (`no limit`). */
+export function settingPlaceholder(n: Node, m: NodeSettingMeta): string {
+  const inForce = isSettingSet(n, m) ? m.default : n.effective_settings?.[m.key];
+  if (typeof inForce === 'number') return String(Math.round(inForce * 100) / 100);
+  if (typeof inForce === 'string' && inForce) return inForce;
+  return m.defaultText && m.defaultText.length <= 20 ? m.defaultText : m.defaultText ? 'default' : 'none';
+}
+
+/** The section of `?section=`, the first one when it names none. */
+export function settingSectionOf(param: string | null): NodeSettingSection {
+  return NODE_SETTING_SECTIONS.find((s) => s.key === param)?.key ?? 'capacity';
+}
+
+/** Where to cordon or drain: only the header buttons the page has (VM-350 audit). */
 export function cordonHint(actions: { cordon: boolean; drain: boolean }): string {
   if (actions.cordon && actions.drain) return 'Cordon and Drain are in the header.';
-  if (actions.cordon) return 'Cordon is in the header; drain with vibem node drain.';
-  return 'Change it with vibem node cordon | drain | uncordon.';
+  if (actions.cordon) return 'Cordon is in the header.';
+  return 'It cannot be changed here.';
+}
+
+/**
+ * True when a refused save was about nothing but `keys` (VM-2607): the rows, the dialogs and Reset section share one
+ * save, and a dialog shows only the error of its own settings.
+ */
+export function refusedOnly(failed: NodePatch | undefined, keys: readonly string[]): boolean {
+  const sent = Object.keys(failed?.settings ?? {});
+  return sent.length > 0 && sent.every((k) => keys.includes(k));
 }
 
 export function NodeSettingsCard({
@@ -200,15 +213,18 @@ export function NodeSettingsCard({
 }) {
   const qc = useQueryClient();
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState<NodeSettingSection>('capacity');
+  const [params, setParams] = useLiveSearchParams();
+  const active = settingSectionOf(params.get('section'));
   const [editing, setEditing] = useState<NodeSettingMeta | null>(null);
   const [resetting, setResetting] = useState<NodeSettingSection | null>(null);
-  /** Staged row edits: key → the control's text. */
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** Staged row edits: key → the control's text, null = back to the default. */
+  const [drafts, setDrafts, savedDrafts] = useNodeDrafts(n.id);
   const patch = useMutation({
     mutationFn: (body: NodePatch) =>
       api.ops.patchNode({ params: { id: n.id }, body }, { ifVersion: n.version }) as Promise<Node>,
-    onSuccess: (updated) => {
+    onMutate: (body) => draftsOf(drafts, Object.keys(body.settings ?? {})),
+    onSuccess: (updated, _body, sent) => {
+      savedDrafts(sent);
       qc.setQueryData(['nodes', 'detail', n.id], updated);
       void qc.invalidateQueries({ queryKey: ['nodes'] });
     },
@@ -222,18 +238,20 @@ export function NodeSettingsCard({
       })),
     [],
   );
-  const shown = sections
+  const searching = query.trim() !== '';
+  const found = sections
     .map((s) => ({ ...s, rows: s.rows.filter((m) => settingMatches(m, query)) }))
     .filter((s) =>
       s.key === 'mounts'
         ? settingMatches({ label: s.label, key: 'mounts env', description: 'mount env variable' }, query)
         : s.rows.length > 0,
     );
+  const shown = searching ? found : sections.filter((s) => s.key === active);
   const changed = NODE_SETTINGS.filter((m) => drafts[m.key] !== undefined);
   const parsed = changed.map((m) => ({ meta: m, result: parseSettingInput(m, drafts[m.key]!) }));
   const invalid = parsed.some((p) => 'error' in p.result);
   const applies = [...new Set(changed.map((m) => m.applies))];
-  const setDraft = (m: NodeSettingMeta, text: string) =>
+  const setDraft = (m: NodeSettingMeta, text: string | null) =>
     setDrafts((d) => {
       const next = { ...d };
       if (text === initialText(n, m)) delete next[m.key];
@@ -243,50 +261,40 @@ export function NodeSettingsCard({
   const saveDrafts = () => {
     if (invalid || changed.length === 0) return;
     const settings = Object.fromEntries(parsed.map((p) => [p.meta.key, (p.result as { value: unknown }).value]));
-    patch.mutate({ settings }, { onSuccess: () => setDrafts({}) });
+    patch.mutate({ settings });
   };
-  // Scroll spy (VM-706): the index marks the section in view, not only the one last clicked. The section whose top
-  // passed the upper fifth of the scroller is the current one; at the bottom the last section wins.
-  const shownKeys = shown.map((s) => s.key).join(',');
-  // A click on the index wins while its smooth scroll runs (a short last section never reaches the top).
-  const clickedAt = useRef(0);
-  useEffect(() => {
-    const keys = shownKeys.split(',').filter(Boolean) as NodeSettingSection[];
-    const scroller = document.getElementById('main');
-    const target: HTMLElement | Window = scroller ?? window;
-    let frame = 0;
-    const update = () => {
-      frame = 0;
-      if (Date.now() - clickedAt.current < 1000) return;
-      const top = scroller ? scroller.getBoundingClientRect().top : 0;
-      const height = scroller ? scroller.clientHeight : window.innerHeight;
-      const atEnd = scroller
-        ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
-        : window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
-      let current: NodeSettingSection | null = null;
-      for (const k of keys) {
-        const el = document.getElementById(`node-settings-${k}`);
-        if (el && el.getBoundingClientRect().top - top <= height * 0.2) current = k;
-      }
-      if (atEnd && keys.length) current = keys[keys.length - 1]!;
-      if (current) setActive(current);
-    };
-    const onScroll = () => {
-      if (!frame) frame = requestAnimationFrame(update);
-    };
-    target.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      target.removeEventListener('scroll', onScroll);
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, [shownKeys]);
-  const jump = (key: NodeSettingSection) => {
-    clickedAt.current = Date.now();
-    setActive(key);
-    document.getElementById(`node-settings-${key}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  // Choosing a section ends the search; each choice is a page of its own for Back, like the global Settings.
+  const choose = (key: NodeSettingSection) => {
+    setQuery('');
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('section', key);
+      return next;
+    });
   };
+  const stagedIn = (key: NodeSettingSection) => changed.some((m) => nodeSettingSection(m.key) === key);
   const resetKeys = (key: NodeSettingSection) =>
     sections.find((s) => s.key === key)!.rows.filter((m) => m.type !== 'status' && isSettingSet(n, m));
+  const errorAbout = (keys: readonly string[]) =>
+    patch.error && refusedOnly(patch.variables, keys) ? patch.error : null;
+  // A dialog opens without the error of its last try, and takes its error along when it closes (VM-2607).
+  const forget = (keys: readonly string[]) => {
+    if (errorAbout(keys)) patch.reset();
+  };
+  const edit = (m: NodeSettingMeta) => {
+    forget([m.key]);
+    setEditing(m);
+  };
+  const sectionKeys = (key: NodeSettingSection) => sections.find((s) => s.key === key)!.rows.map((m) => m.key);
+  const askReset = (key: NodeSettingSection) => {
+    forget(sectionKeys(key));
+    setResetting(key);
+  };
+  const closeReset = () => {
+    if (resetting) forget(sectionKeys(resetting));
+    setResetting(null);
+  };
+  const resetError = resetting ? errorAbout(sectionKeys(resetting)) : null;
   const conflict =
     patch.error instanceof ApiError && patch.error.code === 'version_conflict'
       ? 'The node changed meanwhile — reloaded, try again.'
@@ -297,14 +305,21 @@ export function NodeSettingsCard({
     <div className="flex min-w-0 gap-5 max-md:flex-col max-md:gap-3" data-testid="node-settings">
       <div className="shrink-0 md:sticky md:top-2 md:self-start max-md:min-w-0">
         <SettingsSubNav
-          items={shown.map((s) => ({
+          items={(searching ? found : sections).map((s) => ({
             key: s.key,
             label: s.label,
             badge:
-              s.key === 'mounts' ? undefined : <span className="font-mono text-[11px] text-tx3">{s.rows.length}</span>,
+              s.key === 'mounts' ? undefined : (
+                <span
+                  className={`font-mono text-[11px] ${stagedIn(s.key) ? 'font-semibold text-ac' : 'text-tx3'}`}
+                  title={stagedIn(s.key) ? 'Has unsaved changes' : undefined}
+                >
+                  {s.rows.length}
+                </span>
+              ),
           }))}
-          value={shown.some((s) => s.key === active) ? active : (shown[0]?.key ?? 'capacity')}
-          onChange={jump}
+          value={active}
+          onChange={choose}
         />
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-4">
@@ -324,9 +339,7 @@ export function NodeSettingsCard({
           />
         </label>
         <p className="-mt-2 text-[12px] text-tx3">
-          A ceiling for this node’s runs: projects ask, the node caps. Source: <b className="text-tx2">default</b> =
-          built in, <b className="text-tx2">detected</b> = measured on the machine, <b className="text-tx2">node</b> =
-          set here.
+          A ceiling for this node’s runs: projects ask, the node caps. An empty field uses the default it shows.
         </p>
         {conflict && !editing && changed.length === 0 ? (
           <ErrorLine className="text-[12px]">{conflict}</ErrorLine>
@@ -338,19 +351,14 @@ export function NodeSettingsCard({
         ) : null}
         {shown.map((s) =>
           s.key === 'mounts' ? (
-            <section
-              key={s.key}
-              id={`node-settings-${s.key}`}
-              aria-label={s.label}
-              className="scroll-mt-2 md:mt-2 md:border-t md:border-bd md:pt-5"
-            >
+            <section key={s.key} id={`node-settings-${s.key}`} aria-label={s.label}>
               <Card>
                 <CardHeader title={s.label} />
                 <NodeMountsPanel node={n} />
               </Card>
             </section>
           ) : (
-            <section key={s.key} id={`node-settings-${s.key}`} aria-label={s.label} className="scroll-mt-2">
+            <section key={s.key} id={`node-settings-${s.key}`} aria-label={s.label}>
               <Card>
                 <CardHeader
                   title={
@@ -364,19 +372,14 @@ export function NodeSettingsCard({
                       <button
                         type="button"
                         className="text-[12px] text-blue hover:underline"
-                        onClick={() => setResetting(s.key)}
+                        onClick={() => askReset(s.key)}
                       >
                         Reset section
                       </button>
                     ) : null
                   }
                 />
-                <div className="grid grid-cols-[minmax(0,1fr)_200px_200px] gap-3 border-b border-bd px-4 py-1.5 text-[11px] font-semibold tracking-[.04em] text-tx3 uppercase max-md:hidden">
-                  <span>Setting</span>
-                  <span>Value</span>
-                  <span>Effective · source</span>
-                </div>
-                <ul className="divide-y divide-bd">
+                <ul className="@container divide-y divide-bd">
                   {s.rows.map((m) => (
                     <SettingRow
                       key={m.key}
@@ -386,7 +389,7 @@ export function NodeSettingsCard({
                       busy={patch.isPending}
                       cordonHint={cordonHint(actions)}
                       onDraft={(text) => setDraft(m, text)}
-                      onEdit={() => setEditing(m)}
+                      onEdit={() => edit(m)}
                       onSave={(body) => patch.mutate(body)}
                     />
                   ))}
@@ -420,28 +423,27 @@ export function NodeSettingsCard({
         <SettingDialog
           node={n}
           meta={editing}
-          onClose={() => setEditing(null)}
+          onClose={() => {
+            forget([editing.key]);
+            setEditing(null);
+          }}
           save={(value) =>
-            patch.mutateAsync({ settings: { [editing.key]: value } }).then(() => {
-              setDrafts((d) => {
-                const next = { ...d };
-                delete next[editing.key];
-                return next;
-              });
-              setEditing(null);
-            })
+            patch
+              .mutateAsync({ settings: { [editing.key]: value } })
+              // Another setting's dialog, opened meanwhile, stays open.
+              .then(() => setEditing((open) => (open?.key === editing.key ? null : open)))
           }
-          error={patch.error}
+          error={errorAbout([editing.key])}
           busy={patch.isPending}
         />
       ) : null}
       {resetting ? (
         <Dialog
           title={`Reset ${NODE_SETTING_SECTIONS.find((s) => s.key === resetting)!.label}?`}
-          onClose={() => setResetting(null)}
+          onClose={closeReset}
           actions={
             <>
-              <Button onClick={() => setResetting(null)}>Cancel</Button>
+              <Button onClick={closeReset}>Cancel</Button>
               <Button
                 kind="primary"
                 disabled={patch.isPending}
@@ -474,32 +476,11 @@ export function NodeSettingsCard({
               </li>
             ))}
           </ul>
-          {patch.error ? <ErrorLine className="mt-2">{errorMessage(patch.error)}</ErrorLine> : null}
+          {resetError ? <ErrorLine className="mt-2">{errorMessage(resetError)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
   );
-}
-
-const SOURCE_TONE = { node: 'blue', detected: 'teal', default: 'tx3', changed: 'ac' } as const;
-
-/** Outlined micro badge of where a value comes from (DESIGN §4 `ProvenanceBadge`: default / detected / node / changed). */
-function SourceBadge({ source }: { source: keyof typeof SOURCE_TONE }) {
-  const c = `var(--${SOURCE_TONE[source]})`;
-  return (
-    <span
-      className="inline-flex h-[16px] shrink-0 items-center rounded-[3px] border px-1 text-[10px] font-bold tracking-[.04em] uppercase"
-      style={{ color: c, borderColor: `color-mix(in srgb, ${c} 55%, transparent)` }}
-    >
-      {source}
-    </span>
-  );
-}
-
-/** The default as a field placeholder: short ones as they are ("no limit"), else "default". */
-function shortDefault(m: NodeSettingMeta): string {
-  const t = nodeSettingDefaultText(m);
-  return t.length <= 10 ? t : 'default';
 }
 
 const ROW_INPUT =
@@ -517,62 +498,92 @@ function SettingRow({
 }: {
   node: Node;
   meta: NodeSettingMeta;
-  draft: string | undefined;
+  /** Undefined = nothing staged; null = back to the default. */
+  draft: string | null | undefined;
   busy: boolean;
   cordonHint: string;
-  onDraft: (text: string) => void;
+  onDraft: (text: string | null) => void;
   onEdit: () => void;
   onSave: (body: NodePatch) => void;
 }) {
-  const value = m.type === 'status' ? (n.effective_settings?.[m.key] ?? n.status) : n.effective_settings?.[m.key];
+  const [help, setHelp] = useState(false);
+  const value = n.effective_settings?.[m.key];
   const changed = draft !== undefined;
   const result = changed ? parseSettingInput(m, draft) : null;
   const problem = result && 'error' in result ? result.error : null;
-  const label = (
-    <div className="min-w-0">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="text-[13px] font-[600] text-tx">{m.label}</span>
-        <code className="text-[11px] break-all text-tx3">{m.key}</code>
-      </div>
-      <p className="mt-0.5 text-[12px] text-tx2">{m.description}</p>
-      <p className="mt-0.5 text-[11px] text-tx3">
-        default {nodeSettingDefaultText(m)} · applies to {m.applies}
-      </p>
-    </div>
-  );
+  const inline = INLINE.has(m.type);
+  const set = m.type !== 'status' && isSettingSet(n, m);
   const shownValue = formatNodeSetting(m, value);
-  const effective = (
-    <div className="flex min-w-0 flex-col items-start gap-1 max-md:items-end max-md:text-right">
-      <span className="max-w-full font-mono text-[13px] break-words text-tx" title={shownValue}>
-        {changed && result && 'value' in result ? (
-          <>
-            <span className="text-tx3 line-through">{shownValue}</span> →{' '}
-            <span className="text-ac">
-              {result.value === null ? nodeSettingDefaultText(m) : formatNodeSetting(m, result.value)}
-            </span>
-          </>
-        ) : (
-          shownValue
-        )}
-      </span>
-      <SourceBadge source={changed ? 'changed' : settingSource(n, m)} />
+  const tags = TAGS.has(m.key);
+  const name = (
+    <div className={`min-w-0 flex-1 leading-5 ${tags ? '' : 'basis-44'}`}>
+      <span className="text-[13px] font-[600] text-tx">{m.label}</span>
+      <button
+        type="button"
+        aria-label={`Help: ${m.label}`}
+        aria-expanded={help}
+        onClick={() => setHelp((h) => !h)}
+        className={`ml-1 inline-flex size-5 shrink-0 items-center justify-center rounded align-middle hover:text-tx max-md:size-7 ${help ? 'text-tx' : 'text-tx3'}`}
+      >
+        <CircleHelp size={13} aria-hidden="true" />
+      </button>
     </div>
   );
-  const edit = (
-    <Button square label={`Edit ${m.label}`} title="Edit" onClick={onEdit}>
-      <Pencil size={14} aria-hidden="true" />
-    </Button>
-  );
-  let control: ReactNode;
-  if (TAGS.has(m.key)) {
+  // Only what is not the default says so (VM-2787); a staged row says what it replaces.
+  const state = changed ? (
+    <>
+      <StateBadge tone="ac">changed</StateBadge>
+      <span className="min-w-0 truncate font-mono text-[12px] text-tx3" title={`was ${shownValue}`}>
+        {`was ${shownValue}`}
+      </span>
+    </>
+  ) : set ? (
+    <>
+      <StateBadge tone="blue">set here</StateBadge>
+      {inline ? (
+        <button
+          type="button"
+          aria-label={`Reset ${m.label} to the default`}
+          title={`Default: ${nodeSettingDefaultText(m)}`}
+          disabled={busy}
+          onClick={() => onDraft(null)}
+          className="text-[12px] text-blue hover:underline max-md:min-h-11"
+        >
+          Reset
+        </button>
+      ) : null}
+    </>
+  ) : null;
+  const status = state ? <div className="flex min-w-0 items-center gap-2 @max-2xl:basis-full">{state}</div> : null;
+  const details = help ? (
+    <div className="col-span-full flex basis-full flex-col gap-0.5 text-[12px] text-tx2">
+      <p className="max-w-[72ch]">{m.description}</p>
+      <p className="text-tx3">
+        {`Default: ${nodeSettingDefaultText(m)}`}
+        {rangeText(m) ? ` · range ${rangeText(m)}` : ''}
+        {m.patternHint ? ` · ${m.patternHint}` : ''}
+        {` · applies to ${m.applies}`}
+      </p>
+      <code className="text-[11px] break-all text-tx3">{m.key}</code>
+    </div>
+  ) : null;
+  const tint = changed
+    ? { boxShadow: 'inset 3px 0 0 var(--ac)', background: 'color-mix(in srgb, var(--ac) 6%, transparent)' }
+    : undefined;
+  if (tags) {
     const items =
       m.key === 'labels'
         ? Object.entries(n.labels).map(([k, v]) => `${k}=${v}`)
         : m.key === 'taints'
           ? n.taints
           : n.work_windows;
-    control = (
-      <>
+    return (
+      <li className="flex min-w-0 flex-col gap-1.5 px-4 py-2" data-key={m.key}>
+        <div className="flex min-w-0 items-center gap-3">
+          {name}
+          {status}
+        </div>
+        {details}
         <TagListEditor
           label={`Add ${m.label.toLowerCase().replace(/s$/, '')}`}
           taint={m.key === 'taints'}
@@ -597,24 +608,33 @@ function SettingRow({
           }
         />
         {m.key === 'work_windows' && n.work_windows.length === 0 ? (
-          <p className="mt-1 text-[12px] text-tx3">No windows: available any time.</p>
+          <p className="text-[12px] text-tx3">No windows: available any time.</p>
         ) : null}
-      </>
+      </li>
     );
-  } else if (m.type === 'status') {
-    control = <p className="text-[12px] text-tx3">{hint}</p>;
-  } else if (INLINE.has(m.type)) {
-    const text = draft ?? initialText(n, m);
-    const field =
+  }
+  let control: ReactNode;
+  if (m.type === 'status') {
+    control = (
+      <p className="text-[12px] text-tx3">
+        <span className="font-mono text-tx2">{formatNodeSetting(m, value ?? n.status)}</span> · {hint}
+      </p>
+    );
+  } else if (inline) {
+    // Reset: a number or text empties, a switch or choice shows its default.
+    const text = draft === null ? (m.type === 'boolean' || m.type === 'enum' ? String(m.default) : '') : draft;
+    const shown = text ?? initialText(n, m);
+    const border = problem ? 'border-red' : changed ? 'border-ac' : 'border-bd';
+    control =
       m.type === 'boolean' ? (
-        <Toggle on={text === 'true'} label={m.label} disabled={busy} onChange={(on) => onDraft(String(on))} />
+        <Toggle on={shown === 'true'} label={m.label} disabled={busy} onChange={(on) => onDraft(String(on))} />
       ) : m.type === 'enum' ? (
         <select
           aria-label={m.label}
-          value={text}
+          value={shown}
           disabled={busy}
           onChange={(e) => onDraft(e.target.value)}
-          className={`${ROW_INPUT} ${changed ? 'border-ac' : 'border-bd'}`}
+          className={`${ROW_INPUT} ${border}`}
         >
           {m.options!.map((o) => (
             <option key={o} value={o}>
@@ -623,74 +643,76 @@ function SettingRow({
           ))}
         </select>
       ) : (
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <>
           <input
             aria-label={m.label}
-            value={text}
+            value={shown}
             disabled={busy}
             inputMode={m.type === 'number' || m.type === 'int' ? 'decimal' : undefined}
-            // A long computed default ("detected total minus reserve") is in the line under the description.
-            placeholder={m.default === null ? shortDefault(m) : (m.patternHint ?? '')}
+            placeholder={settingPlaceholder(n, m)}
+            title={m.type === 'string' && shown ? shown : undefined}
             onChange={(e) => onDraft(e.target.value)}
-            className={`${ROW_INPUT} ${problem ? 'border-red' : changed ? 'border-ac' : 'border-bd'}`}
+            className={`${ROW_INPUT} ${border}`}
           />
-          {m.unit ? <span className="shrink-0 text-[12px] text-tx3">{m.unit}</span> : null}
-        </div>
+          {/* The unit has its own room, so every number field is as wide as the next. */}
+          {m.type === 'string' ? null : <span className="w-10 shrink-0 text-[12px] text-tx3">{m.unit ?? ''}</span>}
+        </>
       );
-    control = (
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {field}
-          {m.type === 'boolean' || m.type === 'enum' ? <span className="flex-1" /> : null}
-          {edit}
-        </div>
-        {problem ? <p className="text-[12px] text-red">{problem}</p> : null}
-      </div>
-    );
   } else {
     control = (
-      <div className="flex min-w-0 items-center gap-1.5">
+      <>
         <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-tx2" title={shownValue}>
           {shownValue}
         </span>
-        {edit}
-      </div>
+        <Button square label={`Edit ${m.label}`} title="Edit" onClick={onEdit}>
+          <Pencil size={14} aria-hidden="true" />
+        </Button>
+      </>
     );
   }
-  const tint = changed
-    ? { boxShadow: 'inset 3px 0 0 var(--ac)', background: 'color-mix(in srgb, var(--ac) 6%, transparent)' }
-    : undefined;
-  if (TAGS.has(m.key)) {
-    // Tags need the width: label | effective on top, the editor below across both columns.
-    return (
-      <li className="px-4 py-2.5" data-key={m.key} style={tint}>
-        <div className="grid grid-cols-[minmax(0,1fr)_200px] gap-3 max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          {label}
-          {effective}
-        </div>
-        <div className="mt-1.5">{control}</div>
-      </li>
-    );
-  }
+  // One line from a 672 px card; narrower ones wrap the field, then the state, below the name.
   return (
     <li
-      className="grid grid-cols-[minmax(0,1fr)_200px_200px] items-start gap-3 px-4 py-2.5 max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] max-md:gap-y-2"
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_13rem_11rem]"
       data-key={m.key}
       data-changed={changed ? '' : undefined}
       style={tint}
     >
-      <div className="max-md:col-span-2">{label}</div>
-      {/* A select is as wide as its longest value (follow_master, VM-1613): on phones it takes the whole row and the
-          effective value goes under it, instead of half a row beside the edit button. */}
-      <div className={`min-w-0 ${m.type === 'enum' ? 'max-md:col-span-2' : ''}`}>{control}</div>
-      <div className={m.type === 'enum' ? 'min-w-0 max-md:col-span-2' : 'contents'}>{effective}</div>
+      {name}
+      <div
+        className={`flex min-w-0 items-center gap-1.5 ${m.type === 'boolean' ? '' : m.type === 'status' ? '@2xl:col-span-2' : 'w-52'}`}
+      >
+        {control}
+      </div>
+      {status}
+      {problem ? <p className="col-span-full basis-full text-[12px] text-red">{problem}</p> : null}
+      {details}
     </li>
   );
 }
 
-const INPUT =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11';
+/** Outlined micro badge of a row that is not at its default (DESIGN §4 `ProvenanceBadge`). */
+function StateBadge({ tone, children }: { tone: 'ac' | 'blue'; children: string }) {
+  const c = `var(--${tone})`;
+  return (
+    <span
+      className="inline-flex h-[16px] shrink-0 items-center rounded-[3px] border px-1 text-[10px] font-bold tracking-[.04em] uppercase"
+      style={{ color: c, borderColor: `color-mix(in srgb, ${c} 55%, transparent)` }}
+    >
+      {children}
+    </span>
+  );
+}
 
+/** `0–1000 MB`; '' for a setting without bounds. */
+function rangeText(m: NodeSettingMeta): string {
+  if (m.min === undefined || m.max === undefined) return '';
+  return `${m.min}–${m.max}${m.unit ? ` ${m.unit}` : ''}`;
+}
+
+const INPUT = `${FORM_INPUT} font-mono`;
+
+/** The dialog of a list setting; every other setting is edited in its row (VM-2787). */
 function SettingDialog({
   node: n,
   meta: m,
@@ -708,10 +730,7 @@ function SettingDialog({
 }) {
   const current = n.effective_settings?.[m.key];
   const set = isSettingSet(n, m);
-  // An unset knob with a computed default ("detected total minus reserve") starts empty, its default as placeholder.
-  const [text, setText] = useState(() =>
-    m.type === 'boolean' ? String(current ?? m.default) : set || m.default !== null ? settingText(m, current) : '',
-  );
+  const [text, setText] = useState(() => settingText(m, current));
   const [list, setList] = useState<string[]>(() => (Array.isArray(current) ? (current as string[]) : []));
   // Values of the stored setting this page does not know stay as checkboxes even once unticked (VM-342).
   const [unknownValues] = useState(() => unknownOptions(m, current));
@@ -731,78 +750,43 @@ function SettingDialog({
     setProblem(null);
     void save(parsed.value).catch(() => undefined);
   };
-  let control;
-  switch (m.type) {
-    case 'boolean':
-      control = (
-        <Segmented
-          label={m.label}
-          value={text}
-          options={['true', 'false']}
-          labels={{ true: 'Yes', false: 'No' }}
-          onChange={setText}
-        />
-      );
-      break;
-    case 'enum':
-      control = <Segmented label={m.label} value={text} options={m.options as string[]} onChange={setText} />;
-      break;
-    case 'enum_list':
-      control = (
-        <div className="flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label={m.label}>
-          {m.options!.map((o) => (
-            <label key={o} className="inline-flex items-center gap-1.5 text-[13px] text-tx max-md:h-11">
-              <input
-                type="checkbox"
-                checked={list.includes(o)}
-                onChange={(e) => setList(e.target.checked ? [...list, o] : list.filter((x) => x !== o))}
-              />
-              {o}
-            </label>
-          ))}
-          {unknownValues.map((o) => (
-            <label
-              key={o}
-              className="inline-flex items-center gap-1.5 text-[13px] text-tx max-md:h-11"
-              data-unknown-option=""
-            >
-              <input
-                type="checkbox"
-                checked={list.includes(o)}
-                onChange={(e) => setList(e.target.checked ? [...list, o] : list.filter((x) => x !== o))}
-              />
-              {o}
-              <span className="text-[11px] text-tx3">unknown to this page</span>
-            </label>
-          ))}
-        </div>
-      );
-      break;
-    case 'string_list':
-      control = (
-        <textarea
-          className={`${INPUT} h-24 py-1.5 max-md:h-28`}
-          value={text}
-          placeholder={m.patternHint ? `one per line: ${m.patternHint}` : 'one per line'}
-          onChange={(e) => setText(e.target.value)}
-        />
-      );
-      break;
-    default:
-      control = (
-        <div className="flex items-center gap-2">
-          <input
-            className={INPUT}
-            value={text}
-            autoFocus
-            inputMode={m.type === 'number' || m.type === 'int' ? 'decimal' : undefined}
-            placeholder={m.default === null ? nodeSettingDefaultText(m) : (m.patternHint ?? '')}
-            onChange={(e) => setText(e.target.value)}
-          />
-          {m.unit ? <span className="shrink-0 text-[12px] text-tx3">{m.unit}</span> : null}
-        </div>
-      );
-  }
+  const control =
+    m.type === 'enum_list' ? (
+      <div className="flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label={m.label}>
+        {m.options!.map((o) => (
+          <label key={o} className="inline-flex items-center gap-1.5 text-[13px] text-tx max-md:h-11">
+            <input
+              type="checkbox"
+              checked={list.includes(o)}
+              onChange={(e) => setList(e.target.checked ? [...list, o] : list.filter((x) => x !== o))}
+            />
+            {o}
+          </label>
+        ))}
+        {unknownValues.map((o) => (
+          <label
+            key={o}
+            className="inline-flex items-center gap-1.5 text-[13px] text-tx max-md:h-11"
+            data-unknown-option=""
+          >
+            <input
+              type="checkbox"
+              checked={list.includes(o)}
+              onChange={(e) => setList(e.target.checked ? [...list, o] : list.filter((x) => x !== o))}
+            />
+            {o}
+            <span className="text-[11px] text-tx3">unknown to this page</span>
+          </label>
+        ))}
+      </div>
+    ) : (
+      <textarea
+        className={`${INPUT} h-24 py-1.5 max-md:h-28`}
+        value={text}
+        placeholder={m.patternHint ? `one per line: ${m.patternHint}` : 'one per line'}
+        onChange={(e) => setText(e.target.value)}
+      />
+    );
   return (
     <Dialog
       title={m.label}
@@ -827,9 +811,7 @@ function SettingDialog({
         {control}
         <p className="text-[12px] text-tx3">
           Now <span className="font-mono text-tx2">{formatNodeSetting(m, current)}</span> · default{' '}
-          {nodeSettingDefaultText(m)}
-          {m.min !== undefined && m.max !== undefined ? ` · ${m.min}–${m.max}${m.unit ? ` ${m.unit}` : ''}` : ''}.
-          Applies to {m.applies}.
+          {nodeSettingDefaultText(m)}. Applies to {m.applies}.
         </p>
         {problem ? <p className="text-[13px] text-red">{problem}</p> : null}
         {!problem && error ? <ErrorLine className="text-[13px]">{errorMessage(error)}</ErrorLine> : null}

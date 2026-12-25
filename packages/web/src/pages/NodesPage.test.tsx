@@ -1,9 +1,10 @@
 // Nodes (task 71): list table/cards, unreachable after 2 min, detail with resources, runs, placement and devices.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Node } from '@vibem/shared';
+import type { Node, Run } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../lib/api.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { GLOBAL_EFFECTIVE_KEY, RUNS_OVERVIEW_KEY } from '../ui/slots.js';
 import {
@@ -18,9 +19,6 @@ import {
   gpuBlocker,
   gpuUsageOf,
   gpuUsageText,
-  parseResourceCell,
-  resourceCellKey,
-  storedResourceValue,
   isThrottled,
   labelsToList,
   listToLabels,
@@ -31,10 +29,12 @@ import {
   validateWindow,
   nodeTab,
   nodeTiles,
+  removalEnds,
   removeBlocked,
   nodeRunCounts,
   nodeRunsText,
   memoryCountedText,
+  heldCordon,
 } from './NodesPage.js';
 
 const NOW = Date.now();
@@ -157,6 +157,15 @@ function render(location: string, fill: (c: QueryClient) => void) {
   );
 }
 
+describe('a node page while the node loads (VM-2815)', () => {
+  it('has the way back, its tabs and grey blocks', () => {
+    const html = render('/nodes/N1/runs', () => {});
+    expect(html).toContain('href="/nodes"');
+    expect(html).toMatch(/aria-current="page"[^>]*>Runs/);
+    expect(html).toContain('data-testid="skeleton"');
+  });
+});
+
 describe('nodes helpers', () => {
   it('a heartbeat older than 2 min shows as unreachable', () => {
     expect(nodeState(node(), NOW)).toBe('ready');
@@ -211,13 +220,13 @@ describe('nodes helpers', () => {
       measured: 4,
     } as const;
     expect(memoryCountedText(rr({ ...used, headroom_pct: 30 }))).toBe(
-      'Placement counts 2048 MB of 12288 MB reserved · used mode: peak 864 MB + 30 %',
+      'Placement counts 2.0 GB of 12.0 GB reserved · used mode: peak 0.8 GB + 30 %',
     );
     expect(
       memoryCountedText(
         rr({ ...used, mode: 'reserved', fallback: 'OOM kill of run R', counted_mb: 12288, headroom_pct: null }),
       ),
-    ).toBe('Placement counts 12288 MB of 12288 MB reserved · reserved mode for now: OOM kill of run R');
+    ).toBe('Placement counts 12.0 GB of 12.0 GB reserved · reserved mode for now: OOM kill of run R');
     expect(memoryCountedText(rr({ ...used, headroom_pct: 30 }, 0))).toBeNull();
     expect(memoryCountedText(rr(undefined))).toBeNull();
   });
@@ -232,11 +241,11 @@ describe('NodesPage (task 71)', () => {
       ]);
     });
     expect(html).toContain('<table');
-    // Role column and the hardware line under the name (VM-794); an older master without `role` shows a dash.
-    expect(html).toContain('>Role</th>');
-    expect(html).toContain('>master+node</td>');
+    // The hardware line under the name (VM-794); the role only as a pill on the master, in the row and on the card, the
+    // temperature under CPU (VM-2788).
+    expect(html).not.toMatch(/>(Role|Temp)<\/th>/);
+    expect(html.match(/title="Role: master\+node"/g)).toHaveLength(2);
     expect(html).toContain('arm64 · 4c · 8.0 GB');
-    expect(html).toContain('>—</td>');
     expect(html).toContain('href="/nodes/01N1"');
     expect(html).toContain('pi5');
     expect(html).toContain('master');
@@ -249,9 +258,19 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('0.9.1');
     expect(html).toContain('>unreachable<');
     // The unreachable node's last values are greyed with when they were reported (task 327).
-    expect(html).toContain('opacity-45 grayscale');
+    expect(html).toContain('grayscale');
+    expect(html).not.toContain('opacity-45');
     expect(html).toMatch(/last seen|no heartbeat yet/);
-    expect(html).toContain('md:hidden');
+  });
+
+  it('cards below a 1100 px window or 900 px of list width, else the table; no labels say nothing (VM-2788)', () => {
+    const html = render('/nodes', (c) =>
+      c.setQueryData(NODES_KEYS.list, [node({ role: 'node', labels: {}, taints: [] })]),
+    );
+    expect(html).toMatch(/class="[^"]*max-\[1100px\]:hidden @max-\[900px\]:hidden/);
+    expect(html).toMatch(/<ul class="[^"]*md:grid-cols-2 min-\[1100px\]:@min-\[900px\]:hidden/);
+    expect(html).not.toContain('no labels');
+    expect(html).not.toContain('title="Role:');
   });
 
   it("a run's test machine node is hidden by default, shown with ?test=1 with a test machine pill (VM-535, VM-667)", () => {
@@ -352,16 +371,15 @@ describe('NodesPage (task 71)', () => {
 
     const res = at('/nodes/01N1/resources');
     expect(res).toContain('Allocatable');
-    expect(res).toContain('6.0 GB');
     expect(res).toContain('Per-run max');
     expect(res).toContain('Workspaces');
     expect(res).toMatch(/aria-current="page"[^>]*>Resources/);
 
-    // Node settings (task VM-134): the Resources group first; labels and windows are in Scheduling.
-    const settings = at('/nodes/01N1/settings');
+    // Node settings (task VM-134): one section at a time (VM-2787).
+    expect(at('/nodes/01N1/settings')).toContain('data-key="reserve.cpus"');
+    const settings = at('/nodes/01N1/settings?section=per_run');
     expect(settings).toContain('data-testid="node-settings"');
-    expect(settings).toContain('Max runs');
-    expect(settings).toContain('runs.oom_score_adj');
+    expect(settings).toContain('data-key="runs.oom_score_adj"');
 
     const devices = at('/nodes/01N1/devices');
     expect(devices).toContain('FTDI serial');
@@ -384,12 +402,47 @@ describe('NodesPage (task 71)', () => {
         'Drain it (it takes no new runs and is cordoned once they end) or stop them, then remove it.',
     );
     // No Drain on the page: never points at an action it lacks.
-    expect(removeBlocked(busy, false)).toMatch(/Cordon it and let them finish, or drain it with vibem node drain/);
+    expect(removeBlocked(busy, false)).toMatch(/Cordon it and let them finish, or stop them, then remove it\./);
     expect(removeBlocked({ ...busy, status: 'draining' }, true)).toMatch(/It is draining: remove it once/);
     // Idle or offline: removing goes through.
     expect(removeBlocked({ ...n, runs_resources: { ...n.runs_resources!, active_runs: 0, work_runs: 0 } })).toBeNull();
     const offline = { ...busy, last_heartbeat: { ...busy.last_heartbeat!, at: '2020-01-01T00:00:00.000Z' } };
     expect(removeBlocked(offline as typeof busy)).toBeNull();
+  });
+
+  it('Remove node names the runs that end with an unreachable node (VM-2887)', () => {
+    const run = (mode: string, status: string, takeover = false) => ({ mode, status, takeover }) as Run;
+    expect(removalEnds([])).toBeNull();
+    // Sleeping sessions wake elsewhere, ended runs are history.
+    expect(
+      removalEnds([run('controller', 'idle'), run('chat', 'idle'), run('dev', 'idle', true), run('dev', 'succeeded')]),
+    ).toBeNull();
+    expect(removalEnds([run('dev', 'running')])).toBe(
+      '1 run on it ends as lost; its unfinished tasks go back to ready.',
+    );
+    expect(
+      removalEnds([run('dev', 'running'), run('test', 'starting'), run('dev', 'idle'), run('controller', 'running')]),
+    ).toBe(
+      '3 runs on it (1 waiting for a usage limit) end as lost; their unfinished tasks go back to ready. ' +
+        '1 active session (controller or chat) ends too; the next message starts a fresh one.',
+    );
+  });
+
+  it('the Remove node dialog shows them (VM-2887)', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const n = node({ status: 'unreachable' });
+    qc.setQueryData(NODES_KEYS.detail(n.id), n);
+    qc.setQueryData(['runs', 'node-removal', n.id], [{ mode: 'dev', status: 'running' }]);
+    const html = renderToString(
+      <QueryClientProvider client={qc}>
+        <StaticRouter location={`/nodes/${n.id}?remove=1`}>
+          <Routes>
+            <Route path="/nodes/*" element={<NodesPage />} />
+          </Routes>
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('1 run on it ends as lost; its unfinished tasks go back to ready.');
   });
 
   it('nodeTab and the Overview tiles (VM-221)', () => {
@@ -480,6 +533,54 @@ describe('NodesPage (task 71)', () => {
     );
     expect(html).toContain('Unreachable — last heartbeat');
     expect(html).toContain('Values below are the last known ones');
+  });
+
+  describe('an unreachable node (VM-2786)', () => {
+    const offline = (over: Partial<Node> = {}) => {
+      const n = node(over);
+      return {
+        ...n,
+        status: 'unreachable',
+        last_heartbeat: { ...n.last_heartbeat, at: new Date(Date.now() - 600_000).toISOString() },
+      } as Node;
+    };
+    const lost = { code: 'unreachable', severity: 'error', title: 'Offline — no heartbeat', message: 'm' };
+    const page = (n: Node) => render('/nodes/01N1', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), n));
+
+    it('a cordon held until it is back shows its pill and Uncordon', () => {
+      const held = page(offline({ cordon_reason: 'owner' }));
+      expect(held).toMatch(/>unreachable<[^]*>cordoned</);
+      expect(held).toContain('>Uncordon<');
+      expect(held).toContain('Cordoned: it takes no new runs when it is back either.');
+      const free = page(offline({ cordon_reason: null }));
+      expect(free).not.toContain('>cordoned<');
+      expect(free).toContain('>Cordon<');
+      // Online the state pill says it already.
+      expect(heldCordon(node({ status: 'cordoned', cordon_reason: 'owner' }))).toBe(false);
+    });
+
+    it('the lost connection alone is only in the banner; another problem brings the card back', () => {
+      const alone = page(offline({ problems: [lost] as Node['problems'] }));
+      expect(alone).toContain('Check that the machine is on');
+      expect(alone).not.toContain('aria-label="Problems"');
+      const more = { code: 'disk_low', severity: 'warning', title: 'Disk almost full', message: 'm' };
+      expect(page(offline({ problems: [lost, more] as Node['problems'] }))).toContain('aria-label="Problems"');
+    });
+  });
+
+  it('header: Drain… and a ⋮ menu, no Remove button; no Tools card, Placement only when set (VM-2786)', () => {
+    const page = (n: Node) => render('/nodes/01N1', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), n));
+    const bare = page(node({ labels: {}, taints: [], work_windows: [] }));
+    expect(bare).toContain('>Drain…<');
+    expect(bare).toMatch(
+      /aria-label="More for [^"]*: rename, set status, delete logins, remove" [^>]*aria-haspopup="menu"/,
+    );
+    expect(bare).not.toContain('Remove node…');
+    expect(bare).not.toContain('Tool versions, Nix profiles');
+    expect(bare).not.toContain('>Placement<');
+    const set = page(node({ labels: { gpu: 'yes' }, taints: [], work_windows: [] }));
+    expect(set).toContain('>Placement<');
+    expect(set).not.toContain('>taints<');
   });
 
   it('shows a device path once (task 522)', () => {
@@ -581,31 +682,16 @@ describe('NodesPage (task 71)', () => {
     expect(cordonReasonText(null)).toBeNull();
   });
 
-  it('maps Resources cells to node settings and parses them (VM-19)', () => {
-    expect(resourceCellKey('allocatable', 'memory')).toBe('allocatable.memory_mb');
-    expect(resourceCellKey('reserve', 'disk')).toBe('reserve.disk_gb');
-    expect(resourceCellKey('per_run_max', 'cpus')).toBe('per_run_max.cpus');
-    expect(resourceCellKey('allocatable', 'pids')).toBe('allocatable.pids');
-    expect(resourceCellKey('reserve', 'pids')).toBeNull();
-    expect(resourceCellKey('per_run_max', 'pids')).toBeNull();
-    expect(storedResourceValue({ allocatable: { cpus: 3 } }, 'allocatable.cpus')).toBe(3);
-    expect(storedResourceValue({ limits_per_run_max: { memory_mb: 4096 } }, 'per_run_max.memory_mb')).toBe(4096);
-    expect(storedResourceValue({}, 'reserve.cpus')).toBeUndefined();
-    expect(parseResourceCell('allocatable.cpus', ' 2.5 ')).toEqual({ value: 2.5 });
-    expect(parseResourceCell('allocatable.cpus', '')).toEqual({ value: null });
-    expect(parseResourceCell('allocatable.cpus', 'abc')).toEqual({ error: 'abc is not a number' });
-    expect(parseResourceCell('allocatable.memory_mb', '12')).toHaveProperty('error');
-    expect(parseResourceCell('reserve.memory_mb', '1.5')).toHaveProperty('error');
-  });
-
-  it('renders editable resource cells and the GPU table with schedulability (VM-19)', () => {
+  it('renders the resource table as text and the GPU table with schedulability (VM-19, VM-2799)', () => {
     const n = node({ resources: { allocatable: { cpus: 3 } } });
     const html = render('/nodes/01N1/resources', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), n));
-    expect(html).toContain('aria-label="CPU allocatable (CPU)"');
-    expect(html).toContain('aria-label="Memory per-run max (MB)"');
-    expect(html).toContain('aria-label="PIDs allocatable"');
-    expect(html).not.toContain('aria-label="PIDs reserve');
-    expect(html).toMatch(/id="res-allocatable.cpus"[^>]*value="3"/);
+    // One place to edit them: the Settings tab.
+    expect(html).toContain('href="/nodes/01N1/settings?section=capacity"');
+    const table = html.slice(html.indexOf('<table'), html.indexOf('</table>'));
+    expect(table).not.toContain('<input');
+    expect(table).toMatch(/title="set on this node"[^>]*>(?:(?!<\/td>).)*3\.0<\/td>/);
+    expect(table).toContain('Free disk space…');
+    expect(html).toContain('Bold numbers are set on this node.');
     // GPU table: not exposed, an expose switch, share and the VRAM note.
     expect(html).toContain('aria-label="GPUs"');
     expect(html).toContain('0/1 schedulable');
@@ -620,5 +706,58 @@ describe('NodesPage (task 71)', () => {
     expect(gpuBlocker({ ...usable, all_projects: false }, true)).toBe('no project allowed');
     expect(gpuBlocker({ ...usable, connected: false }, true)).toBe('not plugged in');
     expect(gpuBlocker({ ...usable, gpu: gpu.gpu }, true)).toBe('unusable here');
+  });
+});
+
+/** The query's last refetch failed: TanStack keeps `data` and sets the error. */
+function failRefresh(c: QueryClient, key: readonly unknown[], error: Error = new Error('master away')) {
+  c.getQueryCache().find({ queryKey: key })!.setState({ status: 'error', error });
+}
+
+describe('a failed background refresh (VM-2568)', () => {
+  it('the list stays, with a line that says it could not refresh', () => {
+    const html = render('/nodes', (c) => {
+      c.setQueryData(NODES_KEYS.list, [node()]);
+      failRefresh(c, NODES_KEYS.list);
+    });
+    expect(html).toContain('Could not refresh the nodes: ');
+    expect(html).toContain('Cluster summary');
+    expect(html).toContain('Add node');
+  });
+
+  it('the node page stays, with its settings', () => {
+    const html = render('/nodes/01N1/settings', (c) => {
+      c.setQueryData(NODES_KEYS.detail('01N1'), node());
+      failRefresh(c, NODES_KEYS.detail('01N1'));
+    });
+    expect(html).toContain('Could not refresh this node: ');
+    expect(html).toContain('data-key="reserve.cpus"');
+    expect(html).not.toContain('Node not loaded');
+  });
+
+  it('a node opened from the list stays when its own first request fails', () => {
+    const html = render('/nodes/01N1/settings', (c) => {
+      c.setDefaultOptions({ queries: { retryOnMount: false } });
+      c.setQueryData(NODES_KEYS.list, [node()]);
+      c.getQueryCache().build(c, { queryKey: NODES_KEYS.detail('01N1') });
+      failRefresh(c, NODES_KEYS.detail('01N1'));
+    });
+    expect(html).toContain('Could not refresh this node: ');
+    expect(html).toContain('data-key="reserve.cpus"');
+  });
+
+  it('without any data the error is the page; a removed node (404) is not kept', () => {
+    const failed = render('/nodes/01N1', (c) => {
+      c.setDefaultOptions({ queries: { retryOnMount: false } });
+      c.getQueryCache().build(c, { queryKey: NODES_KEYS.detail('01N1') });
+      failRefresh(c, NODES_KEYS.detail('01N1'));
+    });
+    expect(failed).toContain('Node not loaded');
+    const gone = render('/nodes/01N1', (c) => {
+      c.setQueryData(NODES_KEYS.detail('01N1'), node());
+      failRefresh(c, NODES_KEYS.detail('01N1'), new ApiError(404, 'not_found', 'gone'));
+    });
+    expect(gone).toContain('Node not found');
+    expect(gone).not.toContain('Could not refresh');
   });
 });

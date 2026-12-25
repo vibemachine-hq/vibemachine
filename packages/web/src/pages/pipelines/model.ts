@@ -13,6 +13,7 @@ import type {
 } from '@vibem/shared';
 import type { EntityRef } from '../../ui/EntityLink.js';
 import { describeCron } from '../../ui/SettingField.js';
+import { conditionValuesText, parseConditionValues } from '../../ui/conditionValues.js';
 import { INTEGRATION_TABS } from '../integrations/model.js';
 
 export const TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'git', 'agent'] as const;
@@ -61,6 +62,9 @@ export const TRIGGER_LABELS: Record<TriggerType, string> = {
 };
 
 export const RUN_TERMINAL = ['succeeded', 'failed', 'cancelled', 'rejected', 'skipped'] as const;
+
+/** Why Run and Rerun are greyed out: the master starts no run of a disabled pipeline, by hand neither (VM-2583). */
+export const PIPELINE_DISABLED = 'The pipeline is disabled';
 
 /** What the editor holds: the definition fields of a pipeline (no id, version or timestamps). */
 export interface Draft {
@@ -196,13 +200,28 @@ export function draftFromDoc(doc: unknown, global: boolean): Draft {
   };
 }
 
-/** Drops empty strings, undefined, empty arrays and empty objects (recursively) from editor values. */
+/**
+ * Fields whose object holds the user's own keys and values: a step's `env`, `headers`, a JSON `body`, a workflow's
+ * `inputs`, the conditions `if`. An empty value in them is a value (`DEBUG=` is not a missing DEBUG), never dropped.
+ */
+const DATA_FIELDS: ReadonlySet<string> = new Set(['env', 'headers', 'body', 'inputs', 'if']);
+
+/**
+ * Drops empty strings, undefined, empty arrays and empty objects (recursively) from editor values; what is inside a
+ * {@link DATA_FIELDS} object stays as it is (VM-2582).
+ */
 export function clean<T>(value: T): T {
   if (Array.isArray(value)) return value.map((v) => clean(v)).filter((v) => !isEmpty(v)) as T;
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      const c = clean(v);
+      const data = DATA_FIELDS.has(k) && v && typeof v === 'object' && !Array.isArray(v);
+      // An empty JSON body is sent as `{}`; the other maps mean nothing when empty.
+      if (data && k === 'body') {
+        out[k] = v;
+        continue;
+      }
+      const c = data ? v : clean(v);
       if (!isEmpty(c)) out[k] = c;
     }
     return out as T;
@@ -261,9 +280,117 @@ export function yamlDoc(d: Draft): Record<string, unknown> {
   return doc;
 }
 
-/** Whether two drafts send the same definition. */
+/** Whether two drafts save the same; one with a line that cannot be read (VM-2580) is an edit of its own. */
 export function sameDraft(a: Draft, b: Draft): boolean {
+  if (a !== b && (lineProblems(a).length || lineProblems(b).length)) return false;
   return JSON.stringify(saveBody(a)) === JSON.stringify(saveBody(b));
+}
+
+/** How many fields of the definition (name, triggers, steps, …) differ from the saved one; 0 when they save the same. */
+export function changedCount(draft: Draft, saved: Draft): number {
+  if (sameDraft(draft, saved)) return 0;
+  const [a, b] = [saveBody(draft), saveBody(saved)];
+  const fields = (Object.keys(a) as (keyof typeof a)[]).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+  // A line that cannot be read saves like the old value but is an edit.
+  return Math.max(1, fields.length);
+}
+
+/** The fields of the definition as the form names them. */
+export const FIELD_LABELS: Record<keyof Draft, string> = {
+  name: 'Name',
+  description: 'Description',
+  enabled: 'Enabled',
+  approval: 'Approval',
+  runs_may_run: 'Runs may run it',
+  triggers: 'Triggers',
+  steps: 'Steps',
+  rollback_steps: 'Rollback steps',
+  vars: 'Variables',
+  secrets: 'Secrets',
+  rules: 'Rules',
+};
+export const FIELDS = Object.keys(FIELD_LABELS) as (keyof Draft)[];
+
+/** Whether one field saves the same in both; a line that cannot be read is an edit. */
+export const sameField = (k: keyof Draft, a: Draft, b: Draft): boolean =>
+  a[k] === b[k] || sameDraft({ ...b, [k]: a[k] }, b);
+
+/** What a change made elsewhere did to a draft with edits (VM-2596). */
+export interface Newer {
+  /** Fields without an edit: they show the stored value now. */
+  taken: (keyof Draft)[];
+  /** Fields changed on both sides: they keep the edit, saving replaces the stored value. */
+  clash: (keyof Draft)[];
+}
+
+/**
+ * The draft after the pipeline changed elsewhere from `was` to `is` (VM-2596): a field without an edit takes the stored
+ * value, an edited one stays.
+ */
+export function rebaseDraft(draft: Draft, was: Draft, is: Draft): { draft: Draft; newer: Newer } {
+  const next = { ...is };
+  const newer: Newer = { taken: [], clash: [] };
+  for (const k of FIELDS) {
+    const changed = !sameField(k, is, was);
+    if (sameField(k, draft, was)) {
+      if (changed) newer.taken.push(k);
+      continue;
+    }
+    Object.assign(next, { [k]: draft[k] });
+    if (changed && !sameField(k, draft, is)) newer.clash.push(k);
+  }
+  return { draft: next, newer };
+}
+
+/**
+ * The draft after a save of `sent` (VM-2597): the stored definition, with what was edited while it saved. The same
+ * object when nothing else differs, so the YAML view keeps its text and cursor.
+ */
+export function draftAfterSave(draft: Draft, sent: Draft, stored: Draft): Draft {
+  if (draft === sent) return stored;
+  const next = rebaseDraft(draft, sent, stored).draft;
+  return sameDraft(next, draft) ? draft : next;
+}
+
+/** What several changes elsewhere did together, as it stands for the draft now. */
+export function mergeNewer(a: Newer | null, b: Newer): Newer {
+  const all = (key: keyof Newer) => FIELDS.filter((k) => a?.[key].includes(k) || b[key].includes(k));
+  const clash = all('clash');
+  return { clash, taken: all('taken').filter((k) => !clash.includes(k)) };
+}
+
+/** The clashes left: an edit that is the stored value by now is none. */
+export function openClashes(newer: Newer, draft: Draft, saved: Draft): (keyof Draft)[] {
+  return newer.clash.filter((k) => !sameField(k, draft, saved));
+}
+
+/** Some fields as the master stores them, for reading (YAML). */
+export function storedFields(saved: Draft, fields: readonly (keyof Draft)[]): Record<string, unknown> {
+  const body = saveBody(saved);
+  return Object.fromEntries(fields.map((k) => [k, body[k]]));
+}
+
+/** The rules in one line, as the folded section shows them: `queue, at most 10 per hour, 1 window`. */
+export function rulesText(rules: Draft['rules'] | undefined): string {
+  const conditions = Object.keys(rules?.if ?? {}).length;
+  const windows = rules?.windows?.length ?? 0;
+  return [
+    rules?.concurrency ?? 'queue',
+    `at most ${rules?.max_per_hour ?? 10} per hour`,
+    ...(conditions ? [`${conditions} condition${conditions === 1 ? '' : 's'}`] : []),
+    ...(windows ? [`${windows} window${windows === 1 ? '' : 's'}`] : []),
+  ].join(', ');
+}
+
+/** The variables and secrets in one line: `2 variables, 1 secret`, or `none`. */
+export function varsText(d: Pick<Draft, 'vars' | 'secrets'>): string {
+  const vars = Object.keys(d.vars).length;
+  const secrets = d.secrets.length;
+  const parts = [
+    ...(vars ? [`${vars} variable${vars === 1 ? '' : 's'}`] : []),
+    ...(secrets ? [`${secrets} secret${secrets === 1 ? '' : 's'}`] : []),
+  ];
+  return parts.join(', ') || 'none';
 }
 
 /** Moves `steps[from]` to index `to` (clamped); the same list when nothing moves. */
@@ -278,21 +405,115 @@ export function moveItem<T>(items: readonly T[], from: number, to: number): T[] 
 
 // ── key=value text ───────────────────────────────────────────────────────────
 
-/** `KEY=value` lines → a record (blank lines and lines without `=` are skipped; the first `=` splits). */
-export function parseKv(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of text.split('\n')) {
-    const i = line.indexOf('=');
-    if (i <= 0) continue;
-    const k = line.slice(0, i).trim();
-    if (k) out[k] = line.slice(i + 1);
+/**
+ * The text a record was parsed from and its first line that cannot be read (VM-2580). Kept beside the record, so it
+ * goes where the draft carries the record (a step that is closed or moved, the Runs tab) and never into the saved body.
+ */
+const typed = new WeakMap<object, { text: string; problem: string | null }>();
+
+/** Parses each non-blank line with `read`, which stores it or returns what is wrong with it. */
+function parseLines<T extends object>(text: string, out: T, read: (line: string, out: T) => string | null): T {
+  let problem: string | null = null;
+  for (const [i, line] of text.split('\n').entries()) {
+    if (!line.trim()) continue;
+    const wrong = read(line, out);
+    if (wrong) problem ??= `Line ${i + 1}: ${wrong}`;
+  }
+  typed.set(out, { text, problem });
+  return out;
+}
+
+/** What is wrong with the text a record was typed as: `Line 1: write KEY=value`; null = every line was read. */
+export function linesProblem(rec: object | undefined): string | null {
+  return (rec && typed.get(rec)?.problem) ?? null;
+}
+
+/** The text of a record as it was typed, else as `format` writes it. */
+export function linesText<T extends object>(rec: T | undefined, format: (rec: T | undefined) => string): string {
+  return (rec && typed.get(rec)?.text) ?? format(rec);
+}
+
+/** A draft as JSON that also holds the lines as they were typed, unreadable ones too (VM-2685). */
+export function draftJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) => {
+    const lines = x && typeof x === 'object' ? typed.get(x) : undefined;
+    return lines ? { $lines: lines, $rec: { ...(x as object) } } : x;
+  });
+}
+
+/** Reads what {@link draftJson} wrote. */
+export function parseDraftJson(text: string): unknown {
+  return JSON.parse(text, (_k, x: unknown) => {
+    if (!x || typeof x !== 'object' || !('$rec' in x) || !('$lines' in x)) return x;
+    const { $rec: rec, $lines: lines } = x as { $rec: object; $lines: { text: string; problem: string | null } };
+    if (!rec || typeof rec !== 'object' || !lines || typeof lines !== 'object') return x;
+    typed.set(rec, lines);
+    return rec;
+  }) as unknown;
+}
+
+/** Every field of the draft with a line that cannot be read, named as in the form: Save waits for them. */
+export function lineProblems(d: Draft): string[] {
+  const out: string[] = [];
+  const add = (field: string, rec: object | undefined) => {
+    const p = linesProblem(rec);
+    if (p) out.push(`${field}, ${p.charAt(0).toLowerCase()}${p.slice(1)}`);
+  };
+  add('Conditions', d.rules?.if);
+  add('Variables', d.vars);
+  for (const [kind, steps] of [
+    ['Step', d.steps],
+    ['Rollback step', d.rollback_steps],
+  ] as const) {
+    for (const [i, s] of steps.entries()) {
+      const name = `${kind} ${s.name || i + 1}`;
+      add(`${name}: Headers`, targetSettings(s.target).headers as object | undefined);
+      add(`${name}: Env`, s.env);
+    }
   }
   return out;
 }
 
+/** The string `text` is the JSON form of (`"a\nb"`), else null. */
+function unquoted(text: string): string | null {
+  if (!/^".*"$/.test(text)) return null;
+  try {
+    const v: unknown = JSON.parse(text);
+    return typeof v === 'string' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A value that does not fit its line as it is (VM-2617): it has line breaks, or it reads like the quoted form of such a
+ * value. Only these are written quoted, with `\n`; any other value, quotes included, is the text after the `=`.
+ */
+function needsQuotes(value: string): boolean {
+  if (/[\r\n]/.test(value)) return true;
+  const inner = unquoted(value);
+  return inner !== null && needsQuotes(inner);
+}
+
+/**
+ * `KEY=value` lines → a record (the first `=` splits; a value with line breaks: {@link needsQuotes}); a line without a
+ * key and `=` is its {@link linesProblem}.
+ */
+export function parseKv(text: string): Record<string, string> {
+  return parseLines<Record<string, string>>(text, {}, (line, out) => {
+    const i = line.indexOf('=');
+    const k = line.slice(0, Math.max(0, i)).trim();
+    if (!k) return 'write KEY=value';
+    const v = line.slice(i + 1);
+    const inner = unquoted(v);
+    out[k] = inner !== null && needsQuotes(inner) ? inner : v;
+    return null;
+  });
+}
+
 export function kvText(rec: Record<string, string> | undefined): string {
   return Object.entries(rec ?? {})
-    .map(([k, v]) => `${k}=${v}`)
+    .map(([k, v]) => `${k}=${needsQuotes(v) ? JSON.stringify(v) : v}`)
     .join('\n');
 }
 
@@ -306,17 +527,15 @@ export function parseList(text: string): string[] {
 
 /** HTTP headers as `Name: value` lines; `secret:NAME` stands for a vault secret reference. */
 export function parseHeaders(text: string): Record<string, string | { secret: string }> {
-  const out: Record<string, string | { secret: string }> = {};
-  for (const line of text.split('\n')) {
+  return parseLines<Record<string, string | { secret: string }>>(text, {}, (line, out) => {
     const i = line.indexOf(':');
-    if (i <= 0) continue;
-    const k = line.slice(0, i).trim();
+    const k = line.slice(0, Math.max(0, i)).trim();
     const v = line.slice(i + 1).trim();
-    if (!k) continue;
+    if (!k) return 'write Name: value';
     const m = /^secret:([A-Za-z0-9_.-]+)$/.exec(v);
     out[k] = m ? { secret: m[1]! } : v;
-  }
-  return out;
+    return null;
+  });
 }
 
 export function headersText(h: Record<string, string | { secret: string }> | undefined): string {
@@ -325,27 +544,61 @@ export function headersText(h: Record<string, string | { secret: string }> | und
     .join('\n');
 }
 
-/** Conditions (`if`) as `path = value` lines; `a, b` is a list of values; numbers, true/false and null typed. */
-export function parseConditions(text: string): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  const scalar = (s: string): unknown =>
-    s === 'true' ? true : s === 'false' ? false : s === 'null' ? null : /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : s;
-  for (const line of text.split('\n')) {
-    const i = line.indexOf('=');
-    if (i <= 0) continue;
-    const k = line.slice(0, i).trim();
-    const raw = line.slice(i + 1).trim();
-    if (!k) continue;
-    const parts = raw.split(',').map((s) => s.trim());
-    out[k] = parts.length > 1 ? parts.filter(Boolean).map(scalar) : scalar(raw);
+/**
+ * The body of an HTTP step as typed (VM-2686): a JSON object is stored as one, so the master sends it as
+ * `application/json`, and keeps its typed text; anything else is text. So is an object with a number JavaScript cannot
+ * hold exactly (a long id), which would be sent changed.
+ */
+export function parseBody(text: string): string | Record<string, unknown> {
+  let exact = true;
+  let v: unknown;
+  try {
+    v = JSON.parse(text, (_k, x: unknown) => {
+      if (typeof x === 'number' && Math.abs(x) > Number.MAX_SAFE_INTEGER) exact = false;
+      return x;
+    });
+  } catch {
+    return text;
   }
-  return out;
+  if (!exact || !v || typeof v !== 'object' || Array.isArray(v)) return text;
+  typed.set(v, { text, problem: null });
+  return v as Record<string, unknown>;
+}
+
+export function bodyText(body: unknown): string {
+  if (typeof body === 'string') return body;
+  return body && typeof body === 'object' ? linesText(body, (b) => JSON.stringify(b, null, 2)) : '';
+}
+
+/** How the master sends the body: the content type is its own only for a JSON object without a Content-Type header. */
+export function bodyHelp(body: unknown, headers: object | undefined): string {
+  const own = Object.keys(headers ?? {}).some((h) => h.toLowerCase() === 'content-type');
+  if (!bodyText(body)) return 'A JSON object is sent as application/json, anything else as text.';
+  if (typeof body !== 'string')
+    return own ? 'Sent as JSON with your Content-Type header.' : 'Sent as application/json.';
+  return own
+    ? 'Sent as text with your Content-Type header.'
+    : 'Sent as text, not as application/json: that takes a JSON object or a Content-Type header.';
+}
+
+/**
+ * Conditions (`if`) as `path = value` lines; `a, b` is a list of values; numbers, true/false and null typed. Values as in
+ * `ui/conditionValues.ts`.
+ */
+export function parseConditions(text: string): Record<string, unknown> {
+  return parseLines<Record<string, unknown>>(text, {}, (line, out) => {
+    const m = /^\s*([^\s=]+)\s*=(.*)$/.exec(line);
+    if (!m) return 'write path = value (e.g. data.branch = main)';
+    const values = parseConditionValues(m[2]!);
+    if (!values) return `${m[1]} needs a value (e.g. ${m[1]} = main)`;
+    out[m[1]!] = values.length > 1 ? values : values[0]!;
+    return null;
+  });
 }
 
 export function conditionsText(rec: Record<string, unknown> | undefined): string {
-  const show = (v: unknown) => (v === null ? 'null' : String(v));
   return Object.entries(rec ?? {})
-    .map(([k, v]) => `${k} = ${Array.isArray(v) ? v.map(show).join(', ') : show(v)}`)
+    .map(([k, v]) => `${k} = ${conditionValuesText(v)}`)
     .join('\n');
 }
 
@@ -378,7 +631,8 @@ export function triggerText(t: PipelineTrigger): string {
 export function newTrigger(type: TriggerType): PipelineTrigger {
   switch (type) {
     case 'task':
-      return { type, to: 'verified' };
+      // Every finished task gets there; `verified` is a stop of tasks with Owner review only (VM-2603).
+      return { type, to: 'done' };
     case 'schedule':
       return { type, cron: '0 3 * * *' };
     case 'webhook':

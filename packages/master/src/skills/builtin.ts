@@ -529,8 +529,8 @@ token cap.
 \`vibem chat request questions @q.json\`, one item per gap, with your recommendation:
 - **Target**: \`node\` (a container with a checkout of the repos; \`docker_target\` = a deploy target the owner declared on
   the node), \`ssh\` (host, user, key), \`docker\`, \`portainer\` or \`kubernetes\` (an integration), \`http\` (a URL).
-- **Trigger**: \`manual\`, \`merge {repo}\`, \`task {to: verified}\`, \`milestone_done\`, \`tag {pattern}\`,
-  \`schedule {cron}\`, \`webhook\`.
+- **Trigger**: \`manual\`, \`merge {repo}\`, \`task {to: done}\` (\`verified\` only for tasks with owner review: the others
+  go straight to done), \`milestone_done\`, \`tag {pattern}\`, \`schedule {cron}\`, \`webhook\`.
 - **Commands** when the repo has no script for it.
 - **Credentials** only through the secret window, never as a question or pasted text:
   \`vibem chat request secret '{"name":"<NAME>","type":"ssh_private_key","description":"<what for>","public_key_hint":"<where>"}'\`

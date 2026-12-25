@@ -12,15 +12,20 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../lib/api.js';
+import { masterNow } from '../lib/masterClock.js';
 import { copyText } from '../ui/clipboard.js';
 import { fullTime } from '../ui/format.js';
 import { countdown } from './AccountLogins.js';
-import { NoReadyNode, useHasReadyNode } from './NoReadyNode.js';
+import { NoReadyNodeLine, useHasReadyNode } from './NoReadyNode.js';
 import { Button } from './controls.js';
 import { ErrorLine } from '../ui/kit.js';
+import { INPUT_FIT } from '../ui/fields.js';
 
 /** Where the token goes: a new Claude subscription account or an existing Claude account (id or name). */
 export type SetupTarget = { create: NonNullable<SetupTokenFinish['create']> } | { account: string };
+
+/** Without a ready node the login cannot start (VM-401): one line, also above the paste field (VM-2818). */
+export const LoginNeedsNode = () => <NoReadyNodeLine>No node is ready to run the login.</NoReadyNodeLine>;
 
 export const LOGIN_HELP = (
   <>
@@ -134,7 +139,8 @@ type LoginErrorDetails = { reason?: string; node_id?: string; node_name?: string
 
 /**
  * The whole step: Start → spinner → the sign-in link, node, expiry and the code input → Finish. `target` null keeps
- * Finish disabled (e.g. the wizard's name is empty). `onFallback` offers a switch to "Paste a setup token".
+ * Finish disabled (e.g. the wizard's name is empty). `onFallback` offers a switch to "Paste a setup token" (the wizard;
+ * the re-login dialog has the switch itself).
  */
 export function SetupTokenLogin({
   target,
@@ -151,7 +157,7 @@ export function SetupTokenLogin({
   const qc = useQueryClient();
   const hasNode = useHasReadyNode();
   const [code, setCode] = useState('');
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => masterNow());
   // The login still waiting on the node: cancelled when the step goes away (dialog closed, Back) or restarts.
   const pending = useRef<string | null>(null);
   const alive = useRef(true);
@@ -169,7 +175,7 @@ export function SetupTokenLogin({
       // Closed while the node was starting: nobody will finish this login.
       if (!alive.current) return cancelLogin(p.login_id);
       pending.current = p.login_id;
-      setNow(Date.now());
+      setNow(masterNow());
     },
   });
   const finish = useMutation({
@@ -189,7 +195,7 @@ export function SetupTokenLogin({
   const expired = prompt ? Date.parse(prompt.expires_at) <= now : false;
   useEffect(() => {
     if (!prompt || expired) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => setNow(masterNow()), 1000);
     return () => clearInterval(t);
   }, [prompt, expired]);
 
@@ -211,13 +217,9 @@ export function SetupTokenLogin({
 
   return (
     <div className="flex min-w-0 flex-col gap-3 text-[13px] text-tx2">
-      {/* No ready node (VM-401): the login cannot start; say so and point to the paths that need none. */}
       {hasNode === false && !prompt ? (
         <div className="flex flex-col gap-2">
-          <NoReadyNode>
-            No node is ready: a node runs the login. Without one, paste a setup token (run claude setup-token on any
-            machine with Claude Code) or add an API key account.
-          </NoReadyNode>
+          <LoginNeedsNode />
           {onFallback ? (
             <div>
               <Button onClick={onFallback}>Paste a setup token</Button>
@@ -358,7 +360,7 @@ export function SetupTokenPromptView({
         </span>
         <span className="flex min-w-0 items-center gap-2">
           <input
-            className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] text-tx max-md:h-11"
+            className={`${INPUT_FIT} flex-1 font-mono`}
             autoComplete="off"
             spellCheck={false}
             value={code}

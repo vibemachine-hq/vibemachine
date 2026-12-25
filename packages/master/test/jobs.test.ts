@@ -1,5 +1,5 @@
 // Jobs API (task 172, SPEC §17.20): 202 {job_id}, list/show/logs, cancel/retry, scopes.
-import type { Job, JobAccepted, Project } from '@vibem/shared';
+import type { Job, JobAccepted, JobStats, Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -126,6 +126,25 @@ describe('/jobs', () => {
     expect((await call('GET', '/jobs?kind=Bad..kind')).status).toBe(400);
   });
 
+  it('repo and mirror find the pushes of one mirror behind any number of newer ones (VM-2696)', async () => {
+    const push = (repo_id: string, mirror: string) =>
+      app.jobs!.enqueue({
+        kind: 'mirror_push',
+        scope: 'project',
+        project_id: project.id,
+        params: { repo_id, mirror, branch: 'main' },
+        created_by: 'owner',
+      }).job.id;
+    const old = push('R1', 'backup');
+    push('R2', 'backup');
+    push('R1', 'second');
+    push('R1', 'second');
+    const ids = async (query: string) =>
+      (await call<{ items: Job[] }>('GET', `/jobs?kind=mirror_push&limit=1&${query}`)).body.items.map((j) => j.id);
+    expect(await ids('repo=R1&mirror=backup')).toEqual([old]);
+    expect(await ids('repo=R1&mirror=other')).toEqual([]);
+  });
+
   it('lists newest first with filters; project controllers see their project only', async () => {
     const globalJob = app.jobs!.enqueue({ kind: 'export', scope: 'global', created_by: 'owner' }).job;
     const pj = projectJob();
@@ -141,6 +160,38 @@ describe('/jobs', () => {
     expect((await call('GET', `/jobs/${globalJob.id}`, undefined, ctl)).status).toBe(403);
     expect((await call('GET', `/jobs/${pj.id}`, undefined, ctl)).status).toBe(200);
     expect((await call('GET', '/jobs/01JZZZZZZZZZZZZZZZZZZZZZZZ')).status).toBe(404);
+  });
+
+  it('stats count all jobs, not a page; project controllers their project only (VM-2537)', async () => {
+    const add = (kind: string, project_id: string | null = null) =>
+      mdb.repos.jobs.create({
+        kind,
+        scope: project_id ? 'project' : 'global',
+        project_id,
+        runs_on: 'node',
+        created_by: 'owner',
+      });
+    await app.ready();
+    for (let i = 0; i < 205; i++) add('gc');
+    const end = (id: string, status: 'failed' | 'running', ended_at: string | null) =>
+      mdb.repos.jobs.update(id, { status, ended_at });
+    end(add('export', project.id).id, 'failed', '2026-12-01T10:00:00.000Z');
+    end(add('export', project.id).id, 'failed', '2026-12-02T10:00:00.000Z');
+    end(add('export').id, 'running', null);
+    const all = await call<JobStats>('GET', '/jobs/stats?since=2026-12-02T00:00:00Z');
+    expect(all.body).toEqual({
+      total: 208,
+      by_status: { queued: 205, running: 1, succeeded: 0, failed: 2, cancelled: 0 },
+      kinds: [
+        { kind: 'export', total: 3 },
+        { kind: 'gc', total: 205 },
+      ],
+      failed_since: 1,
+    });
+    const own = { total: 2, failed_since: 2, kinds: [{ kind: 'export', total: 2 }] };
+    expect((await call<JobStats>('GET', '/jobs/stats', undefined, ctl)).body).toMatchObject(own);
+    expect((await call<JobStats>('GET', '/jobs/stats?project=sync-music')).body).toMatchObject(own);
+    expect((await call('GET', '/jobs/stats?project=nope')).status).toBe(404);
   });
 
   it('cancel and retry, with If-Match and 409 for illegal moves', async () => {

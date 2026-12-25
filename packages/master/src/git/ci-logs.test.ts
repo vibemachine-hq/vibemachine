@@ -1,6 +1,6 @@
 // CI job logs for agents (task VM-1382): tails without timestamps and colours, highlights, run and job selection.
 import { describe, expect, it } from 'vitest';
-import { actionsJobOf, logHighlights, logTail, readCiLogs } from './ci-logs.js';
+import { actionsJobOf, logAtError, logHighlights, logTail, readCiLogs } from './ci-logs.js';
 import { FakeGitProvider } from './fake.js';
 import type { CiJobInfo, CiRunInfo } from './provider.js';
 
@@ -67,6 +67,37 @@ describe('CI log tails and highlights (VM-1382)', () => {
     });
     expect(actionsJobOf('https://ci.example.com/build/1')).toBeNull();
     expect(actionsJobOf(null)).toBeNull();
+  });
+});
+
+describe('logAtError (VM-2838)', () => {
+  const ok = (n: number) => Array.from({ length: n }, (_, i) => `ok ${i}`);
+  const at = (lines: string[], n = 100) => logAtError(lines.join('\n'), n);
+
+  it('gives the last lines when they hold the first error, else the lines from a little before it', () => {
+    expect(at([...ok(200), 'Error: boom', ...ok(20)])).toMatchObject({ lines: 221, from: 122, error_line: 201 });
+    const early = at([...ok(200), ' FAIL  a.test.ts', ...ok(500)]);
+    expect(early).toMatchObject({ lines: 701, from: 151, error_line: 201 });
+    expect(early.tail.split('\n')).toHaveLength(100);
+    expect(at(ok(300))).toMatchObject({ from: 201, error_line: null });
+    expect(at([])).toEqual({ lines: 0, tail: '', from: 1, error_line: null });
+  });
+
+  it('a marked failure goes before a line that only looks like one, and both before the exit code', () => {
+    const exit = '##[error]Process completed with exit code 1.';
+    expect(at(['Error: expected by a passing test', 'src/a.ts(1,2): error TS2322: no', exit]).error_line).toBe(2);
+    expect(at(['fine', 'npm error code 1', exit]).error_line).toBe(2);
+    expect(at(['fine', exit]).error_line).toBe(2);
+  });
+
+  it('keeps the error within the character cap, whatever surrounds it', () => {
+    const long = 'x'.repeat(9_000);
+    const r = at(
+      [...Array.from({ length: 60 }, () => long), ' FAIL  a', ...Array.from({ length: 60 }, () => long)],
+      2000,
+    );
+    expect(r.tail.length).toBeLessThanOrEqual(96 * 1024);
+    expect(r.tail.split('\n')[r.error_line! - r.from]).toBe(' FAIL  a');
   });
 });
 
@@ -139,6 +170,33 @@ describe('readCiLogs (VM-1382)', () => {
     expect(r.jobs).toEqual([expect.objectContaining({ id: '31', log: 'none', tail: '', highlights: [] })]);
     expect(await readCiLogs(fake(), 'r', { id: '9' })).toEqual({ run: null, jobs: [] });
     expect(await readCiLogs(fake(), 'r', { job: 'nope' })).toEqual({ run: null, jobs: [] });
+  });
+
+  it('a job by its id, also when its name is part of another; with firstError the log around it (VM-2838)', async () => {
+    const git = fake();
+    git.ciJobList.set('1', [job('11', 'test', 'failure'), job('12', 'test (node 22)', 'failure')]);
+    git.ciLogs.set('11', ['ok', ' FAIL  a.test.ts', ...Array.from({ length: 300 }, () => 'ok')].join('\n'));
+    const read = (firstError: boolean) => readCiLogs(git, 'r', { id: '1', job: '11', tail: 100, firstError });
+    expect((await read(true)).jobs).toEqual([
+      expect.objectContaining({ id: '11', lines: 302, from: 1, error_line: 2, tail: expect.stringContaining('FAIL') }),
+    ]);
+    const plain = (await read(false)).jobs[0]!;
+    expect(plain.tail).not.toContain('FAIL');
+    expect(plain).not.toHaveProperty('error_line');
+  });
+
+  it('at most five jobs: the failed one before the cancelled ones of its matrix, and how many are left out (VM-2406)', async () => {
+    const git = fake();
+    const matrix = (n: number) =>
+      Array.from({ length: n }, (_, i) => job(`${i + 1}`, `test (${i + 1})`, i === n - 1 ? 'failure' : 'cancelled'));
+    git.ciJobList.set('1', matrix(8));
+    for (const opts of [{ id: '1' }, { id: '1', job: 'test' }]) {
+      const r = await readCiLogs(git, 'r', opts);
+      expect(r.jobs.map((j) => j.id)).toEqual(['8', '1', '2', '3', '4']);
+      expect(r.omitted).toBe(3);
+    }
+    git.ciJobList.set('1', matrix(5));
+    expect(await readCiLogs(git, 'r', { id: '1' })).not.toHaveProperty('omitted');
   });
 
   it('a green run lists all its jobs', async () => {

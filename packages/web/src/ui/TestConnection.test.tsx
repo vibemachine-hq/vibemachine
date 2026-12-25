@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { ConnectionResult } from './connectionTest.js';
+import { fromIntegrationTest, type ConnectionResult } from './connectionTest.js';
 import { ConnectionResultView, TestConnection, type ConnectionTestState } from './TestConnection.js';
 
 const html = (node: ReactNode) =>
@@ -54,6 +54,26 @@ describe('TestConnection (VM-2186)', () => {
     expect(out).toMatch(/>Test again<\/button>/);
     const stale = html(<TestConnection state={state({ stale: true })} hint="h" />);
     expect(stale).toContain('Changed since the last test: test again.');
+  });
+
+  it('a test that could not tell is neither green nor red and is no failure (VM-2703)', () => {
+    const result = fromIntegrationTest(
+      {
+        ok: false,
+        reachable: false,
+        not_tested: true,
+        version: null,
+        identity: null,
+        capabilities: [],
+        missing_scopes: [],
+        error: 'not tested: only a node can reach it',
+        tested_at: '2026-12-23T10:00:00Z',
+      },
+      ['deploy'],
+    );
+    const out = html(<TestConnection state={state({ result })} hint="h" />);
+    expect(out).toContain('Not tested: only a node can reach it');
+    expect(out).not.toMatch(/text-red|text-green/);
   });
 
   it('the result view renders extra details and can leave the pills out', () => {

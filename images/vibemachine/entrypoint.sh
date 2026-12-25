@@ -129,7 +129,26 @@ case "${VIBEM_ROLE:-master+node}" in
     # The spool in the volume too (task VM-293): run as a uid without a passwd entry (the machine's vibem user) the
     # container's HOME is /, which that user cannot write.
     export VIBEM_NODE_SPOOL_DIR="${VIBEM_NODE_SPOOL_DIR:-/data/spool}"
+    # The data volume outlives the node (VM-2465): one that was removed, or moved to a new master, left its identity
+    # here. Another join token than the one that identity came from means: join again. A plain restart has the same one.
+    # An identity from before VM-2465 does not name its token: only VIBEM_JOIN_NEW=1 (the provisioning's node-service
+    # step, whose token is always new) replaces it.
+    join=0
     if [ ! -f "$VIBEM_NODE_CONFIG" ]; then
+      join=1
+    elif [ -n "${VIBEM_MASTER_URL:-}" ] && [ -n "${VIBEM_JOIN_TOKEN:-}" ]; then
+      used="$(sed -n 's/.*"join_token_sha256": *"\([0-9a-f]*\)".*/\1/p' "$VIBEM_NODE_CONFIG" | head -n1)"
+      given="$(printf %s "$VIBEM_JOIN_TOKEN" | sha256sum | cut -d' ' -f1)"
+      if [ -n "$used" ]; then
+        [ "$used" = "$given" ] || join=1
+      elif [ "${VIBEM_JOIN_NEW:-}" = 1 ]; then
+        join=1
+      else
+        echo "vibemachine: going on as the node stored in $VIBEM_NODE_CONFIG; to join with a new token instead, delete that file" >&2
+      fi
+      [ "$join" = 0 ] || echo "vibemachine: new join token: joining $VIBEM_MASTER_URL again instead of going on as the node stored in $VIBEM_NODE_CONFIG" >&2
+    fi
+    if [ "$join" = 1 ]; then
       if [ -z "${VIBEM_MASTER_URL:-}" ] || [ -z "${VIBEM_JOIN_TOKEN:-}" ]; then
         echo "vibemachine: role 'node' needs VIBEM_MASTER_URL and VIBEM_JOIN_TOKEN for the first start" >&2
         exit 64

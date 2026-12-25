@@ -24,6 +24,7 @@ const updater = () =>
     nodes: {
       liveBuild: (id) => live.get(id) ?? null,
       connected: (id) => live.has(id),
+      mismatchOf: () => null,
       selfUpdate: () =>
         Promise.resolve({ container: 'vibem-node', from_image: 'a', to_image: IMAGE, helper: 'h' }) as never,
     },

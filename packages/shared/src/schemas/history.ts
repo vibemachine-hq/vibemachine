@@ -55,12 +55,52 @@ export const HistoryDiff = named(
 );
 export type HistoryDiff = z.infer<typeof HistoryDiff>;
 
+/** `GET /tasks/:id/revert` (VM-2826): what undoing the caller's own last write on a task would do now. */
+export const TaskRevertPreview = named(
+  'TaskRevertPreview',
+  z.object({
+    /** The task's present version; send it as `If-Match` so that nothing but this change is undone. */
+    version: Version,
+    /** The version whose content comes back. */
+    restores: Version,
+    /** When the write to undo was made. */
+    at: Timestamp,
+    /** `from` = the value now, `to` = the value after the undo. */
+    changes: z.array(z.object({ field: z.string(), from: z.unknown(), to: z.unknown() })),
+    /** Fields the write changed that an undo leaves as they are (e.g. a status only a run reaches). */
+    kept: z.array(z.string()),
+  }),
+  "What undoing the caller's own last write on a task changes (VM-2826)",
+);
+export type TaskRevertPreview = z.infer<typeof TaskRevertPreview>;
+
 export const HistoryRevert = named(
   'HistoryRevert',
   z.object({ entity: HistoryEntity, id: NonEmptyString, version: Version, confirm_danger: z.boolean().optional() }),
   'Restore an entity to an earlier version (applied as a new version)',
 );
 export type HistoryRevert = z.infer<typeof HistoryRevert>;
+
+/** `GET /history/actors` (VM-2645): the range an undo would cover. */
+export const HistoryActorsQuery = z.object({ since: Timestamp, until: Timestamp.optional() });
+
+export const HistoryActors = named(
+  'HistoryActors',
+  z.object({
+    /** Everyone with a recorded version in the range, the latest change first. */
+    items: z.array(
+      z.object({
+        /** As `HistoryUndo.actor` takes it. */
+        actor: z.string(),
+        /** Versions recorded in the range. */
+        changes: z.int().min(1),
+        last_at: Timestamp,
+      }),
+    ),
+  }),
+  'Who changed versioned entities in a time range (VM-2645)',
+);
+export type HistoryActors = z.infer<typeof HistoryActors>;
 
 export const HistoryUndo = named(
   'HistoryUndo',
@@ -72,6 +112,15 @@ export const HistoryUndo = named(
     /** Preview only (default true): the plan is returned, nothing changes. */
     dry_run: z.boolean().optional(),
     confirm_danger: z.boolean().optional(),
+    /**
+     * The `plan` of a preview with the same actor and range (VM-2543): changes recorded after that preview stay out,
+     * and 409 (`details.reason: plan_changed`, nothing undone) when it would no longer do exactly what it showed.
+     */
+    plan: z
+      .string()
+      .max(100)
+      .regex(/^\d+\.[0-9a-f]+$/)
+      .optional(),
   }),
   "Undo an actor's changes in a time range (SPEC §17.18)",
 );
@@ -81,6 +130,8 @@ export const HistoryUndoResult = named(
   'HistoryUndoResult',
   z.object({
     dry_run: z.boolean(),
+    /** Names this plan (VM-2543): send it back with `dry_run: false` to undo exactly these items. */
+    plan: z.string(),
     items: z.array(
       z.object({
         entity: HistoryEntity,

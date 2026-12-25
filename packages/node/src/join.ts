@@ -31,6 +31,23 @@ export class JoinError extends Error {
   }
 }
 
+/**
+ * The connection broke after the master began to answer (VM-2486): it restarted, or the network dropped. `status` = the
+ * status it had sent; `joining` = the lost answer was the join's own, so the token may be used up.
+ */
+export class AnswerLostError extends Error {
+  readonly code = 'ECONNRESET';
+  constructor(
+    readonly url: string,
+    readonly status: number,
+    cause?: unknown,
+    readonly joining = false,
+  ) {
+    super(`${url}: the connection broke off in the middle of the answer`, { cause });
+    this.name = 'AnswerLostError';
+  }
+}
+
 /** `sha256:<hex>` normalised: lower case, no colons, with the prefix. */
 export function normalizeFingerprint(fp: string): string {
   return `sha256:${fp
@@ -57,7 +74,7 @@ interface HttpsResult {
  */
 export async function masterHttps(
   url: string,
-  init: { method?: string; body?: string; ca?: string; timeoutMs?: number } = {},
+  init: { method?: string; body?: string; timeoutMs?: number } & ({ ca?: string } | { ca: string; token: string }) = {},
 ): Promise<HttpsResult> {
   // Loaded on demand: the running node never needs it (perf budget of its idle RSS).
   const { request: httpsRequest } = await import('node:https');
@@ -69,6 +86,7 @@ export async function masterHttps(
         headers: {
           'user-agent': 'vibem-node',
           ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
+          ...('token' in init ? { authorization: `Bearer ${init.token}` } : {}),
         },
         ...(init.ca ? { ca: init.ca, checkServerIdentity: () => undefined } : { rejectUnauthorized: false }),
         timeout: init.timeoutMs ?? 30_000,
@@ -79,6 +97,10 @@ export async function masterHttps(
         res.setEncoding('utf8');
         res.on('data', (d: string) => (body += d));
         res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+        // Cut in the middle: no `end` comes, and the request reports nothing once it has its response (VM-2486).
+        const lost = (err?: Error) => reject(new AnswerLostError(url, res.statusCode ?? 0, err));
+        res.on('error', lost);
+        res.on('close', lost); // after `end` it is settled already
       },
     );
     req.on('timeout', () => req.destroy(Object.assign(new Error(`${url}: timed out`), { code: 'ETIMEDOUT' })));
@@ -118,7 +140,9 @@ export async function masterDownload(
           let body = '';
           res.setEncoding('utf8');
           res.on('data', (d: string) => (body = (body + d).slice(0, 500)));
-          res.on('end', () => reject(new Error(`HTTP ${status}: ${body.split('\n')[0]?.trim() ?? ''}`)));
+          // `close` comes after a whole answer and after a cut one (VM-2486).
+          res.on('error', () => undefined);
+          res.on('close', () => reject(new Error(`HTTP ${status}: ${body.split('\n')[0]?.trim() ?? ''}`)));
           return;
         }
         let bytes = 0;
@@ -159,6 +183,8 @@ export async function pinMasterCa(master: string, caSha256: string): Promise<str
   }
   // The server we talk to must hold a certificate from that CA (checked by TLS itself).
   await masterHttps(`${base}${API_PREFIX}/health`, { ca: pem }).catch((err: Error) => {
+    // It had begun to answer, so its certificate was accepted (VM-2486).
+    if (err instanceof AnswerLostError) throw err;
     throw new JoinError(0, 'ca_mismatch', `the master's certificate is not from the pinned CA: ${err.message}`);
   });
   return pem;
@@ -166,35 +192,77 @@ export async function pinMasterCa(master: string, caSha256: string): Promise<str
 
 /** `POST /nodes/join`: trades the join token for the node and its node token (SPEC §3.3). */
 export async function joinMaster(opts: JoinOptions & { ca?: string }): Promise<NodeJoined> {
-  if (opts.ca) {
-    const res = await masterHttps(`${opts.master.replace(/\/+$/, '')}${API_PREFIX}/nodes/join`, {
-      method: 'POST',
-      ca: opts.ca,
-      body: JSON.stringify({ token: opts.joinToken, name: opts.name, hello: opts.hello }),
-    });
-    const body = JSON.parse(res.body || '{}') as NodeJoined & { error?: { code?: string; message?: string } };
-    if (res.status < 200 || res.status >= 300) {
-      throw new JoinError(
-        res.status,
-        body.error?.code ?? 'error',
-        body.error?.message ?? `join failed (${res.status})`,
-      );
+  const url = `${opts.master.replace(/\/+$/, '')}${API_PREFIX}/nodes/join`;
+  const request = JSON.stringify({ token: opts.joinToken, name: opts.name, hello: opts.hello });
+  let status: number;
+  let text: string;
+  try {
+    if (opts.ca) ({ status, body: text } = await masterHttps(url, { method: 'POST', ca: opts.ca, body: request }));
+    else {
+      const res = await (opts.fetch ?? fetch)(url, {
+        method: 'POST',
+        // A black-holed address otherwise waits for the OS (VM-2196: the error names it a timeout instead).
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
+        headers: { 'content-type': 'application/json', 'user-agent': 'vibem-node' },
+        body: request,
+      });
+      status = res.status;
+      text = await res.text().catch((err: unknown) => {
+        throw new AnswerLostError(url, status, err);
+      });
     }
-    return body;
+  } catch (err) {
+    if (!(err instanceof AnswerLostError)) throw err;
+    if (err.status >= 200 && err.status < 300) throw new AnswerLostError(url, err.status, err.cause, true);
+    // The status says that the master refused; only its reason is lost.
+    throw new JoinError(err.status, 'error', `join failed (${err.status})`);
   }
-  const doFetch = opts.fetch ?? fetch;
-  const res = await doFetch(`${opts.master.replace(/\/+$/, '')}${API_PREFIX}/nodes/join`, {
-    method: 'POST',
-    // A black-holed address otherwise waits for the OS (VM-2196: the error names it a timeout instead).
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
-    headers: { 'content-type': 'application/json', 'user-agent': 'vibem-node' },
-    body: JSON.stringify({ token: opts.joinToken, name: opts.name, hello: opts.hello }),
-  });
-  const body = (await res.json().catch(() => ({}))) as NodeJoined & { error?: { code?: string; message?: string } };
-  if (!res.ok) {
-    throw new JoinError(res.status, body.error?.code ?? 'error', body.error?.message ?? `join failed (${res.status})`);
+  type Answer = Partial<NodeJoined> & { error?: { code?: string; message?: string } };
+  let body: Answer | null = null;
+  try {
+    body = JSON.parse(text) as Answer | null;
+  } catch {
+    // Not the master's JSON: judged below.
   }
-  return body;
+  if (status < 200 || status >= 300) {
+    throw new JoinError(status, body?.error?.code ?? 'error', body?.error?.message ?? `join failed (${status})`);
+  }
+  if (!body?.token || !body.node?.id) {
+    throw new JoinError(status, 'bad_answer', 'the answer to the join holds no node and token');
+  }
+  return body as NodeJoined;
+}
+
+/**
+ * Whether the master runs and refuses this node's token (VM-2457): the node was removed, or joined again elsewhere. The
+ * WebSocket hides the status of a refused handshake, so the channel's URL is asked with a plain GET: 401 in the
+ * master's error format means that it looked the token up in its database and does not know it. Anything else (no
+ * answer, a proxy's own 401 or 502, a failing database) is false.
+ */
+export async function masterRefusesToken(opts: {
+  master: string;
+  token: string;
+  ca?: string;
+  timeoutMs?: number;
+}): Promise<boolean> {
+  const url = nodeChannelUrl(opts.master).replace(/^ws/, 'http');
+  const timeoutMs = opts.timeoutMs ?? 10_000;
+  try {
+    let res: { status: number; body: string };
+    if (opts.ca) res = await masterHttps(url, { ca: opts.ca, token: opts.token, timeoutMs });
+    else {
+      const r = await fetch(url, {
+        headers: { authorization: `Bearer ${opts.token}`, 'user-agent': 'vibem-node' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      res = { status: r.status, body: await r.text() };
+    }
+    if (res.status !== 401) return false;
+    return (JSON.parse(res.body) as { error?: { code?: string } } | null)?.error?.code === 'unauthorized';
+  } catch {
+    return false;
+  }
 }
 
 /** Why a join failed, as the owner can act on it (task VM-2196). */
@@ -260,6 +328,13 @@ export function describeJoinFailure(err: unknown, master: string): JoinFailure {
       cause: 'master',
       what: `${base} answered ${err.status || 'an error'}: ${err.code}: ${err.message}`,
       next: `check the address is your VibeMachine master (${health} answers {"status":"ok"…})`,
+    };
+  }
+  if (err instanceof AnswerLostError) {
+    return {
+      cause: 'reset',
+      what: `the connection to ${host} broke off in the middle of the master's answer (${base})`,
+      next: `the master may have restarted, or the network (Wi-Fi, VPN) dropped: wait until ${health} answers`,
     };
   }
   const codes = errorCodes(err);
@@ -340,7 +415,12 @@ export function joinFailureText(err: unknown, master: string): string {
     // Nothing reached the master's join (network, TLS, CA pin): the single-use token still works.
     ...(f.cause === 'token' || f.cause === 'master'
       ? []
-      : ['  the join token is not used up: run the join again once this is fixed']),
+      : err instanceof AnswerLostError && err.joining
+        ? [
+            '  the join token is probably used up and the node listed on the master already: create a new token with ' +
+              'Nodes › Add node › Manual and join again under the same name (it stays the same node)',
+          ]
+        : ['  the join token is not used up: run the join again once this is fixed']),
   ].join('\n');
 }
 

@@ -3,7 +3,8 @@
  * registers with its one-time provisioning token (the master uses it up), stores its probe secret in a root-only state
  * file and removes the token from its env file; then it keeps a WebSocket to the master (HTTPS pinned to the master's
  * internal CA), says hello, reports its inventory, and runs commands as root — **only for a session the master opened
- * on this connection** (`session.open`); anything else is refused. Reconnects with back-off; a dead registration
+ * on this connection** (`session.open`); anything else is refused. Reconnects with back-off, also when the connection
+ * died without a close: it pings the master and ends a silent connection (VM-2434). A dead registration
  * (token used/expired and no state) ends with exit code 78, which the unit does not restart.
  */
 import { spawn } from 'node:child_process';
@@ -11,12 +12,27 @@ import { request as httpsRequest } from 'node:https';
 import { chmod, readFile, rename, writeFile } from 'node:fs/promises';
 import type { ProbeCommand, ProbeExecResult, ProbeHello, ProbeRegistered, ProbeToMasterMessage } from '@vibem/shared';
 import { MasterToProbeMessage, PROBE_OUTPUT_MAX, PROBE_WS_CLOSE } from '@vibem/shared/node';
-import type { WebSocketFactory, WebSocketLike } from '../agent.js';
+import type { WebSocketLike } from '../agent.js';
 import { collectInventory, type ProbeHost } from './inventory.js';
 
 export const PROBE_EXIT_UNREGISTERED = 78;
 /** Chunk size of live output sent to the master. */
 const CHUNK = 16 * 1024;
+
+/** The probe pings the master this often (any WebSocket server answers a ping, so older masters do too). */
+const PING_MS = 30_000;
+/** After this many intervals without a word from the master the connection is dead (VM-2434). */
+const MAX_SILENT_PINGS = 3;
+
+/** The probe's socket (`ws`): the WHATWG part plus the ping frames and the hard end. */
+export interface ProbeWebSocket extends WebSocketLike {
+  ping(): void;
+  /** Ends the connection without waiting for the other side's close. */
+  terminate(): void;
+  on(event: 'ping' | 'pong', listener: () => void): unknown;
+}
+
+export type ProbeWebSocketFactory = (url: string, headers: Record<string, string>) => ProbeWebSocket;
 
 export interface ProbeState {
   probe_id: string;
@@ -45,7 +61,7 @@ export interface ProbeClientOptions {
   envPath?: string | undefined;
   hello: () => ProbeHello;
   host: ProbeHost;
-  connect: WebSocketFactory;
+  connect: ProbeWebSocketFactory;
   register: ProbeRegisterFn;
   run: ProbeRunFn;
   log?: (msg: string) => void;
@@ -54,7 +70,7 @@ export interface ProbeClientOptions {
 }
 
 export class ProbeClient {
-  private socket: WebSocketLike | null = null;
+  private socket: ProbeWebSocket | null = null;
   /** Sessions announced on the current connection: the only ones allowed to run commands. */
   private readonly sessions = new Set<string>();
   private stopped = false;
@@ -179,11 +195,13 @@ export class ProbeClient {
     const ws = this.opts.connect(url, { authorization: `Bearer ${this.state.secret}` });
     this.socket = ws;
     this.sessions.clear();
+    const watch = this.watch(ws);
     ws.onopen = () => {
       this.backoff = this.opts.initialBackoffMs ?? 1000;
       this.send({ type: 'hello', hello: this.opts.hello() });
     };
     ws.onmessage = (ev) => {
+      watch.heard();
       let msg: MasterToProbeMessage;
       try {
         msg = MasterToProbeMessage.parse(JSON.parse(String(ev.data)));
@@ -194,6 +212,7 @@ export class ProbeClient {
       void this.handle(msg);
     };
     ws.onclose = (ev) => {
+      watch.end();
       if (this.socket === ws) this.socket = null;
       this.sessions.clear();
       if (this.stopped) return;
@@ -223,6 +242,28 @@ export class ProbeClient {
         (ev as { error?: { message?: unknown } } | null)?.error?.message;
       this.lastError = typeof msg === 'string' ? msg : 'connection error';
     };
+  }
+
+  /**
+   * Ends a connection the master has been silent on, also one that never opens (VM-2434). It counts its own pings, not
+   * the clock: a machine back from suspend first gets to ask, so a live connection and its running command stay.
+   */
+  private watch(ws: ProbeWebSocket): { heard: () => void; end: () => void } {
+    let silent = 0;
+    const heard = () => void (silent = 0);
+    ws.on('ping', heard);
+    ws.on('pong', heard);
+    const timer = setInterval(() => {
+      if (silent >= MAX_SILENT_PINGS) {
+        clearInterval(timer);
+        this.lastError = `the master was silent for ${(MAX_SILENT_PINGS * PING_MS) / 1000} s`;
+        ws.terminate();
+        return;
+      }
+      silent += 1;
+      if (ws.readyState === 1) ws.ping();
+    }, PING_MS);
+    return { heard, end: () => clearInterval(timer) };
   }
 
   /**
@@ -329,15 +370,15 @@ export const runAsProbe: ProbeRunFn = (command, timeoutS, onOutput) =>
       },
       cwd: '/',
     });
-    const take = (stream: 'stdout' | 'stderr') => (d: Buffer) => {
-      const text = d.toString('utf8');
+    const take = (stream: 'stdout' | 'stderr') => (text: string) => {
       onOutput(stream, text);
       const room = PROBE_OUTPUT_MAX - out[stream].length;
       if (text.length > room) truncated = true;
       if (room > 0) out[stream] += text.slice(0, room);
     };
-    child.stdout.on('data', take('stdout'));
-    child.stderr.on('data', take('stderr'));
+    // Characters split across reads of the pipe are decoded whole (VM-2326).
+    child.stdout.setEncoding('utf8').on('data', take('stdout'));
+    child.stderr.setEncoding('utf8').on('data', take('stderr'));
     const timer = setTimeout(() => {
       timedOut = true;
       try {
@@ -381,7 +422,7 @@ export function pinnedRegister(ca: string): ProbeRegisterFn {
         },
         (res) => {
           let text = '';
-          res.on('data', (d: Buffer) => (text += d.toString()));
+          res.setEncoding('utf8').on('data', (d: string) => (text += d));
           res.on('end', () => {
             let parsed: unknown = null;
             try {

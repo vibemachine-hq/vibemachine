@@ -43,6 +43,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RuntimeMount } from '@vibem/shared';
+import { pidReused, processIdentity } from '@vibem/shared/node';
 import { NIX_MOUNT, nixSessionPaths } from './nix.js';
 import { packageCacheEnv } from './package-caches.js';
 import { toolSessionEnv } from './tools.js';
@@ -125,6 +126,10 @@ export type ProviderName = 'claude' | 'codex';
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** Suffix of the mark file of a tool version being installed (`tools/<name>/.<version>.installing`; task VM-2266). */
+const INSTALLING = '.installing';
+const unfinishedVersions = (entries: readonly string[]) =>
+  entries.filter((e) => e.startsWith('.') && e.endsWith(INSTALLING)).map((e) => e.slice(1, -INSTALLING.length));
 /** Read-only cache seed shared by every project (`cache/shared/`, owner-filled). */
 const SHARED_CACHE = 'shared';
 
@@ -161,6 +166,11 @@ export interface SessionDataInput {
   pins?: Readonly<Record<string, string>>;
   /** The tool set mounted at `/vibem/tools` (task VM-2169; default `linux`): darwin builds for macOS host runs. */
   toolPlatform?: ToolPlatform;
+  /**
+   * A host run (task VM-2711): there is no run image with a Node.js, and the npm tools and the vibem CLI start with
+   * `#!/usr/bin/env node`, so the node's own one ends the PATH (the machine's, when it has one, comes first).
+   */
+  host?: boolean;
 }
 
 /** Proof that this process holds an account's single-writer lock (from {@link AccountLocks.acquire}). */
@@ -258,6 +268,67 @@ export class NodeDataDir {
     return dir;
   }
 
+  /**
+   * How far the install of a tool version got (task VM-2266), from empty mark files beside its directory
+   * (`.<version>.installing`, `.<version>.installed`): a node that restarts during an install leaves the first one.
+   * `unknown` = a directory without a mark (installed before the marks existed, or by hand).
+   */
+  async toolInstallState(
+    name: string,
+    version: string,
+    platform?: ToolPlatform,
+  ): Promise<'absent' | 'installing' | 'installed' | 'unknown'> {
+    const p = this.toolInstallPaths(name, version, platform);
+    if (!(await lstat(p.dir).catch(() => null))?.isDirectory()) return 'absent';
+    if (await lstat(p.installing).catch(() => null)) return 'installing';
+    return (await lstat(p.installed).catch(() => null)) ? 'installed' : 'unknown';
+  }
+
+  /** Starts an install: marks the version as being installed and returns its directory, emptied of any leftovers. */
+  async beginToolInstall(name: string, version: string, platform?: ToolPlatform): Promise<string> {
+    const p = this.toolInstallPaths(name, version, platform);
+    await mkdir(dirname(p.dir), { recursive: true });
+    await writeFile(p.installing, '');
+    await rm(p.installed, { force: true });
+    await rm(p.dir, { recursive: true, force: true });
+    return this.toolVersionDir(name, version, platform);
+  }
+
+  /** Marks a version as completely installed (its install and check passed). */
+  async finishToolInstall(name: string, version: string, platform?: ToolPlatform): Promise<void> {
+    const p = this.toolInstallPaths(name, version, platform);
+    await writeFile(p.installed, '');
+    await rm(p.installing, { force: true });
+  }
+
+  /** Removes a tool version (and `current` when it names it); cut off half-way it counts as not installed. */
+  async removeToolVersion(name: string, version: string, platform?: ToolPlatform): Promise<void> {
+    const p = this.toolInstallPaths(name, version, platform);
+    if ((await this.currentTool(name, platform)) === version) await rm(join(dirname(p.dir), 'current'));
+    if (await lstat(p.dir).catch(() => null)) await writeFile(p.installing, '');
+    await rm(p.dir, { recursive: true, force: true });
+    await rm(p.installed, { force: true });
+    await rm(p.installing, { force: true });
+  }
+
+  /** Versions of a tool whose install (or removal) has not finished: running now, or cut off by a node restart. */
+  async unfinishedToolVersions(name: string, platform?: ToolPlatform): Promise<string[]> {
+    const entries = await readdir(join(this.toolsPath(platform), check(NAME, name, 'tool name'))).catch(
+      () => [] as string[],
+    );
+    return unfinishedVersions(entries);
+  }
+
+  private toolInstallPaths(name: string, version: string, platform?: ToolPlatform) {
+    const toolDir = join(this.toolsPath(platform), check(NAME, name, 'tool name'));
+    const v = check(VERSION, version, 'tool version');
+    return {
+      dir: join(toolDir, v),
+      installing: join(toolDir, `.${v}${INSTALLING}`),
+      installed: join(toolDir, `.${v}.installed`),
+    };
+  }
+
   /** Atomically points `tools/<name>/current` at an installed version (running sessions keep their version's files). */
   async activateTool(name: string, version: string, platform?: ToolPlatform): Promise<void> {
     const toolDir = join(this.toolsPath(platform), check(NAME, name, 'tool name'));
@@ -301,7 +372,10 @@ export class NodeDataDir {
     return readlink(join(this.toolsPath(platform), check(NAME, name, 'tool name'), 'current')).catch(() => undefined);
   }
 
-  /** Installed tools with their active version (tools without `current` are skipped). */
+  /**
+   * Installed tools with their active version (tools without `current` are skipped). A version whose install has not
+   * finished is not listed (task VM-2266).
+   */
   async tools(platform?: ToolPlatform): Promise<{ name: string; version: string; versions: string[] }[]> {
     const out: { name: string; version: string; versions: string[] }[] = [];
     const names = await readdir(this.toolsPath(platform)).catch(() => [] as string[]);
@@ -309,9 +383,9 @@ export class NodeDataDir {
       if (!NAME.test(name)) continue;
       const version = await this.currentTool(name, platform);
       if (!version) continue;
-      const versions = (await readdir(join(this.toolsPath(platform), name))).filter(
-        (v) => v !== 'current' && VERSION.test(v),
-      );
+      const entries = await readdir(join(this.toolsPath(platform), name));
+      const unfinished = new Set(unfinishedVersions(entries));
+      const versions = entries.filter((v) => v !== 'current' && VERSION.test(v) && !unfinished.has(v));
       out.push({ name, version, versions: versions.sort() });
     }
     return out;
@@ -494,7 +568,8 @@ export class NodeDataDir {
       check(VERSION, version, 'tool version');
       const t = installed.find((x) => x.name === name);
       const present =
-        t?.versions.includes(version) ?? (await lstat(join(toolsDir, name, version)).catch(() => null))?.isDirectory();
+        t?.versions.includes(version) ??
+        ['installed', 'unknown'].includes(await this.toolInstallState(name, version, platform));
       if (!present) throw new Error(`pinned ${name} ${version} is not installed on this node`);
       chosen.set(name, version);
     }
@@ -522,7 +597,8 @@ export class NodeDataDir {
     mounts.push({ source: this.path('nix'), target: NIX_MOUNT, readonly: true });
     env.MANPATH = `${nix.man.join(':')}:`;
     // A macOS host session has no run image: the Mac's own system paths, not the Linux ones (task VM-2169).
-    const systemPath = platform === 'linux' ? DEFAULT_SESSION_PATH : darwinSessionPath();
+    const linuxPath = input.host ? `${DEFAULT_SESSION_PATH}:${dirname(process.execPath)}` : DEFAULT_SESSION_PATH;
+    const systemPath = platform === 'linux' ? linuxPath : darwinSessionPath();
     env.PATH = [...(cli ? [SESSION_PATHS.cli] : []), ...bins, ...nix.bins, systemPath].join(':');
     if (input.account) {
       if (!input.provider) throw new Error('provider is required with an account');
@@ -614,6 +690,9 @@ export interface AccountLockInfo {
    * locks of older node versions.
    */
   incarnation?: string;
+  /** The boot and the start of the writing process (VM-2383): another process may have its pid now. Linux only. */
+  boot_id?: string;
+  pid_start?: string;
 }
 
 /** This node process's incarnation (VM-2034): its locks carry it; a lock with its pid but another one is stale. */
@@ -622,8 +701,8 @@ const PROCESS_INCARNATION = randomUUID();
 /**
  * Account locks of a node (SPEC §17.30): an exclusive lock file `locks/<account>.lock` (O_EXCL) names the holding
  * session and the node process (pid and incarnation). A lock of a process that is gone (node restart, crash) is stale
- * and taken over — also one with this process's pid from an earlier process (a restarted container, VM-2034), except a
- * session lease of a run kept for re-adoption (`adoptable`, VM-1661), which the re-adopting process takes over.
+ * and taken over — also one with this process's pid from an earlier process (a restarted container, VM-2034) and one
+ * whose pid another process got after a reboot (VM-2383), except a session lease of a run kept for re-adoption (`adoptable`, VM-1661), which the re-adopting process takes over.
  * `acquire` waits (polling, FIFO within this process) until the account is free or the timeout passes.
  * Sessions of one node may **share** a login (task 486, decision 66: the provider CLIs serialise their own token
  * refresh in the account dir, verified with parallel Codex sessions): a `session` lease is a file
@@ -825,7 +904,7 @@ export class AccountLocks {
 
   private info(holder: string): AccountLockInfo {
     const at = (this.opts.now?.() ?? new Date()).toISOString();
-    return { holder, pid: this.pid, at, incarnation: this.incarnation };
+    return { holder, pid: this.pid, at, incarnation: this.incarnation, ...processIdentity(this.pid) };
   }
 
   /** Written by this process (its pid and incarnation). */
@@ -834,12 +913,13 @@ export class AccountLocks {
   }
 
   /**
-   * Whether a lock's process still holds it (VM-2034): this process's own; another live pid; a run kept for
+   * Whether a lock's process still holds it (VM-2034): this process's own; another live pid that is still the
+   * writer's (VM-2383: ids are given out again after a reboot); a run kept for
    * re-adoption. This pid from another incarnation is a crashed predecessor in a restarted container: stale.
    */
   private live(info: AccountLockInfo): boolean {
     if (this.mine(info)) return true;
-    if (info.pid !== this.pid && this.alive(info.pid)) return true;
+    if (info.pid !== this.pid && this.alive(info.pid) && !pidReused(info.pid, info)) return true;
     return this.opts.adoptable?.(info.holder) === true;
   }
 

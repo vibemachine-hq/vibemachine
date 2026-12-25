@@ -4,7 +4,7 @@
  * window pickers, cron with a human preview, chip editors, vault secret picker with inline create, pickers for
  * providers/models/efforts/accounts/nodes/projects/timezones — and JSON only behind "Edit as JSON". `SettingField` is
  * one settings row around it: human label with the key small/mono, help (description, default, effect, example,
- * related, provenance chain), provenance badge, environment override, Reset to default / inherited, inline schema
+ * related, provenance chain), provenance badge, environment override, Reset to the layer below, inline schema
  * validation. Used by platform and project settings (ConfigEditor).
  */
 import { ModelPicker } from './ModelPicker.js';
@@ -13,27 +13,35 @@ import {
   contextShare,
   DEFAULT_CONFIG,
   EFFORTS,
+  ISSUE_TRUST_LEVELS,
+  MODE_DEFAULT_KEY,
+  modeDefaultGroup,
   PROVIDER_EFFORTS,
   PROVIDERS,
+  providerName,
   providerOptions,
   runTimings,
   settingMeta,
+  settingScope,
   settingNullable,
   shareText,
+  SECRET_VALUE_MAX,
   validateSetting,
   valueAtPath,
   type Account,
+  type IssueIntakeRule,
+  type IssueTrustLevel,
   type Node,
   type Provider,
-  type Secret,
   type SettingControl,
   type SettingMeta,
   PROVIDER_NAMES,
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, ChevronDown, CircleHelp, Plus, X } from 'lucide-react';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api.js';
+import { readSecrets } from '../lib/secrets.js';
 import { Button, Segmented, Tag, Toggle } from '../pages/controls.js';
 import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import {
@@ -48,22 +56,25 @@ import {
   type ConfigRow,
 } from './config.js';
 import { DanglingRefs, useDangling } from './dangling.js';
+import { INTAKE_THEN, INTAKE_WHO, intakeCatchAll, intakeOnly, intakeThen, type IntakeThen } from './intakeRules.js';
 import { ErrorLine, Pill } from './kit.js';
-import { GlossaryText } from './Glossary.js';
+import { PROVENANCE_WORD, ProvenanceBadge, resetTitle, showsSource } from './Provenance.js';
+import { GlossaryText, hasGlossaryTerm } from './Glossary.js';
 import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
 import { FieldChangeLine } from './ConfigChanges.js';
-import { ExpertOnly, useKitMode } from './simple.js';
+import { ExpertOnly, PLAIN_CHOICES, plainSetting, useKitMode } from './simple.js';
+import { isImeKey } from './ime.js';
+import { BAR_INPUT } from './fields.js';
 
 /**
  * Controls whose field fills the row's value column up to its own cap (`w-full max-w-[420px]`): their wrapper grows, else
  * it shrinks to the input's default ~20 characters and cuts values off (VM-1339: a commit e-mail).
  */
-const GROW_KINDS: ReadonlySet<string> = new Set(['text', 'cron', 'slider']);
+const GROW_KINDS: ReadonlySet<string> = new Set(['text', 'cron', 'slider', 'intake_rules']);
 
-const FIELD =
-  'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
+const FIELD = BAR_INPUT;
 
 /** Lets a control read another key (the provider a model or effort belongs to). */
 export interface SettingContext {
@@ -91,6 +102,7 @@ export function resolveSetting(path: string, value: unknown): SettingMeta {
     description: '',
     group: 'advanced',
     basic: false,
+    scope: settingScope(path) ?? 'project', // no setting covers it: nothing refuses it in a project
     effect: 'next_run',
     risk: 'normal',
     control,
@@ -186,7 +198,18 @@ function localInput(iso: unknown): string {
 
 // ── Inputs ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A value a nullable control starts from when switched on. */
+/** The built-in value of a key; of a group's default row (VM-1664), its first mode's (VM-2520). */
+export function builtInValue(path: string): unknown {
+  const own = valueAtPath(DEFAULT_CONFIG, path);
+  if (own !== undefined) return own;
+  const segs = path.split('.');
+  const at = segs.indexOf(MODE_DEFAULT_KEY);
+  const group = at > 0 ? modeDefaultGroup(segs.slice(0, at).join('.')) : undefined;
+  return group
+    ? valueAtPath(DEFAULT_CONFIG, [...segs.slice(0, at), group.modes[0], ...segs.slice(at + 1)].join('.'))
+    : own;
+}
+
 /** The value staged when a nullable key's on/off toggle is switched on. */
 export function firstValue(control: SettingControl, fallback: unknown): unknown {
   if (fallback !== null && fallback !== undefined) return fallback;
@@ -227,9 +250,34 @@ const EMPTY_IS_NULL: ReadonlySet<SettingControl['kind']> = new Set([
   'account',
 ]);
 
-function NumberBox({
+/** A number being typed: its text, the stored value before the first keystroke and whether a keystroke staged one. */
+export interface NumberDraft<T> {
+  text: string;
+  before: T;
+  staged: boolean;
+}
+
+/**
+ * One keystroke in a number field. An empty (or unreadable) text is not a value: what the keystrokes before it staged
+ * is taken back to the value before the edit, else emptying `90` with Backspace would leave `9` to be saved (VM-2522).
+ */
+export function typeNumber<T>(
+  draft: NumberDraft<T> | null,
+  text: string,
+  stored: T,
+): { draft: NumberDraft<T>; emit: { number: number } | { restore: T } | null } {
+  const before = draft ? draft.before : stored;
+  const n = Number(text);
+  if (text.trim() !== '' && Number.isFinite(n)) return { draft: { text, before, staged: true }, emit: { number: n } };
+  return { draft: { text, before, staged: false }, emit: draft?.staged ? { restore: before } : null };
+}
+
+/** `stored` is the setting's own value (`value` may be a rounded view of it); `onRestore` gets it back unrounded. */
+function NumberBox<T>({
   value,
+  stored,
   onChange,
+  onRestore,
   label,
   min,
   max,
@@ -238,7 +286,9 @@ function NumberBox({
   width = 'w-24',
 }: {
   value: number;
+  stored: T;
   onChange: (v: number) => void;
+  onRestore: (v: T) => void;
   label: string;
   min?: number | undefined;
   max?: number | undefined;
@@ -246,21 +296,23 @@ function NumberBox({
   disabled?: boolean | undefined;
   width?: string;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<NumberDraft<T> | null>(null);
   return (
     <input
       type="number"
       inputMode="decimal"
       aria-label={label}
-      value={draft ?? String(value)}
+      value={draft?.text ?? String(value)}
       min={min}
       max={max}
       step={step ?? 'any'}
       disabled={disabled}
       onChange={(e) => {
-        setDraft(e.target.value);
-        const n = Number(e.target.value);
-        if (e.target.value.trim() !== '' && Number.isFinite(n)) onChange(n);
+        const next = typeNumber(draft, e.target.value, stored);
+        setDraft(next.draft);
+        if (!next.emit) return;
+        if ('number' in next.emit) onChange(next.emit.number);
+        else onRestore(next.emit.restore);
       }}
       onBlur={() => setDraft(null)}
       className={`${FIELD} ${width} font-mono`}
@@ -268,46 +320,64 @@ function NumberBox({
   );
 }
 
+/** A context threshold as shown: `300,000` tokens or `40%` of the window; '' for none. */
+export function contextLimitText(value: unknown): string {
+  if (typeof value !== 'number' && typeof value !== 'string') return '';
+  const share = contextShare(value);
+  if (share !== null) return shareText(share);
+  return typeof value === 'number' ? value.toLocaleString('en-US') : value;
+}
+
+/** What was typed as a context threshold: `300,000`, `300k`, `1.2m` or `40%`; undefined when it is neither. */
+export function parseContextLimit(text: string): number | string | undefined {
+  const t = text.trim().toLowerCase();
+  const share = /^(\d+(?:\.\d+)?)\s*%$/.exec(t);
+  if (share) return shareText(Number(share[1]) / 100);
+  const tokens = /^(\d+(?:\.\d+)?)\s*([km]?)$/.exec(t.replace(/(\d)[, _](?=\d{3}(?!\d))/g, '$1'));
+  if (!tokens) return undefined;
+  return Math.round(Number(tokens[1]) * { '': 1, k: 1000, m: 1_000_000 }[tokens[2] as '' | 'k' | 'm']);
+}
+
 /**
- * A context threshold (VM-1730): the number and its unit side by side — tokens, or % of the model's context window
- * (stored `"40%"`). Switching the unit starts from a usual value of that unit.
+ * A context threshold (VM-1730, VM-2780): one field for tokens (`300,000`, `300k`) or a share of the model's context
+ * window (`40%`). Emptied it is null (no threshold) where the key allows it; text that is no value stages nothing.
  */
-function ContextBox({
+export function ContextBox({
   value,
   onChange,
   label,
+  nullable = false,
   disabled,
 }: {
   value: unknown;
   onChange: (v: unknown) => void;
   label: string;
+  nullable?: boolean;
   disabled?: boolean | undefined;
 }) {
-  const share = typeof value === 'number' || typeof value === 'string' ? contextShare(value) : null;
-  const tokens = share === null && typeof value === 'number' ? value : null;
+  const [draft, setDraft] = useState<{ text: string; before: unknown } | null>(null);
+  const read = (text: string) => (nullable && text.trim() === '' ? null : parseContextLimit(text));
+  const bad = draft !== null && read(draft.text) === undefined;
   return (
-    <span className="flex items-center gap-2">
-      <NumberBox
-        value={share !== null ? Math.round(share * 1000) / 10 : (tokens ?? 0)}
-        onChange={(n) => onChange(share !== null ? shareText(n / 100) : Math.round(n))}
-        label={label}
-        min={share !== null ? 1 : 1000}
-        max={share !== null ? 100 : undefined}
-        step={share !== null ? 1 : 1000}
-        width={share !== null ? 'w-20' : 'w-28'}
-        disabled={disabled}
-      />
-      <select
-        aria-label={`${label} unit`}
-        value={share !== null ? 'share' : 'tokens'}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value === 'share' ? '40%' : 300_000)}
-        className={`${FIELD} w-[150px]`}
-      >
-        <option value="tokens">tokens</option>
-        <option value="share">% of the window</option>
-      </select>
-    </span>
+    <input
+      type="text"
+      aria-label={label}
+      aria-invalid={bad || undefined}
+      title="Tokens, e.g. 300,000 or 300k, or a share of the context window, e.g. 40%"
+      placeholder={nullable ? 'none' : undefined}
+      value={draft?.text ?? contextLimitText(value)}
+      disabled={disabled}
+      spellCheck={false}
+      onChange={(e) => {
+        const before = draft ? draft.before : value;
+        setDraft({ text: e.target.value, before });
+        const v = read(e.target.value);
+        // Never the half-typed number before it (VM-2522).
+        onChange(v === undefined ? before : v);
+      }}
+      onBlur={() => setDraft(null)}
+      className={`${FIELD} w-full min-w-0 max-w-28 font-mono ${bad ? 'border-red' : ''}`}
+    />
   );
 }
 
@@ -342,6 +412,7 @@ function TextBox({
   return multiline ? (
     <textarea
       {...common}
+      data-edit-tracked
       rows={Math.min(8, Math.max(2, shown.split('\n').length))}
       onChange={(e) => {
         setDraft(e.target.value);
@@ -370,9 +441,44 @@ type PolicyRule = {
   reason: string;
 };
 
+const ordinal = (n: number) => {
+  const tail = n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+  return `${n}${tail}`;
+};
+
+/** A model rule's conditions in words (VM-2780): "dev runs, from the 3rd attempt". */
+export function ruleConditionText(when: Readonly<Record<string, unknown>>): string {
+  const list = (key: string) =>
+    Array.isArray(when[key]) && when[key].length ? (when[key] as unknown[]).map(String) : null;
+  const or = (items: string[]) =>
+    items.length > 1 ? `${items.slice(0, -1).join(', ')} or ${items.at(-1)}` : (items[0] ?? '');
+  const known = ['modes', 'providers', 'types', 'labels', 'sizes', 'min_attempts', 'min_budget_pct'];
+  const modes = list('modes');
+  const providers = list('providers');
+  const types = list('types');
+  const labels = list('labels');
+  const sizes = list('sizes');
+  const { min_attempts: attempts, min_budget_pct: budget } = when;
+  return [
+    modes ? `${or(modes)} runs` : 'every run',
+    providers ? `on ${or(providers.map(providerName))}` : null,
+    types ? `${or(types)} tasks` : null,
+    labels ? `label ${or(labels)}` : null,
+    sizes ? `size ${or(sizes)}` : null,
+    // `min_attempts` counts the attempts before this run.
+    typeof attempts === 'number' && attempts > 0 ? `from the ${ordinal(attempts + 1)} attempt` : null,
+    typeof budget === 'number' ? `once ${budget}% of the daily budget is spent` : null,
+    ...Object.keys(when)
+      .filter((k) => !known.includes(k))
+      .map((k) => `${k} ${JSON.stringify(when[k])}`),
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 /**
- * `model_policy.rules` (task VM-100): one card per rule in order — its reason, its conditions (JSON: modes, providers,
- * types, labels, min_attempts, min_budget_pct) and what it sets with the provider, model (searchable picker, that
+ * `model_policy.rules` (task VM-100): one card per rule in order — its reason, its conditions (in words, edited as
+ * JSON: modes, providers, types, labels, sizes, min_attempts, min_budget_pct) and what it sets with the provider, model (searchable picker, that
  * provider's catalog) and effort pickers; rules move up/down, are added and removed.
  */
 function PolicyRules({
@@ -446,6 +552,7 @@ function PolicyRules({
                   value={r.when}
                   onChange={(w) => put(i, { ...r, when: (w ?? {}) as Record<string, unknown> })}
                   label={`${n}: conditions`}
+                  words={ruleConditionText(r.when)}
                   disabled={disabled}
                 />
               </div>
@@ -623,6 +730,8 @@ function DurationInput({
       <NumberBox
         key={u.unit}
         value={Number.isInteger(amount) ? amount : Number(amount.toFixed(2))}
+        stored={value}
+        onRestore={onChange}
         onChange={(n) => onChange(Math.round(n * u.factor))}
         label={label}
         min={0}
@@ -708,6 +817,12 @@ function TimeRange({
 }
 
 /**
+ * Whether a blurred field was left within the page: a list field then adds the typed entry, also right before a click on
+ * Save (VM-2714). Another window or browser tab coming to the front blurs it too, but it stays the active element.
+ */
+export const leftField = (field: Element): boolean => field.ownerDocument.activeElement !== field;
+
+/**
  * Checkboxes with a description per option (VM-870: the gates). Values the options lack (custom gates, a newer
  * master's) are listed as custom and stay listed once unchecked; new custom values are added below.
  */
@@ -763,7 +878,7 @@ function CheckList({
                   <span className="text-[12px] text-tx3">
                     {known
                       ? descriptions[String(o)]
-                      : 'Custom gate: agents name it in vibem approve-request and wait for your approval.'}
+                      : 'Custom gate: agents name it when they ask, and wait for your approval.'}
                   </span>
                 </span>
               </label>
@@ -780,8 +895,9 @@ function CheckList({
           value={draft}
           disabled={disabled}
           onChange={(e) => setDraft(e.target.value)}
+          onBlur={(e) => leftField(e.currentTarget) && add()}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && !isImeKey(e)) {
               e.preventDefault();
               add();
             }
@@ -895,8 +1011,9 @@ function ChipsInput({
           value={draft}
           disabled={disabled}
           onChange={(e) => setDraft(e.target.value)}
+          onBlur={(e) => leftField(e.currentTarget) && add()}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && !isImeKey(e)) {
               e.preventDefault();
               add();
             }
@@ -911,7 +1028,7 @@ function ChipsInput({
   );
 }
 
-function TimeRanges({
+export function TimeRanges({
   value,
   onChange,
   label,
@@ -926,7 +1043,8 @@ function TimeRanges({
     <div className="flex flex-col gap-1.5" role="group" aria-label={label}>
       {value.length === 0 ? <span className="text-[12px] text-tx3">none — any time</span> : null}
       {value.map((r, i) => (
-        <span key={`${r}-${i}`} className="flex items-center gap-1.5">
+        // The key is the place, not the value: a new key per change would mount a new input mid-typing (VM-2521).
+        <span key={i} className="flex items-center gap-1.5">
           <TimeRange
             value={r}
             label={`${label} ${i + 1}`}
@@ -953,17 +1071,40 @@ function TimeRanges({
 }
 
 /**
+ * Why a typed value cannot be saved, or null. A pasted secret (`{"value"}`) is no secret name yet: the master stores it
+ * and puts the name in its place before it checks the setting (VM-2989).
+ */
+export function settingProblem(path: string, kind: SettingControl['kind'], v: unknown): string | null {
+  if (kind === 'secret' && typeof v === 'object' && v !== null && 'value' in v) {
+    const text = String(v.value).trim();
+    return !text ? 'paste a value' : text.length > SECRET_VALUE_MAX ? 'the value is too long' : null;
+  }
+  return validateSetting(path, v);
+}
+
+/** The secret a row had before a value was typed over it: the last one chosen, else (an edit kept from before) the stored one. */
+export function secretBeforePaste(value: unknown, last: string | null | undefined, saved: unknown): string | null {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return null;
+  return last !== undefined ? last : typeof saved === 'string' ? saved : null;
+}
+
+/**
  * A secret-name setting: pick a vault secret (or none), or paste a value in place — staged as `{"value"}` and stored
- * in the vault by the master on save (inline secrets, task VM-67).
+ * in the vault by the master on save (inline secrets, task VM-67). An emptied box and "Use existing secret" give the
+ * secret chosen before back (VM-2611); only choosing none in the list clears it.
  */
 function SecretPicker({
   value,
+  saved,
   onChange,
   label,
   nullLabel,
   disabled,
 }: {
   value: unknown;
+  /** The stored value, for a pasted one kept from before this row was shown. */
+  saved?: unknown;
   onChange: (v: unknown) => void;
   label: string;
   nullLabel: string;
@@ -971,9 +1112,20 @@ function SecretPicker({
 }) {
   const pasted = typeof value === 'object' && value !== null && 'value' in value ? String(value.value) : null;
   const [pasting, setPasting] = useState(pasted !== null);
+  const last = useRef<string | null | undefined>(undefined);
+  const before = secretBeforePaste(value, last.current, saved);
+  useEffect(() => {
+    last.current = before;
+  }, [before]);
+  // Saved or undone: the row shows the secret it names, not an empty box. An emptied box stays for the next value.
+  const typed = useRef(false);
+  useEffect(() => {
+    if (typed.current && pasted === null) setPasting(false);
+    typed.current = pasted !== null;
+  }, [pasted]);
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    queryFn: readSecrets,
   });
   const name = typeof value === 'string' ? value : null;
   const names = (secrets.data ?? []).map((s) => s.name);
@@ -989,7 +1141,10 @@ function SecretPicker({
           placeholder="Paste value (stored in the vault)"
           value={pasted ?? ''}
           disabled={disabled}
-          onChange={(e) => onChange(e.target.value ? { value: e.target.value } : null)}
+          onChange={(e) => {
+            if (!e.target.value) typed.current = false;
+            onChange(e.target.value ? { value: e.target.value } : before);
+          }}
           className={`${FIELD} max-w-[320px] font-mono text-[12px]`}
         />
       ) : (
@@ -1011,7 +1166,7 @@ function SecretPicker({
       <Button
         disabled={disabled}
         onClick={() => {
-          if (pasting) onChange(null);
+          if (pasting && pasted !== null) onChange(before);
           setPasting((p) => !p);
         }}
       >
@@ -1212,7 +1367,11 @@ function timezones(): string[] {
   }
 }
 
-function JsonInput({
+/**
+ * `integrations.issue_intake.rules` (VM-2803): one line per rule in words, tried from the top, with a select for who
+ * and one for what happens. Labels, repos and the order are JSON, in expert mode behind a link.
+ */
+function IntakeRules({
   value,
   onChange,
   label,
@@ -1221,6 +1380,92 @@ function JsonInput({
   value: unknown;
   onChange: (v: unknown) => void;
   label: string;
+  disabled?: boolean | undefined;
+}) {
+  const expert = useKitMode() !== 'simple';
+  const rules = (Array.isArray(value) ? value : []) as IssueIntakeRule[];
+  const put = (i: number, rule: IssueIntakeRule) => onChange(rules.map((r, j) => (j === i ? rule : r)));
+  const setThen = (i: number, then: IntakeThen) => {
+    const { status: _status, ...rest } = rules[i]!;
+    put(i, then === 'confirm' || then === 'ignore' ? { ...rest, mode: then } : { ...rest, mode: 'auto', status: then });
+  };
+  const add = () => {
+    const last = rules.findIndex(intakeCatchAll);
+    const at = last < 0 ? rules.length : last;
+    const free = (['collaborator', 'contributor', 'owner'] as const).find((t) => !rules.some((r) => r.trust === t));
+    onChange([...rules.slice(0, at), { trust: free ?? 'contributor', mode: 'confirm' }, ...rules.slice(at)]);
+  };
+  return (
+    <div className="flex w-full max-w-[640px] min-w-0 flex-col gap-2 max-md:gap-4" role="group" aria-label={label}>
+      {rules.map((r, i) => {
+        const n = `${label} ${i + 1}`;
+        const only = intakeOnly(r);
+        return (
+          <div key={i} className="flex min-w-0 flex-col gap-1" data-rule={i}>
+            <div className="flex min-w-0 items-start gap-2">
+              <span className="flex min-w-0 flex-1 flex-wrap gap-2">
+                <SelectBox
+                  grow
+                  value={r.trust}
+                  options={ISSUE_TRUST_LEVELS}
+                  labels={{ ...INTAKE_WHO, ...(i > 0 ? { anyone: 'Everyone else' } : {}) }}
+                  onChange={(v) => put(i, { ...r, trust: v as IssueTrustLevel })}
+                  label={`${n}: who`}
+                  disabled={disabled}
+                />
+                <SelectBox
+                  grow
+                  value={intakeThen(r)}
+                  options={Object.keys(INTAKE_THEN)}
+                  labels={INTAKE_THEN}
+                  onChange={(v) => setThen(i, v as IntakeThen)}
+                  label={`${n}: what happens`}
+                  disabled={disabled}
+                />
+              </span>
+              <Button
+                square
+                label={`Remove ${n}`}
+                disabled={disabled}
+                onClick={() => onChange(rules.filter((_, j) => j !== i))}
+              >
+                <X size={14} aria-hidden="true" />
+              </Button>
+            </div>
+            {only ? <span className="text-[12px] [overflow-wrap:anywhere] text-tx3">{only}</span> : null}
+          </div>
+        );
+      })}
+      {rules.some(intakeCatchAll) ? null : (
+        <span className="text-[12px] text-tx3">
+          {rules.length ? 'Issues of everyone else are ignored.' : 'No rule: every new issue is ignored.'}
+        </span>
+      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <Button disabled={disabled || rules.length >= 50} onClick={add}>
+          <Plus size={14} aria-hidden="true" /> Add rule
+        </Button>
+        {expert ? <JsonInput link value={value} onChange={onChange} label={label} disabled={disabled} /> : null}
+      </div>
+    </div>
+  );
+}
+
+function JsonInput({
+  value,
+  onChange,
+  label,
+  words,
+  link = false,
+  disabled,
+}: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label: string;
+  /** The value in words, shown instead of its JSON until it is edited. */
+  words?: string;
+  /** Closed it is only a text link: the value is shown by the form it belongs to. */
+  link?: boolean;
   disabled?: boolean | undefined;
 }) {
   const [text, setText] = useState<string | null>(null);
@@ -1232,15 +1477,27 @@ function JsonInput({
       parsed = { ok: false };
     }
   }
+  if (text === null && link) {
+    return (
+      <button
+        type="button"
+        className="text-[12px] text-blue hover:underline disabled:opacity-50 max-md:min-h-11"
+        disabled={disabled}
+        onClick={() => setText(editText(value))}
+      >
+        Edit as JSON
+      </button>
+    );
+  }
   if (text === null) {
     return (
       <span className="flex min-w-0 items-center gap-2">
         {/* Wraps (up to three lines) instead of an ellipsis: a rule's conditions are short JSON (VM-734). */}
         <span
-          className="line-clamp-3 min-w-0 flex-1 font-mono text-[12px] [overflow-wrap:anywhere] text-tx2"
+          className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${words ? 'text-[13px] text-tx' : 'line-clamp-3 font-mono text-[12px] text-tx2'}`}
           title={showValue(value)}
         >
-          {displayValue('', value)}
+          {words ?? displayValue('', value)}
         </span>
         <Button disabled={disabled} onClick={() => setText(editText(value))}>
           Edit as JSON
@@ -1306,21 +1563,30 @@ export function featureOff(value: unknown): boolean {
 /** The widget of one setting (`data-control` = the metadata control kind). */
 export function SettingInput({
   path,
-  meta,
+  meta: catalog,
   value,
+  saved,
   onChange,
   ctx = NO_CONTEXT,
   disabled,
+  compact = false,
 }: {
   path: string;
   meta: SettingMeta;
   value: unknown;
+  /** The stored value while `value` is an unsaved edit of it. */
+  saved?: unknown;
   onChange: (v: unknown) => void;
   ctx?: SettingContext;
   disabled?: boolean | undefined;
+  /** A cell of a table (VM-2775): the model picker fills it and keeps its hint in the hover title. */
+  compact?: boolean;
 }) {
+  const mode = useKitMode();
+  const meta = plainSetting(path, catalog, mode);
   const c = meta.control;
   const label = meta.label;
+  const plainChoices = mode === 'simple' ? PLAIN_CHOICES[path] : undefined;
   const nullable = settingNullable(path);
   const nullLabel = meta.nullLabel ?? 'not set';
   const fromText = (v: string) => onChange(v === '' && nullable ? null : v);
@@ -1335,7 +1601,7 @@ export function SettingInput({
           label={`Turn on ${label}`}
           disabled={!!disabled}
           onClick={() => {
-            if (toggled) onChange(firstValue(c, valueAtPath(DEFAULT_CONFIG, path)));
+            if (toggled) onChange(firstValue(c, builtInValue(path)));
             else if (c.kind === 'switch') onChange(true);
             else setOpened(true);
           }}
@@ -1376,6 +1642,19 @@ export function SettingInput({
       );
       break;
     case 'select':
+      // A stored `on`/`off` is a switch like every other yes or no (VM-2814).
+      if (isOnOff(c)) {
+        widget = (
+          <Toggle
+            on={value === 'on'}
+            label={label}
+            onChange={(v) => onChange(v ? 'on' : 'off')}
+            disabled={disabled}
+            danger={meta.risk === 'dangerous'}
+          />
+        );
+        break;
+      }
       widget = (
         <Choice
           value={String(value ?? '')}
@@ -1383,7 +1662,7 @@ export function SettingInput({
           onChange={onChange}
           label={label}
           disabled={disabled}
-          {...(c.labels ? { labels: c.labels } : {})}
+          {...((plainChoices ?? c.labels) ? { labels: plainChoices ?? c.labels } : {})}
           hints={c.hints}
         />
       );
@@ -1409,6 +1688,7 @@ export function SettingInput({
           onChange={onChange}
           label={label}
           disabled={disabled}
+          grow={compact}
         />
       );
       break;
@@ -1423,8 +1703,9 @@ export function SettingInput({
           label={label}
           placeholder={meta.example ?? nullLabel}
           disabled={disabled}
-          className="w-[320px] max-w-full"
+          className={compact ? 'w-full' : 'w-[320px] max-w-full'}
           inputClassName={FIELD}
+          compact={compact}
         />
       );
       break;
@@ -1444,7 +1725,16 @@ export function SettingInput({
             onChange={(e) => onChange(Number(e.target.value))}
             className="min-w-0 flex-1 accent-[var(--ac)]"
           />
-          <NumberBox value={n} onChange={onChange} label={label} min={c.min} step={c.step} disabled={disabled} />
+          <NumberBox
+            value={n}
+            stored={value}
+            onRestore={onChange}
+            onChange={onChange}
+            label={label}
+            min={c.min}
+            step={c.step}
+            disabled={disabled}
+          />
           {meta.unit ? <span className="text-[12px] text-tx3">{meta.unit}</span> : null}
         </span>
       );
@@ -1455,6 +1745,8 @@ export function SettingInput({
         <span className="flex items-center gap-2">
           <NumberBox
             value={typeof value === 'number' ? value : (c.min ?? 0)}
+            stored={value}
+            onRestore={onChange}
             onChange={onChange}
             label={label}
             min={c.min}
@@ -1556,7 +1848,14 @@ export function SettingInput({
       break;
     case 'secret':
       widget = (
-        <SecretPicker value={value} onChange={onChange} label={label} nullLabel={nullLabel} disabled={disabled} />
+        <SecretPicker
+          value={value}
+          saved={saved}
+          onChange={onChange}
+          label={label}
+          nullLabel={nullLabel}
+          disabled={disabled}
+        />
       );
       break;
     case 'account':
@@ -1609,8 +1908,11 @@ export function SettingInput({
     case 'policy_rules':
       widget = <PolicyRules value={value} onChange={onChange} label={label} disabled={disabled} />;
       break;
+    case 'intake_rules':
+      widget = <IntakeRules value={value} onChange={onChange} label={label} disabled={disabled} />;
+      break;
     case 'context':
-      widget = <ContextBox value={value} onChange={onChange} label={label} disabled={disabled} />;
+      widget = <ContextBox value={value} onChange={onChange} label={label} nullable={nullable} disabled={disabled} />;
       break;
     case 'text':
       widget = (
@@ -1629,7 +1931,7 @@ export function SettingInput({
   // A nullable key whose control cannot express "empty": an explicit on/off in front (off = null).
   if (toggled) {
     const on = value !== null && value !== undefined;
-    const dflt = valueAtPath(DEFAULT_CONFIG, path);
+    const dflt = builtInValue(path);
     return (
       <span data-control={c.kind} className={`flex min-w-0 items-center gap-2 ${grow || 'flex-wrap'}`}>
         <Toggle
@@ -1657,28 +1959,25 @@ const EFFECT: Record<SettingMeta['effect'], string> = {
   restart: 'after a master restart',
 };
 
-export const LAYER_TONE: Record<ConfigLayer, 'tx3' | 'blue' | 'yellow' | 'teal'> = {
-  default: 'tx3',
-  global: 'tx3',
-  project: 'blue',
-  mode: 'yellow',
-  task: 'teal',
-};
-
-/** Outlined micro badge: global/default tx3, project blue, mode yellow, task teal (DESIGN §4 `ProvenanceBadge`). */
-export function ProvenanceBadge({ source }: { source: ConfigLayer }) {
-  const c = `var(--${LAYER_TONE[source]})`;
-  return (
-    <span
-      className="inline-flex h-[16px] shrink-0 items-center rounded-[3px] border px-1 text-[10px] font-bold tracking-[.04em] uppercase"
-      style={{ color: c, borderColor: `color-mix(in srgb, ${c} 55%, transparent)` }}
-    >
-      {source}
-    </span>
-  );
-}
+/** A select of just `on` and `off` (`cluster.scheduler`): shown as a switch. */
+const isOnOff = (c: SettingControl): boolean => c.kind === 'select' && c.options.join() === 'on,off';
 
 export type SettingEdit = { kind: 'set'; value: unknown; invalid?: string } | { kind: 'reset' };
+
+/**
+ * What a valid value chosen in a row's control does: a new edit, `undo` when it is the row's own value again, or `null`
+ * when the row's edit has it already. A folded default's row carries its staged value (`foldModeRows`), so the same
+ * value once more — a list entry typed twice — is no way back to the saved one (VM-3002).
+ */
+export function changeOf(
+  rowValue: unknown,
+  edit: SettingEdit | undefined,
+  value: unknown,
+): SettingEdit | 'undo' | null {
+  const same = (other: unknown) => JSON.stringify(other) === JSON.stringify(value);
+  if (edit?.kind === 'set' && same(edit.value)) return null;
+  return same(rowValue) ? 'undo' : { kind: 'set', value };
+}
 
 /**
  * One setting: label, key, help, provenance, the control and Reset. Changes go to `onEdit` (staged by the page's
@@ -1756,7 +2055,8 @@ export function SettingField({
   onUndo: () => void;
   ctx?: SettingContext;
 }) {
-  const meta = resolveSetting(row.path, row.value);
+  const mode = useKitMode();
+  const meta = plainSetting(row.path, resolveSetting(row.path, row.value), mode);
   const [help, setHelp] = useState(false);
   const own = row.source === layer;
   const lower = row.overridden.at(-1);
@@ -1764,22 +2064,26 @@ export function SettingField({
   const readOnly = isReadOnly(row.path);
   const dflt = valueAtPath(DEFAULT_CONFIG, row.path);
   const change = (v: unknown) => {
-    const err = validateSetting(row.path, v);
+    const err = settingProblem(row.path, meta.control.kind, v);
     // In plain words with the unit (VM-2096): "at most 100 MB", not "Too big: expected number to be <=100".
-    if (err) onEdit({ kind: 'set', value: v, invalid: configIssueText(row.path, err) });
-    else if (JSON.stringify(v) === JSON.stringify(row.value)) onUndo();
-    else onEdit({ kind: 'set', value: v });
+    if (err) return onEdit({ kind: 'set', value: v, invalid: configIssueText(row.path, err) });
+    const next = changeOf(row.value, edit, v);
+    if (next === 'undo') onUndo();
+    else if (next) onEdit(next);
   };
   const source: ConfigLayer = edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source;
   const danger = meta.risk === 'dangerous';
-  // Simple mode (VM-2206): no raw key, provenance badge or `careful` pill; `dangerous`, overridden/inherited and
-  // Reset/Undo stay, the label's tooltip and the search still know the key.
-  const plainRow = useKitMode() === 'simple';
+  // Simple mode (VM-2206): no raw key or `careful` pill; `dangerous` and Reset/Undo stay, the label's tooltip and the
+  // search still know the key. The provenance badge stands only on changed rows (VM-2882), in simple mode only on a
+  // project's; a click on the label and its help name the source of any value.
+  const plainRow = mode === 'simple';
+  const badge = (!plainRow || layer === 'project') && showsSource(source, value, dflt, row.overridden);
   // The label's last word goes with the help icon (VM-734); the space between stays outside both spans.
   const cut = meta.label.lastIndexOf(' ');
   const labelHead = cut > 0 ? meta.label.slice(0, cut) : '';
   const labelTail = cut > 0 ? meta.label.slice(cut + 1) : meta.label;
-  // One button whose name is the whole label; the last word repeats the click without a second role. A span, not a
+  // One button whose name is the whole label; the last word repeats the click without a second role, hidden from
+  // screen readers unless it is a glossary term: that is a button of its own and takes the focus (VM-2693). A span, not a
   // button: a button is always inline-block, so a long label would push the help icon to its own line.
   const labelText = (text: string, main: boolean) =>
     !onSelect ? (
@@ -1801,7 +2105,7 @@ export function SettingField({
       </span>
     ) : (
       <span
-        aria-hidden="true"
+        aria-hidden={hasGlossaryTerm(text) ? undefined : true}
         onClick={onSelect}
         className="cursor-pointer text-[13px] text-tx hover:underline"
         title={`${row.path} — where the value comes from`}
@@ -1809,7 +2113,7 @@ export function SettingField({
         <GlossaryText>{text}</GlossaryText>
       </span>
     );
-  const resetLabel = layer === 'project' ? 'Reset to inherited' : 'Reset to default';
+  const resetLabel = resetTitle(layer);
   const shownError = (edit?.kind === 'set' ? edit.invalid : undefined) ?? serverError;
   // Names no account, secret, MCP server or skill answers to (task VM-235).
   const dangling = useDangling(row.path);
@@ -1856,21 +2160,15 @@ export function SettingField({
               ))}
             </span>
           </ExpertOnly>
-          {layer === 'project' && !readOnly && (source === 'project' || source === 'global') ? (
+          {layer === 'project' && !readOnly && source === 'global' && inheritHref ? (
+            // Phones: padded, so the value control under it does not cover its 44 px hit area (VM-1900).
             <span className="text-[11px]">
-              {source === 'project' ? (
-                <span className="text-blue">overridden here</span>
-              ) : inheritHref ? (
-                // Phones: padded, so the value control under it does not cover its 44 px hit area (VM-1900).
-                <Link
-                  to={inheritHref(row.path)}
-                  className="text-tx3 hover:text-tx hover:underline max-md:inline-block max-md:py-2"
-                >
-                  inherited from platform →
-                </Link>
-              ) : (
-                <span className="text-tx3">inherited from platform</span>
-              )}
+              <Link
+                to={inheritHref(row.path)}
+                className="text-tx3 hover:text-tx hover:underline max-md:inline-block max-md:py-2"
+              >
+                Platform setting →
+              </Link>
             </span>
           ) : null}
         </div>
@@ -1881,7 +2179,7 @@ export function SettingField({
             <Pill tone={danger ? 'red' : 'yellow'}>{danger ? 'dangerous' : 'careful'}</Pill>
           ) : null}
           {row.env_override ? <Pill tone="yellow">env</Pill> : null}
-          {plainRow ? null : <ProvenanceBadge source={source} />}
+          {badge ? <ProvenanceBadge source={source} /> : null}
           {edit ? (
             <Button onClick={onUndo} disabled={saving}>
               Undo
@@ -1906,14 +2204,23 @@ export function SettingField({
                 path={row.path}
                 meta={meta}
                 value={value}
+                saved={row.value}
                 onChange={change}
                 ctx={ctx}
                 disabled={!!row.env_override || saving}
               />
-              {own && !edit && lower && showValue(lower.value) !== showValue(row.value) ? (
+              {/* A switch has one other state: its old one needs no mention (VM-2814). A list of rules does not fit a
+                  line: the explanation has it, in words (VM-2803). */}
+              {own &&
+              !edit &&
+              lower &&
+              !isOnOff(meta.control) &&
+              meta.control.kind !== 'switch' &&
+              meta.control.kind !== 'intake_rules' &&
+              showValue(lower.value) !== showValue(row.value) ? (
                 <span
                   className="min-w-0 truncate font-mono text-[11px] text-tx3 line-through max-md:hidden"
-                  title={`${lower.source} value`}
+                  title={`${PROVENANCE_WORD[lower.source]} value`}
                 >
                   {displayValue(row.path, lower.value)}
                 </span>
@@ -1923,10 +2230,10 @@ export function SettingField({
         </div>
       </div>
       {(hint ?? derivedHint(row.path, value)) ? (
-        <p className="max-w-[72ch] text-[12px] text-tx3">{hint ?? derivedHint(row.path, value)}</p>
+        <div className="max-w-[72ch] text-[12px] text-tx3 empty:hidden">{hint ?? derivedHint(row.path, value)}</div>
       ) : null}
       {/* Who changed it in this layer and when, with Revert (VM-1751; only inside a Settings page's provider). */}
-      <FieldChangeLine path={row.path} />
+      <FieldChangeLine path={row.path} hasReset={own && !readOnly} />
       {dangling.length ? (
         <DanglingRefs refs={dangling} value={value} onRemove={change} disabled={readOnly || !!row.env_override} />
       ) : null}
@@ -1944,7 +2251,7 @@ export function SettingField({
           {meta.description ? <p className="text-[13px] text-tx">{meta.description}</p> : null}
           <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-0.5 max-md:grid-cols-1">
             <dt className="text-tx3">Default</dt>
-            <dd className="font-mono break-all">{displayValue(row.path, dflt)}</dd>
+            <dd className="font-mono [overflow-wrap:anywhere]">{displayValue(row.path, dflt)}</dd>
             <dt className="text-tx3">Takes effect</dt>
             <dd>{EFFECT[meta.effect]}</dd>
             {meta.example ? (

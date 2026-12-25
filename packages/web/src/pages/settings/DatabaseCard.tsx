@@ -1,5 +1,6 @@
 /**
- * Settings › About › Database (task VM-1137, part 3 of VM-1065) from `GET /system/db`: the master database's size, WAL,
+ * Settings › Diagnostics › Database statistics (task VM-1137, part 3 of VM-1065; closed until opened and only in expert
+ * mode, VM-2790) from `GET /system/db`: the master database's size, WAL,
  * free pages and the last minute's write/read latency and lock failures as tiles; size, WAL, write p95 and read p95
  * over 24 h / 7 d / 30 d as small multiples (one measure per chart, each on its own scale, crosshair readout); the 10
  * biggest tables with growth per day; the tables that grow with use with the setting that bounds each (a link to it);
@@ -11,7 +12,8 @@ import { useState, type PointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { platformHref } from '../../ui/settingsSearchModel.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { FoldCard } from '../../ui/FoldCard.js';
+import { Note, QueryLoadError, Pill } from '../../ui/kit.js';
 import { Button, Segmented } from '../controls.js';
 import { historyTime } from '../NodeHistoryCard.js';
 
@@ -152,6 +154,10 @@ function DbCharts({ s }: { s: DbStats }) {
                   {v !== null ? m.text(v) : '–'}
                 </span>
               </div>
+              {/* The scale's top value, above the plot: inside it the line runs through it (VM-2790). */}
+              <span className="h-2.5 text-right font-mono text-[10px] leading-none text-tx3">
+                {values.some((x) => x !== null) ? m.text(top) : ''}
+              </span>
               <div
                 className="relative h-[72px] touch-none border-b border-bd"
                 role="img"
@@ -160,9 +166,6 @@ function DbCharts({ s }: { s: DbStats }) {
                 onPointerDown={onMove}
               >
                 <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-bd opacity-60" />
-                <span className="pointer-events-none absolute top-0 right-0 font-mono text-[10px] leading-none text-tx3">
-                  {values.some((x) => x !== null) ? m.text(top) : ''}
-                </span>
                 <svg
                   viewBox={`0 0 ${W} ${H}`}
                   preserveAspectRatio="none"
@@ -231,7 +234,7 @@ function TableRows({ rows }: { rows: readonly DbTableStats[] }) {
     <div className="overflow-x-auto px-4 pb-3">
       <table className="w-full border-collapse text-[13px] md:min-w-[420px]" data-testid="db-tables">
         <thead>
-          <tr className="text-start text-[12px] text-tx3">
+          <tr className="text-[12px] text-tx3">
             <th className="py-1 font-normal">Table</th>
             <th className={`py-1 pl-3 font-normal ${NUM}`}>Rows</th>
             <th className={`py-1 pl-3 font-normal ${NUM}`}>Size</th>
@@ -267,13 +270,15 @@ function Subhead({ children, right }: { children: string; right?: ReactNode }) {
   );
 }
 
-export function DatabaseCard() {
+export function DatabaseCard({ startOpen = false }: { startOpen?: boolean }) {
+  const [open, setOpen] = useState(startOpen);
   const [range, setRange] = useState<DbStatsRange>('24h');
   const client = useQueryClient();
   const q = useQuery({
     queryKey: dbStatsKey(range),
     queryFn: () => api.ops.getDbStats({ query: { range } }) as Promise<DbStats>,
     refetchInterval: range === '24h' ? 60_000 : 300_000,
+    enabled: open,
   });
   const reset = useMutation({
     mutationFn: () => api.ops.resetDbQueries({}),
@@ -282,14 +287,15 @@ export function DatabaseCard() {
   const s = q.data;
   const t = s?.timing ?? null;
   return (
-    <Card>
-      <CardHeader
-        wrap
-        title="Database"
-        right={<Segmented label="Database history range" value={range} options={DB_RANGES} onChange={setRange} />}
-      />
+    <FoldCard
+      title="Database statistics"
+      hint="Size, latency, biggest tables, slowest statements"
+      open={open}
+      onToggle={setOpen}
+      right={<Segmented label="Database history range" value={range} options={DB_RANGES} onChange={setRange} />}
+    >
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the database figures" q={q} />
       ) : !s ? (
         <Note>Loading…</Note>
       ) : (
@@ -421,6 +427,6 @@ export function DatabaseCard() {
           </p>
         </>
       )}
-    </Card>
+    </FoldCard>
   );
 }

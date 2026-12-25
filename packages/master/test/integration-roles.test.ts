@@ -41,9 +41,17 @@ describe('integration roles (VM-818)', () => {
       extensions: registry,
     });
     await app.ready();
+    // The registry role takes only a row with an address, a namespace and a login (VM-2393).
+    const registryRow = {
+      provider: 'fakehub',
+      url: 'https://hub.example.com',
+      auth: { method: 'none', username: 'ci' },
+      settings: { namespace: 'team' },
+    };
     for (const body of [
-      { name: 'hub', provider: 'fakehub' },
-      { name: 'hub-other', provider: 'fakehub', allowed_projects: ['other'] },
+      { name: 'hub', ...registryRow },
+      { name: 'hub-other', ...registryRow, allowed_projects: ['other'] },
+      { name: 'hub-bare', provider: 'fakehub' },
       { name: 'ntfy', provider: 'ntfy', url: 'https://ntfy.sh' },
     ]) {
       const res = await api('POST', '/integrations', body);
@@ -116,6 +124,9 @@ describe('integration roles (VM-818)', () => {
     expect(wrongKind.json().error.details.reason).toBe('wrong_kind');
     const unknown = await setProject({ deploy: 'nope' });
     expect(unknown.json().error.details.reason).toBe('unknown_reference');
+    // A registry without an address is refused by the registry role only.
+    expect((await setProject({ registry: 'hub-bare' })).json().error.details.reason).toBe('incomplete');
+    expect((await setProject({ repo_host: 'hub-bare' })).statusCode).toBe(200);
     expect((await api('PATCH', '/integrations/ntfy', { enabled: false })).statusCode).toBe(200);
     expect((await setProject({ notify: ['ntfy'] })).json().error.details.reason).toBe('not_allowed');
     // The global default may name an integration only some projects may use: those projects leave it out.
@@ -127,10 +138,10 @@ describe('integration roles (VM-818)', () => {
     });
   });
 
-  it('a disabled integration falls back as if unset, with a warning; a renamed one keeps resolving', async () => {
+  it('a disabled integration falls back as if unset, with a warning; the role follows a rename (VM-2454)', async () => {
     expect((await setProject({ repo_host: 'hub' })).statusCode).toBe(200);
     expect((await api('PATCH', '/integrations/hub', { name: 'hub-main' })).statusCode).toBe(200);
-    expect(await role('repo_host')).toMatchObject({ value: 'hub', effective: [{ name: 'hub-main' }] });
+    expect(await role('repo_host')).toMatchObject({ value: 'hub-main', effective: [{ name: 'hub-main' }] });
     expect((await api('PATCH', '/integrations/hub-main', { enabled: false })).statusCode).toBe(200);
     expect(await role('repo_host')).toMatchObject({
       effective: [],
@@ -138,17 +149,13 @@ describe('integration roles (VM-818)', () => {
     });
   });
 
-  it('an added notify integration in the notify role is routed by its name, without a warning (VM-1354)', async () => {
+  it("an added notify integration in a project's notify role resolves by its name, without a warning (VM-1354)", async () => {
     expect((await setProject({ notify: ['ntfy'] })).statusCode).toBe(200);
     const notify = await role('notify');
     expect(notify.effective.map((e) => e.name)).toEqual(['ntfy']);
     expect(notify.warnings).toEqual([]);
-    // The project's notification table now names ntfy where web push was routed, and web push no more (VM-1734).
-    const overrides = db.repos.projects.get(shopId)!.config_overrides as {
-      notifications?: { routes?: Record<string, string[]> };
-    };
-    expect(overrides.notifications?.routes?.inbox_blocking).toEqual(['ntfy']);
-    expect(overrides.notifications?.routes?.inbox_question).toBeUndefined();
+    // The notification table is the whole master's (VM-2840): the project's role writes none of its own.
+    expect(db.repos.projects.get(shopId)!.config_overrides).not.toHaveProperty('notifications');
   });
 
   it('roles are owner-only: controllers cannot change them', async () => {

@@ -39,6 +39,15 @@ export function confirmationRepository({ db, now }: RepoContext) {
         .all() as ConfirmationRow[];
     },
 
+    /** Stored requests whose execution has started and not ended (`running`). */
+    runningRequests(): ConfirmationRow[] {
+      return db
+        .select()
+        .from(confirmations)
+        .where(and(eq(confirmations.state, 'running'), isNotNull(confirmations.request)))
+        .all() as ConfirmationRow[];
+    },
+
     /** Unconsumed confirmations of this controller for this exact call (newest first). */
     findOpen(actor: string, fingerprint: string): ConfirmationRow[] {
       return (

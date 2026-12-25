@@ -14,6 +14,7 @@ export {
   redactExceptSecretInputs,
   SECRET_INPUT_FIELDS,
   CREDENTIAL_BODY_ROUTES,
+  OWNER_SNIPPET_FIELDS,
   secretInputName,
   secretNameFrom,
   type SecretOwner,
@@ -21,5 +22,5 @@ export {
   type SecretRenameTarget,
   type SecretUseSource,
 } from './inline.js';
-export { secretRenamedTo } from './renamed.js';
+export { secretRenamedTo, vaultByFormerNames } from './renamed.js';
 export { ExternalSecrets, type ExternalSecretIntegration, type ExternalSecretsDeps } from './external.js';

@@ -14,7 +14,7 @@ import {
   Version,
   type SessionMode,
 } from './common.js';
-import { SecretName, SecretRefInput, SecretRefName } from './misc.js';
+import { SecretName, SecretRefInput, SecretRefName, SecretUse } from './misc.js';
 import { named } from './registry.js';
 
 /** Roles an integration can serve (§17.44.2). */
@@ -24,7 +24,7 @@ export type IntegrationKind = z.infer<typeof IntegrationKind>;
 
 /**
  * The providers of the spec (§17.44.2) and the kinds each can serve. A provider without an adapter on this master can
- * still be recorded (migration, later milestones); its Test answers that no adapter is available. Adapters registered
+ * still be recorded (migration, later milestones); its Test answers `not_tested`, which is no failure (VM-2703). Adapters registered
  * by tests or plugins add their own providers with the kinds they declare.
  */
 export const INTEGRATION_PROVIDER_KINDS: Readonly<Record<string, readonly IntegrationKind[]>> = {
@@ -109,6 +109,42 @@ export const INTEGRATION_EXTRA_SECRET_FIELDS: Readonly<Record<string, readonly I
   oci: [PULL_SECRET],
   ghcr: [PULL_SECRET],
   dockerhub: [PULL_SECRET],
+  // Pull-only logins of its container registry, named by the setting `pull_username` (VM-2965).
+  gitlab: [
+    {
+      ...PULL_SECRET,
+      help: 'Only when this GitLab is the container registry: a deploy token with read_registry that nodes and deploys pull with (its username goes into Pull username); empty = anonymous pulls (public projects).',
+    },
+  ],
+  harbor: [
+    {
+      ...PULL_SECRET,
+      help: 'Secret of the pull robot (read-only) that nodes and deploys pull with; empty = anonymous pulls (public projects). The sign-in secret never leaves the master for a pull.',
+    },
+  ],
+  // What pipeline steps read of a deploy target besides its secret (VM-849, VM-851, VM-1157).
+  docker: [
+    {
+      key: 'ca',
+      label: 'CA certificate',
+      help: 'Only for tcp://: the CA (PEM) that signed the Docker engine’s certificate.',
+      multiline: true,
+    },
+    {
+      key: 'cert',
+      label: 'Client certificate',
+      help: 'Only for tcp://: the client certificate (PEM) that belongs to the client key above.',
+      multiline: true,
+    },
+  ],
+  kubernetes: [
+    {
+      key: 'ca',
+      label: 'CA certificate',
+      help: 'Only with a service-account token: the CA certificate (PEM) of the cluster. A kubeconfig has its own.',
+      multiline: true,
+    },
+  ],
   // Socket Mode answer buttons (VM-840, VM-1692): the same app's app-level token, read as `auth.extra.app_token`.
   slack: [
     {
@@ -202,11 +238,11 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
     {
       key: 'namespace',
       label: 'Namespace',
-      help: 'Path prefix of the images in the registry; empty = none.',
+      help: 'Path prefix of the images; the container registry needs one.',
       placeholder: 'team/apps',
     },
   ],
-  ghcr: [{ key: 'owner', label: 'Owner', help: "User or organization of the packages; empty = the token's own user." }],
+  ghcr: [{ key: 'owner', label: 'Owner', help: 'User or organization the images go under; empty = the username.' }],
   dockerhub: [
     { key: 'namespace', label: 'Namespace', help: 'Docker Hub user or organization; empty = the sign-in user.' },
   ],
@@ -251,14 +287,35 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       required: true,
     },
   ],
+  ntfy: [
+    {
+      key: 'topic',
+      label: 'Topic',
+      help: 'The topic your phone subscribes to: letters, digits, - and _, at most 64. On a public server anyone who knows it can read it, so pick one that is hard to guess.',
+      placeholder: 'vibemachine-x7k2q9',
+      required: true,
+    },
+  ],
   docker: [
     {
       key: 'docker_host',
       label: 'Docker host',
       help:
-        'tcp://host:2376 (TLS: the client key as the secret, the CA and client certificate as extra secrets ca and ' +
-        'cert) or ssh://user@host[:port] (the SSH key as the secret). Pipeline docker steps use it (VM-1157).',
+        'tcp://host:2376 (TLS: the client key as the secret, the CA and the client certificate below) ' +
+        'or ssh://user@host[:port] (the SSH key as the secret). Pipeline docker steps use it.',
       placeholder: 'ssh://deploy@docker.example.com',
+      required: true,
+    },
+  ],
+  // The address is no `url` (http(s) without a user), as for docker (VM-2920).
+  ssh: [
+    {
+      key: 'ssh_host',
+      label: 'SSH address',
+      help:
+        'ssh://user@host[:port]. Pipelines do not use SSH hosts added here yet: ' +
+        'their SSH steps name the host and the key themselves.',
+      placeholder: 'ssh://deploy@server.example.com',
       required: true,
     },
   ],
@@ -285,6 +342,27 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
     },
   ],
 };
+
+/** The setting that names where a provider's images live, when it is not `namespace`. */
+const REGISTRY_NAMESPACE_KEYS: Readonly<Record<string, string>> = {
+  github: 'owner',
+  ghcr: 'owner',
+  harbor: 'project',
+  gitlab: 'registry_namespace',
+  gitea: 'registry_namespace',
+  forgejo: 'owner',
+};
+
+/** The dialog field where a provider's images namespace is set (VM-2970): its key and its label. */
+export function registryNamespaceField(provider: string): { key: string; label: string } {
+  return settingField(provider, REGISTRY_NAMESPACE_KEYS[provider] ?? 'namespace', 'Namespace');
+}
+
+/** A setting's key with the label its dialog field has; `fallback` for a provider without that field. */
+export function settingField(provider: string, key: string, fallback: string): { key: string; label: string } {
+  const label = INTEGRATION_SETTING_FIELDS[provider]?.find((f) => f.key === key)?.label ?? fallback;
+  return { key, label };
+}
 
 /**
  * Settings with their own controls in the dialog, never offered as plain fields (VM-859, VM-1176); `account_kind` is
@@ -319,18 +397,24 @@ export const INTEGRATION_CAPABILITIES: Readonly<Record<IntegrationKind, readonly
 
 /**
  * Capabilities each kind's role needs to do its job (VM-2186/VM-2187): a git integration pushes run branches and
- * merges, a notify one sends, a registry one pulls and pushes images. The setup dialogs' Test connection fails without
+ * merges, a notify one sends, a registry one pulls and pushes images, a tracker reads issues (VM-2700). The setup dialogs' Test connection fails without
  * them, and health is degraded while a credential lacks a scope one of them needs.
  */
 export const ROLE_CAPABILITIES: Readonly<Partial<Record<IntegrationKind, readonly string[]>>> = {
   git: ['push', 'merge'],
   notify: ['send'],
   registry: ['registry.pull', 'registry.push'],
+  tracker: ['issues.read'],
 };
 
-/** The kind among `kinds` whose role needs capability `name`, or null. */
+/**
+ * The kind among `kinds` whose role needs capability `name`, or null. A git host is a tracker on the side: its issues are
+ * optional, so only an integration that is no git host needs what the tracker role does (VM-2700).
+ */
 export function roleNeeding(name: string, kinds: readonly string[]): IntegrationKind | null {
-  return (kinds.find((k) => ROLE_CAPABILITIES[k as IntegrationKind]?.includes(name)) as IntegrationKind) ?? null;
+  const needs = (k: string) =>
+    !(k === 'tracker' && kinds.includes('git')) && ROLE_CAPABILITIES[k as IntegrationKind]?.includes(name);
+  return (kinds.find(needs) as IntegrationKind) ?? null;
 }
 
 /** A capability a role needs that the credential lacks scopes for (VM-2187). */
@@ -665,9 +749,18 @@ export const IntegrationHealth = named(
     failures: z.int().min(0),
     /**
      * Notify integrations (VM-2188): the last notification sent through it and whether it arrived. A failed send counts
-     * as a failed check; while the last send failed, a passing health check does not clear it, only a later send.
+     * as a failed check; while the last send failed, a passing health check does not clear it, only a later send or a
+     * full Test. `settled_at`: when such a Test settled the failed send, which then no longer counts (VM-2295).
      */
-    delivery: z.object({ at: z.string(), ok: z.boolean(), error: z.string().nullable() }).nullable().optional(),
+    delivery: z
+      .object({
+        at: z.string(),
+        ok: z.boolean(),
+        error: z.string().nullable(),
+        settled_at: z.string().optional(),
+      })
+      .nullable()
+      .optional(),
   }),
 );
 export type IntegrationHealth = z.infer<typeof IntegrationHealth>;
@@ -722,6 +815,8 @@ export const IntegrationEvents = named(
     webhooks_rejected: z.int().min(0).optional(),
     last_rejected_at: z.string().nullable().optional(),
     last_error: z.string().nullable(),
+    /** Polled repos (`<project>/<repo>`) with more branches than a pass reads (VM-2461): the rest is not watched. */
+    branch_lists_cut: z.array(z.string()).optional(),
     /** Failed polls in a row (the interval doubles with each, at most 1 h). */
     failures: z.int().min(0),
     rate_limit: IntegrationRateLimit.nullable(),
@@ -736,6 +831,11 @@ export const IntegrationTestResult = named(
     ok: z.boolean(),
     /** The service answered at all. */
     reachable: z.boolean(),
+    /**
+     * The test could not tell (VM-2703): this master has no test for the provider, or only a node can reach the target.
+     * `ok` is false and `error` says why, but it is no failure: health is `unknown` and no inbox item is raised.
+     */
+    not_tested: z.boolean().optional(),
     version: z.string().nullable(),
     /** Who the credential belongs to (user, bot, account), when the provider says. */
     identity: z.string().nullable(),
@@ -819,6 +919,8 @@ export const Integration = named(
      * `problem` = why this integration cannot yet (missing setup, e.g. a GitHub App), null = it can.
      */
     run_tokens: z.object({ problem: z.string().nullable() }).nullable().optional(),
+    /** The pipelines whose steps or secrets name it (VM-2562; roles are not listed); set by the list and by GET. */
+    used_by: z.array(SecretUse).optional(),
     created_at: z.string(),
     updated_at: z.string(),
   }),
@@ -953,7 +1055,15 @@ export type ProjectIntegrationRole = z.infer<typeof ProjectIntegrationRole>;
 
 export const ProjectIntegrations = named(
   'ProjectIntegrations',
-  z.object({ project_id: Ulid, roles: z.array(ProjectIntegrationRole) }),
+  z.object({
+    project_id: Ulid,
+    roles: z.array(ProjectIntegrationRole),
+    /**
+     * The issue tracker (Jira, Plane) the repos' synced issues come from instead of their git provider (§17.13
+     * "Trackers"); null = none. Absent from an older master.
+     */
+    issue_tracker: z.object({ id: Ulid, name: z.string(), provider: z.string() }).nullable().optional(),
+  }),
   'Integration roles of a project (SPEC §17.44.5): value, source layer and effective integrations per role',
 );
 export type ProjectIntegrations = z.infer<typeof ProjectIntegrations>;

@@ -211,6 +211,8 @@ export interface Runtime extends Extension<RuntimeCapabilities> {
     id: string,
     opts?: { skipLines?: number; cursor?: string; stdinDir?: string },
   ): Promise<RuntimeHandle & { running: boolean }>;
+  /** How an exited instance ended (VM-2285), leaving it as it is; exit code null = it was cut off, e.g. by a reboot. */
+  exitOf?(id: string): Promise<Pick<RuntimeExit, 'exitCode' | 'oom'>>;
   /**
    * What this runtime cannot enforce of `spec` (task VM-2167: the macOS host runtime has no cgroups, no
    * NoNewPrivileges, no mount namespace): short phrases the run's stamp lists. Absent or empty = everything enforced.

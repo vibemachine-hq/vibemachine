@@ -4,15 +4,16 @@
  * are added with the pickers, by paste or by drag & drop (the composer's attachment code) and uploaded with "Attach".
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Artifact } from '@vibem/shared';
+import { pairUiShots, type Artifact, type UiShotPair } from '@vibem/shared';
 import { FileText, Paperclip, Trash2 } from 'lucide-react';
 import { createContext, useMemo, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
+import { allPages } from '../../lib/allPages.js';
 import { formatSize } from '../../ui/attachmentsModel.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Lightbox } from '../../ui/Lightbox.js';
-import { Button } from '../controls.js';
+import { Button, ConfirmDialog } from '../controls.js';
 import { contentUrl } from '../runs/RunArtifacts.js';
 import { shortRun } from '../runs/model.js';
 import { ErrorLine } from '../../ui/kit.js';
@@ -20,10 +21,15 @@ import { ErrorLine } from '../../ui/kit.js';
 export const taskAttachmentsKey = (id: string) => ['tasks', id, 'attachments'] as const;
 export const attachmentCountsKey = (projectId: string) => ['artifacts', 'task-counts', projectId] as const;
 
+/** Every file of a task, newest first: its own and those runs linked (the query of `taskAttachmentsKey`). */
+export function loadTaskArtifacts(taskId: string): Promise<Artifact[]> {
+  return allPages((query) => api.ops.listTaskAttachments({ params: { id: taskId }, query }));
+}
+
 /** Files attached to each task of the board (task id → count), for the paperclip on its card. */
 export const AttachmentCounts = createContext<ReadonlyMap<string, number>>(new Map());
 
-/** Task id → number of files attached to it (run-less task artifacts, newest 500 of the project). */
+/** Task id → number of files attached to it (run-less task artifacts). */
 export function countTaskAttachments(items: readonly Pick<Artifact, 'run_id' | 'task_ids'>[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const a of items) if (a.run_id === null) for (const t of a.task_ids) out.set(t, (out.get(t) ?? 0) + 1);
@@ -33,17 +39,18 @@ export function countTaskAttachments(items: readonly Pick<Artifact, 'run_id' | '
 export function useTaskAttachmentCounts(projectId: string): ReadonlyMap<string, number> {
   const q = useQuery({
     queryKey: attachmentCountsKey(projectId),
-    queryFn: async () =>
-      (
-        await api.ops.listArtifacts({
+    // Only files without a run: the runs' screenshots would push the owner's out of the page (VM-2720).
+    queryFn: () =>
+      allPages<Pick<Artifact, 'run_id' | 'task_ids'>>((page) =>
+        api.ops.listArtifacts({
           query: {
             project: projectId,
-            filter: { kind: 'screenshot,attachment' },
+            filter: { run_id: 'null', kind: 'screenshot,attachment' },
             fields: 'id,run_id,task_ids',
-            limit: 500,
+            ...page,
           } as never,
-        })
-      ).items as Pick<Artifact, 'run_id' | 'task_ids'>[],
+        }),
+      ),
     staleTime: 30_000,
   });
   return useMemo(() => countTaskAttachments(q.data ?? []), [q.data]);
@@ -52,6 +59,17 @@ export function useTaskAttachmentCounts(projectId: string): ReadonlyMap<string, 
 /** Raster images the browser shows inline (SVG and other active types are served as downloads). */
 export function isViewableImage(a: Pick<Artifact, 'mime'>): boolean {
   return /^image\/(png|jpe?g|gif|webp|avif)\b/i.test(a.mime);
+}
+
+/** The before/after pairs of a task's artifacts (raster images only), shown by `UiShots` above the attachments. */
+export function uiShotPairs(items: readonly Artifact[]): UiShotPair<Artifact>[] {
+  return pairUiShots(items.filter(isViewableImage));
+}
+
+/** A task's artifacts without the runs' pictures the Before / after section already shows (VM-2754). */
+export function withoutShownShots(items: readonly Artifact[]): Artifact[] {
+  const shown = new Set(uiShotPairs(items).flatMap((p) => [p.before?.id, p.after?.id, p.test?.id]));
+  return items.filter((a) => a.run_id === null || !shown.has(a.id));
 }
 
 export interface AttachmentGroups {
@@ -87,25 +105,32 @@ export function TaskAttachments({
   const [viewing, setViewing] = useState<{ list: Artifact[]; index: number } | null>(null);
   const list = useQuery({
     queryKey: taskAttachmentsKey(task.id),
-    queryFn: async () =>
-      (await api.ops.listTaskAttachments({ params: { id: task.id }, query: { limit: 200 } })).items as Artifact[],
+    queryFn: () => loadTaskArtifacts(task.id),
   });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: taskAttachmentsKey(task.id) });
     void qc.invalidateQueries({ queryKey: ['artifacts', 'task-counts'] });
   };
   const upload = useMutation({
-    mutationFn: () => api.ops.addTaskAttachments({ params: { id: task.id }, body: { attachments: att.payload() } }),
-    onSuccess: () => {
-      att.clear();
+    mutationFn: ({ attachments }: { attachments: ReturnType<typeof att.payload>; ids: string[] }) =>
+      api.ops.addTaskAttachments({ params: { id: task.id }, body: { attachments } }),
+    onSuccess: (_r, { ids }) => {
+      // Files pasted or dropped while these were on their way stay for the next Attach (VM-2584).
+      ids.forEach(att.remove);
       refresh();
     },
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.ops.deleteArtifact({ params: { id } }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setRemoving(null);
+      refresh();
+    },
   });
-  const groups = groupTaskArtifacts(list.data ?? []);
+  // The stored file goes for good, so the bin asks first (VM-2649).
+  const [removing, setRemoving] = useState<Artifact | null>(null);
+  const listed = withoutShownShots(list.data ?? []);
+  const groups = groupTaskArtifacts(listed);
   const total = list.data?.length ?? 0;
   const open = (items: Artifact[], a: Artifact) => {
     const images = items.filter(isViewableImage);
@@ -114,7 +139,7 @@ export function TaskAttachments({
   const ready = att.drafts.length > 0 && !att.busy && !att.problem && !upload.isPending;
   return section(
     'Attachments',
-    <span className="font-mono normal-case">{total || ''}</span>,
+    <span className="font-mono normal-case">{listed.length || ''}</span>,
     <div className="relative flex flex-col gap-2.5" {...att.dropProps}>
       <DropOverlay att={att} />
       {list.error ? <ErrorLine className="text-[12px]">{errorMessage(list.error)}</ErrorLine> : null}
@@ -122,14 +147,15 @@ export function TaskAttachments({
         <ArtifactGrid
           items={groups.own}
           onOpen={(a) => open(groups.own, a)}
-          onRemove={(a) => remove.mutate(a.id)}
-          removing={remove.isPending ? remove.variables : undefined}
+          onRemove={(a) => {
+            remove.reset();
+            setRemoving(a);
+          }}
         />
       ) : list.isPending || total > 0 ? null : (
-        // Only when nothing is attached at all: run screenshots below are attachments too (VM-549).
+        // Only when nothing is attached at all: run screenshots, below or under Before / after, are attachments too (VM-549).
         <p className="text-[12px] text-tx3">No files attached to this task yet.</p>
       )}
-      {remove.error ? <ErrorLine className="text-[12px]">{errorMessage(remove.error)}</ErrorLine> : null}
       {/* Paste target: the drawer has no text field for files, so this box takes Ctrl+V and drops. */}
       <div
         tabIndex={0}
@@ -143,7 +169,11 @@ export function TaskAttachments({
           <AttachButtons att={att} disabled={upload.isPending} />
           <span className="min-w-0 flex-1 text-[12px] text-tx3">Paste, drop or pick screenshots and files</span>
           {att.drafts.length ? (
-            <Button kind="primary" disabled={!ready} onClick={() => upload.mutate()}>
+            <Button
+              kind="primary"
+              disabled={!ready}
+              onClick={() => upload.mutate({ attachments: att.payload(), ids: att.ids() })}
+            >
               <Paperclip size={13} aria-hidden="true" />
               {upload.isPending ? 'Attaching…' : `Attach ${att.drafts.length}`}
             </Button>
@@ -160,6 +190,19 @@ export function TaskAttachments({
           <ArtifactGrid items={g.items} onOpen={(a) => open(g.items, a)} />
         </div>
       ))}
+      {removing ? (
+        <ConfirmDialog
+          title="Delete attachment?"
+          action="Delete"
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate(removing.id)}
+          onClose={() => setRemoving(null)}
+        >
+          <span className="font-mono text-tx">{removing.name}</span>
+          {` (${formatSize(removing.size)}) is deleted from ${task.key} for good. There is no undo.`}
+        </ConfirmDialog>
+      ) : null}
       {viewing ? (
         <Lightbox
           images={viewing.list.map((a) => ({ src: contentUrl(a.id), name: a.name }))}
@@ -176,12 +219,10 @@ function ArtifactGrid({
   items,
   onOpen,
   onRemove,
-  removing,
 }: {
   items: Artifact[];
   onOpen: (a: Artifact) => void;
   onRemove?: (a: Artifact) => void;
-  removing?: string | undefined;
 }) {
   const images = items.filter(isViewableImage);
   const files = items.filter((a) => !isViewableImage(a));
@@ -191,9 +232,8 @@ function ArtifactGrid({
         type="button"
         aria-label={`Remove ${a.name}`}
         title="Remove"
-        disabled={removing === a.id}
         onClick={() => onRemove(a)}
-        className="flex size-7 shrink-0 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-red disabled:opacity-50 max-md:size-11"
+        className="flex size-7 shrink-0 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-red max-md:size-11"
       >
         <Trash2 size={13} aria-hidden="true" />
       </button>

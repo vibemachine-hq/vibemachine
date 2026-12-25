@@ -533,6 +533,47 @@ describe('GitTarget', () => {
     expect(await target.run(stepContext(st))).toEqual({ exit_code: 1, error: 'github-hq cannot start CI workflows' });
   });
 
+  it('run_ci: inputs are filled from vars and earlier steps, a missing output starts nothing; the dry run lists them (VM-2318)', async () => {
+    const inputs = {
+      version: 'v{{steps.version.outputs.value}}',
+      env: '{{vars.ENV}}',
+      note: '{{steps.version.outputs.note}}',
+      force: 'true',
+    };
+    const st = step({ action: 'run_ci', workflow: 'deploy.yml', ref: 'main', inputs });
+    const outputs = { version: { value: '1.4.0', note: '' } };
+    expect(await target.run(stepContext(st, { env: { ENV: 'prod' }, outputs }))).toMatchObject({ exit_code: 0 });
+    expect(git.dispatched.map((d) => d.inputs)).toEqual([{ version: 'v1.4.0', env: 'prod', note: '', force: 'true' }]);
+    await expect(
+      target.run(stepContext(st, { env: { ENV: 'prod' }, outputs: { version: { value: '1.4.0' } } })),
+    ).rejects.toThrow('placeholder {{steps.version.outputs.note}} has no value in this run');
+    expect(git.dispatched).toHaveLength(1);
+    expect((await target.dryRun(st, pipeline))[0]).toEqual({
+      check: 'git',
+      status: 'ok',
+      detail:
+        'would start deploy.yml on main in workspace on github-hq with version="v{{steps.version.outputs.value}}", ' +
+        'env="{{vars.ENV}}", note="{{steps.version.outputs.note}}", force="true"',
+    });
+  });
+
+  it('check_ci: check is filled too; the dry run does not look a placeholder up (VM-2318)', async () => {
+    git.checks.set(`app:${MAIN}`, [
+      { name: 'Nightly gate', state: 'success', url: null, description: '' },
+      { name: 'Images', state: 'failure', url: null, description: '' },
+    ]);
+    const st = step({ action: 'check_ci', ref: 'main', check: '{{vars.GATE}}' });
+    expect(await target.run(stepContext(st, { env: { GATE: 'Nightly gate' } }))).toEqual({
+      exit_code: 0,
+      output: `sha=${MAIN}\n`,
+    });
+    expect((await target.dryRun(st, pipeline))[0]).toEqual({
+      check: 'git',
+      status: 'ok',
+      detail: 'would check CI of main in workspace on github-hq [{{vars.GATE}}]',
+    });
+  });
+
   describe('wait_ci (VM-1846)', () => {
     const ciRun = (over: Partial<CiRunInfo>): CiRunInfo => ({
       id: '77',

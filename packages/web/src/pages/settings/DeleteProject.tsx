@@ -10,7 +10,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, QueryLoadError } from '../../ui/kit.js';
+import { useTrash } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
 
 /** The typed text confirms when it is the project's slug or name (as the API checks it). */
@@ -32,7 +33,9 @@ export function dbSummary(db: DeletionPlan['db']): string {
   return parts.length ? parts.join(', ') : 'no rows besides the project';
 }
 
-export const trashKey = ['projects', 'trash'] as const;
+/** While live runs block the deletion the dialog asks again, so it goes on once the last one ended (VM-2710). */
+export const planRefetchMs = (plan: Pick<DeletionPlan, 'live_runs'> | undefined): number | false =>
+  plan && plan.live_runs > 0 ? 3_000 : false;
 
 export function DeleteProjectCard({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);
@@ -58,9 +61,11 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
   const navigate = useNavigate();
   const [keep, setKeep] = useState<ReadonlySet<string>>(new Set());
   const [typed, setTyped] = useState('');
+  const planKey = ['projects', project.id, 'deletion-plan'];
   const plan = useQuery({
-    queryKey: ['projects', project.id, 'deletion-plan'],
+    queryKey: planKey,
     queryFn: () => api.ops.getDeletionPlan({ params: { id: project.id }, query: {} }) as Promise<DeletionPlan>,
+    refetchInterval: (q) => planRefetchMs(q.state.data),
   });
   const del = useMutation({
     mutationFn: () =>
@@ -73,6 +78,8 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
       onClose();
       void navigate('/projects?status=trash');
     },
+    // Refused, e.g. for a run that started meanwhile: the plan says so.
+    onError: () => void qc.invalidateQueries({ queryKey: planKey }),
   });
   const p = plan.data;
   const ok = confirmsDeletion(project, typed) && p !== undefined && p.live_runs === 0;
@@ -84,7 +91,7 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
   };
   return (
     <Dialog
-      wide
+      size="wide"
       title={`Delete ${project.name}?`}
       onClose={onClose}
       actions={
@@ -155,6 +162,7 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
                 Type <b className="font-mono text-tx">{project.slug}</b> to confirm
               </span>
               <input
+                data-discard-ok
                 aria-label="Project slug"
                 value={typed}
                 onChange={(e) => setTyped(e.target.value)}
@@ -189,7 +197,7 @@ export function TrashList() {
     },
   });
   const items = trash.data ?? [];
-  if (trash.error) return <Note tone="red">{errorMessage(trash.error)}</Note>;
+  if (trash.error) return <QueryLoadError what="the trash" q={trash} />;
   if (trash.isPending) return <Note>Loading…</Note>;
   if (!items.length) {
     return <EmptyState title="The trash is empty">Deleted projects stay here until they are purged.</EmptyState>;
@@ -234,13 +242,4 @@ export function TrashList() {
       ) : null}
     </Card>
   );
-}
-
-export function useTrash() {
-  return useQuery({
-    queryKey: trashKey,
-    queryFn: async () =>
-      (await api.ops.listProjects({ query: { filter: { status: 'deleted' }, limit: 500 } as never }))
-        .items as Project[],
-  });
 }

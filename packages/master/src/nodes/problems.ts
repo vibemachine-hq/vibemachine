@@ -7,6 +7,7 @@ import {
   FOLLOW_MASTER_WAIT_MS,
   updatesItself,
   NODE_UNREACHABLE_AFTER_MS,
+  nodeDockerState,
   nodeSetting,
   PROTOCOL_VERSION,
   type Node,
@@ -64,6 +65,19 @@ export function dockerDownSince(
   if (dockerOk !== false) return undefined;
   if (prev?.docker_ok === false) return prev.docker_down_since ?? prev.at ?? at;
   return at;
+}
+
+/**
+ * When Docker last answered (task VM-2705): `at` while it does, else the previous heartbeat's stamp (or, for a heartbeat
+ * stored before the stamp existed, its own time if Docker answered then). None = never on this node.
+ */
+export function dockerLastOkAt(
+  prev: Pick<NodeHeartbeat, 'at' | 'docker_ok' | 'docker_last_ok_at'> | null | undefined,
+  dockerOk: boolean | undefined,
+  at: string,
+): string | undefined {
+  if (dockerOk) return at;
+  return prev?.docker_last_ok_at ?? (prev?.docker_ok ? prev.at : undefined);
 }
 
 const ORDER: Record<NodeProblem['severity'], number> = { error: 0, warning: 1, info: 2 };
@@ -221,8 +235,11 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
           title: 'Protocol mismatch — update needed',
           message:
             `${n.name} runs VibeMachine ${n.vibem_version || '(unknown version)'}, which does not speak this master's ` +
-            `node protocol (${PROTOCOL_VERSION - 1}–${PROTOCOL_VERSION}): update the node. It is uncordoned by itself ` +
-            'once it reconnects with a compatible version.',
+            `node protocol (${PROTOCOL_VERSION - 1}–${PROTOCOL_VERSION}): ` +
+            (updatesItself(n.auto_update, ctx.now)
+              ? 'its automatic update reaches it when it connects again. '
+              : 'update the node. ') +
+            'It is uncordoned by itself once it reconnects with a compatible version.',
           since,
           fix: UNCORDON,
         });
@@ -311,7 +328,8 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
       since: Number.isFinite(beat) ? hb!.at : null,
     });
   }
-  if (hb?.docker_ok === false) {
+  // A node without Docker that takes host runs has no problem (VM-2705).
+  if (hb && nodeDockerState(n) === 'down') {
     add({
       code: 'docker_unavailable',
       severity: 'error',

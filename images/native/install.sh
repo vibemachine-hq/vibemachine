@@ -9,7 +9,9 @@
 #              [--memory-max <size>] [--no-start] [--prefix /opt/vibemachine] [--data /var/lib/vibemachine]
 #              [--etc /etc/vibemachine] [--bin /usr/local/bin] [--systemd-dir /etc/systemd/system]
 #   install.sh --uninstall [--purge]     remove the app, units and commands; data and config stay unless --purge
-#                                        (--purge also removes the --user system user install.sh created)
+#                                        (--purge also removes the --user system user install.sh created).
+#                                        The paths come from the install's install.conf (VM-2371); only what the
+#                                        installer made in them goes, a directory with other files stays
 #
 # Layout: the app in <prefix>/releases/<version> with <prefix>/current pointing at it (the previous release is kept
 # for a rollback), data in <data>/master and <data>/node, settings in <etc>/vibemachine.env (master) and
@@ -18,6 +20,8 @@
 # upgrades in place (same options as the first install; the role is read from the existing settings) and restarts
 # the units. The bundle carries its own Node.js 22; git, which it needs, is installed with the system's package
 # manager when missing (apt-get, dnf, yum, zypper, apk, pacman; else the install stops naming the command, VM-1849).
+# After the start it waits up to 3 minutes for the master to become healthy (VIBEM_INSTALL_HEALTH_TIMEOUT=<seconds>; 0 =
+# do not wait: `vibem self-update` sets it and waits itself, VM-2378).
 # --memory-max caps each unit (systemd MemoryMax: 1536M, 2G, 50%, infinity; default 1G for the master, 512M for a
 # node; kept on upgrades).
 #
@@ -49,11 +53,13 @@ memory_max=""
 start=1
 uninstall=0
 purge=0
+given=" "
 prefix=/opt/vibemachine
 data=/var/lib/vibemachine
 etc=/etc/vibemachine
 bin=/usr/local/bin
 unitdir=/etc/systemd/system
+sudoersdir=/etc/sudoers.d
 # The operating system and user id (test hooks VIBEM_INSTALL_OS, VIBEM_INSTALL_UID: the macOS paths are tested on Linux
 # with stand-in commands, scripts/native-macos-check.sh).
 os="${VIBEM_INSTALL_OS:-$(uname -s)}"
@@ -91,11 +97,11 @@ while [ $# -gt 0 ]; do
     --name) need "$@"; node_name="$2"; shift 2 ;;
     --memory-max) need "$@"; memory_max="$2"; shift 2 ;;
     --no-start) start=0; shift ;;
-    --prefix) need "$@"; prefix="$2"; shift 2 ;;
-    --data) need "$@"; data="$2"; shift 2 ;;
-    --etc) need "$@"; etc="$2"; shift 2 ;;
-    --bin) need "$@"; bin="$2"; shift 2 ;;
-    --systemd-dir | --launchd-dir) need "$@"; unitdir="$2"; shift 2 ;;
+    --prefix) need "$@"; prefix="$2"; given="${given}prefix "; shift 2 ;;
+    --data) need "$@"; data="$2"; given="${given}data "; shift 2 ;;
+    --etc) need "$@"; etc="$2"; given="${given}etc "; shift 2 ;;
+    --bin) need "$@"; bin="$2"; given="${given}bin "; shift 2 ;;
+    --systemd-dir | --launchd-dir) need "$@"; unitdir="$2"; given="${given}unitdir "; shift 2 ;;
     --uninstall) uninstall=1; shift ;;
     --purge) purge=1; shift ;;
     --keep-data) shift ;;
@@ -138,11 +144,21 @@ units="vibemachine-master vibemachine-node"
 # ── macOS helpers (VM-2168) ──────────────────────────────────────────────────
 # launchd labels of the two services; their plists are <unitdir>/<label>.plist.
 mac_label() { case "$1" in vibemachine-master) echo com.vibemachine.master ;; *) echo com.vibemachine.node ;; esac; }
-# The launchd domain: system for LaunchDaemons, else the user's GUI session (user/<uid> without one, e.g. over SSH).
+# mac_domain <service>: the launchd domain of its job. system for LaunchDaemons; else the one that has the job (an
+# install made over SSH stays in user/<uid> after a login, VM-2951), else the user's GUI session, or user/<uid> without
+# one. The same rule as launchdDomain in packages/cli/src/self-update.ts.
 mac_domain() {
   if [ "$uid" = 0 ]; then
     echo system
-  elif launchctl print "gui/$uid" >/dev/null 2>&1; then
+    return 0
+  fi
+  for _md in "gui/$uid" "user/$uid"; do
+    if launchctl print "$_md/$(mac_label "$1")" >/dev/null 2>&1; then
+      echo "$_md"
+      return 0
+    fi
+  done
+  if launchctl print "gui/$uid" >/dev/null 2>&1; then
     echo "gui/$uid"
   else
     echo "user/$uid"
@@ -152,7 +168,7 @@ mac_domain() {
 # (the master takes a few seconds after SIGTERM), and a bootstrap of the same label then fails with "5: Input/output
 # error".
 mac_stop() {
-  _ms_t="$(mac_domain)/$(mac_label "$1")"
+  _ms_t="$(mac_domain "$1")/$(mac_label "$1")"
   launchctl bootout "$_ms_t" >/dev/null 2>&1 || true
   _ms_i=0
   while [ "$_ms_i" -lt 30 ] && launchctl print "$_ms_t" >/dev/null 2>&1; do
@@ -212,16 +228,371 @@ drop_lines() {
 }
 
 if [ "$uninstall" = 1 ]; then
+  # ── Which install (VM-2371) ──
+  # The paths are those of the install's install.conf (uninstalled.conf after an uninstall that kept the data); options
+  # win over it. It is in the settings directory: the given or default one, else the one that the vibem command or the
+  # service file names. With several installs on a machine it must be the one of --prefix or of the app this script is
+  # part of.
+  is_given() { case "$given" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+  real_dir() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s\n' "${1%/}"; }
+  conf=""
+  other_conf=""
+  conf_get() { sed -n "s/^VIBEM_INSTALL_$1=//p" "$conf" | head -n1; }
+  own_prefix=""
+  if is_given prefix; then
+    own_prefix="$prefix"
+  else
+    case "$here" in
+      */current | */previous) own_prefix="${here%/*}" ;;
+      */releases/*) own_prefix="${here%/releases/*}" ;;
+    esac
+    [ -z "$own_prefix" ] || [ -L "$own_prefix/current" ] || own_prefix=""
+  fi
+  try_conf() {
+    # try_conf <settings directory>: takes its install.conf when it describes this install
+    [ -z "$conf" ] && [ -n "$1" ] || return 0
+    for _tc in "$1/install.conf" "$1/uninstalled.conf"; do
+      [ -f "$_tc" ] || continue
+      conf="$_tc"
+      if is_given etc || [ -z "$own_prefix" ] || [ "$(real_dir "$(conf_get PREFIX)")" = "$(real_dir "$own_prefix")" ]; then
+        return 0
+      fi
+      other_conf="$_tc"
+      conf=""
+    done
+  }
+  # The settings directory a command wrapper or a unit names.
+  named_etc() {
+    [ -f "$1" ] || return 0
+    _ne="$(sed -n -e "s/^export VIBEM_INSTALL_CONF='\(.*\)'\$/\1/p" -e "s/^if \[ -r '\([^']*\)' \].*/\1/p" \
+      -e 's/^EnvironmentFile=//p' "$1" 2>/dev/null | head -n1)"
+    [ -z "$_ne" ] || dirname "$_ne"
+  }
+  try_conf "$etc"
+  if ! is_given etc; then
+    try_conf "$(named_etc "$bin/vibem")"
+    for u in $units; do
+      if [ "$mac" = 1 ]; then
+        _pl="$unitdir/$(mac_label "$u").plist"
+        [ -f "$_pl" ] || continue
+        # The job's program is the command wrapper, <bin>/vibem-master or <bin>/vibem-node.
+        try_conf "$(named_etc "$(sed -n 's#.*<string>\(/.*/vibem-[a-z]*\)</string>.*#\1#p' "$_pl" | head -n1)")"
+      else
+        try_conf "$(named_etc "$unitdir/$u.service")"
+      fi
+    done
+  fi
+  if [ -n "$conf" ]; then
+    etc="$(dirname "$conf")"
+    # conf_path <option> <key> <default>: the option, else the path in install.conf
+    conf_path() {
+      _cp="$(conf_get "$2")"
+      if is_given "$1" || [ -z "$_cp" ]; then _cp="$3"; fi
+      printf '%s\n' "$_cp"
+    }
+    prefix="$(conf_path prefix PREFIX "$prefix")"
+    data="$(conf_path data DATA "$data")"
+    bin="$(conf_path bin BIN "$bin")"
+    unitdir="$(conf_path unitdir UNITDIR "$unitdir")"
+  elif [ -n "$other_conf" ]; then
+    die "$other_conf belongs to another install, not to the one in $own_prefix: give that one's settings directory with --etc <dir>"
+  else
+    [ -z "$own_prefix" ] || prefix="$own_prefix"
+    echo "note: no install.conf in $etc: removing from $prefix, $data, $etc, $bin and $unitdir;" \
+      "an install elsewhere needs its --etc <dir> (or --prefix, --data, --bin)"
+  fi
+  for d in "$prefix" "$data" "$etc" "$bin" "$unitdir"; do
+    case "$d" in /*) ;; *) die "not an absolute path: '$d' (give --prefix, --data, --etc and --bin with absolute paths)" ;; esac
+  done
+  failed=0
+  # Removes one thing the installer or the services made.
+  remove() {
+    if [ -L "$1" ] && [ -d "$1" ]; then echo "note: $1 is a link; what it points to stays: $(readlink "$1")"; fi
+    rm -rf "$1" || { echo "warning: could not remove all of $1" >&2; failed=1; }
+  }
+  # Removes a directory once it is empty; one with anything else in it stays and is named.
+  remove_empty() {
+    [ -d "$1" ] || return 0
+    rmdir "$1" 2>/dev/null && return 0
+    _re="$(ls -A "$1" 2>/dev/null | head -n 10 | tr '\n' ' ')"
+    [ -z "$_re" ] || echo "kept $1: it still holds ${_re% }"
+  }
+  # The role says which data directories are this install's.
+  inst_role=""
+  if [ -n "$conf" ]; then inst_role="$(conf_get ROLE)"; fi
+  if [ -z "$inst_role" ] && [ ! -f "$etc/vibemachine.env" ] && [ -f "$etc/vibemachine-node.env" ]; then inst_role=node; fi
+
+  # The node data directories of this install.
+  node_dirs() {
+    printf '%s\n' "$data/node" "$data/node/data"
+    cat "$etc/vibemachine.env" "$etc/vibemachine-node.env" 2>/dev/null | sed -n 's/^VIBEM_NODE_DATA=//p'
+  }
+  # The state files of its host-runtime sessions, one per line.
+  session_files() {
+    node_dirs | while IFS= read -r _sf_d; do
+      [ -n "$_sf_d" ] || continue
+      for _sf_f in "$_sf_d"/runtime/host/units/vibem-run-*.json; do
+        [ -f "$_sf_f" ] || continue
+        case "$(basename "$_sf_f" .json)" in *[!a-z0-9-]*) ;; *) printf '%s\n' "$_sf_f" ;; esac
+      done
+    done
+  }
+  # Stops the host-runtime sessions of this install (VM-2922): transient units vibem-run-* that outlive the services, so
+  # that a restarted node takes them over again. Only units with a state file in this install's node data; sessions of
+  # another install on the machine go on. By name and ActiveState, not LoadState: after a daemon-reload a running unit
+  # can be `error` (VM-2889). The state files stay for a reinstall, whose node then reports how the sessions ended.
+  stop_sessions() {
+    _ss_units=""
+    while IFS= read -r _ss_f; do
+      [ -n "$_ss_f" ] || continue
+      _ss_u="$(basename "$_ss_f" .json)"
+      case " $_ss_units " in *" $_ss_u "*) ;; *) _ss_units="$_ss_units $_ss_u" ;; esac
+    done <<EOF
+$(session_files)
+EOF
+    [ -n "$_ss_units" ] || return 0
+    _ss_left="$(sessions_running $_ss_units)"
+    if [ -n "$_ss_left" ]; then
+      echo "stopping the running sessions:$_ss_left"
+      for _ss_u in $_ss_left; do systemctl stop --no-block "$_ss_u.service" >/dev/null 2>&1 || true; done
+      # 10 s to end by themselves, then SIGKILL.
+      _ss_i=0
+      while [ "$_ss_i" -lt 20 ]; do
+        _ss_left="$(sessions_running $_ss_left)"
+        [ -n "$_ss_left" ] || break
+        if [ "$_ss_i" -ge 10 ]; then
+          for _ss_u in $_ss_left; do
+            systemctl kill --signal=SIGKILL "$_ss_u.service" >/dev/null 2>&1 || true
+            systemctl stop --no-block "$_ss_u.service" >/dev/null 2>&1 || true
+          done
+        fi
+        sleep 1
+        _ss_i=$((_ss_i + 1))
+      done
+      _ss_left="$(sessions_running $_ss_left)"
+      for _ss_u in $_ss_left; do
+        echo "warning: the session $_ss_u still runs (systemctl kill --signal=SIGKILL $_ss_u.service)" >&2
+        failed=1
+      done
+    fi
+    for _ss_u in $_ss_units; do
+      case " $_ss_left " in *" $_ss_u "*) continue ;; esac
+      systemctl reset-failed "$_ss_u.service" >/dev/null 2>&1 || true
+      # Passwordless sudo of a session with full machine access (VM-36).
+      rm -f "$sudoersdir/vibem-full-$_ss_u"
+    done
+  }
+  # Which of the units run; one that systemd gives no answer about counts as running.
+  sessions_running() {
+    for _sr_u in "$@"; do
+      case "$(systemctl show -p ActiveState "$_sr_u.service" 2>/dev/null)" in
+        ActiveState=inactive | ActiveState=failed) ;;
+        *) printf ' %s' "$_sr_u" ;;
+      esac
+    done
+  }
+
+  # macOS (VM-2937): a session is a process group of its own, which launchd does not end with the service. Its number is
+  # in the state file with the boot and start time of its leader, and is trusted only while that process still leads the
+  # group: numbers are given out again (the check of ownGroup in packages/node/src/host/darwin.ts).
+  group_alive() { kill -s 0 -- "-$1" 2>/dev/null; }
+  # group_of <pgid> <boot> <start>: own, other (a later process has the number) or unknown
+  group_of() {
+    [ -n "$3" ] || { echo unknown; return 0; }
+    [ "$(sysctl -n kern.bootsessionuuid 2>/dev/null || true)" = "$2" ] || { echo other; return 0; }
+    # shellcheck disable=SC2005,SC2046,SC2116 # squeezes the blanks
+    _go_t="$(echo $(LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null))"
+    [ -n "$_go_t" ] || { echo unknown; return 0; }
+    _go_t="$(LC_ALL=C TZ=UTC date -j -f '%a %b %d %T %Y' "$_go_t" +%s 2>/dev/null)" || { echo unknown; return 0; }
+    # One second of tolerance: some `ps` compute the start time from the uptime.
+    _go_d=$((_go_t - $3))
+    if [ "$_go_d" -ge -1 ] && [ "$_go_d" -le 1 ]; then echo own; else echo other; fi
+  }
+  mac_stop_sessions() {
+    _mg_own=""
+    while IFS= read -r _mg_f; do
+      [ -n "$_mg_f" ] || continue
+      _mg_u="$(basename "$_mg_f" .json)"
+      # The end of the file: "pgid":N[,"leader":{"boot":"…","startedAt":N}]} (the labels come before it).
+      _mg_s="$(sed -n -e 's/.*"pgid":\([0-9][0-9]*\)}$/\1||/p' \
+        -e 's/.*"pgid":\([0-9][0-9]*\),"leader":{"boot":"\([^"]*\)","startedAt":\([0-9][0-9]*\)}}$/\1|\2|\3/p' "$_mg_f")"
+      _mg_g="${_mg_s%%|*}"
+      # 0 and 1 are no session: kill would reach this script's own group, or everything.
+      if [ -n "$_mg_g" ] && [ "$_mg_g" -gt 1 ] && group_alive "$_mg_g"; then
+        _mg_s="${_mg_s#*|}"
+        case "$(group_of "$_mg_g" "${_mg_s%%|*}" "${_mg_s#*|}")" in
+          own)
+            case "$_mg_own " in *" $_mg_u:"*) ;; *) _mg_own="$_mg_own $_mg_u:$_mg_g" ;; esac
+            continue
+            ;;
+          unknown)
+            echo "note: process group $_mg_g may be left of the session $_mg_u, but that is not certain: it goes on" \
+              "(ps -A -o pgid,pid,command shows it; kill -KILL -- -$_mg_g ends it)"
+            continue
+            ;;
+        esac
+      fi
+      rm -f "$sudoersdir/vibem-full-$_mg_u" 2>/dev/null || true
+    done <<EOF
+$(session_files)
+EOF
+    [ -n "$_mg_own" ] || return 0
+    _mg_names=""
+    for _mg_e in $_mg_own; do _mg_names="$_mg_names ${_mg_e%:*}"; done
+    echo "stopping the running sessions:$_mg_names"
+    for _mg_e in $_mg_own; do kill -s INT -- "-${_mg_e#*:}" 2>/dev/null || true; done
+    # 10 s to end by themselves, then SIGKILL, also for what an ended session left in its group.
+    _mg_left="$_mg_own"
+    _mg_i=0
+    while [ "$_mg_i" -lt 15 ]; do
+      _mg_now=""
+      for _mg_e in $_mg_left; do if group_alive "${_mg_e#*:}"; then _mg_now="$_mg_now $_mg_e"; fi; done
+      _mg_left="$_mg_now"
+      [ -n "$_mg_left" ] || break
+      if [ "$_mg_i" -ge 10 ]; then
+        for _mg_e in $_mg_left; do kill -s KILL -- "-${_mg_e#*:}" 2>/dev/null || true; done
+      fi
+      sleep 1
+      _mg_i=$((_mg_i + 1))
+    done
+    for _mg_e in $_mg_own; do
+      case "$_mg_left " in
+        *" $_mg_e "*)
+          echo "warning: the session ${_mg_e%:*} still runs (kill -KILL -- -${_mg_e#*:})" >&2
+          failed=1
+          ;;
+        *) rm -f "$sudoersdir/vibem-full-${_mg_e%:*}" 2>/dev/null || true ;;
+      esac
+    done
+  }
+
+  # The Docker socket the services use: DOCKER_HOST of their settings or plist, else the default one. Not that of the
+  # shell this runs in, which may be another machine's.
+  service_docker_host() {
+    {
+      cat "$etc/vibemachine.env" "$etc/vibemachine-node.env" 2>/dev/null | sed -n 's/^DOCKER_HOST=//p'
+      if [ "$mac" = 1 ]; then
+        for _dh_u in $units; do
+          _dh="$unitdir/$(mac_label "$_dh_u").plist"
+          if [ -f "$_dh" ] && ! others "$_dh" >/dev/null; then
+            sed -n 's#.*<key>DOCKER_HOST</key><string>\(.*\)</string>.*#\1#p' "$_dh"
+          fi
+        done
+      fi
+      echo unix:///var/run/docker.sock
+    } | sed '/^$/d' | head -n1
+  }
+  # Which of the containers run (or are paused).
+  containers_running() {
+    _cr_all=" $(docker ps -q --no-trunc 2>/dev/null | tr '\n' ' ') "
+    for _cr_c in "$@"; do
+      case "$_cr_all" in *" $_cr_c "*) printf ' %s' "$_cr_c" ;; esac
+    done
+  }
+  # Containers of this install's node outlive the services too (VM-2937): a restarted node takes its runs over again.
+  # Only those with this node's id, which is in node.json (a joined node) or node-id (the node in a master); others with
+  # VibeMachine's label may be another install's and are named. Without --purge the stopped containers stay for a
+  # reinstall, whose node then reports how the runs ended.
+  stop_containers() {
+    _sc_all="docker ps -a --filter label=vibem.managed=true"
+    _sc_ids="$(node_dirs | while IFS= read -r _sc_d; do
+      [ -n "$_sc_d" ] || continue
+      # printf: a file may end without a newline.
+      printf '%s\n' "$(sed -n 's/.*"node_id": *"\([0-9A-Z]*\)".*/\1/p' "$_sc_d/node.json" 2>/dev/null)"
+      printf '%s\n' "$(sed -n 's/^\([0-9A-Z]*\)$/\1/p' "$_sc_d/node-id" 2>/dev/null)"
+    done | sed '/^$/d' | sort -u)"
+    # A master alone starts no containers.
+    [ -n "$_sc_ids" ] || [ "$inst_role" != master ] || return 0
+    if ! command -v docker >/dev/null 2>&1 || ! docker ps -q >/dev/null 2>&1; then
+      if [ -S "${DOCKER_HOST#unix://}" ]; then
+        echo "note: could not ask Docker for the run containers that are left: $_sc_all"
+      fi
+      return 0
+    fi
+    _sc_own=""
+    for _sc_n in $_sc_ids; do
+      for _sc_c in $(docker ps -aq --no-trunc --filter label=vibem.managed=true --filter "label=vibem.node=$_sc_n"); do
+        # A container also gets the labels of its image: one started by hand from an image that a run built is not the
+        # node's. An image that is gone may have been one; only a run's test containers come from such images.
+        _sc_i="$(docker inspect -f '{{.Image}}' "$_sc_c" 2>/dev/null)" || continue
+        if _sc_l="$(docker image inspect -f '{{index .Config.Labels "vibem.node"}}' "$_sc_i" 2>/dev/null)"; then
+          [ -z "$_sc_l" ] || continue
+        elif [ "$(docker inspect -f '{{index .Config.Labels "vibem.kind"}}' "$_sc_c" 2>/dev/null)" = test_stack ]; then
+          continue
+        fi
+        _sc_own="$_sc_own $_sc_c"
+      done
+    done
+    if [ -n "$_sc_own" ]; then
+      _sc_run="$(containers_running $_sc_own)"
+      if [ -n "$_sc_run" ]; then
+        echo "stopping the running containers of this node:$(docker inspect -f '{{.Name}}' $_sc_run 2>/dev/null |
+          sed 's#^/# #' | tr -d '\n')"
+        docker stop -t 10 $_sc_run >/dev/null 2>&1 || true
+      fi
+      if [ "$purge" = 1 ]; then docker rm -f -v $_sc_own >/dev/null 2>&1 || true; fi
+      for _sc_c in $(containers_running $_sc_own); do
+        echo "warning: the container $_sc_c still runs (docker rm -f $_sc_c)" >&2
+        failed=1
+      done
+    fi
+    if [ -n "$(docker ps -q --filter label=vibem.managed=true 2>/dev/null)" ]; then
+      echo "note: other containers with VibeMachine's label still run, maybe another install's: $_sc_all"
+    fi
+  }
+
   # A service user this install created goes with --purge (VM-670); a user that existed before is never removed.
   created_user=""
   created_run_user=""
-  if [ -f "$etc/install.conf" ] && [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$etc/install.conf" | head -n1)" = 1 ]; then
-    created_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
+  if [ -n "$conf" ]; then
+    if [ "$(conf_get USER_CREATED)" = 1 ]; then created_user="$(conf_get USER)"; fi
+    created_run_user="$(conf_get RUN_USER_CREATED)"
   fi
-  if [ -f "$etc/install.conf" ]; then
-    created_run_user="$(sed -n 's/^VIBEM_INSTALL_RUN_USER_CREATED=//p' "$etc/install.conf" | head -n1)"
-  fi
+  # Another install on the machine can share the service and command directories (VM-2875): a service or command file is
+  # its own when the program it starts is in another app directory. One that names none goes, as an own one.
+  # program_of <file>: the program a unit, a command wrapper, or the wrapper a plist runs starts
+  program_of() {
+    case "$1" in
+      *.plist)
+        _po="$(sed -n 's#.*<string>\(/.*/vibem-[a-z]*\)</string>.*#\1#p' "$1" | head -n1)"
+        if [ -f "$_po" ]; then program_of "$_po"; fi
+        ;;
+      *) sed -n -e 's/^ExecStart=//p' -e "s/^exec '\([^']*\)'.*/\1/p" "$1" | head -n1 ;;
+    esac
+  }
+  others() {
+    [ -f "$1" ] || return 1
+    _ot="$(program_of "$1")"
+    case "$_ot" in */current/*) _ot="${_ot%%/current/*}" ;; */releases/*) _ot="${_ot%%/releases/*}" ;; *) return 1 ;; esac
+    [ "$(real_dir "$_ot")" != "$(real_dir "$prefix")" ] || return 1
+    echo "kept $1: it belongs to the install in $_ot"
+  }
+  # The users the kept services need (VM-2964): the one each runs as and, for a root service with host runs, the
+  # host-run user this install created. --purge leaves them.
+  kept_users=" "
+  keep_users_of() {
+    _ku="$(sed -n -e 's/^User=//p' -e 's#.*<key>UserName</key><string>\(.*\)</string>.*#\1#p' "$1" | head -n1)"
+    kept_users="$kept_users${_ku:-root} "
+    [ "${_ku:-root}" = root ] && [ -n "$created_run_user" ] || return 0
+    case "$1" in
+      *.plist) _ke="$(named_etc "$(sed -n 's#.*<string>\(/.*/vibem-[a-z]*\)</string>.*#\1#p' "$1" | head -n1)")" ;;
+      *) _ke="$(named_etc "$1")" ;;
+    esac
+    if [ -z "$_ke" ] || ! grep -qs '^VIBEM_HOST_RUNTIME=off' "$_ke/vibemachine.env" "$_ke/vibemachine-node.env"; then
+      kept_users="$kept_users$created_run_user "
+    fi
+  }
+  user_stays() {
+    case "$kept_users" in *" $1 "*) ;; *) return 1 ;; esac
+    echo "kept system user $1: a service of another install needs it; remove it by hand after that one"
+  }
+  svc_docker="$(service_docker_host)" # before the plists go
   for u in $units; do
+    if [ "$mac" = 1 ]; then _uf="$unitdir/$(mac_label "$u").plist"; else _uf="$unitdir/$u.service"; fi
+    if others "$_uf"; then
+      keep_users_of "$_uf"
+      continue
+    fi
     if [ "$mac" = 1 ]; then
       mac_stop "$u"
       rm -f "$unitdir/$(mac_label "$u").plist"
@@ -232,15 +603,57 @@ if [ "$uninstall" = 1 ]; then
     fi
     rm -f "$unitdir/$u.service"
   done
+  # After the services: a running node would start new ones.
+  if [ "$mac" = 1 ]; then mac_stop_sessions; elif systemd_up; then stop_sessions; fi
+  if ! (
+    unset DOCKER_CONTEXT
+    export DOCKER_HOST="$svc_docker"
+    stop_containers
+    [ "$failed" = 0 ]
+  ); then failed=1; fi
   if [ "$mac" = 0 ] && systemd_up; then systemctl daemon-reload || true; fi
   for c in vibem vibem-master vibem-node; do
     # Only our own wrappers.
-    if [ -f "$bin/$c" ] && grep -q 'VibeMachine native install' "$bin/$c" 2>/dev/null; then rm -f "$bin/$c"; fi
+    if [ -f "$bin/$c" ] && grep -q 'VibeMachine native install' "$bin/$c" 2>/dev/null; then
+      others "$bin/$c" || rm -f "$bin/$c"
+    fi
   done
-  rm -rf "$prefix"
-  rm -f "$etc/install.conf"
-  if [ "$purge" = 1 ]; then
-    rm -rf "$data" "$etc"
+  # The app: what install.sh and self-update made in <prefix>, by name (VM-2371: it may hold other files, or the data).
+  remove "$prefix/releases"
+  for l in current previous current.new previous.new; do
+    if [ -L "$prefix/$l" ]; then rm -f "$prefix/$l"; fi
+  done
+  if [ "$purge" = 0 ]; then
+    remove_empty "$prefix"
+    # The paths stay on record for a later --purge, under a name that no longer says "installed here".
+    if [ "$conf" = "$etc/install.conf" ]; then mv -f "$conf" "$etc/uninstalled.conf"; fi
+  else
+    # Data that the settings file puts elsewhere was moved there by hand: named, not removed.
+    for f in "$etc/vibemachine.env" "$etc/vibemachine-node.env"; do
+      [ -f "$f" ] || continue
+      for d in $(sed -n -e 's/^VIBEM_DATA_DIR=//p' -e 's/^VIBEM_NODE_DATA=//p' "$f"); do
+        case "$d" in "$data"/*) ;; *) if [ -e "$d" ]; then echo "note: $f names $d, outside $data: it stays, remove it by hand"; fi ;; esac
+      done
+    done
+    if [ "$inst_role" != node ]; then remove "$data/master"; fi
+    remove "$data/node"
+    rm -f "$data/logs/vibemachine-master.log" "$data/logs/vibemachine-node.log"
+    if [ -d "$data/logs" ]; then rmdir "$data/logs" 2>/dev/null || true; fi
+    # <data> is the home of the service user this install created: what its programs keep in a home directory.
+    if [ -n "$created_user" ] && [ "$created_user" != root ]; then
+      for h in .cache .config .local .npm .docker .gitconfig Library; do
+        [ -e "$data/$h" ] || continue
+        if [ -n "$(find "$data/$h" -prune -user "$created_user" 2>/dev/null)" ]; then remove "$data/$h"; fi
+      done
+    fi
+    rm -f "$etc/vibemachine.env" "$etc/vibemachine-node.env" "$etc/install.conf" "$etc/uninstalled.conf"
+    # Twice: one of them may be inside another.
+    for _ in 1 2; do rmdir "$data" "$etc" "$prefix" 2>/dev/null || true; done
+    remove_empty "$data"
+    remove_empty "$etc"
+    remove_empty "$prefix"
+    if [ -n "$created_user" ] && user_stays "$created_user"; then created_user=""; fi
+    if [ -n "$created_run_user" ] && user_stays "$created_run_user"; then created_run_user=""; fi
     # macOS: the hidden users this install created (the service user, the host-run user vibem).
     if [ "$mac" = 1 ]; then
       for cu in $created_user $created_run_user; do
@@ -258,6 +671,15 @@ if [ "$uninstall" = 1 ]; then
         rmdir "$HOME/Library/VibeMachine-native" 2>/dev/null || true
       fi
     fi
+    # The host-run user (VM-2711), with the home useradd made for it.
+    if [ "$mac" = 0 ] && [ -n "$created_run_user" ] && [ "$created_run_user" != root ] &&
+      id "$created_run_user" >/dev/null 2>&1; then
+      if userdel -r "$created_run_user" 2>/dev/null || ! id "$created_run_user" >/dev/null 2>&1; then
+        echo "removed system user $created_run_user"
+      else
+        echo "warning: could not remove the system user $created_run_user (userdel -r $created_run_user)" >&2
+      fi
+    fi
     if [ -n "$created_user" ] && [ "$created_user" != root ] && id "$created_user" >/dev/null 2>&1; then
       if { command -v userdel >/dev/null 2>&1 && userdel "$created_user"; } ||
         { command -v deluser >/dev/null 2>&1 && deluser "$created_user" 2>/dev/null; }; then
@@ -270,6 +692,9 @@ if [ "$uninstall" = 1 ]; then
         echo "warning: could not remove the system user $created_user (userdel $created_user)" >&2
       fi
     fi
+  fi
+  [ "$failed" = 0 ] || die "VibeMachine was not removed completely (see the warnings above)"
+  if [ "$purge" = 1 ]; then
     echo "VibeMachine removed with its data and settings."
   else
     echo "VibeMachine removed; data in $data and settings in $etc were kept (--purge removes them)."
@@ -302,6 +727,8 @@ if [ "$mac" = 1 ] && [ "$uid" != 0 ] && [ -n "$user" ] && [ "$user" != "$(id -un
   die "--user $user needs root on macOS (sudo: LaunchDaemons); without root the services run as $(id -un)"
 fi
 case "$port" in *[!0-9]* | '') die "--port must be a number" ;; esac
+health_timeout="${VIBEM_INSTALL_HEALTH_TIMEOUT:-180}"
+case "$health_timeout" in *[!0-9]*) die "VIBEM_INSTALL_HEALTH_TIMEOUT must be a number of seconds" ;; esac
 if [ -n "$memory_max" ] && ! printf '%s' "$memory_max" | grep -Eqx '[0-9]+[KMGT]?|[0-9]+%|infinity'; then
   die "--memory-max takes a systemd size (1536M, 2G, 50%) or infinity"
 fi
@@ -371,14 +798,18 @@ fi
 
 # ── Service user ────────────────────────────────────────────────────────────
 # An upgrade keeps the user of this install unless --user says otherwise: its install.conf, else the unit of its own
-# role (another role's unit in the same unit dir must not decide it: a node install flipped to root, VM-20).
+# role (another role's unit in the same unit dir must not decide it: a node install flipped to root, VM-20). So does an
+# install after an --uninstall that kept the data, from uninstalled.conf (VM-2938): the data is that user's, and --purge
+# must still know which users install.sh created.
+prev_conf="$etc/install.conf"
+[ -f "$prev_conf" ] || prev_conf="$etc/uninstalled.conf"
 prev_user=""
 prev_created=0
-if [ -f "$etc/install.conf" ]; then
-  prev_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
-  [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$etc/install.conf" | head -n1)" = 1 ] && prev_created=1
+if [ -f "$prev_conf" ]; then
+  prev_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$prev_conf" | head -n1)"
+  [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$prev_conf" | head -n1)" = 1 ] && prev_created=1
   # An upgrade keeps an explicit --memory-max of an earlier install (VM-672).
-  if [ -z "$memory_max" ]; then memory_max="$(sed -n 's/^VIBEM_INSTALL_MEMORY_MAX=//p' "$etc/install.conf" | head -n1)"; fi
+  if [ -z "$memory_max" ]; then memory_max="$(sed -n 's/^VIBEM_INSTALL_MEMORY_MAX=//p' "$prev_conf" | head -n1)"; fi
 fi
 if [ -z "$user" ]; then user="$prev_user"; fi
 # macOS without root: the services are this user's LaunchAgents.
@@ -468,11 +899,23 @@ else
   host_runtime_line=""
 fi
 # macOS root services with host runs (VM-2167): the sessions run as the hidden user vibem, created here.
-run_user_created="$(sed -n 's/^VIBEM_INSTALL_RUN_USER_CREATED=//p' "$etc/install.conf" 2>/dev/null | head -n1)"
+run_user_created="$(sed -n 's/^VIBEM_INSTALL_RUN_USER_CREATED=//p' "$prev_conf" 2>/dev/null | head -n1)"
 if [ "$mac" = 1 ] && [ "$user" = root ] && [ "$allow_root_runs" = 1 ] && ! id vibem >/dev/null 2>&1; then
   mac_create_user vibem /var/empty
   echo "created system user vibem (host runs of root services)"
   run_user_created=vibem
+fi
+# Linux root services with host runs (VM-2711): the node starts no host run without its run user vibem. One that the
+# settings name instead (VIBEM_HOST_RUN_USER) is the owner's.
+if [ "$mac" = 0 ] && [ "$user" = root ] && [ "$allow_root_runs" = 1 ] && ! id vibem >/dev/null 2>&1 &&
+  ! grep -qs '^VIBEM_HOST_RUN_USER=.' "$etc/vibemachine.env" "$etc/vibemachine-node.env"; then
+  if command -v useradd >/dev/null 2>&1; then
+    useradd --system --create-home vibem
+    echo "created system user vibem (host runs of root services)"
+    run_user_created=vibem
+  else
+    echo "note: no useradd here: create the system user vibem, host runs need it"
+  fi
 fi
 # A Mac's Docker (Docker Desktop, OrbStack, Colima) is reached through the docker context's socket when that is not
 # the default /var/run/docker.sock (Colima); the services get it as DOCKER_HOST.
@@ -515,11 +958,44 @@ VIBEM_LOG_LEVEL=info
 $host_runtime_line
 EOF
     umask 022
-    chown "root:$group" "$etc/vibemachine.env" 2>/dev/null || true
     chmod 0640 "$etc/vibemachine.env"
   fi
   if ! grep -q '^VIBEM_INSTALL_KIND=' "$etc/vibemachine.env"; then
     echo 'VIBEM_INSTALL_KIND=native' >>"$etc/vibemachine.env"
+  fi
+  # How run containers and other nodes reach the master and its built-in git (VM-2906): without it they are told
+  # 127.0.0.1, which in a container is the container. Written once, also into the settings of an older install; a
+  # master that listens on one address only names that one itself. A Mac without Docker has host runs only: they keep
+  # 127.0.0.1, which survives a change of network.
+  if ! grep -q '^VIBEM_RUN_MASTER_URL=' "$etc/vibemachine.env"; then
+    run_url="${VIBEM_RUN_MASTER_URL:-}"
+    listen="$(sed -n 's/^VIBEM_HOST=//p' "$etc/vibemachine.env" | tail -n1)"
+    case "$listen" in '' | 0.0.0.0 | ::) wildcard=1 ;; *) wildcard=0 ;; esac
+    if [ -z "$run_url" ] && [ "$wildcard" = 1 ]; then
+      if [ "$mac" = 0 ]; then
+        run_host="$(lan_address)"
+      elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+        run_host="$(mac_lan_address)"
+      else
+        run_host=""
+      fi
+      run_port="$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | tail -n1)"
+      if [ -n "$run_host" ]; then
+        run_url="http://$run_host:${run_port:-3100}"
+      elif [ "$mac" = 0 ]; then
+        echo "note: no LAN address found: run containers cannot reach the master until VIBEM_RUN_MASTER_URL=http://<this" \
+          "machine's address>:${run_port:-3100} is in $etc/vibemachine.env (then restart the master)."
+      fi
+    fi
+    if [ -n "$run_url" ]; then
+      # A settings file edited by hand may end without a newline.
+      [ -z "$(tail -c 1 "$etc/vibemachine.env")" ] || echo >>"$etc/vibemachine.env"
+      cat >>"$etc/vibemachine.env" <<EOF
+# How run containers and other nodes reach this master; change it when this machine's address changes.
+VIBEM_RUN_MASTER_URL=$run_url
+EOF
+      echo "run containers reach the master at $run_url (VIBEM_RUN_MASTER_URL in $etc/vibemachine.env)"
+    fi
   fi
 fi
 if [ "$node_role" = 1 ]; then
@@ -539,7 +1015,6 @@ $node_home_line
 $host_runtime_line
 EOF
     umask 022
-    chown "root:$group" "$etc/vibemachine-node.env" 2>/dev/null || true
     chmod 0640 "$etc/vibemachine-node.env"
   fi
 fi
@@ -553,6 +1028,15 @@ if [ "$allow_root_runs" = 1 ]; then
     fi
   done
 fi
+
+# The service user reads the settings through its group (the commands below, and on macOS the services, run as it). On
+# every install: an upgrade may have moved it to another user (VM-2379).
+for f in "$etc/vibemachine.env" "$etc/vibemachine-node.env"; do
+  if [ -f "$f" ]; then
+    chown "root:$group" "$f" 2>/dev/null || true
+    chmod g+r "$f"
+  fi
+done
 
 # Where this install lives, for `vibem self-update` (task VM-583); rewritten by every install.
 cat >"$etc/install.conf" <<EOF
@@ -573,6 +1057,7 @@ VIBEM_INSTALL_OS=$this_os
 VIBEM_INSTALL_RUN_USER_CREATED=$run_user_created
 EOF
 chmod 0644 "$etc/install.conf"
+rm -f "$etc/uninstalled.conf"
 
 # ── Commands ────────────────────────────────────────────────────────────────
 mkdir -p "$bin"
@@ -581,7 +1066,11 @@ wrapper() {
   {
     echo '#!/bin/sh'
     echo "# VibeMachine native install ($2): $1"
-    if [ "$2" != - ]; then echo "if [ -r '$2' ]; then set -a; . '$2'; set +a; fi"; fi
+    if [ "$2" != - ]; then
+      echo "if [ -r '$2' ]; then set -a; . '$2'; set +a"
+      # Without its settings it would look for the data in the wrong place (VM-2379).
+      echo "elif [ -e '$2' ]; then echo \"$1: cannot read the settings $2 as \$(id -un): run it as root or as the service user $user\" >&2; exit 1; fi"
+    fi
     if [ -n "${4:-}" ]; then echo "export $4"; fi
     echo "exec '$node_bin' '$3' \"\$@\""
   } >"$bin/$1"
@@ -593,7 +1082,33 @@ node_entry="$app/master/node_modules/@vibem/node/dist/bin.js"
 if [ "$node_role" = 1 ]; then wrapper vibem-node "$etc/vibemachine-node.env" "$node_entry"; fi
 
 # ── Join (role node) ────────────────────────────────────────────────────────
-if [ "$node_role" = 1 ] && [ ! -f "$data/node/node.json" ]; then
+# A kept data dir holds the identity of a node that was removed or moved (VM-2465): another token than the one it came
+# from joins again; the same one (a re-run of the install line) goes on. An identity from before VM-2465 names no token.
+node_conf="$data/node/node.json"
+join=0
+if [ "$node_role" = 1 ]; then
+  if [ ! -f "$node_conf" ]; then
+    join=1
+  elif [ -n "$join_token" ]; then
+    used="$(sed -n 's/.*"join_token_sha256": *"\([0-9a-f]*\)".*/\1/p' "$node_conf" | head -n1)"
+    if command -v sha256sum >/dev/null 2>&1; then
+      given="$(printf %s "$join_token" | sha256sum | cut -d' ' -f1)"
+    else
+      # macOS before 15 has no sha256sum.
+      given="$(printf %s "$join_token" | shasum -a 256 | cut -d' ' -f1)"
+    fi
+    if [ -z "$used" ]; then
+      echo "note: going on as the node stored in $node_conf; to join with a new token instead, delete that file and run this again" >&2
+    elif [ "$used" != "$given" ]; then
+      join=1
+      if [ -z "$master_url" ]; then
+        master_url="$(sed -n 's/.*"master": *"\([^"]*\)".*/\1/p' "$node_conf" | head -n1)"
+      fi
+      echo "new join token: joining $master_url again instead of going on as the node stored in $node_conf"
+    fi
+  fi
+fi
+if [ "$join" = 1 ]; then
   set -- join --master "$master_url"
   if [ -n "$ca_sha" ]; then set -- "$@" --ca-sha256 "$ca_sha"; fi
   if [ -n "$node_name" ]; then set -- "$@" --name "$node_name"; fi
@@ -701,6 +1216,11 @@ plist() {
     done
     echo '  </dict>'
     echo "  <key>WorkingDirectory</key><string>$(xml "$data")</string>"
+    # Without the key a job is for Aqua (GUI) sessions only, and launchd refuses it in user/<uid> (VM-2951). Not both
+    # types: a later login would start a second copy next to the one in user/<uid>.
+    case "$(mac_domain "$1")" in
+      user/*) echo '  <key>LimitLoadToSessionType</key><string>Background</string>' ;;
+    esac
     echo '  <key>RunAtLoad</key><true/>'
     echo '  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>'
     echo '  <key>ThrottleInterval</key><integer>5</integer>'
@@ -762,8 +1282,9 @@ fi
 services_up() { if [ "$mac" = 1 ]; then command -v launchctl >/dev/null 2>&1; else systemd_up; fi; }
 if [ "$start" = 1 ] && services_up; then
   if [ "$mac" = 1 ]; then
-    domain="$(mac_domain)"
     for u in $installed; do
+      # Before the stop: the domain the plist was written for.
+      domain="$(mac_domain "$u")"
       # bootout + bootstrap: starts a new install, restarts an upgraded one on the new release and its new plist.
       mac_stop "$u"
       launchctl enable "$domain/$(mac_label "$u")" >/dev/null 2>&1 || true
@@ -782,24 +1303,33 @@ if [ "$start" = 1 ] && services_up; then
     # The port of the settings file: an upgrade keeps the installed one whatever --port says.
     port="$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | head -n1)"
     port="${port:-3100}"
+    # The first start of a new release may copy and migrate the database before the master listens.
     ok=0
-    for _ in $(seq 60); do
+    [ "$health_timeout" != 0 ] || ok=skipped
+    waited=0
+    while [ "$ok" = 0 ] && [ "$waited" -lt "$health_timeout" ]; do
       if "$node_bin" -e "fetch('http://127.0.0.1:$port/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"; then
         ok=1
         break
       fi
       sleep 1
+      waited=$((waited + 1))
     done
-    if [ "$ok" != 1 ]; then
-      if [ "$mac" = 1 ]; then die "the master did not become healthy (tail $data/logs/vibemachine-master.log)"; fi
-      die "the master did not become healthy (journalctl -u vibemachine-master)"
+    if [ "$ok" = 0 ]; then
+      why="the master did not become healthy in $health_timeout s"
+      if [ "$mac" = 1 ]; then die "$why (tail $data/logs/vibemachine-master.log)"; fi
+      die "$why (journalctl -u vibemachine-master)"
     fi
   fi
-  echo "VibeMachine $version ($role) installed and running."
+  if [ "${ok:-1}" = skipped ]; then
+    echo "VibeMachine $version ($role) installed and started."
+  else
+    echo "VibeMachine $version ($role) installed and running."
+  fi
 elif [ "$mac" = 1 ]; then
   echo "VibeMachine $version ($role) installed (--no-start):"
   for u in $installed; do
-    echo "  start it with: launchctl bootstrap $(mac_domain) $unitdir/$(mac_label "$u").plist"
+    echo "  start it with: launchctl bootstrap $(mac_domain "$u") $unitdir/$(mac_label "$u").plist"
   done
 else
   echo "VibeMachine $version ($role) installed. systemd is not running here (or --no-start):"
@@ -824,6 +1354,9 @@ elif ! command -v docker >/dev/null 2>&1; then
   elif [ "$allow_root_runs" = 0 ] && grep -qx 'VIBEM_HOST_RUNTIME=off' "$etc/vibemachine.env" "$etc/vibemachine-node.env" 2>/dev/null; then
     echo "note: no Docker here and host-runtime runs are off for root services: install Docker Engine, or re-run" \
       "install.sh with --allow-root-runs."
+  elif [ "$role" != master ]; then
+    echo "note: no Docker here: only runs with runtime host start (project setting runtime.dev, runtime.test," \
+      "runtime.merge); their tools are installed on this machine itself, see docs/INSTALL-NATIVE.md."
   fi
 fi
 if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
@@ -855,4 +1388,21 @@ if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
   else
     echo "The one-time setup code is in the master log: journalctl -u vibemachine-master | grep 'Setup code:'"
   fi
+fi
+if [ "$master_role" = 1 ]; then
+  # The repair commands for when the web UI is out of reach (VM-2880), as on its "Cannot reach the master" page. They
+  # run as the service user: doctor compares the owner of the data with who runs it.
+  as=""
+  as_user=""
+  if [ "$uid" = 0 ]; then
+    as="sudo "
+    if [ "$user" = root ]; then as_user="sudo "; else as_user="sudo -u $user "; fi
+  fi
+  echo "If the master does not answer:"
+  if [ "$mac" = 1 ]; then
+    echo "  read its log:         ${as}tail -n 100 $data/logs/vibemachine-master.log"
+  else
+    echo "  read its log:         ${as}journalctl -u vibemachine-master -n 100"
+  fi
+  echo "  check and repair it:  $as_user$bin/vibem-master doctor --fix"
 fi

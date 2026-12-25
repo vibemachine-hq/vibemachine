@@ -14,7 +14,6 @@ import {
   CircleDot,
   Diamond,
   Layers,
-  ListChevronsUpDown,
   Loader2,
   Lock,
   Paperclip,
@@ -22,21 +21,13 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { chatRequestAnswerLines, type ChatRequestMessageVerb } from '@vibem/shared';
 import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../lib/api.js';
 import { notLiveMark, useEventListener, useLiveState, useResync } from '../lib/events.js';
+import { useFitHeight } from '../ui/fitHeight.js';
+import { formatSize } from '../ui/attachmentsModel.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, plural, tokens, usd } from '../ui/format.js';
 import { Chip, Pill, SCROLL_FADE } from '../ui/kit.js';
@@ -137,6 +128,7 @@ export function useRunTranscript(runId: string, live: boolean, fetchPage?: Fetch
 export function RunTranscript({
   runId,
   live,
+  ended = false,
   boxed = false,
   fit = false,
   empty,
@@ -145,11 +137,13 @@ export function RunTranscript({
 }: {
   runId: string;
   live: boolean;
+  /** The run is over (not asleep): messages it never got are marked (VM-2631). */
+  ended?: boolean;
   /** Simple mode's run page (VM-2201): see {@link TranscriptView}'s `lean`. */
   lean?: boolean;
   /**
    * The run's node stopped reporting (VM-1233): the transcript stays subscribed (it catches up once the node is back),
-   * but the toolbar shows a still "node offline" mark instead of the pulsing "live" dot.
+   * but the toolbar drops the pulsing "live" dot; the run page's header says that the node is offline (VM-2743).
    */
   offline?: boolean;
   boxed?: boolean;
@@ -166,10 +160,10 @@ export function RunTranscript({
   const blocks = useMemo(
     () =>
       withCompactionState(
-        mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [], delivery.data?.items)),
+        mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [], delivery.data?.items, ended)),
         live,
       ),
-    [snap, inputs.data, delivery.data, live],
+    [snap, inputs.data, delivery.data, live, ended],
   );
   return (
     <TranscriptView
@@ -239,7 +233,7 @@ interface ToolbarProps {
   /** Live, but the node does not report (VM-1233): no pulsing dot. */
   offline?: boolean;
   stats: ReturnType<typeof statsOf>;
-  /** The chat status bar's form (task VM-76): a segmented control (a select on phones), icon toggle, stats popover. */
+  /** The chat status bar's form (task VM-76): a segmented control (a select on phones), stats popover; Expand all is in the chat's ⋯ menu. */
   compact?: boolean;
   /** Simple mode's chat (VM-2203): no filter, Expand all or stats (the chat's ⋯ menu has them); the not-live dot stays. */
   plain?: boolean;
@@ -277,11 +271,7 @@ function TranscriptToolbar({
     >
       <span className="size-1.5 rounded-full bg-yellow" aria-hidden="true" /> {mark}
     </span>
-  ) : !live ? null : offline ? (
-    <span className="inline-flex items-center gap-1 text-red" data-testid="transcript-offline">
-      <span className="size-1.5 rounded-full bg-red" aria-hidden="true" /> node offline
-    </span>
-  ) : (
+  ) : !live || offline ? null : (
     <span className="inline-flex items-center gap-1 text-green">
       <span className="size-1.5 animate-pulse rounded-full bg-green" aria-hidden="true" /> live
     </span>
@@ -355,18 +345,6 @@ function TranscriptToolbar({
             <option key={f.id} value={f.id}>{`${f.label} ${counts[f.id]}`}</option>
           ))}
         </select>
-        <button
-          type="button"
-          aria-label="Expand all tool calls"
-          aria-pressed={expandAll}
-          title={expandAll ? 'Tool calls expanded — collapse them' : 'Expand all tool calls'}
-          onClick={() => setExpandAll(!expandAll)}
-          className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md border max-md:size-11 ${
-            expandAll ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2 hover:bg-s2'
-          }`}
-        >
-          <ListChevronsUpDown size={14} aria-hidden="true" />
-        </button>
       </div>
     );
   }
@@ -396,19 +374,8 @@ function TranscriptToolbar({
           Expand all tool calls
         </Chip>
       </div>
-      <p className="flex flex-wrap items-center gap-x-2 font-mono text-[12px] text-tx3">
-        {liveDot}
-        <span>{counted}</span>
-        {/* The groups wrap separately; a separator keeps "0 tools · 0 in" readable on one line (task 398). Phones put
-            the usage on a line of its own, never starting with a separator (VM-623). */}
-        <span className="flex flex-wrap gap-x-2 max-md:basis-full">
-          <span className="max-md:hidden" aria-hidden="true">
-            ·
-          </span>
-          <span title="input / output tokens (cache read + write)">{usage}</span>
-          {stats.cost !== null ? <span>{`· ${usd(stats.cost)}`}</span> : null}
-        </span>
-      </p>
+      {/* No message or token counts (VM-2743): the chips count, usage stands under each turn. */}
+      {liveDot ? <p className="flex items-center font-mono text-[12px] text-tx3">{liveDot}</p> : null}
     </div>
   );
 }
@@ -459,6 +426,12 @@ function StatsPopover({ live, summary, children }: { live: boolean; summary: str
   );
 }
 
+/** Expand all tool calls, controlled from outside the transcript. */
+export interface ExpandAllControl {
+  on: boolean;
+  set: (on: boolean) => void;
+}
+
 export function TranscriptView({
   blocks: allBlocks,
   live = false,
@@ -474,11 +447,12 @@ export function TranscriptView({
   plain = false,
   lean = false,
   onStats,
+  onExpandAll,
 }: {
   blocks: readonly Block[];
   /**
    * Simple mode's run page (VM-2201): no session line or per-turn usage rows, tool calls collapsed (Expand all does
-   * not apply), and the toolbar without the Tools chip, Expand all and the msg / tool / token stats.
+   * not apply), and the toolbar without the Tools chip and Expand all.
    */
   lean?: boolean;
   /**
@@ -488,8 +462,10 @@ export function TranscriptView({
   plain?: boolean;
   /** The session's stats whenever they change (the chat's ⋯ menu shows them in simple mode). */
   onStats?: (stats: TranscriptStats) => void;
+  /** Whether all tool calls are expanded and its switch, for the chat's ⋯ menu (VM-2766); null once unmounted. */
+  onExpandAll?: (control: ExpandAllControl | null) => void;
   live?: boolean;
-  /** Live, but the run's node does not report (VM-1233): the toolbar says "node offline" instead of pulsing "live". */
+  /** Live, but the run's node does not report (VM-1233): the toolbar shows no "live" dot. */
   offline?: boolean;
   /** The empty text of an ended run without a transcript (default "This run has no transcript."). */
   empty?: ReactNode;
@@ -525,12 +501,16 @@ export function TranscriptView({
   const [expandAllState, setExpandAllState] = useState(readExpandAll);
   // Simple mode has no Expand all control: its remembered expert choice does not apply (VM-2203).
   const expandAll = expandAllState && !plain && !lean;
-  const setExpandAll = (on: boolean) => {
+  const [groupOpen, setGroupOpen] = useState(() => new Map<string, boolean>());
+  const setExpandAll = useCallback((on: boolean) => {
     setExpandAllState(on);
     setGroupOpen(new Map());
     writeExpandAll(on);
-  };
-  const [groupOpen, setGroupOpen] = useState(() => new Map<string, boolean>());
+  }, []);
+  useEffect(() => {
+    onExpandAll?.({ on: expandAll, set: setExpandAll });
+    return () => onExpandAll?.(null);
+  }, [onExpandAll, expandAll, setExpandAll]);
   const toggleGroup = useCallback((key: string, open: boolean) => setGroupOpen((m) => new Map(m).set(key, open)), []);
   const toggle = useCallback(
     (key: string) =>
@@ -685,11 +665,13 @@ function writeExpandAll(on: boolean): void {
   }
 }
 
-/** `12 s`, `1 min 5 s` (group headers). */
-function shortDuration(ms: number): string {
+/** `12 s`, `1 min 5 s`, `2 min` (group headers). */
+export function shortDuration(ms: number): string {
   if (ms < 1000) return '';
-  if (ms < 60_000) return `${Math.round(ms / 1000)} s`;
-  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+  // Rounded before the split: 119.7 s is `2 min`, never `1 min 60 s` (VM-2692).
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`;
 }
 
 /**
@@ -971,63 +953,6 @@ export function ChatAnswerRow({ block, answer }: { block: OwnerBlock; answer: Ow
       </article>
     </div>
   );
-}
-
-/** The lowest height a fitted transcript box gets (VM-937): below it the page scrolls instead. */
-export const FIT_MIN_PX = 160;
-
-/**
- * The height that lets a fitted box end where its column's following content (the run page's composer) still fits
- * above the bottom of the scroll area at its top position (VM-937): the scroller's visible height minus the box's
- * offset in it, what follows the box in `column` and the scroller's bottom padding. At least {@link FIT_MIN_PX}.
- */
-export function fitHeight(m: {
-  /** Visible height of the scroller (`clientHeight`). */
-  viewport: number;
-  /** The box's top in the scroller's content (independent of the scroll position). */
-  top: number;
-  /** Height of what follows the box in its column. */
-  below: number;
-  /** The scroller's bottom padding (the phone's bottom-nav strip). */
-  padBottom: number;
-}): number {
-  return Math.max(FIT_MIN_PX, Math.floor(m.viewport - m.top - m.below - m.padBottom));
-}
-
-/**
- * Keeps a fitted box (VM-937) as tall as {@link fitHeight} allows: measured against its scroll ancestor and its
- * column (`[data-fit-column]`), again whenever either resizes. Null while not fitted or not measured yet. On a phone
- * (VM-1632) the box takes that height even when its rows are fewer, so the composer sits at the bottom of the screen.
- */
-function useFitHeight(ref: RefObject<HTMLDivElement | null>, on: boolean): { px: number; phone: boolean } | null {
-  const [height, setHeight] = useState<{ px: number; phone: boolean } | null>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!on || !el) return;
-    const scroller = el.parentElement?.closest<HTMLElement>('#main') ?? null;
-    const column = el.closest<HTMLElement>('[data-fit-column]');
-    const phone = matchMedia('(max-width: 767.98px)');
-    const measure = () => {
-      const box = el.getBoundingClientRect();
-      const viewport = scroller ? scroller.clientHeight : window.innerHeight;
-      const top = scroller ? box.top - scroller.getBoundingClientRect().top + scroller.scrollTop : box.top + scrollY;
-      const below = column ? Math.max(0, column.getBoundingClientRect().bottom - box.bottom) : 0;
-      const padBottom = scroller ? parseFloat(getComputedStyle(scroller).paddingBottom) || 0 : 0;
-      const px = fitHeight({ viewport, top, below, padBottom });
-      setHeight((h) => (h?.px === px && h.phone === phone.matches ? h : { px, phone: phone.matches }));
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    for (const t of [scroller, scroller?.firstElementChild, column]) if (t) ro.observe(t);
-    addEventListener('resize', measure);
-    phone.addEventListener('change', measure);
-    return () => {
-      phone.removeEventListener('change', measure);
-      ro.disconnect();
-      removeEventListener('resize', measure);
-    };
-  }, [ref, on]);
-  return on ? height : null;
 }
 
 /**
@@ -1650,7 +1575,7 @@ export function OwnerAttachments({ items }: { items: readonly OwnerAttachment[] 
               <>
                 <Paperclip size={12} aria-hidden="true" className="shrink-0" />
                 <span className="truncate">{a.name}</span>
-                <span className="shrink-0 text-tx3">{fileSize(a.size)}</span>
+                <span className="shrink-0 text-tx3">{formatSize(a.size)}</span>
               </>
             );
             const cls =
@@ -1674,11 +1599,6 @@ export function OwnerAttachments({ items }: { items: readonly OwnerAttachment[] 
 }
 
 const RASTER = /^image\/(png|jpeg|gif|webp)$/;
-
-function fileSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
 
 /** Raster images only; the payload must be base64 (no markup can get in through a data URL). */
 export function imageSrc(img: ToolImage): string | null {
@@ -1708,20 +1628,22 @@ const DIFF_PREVIEW = 300;
 /**
  * `wrap`: long lines wrap instead of scrolling sideways (prose such as skills, task 451). `binary`: the body of a binary
  * change (e.g. the before/after images of Workbench · Files, VM-693); null or absent → "Binary file changed."
+ * For a whole branch's diff (VM-2810): `foldLong` closes files over 300 lines behind "Show 30,000 lines", `anchor` gives
+ * each file an element id to jump to, `onOpen` adds an Open button (not on deleted files), `empty` says why a file has
+ * no lines.
  */
 export function DiffBlocks({
   files,
   wrap = false,
-  binary,
+  ...rest
 }: {
   files: readonly DiffFile[];
   wrap?: boolean;
-  binary?: (file: DiffFile) => ReactNode;
-}) {
+} & DiffFileOptions) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {files.map((f, k) => (
-        <DiffFileView key={`${f.path}-${k}`} file={f} wrap={wrap} binary={binary} />
+        <DiffFileView key={`${f.path}-${k}`} file={f} wrap={wrap} {...rest} />
       ))}
     </div>
   );
@@ -1729,51 +1651,79 @@ export function DiffBlocks({
 
 const STATUS_TONE = { A: 'green', M: 'teal', D: 'red' } as const;
 
+interface DiffFileOptions {
+  binary?: (file: DiffFile) => ReactNode;
+  foldLong?: boolean;
+  anchor?: (path: string) => string;
+  /** The file jumped to: its block has a stronger frame. */
+  current?: string | null;
+  onOpen?: (path: string) => void;
+  empty?: (file: DiffFile) => string | null;
+}
+
 function DiffFileView({
   file,
   wrap,
   binary,
-}: {
-  file: DiffFile;
-  wrap: boolean;
-  binary: ((file: DiffFile) => ReactNode) | undefined;
-}) {
-  const [open, setOpen] = useState(true);
+  foldLong = false,
+  anchor,
+  current,
+  onOpen,
+  empty,
+}: { file: DiffFile; wrap: boolean } & DiffFileOptions) {
+  const count = file.lines.filter((l) => l.k !== 'hunk').length;
+  const long = foldLong && count > DIFF_PREVIEW;
+  const [open, setOpen] = useState(!long);
   const [all, setAll] = useState(false);
   const lang = langOf(file.path);
   const lines = all ? file.lines : file.lines.slice(0, DIFF_PREVIEW);
   return (
-    <div className="min-w-0 overflow-hidden rounded-md border border-bd bg-s1">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="flex min-h-8 w-full min-w-0 items-center gap-2 border-b border-bd px-2 py-1 text-start hover:bg-s2 max-md:min-h-10"
-      >
-        <ChevronRight
-          size={13}
-          aria-hidden="true"
-          className={`shrink-0 text-tx3 transition-transform ${open ? 'rotate-90' : ''}`}
-        />
-        <Pill tone={STATUS_TONE[file.status]} mono>
-          {file.status}
-        </Pill>
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={file.path}>
-          {file.path || '(unnamed)'}
-        </span>
-        {file.binary ? (
-          <span className="shrink-0 text-[11px] text-tx3">binary</span>
-        ) : (
-          <span className="shrink-0 font-mono text-[11px]">
-            <span className="text-green">{`+${file.add}`}</span> <span className="text-red">{`−${file.del}`}</span>
+    <div
+      id={anchor?.(file.path)}
+      className={`min-w-0 scroll-mt-3 overflow-hidden rounded-md border bg-s1 ${current && current === file.path ? 'border-tx2' : 'border-bd'}`}
+    >
+      <div className="flex min-w-0 items-stretch border-b border-bd">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2 py-1 text-start hover:bg-s2 max-md:min-h-10"
+        >
+          <ChevronRight
+            size={13}
+            aria-hidden="true"
+            className={`shrink-0 text-tx3 transition-transform ${open ? 'rotate-90' : ''}`}
+          />
+          <Pill tone={STATUS_TONE[file.status]} mono>
+            {file.status}
+          </Pill>
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={file.path}>
+            {file.path || '(unnamed)'}
           </span>
-        )}
-      </button>
+          {file.binary ? (
+            <span className="shrink-0 text-[11px] text-tx3">binary</span>
+          ) : (
+            <span className="shrink-0 font-mono text-[11px]">
+              <span className="text-green">{`+${file.add}`}</span> <span className="text-red">{`−${file.del}`}</span>
+            </span>
+          )}
+        </button>
+        {onOpen && file.status !== 'D' ? (
+          <button
+            type="button"
+            aria-label={`Open ${file.path}`}
+            onClick={() => onOpen(file.path)}
+            className="shrink-0 px-2.5 text-[12px] text-blue hover:bg-s2 hover:underline"
+          >
+            Open
+          </button>
+        ) : null}
+      </div>
       {open ? (
         file.binary ? (
           (binary?.(file) ?? <p className="px-2.5 py-1.5 text-[12px] text-tx3">Binary file changed.</p>)
         ) : file.lines.length === 0 ? (
-          <p className="px-2.5 py-1.5 text-[12px] text-tx3">No line changes recorded.</p>
+          <p className="px-2.5 py-1.5 text-[12px] text-tx3">{empty?.(file) ?? 'No line changes recorded.'}</p>
         ) : (
           <div className="max-h-[520px] overflow-auto">
             <pre
@@ -1812,6 +1762,17 @@ function DiffFileView({
             ) : null}
           </div>
         )
+      ) : long ? (
+        <button
+          type="button"
+          onClick={() => {
+            setAll(true);
+            setOpen(true);
+          }}
+          className="px-2.5 py-1.5 text-[12px] text-blue hover:underline max-md:min-h-11"
+        >
+          {`Show ${count.toLocaleString('en-US')} lines`}
+        </button>
       ) : null}
     </div>
   );

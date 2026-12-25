@@ -7,7 +7,8 @@
  * - **Scope**: a project-confined caller (run, project controller) reaches only integrations its project may use —
  *   enabled, allowed for the project, and named by one of its roles (or its current git provider until the roles are
  *   read by the git code). Repo ops take the project's repo name, never a provider path: the master resolves it to the
- *   repo's name at the provider and refuses a repo hosted elsewhere.
+ *   repo's name at the provider and refuses a repo hosted elsewhere. Tracker ops likewise get the scope of the
+ *   project's repo (VM-2272).
  * - **Rights**: `integrations.ops_read` / `integrations.ops_write` of the caller's role (`permissions.<role>`, VM-803).
  * - **Audit**: every call, refused ones included, publishes `integration.called {integration, op, target, status, ms}`
  *   (never args or bodies); runs are rate-limited per minute.
@@ -42,6 +43,7 @@ import { ciResultTrust, protectedRefs, type CiTrust } from '../git/ci-trust.js';
 import { normalizeRemote, providerRepoName } from '../git/protect.js';
 import { remoteName } from '../git/provider-sync.js';
 import type { IntegrationService } from './service.js';
+import { trackerRepo, unconfirmedName } from './tracker-scope.js';
 
 /** Default calls per run and minute (ops and MCP tool calls together). */
 export const OPS_PER_MINUTE = 60;
@@ -59,7 +61,7 @@ export interface IntegrationOpsDeps {
   events?: EventBus;
   /** The legacy git provider a migrated git integration mirrors (key = git provider name, VM-819). */
   legacyGit?: (name: string) => GitProvider | undefined;
-  /** The project's current git provider name (its repo host until the git code reads `integrations.roles`). */
+  /** The record name of the project's current git provider, not its kind (its repo host until the git code reads `integrations.roles`). */
   projectGitName?: (projectId: string) => string | undefined;
   ratePerMinute?: () => number;
   now?: () => number;
@@ -82,6 +84,23 @@ const numberArg = (what: string): IntegrationOpArg => ({
   required: true,
   description: `${what} number`,
 });
+
+/** Most issues `issue.list` answers with a `limit`. */
+const ISSUE_LIST_MAX = 100;
+
+function pageArg(args: Readonly<Record<string, unknown>>): number {
+  if (typeof args.page !== 'number') return 1;
+  if (args.page < 1) throw HttpError.badRequest('arg page starts at 1', { field: 'args.page' });
+  return args.page;
+}
+
+function stateArg(args: Readonly<Record<string, unknown>>, unset: 'open' | 'all'): 'open' | 'closed' | 'all' {
+  const state = args.state ?? unset;
+  if (state !== 'open' && state !== 'closed' && state !== 'all') {
+    throw HttpError.badRequest('arg state must be open, closed or all', { field: 'args.state' });
+  }
+  return state;
+}
 
 /** Where a `target: repo` op acted, for its trust verdict: the repo's name at the provider and its record. */
 export interface OpTrustContext {
@@ -121,16 +140,15 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
           required: false,
           description: `at most this many (default 30, max ${PULL_LIST_MAX})`,
         },
+        { name: 'page', type: 'integer', required: false, description: 'older ones, limit per page (default 1)' },
       ],
       has: (g) => !!g.listPullRequests,
       run: (cfg, args, t) => {
-        const state = args.state ?? 'open';
-        if (state !== 'open' && state !== 'closed' && state !== 'all') {
-          throw HttpError.badRequest('arg state must be open, closed or all', { field: 'args.state' });
-        }
+        const page = pageArg(args);
         return git(cfg).listPullRequests!(repo(t), {
-          state,
+          state: stateArg(args, 'open'),
           ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+          ...(page > 1 ? { page } : {}),
         });
       },
     },
@@ -160,9 +178,36 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       summary: 'Issues of a repo (newest activity first)',
       write: false,
       target: 'repo',
-      args: [repoArg, { name: 'since', type: 'string', required: false, description: 'ISO time: changed since' }],
+      args: [
+        repoArg,
+        { name: 'since', type: 'string', required: false, description: 'ISO time: changed since' },
+        { name: 'state', type: 'string', required: false, description: 'open, closed or all (default)' },
+        {
+          name: 'limit',
+          type: 'integer',
+          required: false,
+          description: `at most this many (max ${ISSUE_LIST_MAX}; default: all)`,
+        },
+        {
+          name: 'page',
+          type: 'integer',
+          required: false,
+          description: 'with limit: less recently changed ones, limit per page (default 1)',
+        },
+      ],
       has: (g) => !!g.listIssues,
-      run: (cfg, args, t) => git(cfg).listIssues!(repo(t), typeof args.since === 'string' ? { since: args.since } : {}),
+      run: async (cfg, args, t) => {
+        const page = pageArg(args);
+        const state = stateArg(args, 'all');
+        const limit =
+          typeof args.limit === 'number' ? Math.min(ISSUE_LIST_MAX, Math.max(1, Math.floor(args.limit))) : null;
+        const issues = await git(cfg).listIssues!(repo(t), {
+          ...(typeof args.since === 'string' ? { since: args.since } : {}),
+          ...(state !== 'all' ? { state } : {}),
+          ...(limit ? { max: page * limit } : {}),
+        });
+        return limit ? issues.slice((page - 1) * limit, page * limit) : issues;
+      },
     },
     {
       name: 'issue.get',
@@ -196,14 +241,18 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
         { name: 'workflow', type: 'string', required: false, description: 'only this workflow (file name or id)' },
         { name: 'branch', type: 'string', required: false, description: 'only runs on this branch' },
         { name: 'limit', type: 'integer', required: false, description: 'at most this many (default 20, max 100)' },
+        { name: 'page', type: 'integer', required: false, description: 'older runs, limit per page (default 1)' },
       ],
       has: (g) => !!g.ciRuns,
-      run: (cfg, args, t) =>
-        git(cfg).ciRuns!(repo(t), {
+      run: (cfg, args, t) => {
+        pageArg(args);
+        return git(cfg).ciRuns!(repo(t), {
           ...(typeof args.workflow === 'string' ? { workflow: args.workflow } : {}),
           ...(typeof args.branch === 'string' ? { branch: args.branch } : {}),
           ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
-        }),
+          ...(typeof args.page === 'number' ? { page: args.page } : {}),
+        });
+      },
     },
     {
       name: 'ci.run',
@@ -235,13 +284,19 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
           name: 'job',
           type: 'string',
           required: false,
-          description: 'jobs whose name contains this (default: failed)',
+          description: 'the job with this id, else jobs whose name contains this (default: failed)',
         },
         {
           name: 'tail',
           type: 'integer',
           required: false,
           description: `lines per job (default ${CI_TAIL_DEFAULT}, max ${CI_TAIL_MAX})`,
+        },
+        {
+          name: 'first_error',
+          type: 'boolean',
+          required: false,
+          description: 'when the last lines do not hold the first error, give the lines around it instead',
         },
       ],
       has: (g) => !!(g.ciRun && g.ciRuns && g.ciJobs && g.ciJobLog),
@@ -255,6 +310,7 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
           if (v) opts[k] = v;
         }
         if (typeof args.tail === 'number') opts.tail = args.tail;
+        if (args.first_error === true) opts.firstError = true;
         return readCiLogs(g, repo(t), opts);
       },
     },
@@ -347,6 +403,23 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
           ref,
           ...(inputs ? { inputs } : {}),
         });
+      },
+    },
+    {
+      name: 'pr.comment',
+      kind: 'git',
+      summary: 'Comment on a pull request',
+      write: true,
+      target: 'repo',
+      args: [
+        repoArg,
+        numberArg('pull request'),
+        { name: 'body', type: 'string', required: true, description: 'markdown' },
+      ],
+      has: (g) => !!g.commentPullRequest,
+      run: async (cfg, args, t) => {
+        await git(cfg).commentPullRequest!(repo(t), num(args), String(args.body));
+        return { ok: true };
       },
     },
     {
@@ -718,6 +791,69 @@ export class IntegrationOpsService {
     return !owner || parent === owner ? name : null;
   }
 
+  /** The project's repo an arg names (by name or id); undefined without one, 400 when the project has no such repo. */
+  private projectRepo(projectId: string, arg: unknown): Repo | undefined {
+    if (arg === undefined) return undefined;
+    const ref = String(arg);
+    const repo = this.deps.repos.repos.list(projectId).find((r) => r.name === ref || r.id === ref);
+    if (!repo) {
+      throw HttpError.badRequest(`repo ${ref} is not a repo of the project`, { reason: 'not_project_resource' });
+    }
+    return repo;
+  }
+
+  /**
+   * Where a tracker op acts (VM-2272): the scope of the project's repo. Without `repo` the project's synced repos
+   * decide, else all but its reference repos, where one the integration maps goes before its default scope; several
+   * scopes → 400 naming the repos. Only a caller outside any project (the owner) names an entry of the map itself.
+   */
+  private trackerTarget(
+    row: IntegrationRow,
+    cfg: IntegrationConfig,
+    op: IntegrationOpDef,
+    args: Record<string, unknown>,
+    projectId: string | null,
+  ): { target: IntegrationOpTarget; label: string | null } {
+    const tracker = this.deps.integrations.adapter(row.provider)?.facets?.tracker?.(cfg);
+    if (!tracker) return { target: {}, label: null };
+    const answer = (scope: string | null, label: string | null) => ({ target: scope ? { scope } : {}, label });
+    if (!projectId) {
+      const name = typeof args.repo === 'string' ? args.repo : '';
+      return answer(tracker.scope({ name, remote: '', project: '', name_trusted: true }).scope, name || null);
+    }
+    const project = this.deps.repos.projects.get(projectId);
+    const lookup = (repo: Repo) => ({ repo, ...tracker.scope(trackerRepo(project, repo)) });
+    const refuse = (repo: Repo): never => {
+      const { message, hint } = unconfirmedName(trackerRepo(project, repo), row.name);
+      throw HttpError.badRequest(message, { reason: 'not_project_resource', hint });
+    };
+    const named = this.projectRepo(projectId, args.repo);
+    if (named) {
+      const at = lookup(named);
+      return at.unconfirmed ? refuse(named) : answer(at.scope, named.name);
+    }
+    const own = this.deps.repos.repos.list(projectId).filter((r) => r.role !== 'reference');
+    const synced = own.filter((r) => r.issue_sync);
+    const all = (synced.length ? synced : own).map(lookup);
+    const usable = all.filter((r) => r.scope !== null);
+    const mapped = usable.filter((r) => r.mapped);
+    const found = synced.length || !mapped.length ? usable : mapped;
+    if (new Set(found.map((r) => r.scope)).size > 1) {
+      throw HttpError.badRequest(`${op.name} needs arg repo: one of ${found.map((r) => r.repo.name).join(', ')}`, {
+        field: 'args.repo',
+      });
+    }
+    // An unconfirmed entry must not fall back to the default scope: the same numbers are other issues there.
+    const open = all.find((r) => r.unconfirmed);
+    if (open && !found.some((r) => r.mapped)) return refuse(open.repo);
+    if (found[0]) return answer(found[0].scope, found[0].repo.name);
+    // No repo to ask for: the integration's default scope.
+    return answer(
+      all.length ? null : tracker.scope({ name: '', remote: '', project: '', name_trusted: false }).scope,
+      null,
+    );
+  }
+
   /** `target: repo`: the project's repo (by name or id) hosted on this integration → its name at the provider. */
   private async target(
     row: IntegrationRow,
@@ -748,11 +884,7 @@ export class IntegrationOpsService {
       }
       return { target: { repo: found.name }, label: found.repo.name, record: found.repo };
     }
-    const ref = String(args.repo);
-    const repo = repos.find((r) => r.name === ref || r.id === ref);
-    if (!repo) {
-      throw HttpError.badRequest(`repo ${ref} is not a repo of the project`, { reason: 'not_project_resource' });
-    }
+    const repo = this.projectRepo(projectId, args.repo)!;
     const name = await this.hostedName(row, projectId, repo);
     if (!name) {
       const confirm = !repo.remote_trusted && remoteName(repo);
@@ -762,7 +894,11 @@ export class IntegrationOpsService {
           : `repo ${repo.name} is not hosted on integration ${row.name}`,
         {
           reason: 'not_project_resource',
-          ...(confirm ? { hint: `the owner sets it with vibem repo set ${repo.name} --remote ${repo.remote}` } : {}),
+          ...(confirm
+            ? {
+                hint: `the owner sets it with vibem repo set ${repo.name} --project ${this.deps.repos.projects.get(projectId)?.slug ?? projectId} --remote ${repo.remote}`,
+              }
+            : {}),
         },
       );
     }
@@ -840,8 +976,11 @@ export class IntegrationOpsService {
       entry.untrusted = op.untrusted ?? true;
       this.allowed(caller, op.write, projectId, { throws: true });
       const args = this.args(op, body.args ?? {});
-      const { target, label, record } = await this.target(row, op, args, projectId);
-      entry.target = label;
+      const found = await this.target(row, op, args, projectId);
+      const { record } = found;
+      let target: IntegrationOpTarget = found.target;
+      entry.target = found.label;
+      if (op.kind === 'tracker' && projectId) this.projectRepo(projectId, args.repo);
       try {
         await this.deps.integrations.prepare(row); // external secret refs (VM-852)
         cfg = this.deps.integrations.adapterConfig(row);
@@ -849,6 +988,11 @@ export class IntegrationOpsService {
         throw new HttpError(502, 'unavailable', this.deps.integrations.scrubFor(String(err), undefined), {
           reason: 'integration_failed',
         });
+      }
+      if (op.kind === 'tracker') {
+        const scoped = this.trackerTarget(row, cfg, op, args, projectId);
+        target = scoped.target;
+        entry.target = scoped.label;
       }
       let raw: unknown;
       try {
@@ -860,8 +1004,8 @@ export class IntegrationOpsService {
           reason: 'integration_failed',
         });
       }
-      const text = this.deps.integrations.scrubFor(JSON.stringify(raw ?? null), cfg, Number.MAX_SAFE_INTEGER);
-      if (text.length > RESULT_MAX) {
+      const result = this.deps.integrations.scrubAnswer(JSON.parse(JSON.stringify(raw ?? null)), cfg);
+      if (JSON.stringify(result).length > RESULT_MAX) {
         throw new HttpError(502, 'unavailable', `${op.name} answered more than ${RESULT_MAX} bytes: narrow it`, {
           reason: 'result_too_large',
         });
@@ -874,7 +1018,7 @@ export class IntegrationOpsService {
       }
       const ms = this.now() - started;
       this.audit(caller, actor, entry, projectId, 'ok', ms);
-      return { integration: row.name, op: op.name, untrusted: entry.untrusted, result: JSON.parse(text), ms };
+      return { integration: row.name, op: op.name, untrusted: entry.untrusted, result, ms };
     } catch (err) {
       const status = err instanceof HttpError ? `${err.statusCode} ${err.code}` : 'error';
       this.audit(caller, actor, entry, projectId, status, this.now() - started);

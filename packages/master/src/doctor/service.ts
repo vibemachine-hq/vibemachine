@@ -248,7 +248,7 @@ export class DoctorService {
         this.opts.onError?.(err);
       }
     }
-    for (const item of health.openWith('doctor:')) {
+    for (const item of health.episodesWith('doctor:')) {
       if (failing.has(item.dedup_key!)) continue;
       try {
         // Only items opened before the checks read their facts: an outage raised meanwhile (a node going offline

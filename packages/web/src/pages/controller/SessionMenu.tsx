@@ -1,5 +1,6 @@
 import { MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useBackCloses } from '../../ui/backClose.js';
 
 export interface SessionMenuItem {
   label: string;
@@ -12,22 +13,25 @@ export interface SessionMenuItem {
 }
 
 /**
- * The session actions of a narrow chat card (task VM-967): one "⋯" button instead of a row of icon buttons, so the
- * state pill stays readable on phones and Sleep is still reachable. Closes on an outside tap, Escape and a choice.
+ * A chat's actions in words (tasks VM-967, VM-2766): one "⋯" button at every width instead of a row of icon buttons,
+ * so the state stays readable. Closes on an outside tap, Escape and a choice.
  */
 export function SessionMenu({
   items,
   footer = null,
-  dense = false,
+  label = 'Session actions',
+  icon = <MoreHorizontal size={16} aria-hidden="true" />,
 }: {
   items: SessionMenuItem[];
-  /** Read-only facts under the actions (simple mode's stats and model, VM-2203). */
+  /** Read-only facts under the actions (model, context, stats). */
   footer?: ReactNode;
-  /** A desktop-sized button from md up (simple mode uses the menu at every width, VM-2203). */
-  dense?: boolean;
+  /** The button's and the menu's name (the Workbench browser uses it too, VM-2809). */
+  label?: string;
+  icon?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  useBackCloses(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const close = (e: PointerEvent) => {
@@ -48,20 +52,20 @@ export function SessionMenu({
     <div ref={box} className="relative shrink-0">
       <button
         type="button"
-        aria-label="Session actions"
-        title="Session actions"
+        aria-label={label}
+        title={label}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className={`inline-flex size-11 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 ${dense ? 'md:size-8' : ''}`}
+        className="inline-flex size-11 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 md:size-8"
       >
-        <MoreHorizontal size={16} aria-hidden="true" />
+        {icon}
       </button>
       {open ? (
         <div
           role="menu"
-          aria-label="Session actions"
-          className="absolute right-0 z-30 mt-1 w-64 max-w-[calc(100vw-24px)] rounded-lg border border-bd bg-s1 py-1 text-start shadow-xl"
+          aria-label={label}
+          className="absolute right-0 z-30 mt-1 max-h-[70dvh] w-64 max-w-[calc(100vw-24px)] overflow-y-auto rounded-lg border border-bd bg-s1 py-1 text-start shadow-xl"
         >
           {items.map((it) => (
             <button

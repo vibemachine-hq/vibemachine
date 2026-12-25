@@ -168,4 +168,21 @@ describe('Plane issues in the provider sync: intake and status both ways (VM-847
     await pass();
     expect(taskOf(1).status).toBe('cancelled');
   });
+
+  it('a blocked task whose issue nobody moves stays blocked (VM-2426)', async () => {
+    // Filed in Todo (ready): the trusted task follows, as before.
+    plane.add(1, { name: 'Own idea', state: 'Todo', by: PLANE_ME });
+    await pass();
+    await pass();
+    expect(taskOf(1).status).toBe('ready');
+    tasks.act(taskOf(1), 'block', OWNER, 'waits for the design');
+    for (let i = 0; i < 4; i++) {
+      await pass();
+      expect(taskOf(1).status).toBe('blocked');
+    }
+    // Moved in Plane: the task follows.
+    plane.move(1, 'Backlog');
+    await pass();
+    expect(taskOf(1).status).toBe('backlog');
+  });
 });

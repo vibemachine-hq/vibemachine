@@ -188,11 +188,19 @@ function DetailLine({
 }
 
 /** "Next: dev run starts on the next pass" / "Waiting: the project is paused" under the project header. */
-export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
+export function ProjectSchedulerLine({
+  projectId,
+  unfolded = false,
+}: {
+  projectId: string;
+  /** In the header's opened status details (VM-2756): the lane and side-slot lines without a fold of their own. */
+  unfolded?: boolean;
+}) {
   const q = useSchedulerStatus();
   const runs = useRunsOverview();
   const nodes = useNodesQuery();
-  const [open, setOpen] = useState(readLinesOpen);
+  const [linesOpen, setOpen] = useState(readLinesOpen);
+  const open = unfolded || linesOpen;
   const detailsId = useId();
   // Simple mode (VM-2198): no lane / side-slot fold, and the Running line names the task instead of the run mode.
   const simple = useKitMode() === 'simple';
@@ -209,7 +217,7 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
   const down = runsOnDownNodes(runs.data ?? [], nodes.data ?? [], projectId);
   const downNote = down.length ? (
     <span data-testid="project-node-down" className="text-red">
-      {` · ${down.length > 1 ? `${down.length} runs: ` : ''}${[...new Set(down.map((d) => nodeDownText(d.node)))].join(', ')}`}
+      {` · ${down.length > 1 ? `${down.length} runs: ` : ''}${[...new Set(down.map((d) => nodeDownText(d.node, simple ? 'simple' : 'expert')))].join(', ')}`}
     </span>
   ) : null;
   const label = STATE_LABEL[entry.state];
@@ -249,29 +257,30 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
   // Folded by default (VM-737): one summary button after the main line; the lines below only when expanded.
   const summary = simple ? null : schedulerSummary(idleStreams, sideSlots);
   const attention = [...idleStreams, ...sideSlots].some((x) => x.state === 'waiting');
-  const toggle = summary ? (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-controls={detailsId}
-      data-testid="project-scheduler-toggle"
-      title={open ? 'Hide the lane and side-slot lines' : 'Show the lane and side-slot lines'}
-      onClick={() => {
-        setOpen(!open);
-        writeLinesOpen(!open);
-      }}
-      className={`inline-flex max-w-full min-w-0 items-center gap-0.5 rounded text-start text-[12px] hover:text-tx max-md:min-h-8 ${
-        attention ? 'font-semibold text-tx2' : 'text-tx3'
-      }`}
-    >
-      {open ? (
-        <ChevronDown size={13} className="shrink-0" aria-hidden="true" />
-      ) : (
-        <ChevronRight size={13} className="shrink-0" aria-hidden="true" />
-      )}
-      <span className="min-w-0 break-words">{summary}</span>
-    </button>
-  ) : null;
+  const toggle =
+    summary && !unfolded ? (
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={detailsId}
+        data-testid="project-scheduler-toggle"
+        title={open ? 'Hide the lane and side-slot lines' : 'Show the lane and side-slot lines'}
+        onClick={() => {
+          setOpen(!open);
+          writeLinesOpen(!open);
+        }}
+        className={`inline-flex max-w-full min-w-0 items-center gap-0.5 rounded text-start text-[12px] hover:text-tx max-md:min-h-8 ${
+          attention ? 'font-semibold text-tx2' : 'text-tx3'
+        }`}
+      >
+        {open ? (
+          <ChevronDown size={13} className="shrink-0" aria-hidden="true" />
+        ) : (
+          <ChevronRight size={13} className="shrink-0" aria-hidden="true" />
+        )}
+        <span className="min-w-0 break-words">{summary}</span>
+      </button>
+    ) : null;
   const details =
     summary && open ? (
       <div id={detailsId} className="flex min-w-0 flex-col" data-testid="project-scheduler-details">

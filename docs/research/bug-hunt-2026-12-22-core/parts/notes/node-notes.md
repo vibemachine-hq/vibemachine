@@ -4,7 +4,7 @@ Started 11:04 UTC, stopped 11:16 UTC on the lead's word (planned end 13:20). One
 `node-relay-continuation-no-input.json`. Every lead below comes from reading code only: no repro was written or run for
 it, so it is neither confirmed nor refuted. Line numbers are of this tree (cd36562a9).
 
-Helper for the next run: `docs/research/bug-hunt-2026-12-22-core/repro/node-harness.ts`. The proven repro uses `world`,
+Helper for the next run: `packages/node/test/run-harness.ts` (was `repro/node-harness.ts`, moved with VM-2283). The proven repro uses `world`,
 `recorder`, `run`, `until` and the Claude line helpers. `Containers`/`die` (containers that outlive the node process),
 `fakeSystemd`/`mortal`/`collect` and `within` are adapted from runs.test.ts and host/runtime.test.ts but have not been
 run yet: check them with a passing control first.

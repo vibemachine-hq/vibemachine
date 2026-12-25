@@ -30,6 +30,7 @@ import {
   type RoleScopeGap,
   type ExtensionRegistry,
   type Integration,
+  type SecretUse,
   type IntegrationAdapter,
   type IntegrationAuth,
   type IntegrationAuthInput,
@@ -54,15 +55,21 @@ import {
   parseExternalSecretRef,
   type SecretRefInput,
   type UnusedSecrets,
+  maskValues,
 } from '@vibem/shared';
 import { z, type ZodType } from 'zod';
 import type { Repositories } from '../db/index.js';
 import { newId } from '../db/ids.js';
 import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrations.js';
+import { integrationByName } from './by-name.js';
+import { swapRoleNames } from './role-names.js';
+import { pipelineIntegrationNames, renameStepIntegration } from '../pipelines/integration-names.js';
+import { renameInConfig } from '../config/rename-refs.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import { channelRow } from '../push/channel-rows.js';
+import { registryRowProblem } from '../registry/of-row.js';
 import { NOTIFY_SETTING_CHANNELS, type NotifySettingChannel } from './notify-channels-migration.js';
 import { looksSecret } from '../mcp/service.js';
 import { eventSettingProblems } from './git-poll.js';
@@ -81,15 +88,16 @@ const TEXT_MAX = 2000;
 const MASK = '***';
 
 export interface IntegrationServiceDeps {
-  repos: Pick<Repositories, 'integrations' | 'projects' | 'inbox'> & Partial<Pick<Repositories, 'events' | 'config'>>;
+  repos: Pick<Repositories, 'integrations' | 'projects' | 'inbox'> &
+    Partial<Pick<Repositories, 'events' | 'config' | 'pipelines'>>;
   /** Adapters by provider (extension kind `adapter`). */
   registry: ExtensionRegistry;
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
   /** Resolves pasted values into auto-named vault secrets (task VM-65); absent = names only. */
   inline?: InlineSecrets;
   events?: EventBus;
-  /** The master's redactor (known secret values and shapes). */
-  redact?: (text: string) => string;
+  /** The master's redactor (known secret values and shapes); `own` values are replaced by `mask` in the same pass. */
+  redact?: (text: string, own?: readonly string[], mask?: string) => string;
   /** `integrations.secret_cache_seconds` of the global config (VM-852; default 60). */
   secretCacheSeconds?: () => number;
   /** Registers a value read from an external secret backend with the master's redactor (VM-852). */
@@ -157,7 +165,7 @@ function scopeWhere(row: { provider: string; url: string | null }): string {
 
 /** The next health after one check (§17.44.3): one failure degraded, two in a row (or a revoked credential) failing. */
 export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOutcome, at: string): IntegrationHealth {
-  if (outcome.ok && outcome.unchecked) {
+  if (outcome.unchecked) {
     return {
       state: 'unknown',
       error: null,
@@ -180,13 +188,17 @@ export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOu
   };
 }
 
+/** The outcome of a test or check that could not tell (VM-2703). */
+const NOT_CHECKED: IntegrationHealthOutcome = { ok: false, unchecked: true };
+
 /** What a health result comes from: a periodic check, the owner's Test (nothing missing), a notification send. */
 export type HealthSource = 'check' | 'test' | 'delivery';
 
 /**
  * Health after a check, a test or a notification send (VM-2188). A send stamps `delivery`; a check keeps it. While the last
  * send failed, a passing check proves only that the service answers, not that it takes the notifications (an ntfy
- * token that may not publish): the state stays until a send arrives or a full Test passes.
+ * token that may not publish): the state stays until a send arrives or a full Test passes. The Test settles the failed send
+ * for good (VM-2295): later checks count as usual again. A state that is `ok` now was settled before `settled_at` existed.
  */
 export function healthAfter(
   prev: IntegrationHealth,
@@ -200,9 +212,11 @@ export function healthAfter(
       delivery: { at, ok: outcome.ok, error: outcome.ok ? null : (outcome.error ?? 'send failed') },
     };
   }
-  const delivery = prev.delivery ?? null;
-  if (via === 'check' && outcome.ok && delivery && !delivery.ok && prev.state !== 'ok')
-    return { ...prev, checked_at: at };
+  let delivery = prev.delivery ?? null;
+  if (delivery && !delivery.ok && !delivery.settled_at) {
+    if (prev.state === 'ok' || (via === 'test' && outcome.ok)) delivery = { ...delivery, settled_at: at };
+    else if (outcome.ok) return { ...prev, checked_at: at };
+  }
   return { ...nextHealth(prev, outcome, at), ...(delivery ? { delivery } : {}) };
 }
 
@@ -439,7 +453,7 @@ export class IntegrationService {
 
   constructor(private readonly deps: IntegrationServiceDeps) {
     this.externalSecrets = new ExternalSecrets({
-      integration: (name) => this.repo.byName(name),
+      integration: (name) => integrationByName(this.deps.repos, name),
       backend: (row) => {
         const full = this.repo.get(row.id);
         const facet = full ? this.adapter(full.provider)?.facets?.secrets : undefined;
@@ -532,14 +546,7 @@ export class IntegrationService {
       const byId = this.repo.get(ref);
       if (byId) return byId;
     }
-    const byName = this.repo.byName(ref);
-    if (byName) return byName;
-    const key = ref.toLowerCase();
-    const hit = this.deps.repos.events
-      ?.list({ type: 'integration.renamed', limit: 500 })
-      .find((e) => typeof e.data.from === 'string' && e.data.from.toLowerCase() === key);
-    const id = hit?.data.id;
-    return typeof id === 'string' ? this.repo.get(id) : undefined;
+    return integrationByName(this.deps.repos, ref);
   }
 
   /**
@@ -628,14 +635,31 @@ export class IntegrationService {
   }
 
   list(viewer?: IntegrationViewer): Integration[] {
+    const users = this.pipelineUsers(viewer);
     return this.repo
       .list()
       .filter((r) => this.visible(r, viewer))
-      .map((r) => this.entry(r));
+      .map((r) => ({ ...this.entry(r), used_by: users.get(r.id) ?? [] }));
   }
 
   get(ref: string, viewer?: IntegrationViewer): Integration {
-    return this.entry(this.row(ref, viewer));
+    const row = this.row(ref, viewer);
+    return { ...this.entry(row), used_by: this.pipelineUsers(viewer).get(row.id) ?? [] };
+  }
+
+  /** The pipelines that name each integration, by any of its names (VM-2562); a project sees its own and global ones. */
+  private pipelineUsers(viewer?: IntegrationViewer): Map<string, SecretUse[]> {
+    const out = new Map<string, SecretUse[]>();
+    for (const p of this.deps.repos.pipelines?.list() ?? []) {
+      if (viewer?.projectId && p.project_id && p.project_id !== viewer.projectId) continue;
+      const where = p.project_id ? (this.deps.repos.projects.get(p.project_id)?.slug ?? p.project_id) : 'global';
+      const ids = new Set(pipelineIntegrationNames(p).map((n) => this.find(n)?.id));
+      for (const id of ids) {
+        if (!id) continue;
+        out.set(id, [...(out.get(id) ?? []), { kind: 'pipeline', id: p.id, label: `pipeline ${p.name} (${where})` }]);
+      }
+    }
+    return out;
   }
 
   /**
@@ -704,10 +728,34 @@ export class IntegrationService {
 
   /** Removes the config's credential values and known secrets from text an adapter or server answered (VM-821). */
   scrubFor(text: string, cfg: IntegrationConfig | undefined, max = TEXT_MAX): string {
-    let out = text;
-    for (const v of this.secretsOf(cfg)) if (v && v.length >= 4) out = out.split(v).join(MASK);
-    out = this.deps.redact ? this.deps.redact(out) : out;
-    return out.slice(0, max);
+    return this.scrub(text, this.secretsOf(cfg), max);
+  }
+
+  /**
+   * {@link scrubFor} for a JSON answer (VM-2449): every text in it on its own, so the answer keeps its structure. A
+   * text is read together with its key, as some secrets are only known by their name.
+   */
+  scrubAnswer(answer: unknown, cfg: IntegrationConfig | undefined): unknown {
+    const scrub = (s: string) => this.scrubFor(s, cfg, Number.MAX_SAFE_INTEGER);
+    const walk = (v: unknown): unknown => {
+      if (typeof v === 'string') return scrub(v);
+      if (typeof v === 'number') {
+        // A number that is a secret as a whole; one that only contains some digits of it stays a number.
+        const text = scrub(String(v));
+        return /\d/.test(text) ? v : text;
+      }
+      if (Array.isArray(v)) return v.map(walk);
+      if (v === null || typeof v !== 'object') return v;
+      return Object.fromEntries(
+        Object.entries(v).map(([k, x]) => {
+          if (typeof x !== 'string') return [scrub(k), walk(x)];
+          const own = scrub(x);
+          const named = scrub(`${k}: ${own}`);
+          return [scrub(k), named.startsWith(`${k}: `) ? named.slice(k.length + 2) : own];
+        }),
+      );
+    };
+    return walk(answer);
   }
 
   /** Enabled integrations a project may use (runs and roles, VM-818/821). */
@@ -818,7 +866,7 @@ export class IntegrationService {
         reason: 'external_ref_not_allowed',
       });
     }
-    const target = this.repo.byName(parseExternalSecretRef(ref)!.integration);
+    const target = integrationByName(this.deps.repos, parseExternalSecretRef(ref)!.integration);
     if (!target) {
       throw HttpError.badRequest(`${ref}: no integration named ${parseExternalSecretRef(ref)!.integration}`, {
         field,
@@ -964,6 +1012,8 @@ export class IntegrationService {
       this.publish('integration.created', created, actor, `integration ${created.name} added (${created.provider})`);
       return created;
     });
+    // Its name may be a former one of another backend (VM-2322): values read through that one are not its own.
+    if (row.kinds.includes('secrets')) this.externalSecrets.forget(row.name);
     return this.entry(row);
   }
 
@@ -1036,6 +1086,13 @@ export class IntegrationService {
         this.publish('integration.renamed', next, actor, `integration renamed ${row.name} → ${rename}`, {
           from: row.name,
         });
+        // The roles that name it follow in every config layer (VM-2454).
+        const { config, projects, pipelines } = this.deps.repos;
+        if (config) renameInConfig({ config, projects }, swapRoleNames(row.name, rename));
+        // So do the pipeline steps that name it (VM-2953).
+        if (pipelines) renameStepIntegration({ pipelines }, row.name, rename);
+        // The external refs that name it follow, like the references of a renamed vault secret (VM-2322).
+        if (next.kinds.includes('secrets')) this.deps.inline?.renameIntegration(row.name, rename);
       }
       const changed = Object.keys(body).filter((k) => k !== 'name');
       if (changed.length) {
@@ -1195,8 +1252,12 @@ export class IntegrationService {
     );
   }
 
-  delete(ref: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {
-    const row = this.row(ref);
+  delete(
+    ref: string,
+    actor: string,
+    { ifMatch, ...opts }: { deleteSecret?: boolean; ifMatch?: number[] | undefined } = {},
+  ): UnusedSecrets & { ok: true } {
+    const row = checkVersion(this.row(ref), ifMatch);
     if (row.source === 'builtin' || row.source === 'env') {
       throw HttpError.conflict(
         `integration ${row.name} is ${row.source === 'env' ? 'env-seeded' : 'built in'} and cannot be removed`,
@@ -1255,7 +1316,11 @@ export class IntegrationService {
     name: string,
     role: IntegrationRole,
     projectId: string | null,
-  ): { reason: 'unknown_reference' | 'not_allowed' | 'wrong_kind'; message: string; row?: IntegrationRow } | null {
+  ): {
+    reason: 'unknown_reference' | 'not_allowed' | 'wrong_kind' | 'incomplete';
+    message: string;
+    row?: IntegrationRow;
+  } | null {
     const row = this.find(name);
     const kind = INTEGRATION_ROLES[role].kind;
     if (!row) return { reason: 'unknown_reference', message: `unknown integration ${name}` };
@@ -1271,12 +1336,15 @@ export class IntegrationService {
       const slug = this.deps.repos.projects.get(projectId)?.slug ?? projectId;
       return { reason: 'not_allowed', message: `${row.name} is not allowed for project ${slug}`, row };
     }
-    return null;
+    // Refused here rather than at the first image (VM-2393).
+    const problem = role === 'registry' ? registryRowProblem(row) : null;
+    return problem ? { reason: 'incomplete', message: `${row.name} ${problem}`, row } : null;
   }
 
   /**
    * Checks role values a config patch adds (names already in the layer before are let through, like other references):
-   * 400 `unknown_reference`, `wrong_kind` or `not_allowed` (disabled, or not allowed for the project). The global layer
+   * 400 `unknown_reference`, `wrong_kind`, `incomplete` (a registry without an address, namespace or login) or
+   * `not_allowed` (disabled, or not allowed for the project). The global layer
    * is the default of every project, so only a project layer checks allowed projects.
    */
   checkRoles(before: JsonObject | null | undefined, next: JsonObject, projectId?: string): void {
@@ -1324,7 +1392,40 @@ export class IntegrationService {
       const value = multiple ? names : (names[0] ?? null);
       return { role, kind, multiple, value, source, effective, warnings };
     });
-    return { project_id: project.id, roles };
+    const tracker = this.trackerRow(roles)?.row;
+    return {
+      project_id: project.id,
+      roles,
+      issue_tracker: tracker ? { id: tracker.id, name: tracker.name, provider: tracker.provider } : null,
+    };
+  }
+
+  /** The first enabled integration with a tracker facet the `issue_sources` role names. */
+  private trackerRow(roles: readonly ProjectIntegrationRole[]) {
+    for (const e of roles.find((r) => r.role === 'issue_sources')?.effective ?? []) {
+      const row = this.repo.get(e.id);
+      const facet = row?.enabled ? this.adapter(row.provider)?.facets?.tracker : undefined;
+      if (row && facet) return { row, facet };
+    }
+    return undefined;
+  }
+
+  /** Does a tracker replace the repo host as the project's issue source? Asks no credential (task VM-2319). */
+  hasTracker(projectId: string): boolean {
+    return !!this.roles(projectId).issue_tracker;
+  }
+
+  /**
+   * The same for a project that does not exist yet, by its config layer (the dry run of an import, VM-2873). An
+   * integration limited to some projects is none of a new one's.
+   */
+  hasTrackerWith(layer: JsonObject): boolean {
+    const names = this.layerRoles(layer).issue_sources ?? this.layerRoles(this.globalLayer()).issue_sources ?? [];
+    return names.some((name) => {
+      if (this.roleProblem(name, 'issue_sources', null)) return false;
+      const row = this.find(name)!;
+      return row.allowed_projects.length === 0 && !!this.adapter(row.provider)?.facets?.tracker;
+    });
   }
 
   /**
@@ -1332,15 +1433,10 @@ export class IntegrationService {
    * role names, with its credentials resolved (external refs read first); null = none (issues come from the repo host).
    */
   async trackerFor(projectId: string): Promise<TrackerSource | null> {
-    const role = this.roles(projectId).roles.find((r) => r.role === 'issue_sources');
-    for (const e of role?.effective ?? []) {
-      const row = this.repo.get(e.id);
-      const facet = row?.enabled ? this.adapter(row.provider)?.facets?.tracker : undefined;
-      if (!row || !facet) continue;
-      await this.prepare(row);
-      return facet(this.config(row));
-    }
-    return null;
+    const found = this.trackerRow(this.roles(projectId).roles);
+    if (!found) return null;
+    await this.prepare(found.row);
+    return found.facet(this.config(found.row));
   }
 
   /** Config layers whose roles name this integration (any of its names resolves to it). */
@@ -1404,6 +1500,11 @@ export class IntegrationService {
     }
   }
 
+  /** The external refs in stored credentials, also of disabled integrations (they follow a rename, VM-2322). */
+  *storedExternalRefs(): Generator<string> {
+    for (const r of this.repo.list()) yield* externalRefsOf(r.auth);
+  }
+
   /** A vault secret was renamed: references follow (inside the rename's transaction). */
   renameSecret(from: string, to: string): void {
     for (const r of this.repo.list()) {
@@ -1445,11 +1546,10 @@ export class IntegrationService {
   }
 
   /** Removes credential values (and anything the redactor knows) from adapter text. */
-  private scrub(text: string, values: readonly (string | null)[]): string {
-    let out = text;
-    for (const v of values) if (v && v.length >= 4) out = out.split(v).join(MASK);
-    out = this.deps.redact ? this.deps.redact(out) : out;
-    return out.slice(0, TEXT_MAX);
+  private scrub(text: string, values: readonly (string | null)[], max = TEXT_MAX): string {
+    const own = values.filter((v): v is string => !!v);
+    const out = this.deps.redact ? this.deps.redact(text, own, MASK) : text;
+    return maskValues(out, own, { mask: MASK }).slice(0, max);
   }
 
   private secretsOf(cfg: IntegrationConfig | undefined): (string | null)[] {
@@ -1472,6 +1572,7 @@ export class IntegrationService {
     return {
       ok: outcome.ok,
       reachable: outcome.reachable,
+      ...(outcome.not_tested ? { not_tested: true } : {}),
       version: clean(outcome.version),
       identity: clean(outcome.identity),
       capabilities,
@@ -1496,8 +1597,9 @@ export class IntegrationService {
         {
           ok: false,
           reachable: false,
+          not_tested: true,
           capabilities: [],
-          error: `no adapter for provider ${row.provider} on this master yet (planned in the integrations milestones)`,
+          error: `not tested: VibeMachine has no connection test for provider ${row.provider} yet`,
         },
         undefined,
         at,
@@ -1545,8 +1647,13 @@ export class IntegrationService {
         'integration.tested',
         after,
         actor,
-        `integration ${after.name} tested: ${result.ok ? 'ok' : `failed (${result.error ?? 'error'})`}`,
-        { ok: result.ok, missing_scopes: result.missing_scopes, error: result.error },
+        `integration ${after.name} tested: ${result.ok ? 'ok' : result.not_tested ? (result.error ?? 'not tested') : `failed (${result.error ?? 'error'})`}`,
+        {
+          ok: result.ok,
+          ...(result.not_tested ? { not_tested: true } : {}),
+          missing_scopes: result.missing_scopes,
+          error: result.error,
+        },
       );
     });
     // A passing test is a successful check: health recovers (rotation resolves a failing item at once). A failing one
@@ -1556,7 +1663,10 @@ export class IntegrationService {
       // A test missing no scopes proved the credential may do everything (an ntfy publish): it clears a failed send
       // too; with scopes missing it is only a check (VM-2188).
       // The row as stored now: its capabilities are this test's (VM-2187 reads the role gaps from them).
-      if (result.ok) {
+      if (result.not_tested) {
+        // Neither passed nor failed (VM-2703): whatever an earlier check said no longer stands.
+        this.applyHealth(this.repo.get(row.id) ?? current, NOT_CHECKED);
+      } else if (result.ok) {
         this.applyHealth(
           this.repo.get(row.id) ?? current,
           { ok: true },
@@ -1666,7 +1776,10 @@ export class IntegrationService {
         ].join('\n'),
         urgency: 'normal',
       });
-    } else if (next.state === 'ok') {
+    } else if (next.state === 'unknown') {
+      this.health().resolve(key, `integration ${row.name} cannot be checked from here`);
+    } else if (base.state === 'ok') {
+      // The check passed; a missing scope that makes it degraded has an item of its own (VM-2295).
       this.health().resolve(
         key,
         via === 'delivery'
@@ -1774,10 +1887,21 @@ export class IntegrationService {
   }
 
   /**
+   * Rows whose provider has no adapter cannot be checked; before VM-2703 a manual test marked them degraded or failing
+   * for good. Their health goes back to `unknown` and the inbox item is resolved.
+   */
+  private forgetUntestable(): void {
+    for (const row of this.repo.list()) {
+      if (row.health.state !== 'unknown' && !this.adapter(row.provider)) this.applyHealth(row, NOT_CHECKED);
+    }
+  }
+
+  /**
    * The periodic pass: every enabled integration with an adapter whose last check is `integrations.health_minutes`
    * old. Roles (VM-818) will narrow this to integrations a role or an allowed project uses.
    */
   async healthTick(): Promise<number> {
+    this.forgetUntestable();
     const minutes = this.deps.healthMinutes?.() ?? 15;
     if (minutes <= 0) return 0;
     const now = (this.deps.now ?? Date.now)();

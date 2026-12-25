@@ -1,9 +1,10 @@
 // Inbox, ask, propose and approve-request commands (task 196, API.md "Inbox, activity").
 import { loadProjectSlugs, taskKeys } from './slugs.js';
-import type { InboxBulkAction, InboxBulkResult, InboxCreate, InboxItem } from '@vibem/shared';
+import type { FollowupView, InboxBulkAction, InboxBulkResult, InboxCreate, InboxItem } from '@vibem/shared';
 import { ApiError, hideMarkers } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { detail, line, oneLine } from '../output.js';
 
 /** `-` reads stdin, `@file` reads a file, anything else is the text itself. */
@@ -186,24 +187,25 @@ async function waitForApproval(ctx: Context, item: InboxItem): Promise<number> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? APPROVAL_WAIT_S) * 1000;
-  ctx.io.err(`waiting for the owner to answer ${item.id} (gate ${item.gate ?? '-'})…`);
+  const patient = outlast(ctx.io, deadline);
+  ctx.err(`waiting for the owner to answer ${item.id} (gate ${item.gate ?? '-'})…`);
   for (;;) {
-    const current = await ctx.call('getInboxItem', { params: { id: item.id } });
+    const current = await patient(() => ctx.call('getInboxItem', { params: { id: item.id } }));
     const answer = current.answer;
     if (answer?.option === 'approve') {
       const line = `approved by ${answer.by}${answer.text ? `: ${answer.text}` : ''}`;
       // With --json stdout stays the item (VM-2007): the line goes to stderr like the other progress.
-      if (ctx.json) ctx.io.err(line);
+      if (ctx.json) ctx.err(line);
       else ctx.out(line);
       return 0;
     }
     if (answer || current.status === 'resolved') {
       const said = answer ? [answer.option, answer.text].filter(Boolean).join(': ') || 'answered' : 'dismissed';
-      ctx.io.err(`vibem: not approved (${said}) — do not perform the gated action`);
+      ctx.err(`vibem: not approved (${said}) — do not perform the gated action`);
       return 1;
     }
     if (now() >= deadline) {
-      ctx.io.err(
+      ctx.err(
         `vibem: no answer after the timeout; the request stays open (vibem inbox show ${item.id}; ` +
           'continue with other work and check back)',
       );
@@ -225,6 +227,7 @@ async function waitForAnswers(ctx: Context, ids: readonly string[], group: strin
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? APPROVAL_WAIT_S) * 1000;
+  const patient = outlast(ctx.io, deadline);
   const project = ctx.str('project') ?? ctx.settings.project;
   const load = async (): Promise<InboxItem[]> => {
     const byId = await Promise.all(ids.map((id) => ctx.call('getInboxItem', { params: { id } })));
@@ -236,17 +239,17 @@ async function waitForAnswers(ctx: Context, ids: readonly string[], group: strin
     return [...byId, ...page.items.filter((i) => !seen.has(i.id))];
   };
   const told = new Set<string>();
-  let items = await load();
+  let items = await patient(load);
   if (items.length === 0) {
-    ctx.io.err(`vibem: no inbox items${group ? ` in group ${group}` : ''}`);
+    ctx.err(`vibem: no inbox items${group ? ` in group ${group}` : ''}`);
     return 1;
   }
-  ctx.io.err(`waiting for answers to ${items.length} item(s)${group ? ` of group ${group}` : ''}…`);
+  ctx.err(`waiting for answers to ${items.length} item(s)${group ? ` of group ${group}` : ''}…`);
   for (;;) {
     for (const i of items.filter(settled)) {
       if (told.has(i.id)) continue;
       told.add(i.id);
-      ctx.io.err(`answered ${i.id} ${oneLine(i.title, 60)}: ${answerText(i)}`);
+      ctx.err(`answered ${i.id} ${oneLine(i.title, 60)}: ${answerText(i)}`);
     }
     const open = items.filter((i) => !settled(i));
     if (open.length === 0) {
@@ -254,14 +257,14 @@ async function waitForAnswers(ctx: Context, ids: readonly string[], group: strin
       return 0;
     }
     if (now() >= deadline) {
-      ctx.io.err(
+      ctx.err(
         `vibem: ${open.length} of ${items.length} still open after the timeout (${open.map((i) => i.id).join(', ')}); ` +
           'continue with other work and check back',
       );
       return 1;
     }
     await sleep(APPROVAL_POLL_MS);
-    items = await load();
+    items = await patient(load);
   }
 }
 
@@ -440,7 +443,7 @@ export const inboxCommands: Command[] = [
     path: ['inbox', 'suggest'],
     summary: 'suggest an answer for the owner to apply (an option key and/or a note); --clear removes it',
     args: [{ name: 'id', required: true }, { name: 'option' }],
-    write: true,
+    write: 'unversioned',
     options: {
       text: { type: 'string', short: 'm', value: '<text|-|@file>', description: 'the note to answer with' },
       clear: { type: 'boolean', description: 'remove the suggestion' },
@@ -502,7 +505,7 @@ export const inboxCommands: Command[] = [
       '"Got it" on system health items (task VM-447): resolved as acknowledged; each check stays quiet until it ' +
       'recovers (at most 24 h)',
     args: [{ name: 'id', required: true, rest: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const ids = ctx.args.id as string[];
       const res = await ctx.call('acknowledgeInboxItems', { body: { ids } });
@@ -533,7 +536,7 @@ export const inboxCommands: Command[] = [
       },
       'dry-run': { type: 'boolean', description: 'only show what would happen' },
     },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const action = BULK_ACTIONS[ctx.arg('action') ?? ''];
       if (!action) {
@@ -596,7 +599,7 @@ export const inboxCommands: Command[] = [
       'resolve every open stale item (tasks done or cancelled, the asking run ended, answered elsewhere; VM-934) with ' +
       'a note',
     options: { project: { ...projectOpt, value: '<slug|global>', description: 'only this project (default all)' } },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const project = ctx.str('project');
       const res = await ctx.call('clearStaleInboxItems', { body: project ? { project } : {} });
@@ -755,6 +758,27 @@ export const inboxCommands: Command[] = [
       ctx.print(r, () => [
         `follow-up ${r.task.key} ${r.followup.status} (${r.followup.when}, for ${r.followup.for}): ${r.task.title}`,
       ]);
+    },
+  },
+  {
+    path: ['followup', 'ls'],
+    summary: "the project's deferred follow-ups: what waits for what, and what fired (task VM-2827)",
+    list: true,
+    options: {
+      project: projectOpt,
+      status: { type: 'string', value: 'waiting|fired|cancelled', description: 'only this status' },
+    },
+    async run(ctx) {
+      const id = ctx.project();
+      const status = ctx.str('status');
+      await ctx.list(
+        (query) =>
+          ctx.call('listFollowups', {
+            params: { id },
+            query: { ...query, ...(status ? { status } : {}) } as never,
+          }),
+        (f: FollowupView) => line(f.task_id, f.status, f.when, `for ${f.for}`, oneLine(f.ref?.title ?? '(gone)', 60)),
+      );
     },
   },
   {

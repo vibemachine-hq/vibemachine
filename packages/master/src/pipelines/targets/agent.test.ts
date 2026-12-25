@@ -33,6 +33,7 @@ function fakeRuns(headroom: AccountHeadroom | null = null) {
       return Promise.resolve(run);
     },
     get: (id) => runs.get(id),
+    active: () => [...runs.values()].filter((r) => r.status === 'running'),
     stop: (id) => {
       stopped.push(id);
       runs.set(id, { ...runs.get(id)!, status: 'stopped' });

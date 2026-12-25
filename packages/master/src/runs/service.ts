@@ -2,7 +2,9 @@ import { activeHolders, claimIds } from '../tasks/claims.js';
 import { boundedSet } from '../bounded-map.js';
 import {
   editedMessage,
+  COMPACT_PROVIDERS,
   editedMessageOf,
+  isCompactInput,
   nodeSetting,
   OOM_CHILD_NOTE,
   parseProviderRef,
@@ -45,6 +47,7 @@ import {
   type RunStats,
   type RunStatsParams,
   type Task,
+  type TaskStatus,
   type RunRuntime,
   configModeOf,
   sideModeStartHint,
@@ -62,25 +65,28 @@ import {
   FINISH_TIMEOUT_DEFAULT_MINUTES,
   type SoftStopKind,
   workCycle,
+  otherProvider,
   effectiveRunProfile,
   modelProvider,
   runProfileProvider,
   runProfileKey,
 } from '@vibem/shared';
-import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
-import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
+import { isOomFailure, oomRetryRefusal, planOomRetry, type OomRetryPlan, type OomRetryRefusal } from './oom-retry.js';
+import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf, isShortThrottle } from '@vibem/agent-adapters';
 import type { ProviderAdapter } from '@vibem/shared';
 import type { AccountMode, AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { newId } from '../db/ids.js';
-import { releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../tasks/release.js';
+import { countReleasedAttempts, releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../tasks/release.js';
 import { revokeRunTokenRows } from '../auth/tokens.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
+import { keptLimitText } from '../accounts/limits.js';
+import { isVariant, isVariantRun, runVariant, variantName } from '../tasks/design-variants.js';
 import { chatModel, chooseModel, variantModel, type ModelChoice, type ProfileInput } from './model-policy.js';
-import { explainPlacement, placeRun } from './placement.js';
+import { explainPlacement, modeLimitRefusal, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
 import { requiredMountRefusal } from '../nodes/mounts.js';
 import type { NodeScopeTarget } from '@vibem/shared';
@@ -117,6 +123,8 @@ import {
   type ControllerDelivery,
   type ControllerLimit,
   type TurnMessage,
+  viaMeta,
+  viaOf,
 } from './controller-queue.js';
 import {
   attachmentsSuffix,
@@ -194,11 +202,14 @@ export interface RunDispatcher {
   mergeEnded?(run: Run): void;
   /** Takeover (task 81): interrupts the run on its node, keeping the session resumable (`idle`). */
   takeover?(run: Run, reason: string): Promise<void>;
-  /** Asks the node to stop the run's session; the node reports the exit. False = the node is not reachable. */
+  /**
+   * Asks the node to stop the run's session; the node reports the exit. False = the node has no such session; a
+   * rejection = no answer (not connected, a timeout), which says nothing about the session (VM-2288).
+   */
   stop(run: Run, reason: string, kill?: boolean): Promise<boolean>;
   /**
-   * Whether the node's channel is up now (VM-2014): a stop that failed on a connected node (it has no such session)
-   * ends the run; one that failed on a disconnected node waits for it. Absent = not known (treated as disconnected).
+   * Whether the node's channel is up now (VM-2014): a stop that a connected node refused (it has no such session)
+   * ends the run; one it did not get or answer waits. Absent = not known (treated as disconnected).
    */
   nodeConnected?(nodeId: string): boolean;
   /** Manual control on the run's node (task 184); the node's new control state. */
@@ -214,7 +225,19 @@ export interface RunDispatcher {
 export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
-    Partial<Pick<Repositories, 'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending' | 'apiTokens'>>;
+    Partial<
+      Pick<
+        Repositories,
+        | 'repos'
+        | 'devices'
+        | 'events'
+        | 'accounts'
+        | 'controllerPending'
+        | 'controllerTurnInputs'
+        | 'controllerChats'
+        | 'apiTokens'
+      >
+    >;
   accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose' | 'providerFor'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
@@ -233,6 +256,8 @@ export interface RunServiceOptions {
   selectMode?: (project: Project, config: Config) => ModeChoice;
   /** Fallback beyond `on_limit: fallback` (task 50, LimitPolicy.fallbackAllowed). */
   limitFallback?: (project: Project, provider: Provider) => boolean;
+  /** A run's session was kept on a usage limit (VM-2328): the limit policy may ask the owner, as after a run's end. */
+  onLimitKept?: (run: Run) => void;
   /** Daily-budget hold of the project (task 55, BudgetMonitor.holdMessage): a message refuses the start (409). */
   budgetHold?: (project: Project) => string | null;
   /**
@@ -326,12 +351,6 @@ export function runLabel(run: Pick<Run, 'id' | 'mode'>): string {
 }
 
 /** Providers whose CLI reads more messages on stdin while it runs (Claude stream-json); Codex exec does not. */
-/**
- * Providers whose sessions compact in place on `/compact` sent as input (task VM-79): Claude Code runs slash commands
- * from stream-json input. Codex `exec` has no compaction command over its JSON mode.
- */
-const COMPACT_PROVIDERS: ReadonlySet<string> = new Set(['claude']);
-
 const LIVE_INPUT_PROVIDERS = new Set(
   ([new ClaudeCodeAdapter(), new CodexAdapter()] as ProviderAdapter[]).filter((a) => a.userMessage).map((a) => a.name),
 );
@@ -343,6 +362,29 @@ interface HeldInput {
   actor: string;
   attachments: NodeAttachment[];
   created_at: string;
+  /** The channel it came through (VM-2339). */
+  via?: string | null;
+  /** The messages in it, for the controller queue (VM-2354): several when held ones went in with a new one. */
+  turn: TurnMessage[];
+}
+
+/** Why a message was dropped with its session (`run.input.dropped`). */
+const SESSION_ENDED = 'session ended';
+
+/** A session whose wake-up failed before its agent started is woken again after this long, doubling (VM-2477). */
+const WAKE_RETRY_MS = 5 * 60_000;
+const WAKE_RETRY_MAX_MS = 60 * 60_000;
+function wakeRetryDelay(failed: number): number {
+  return Math.min(WAKE_RETRY_MS * 2 ** Math.min(failed - 1, 10), WAKE_RETRY_MAX_MS);
+}
+
+/** What a session was woken with: goes to a fresh session when the old one cannot go on. */
+interface WakeMessage {
+  text: string;
+  actor: string;
+  attachments: AttachmentInput[];
+  via?: string | null;
+  turn: TurnMessage[];
 }
 
 /**
@@ -352,6 +394,15 @@ interface HeldInput {
 export const QUEUED_SEPARATOR = '\n\n---\n\n';
 export function joinQueued(texts: readonly string[]): string {
   return texts.join(QUEUED_SEPARATOR);
+}
+
+/**
+ * How many of the waiting messages go in as the next input (VM-2352): all of them, unless a `/compact` waits — the
+ * messages before it, then the command alone, then the rest, each at the end of the turn before.
+ */
+function nextInputCount(provider: string, texts: readonly string[]): number {
+  const at = texts.findIndex((t) => isCompactInput(provider, t));
+  return at < 0 ? texts.length : Math.max(at, 1);
 }
 
 /** Held messages' stored files as message attachments for a fresh session (VM-1297). */
@@ -385,6 +436,9 @@ const RESUMABLE_REFUSAL = /take no live input|went idle/;
 export const ALREADY_ACTIVE = /is already active on this node/;
 /** The provider's answer to a resume of a conversation it no longer has (Claude Code; task VM-252, VM-1771). */
 const NO_CONVERSATION = /No conversation found/i;
+
+/** The options of {@link RunService.start}. */
+type StartOptions = NonNullable<Parameters<RunService['start']>[3]>;
 
 /**
  * Whether a run start is automatic (VM-939): the scheduler (lanes, side runs), the system (OOM retries), schedules,
@@ -434,20 +488,26 @@ export class RunService {
    * The message an idle session was resumed with, until its next turn shows the resume worked (task VM-252): when the
    * provider no longer has the conversation, the message goes into a fresh session instead of being lost.
    */
-  private readonly resumedWith = new Map<string, { text: string; actor: string; attachments: AttachmentInput[] }>();
+  private readonly resumedWith = new Map<string, WakeMessage>();
+  /**
+   * The messages a sleeping session is being woken with, until its next turn starts (VM-2477): a wake-up that fails
+   * before the agent started puts them back in front of the queue.
+   */
+  private readonly wokenWith = new Map<string, HeldInput[]>();
+  /** Failed wake-ups in a row and when the waiting messages wake the session again ({@link retryWakes}, VM-2477). */
+  private readonly wakeRetry = new Map<string, { failed: number; at: number }>();
   /** Sessions whose resume found no conversation (an `error` event with reason `resume_not_found`, task VM-252). */
   private readonly resumeLost = new Set<string>();
   /** The latest delivered/dropped messages per run (task VM-172; in memory, bounded). */
   private readonly inputHistory = new Map<string, RunInputRecord[]>();
 
-  /**
-   * What each controller session got in its current turn (task VM-645): a turn that fails on a usage limit puts these
-   * back into the persisted controller queue; a turn that ends well forgets them.
-   */
-  private readonly turnInputs = new Map<string, TurnMessage[]>();
   /** The controller queue's delivery timer (task VM-645); only armed once {@link startPendingDelivery} ran. */
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingArmed = false;
+  /** Deliveries of held messages on their way to the node (VM-2361), by project and chat; settle, never reject. */
+  private readonly heldInFlight = new Map<string, Promise<void>>();
+  /** Messages that are starting the next controller session (VM-2373), by project and chat; settle, never reject. */
+  private readonly controllerOpening = new Map<string, Promise<void>>();
   /** The running delivery pass ({@link deliverPending}); the next one waits for it. */
   private delivering: Promise<unknown> = Promise.resolve();
   /** Stops listening for accounts that become usable (VM-1418), set while the delivery is armed. */
@@ -456,7 +516,7 @@ export class RunService {
   /** Adds a note to an inbox item's thread (late binding: the inbox is built after the service). */
   private noteItem: ((itemId: string, text: string) => void) | null = null;
   /** Context for a controller's next owner message (VM-1035: outcomes of approved calls), by controller actor. */
-  private controllerNotes: ((actor: string) => string | null) | null = null;
+  private controllerNotes: ((actor: string, chat: string | null) => string | null) | null = null;
 
   /** When each run last asked for a push on demand (task VM-154; in memory: a master restart forgets it). */
   private readonly lastPush = new Map<string, number>();
@@ -675,6 +735,8 @@ export class RunService {
         preamble?: string;
         /** The global controller chat a controller session belongs to (VM-2120); null/absent = the main chat. */
         chat?: string | null;
+        /** The messages in `message` (VM-2354); absent = it is one. */
+        turn?: TurnMessage[];
       };
       /** The scheduler's lane for this dev run (null = the main stream); wins over `body.lane`. */
       lane?: Lane | null;
@@ -713,6 +775,24 @@ export class RunService {
       pipelineStep?: RunPipelineStep;
     } = {},
   ): Promise<Run> {
+    // Attachments are checked before anything is created (task 537).
+    const attached = opts.interactive?.attachments?.length
+      ? await this.validate(project, opts.interactive.attachments, actor)
+      : [];
+    const checked = this.checkStart(project, body, actor, opts);
+    // The checks only read and compute; a dry run stops before the first side effect (task 543).
+    if (opts.dryRun) {
+      opts.onDryRun?.(checked.preview);
+      return undefined as unknown as Run;
+    }
+    return this.launch(project, actor, opts, attached, checked);
+  }
+
+  /**
+   * The checks of {@link start}, in one synchronous step: whether the run may start now, and with what (mode, model,
+   * node, account, resources). Throws the start's refusal; creates nothing. The OOM retry plans with it (VM-2480).
+   */
+  private checkStart(project: Project, body: RunStart, actor: string, opts: StartOptions) {
     const nodeCaps = opts.nodeCaps === true;
     // Start anyway on taken resources (task VM-177): the owner's call only.
     const force = body.force === true;
@@ -735,12 +815,10 @@ export class RunService {
       );
     }
     if (project.status !== 'active' && project.status !== 'paused') {
-      throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
+      // With the word of the web UI's button (VM-2716); the trash refuses before this.
+      const back = { archived: 'unarchive', done: 'reopen', deleted: 'restore' }[project.status];
+      throw HttpError.conflict(`project ${project.slug} is ${project.status}; ${back} it before starting runs`);
     }
-    // Attachments are checked before anything is created (task 537).
-    const attached = interactive?.attachments?.length
-      ? await this.validate(project, interactive.attachments, actor)
-      : [];
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
     const needs = interactive ? null : (this.opts.secretsHold?.(project) ?? null);
@@ -776,7 +854,11 @@ export class RunService {
     const mode: ScheduledMode = choice.mode ?? 'dev';
     if (task && !interactive) {
       const holder = activeHolders(this.opts.repos, task).find(
-        (r) => r.mode !== 'chat' && ((r.mode === 'test') === (mode === 'test') || task.status === 'in_progress'),
+        (r) =>
+          r.mode !== 'chat' &&
+          ((r.mode === 'test') === (mode === 'test') ||
+            // An OOM retry is planned while its task is still in progress for the killed run (VM-2480).
+            (task.status === 'in_progress' && !opts.oomRetry)),
       );
       if (holder)
         throw new HttpError(409, 'taken_by_run', `${task.key} is taken by ${holder.mode} run ${holder.id}`, {
@@ -804,7 +886,6 @@ export class RunService {
       } else if (task && mode === 'dev') lane = this.opts.lanes?.ofTask(task);
       if (mode !== 'dev') lane = undefined;
     }
-    if (lane?.node && !body.node) body = { ...body, node: lane.node };
     // A repo planned without a git provider has no remote: the node could not clone it (task 276).
     const noRemote = (this.opts.repos.repos?.list(project.id) ?? []).filter((r) => !r.remote.trim());
     if (noRemote.length > 0) {
@@ -898,6 +979,40 @@ export class RunService {
         );
       }
     }
+    // Where the run goes for a provider: the node the start named, else the lane's preferred node, else any node. A
+    // preference never holds the lane (VM-2539): a node that is gone or refuses the run leaves the choice to placement.
+    let preferredNote: string | null = null;
+    const placeOn = (provider: Provider, accountNames: readonly string[] | undefined, pin: string | undefined) => {
+      const on = (nodeRef: string | undefined) =>
+        this.place(
+          project,
+          provider,
+          nodeRef,
+          wantedResources,
+          nodeCaps,
+          runtime,
+          placementLabels,
+          windowsTz,
+          force,
+          interactive?.mode ?? mode,
+          fullAccess,
+          devices,
+          gpu,
+          accountNames,
+          undefined,
+          pin,
+        );
+      preferredNote = null;
+      if (body.node || !lane?.node) return on(body.node);
+      try {
+        return on(lane.node);
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        const why = err.message.replace(/^no node can take the run: /, '');
+        preferredNote = `the preferred node ${lane.node} of lane ${lane.key} cannot take the run: ${why}`;
+        return on(undefined);
+      }
+    };
     // Provider/model/effort by the model policy (SPEC §17.23, task 175); a provider counts as usable when it places.
     // A dev run started for a research or design task (VM-1839) gets the model rules of its task type (VM-1840).
     const profileMode: ScheduledMode = mode;
@@ -916,6 +1031,13 @@ export class RunService {
         throw new HttpError(400, 'validation_failed', err instanceof Error ? err.message : String(err));
       }
     }
+    // A run that draws a design variant says so (VM-2302), also one started by hand for the variant's task.
+    const drawn = interactive || mode !== 'dev' ? null : (opts.variant ?? null);
+    const designVariant = drawn
+      ? { name: drawn.name, accounts: [...drawn.accounts] }
+      : !interactive && mode === 'dev' && task && isVariant(task)
+        ? { name: variantName(task)!, accounts: [] }
+        : null;
     // The task's or its lane's run profile (VM-1911): dev runs only, not design variants (they name their own).
     const runProfile = interactive || opts.variant || mode !== 'dev' ? null : this.profileInput(task, lane);
     const profile =
@@ -937,24 +1059,7 @@ export class RunService {
           : {}),
         usable: (provider, pin) => {
           try {
-            this.place(
-              project,
-              provider,
-              body.node,
-              wantedResources,
-              nodeCaps,
-              runtime,
-              placementLabels,
-              windowsTz,
-              force,
-              interactive?.mode ?? mode,
-              fullAccess,
-              devices,
-              gpu,
-              opts.variant?.accounts,
-              undefined,
-              pin,
-            );
+            placeOn(provider, opts.variant?.accounts, pin);
             return true;
           } catch {
             return false;
@@ -965,24 +1070,7 @@ export class RunService {
     if (profile.waiting) {
       let why = '';
       try {
-        this.place(
-          project,
-          profile.provider,
-          body.node,
-          wantedResources,
-          nodeCaps,
-          runtime,
-          placementLabels,
-          windowsTz,
-          force,
-          mode,
-          fullAccess,
-          devices,
-          gpu,
-          undefined,
-          undefined,
-          profile.account,
-        );
+        placeOn(profile.provider, undefined, profile.account);
       } catch (err) {
         why = err instanceof Error ? err.message.replace(/^no node can take the run: /, '') : String(err);
       }
@@ -995,42 +1083,64 @@ export class RunService {
         ...(lane ? { lane: lane.key } : {}),
       });
     }
-    const { node, account, explain, resources, overcommit, accountReason } = this.place(
-      project,
+    const { node, account, explain, resources, overcommit, accountReason } = placeOn(
       profile.provider,
-      body.node,
-      wantedResources,
-      nodeCaps,
-      runtime,
-      placementLabels,
-      windowsTz,
-      force,
-      interactive?.mode ?? mode,
-      fullAccess,
-      devices,
-      gpu,
       opts.variant?.accounts,
-      undefined,
       profile.account,
     );
-    // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
-    if (opts.dryRun) {
-      opts.onDryRun?.({
-        mode,
-        mode_reason: choice.reason,
-        provider: profile.provider,
-        model: profile.model,
-        effort: profile.effort,
-        model_reason: profile.reason,
-        node: { id: node.id, name: node.name },
-        lane: lane ? { id: lane.id, key: lane.key, name: lane.name } : null,
-        runtime,
-        overcommit: overcommit ?? null,
-        placement: explain,
-        account: account ? { id: account.id, name: account.name } : null,
-      });
-      return undefined as unknown as Run;
-    }
+    const preview: RunPreview = {
+      mode,
+      mode_reason: choice.reason,
+      provider: profile.provider,
+      model: profile.model,
+      effort: profile.effort,
+      model_reason: profile.reason,
+      node: { id: node.id, name: node.name },
+      lane: lane ? { id: lane.id, key: lane.key, name: lane.name } : null,
+      runtime,
+      overcommit: overcommit ?? null,
+      placement: explain,
+      account: account ? { id: account.id, name: account.name } : null,
+    };
+    return {
+      preview,
+      body,
+      config,
+      cfgMode,
+      fullAccess,
+      task,
+      taskIds,
+      choice,
+      mode,
+      lane,
+      gpu,
+      runtime,
+      designVariant,
+      runProfile,
+      profile,
+      node,
+      account,
+      explain,
+      resources,
+      overcommit,
+      accountReason,
+      preferredNote: preferredNote as string | null,
+    };
+  }
+
+  /** Creates the run {@link checkStart} allowed and dispatches it. */
+  private async launch(
+    project: Project,
+    actor: string,
+    opts: StartOptions,
+    attached: ValidatedAttachment[],
+    checked: ReturnType<RunService['checkStart']>,
+  ): Promise<Run> {
+    const { body, config, cfgMode, fullAccess, task, taskIds, choice, mode, lane, gpu, runtime } = checked;
+    const { designVariant, runProfile, profile, node, account, explain, resources, overcommit, accountReason } =
+      checked;
+    const { preferredNote } = checked;
+    const interactive = opts.interactive;
     // "No sudo / system packages" in the prompt builder keeps the run's user non-root (task 309).
     // Full machine access (task VM-36): Docker runs are container root; host runs keep `run_as` (the run user gets sudo).
     const asRoot =
@@ -1087,12 +1197,13 @@ export class RunService {
           ...(profile.rule ? { model_rule: profile.rule } : {}),
           ...(profile.profile ? { model_profile: profile.profile } : {}),
           ...(profile.account !== undefined ? { account_pin: profile.account } : {}),
+          ...(designVariant ? { design_variant: designVariant } : {}),
           ...(runProfileKey(runProfile?.profile) ? { run_profile: runProfileKey(runProfile?.profile)! } : {}),
           ...(accountReason ? { account_reason: accountReason.reason } : {}),
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],
           ...(overcommit ? { overcommit } : {}),
-          // A node the start named (by hand, the lane's or a danger session's): automatic setup retries keep it.
+          // A node the start named (by hand or a danger session's): automatic setup retries keep it.
           ...(body.node ? { node_pinned: true } : {}),
         },
       }) as Run;
@@ -1130,6 +1241,9 @@ export class RunService {
         `node ${node.name}; ${profile.provider} ${profile.model} (${profile.effort})` +
         `${account ? `; account ${account.name}` : ''}${asRoot ? '; as root' : ''}${profile.reason ? ` — ${profile.reason}` : ''}`,
     });
+    if (preferredNote) {
+      this.opts.runLog?.record(run.id, { step: 'placement', state: 'info', detail: preferredNote.slice(0, 500) });
+    }
     // Only a choice among several candidates is worth a log line (one usable account or a pin is in the stamp).
     if (accountReason?.compared) {
       this.opts.runLog?.record(run.id, {
@@ -1174,6 +1288,13 @@ export class RunService {
         dropped_at: null,
         drop_reason: null,
       });
+      this.turnGot(
+        run,
+        inputId,
+        interactive.turn ?? [
+          this.turnMessage(interactive.message ?? '', actor, interactive.attachments, { meta: interactive.meta }),
+        ],
+      );
       this.opts.events?.publish({
         type: 'run.input',
         actor,
@@ -1254,7 +1375,7 @@ export class RunService {
       }
       return ended;
     }
-    const delivered = await this.dispatcher.stop(run, reason, kill).catch(() => false);
+    const delivered = await this.dispatcher.stop(run, reason, kill).catch(() => null);
     // The session may have gone idle while the stop was on its way (its turn ended first; task VM-93): the idle
     // report could not know about the stop, so the run would stay resumable — end it now, an idle one has no process.
     const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
@@ -1262,15 +1383,18 @@ export class RunService {
     if (now.status === 'idle') {
       const ended = this.end(now, 'stopped', reason, actor);
       this.dispatcher.mergeEnded?.(ended);
+      // The node may have asked for credentials to push its work before this end (VM-2869): refused then, it asks again.
+      if (now.node_id && now.stamps?.work_kept) void this.dispatcher.stop(now, reason).catch(() => false);
       return ended;
     }
-    // The node is only disconnected (VM-2014; past the unreachable grace its runs are lost already): the stop waits
-    // for it, so the node still interrupts the run, pushes what was committed and the run merges as usual.
+    // The node is only disconnected (VM-2014; past the unreachable grace its runs are lost already) or did not answer
+    // (VM-2288): the stop waits for it, so the node still interrupts the run, pushes what was committed and the run
+    // merges as usual.
     if (
       !delivered &&
       now.node_id &&
       now.status === 'running' &&
-      this.dispatcher.nodeConnected?.(now.node_id) !== true
+      (delivered === null || this.dispatcher.nodeConnected?.(now.node_id) !== true)
     ) {
       return this.pendStop(now, reason, actor, kill);
     }
@@ -1577,7 +1701,7 @@ export class RunService {
     this.opts.runLog?.record(run.id, {
       step: 'session',
       state: 'info',
-      output: `Stop not delivered: the node is not connected; it is sent when the node is back (${reason})`,
+      output: `Stop not delivered: the node is not connected or did not answer; it is sent again (${reason})`,
     });
     return this.opts.repos.runs.update(run.id, {
       reason,
@@ -1589,16 +1713,19 @@ export class RunService {
    * Sends a stop that waited for the run's node (VM-2014): when the node reports the session again and on the 30 s
    * tick. A soft stop's window is over by then, so it is a kill (the session had its wrap-up turn). True when the node
    * took it; the pending stop is cleared then and the run ends with the node's exit and the stop's reason.
+   *
+   * A node that has no such session ends the run here, since nothing will report its exit. Not so with `atHello`
+   * (VM-2288): the stop goes out before `welcome`, and the node sends the exits it queued only after that, so the
+   * session it "does not have" may be one whose exit is on its way. The tick's stop is answered after those exits.
    */
-  async deliverPendingStop(run: Run): Promise<boolean> {
+  async deliverPendingStop(run: Run, atHello = false): Promise<boolean> {
     const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     const pending = fresh.stamps?.stop_pending;
     if (!pending || !this.dispatcher || ENDED_RUN_STATUSES.has(fresh.status)) return false;
     const kill = pending.kill || !!fresh.stamps.soft_stop;
-    const delivered = await this.dispatcher.stop(fresh, pending.reason, kill).catch(() => false);
+    const delivered = await this.dispatcher.stop(fresh, pending.reason, kill).catch(() => null);
     if (!delivered) {
-      // The node is back but has no such session: nothing will report the exit.
-      if (fresh.node_id && this.dispatcher.nodeConnected?.(fresh.node_id) === true) {
+      if (delivered === false && !atHello && fresh.node_id && this.dispatcher.nodeConnected?.(fresh.node_id) === true) {
         const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? fresh;
         if (!ENDED_RUN_STATUSES.has(now.status)) {
           this.end(now, 'stopped', `${pending.reason} (not running on its node)`, pending.actor);
@@ -1832,7 +1959,8 @@ export class RunService {
         run.full_access,
         requiredDevices(task),
         run.resources?.gpu ?? null,
-        undefined,
+        // A design variant's run keeps to the variant's accounts (VM-2302).
+        this.variantOf(run, config)?.accounts,
         failed,
         run.stamps?.account_pin,
       );
@@ -2114,6 +2242,8 @@ export class RunService {
     meta?: JsonObject,
     /** The message's id, given by the caller (an edited message, VM-1415); else a new one. */
     presetId?: string,
+    /** The messages in `text` (VM-2354); absent = it is one. */
+    turn: TurnMessage[] = [this.turnMessage(text, actor, attachments, { meta })],
   ): Promise<Run> {
     if (run.mode !== 'controller' && run.mode !== 'chat' && !run.takeover) {
       throw HttpError.conflict(
@@ -2121,21 +2251,40 @@ export class RunService {
         { reason: 'not_interactive' },
       );
     }
+    // The master wakes no sleeping session (scheduled wake-ups, follow-ups) of a project put away meanwhile (VM-2331).
+    if (run.status === 'idle' && (actor === 'system' || automaticSession(actor))) {
+      const closed = this.projectClosed(run);
+      if (closed) throw HttpError.conflict(`${closed}; its sessions stay asleep`, { reason: 'resume_blocked' });
+    }
     const dispatcher = this.dispatcher;
-    if (!dispatcher?.input || !dispatcher.resume || !run.node_id) {
-      throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
+    // A sleeping session whose node or account is gone (VM-959) continues in a fresh session instead. Asked before the
+    // node is needed: removing a node leaves its sessions without one (VM-2330).
+    if (dispatcher && run.status === 'idle' && run.session_ref) {
+      const blocker = this.wakeBlocker(run);
+      if (blocker) {
+        // Taken-over work is its session, branch and uncommitted files (SPEC §6.6): it waits, nothing replaces it
+        // (VM-2424), like a taken-over run whose conversation the provider lost (VM-252).
+        if (run.takeover) {
+          throw HttpError.conflict(
+            `the taken-over session can't resume: ${blocker}; it stays taken over. Send the message again when that ` +
+              'is resolved, or release the run',
+            { reason: 'resume_blocked', blocker },
+          );
+        }
+        const message = { text, actor, attachments: stored ? [] : attachments, via: viaOf(meta), turn };
+        return this.wakeElsewhere(run, blocker, message);
+      }
     }
     // A session resuming (`starting` with a provider session) takes messages too: they wait for its turn (VM-172).
     let resuming = run.status === 'starting' && !!run.session_ref && !stored;
+    // Before the node: an ended session of a removed node has none (VM-2886).
     if (run.status !== 'running' && run.status !== 'idle' && !resuming) {
       throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
         reason: 'not_running',
       });
     }
-    // A sleeping session whose node or account is gone (VM-959) continues in a fresh session instead.
-    if (run.status === 'idle' && run.session_ref) {
-      const blocker = this.wakeBlocker(run);
-      if (blocker) return this.wakeElsewhere(run, blocker, { text, actor, attachments: stored ? [] : attachments });
+    if (!dispatcher?.input || !dispatcher.resume || !run.node_id) {
+      throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
     }
     // Attachments (task 537): validated and stored once; queued messages carry what was stored (`stored`, whose text
     // already has the note about them).
@@ -2164,6 +2313,17 @@ export class RunService {
     let queued = false;
     /** The node refused it (the session is letting go): only the idle resume delivers it. */
     let refused = false;
+    /** The wake-up failed on the node already (VM-2477): the message is back in the queue. */
+    let requeued = false;
+    const heldNow = (): HeldInput => ({
+      id,
+      text: message,
+      actor,
+      attachments: prepared.node,
+      created_at: new Date(this.now()).toISOString(),
+      via: viaOf(meta),
+      turn,
+    });
     if (run.status === 'running' || resuming) {
       // Held while a turn runs (VM-172) — for every provider, so the sender can still edit or remove it — and for a
       // session without live input until it is idle (task 450).
@@ -2173,8 +2333,16 @@ export class RunService {
         try {
           await dispatcher.input(run, message, ...files);
           this.busy.add(run.id);
+          this.turnGot(run, id, turn);
         } catch (err) {
           if (!(err instanceof HttpError && RESUMABLE_REFUSAL.test(err.message))) throw err;
+          // It ended while its node was asked (VM-2631): nothing would take a queued message any more.
+          const now = this.opts.repos.runs.get(run.id) as Run | undefined;
+          if (now && ENDED_RUN_STATUSES.has(now.status)) {
+            throw HttpError.conflict(`run ${run.id} is ${now.status}; only running or idle sessions take input`, {
+              reason: 'not_running',
+            });
+          }
           queued = true;
           refused = true;
         }
@@ -2185,37 +2353,58 @@ export class RunService {
           reason: 'no_session',
         });
       }
+    }
+    // Messages still held from a resume that failed and this one do not fit one input (a `/compact` among them,
+    // VM-2352): it queues behind them, and the queue resumes the session below, one input per turn.
+    const waiting = stored ? [] : (this.queuedInput.get(run.id) ?? []).map((m) => m.text);
+    if (run.status === 'idle' && nextInputCount(run.provider, [...waiting, message]) <= waiting.length) {
+      queued = true;
+    } else if (run.status === 'idle') {
       this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
       // Messages still held from a resume that failed go in first, in order (VM-1297, VM-172).
       const held = stored ? [] : this.takeHeld(run.id);
       const heldFiles = held.flatMap((m) => m.attachments);
       const resumeFiles = [...heldFiles, ...prepared.node];
+      // Before the node is asked: its failed wake-up may be reported before the answer is handled here. Queued
+      // messages (`stored`) were noted by the caller.
+      if (!stored) this.wokenWith.set(run.id, [...held, heldNow()]);
+      const first = this.wokenWith.get(run.id)?.[0]?.id;
       try {
         await dispatcher.resume(
           run,
           joinQueued([...held.map((m) => m.text), message]),
           ...(resumeFiles.length ? [resumeFiles] : []),
         );
-        this.busy.add(run.id);
+        requeued = this.isQueued(run.id, first);
+        if (!requeued) this.busy.add(run.id);
+        if (!requeued) for (const m of held) this.turnGot(run, m.id, m.turn);
+        // Queued messages (`stored`) are recorded with their own ids by the caller.
+        if (!stored && !requeued) this.turnGot(run, id, turn);
         // Kept until the session's next turn starts: a lost conversation continues in a fresh session (VM-252).
         // Queued messages (`stored`) were stored already; their text carries the notes about their files.
-        this.resumedWith.set(run.id, {
-          text: joinQueued([...held.map((m) => m.text), text]),
-          actor,
-          attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
-        });
+        if (!requeued) {
+          this.resumedWith.set(run.id, {
+            text: joinQueued([...held.map((m) => m.text), text]),
+            actor,
+            attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
+            via: viaOf(meta) ?? viaOf(viaMeta(held)),
+            turn: [...held.flatMap((m) => m.turn), ...turn],
+          });
+        }
         this.resumeLost.delete(run.id);
-        if (held.length) {
+        if (held.length && !requeued) {
           group = held[0]!.id;
           this.delivered(run, held, group);
         }
       } catch (err) {
-        // Back in front of anything that came in meanwhile: the next resume takes them.
-        if (held.length) this.queuedInput.set(run.id, [...held, ...(this.queuedInput.get(run.id) ?? [])]);
+        this.wokenWith.delete(run.id);
+        // The next resume takes them.
+        this.putBack(run, held);
         // The node was not reachable: the session stays resumable. A node already running it (a resume from
         // elsewhere) keeps it: the run is not idle (VM-1296).
         if (!ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err))) {
-          this.opts.repos.runs.update(run.id, { status: 'idle', reason: run.reason });
+          // Only from `starting`: the node may have reported it running before its answer got lost (VM-2446).
+          this.opts.repos.runs.updateIfStatus(run.id, ['starting'], { status: 'idle', reason: run.reason });
         }
         throw err instanceof HttpError
           ? err
@@ -2233,9 +2422,9 @@ export class RunService {
     const at = new Date(this.now()).toISOString();
     if (queued) {
       const list = this.queuedInput.get(run.id) ?? [];
-      list.push({ id, text: message, actor, attachments: prepared.node, created_at: at });
+      list.push(heldNow());
       this.queuedInput.set(run.id, list);
-    } else {
+    } else if (!requeued) {
       this.remember({
         id,
         run_id: run.id,
@@ -2262,11 +2451,11 @@ export class RunService {
       data: {
         text,
         input_id: id,
-        state: queued ? 'queued' : 'delivered',
+        state: queued || requeued ? 'queued' : 'delivered',
         resumed: run.status === 'idle',
         mode: run.mode,
         ...meta,
-        ...(queued ? { queued: true } : {}),
+        ...(queued || requeued ? { queued: true } : {}),
         ...(group ? { group } : {}),
         ...(prepared.refs.length ? { attachments: prepared.refs } : {}),
       } as unknown as JsonObject,
@@ -2274,7 +2463,7 @@ export class RunService {
     if (queued) {
       // It may have gone idle or ended its turn meanwhile (the node's report raced this message): deliver now.
       const now = this.opts.repos.runs.get(run.id) as Run | undefined;
-      if (now?.status === 'idle') this.resumeQueued(now);
+      if (now?.status === 'idle') void this.resumeQueued(now);
       else if (now?.status === 'running' && !refused && !this.busy.has(run.id)) void this.deliverHeld(now);
     }
     return this.opts.repos.runs.get(run.id) as Run;
@@ -2290,7 +2479,11 @@ export class RunService {
       // The resume found no conversation (task VM-252): handled when the session ends.
       if (ev.kind === 'error' && ev.reason === 'resume_not_found') this.resumeLost.add(runId);
       // A turn started: the resume worked.
-      if (TURN_EVENTS.has(ev.kind)) this.resumedWith.delete(runId);
+      if (TURN_EVENTS.has(ev.kind)) {
+        this.resumedWith.delete(runId);
+        this.wokenWith.delete(runId);
+        this.wakeRetry.delete(runId);
+      }
       if (ev.kind === 'result') {
         this.busy.delete(runId);
         ended = true;
@@ -2305,11 +2498,8 @@ export class RunService {
       const run = this.opts.repos.runs.get(runId) as Run | undefined;
       if (run) this.onControllerLimit(run, limit);
     } else if (events.some((ev) => ev.kind === 'result' && ev.ok !== false)) {
-      // The turn ended well: what it got arrived; what still waits in the session's queue is kept.
-      const waiting = (this.queuedInput.get(runId) ?? []).map((h) => h.text);
-      const kept = (this.turnInputs.get(runId) ?? []).filter((t) => waiting.some((w) => w.includes(t.text)));
-      if (kept.length) this.turnInputs.set(runId, kept);
-      else this.turnInputs.delete(runId);
+      // The turn ended well: what it got arrived.
+      this.opts.repos.controllerTurnInputs?.clear(runId);
     }
     if (!ended || !this.queuedInput.get(runId)?.length) return;
     const run = this.opts.repos.runs.get(runId) as Run | undefined;
@@ -2323,21 +2513,23 @@ export class RunService {
 
   /**
    * The held messages into a running session with live input at a turn's end (task VM-172): together, in order, as one
-   * message. A refusal (it is letting go) keeps them for the resume.
+   * message; around a `/compact` one input per turn (VM-2352), the rest stays held. A refusal (it is letting go) keeps
+   * them for the resume.
    */
   private async deliverHeld(run: Run): Promise<void> {
-    const list = this.queuedInput.get(run.id);
-    if (!list?.length || !LIVE_INPUT_PROVIDERS.has(run.provider) || !this.dispatcher?.input) return;
-    this.queuedInput.delete(run.id);
+    if (!LIVE_INPUT_PROVIDERS.has(run.provider) || !this.dispatcher?.input) return;
+    const list = this.takeNextInput(run);
+    if (!list.length) return;
     this.busy.add(run.id);
     const files = list.flatMap((m) => m.attachments);
     try {
       await this.dispatcher.input(run, joinQueued(list.map((m) => m.text)), ...(files.length ? [files] : []));
+      for (const m of list) this.turnGot(run, m.id, m.turn);
       this.delivered(run, list);
     } catch (err) {
       this.busy.delete(run.id);
-      // Back in front of anything that came in meanwhile; the idle resume takes them.
-      this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
+      // The idle resume takes them.
+      this.putBack(run, list);
       if (!(err instanceof HttpError && RESUMABLE_REFUSAL.test(err.message))) {
         this.opts.log?.('delivering queued messages failed', {
           run_id: run.id,
@@ -2447,6 +2639,7 @@ export class RunService {
     // earlier answer.
     m.text = editedMessageOf(m.text).edited ? editedMessage(editedMessageOf(text).text) : text;
     text = m.text;
+    m.turn = [{ ...m.turn[0]!, text, actor: m.actor }];
     this.opts.events?.publish({
       type: 'run.input.updated',
       actor,
@@ -2522,6 +2715,8 @@ export class RunService {
     }
     const stopping = run.status === 'running' && this.busy.has(run.id);
     if (stopping) await this.stopTurn(run, actor);
+    // The owner took the old text back: a usage limit must not send it again (VM-2354).
+    this.opts.repos.controllerTurnInputs?.clear(run.id, inputId);
     const id = newId();
     await this.input(
       (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run,
@@ -2661,7 +2856,7 @@ export class RunService {
     text: string,
     actor: string,
     attachments: AttachmentInput[] = [],
-    opts: { meta?: JsonObject; hold_if_unavailable?: boolean; chat?: string | null } = {},
+    opts: { meta?: JsonObject; hold_if_unavailable?: boolean | 'starting'; chat?: string | null } = {},
   ): Promise<Run> {
     const sent = await this.controllerSend(project, text, actor, attachments, opts);
     if (sent.run) return sent.run;
@@ -2680,6 +2875,8 @@ export class RunService {
    * inbox item it answers (task VM-659) — instead of a turn that fails and loses it. Everything else is {@link input}.
    * `hold_if_unavailable` (VM-2226): a message nobody sends again that the controller session cannot take now (asleep
    * on a node that is away, still starting) is held in the same queue instead of refused; see {@link controllerSend}.
+   * A session being refreshed is over (VM-2363): the message goes to the chat's next session through
+   * {@link controllerSend}, to the main chat's when its chat was closed.
    */
   async controllerInput(
     run: Run,
@@ -2688,6 +2885,14 @@ export class RunService {
     attachments: AttachmentInput[] = [],
     opts: { item_id?: string | null; meta?: JsonObject; hold_if_unavailable?: boolean } = {},
   ): Promise<Run> {
+    const stored = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    // A `/compact` is only for the session it was sent to.
+    if (run.mode === 'controller' && !run.takeover && refreshPending(stored) && !isCompactInput(run.provider, text)) {
+      const closed = !!stored.chat_id && !!this.opts.repos.controllerChats?.get(stored.chat_id)?.closed_at;
+      const next = closed ? null : (stored.chat_id ?? null);
+      const sent = await this.controllerSend(this.projectOf(run), text, actor, attachments, { ...opts, chat: next });
+      return sent.run ?? stored;
+    }
     const limited =
       run.mode === 'controller' &&
       !run.takeover &&
@@ -2696,18 +2901,13 @@ export class RunService {
       accountLimit(this.opts.repos.accounts?.get(run.account_id), this.now()) !== null;
     const project = this.projectOf(run);
     const chat = run.chat_id ?? null;
+    const message = this.turnMessage(text, actor, attachments, opts);
     if (!limited) {
       try {
-        return await this.input(run, text, actor, attachments, undefined, opts.meta);
+        return await this.input(run, text, actor, attachments, undefined, opts.meta, undefined, [message]);
       } catch (err) {
         const why = opts.hold_if_unavailable && run.mode === 'controller' && !run.takeover ? unavailable(err) : null;
         if (!why || !this.opts.repos.controllerPending) throw err;
-        const message: TurnMessage = {
-          text: withDroppedFiles(text, attachments),
-          actor,
-          item_id: opts.item_id ?? null,
-          created_at: new Date(this.now()).toISOString(),
-        };
         const current = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
         this.holdUnavailable(project, [message], why, current, chat);
         return current;
@@ -2715,10 +2915,31 @@ export class RunService {
     }
     // Only the project's current controller session: an older one is not where held messages go.
     if (this.controllerOf(project, chat)?.id !== run.id) {
-      return this.input(run, text, actor, attachments, undefined, opts.meta);
+      return this.input(run, text, actor, attachments, undefined, opts.meta, undefined, [message]);
     }
     const sent = await this.controllerSend(project, text, actor, attachments, { ...opts, chat });
     return sent.run ?? (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+  }
+
+  /** A message as the controller queue keeps it (VM-645): its files only by name. */
+  private turnMessage(
+    text: string,
+    actor: string,
+    attachments: AttachmentInput[] = [],
+    opts: { item_id?: string | null; meta?: JsonObject | undefined } = {},
+  ): TurnMessage {
+    return {
+      text: withDroppedFiles(text, attachments),
+      actor,
+      item_id: opts.item_id ?? null,
+      created_at: new Date(this.now()).toISOString(),
+      via: viaOf(opts.meta),
+    };
+  }
+
+  /** Keeps what a controller's turn got until the turn ends well (VM-2354), on every way into the session. */
+  private turnGot(run: Run, inputId: string, messages: readonly TurnMessage[]): void {
+    if (run.mode === 'controller') this.opts.repos.controllerTurnInputs?.add(run.id, inputId, messages);
   }
 
   /** The project's newest controller session in any state, or null; `chat` as in {@link controllerOf}. */
@@ -2741,7 +2962,8 @@ export class RunService {
    * `hold_if_unavailable` (VM-2018): a message nobody sends again (a fired follow-up, a system notice) is held the
    * same way when the controller cannot take it now — its session is queued or starting (409 `controller_starting`)
    * or a fresh one is refused (no node) — and goes in once a controller session runs (`run.started`) or at the next
-   * retry. `text: null` (delivering what is held) always keeps what is held on such a refusal.
+   * retry. `text: null` (delivering what is held) always keeps what is held on such a refusal. `'starting'` (VM-2355)
+   * holds it only while a session is queued or starting: a sender with a fallback (the owner) takes any other refusal.
    */
   async controllerSend(
     project: Project,
@@ -2752,7 +2974,7 @@ export class RunService {
       item_id?: string | null;
       meta?: JsonObject;
       skip_if_limited?: boolean;
-      hold_if_unavailable?: boolean;
+      hold_if_unavailable?: boolean | 'starting';
       /** The global controller chat (VM-2120); null/absent = the main chat. */
       chat?: string | null;
     } = {},
@@ -2760,7 +2982,7 @@ export class RunService {
     const chat = opts.chat ?? null;
     // The owner writes: outcomes of the controller's approved calls go in first, as context (VM-1035).
     if (text !== null && actor === 'owner' && this.controllerNotes) {
-      const notes = this.controllerNotes(project.internal ? 'controller:global' : `controller:${project.id}`);
+      const notes = this.controllerNotes(project.internal ? 'controller:global' : `controller:${project.id}`, chat);
       if (notes) text = `${notes}\n\n${text}`;
     }
     const store = this.opts.repos.controllerPending;
@@ -2768,11 +2990,37 @@ export class RunService {
       if (text === null) return { run: null, queued: null };
       return { run: await this.controllerSayNow(project, text, actor, attachments, opts.meta, chat), queued: null };
     }
-    const at = new Date(this.now()).toISOString();
-    const fresh: TurnMessage[] =
-      text === null
-        ? []
-        : [{ text: withDroppedFiles(text, attachments), actor, item_id: opts.item_id ?? null, created_at: at }];
+    const fresh: TurnMessage[] = text === null ? [] : [this.turnMessage(text, actor, attachments, opts)];
+    // Held messages leave the store only when the node took them. A send that would read them meanwhile waits and looks
+    // again, so they go in once and before this one (VM-2361). No `await` between {@link sendWithHeld}'s last look and its claim.
+    const key = `${project.id}:${chat ?? ''}`;
+    for (;;) {
+      const inFlight = this.heldInFlight.get(key);
+      if (inFlight) await inFlight;
+      const out = await this.sendWithHeld(project, text, actor, attachments, opts, { store, fresh, chat, key });
+      if (out) return out;
+    }
+  }
+
+  /** One try of {@link controllerSend}; null = a delivery of the held messages began meanwhile: wait and try again. */
+  private async sendWithHeld(
+    project: Project,
+    text: string | null,
+    actor: string,
+    attachments: AttachmentInput[],
+    opts: Parameters<RunService['controllerSend']>[4] & object,
+    {
+      store,
+      fresh,
+      chat,
+      key,
+    }: {
+      store: NonNullable<RunServiceOptions['repos']['controllerPending']>;
+      fresh: TurnMessage[];
+      chat: string | null;
+      key: string;
+    },
+  ): Promise<ControllerDelivery | null> {
     let current = this.controllerOf(project, chat);
     // A session whose refresh the node has not confirmed yet is over: the message starts the fresh one (VM-1418).
     if (current && refreshPending(current)) current = null;
@@ -2783,25 +3031,43 @@ export class RunService {
     // whatever the session's state (asleep, idle or mid-turn); only with none the messages wait for the reset.
     if (limit && current && (await this.moveController(project, current, limit, text ?? 'held messages'))) limit = null;
     if (limit && opts.skip_if_limited) return { run: current, queued: null, skipped: limit };
-    const held = store.list(project.id, chat);
     if (limit) return this.holdForLimit(project, fresh, limit, current, false, chat);
+    if (this.heldInFlight.has(key)) return null;
+    const held = store.list(project.id, chat);
     if (held.length === 0 && fresh.length === 0) return { run: null, queued: null };
+    const turn: TurnMessage[] = [
+      ...held.map((m) => ({
+        text: m.text,
+        actor: m.actor,
+        item_id: m.inbox_item_id,
+        created_at: m.created_at,
+        via: m.via,
+      })),
+      ...fresh,
+    ];
     const message = pendingMessage(held, text === null ? null : { text, actor });
-    let run: Run;
+    let landed: (() => void) | undefined;
+    if (held.length) this.heldInFlight.set(key, new Promise((resolve) => (landed = resolve)));
     try {
-      run = await this.controllerSayNow(
+      const run = await this.controllerSayNow(
         project,
         message,
         held.length ? 'system' : actor,
         attachments,
-        held.length ? undefined : opts.meta,
+        held.length ? viaMeta([...held, ...fresh]) : opts.meta,
         chat,
+        turn,
       );
+      if (held.length) this.pendingDelivered(project, held, run);
+      return { run, queued: null };
     } catch (err) {
       const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
       if (!refused) {
         const why = unavailable(err);
-        if (why && !opts.skip_if_limited && (opts.hold_if_unavailable || text === null)) {
+        const hold =
+          text === null ||
+          (opts.hold_if_unavailable === 'starting' ? controllerStarting(err) : opts.hold_if_unavailable === true);
+        if (why && !opts.skip_if_limited && hold) {
           return this.holdUnavailable(project, fresh, why, current, chat);
         }
         throw err;
@@ -2811,20 +3077,18 @@ export class RunService {
         return { run: current, queued: null, skipped: refused };
       }
       return this.holdForLimit(project, fresh, refused, current, false, chat);
+    } finally {
+      if (landed) {
+        this.heldInFlight.delete(key);
+        landed();
+      }
     }
-    if (held.length) this.pendingDelivered(project, held, run);
-    const turn: TurnMessage[] = [
-      ...held.map((m) => ({ text: m.text, actor: m.actor, item_id: m.inbox_item_id, created_at: m.created_at })),
-      ...fresh,
-    ];
-    this.turnInputs.set(run.id, [...(this.turnInputs.get(run.id) ?? []), ...turn]);
-    return { run, queued: null };
   }
 
   /** `GET /projects/:id/controller/pending` (task VM-645): the messages held for the controller's limit. */
   controllerPending(project: Project, chat: string | null = null): ControllerPendingList {
     const items = (this.opts.repos.controllerPending?.list(project.id, chat) ?? []).map(
-      ({ owner_noted: _noted, ...m }) => m,
+      ({ owner_noted: _noted, via: _via, ...m }) => m,
     );
     const current = this.controllerOf(project, chat) ?? this.lastController(project, chat);
     const live = current?.account_id
@@ -2885,6 +3149,7 @@ export class RunService {
         limited_until: limit.until,
         redelivery,
         created_at: m.created_at,
+        via: m.via ?? null,
       });
       if (m.item_id) this.noteItem?.(m.item_id, note);
     }
@@ -2933,6 +3198,7 @@ export class RunService {
         limited_until: null,
         redelivery: false,
         created_at: m.created_at,
+        via: m.via ?? null,
       });
       if (m.item_id) this.noteItem?.(m.item_id, note);
     }
@@ -2997,14 +3263,11 @@ export class RunService {
     if (run.mode !== 'controller' || !this.opts.repos.controllerPending) return;
     const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
     if (!project) return;
-    const turn = this.turnInputs.get(run.id) ?? [];
-    this.turnInputs.delete(run.id);
+    const turn = this.opts.repos.controllerTurnInputs?.list(run.id) ?? [];
+    this.opts.repos.controllerTurnInputs?.clear(run.id);
     const waiting = this.queuedInput.get(run.id) ?? [];
     this.queuedInput.delete(run.id);
     if (waiting.length) this.dropped(run, waiting, 'held for the usage limit reset', 'system');
-    const extra = waiting
-      .filter((h) => !turn.some((t) => h.text.includes(t.text) || t.text.includes(h.text)))
-      .map((h) => ({ text: h.text, actor: h.actor, item_id: null, created_at: h.created_at }));
     const account = run.account_id ? this.opts.repos.accounts?.get(run.account_id) : undefined;
     const until =
       ev.reason === 'credits'
@@ -3014,7 +3277,10 @@ export class RunService {
           : (account?.limited_until ?? new Date(this.now() + 3_600_000).toISOString());
     const reason =
       typeof ev.message === 'string' && ev.message.trim() ? ev.message.trim().slice(0, 300) : 'usage limit';
-    const messages = [...turn, ...extra].sort((a, b) => a.created_at.localeCompare(b.created_at));
+    // A `/compact` is no message (VM-2352): joined with the others it would swallow them.
+    const messages = [...turn, ...waiting.flatMap((h) => h.turn)]
+      .filter((t) => !isCompactInput(run.provider, t.text))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
     // Another usable account (VM-1418): the messages are persisted first (nothing is lost if the master stops now),
     // then the session moves there and gets them at once; only with no free account they wait for the reset.
     void this.moveOnLimit(project, run, messages, { until, reason });
@@ -3034,6 +3300,7 @@ export class RunService {
         limited_until: limit.until,
         redelivery: true,
         created_at: m.created_at,
+        via: m.via ?? null,
       }),
     );
     let moved: boolean;
@@ -3060,7 +3327,7 @@ export class RunService {
    * Late binding (task VM-1035): context a controller session gets with the owner's next message — never a message of
    * its own (no turn, no tokens before the owner writes).
    */
-  setControllerNotes(notes: (actor: string) => string | null): void {
+  setControllerNotes(notes: (actor: string, chat: string | null) => string | null): void {
     this.controllerNotes = notes;
   }
 
@@ -3170,59 +3437,99 @@ export class RunService {
     attachments: AttachmentInput[] = [],
     meta?: JsonObject,
     chat: string | null = null,
+    turn: TurnMessage[] = [this.turnMessage(text, actor, attachments, { meta })],
   ): Promise<Run> {
-    let current = this.controllerOf(project, chat);
-    // A refreshed session whose stop the node has not confirmed yet (it may even report `idle` first) takes no more
-    // messages (task VM-99): an idle one ends now, and the message starts the fresh session.
-    if (current && refreshPending(current)) {
-      if (current.status === 'idle') await this.stop(current, actor, current.reason!);
-      current = null;
-    }
-    // Danger mode changed since the session started (task VM-473; the event handler missed it, e.g. a restart): that
-    // session ends and the message starts one with the right rights.
-    if (current && this.dangerMismatch(project, current)) {
-      await this.dangerChanged(project, chat);
-      current = null;
-    }
-    // Automatic refresh (task 78): an idle session past its context warning (`context_limits.controller.warn`,
-    // `global_controller` for the internal project, VM-1679) is ended with a summary and the message starts a fresh
-    // one. A running session is never cut off mid-turn; it is refreshed once idle.
-    if (current?.status === 'idle') {
-      const limit = contextThresholds(
-        this.config(project).context_limits[contextKind('controller', project.internal)],
-        sessionContextWindow(current),
-      ).warn;
-      const used = sessionContextTokens(current);
-      const why =
-        used >= limit
-          ? `automatic: ~${used} context tokens ≥ ${limit}`
-          : // Nothing to resume (the provider never reported a session): carry on in a fresh session with a summary
-            // instead of refusing the message (task 430).
-            !current.session_ref
-            ? 'the idle session could not be resumed'
-            : null;
-      if (why) {
-        // The fresh session must be able to start before the idle one is ended (task 543): otherwise a refused start
-        // (no node can take it) would leave the owner with neither.
-        await this.preflight(project, { interactive: { mode: 'controller', message: text } });
-        await this.refreshSession(current, 'system', why);
-        current = null;
+    const key = `${project.id}:${chat ?? ''}`;
+    for (;;) {
+      const current = this.controllerOf(project, chat);
+      const live = current && !refreshPending(current) ? current : null;
+      const takesInput = live?.status === 'running' || live?.status === 'idle';
+      const opening = this.controllerOpening.get(key);
+      // Another message is starting the chat's next session (VM-2373): this one waits until it is known, then looks again.
+      if (opening && (!live || takesInput)) {
+        await opening;
+        continue;
+      }
+      if (live && (opening || !this.dangerMismatch(project, live))) {
+        if (!takesInput) {
+          throw HttpError.conflict(`the controller session is ${live.status}; send the message once it runs`, {
+            reason: 'controller_starting',
+            run_id: live.id,
+          });
+        }
+        if (!this.outworn(project, live)) {
+          return this.input(live, text, actor, attachments, undefined, meta, undefined, turn);
+        }
+      }
+      // No `await` since the look above: one message at a time ends the old session and starts the next one.
+      let opened!: () => void;
+      this.controllerOpening.set(key, new Promise((resolve) => (opened = resolve)));
+      try {
+        const run = await this.openController(project, current, text, actor, attachments, meta, chat, turn);
+        if (run) return run;
+      } finally {
+        this.controllerOpening.delete(key);
+        opened();
       }
     }
-    if (current?.status === 'running' || current?.status === 'idle') {
-      return this.input(current, text, actor, attachments, undefined, meta);
-    }
-    if (current) {
-      throw HttpError.conflict(`the controller session is ${current.status}; send the message once it runs`, {
-        reason: 'controller_starting',
-        run_id: current.id,
-      });
+  }
+
+  /**
+   * Automatic refresh (task 78): why an idle session is ended with a summary and the next message starts a fresh one —
+   * it is past its context warning (`context_limits.controller.warn`, `global_controller` for the internal project,
+   * VM-1679) or cannot be resumed; null = it goes on. A running session is never cut off mid-turn; it is refreshed once
+   * idle.
+   */
+  private outworn(project: Project, run: Run): string | null {
+    if (run.status !== 'idle') return null;
+    const limit = contextThresholds(
+      this.config(project).context_limits[contextKind('controller', project.internal)],
+      sessionContextWindow(run),
+    ).warn;
+    const used = sessionContextTokens(run);
+    if (used >= limit) return `automatic: ~${used} context tokens ≥ ${limit}`;
+    // Nothing to resume (the provider never reported a session): carry on in a fresh session with a summary instead of
+    // refusing the message (task 430).
+    return run.session_ref ? null : 'the idle session could not be resumed';
+  }
+
+  /**
+   * Starts the chat's next controller session with the message, after ending `current` when it is over. Null = the
+   * session woke up meanwhile: look again. Only {@link controllerSayNow} calls it, one at a time per chat.
+   */
+  private async openController(
+    project: Project,
+    current: Run | null,
+    text: string,
+    actor: string,
+    attachments: AttachmentInput[],
+    meta: JsonObject | undefined,
+    chat: string | null,
+    turn: TurnMessage[],
+  ): Promise<Run | null> {
+    if (current && refreshPending(current)) {
+      // A refreshed session whose stop the node has not confirmed yet (it may even report `idle` first) takes no more
+      // messages (task VM-99): an idle one ends now, and the message starts the fresh session.
+      if (current.status === 'idle') await this.stop(current, actor, current.reason!);
+    } else if (current && this.dangerMismatch(project, current)) {
+      // Danger mode changed since the session started (task VM-473; the event handler missed it, e.g. a restart): that
+      // session ends and the message starts one with the right rights.
+      await this.dangerChanged(project, chat);
+    } else if (current) {
+      // The fresh session must be able to start before the idle one is ended (task 543): otherwise a refused start
+      // (no node can take it) would leave the owner with neither.
+      await this.preflight(project, { interactive: { mode: 'controller', message: text } });
+      const now = this.opts.repos.runs.get(current.id) as Run | undefined;
+      const why = now && !refreshPending(now) ? this.outworn(project, now) : null;
+      if (!now || !why) return null;
+      await this.refreshSession(now, 'system', why);
     }
     const startOpts = {
       interactive: {
         mode: 'controller' as const,
         message: text,
         attachments,
+        turn,
         ...(meta ? { meta } : {}),
         ...(chat ? { chat } : {}),
       },
@@ -3423,7 +3730,24 @@ export class RunService {
         mode: run.mode,
       },
     });
-    return this.stop(run, actor, `refreshed (${why})`);
+    const reason = `refreshed (${why})`;
+    if (run.status !== 'running' && run.status !== 'starting') return this.stop(run, actor, reason);
+    // Marked before the node is asked (VM-2363): what comes in while the stop is on its way goes to the next session,
+    // not behind the turn that is ending. The stop is stored as pending with it, so a master that stops right here
+    // sends it after its restart; `stop` clears it once the node took it.
+    this.opts.repos.runs.update(run.id, {
+      reason,
+      stamps: { stop_pending: { reason, actor, kill: false, at: new Date(this.now()).toISOString() } },
+    });
+    try {
+      return await this.stop(run, actor, reason);
+    } catch (err) {
+      const now = this.opts.repos.runs.get(run.id) as Run | undefined;
+      if (now && refreshPending(now)) {
+        this.opts.repos.runs.update(run.id, { reason: run.reason, unstamp: ['stop_pending'] });
+      }
+      throw err;
+    }
   }
 
   /** Validates a message's attachments against the project's config `attachments` (task 537). */
@@ -3468,22 +3792,49 @@ export class RunService {
   /**
    * An interactive session was let go after its idle time or lost its node process (task 360): `idle` keeps it
    * resumable (no end, no merge); published as `run.idle`.
+   * `wake` (VM-2477): it was being woken and its agent never started — `failed` on the node (published as
+   * `run.wake_failed`: it did not go to sleep again, it still sleeps), or `interrupted` by a node restart. The messages
+   * it was woken with wait again; after a failure they wake it after a while ({@link retryWakes}), or the next one does.
    */
-  idle(reported: Run, reason: string, actor: string, opts: { limitKept?: boolean } = {}): Run {
+  idle(
+    reported: Run,
+    reason: string,
+    actor: string,
+    opts: { limitKept?: boolean; wake?: 'failed' | 'interrupted' } = {},
+  ): Run {
     this.opts.repos.runs.setStopRequest(reported.id, null);
     // The stored run, not the caller's copy: a refresh may have marked it since (task VM-93).
     const run = (this.opts.repos.runs.get(reported.id) as Run | undefined) ?? reported;
     if (ENDED_RUN_STATUSES.has(run.status)) return run;
+    const woken = this.wokenWith.get(run.id);
+    this.wokenWith.delete(run.id);
+    if (opts.wake) this.requeue(run, woken ?? []);
     // Refreshed mid-turn (task VM-99): the turn ended before the node acted on the stop — the session ends now instead
     // of waiting idle, where the next message would resume it (and the idle reason would hide the refresh).
     if (refreshPending(run)) {
       void this.stop({ ...run, status: 'idle' }, actor, run.reason!).catch(() => undefined);
       return (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     }
+    if (opts.wake === 'failed') return this.stillAsleep(run, reason, actor);
+    this.wakeRetry.delete(run.id);
+    if (opts.limitKept) {
+      try {
+        this.opts.onLimitKept?.({ ...run, reason });
+      } catch (err) {
+        this.opts.log?.('the limit policy failed', { run_id: run.id, error: String(err) });
+      }
+    }
     const updated = this.atomic(() => {
       // A session kept on a usage limit (VM-1677) is timed from here (VM-2030), not from when a master process first
       // saw it: its 36 h end survives master restarts.
-      const kept = opts.limitKept ? { stamps: { limit_kept_at: new Date(this.now()).toISOString() } } : {};
+      const kept = opts.limitKept
+        ? {
+            stamps: {
+              limit_kept_at: new Date(this.now()).toISOString(),
+              limit_aside: this.fallbackOpen({ ...run, reason }),
+            },
+          }
+        : {};
       const updated = this.opts.repos.runs.update(run.id, { status: 'idle', reason, ...kept }) as Run;
       this.opts.events?.publish({
         type: 'run.idle',
@@ -3492,15 +3843,110 @@ export class RunService {
         run_id: run.id,
         ...(run.node_id ? { node_id: run.node_id } : {}),
         summary: `run idle: ${reason}`,
-        data: { run: updated, reason } as unknown as JsonObject,
+        data: { run: updated, reason, ...(opts.limitKept ? { limit_kept: true } : {}) } as unknown as JsonObject,
       });
       return updated;
     });
     // Let go after its turn (task VM-172): no turn runs; held messages resume it.
     this.busy.delete(run.id);
-    if (this.queuedInput.has(run.id)) this.resumeQueued(updated);
+    if (this.queuedInput.has(run.id)) void this.resumeQueued(updated);
     else this.refreshPastCritical(updated);
     return updated;
+  }
+
+  /** Puts the messages of a wake-up that never reached the agent back in front of the queue (VM-2477). */
+  private requeue(run: Run, list: readonly HeldInput[]): void {
+    this.busy.delete(run.id);
+    this.resumedWith.delete(run.id);
+    if (!list.length) return;
+    const ids = new Set(list.map((m) => m.id));
+    this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
+    const history = this.inputHistory.get(run.id);
+    if (history) {
+      this.inputHistory.set(
+        run.id,
+        history.filter((r) => !ids.has(r.id)),
+      );
+    }
+    for (const m of list) {
+      this.opts.repos.controllerTurnInputs?.clear(run.id, m.id);
+      this.opts.events?.publish({
+        type: 'run.input.requeued',
+        actor: 'system',
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary: `${runLabel(run)}: message from ${m.actor} waits again (the session did not wake)`,
+        data: { input_id: m.id, ...(m.via ? { via: m.via } : {}) } as unknown as JsonObject,
+      });
+    }
+  }
+
+  private isQueued(runId: string, inputId: string | undefined): boolean {
+    return inputId !== undefined && !!this.queuedInput.get(runId)?.some((m) => m.id === inputId);
+  }
+
+  /**
+   * A wake-up failed before the agent started (VM-2477): the session sleeps on. A work run kept on a usage limit gets
+   * back the account its session is on and why it was kept, and its 36 h go on (LimitedSessions tries again).
+   */
+  private stillAsleep(run: Run, error: string, actor: string): Run {
+    const at = new Date(this.now()).toISOString();
+    const kept = WORK_RUN_MODES.has(run.mode) && !run.takeover;
+    const before = kept ? run.stamps?.limit_resume : undefined;
+    // Its old account may have been removed meanwhile: it stays on the one it moved to.
+    const account = before?.account_id && this.opts.repos.accounts?.get(before.account_id) ? before.account_id : null;
+    let retryAt: string | null = null;
+    if (!kept && this.queuedInput.get(run.id)?.length) {
+      const failed = (this.wakeRetry.get(run.id)?.failed ?? 0) + 1;
+      const next = this.now() + wakeRetryDelay(failed);
+      this.wakeRetry.set(run.id, { failed, at: next });
+      retryAt = new Date(next).toISOString();
+    }
+    const failure = `the session could not wake: ${error}`.slice(0, 1800);
+    const reason = kept
+      ? (before?.reason ?? failure)
+      : `${failure}; it stays asleep, ` +
+        (retryAt
+          ? `the next message or a retry at ${retryAt.slice(11, 16)} UTC wakes it`
+          : 'the next message wakes it');
+    return this.atomic(() => {
+      const updated = this.opts.repos.runs.update(run.id, {
+        status: 'idle',
+        reason,
+        ...(account ? { account_id: account } : {}),
+        ...(kept ? { stamps: { wake_failed_at: at } } : {}),
+      }) as Run;
+      this.opts.events?.publish({
+        type: 'run.wake_failed',
+        actor,
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary: `${runLabel(run)}: ${failure}`,
+        data: { run: updated, error, retry_at: retryAt } as unknown as JsonObject,
+      });
+      return updated;
+    });
+  }
+
+  /**
+   * Wakes sessions whose last wake-up failed and whose messages still wait (VM-2477): 5 min after the first failure,
+   * then twice as long each time, at most an hour. Checked with the wake-up tick.
+   */
+  async retryWakes(): Promise<void> {
+    for (const [id, retry] of [...this.wakeRetry]) {
+      if (retry.at > this.now()) continue;
+      const run = this.opts.repos.runs.get(id) as Run | undefined;
+      if (!run || ENDED_RUN_STATUSES.has(run.status) || !this.queuedInput.get(id)?.length) {
+        this.wakeRetry.delete(id);
+        continue;
+      }
+      if (run.status !== 'idle') continue;
+      // Also when the node refuses the start: no report of a failed wake-up comes then.
+      retry.at = this.now() + wakeRetryDelay(retry.failed + 1);
+      await this.resumeQueued(run);
+    }
   }
 
   /**
@@ -3554,6 +4000,12 @@ export class RunService {
     const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     if (now.status !== 'idle') throw HttpError.conflict(`run ${run.id} is ${now.status}; only kept sessions resume`);
     if (!now.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
+    // Nothing starts in a project put away meanwhile, nor on a drained node (VM-2331).
+    const closed = this.projectClosed(now) ?? this.nodeEmptied(now);
+    if (closed) throw HttpError.conflict(closed, { reason: 'resume_blocked' });
+    // Nothing goes on by itself beside the owner's session (VM-2952).
+    const taken = this.takenOverHold(now);
+    if (taken) throw HttpError.conflict(taken, { reason: 'taken_over' });
     // A held project spends nothing (VM-2029): the kept session waits like a start would be refused (409).
     const hold = this.budgetHoldOf(now);
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
@@ -3566,6 +4018,8 @@ export class RunService {
       status: 'starting',
       reason: null,
       ...(moving ? { account_id: moveTo!.id } : {}),
+      // What comes back if the wake-up fails on the node (VM-2477).
+      stamps: { limit_resume: { account_id: now.account_id, reason: now.reason?.slice(0, 4000) ?? null } },
     }) as Run;
     try {
       await dispatcher.resume(
@@ -3576,7 +4030,11 @@ export class RunService {
       );
     } catch (err) {
       if (!ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err))) {
-        this.opts.repos.runs.update(now.id, { status: 'idle', reason: now.reason, account_id: now.account_id });
+        this.opts.repos.runs.updateIfStatus(now.id, ['starting'], {
+          status: 'idle',
+          reason: now.reason,
+          account_id: now.account_id,
+        });
       }
       throw err;
     }
@@ -3599,12 +4057,108 @@ export class RunService {
   }
 
   /**
-   * Why a kept session may not resume now, or null: its project's daily budget hold (task 55, VM-2029), or no free
-   * slot — `cluster.max_parallel_runs` or its node's `capacity.max_runs` reached by active work runs (VM-2035; a kept
-   * run holds no slot while it waits, so the scheduler may have filled its own).
+   * Why a kept session may not resume now, or null: its project was archived, finished or deleted, or its node is
+   * drained or held for an update (VM-2331); the owner took over another run of the project (VM-2952); its project's
+   * daily budget hold (task 55, VM-2029); no room in the cluster or on its node ({@link resumeRoom}); or the project's
+   * own rules (VM-2328).
    */
-  resumeHold(run: Pick<Run, 'project_id' | 'node_id'>): string | null {
-    return this.budgetHoldOf(run) ?? this.resumeRoom(run);
+  resumeHold(
+    run: Pick<Run, 'project_id' | 'node_id'> &
+      Partial<Pick<Run, 'id' | 'mode' | 'stamps' | 'lane_id' | 'resources' | 'pipeline_step'>>,
+  ): string | null {
+    return (
+      this.projectClosed(run) ??
+      this.nodeEmptied(run) ??
+      this.takenOverHold(run) ??
+      this.budgetHoldOf(run) ??
+      this.resumeRoom(run) ??
+      this.projectBusy(run)
+    );
+  }
+
+  /** Why the run's project starts nothing (SPEC §4.1: archived, done or in the trash; paused is no reason), or null. */
+  private projectClosed(run: Pick<Run, 'project_id'>): string | null {
+    const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
+    if (!project || project.status === 'active' || project.status === 'paused') return null;
+    return `project ${project.slug} is ${project.status}`;
+  }
+
+  /**
+   * The project's loop pauses while the owner has one of its runs, waiting or answering (SPEC §6.6, VM-2952), or null.
+   * A pipeline agent step's run is no run of the loop (VM-2036): its pipeline goes on.
+   */
+  private takenOverHold(run: Pick<Run, 'project_id'> & Partial<Pick<Run, 'pipeline_step'>>): string | null {
+    if (run.pipeline_step) return null;
+    const taken = (['idle', 'queued', 'starting', 'running'] as const)
+      .flatMap((status) => this.opts.repos.runs.list({ project_id: run.project_id, status }) as Run[])
+      .find((r) => r.takeover);
+    return taken ? `the owner took over ${runLabel(taken)} of the project (it waits for the release)` : null;
+  }
+
+  /**
+   * Why the run's node takes no kept run back (VM-2331), or null: it is draining, or cordoned by a drain, an update or
+   * a protocol mismatch. The owner's own cordon lets the node go on with its own sessions (VM-959).
+   */
+  private nodeEmptied(run: Pick<Run, 'node_id'>): string | null {
+    const node = run.node_id ? this.opts.repos.nodes.get(run.node_id) : undefined;
+    if (node?.status === 'draining') return `node ${node.name} is draining`;
+    if (node?.status !== 'cordoned' || !node.cordon_reason || node.cordon_reason === 'owner') return null;
+    return `node ${node.name} is cordoned (${node.cordon_reason})`;
+  }
+
+  /**
+   * Whether the limit policy (or the owner's answer) lets the project go on with the other provider while `run` waits
+   * for its own (VM-2328): no account of the run's provider can serve it on any node, one of the other can. Not for a
+   * short throttle, over in minutes (VM-2334), nor a design variant, which is no run of the project's loop.
+   */
+  private fallbackOpen(run: Run): boolean {
+    if (run.mode !== 'dev' && run.mode !== 'merge' && run.mode !== 'test') return false;
+    const { accounts } = this.opts;
+    const other = otherProvider(run.provider);
+    if (!accounts || !other || run.takeover || isVariantRun(run)) return false;
+    if (isShortThrottle(keptLimitText(run.reason ?? ''), new Date(this.now()))) return false;
+    const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
+    if (!project) return false;
+    const policy = this.config(project).limits.on_limit === 'fallback';
+    if (!policy && !this.opts.limitFallback?.(project, run.provider)) return false;
+    const mode = configModeOf(run.mode);
+    const served = (provider: Provider) =>
+      (this.opts.connectedNodes?.() ?? []).some((n) =>
+        accounts.select({ provider, projectId: project.id, nodeId: n.id, mode }),
+      );
+    return !served(run.provider) && served(other);
+  }
+
+  /** Lets a kept run step aside, or count again, as the limit policy says now (every resume tick, VM-2328). */
+  syncLimitAside(run: Run): void {
+    const aside = this.fallbackOpen(run);
+    if (aside !== (run.stamps?.limit_aside === true)) {
+      this.opts.repos.runs.update(run.id, { stamps: { limit_aside: aside } });
+    }
+  }
+
+  /**
+   * Why the project's own rules leave a kept run no room (VM-2328): while it stood aside the other provider may have
+   * taken its place. Direct phases do not overlap; `max_dev_runs` and the test sessions hold in both modes.
+   */
+  private projectBusy(
+    run: Pick<Run, 'project_id'> & Partial<Pick<Run, 'id' | 'mode' | 'stamps' | 'lane_id'>>,
+  ): string | null {
+    const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
+    if (!project || !run.mode || isVariantRun(run as Run)) return null;
+    const cycle = workCycle(this.config(project));
+    const others = (['queued', 'starting', 'running'] as const)
+      .flatMap((status) => this.opts.repos.runs.list({ project_id: project.id, status }) as Run[])
+      .filter((r) => r.id !== run.id && !r.pipeline_step && !isVariantRun(r))
+      .filter((r) => r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test');
+    const phase = cycle.testsBeside ? undefined : others.find((r) => r.mode !== run.mode);
+    if (phase) return `a ${phase.mode} run of the project is active (workflow.mode direct)`;
+    const same = others.filter((r) => r.mode === run.mode);
+    // Direct mode without lanes has one dev run at a time; lanes and automatic parallel runs go up to `max_dev_runs`.
+    const several = cycle.auto || !!run.lane_id || same.some((r) => r.lane_id);
+    const max =
+      run.mode === 'dev' ? (several ? cycle.devRuns : 1) : run.mode === 'test' ? cycle.testSessions : Infinity;
+    return same.length >= Math.max(1, max) ? `${same.length} ${run.mode} runs of the project are active` : null;
   }
 
   private budgetHoldOf(run: Pick<Run, 'project_id'>): string | null {
@@ -3612,19 +4166,47 @@ export class RunService {
     return project ? (this.opts.budgetHold?.(project) ?? null) : null;
   }
 
-  private resumeRoom(run: Pick<Run, 'project_id' | 'node_id'>): string | null {
+  /** The design variant `run` draws, or null (VM-2302). */
+  variantOf(run: Run, config = this.config(this.projectOf(run))): { name: string; accounts: string[] } | null {
+    return runVariant(run, config, (id) => this.opts.repos.tasks.get(id));
+  }
+
+  /**
+   * Why there is no room for a kept run now, or null. It holds nothing while it waits, so other runs may have taken its
+   * place: `cluster.max_parallel_runs` or its node's `capacity.max_runs` (VM-2035), the node's `max_runs_per_mode` or
+   * its allocatable resources (VM-2491), checked and said as for a new run. It cannot go to another node.
+   */
+  private resumeRoom(
+    run: Pick<Run, 'project_id' | 'node_id'> & Partial<Pick<Run, 'mode' | 'stamps' | 'resources'>>,
+  ): string | null {
     const { repos } = this.opts;
     const active = (['queued', 'starting', 'running'] as const)
       .flatMap((status) => repos.runs.list({ status }) as Run[])
       .filter((r) => WORK_RUN_MODES.has(r.mode));
     const max = resolveConfig({ global: (repos.config.get()?.data ?? {}) as ConfigOverrides }).config.cluster
       .max_parallel_runs;
-    if (active.length >= max) return `the cluster runs ${active.length} work runs (cluster.max_parallel_runs ${max})`;
+    // Design variant runs take no cluster slot, resumed or beside it (VM-2302); their node counts them.
+    const work = isVariantRun(run) ? 0 : active.filter((r) => !isVariantRun(r)).length;
+    if (work >= max) return `the cluster runs ${work} work runs (cluster.max_parallel_runs ${max})`;
     const node = run.node_id ? repos.nodes.get(run.node_id) : undefined;
     if (node) {
       const busy = active.filter((r) => r.node_id === node.id).length;
       if (busy >= node.capacity.max_runs) {
         return `node ${node.name} is at its run limit (capacity.max_runs ${node.capacity.max_runs})`;
+      }
+      // Controllers and chats take no run slot, but memory.
+      const onNode = (['queued', 'starting', 'running'] as const).flatMap(
+        (status) => repos.runs.list({ node_id: node.id, status }) as Run[],
+      );
+      const full = run.mode ? modeLimitRefusal(node, configModeOf(run.mode), onNode) : null;
+      if (full) return `node ${node.name} is ${full}`;
+      const project = repos.projects.get(run.project_id) as Project | undefined;
+      if (run.resources && project) {
+        const short = resourceShortfall(node, run.resources, onNode, this.liveMemory(node, this.config(project)));
+        // More than the whole node may give (forced by the owner, or the node shrank): waiting frees nothing for it,
+        // so it goes on once no other work run is there.
+        const never = busy === 0 && resourceShortfall(node, run.resources, []) !== null;
+        if (short && !never) return `node ${node.name}: ${short}`;
       }
     }
     return null;
@@ -3650,19 +4232,52 @@ export class RunService {
     return list;
   }
 
+  /**
+   * Puts messages the session refused back in front of anything that came in meanwhile. The session may have ended
+   * while its node was asked (VM-2631): its queue is gone then, nothing would take them, so they are dropped like the
+   * others it never got.
+   */
+  private putBack(run: Run, list: readonly HeldInput[]): void {
+    if (!list.length) return;
+    const now = this.opts.repos.runs.get(run.id) as Run | undefined;
+    if (now && ENDED_RUN_STATUSES.has(now.status)) return this.dropped(run, list, SESSION_ENDED, 'system');
+    this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
+  }
+
+  /** Takes the held messages that go in as the session's next input; what follows a `/compact` stays (VM-2352). */
+  private takeNextInput(run: Run): HeldInput[] {
+    const list = this.takeHeld(run.id);
+    const count = nextInputCount(
+      run.provider,
+      list.map((m) => m.text),
+    );
+    if (count < list.length) this.queuedInput.set(run.id, list.slice(count));
+    return list.slice(0, count);
+  }
+
   /** Resumes an idle session with the messages queued while it ran (task 450); a failure is logged, not thrown. */
-  private resumeQueued(run: Run): void {
-    const list = this.queuedInput.get(run.id);
-    if (!list?.length) return;
-    this.queuedInput.delete(run.id);
+  private async resumeQueued(run: Run): Promise<void> {
+    const list = this.takeNextInput(run);
+    if (!list.length) return;
     const text = joinQueued(list.map((m) => m.text));
     // Already published and stored when they came in (task 537): resume with what was stored.
     const stored: PreparedAttachments = { refs: [], node: list.flatMap((m) => m.attachments) };
-    void this.input(run, text, list.at(-1)!.actor, [], stored).then(
-      () => this.delivered(run, list),
+    const turn = list.flatMap((m) => m.turn);
+    this.wokenWith.set(run.id, list);
+    await this.input(run, text, list.at(-1)!.actor, [], stored, viaMeta(list), undefined, turn).then(
+      (into) => {
+        // The wake-up failed on the node already: they wait again (VM-2477).
+        if (this.isQueued(run.id, list[0]!.id)) return;
+        // Not when it went to a fresh session (VM-959): that one's start recorded it.
+        if (into.id === run.id && !ENDED_RUN_STATUSES.has(into.status)) {
+          for (const m of list) this.turnGot(run, m.id, m.turn);
+        }
+        this.delivered(run, list);
+      },
       (err: unknown) => {
+        this.wokenWith.delete(run.id);
         // Still resumable: the messages stay queued for the next try (task VM-172).
-        this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
+        this.putBack(run, list);
         this.opts.log?.('resuming a session with queued messages failed', {
           run_id: run.id,
           error: err instanceof Error ? err.message : String(err),
@@ -3680,16 +4295,27 @@ export class RunService {
       this.resumeLost.delete(run.id) || (status === 'failed' && !!run.session_ref && NO_CONVERSATION.test(reason));
     const remembered = this.resumedWith.get(run.id);
     this.resumedWith.delete(run.id);
+    this.wokenWith.delete(run.id);
+    this.wakeRetry.delete(run.id);
     if (lost && status === 'failed' && (run.mode === 'controller' || run.mode === 'chat') && !run.takeover) {
       // What it was resumed with; after a master restart the in-memory record is gone, the activity log still has it.
       const pending = remembered ?? this.unansweredInput(run);
       if (pending) return this.continueLost(run, pending, actor);
     }
-    // A work run killed for its memory limit starts again with more (task VM-322): decided before its tasks are
-    // released, so a retried run's tasks keep their attempts.
-    const oomPlan = this.oomRetryPlan({ ...run, status, reason });
-    const ended = this.endRecord(run, status, reason, actor, oomPlan);
-    if (oomPlan?.retry) void this.startOomRetry(ended, oomPlan);
+    // A work run killed for its memory limit starts again with more (task VM-322). What it was working on, before the
+    // end puts it back to ready: the retry goes on with it (VM-2308).
+    const workingOn = isOomFailure({ status, reason })
+      ? claimIds(run).filter((id) => this.opts.repos.tasks.get(id)?.status === 'in_progress')
+      : [];
+    const { ended, oomPlan, released } = this.endRecord(run, status, reason, actor, workingOn);
+    if (oomPlan?.retry) {
+      void this.startOomRetry(ended, oomPlan, workingOn, released).catch((err: unknown) =>
+        this.opts.log?.('OOM retry could not be recorded', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
     this.handOverGate(ended);
     // A run that never got past setup keeps the hint on the step that failed (task VM-54).
     this.opts.runLog?.record(run.id, {
@@ -3757,14 +4383,20 @@ export class RunService {
   /**
    * Why a sleeping session cannot wake where it slept (VM-959), or null: its node was removed, is unreachable,
    * draining or not connected; its account was removed, switched off, is at its limit or its login on that node was
-   * refused. A cordoned node still resumes its own sessions (no new work, existing work continues).
+   * refused. A cordoned node still resumes its own sessions (no new work, existing work continues), a drained one does
+   * not: it stays empty until uncordoned (VM-2331).
    */
   wakeBlocker(run: Run): string | null {
     const { repos } = this.opts;
+    // Removing a node or an account clears the run's reference to it (VM-2330); runs without a registered account
+    // exist, so a removed one is stamped.
+    if (!run.node_id) return 'its node was removed';
+    if (!run.account_id && run.stamps?.account_removed) return `its account ${run.stamps.account_removed} was removed`;
     if (run.node_id) {
       const node = repos.nodes.get(run.node_id);
       if (!node) return 'its node was removed';
       if (node.status === 'unreachable' || node.status === 'draining') return `its node ${node.name} is ${node.status}`;
+      if (node.status === 'cordoned' && node.cordon_reason === 'drain') return `its node ${node.name} is drained`;
       const connected = this.opts.connectedNodes?.();
       if (connected && !connected.some((n) => n.id === node.id)) return `its node ${node.name} is not connected`;
     }
@@ -3787,11 +4419,7 @@ export class RunService {
    * ends — a controller with its refresh summary, which the fresh controller session starts from — and the message goes
    * to the fresh one, published as `run.resume_lost` like a conversation the provider lost (VM-252).
    */
-  private async wakeElsewhere(
-    run: Run,
-    blocker: string,
-    pending: { text: string; actor: string; attachments: AttachmentInput[] },
-  ): Promise<Run> {
+  private async wakeElsewhere(run: Run, blocker: string, pending: WakeMessage): Promise<Run> {
     const project = this.projectOf(run);
     const interactive =
       run.mode === 'controller'
@@ -3858,7 +4486,7 @@ export class RunService {
    * `run.input` events since it last went to sleep (`run.idle`). Only asked when the resume found no conversation, so
    * no turn of that process answered them. Null when there are none.
    */
-  private unansweredInput(run: Run): { text: string; actor: string; attachments: AttachmentInput[] } | null {
+  private unansweredInput(run: Run): WakeMessage | null {
     const events = this.opts.repos.events;
     if (!events) return null;
     const slept = events.list({ run_id: run.id, types: ['run.idle'], limit: 1 })[0]?.ts;
@@ -3867,14 +4495,24 @@ export class RunService {
       .list({ run_id: run.id, types: ['run.input'], since: slept, limit: 50, order: 'asc' })
       .filter((e) => e.type === 'run.input' && typeof (e.data as { text?: unknown }).text === 'string');
     if (!inputs.length) return null;
-    const texts = inputs.map((e) => (e.data as { text: string }).text).filter((t) => t.trim());
-    if (!texts.length) return null;
-    return { text: joinQueued(texts), actor: inputs.at(-1)!.actor, attachments: [] };
+    const all = inputs.map((e) => (e.data as { text: string }).text).filter((t) => t.trim());
+    if (!all.length) return null;
+    // A `/compact` among them is not for the fresh session (VM-2352).
+    const messages = all.filter((t) => !isCompactInput(run.provider, t));
+    const texts = messages.length ? messages : all.slice(0, 1);
+    const via = viaMeta(inputs.map((e) => ({ via: viaOf(e.data as JsonObject) })));
+    const turn = inputs
+      .map((e) => ({
+        ...this.turnMessage((e.data as { text: string }).text, e.actor, [], { meta: e.data as JsonObject }),
+        created_at: e.ts,
+      }))
+      .filter((t) => texts.includes(t.text));
+    return { text: joinQueued(texts), actor: inputs.at(-1)!.actor, attachments: [], via: viaOf(via), turn };
   }
 
   private continueLost(
     run: Run,
-    pending: { text: string; actor: string; attachments: AttachmentInput[] },
+    pending: WakeMessage,
     actor: string,
     cause: { why: string; chat: string } = {
       why: 'the provider lost the session',
@@ -3884,12 +4522,21 @@ export class RunService {
     const why = cause.why;
     // Messages held while it resumed (VM-1297) go to the fresh session after the one it was resumed with, not dropped
     // with the old session (VM-252: nothing is lost).
-    const held = this.takeHeld(run.id);
+    // A `/compact` among them is dropped (VM-2352): a fresh session has nothing to compact, and as the start of its
+    // opening message the command would swallow the rest.
+    const waiting = this.takeHeld(run.id);
+    const [compacts, held] = [true, false].map((c) =>
+      waiting.filter((m) => isCompactInput(run.provider, m.text) === c),
+    ) as [HeldInput[], HeldInput[]];
+    if (compacts.length) this.dropped(run, compacts, 'a fresh session has nothing to compact', 'system');
     if (held.length) {
+      const first = isCompactInput(run.provider, pending.text) ? [] : [pending.text];
       pending = {
         ...pending,
-        text: joinQueued([pending.text, ...held.map((m) => m.text)]),
+        text: joinQueued([...first, ...held.map((m) => m.text)]),
         attachments: [...pending.attachments, ...heldAsMessageAttachments(held)],
+        via: pending.via ?? viaOf(viaMeta(held)),
+        turn: [...(first.length ? pending.turn : []), ...held.flatMap((m) => m.turn)],
       };
     }
     // The old session's context for the fresh one (task VM-1771): read before its refresh summary supersedes the
@@ -3930,7 +4577,7 @@ export class RunService {
     // The opening message is the owner's as sent; the chat marks it as resumed (`resumed_from`).
     const resumed = {
       ...(preamble ? { preamble } : {}),
-      meta: { resumed_from: run.id, resume_reason: why } as JsonObject,
+      meta: { resumed_from: run.id, resume_reason: why, ...viaMeta([pending]) } as JsonObject,
     };
     const publish = (summary: string, data: Record<string, unknown>) =>
       this.opts.events?.publish({
@@ -3948,6 +4595,7 @@ export class RunService {
             interactive: {
               mode: 'controller',
               message,
+              turn: pending.turn,
               attachments: pending.attachments,
               ...resumed,
               ...(run.chat_id ? { chat: run.chat_id } : {}),
@@ -3987,18 +4635,29 @@ export class RunService {
     return ended;
   }
 
-  /** Whether and where a run that ends now is retried after an OOM kill (task VM-322); null when it is no OOM kill. */
-  private oomRetryPlan(run: Run): OomRetryPlan | null {
+  /**
+   * Whether and where a run that just ended is retried after an OOM kill (task VM-322); null when it is no OOM kill.
+   * Every node is asked with the start's own checks (VM-2480): what is planned here can start.
+   */
+  private oomRetryPlan(run: Run, workingOn: readonly string[]): OomRetryPlan | null {
     if (!isOomFailure(run)) return null;
     try {
-      const project = this.projectOf(run);
-      const setting = this.config(project).resources.oom_retry;
-      // Planned before the run is recorded as ended: its own request is no longer held (VM-1274).
+      const setting = this.config(this.projectOf(run)).resources.oom_retry;
+      // Its own request is no longer held (VM-1274).
       const active = (nodeId: string) =>
         (['queued', 'starting', 'running'] as const)
           .flatMap((s) => this.opts.repos.runs.list({ node_id: nodeId, status: s }))
           .filter((r) => r.id !== run.id);
-      return planOomRetry(run, setting, this.opts.repos.nodes.list(), active);
+      const refusal = (nodeId: string, memoryMb: number): OomRetryRefusal | null => {
+        try {
+          const { project, body, opts } = this.oomRetryStart(run, nodeId, memoryMb, workingOn);
+          this.checkStart(project, body, 'system', { ...opts, dryRun: true });
+          return null;
+        } catch (err) {
+          return oomRetryRefusal(err);
+        }
+      };
+      return planOomRetry(run, setting, this.opts.repos.nodes.list(), active, refusal);
     } catch (err) {
       this.opts.log?.('OOM retry not planned', {
         run_id: run.id,
@@ -4008,62 +4667,110 @@ export class RunService {
     }
   }
 
-  /** Starts the planned retry: same mode and open task, the raised limit, on the planned node; `run.oom_retry`. */
-  private async startOomRetry(run: Run, plan: Extract<OomRetryPlan, { retry: true }>): Promise<Run | null> {
+  /**
+   * The task an OOM retry goes on with: the one the run was killed on (`workingOn`, its tasks in progress then; the
+   * newest), else the first of its tasks a run of its mode can take. Never one it finished and merged on review
+   * (VM-2022, VM-1603/1605), which stays test work (release and salvage skip those too, VM-1789), nor one it left
+   * blocked or waiting (VM-2308). Undefined: the retry asks for its next task.
+   */
+  private oomRetryTask(run: Run, workingOn: readonly string[]): Task | undefined {
+    const workable: readonly TaskStatus[] =
+      run.mode === 'test' ? ['review'] : run.mode === 'merge' ? ['ready', 'review'] : ['ready'];
+    const tasks = claimIds(run).flatMap((id) => {
+      const t = this.opts.repos.tasks.get(id);
+      return t && !Object.values(t.merged ?? {}).some((m) => m?.run_id === run.id) ? [t] : [];
+    });
+    return (
+      // A design variant's task stays in progress while its other runs draw it.
+      tasks.findLast((t) => workingOn.includes(t.id) && (t.status === 'in_progress' || workable.includes(t.status))) ??
+      tasks.find((t) => workable.includes(t.status))
+    );
+  }
+
+  /** The start of an OOM retry on a node: same mode and task, the raised limit. */
+  private oomRetryStart(run: Run, nodeId: string, memoryMb: number, workingOn: readonly string[]) {
+    const open = this.oomRetryTask(run, workingOn);
+    // A design variant (the task its run was started for) is drawn again with the killed run's profile (VM-2302).
+    const variant = this.variantOf(run);
+    const body: RunStart = {
+      // A research/design run recorded before VM-1839 is retried as the dev run that work runs in now (VM-1905).
+      mode: configModeOf(run.mode as ScheduledMode),
+      node: nodeId,
+      ...(open ? { task: open.id } : {}),
+    };
+    const opts: StartOptions = {
+      oomRetry: { of: run.id, memoryMb },
+      ...(variant && open && open.id === run.task_ids[0]
+        ? { variant: { ...variant, provider: run.provider, model: run.model, effort: run.effort as Effort } }
+        : {}),
+    };
+    return { project: this.projectOf(run), body, opts };
+  }
+
+  /**
+   * Starts the planned retry on the planned node; `run.oom_retry`. Refused after all (something changed since the
+   * plan): the tasks the end released (`released`) count their attempt and `run.oom_retry_failed` corrects what
+   * `run.ended` announced (the health item, the failure diagnosis; VM-2480).
+   */
+  private async startOomRetry(
+    run: Run,
+    plan: Extract<OomRetryPlan, { retry: true }>,
+    workingOn: readonly string[],
+    released: readonly string[],
+  ): Promise<Run | null> {
+    let retry: Run;
     try {
-      const project = this.projectOf(run);
-      // The task it was killed on (VM-2022): not one it finished and merged on review (VM-1603/1605), which stays test
-      // work (release and salvage skip those too, VM-1789). Its in-progress task is back in ready by now.
-      const open = claimIds(run)
-        .map((id) => this.opts.repos.tasks.get(id))
-        .find(
-          (t) =>
-            t &&
-            t.status !== 'done' &&
-            t.status !== 'cancelled' &&
-            !Object.values(t.merged ?? {}).some((m) => m?.run_id === run.id),
-        );
-      const retry = await this.start(
-        project,
-        {
-          // A research/design run recorded before VM-1839 is retried as the dev run that work runs in now (VM-1905).
-          mode: configModeOf(run.mode as ScheduledMode),
-          node: plan.node.id,
-          ...(open ? { task: open.id } : {}),
-        },
-        'system',
-        { oomRetry: { of: run.id, memoryMb: plan.newLimitMb } },
-      );
-      this.opts.events?.publish({
-        type: 'run.oom_retry',
-        actor: 'system',
-        project_id: run.project_id,
-        run_id: run.id,
-        node_id: plan.node.id,
-        summary:
-          `${runLabel(run)} was killed for memory at ${plan.oldLimitMb} MB: retried as ${retry.id} with ` +
-          `${plan.newLimitMb} MB on ${plan.node.name}`,
-        data: {
-          run_id: run.id,
-          retry_run_id: retry.id,
-          old_limit_mb: plan.oldLimitMb,
-          new_limit_mb: plan.newLimitMb,
-          node: plan.node.name,
-        },
-      });
-      this.opts.runLog?.record(retry.id, {
-        step: 'queued',
-        state: 'info',
-        detail: `automatic retry of ${run.id} (killed for memory at ${plan.oldLimitMb} MB) with ${plan.newLimitMb} MB`,
-      });
-      return retry;
+      const { project, body, opts } = this.oomRetryStart(run, plan.node.id, plan.newLimitMb, workingOn);
+      retry = await this.start(project, body, 'system', opts);
     } catch (err) {
-      this.opts.log?.('OOM retry could not start', {
-        run_id: run.id,
-        error: err instanceof Error ? err.message : String(err),
+      const error = err instanceof Error ? err.message : String(err);
+      this.opts.log?.('OOM retry could not start', { run_id: run.id, error });
+      const reason = `the start on ${plan.node.name} was refused: ${error}`;
+      this.atomic(() => {
+        countReleasedAttempts(
+          { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },
+          released,
+          run,
+          reason,
+        );
+        this.opts.events?.publish({
+          type: 'run.oom_retry_failed',
+          actor: 'system',
+          project_id: run.project_id,
+          run_id: run.id,
+          node_id: plan.node.id,
+          summary: `${runLabel(run)} was killed for memory at ${plan.oldLimitMb} MB and not retried: ${reason}`,
+          data: {
+            run,
+            oom_retry: { retry: false, reason, old_limit_mb: plan.oldLimitMb },
+          } as unknown as JsonObject,
+        });
       });
       return null;
     }
+    this.opts.events?.publish({
+      type: 'run.oom_retry',
+      actor: 'system',
+      project_id: run.project_id,
+      run_id: run.id,
+      node_id: plan.node.id,
+      summary:
+        `${runLabel(run)} was killed for memory at ${plan.oldLimitMb} MB: retried as ${retry.id} with ` +
+        `${plan.newLimitMb} MB on ${plan.node.name}`,
+      data: {
+        run_id: run.id,
+        retry_run_id: retry.id,
+        old_limit_mb: plan.oldLimitMb,
+        new_limit_mb: plan.newLimitMb,
+        node: plan.node.name,
+      },
+    });
+    this.opts.runLog?.record(retry.id, {
+      step: 'queued',
+      state: 'info',
+      detail: `automatic retry of ${run.id} (killed for memory at ${plan.oldLimitMb} MB) with ${plan.newLimitMb} MB`,
+    });
+    return retry;
   }
 
   private endRecord(
@@ -4071,14 +4778,15 @@ export class RunService {
     status: Run['status'],
     reason: string,
     actor: string,
-    oomPlan: OomRetryPlan | null = null,
-  ): Run {
+    /** The tasks in progress of a run killed for memory (see {@link end}). */
+    workingOn: readonly string[],
+  ): { ended: Run; oomPlan: OomRetryPlan | null; released: string[] } {
     // Messages the session never got (task VM-172): dropped with it.
     const held = this.queuedInput.get(run.id);
     this.queuedInput.delete(run.id);
     this.busy.delete(run.id);
-    this.turnInputs.delete(run.id);
-    if (held?.length) this.dropped(run, held, 'session ended', 'system');
+    this.opts.repos.controllerTurnInputs?.clear(run.id);
+    if (held?.length) this.dropped(run, held, SESSION_ENDED, 'system');
     return this.atomic(() => {
       const ended = this.opts.repos.runs.update(run.id, {
         status,
@@ -4087,15 +4795,17 @@ export class RunService {
       }) as Run;
       // Its tokens die with it on every path that ends it, also when its node is out of reach (VM-2008).
       if (this.opts.repos.apiTokens) revokeRunTokenRows(this.opts.repos.apiTokens, run.id);
+      // Decided before its tasks are released, so a retried run's tasks keep their attempts (task VM-322).
+      const oomPlan = this.oomRetryPlan(ended, workingOn);
       // Its tasks still in progress go back to ready (task VM-128): nothing else would give them out again.
-      releaseRunTasks(
+      const released = releaseRunTasks(
         { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },
         ended,
         reason,
         actor,
         // The limit, not the work, failed it: a retried run costs its tasks no attempt (task VM-322).
         oomPlan?.retry ? { countAttempts: false } : {},
-      );
+      ).map((t) => t.id);
       // Its tasks in review whose work never reached the merge branch (lost/failed dev or merge run) too (VM-632).
       reopenUnmergedReview(
         { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },
@@ -4127,7 +4837,7 @@ export class RunService {
             : {}),
         } as unknown as JsonObject,
       });
-      return ended;
+      return { ended, oomPlan, released };
     });
   }
 
@@ -4318,7 +5028,7 @@ export class RunService {
         ...(windowsTimeZone ? { workWindows: { now: this.now(), timeZone: windowsTimeZone } } : {}),
         // A node whose heartbeat stopped (a starved agent) gets no new run (VM-1042).
         now: this.now(),
-        ...(runMode ? { mode: runMode } : {}),
+        ...(runMode ? { mode: configModeOf(runMode) } : {}),
         projectSlug: project.slug,
         ...(fullAccess ? { fullAccess } : {}),
         ...(devices.length || gpu ? { deviceRefusal: (node: Node) => deviceRefusal(node) ?? gpuRefusal(node) } : {}),
@@ -4326,7 +5036,7 @@ export class RunService {
           requiredMountRefusal(node, {
             projectId: project.id,
             projectSlug: project.slug,
-            mode: (runMode ?? 'dev') as NodeScopeTarget['mode'],
+            mode: configModeOf(runMode ?? 'dev') as NodeScopeTarget['mode'],
           }),
       });
     const result = attempt(force);
@@ -4478,4 +5188,11 @@ export function retryResources(r: RunResources): WantedResources {
 function unavailable(err: unknown): string | null {
   if (!(err instanceof HttpError) || (err.statusCode !== 409 && err.statusCode !== 503)) return null;
   return err.message.slice(0, 300);
+}
+
+/** Whether a controller refused a message only because its session is queued or starting: it takes it soon (VM-2355). */
+function controllerStarting(err: unknown): boolean {
+  return (
+    err instanceof HttpError && (err.details as { reason?: unknown } | undefined)?.reason === 'controller_starting'
+  );
 }

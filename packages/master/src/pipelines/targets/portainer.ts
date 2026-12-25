@@ -15,16 +15,17 @@
  * output may be).
  */
 import type { PipelineCheck, PipelineStep } from '@vibem/shared';
-import type {
-  DryRunSecret,
-  PipelineStepContext,
-  PipelineStepResult,
-  PipelineTargetPipeline,
-  PipelineTargetRunner,
+import {
+  deployedInRun,
+  type DryRunSecret,
+  type PipelineStepContext,
+  type PipelineStepResult,
+  type PipelineTargetPipeline,
+  type PipelineTargetRunner,
 } from '../targets.js';
 import { answerMessage, loginHttp, type LoginHttp } from './login-http.js';
 import { DEFAULT_TIMEOUT_MIN, MAX_TIMEOUT_S, type NodeTarget } from './node.js';
-import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog } from './shell.js';
+import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog, unstopped } from './shell.js';
 
 /** What the target needs of an integration (never the token's value). */
 export interface PortainerIntegration {
@@ -128,12 +129,10 @@ function settings(step: PipelineStep): PortainerSettings {
   return t;
 }
 
-const stackKey = (runId: string, t: PortainerSettings) => `${runId}|${t.integration}|${t.endpoint}|${t.stack}`;
+/** The stack's record (`ctx.replaced`): `stack` → the version a step of the run replaced (base64 file or `-`). */
+const stackScope = (t: PortainerSettings) => `portainer|${t.integration}|${t.endpoint}|${t.stack}`;
 
 export class PortainerTarget implements PipelineTargetRunner {
-  /** `<run>|<integration>|<endpoint>|<stack>` → the version a step of the run replaced (base64 file or `-`). */
-  private readonly recorded = new Map<string, string>();
-
   constructor(private readonly opts: PortainerTargetOptions) {}
 
   validate(step: PipelineStep, pipeline: PipelineTargetPipeline): string[] {
@@ -194,7 +193,7 @@ export class PortainerTarget implements PipelineTargetRunner {
         {
           check: 'login',
           status: 'error',
-          detail: `${row.url}: ${res.message}. Fix: give Portainer a certificate the step's curl trusts, or use the url it is served under`,
+          detail: `${row.url}: ${unstopped(res.message)}. Fix: give Portainer a certificate the step's curl trusts, or use the url it is served under`,
         },
       ];
     }
@@ -212,7 +211,7 @@ export class PortainerTarget implements PipelineTargetRunner {
         {
           check: 'login',
           status: 'error',
-          detail: `GET /api/endpoints of ${row.url} answered HTTP ${res.status}: ${answerMessage(res.body)}. Fix: check the integration's url (Portainer's address, without /api)`,
+          detail: `GET /api/endpoints of ${row.url} answered HTTP ${res.status}: ${unstopped(answerMessage(res.body))}. Fix: check the integration's url (Portainer's address, without /api)`,
         },
       ];
     }
@@ -262,8 +261,17 @@ export class PortainerTarget implements PipelineTargetRunner {
     if (!row) problems.push(`integration ${t.integration} not found (or not allowed for this project)`);
     else if (!row.enabled) problems.push(`integration ${t.integration} is disabled`);
     if (problems.length) throw new Error(`portainer: ${problems.join('; ')}`);
-    const key = stackKey(ctx.run.id, t);
-    const restore = ctx.phase === 'rollback' ? this.recorded.get(key) : undefined;
+    const scope = stackScope(t);
+    const restore = ctx.phase === 'rollback' ? ctx.replaced.get(scope)?.get('stack') : undefined;
+    if (
+      ctx.phase === 'rollback' &&
+      restore === undefined &&
+      deployedInRun(ctx, (o) => !!o.portainer && stackScope(o.portainer) === scope)
+    ) {
+      throw new Error(
+        `portainer: the version stack ${t.stack} had before this run is not known, nothing was rolled back (deploying ${t.file ?? DEFAULT_FILE} would put the new version there again)`,
+      );
+    }
     const env: Record<string, string> = {
       VIBEM_PORTAINER_URL: row!.url!,
       VIBEM_PORTAINER_TOKEN: ctx.secret(row!.secret!),
@@ -288,7 +296,7 @@ export class PortainerTarget implements PipelineTargetRunner {
     const log = recordingLog((chunk) => ctx.log(chunk), env[RECORD_ENV]!);
     const record = (output: string) => {
       const previous = parseOutputsText(output).previous_stack_b64 ?? log.records.previous_stack_b64;
-      if (previous !== undefined && !this.recorded.has(key)) this.recorded.set(key, previous);
+      if (previous !== undefined && restore === undefined) ctx.replaced.keep(scope, [['stack', previous]]);
     };
     let res: PipelineStepResult;
     try {
@@ -310,10 +318,5 @@ export class PortainerTarget implements PipelineTargetRunner {
       .filter((l) => !l.startsWith('previous_stack_b64='))
       .join('\n');
     return { exit_code: res.exit_code, ...(kept.trim() ? { output: kept } : {}) };
-  }
-
-  cleanup(runId: string): Promise<void> {
-    for (const key of [...this.recorded.keys()]) if (key.startsWith(`${runId}|`)) this.recorded.delete(key);
-    return Promise.resolve();
   }
 }

@@ -31,6 +31,8 @@ export interface RepoInput {
   provider_access?: boolean;
   /** The owner (or provisioning) set the remote (VM-2270); default: as `provider_access`. */
   remote_trusted?: boolean;
+  /** The owner set the name (VM-2272); default false. */
+  name_trusted?: boolean;
   /** Default `direct` (task VM-21). */
   integration?: RepoIntegration;
   issue_sync?: boolean;
@@ -80,6 +82,7 @@ export function repoRepository({ db, newId }: RepoContext) {
           mirrors: normalizeMirrors(input.mirrors ?? []),
           provider_access: input.provider_access ?? false,
           remote_trusted: input.remote_trusted ?? input.provider_access ?? false,
+          name_trusted: input.name_trusted ?? false,
           integration: input.integration ?? 'direct',
           issue_sync: input.issue_sync ?? false,
         })

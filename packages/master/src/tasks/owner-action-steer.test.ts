@@ -94,3 +94,34 @@ describe('owner actions on a task a running run holds steer the run like a statu
     expect(db.repos.runs.get(run.id)!.task_ids).not.toContain(t.id);
   });
 });
+
+describe('deleting a task a run holds (VM-2306)', () => {
+  it('steers the running holder off it, without asking for a handoff', () => {
+    const texts: string[] = [];
+    svc = new TaskService({ db, steerRun: (runId, text) => void (steered.push(runId), texts.push(text)) });
+    const { t, run } = heldInProgress();
+    svc.delete(t, owner);
+    expect(db.repos.tasks.get(t.id)).toBeUndefined();
+    expect(steered).toEqual([run.id]);
+    expect(texts[0]).toContain(`The owner deleted ${t.key}: Held`);
+    expect(texts[0]).toContain('Stop working on it');
+    expect(texts[0]).not.toContain('write its handoff');
+    expect(claimIds(db.repos.runs.get(run.id)!)).toEqual([]);
+  });
+
+  it('takes it from a queued run without a steer', () => {
+    const { t, run } = heldInProgress();
+    db.repos.runs.update(run.id, { status: 'queued' } as never);
+    db.repos.tasks.update(t.id, { status: 'ready' } as never);
+    svc.delete(db.repos.tasks.get(t.id)!, owner);
+    expect(steered).toEqual([]);
+    expect(db.repos.runs.get(run.id)!.task_ids).toEqual([]);
+  });
+
+  it('does not steer the listers of a task in review', () => {
+    const { t } = heldInProgress();
+    db.repos.tasks.update(t.id, { status: 'review' } as never);
+    svc.delete(db.repos.tasks.get(t.id)!, owner);
+    expect(steered).toEqual([]);
+  });
+});

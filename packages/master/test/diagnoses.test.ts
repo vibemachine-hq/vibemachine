@@ -115,6 +115,14 @@ function endRun(
 }
 
 const list = async (q = '') => (await call<{ items: Diagnosis[] }>('GET', `/projects/shop/diagnoses${q}`)).body.items;
+/** Reports an outcome as the project's controller (the owner's own outcome makes no notice, VM-2828). */
+const report = (id: string, body: object) =>
+  call<Diagnosis>(
+    'POST',
+    `/diagnoses/${id}/outcome`,
+    body,
+    tokens.create({ scope: `controller:${project.id}` }).secret,
+  );
 const notices = () => mdb.repos.inbox.list({ type: 'notice' } as never) as InboxItem[];
 const setConfig = async (failures: object) =>
   expect((await call('PATCH', '/projects/shop/config', { failures })).status).toBe(200);
@@ -218,7 +226,7 @@ describe('outcome and grouping', () => {
   it('a platform-level cause reported ends as an owner notice with the facts (VM-1733)', async () => {
     const run = endRun('node steamdeck lost', { status: 'lost' });
     const [d] = await list();
-    const res = await call<Diagnosis>('POST', `/diagnoses/${d!.id}/outcome`, {
+    const res = await report(d!.id, {
       outcome: 'report',
       note: 'the node lost its network for 4 min; nothing to retry',
     });
@@ -235,10 +243,17 @@ describe('outcome and grouping', () => {
     endRun('vitest: 1 failed', { tasks: [t] });
     const [d] = await list();
     const bug = await task('checkout.spec is flaky');
-    const res = await call<Diagnosis>('POST', `/diagnoses/${d!.id}/outcome`, {
+    // An unknown key is refused and records nothing (VM-2930); a known one is stored as the task spells it.
+    const wrong = await report(d!.id, { outcome: 'bug', note: 'filed', ref: 'NOPE-999' });
+    expect(wrong.status).toBe(400);
+    expect(wrong.body).toMatchObject({
+      error: { message: expect.stringContaining('NOPE-999'), details: { field: 'ref' } },
+    });
+    expect((await list())[0]).toMatchObject({ status: d!.status, outcome: null, ref: null });
+    const res = await report(d!.id, {
       outcome: 'bug',
       note: 'checkout.spec times out under load; filed',
-      ref: bug.key,
+      ref: bug.key.toLowerCase(),
     });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
@@ -265,7 +280,7 @@ describe('outcome and grouping', () => {
     expect(d).toMatchObject({ count: 2, run_ids: [a.id, b.id], last_seen_at: new Date(clock).toISOString() });
     expect(sent).toHaveLength(1);
     // After the outcome the owner's notice shows the count of later repeats.
-    await call('POST', `/diagnoses/${d!.id}/outcome`, { outcome: 'retry', note: 'flaky under load, retried once' });
+    await report(d!.id, { outcome: 'retry', note: 'flaky under load, retried once' });
     expect(notices()[0]!.title).toMatch(/ \(×2\)$/);
     endRun('vitest: 9 failed in 01M979WWWRNAZH1HMVQTEZXSA1');
     expect(notices()[0]!.title).toMatch(/: dev run \w+ failed: vitest: 3 failed in \w+ \(×3\)$/);
@@ -283,6 +298,74 @@ describe('outcome and grouping', () => {
     );
     expect(causeOf(facts('agent exited'))).not.toBe(causeOf(facts('agent exited', 'test')));
     expect(causeOf(facts('agent exited'))).not.toBe(causeOf(facts('image build failed')));
+  });
+});
+
+describe('the owner sends and closes failures (VM-2828)', () => {
+  const held = async () => {
+    await setConfig({ auto_diagnose: 'notify' });
+    const run = endRun('agent exited with code 1');
+    const [d] = await list();
+    return { run, d: d! };
+  };
+  const send = (id: string, bearer = owner) => call<Diagnosis>('POST', `/diagnoses/${id}/send`, undefined, bearer);
+
+  it("the owner's outcome closes the open notice and makes no new one", async () => {
+    const { d } = await held();
+    const res = await call<Diagnosis>('POST', `/diagnoses/${d.id}/outcome`, { outcome: 'none', note: 'known, fixed' });
+    expect(res.body).toMatchObject({ status: 'done', outcome: 'none', note: 'known, fixed', notice_id: d.notice_id });
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]).toMatchObject({ id: d.notice_id, status: 'resolved' });
+    expect(notices()[0]!.context).toContain('known, fixed');
+    // One the controller has: nothing to close, and the owner needs no notice of their own outcome.
+    await setConfig({ auto_diagnose: 'act' });
+    endRun('image build failed');
+    const other = (await list('?filter[status]=sent'))[0]!;
+    await call('POST', `/diagnoses/${other.id}/outcome`, { outcome: 'retry', note: 'started again' });
+    expect(notices()).toHaveLength(1);
+  });
+
+  it('a held one goes to its controller once; its notice closes and the outcome comes as a new one', async () => {
+    const { run, d } = await held();
+    const res = await send(d.id);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: d.id, status: 'sent', outcome: null });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toBe('project');
+    expect(sent[0]!.text).toContain(`- run: ${run.id} (dev)`);
+    expect(notices()[0]!.status).toBe('resolved');
+    const again = await send(d.id);
+    expect(again.status).toBe(409);
+    expect(again.body).toMatchObject({ error: { code: 'conflict', details: { reason: 'not_held' } } });
+    expect(sent).toHaveLength(1);
+    await report(d.id, { outcome: 'retry', note: 'flaky, retried once' });
+    expect(notices().filter((n) => n.status === 'open')).toHaveLength(1);
+  });
+
+  it('stays held with its notice when the controller refuses the message', async () => {
+    const { d } = await held();
+    const opts = (app.diagnoses as unknown as { opts: Record<string, unknown> }).opts;
+    opts.sendProject = async () => {
+      throw new Error('no node');
+    };
+    expect((await send(d.id)).status).toBeGreaterThanOrEqual(500);
+    expect((await list())[0]!.status).toBe('held');
+    expect(notices()[0]!.status).toBe('open');
+    opts.sendProject = undefined;
+    expect((await send(d.id)).status).toBe(409);
+  });
+
+  it('never sends the Controller its own failure, and only the owner sends', async () => {
+    const { d } = await held();
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    expect((await send(d.id, ctl)).status).toBe(403);
+    mdb.repos.projects.update(project.id, { internal: true } as never);
+    project = mdb.repos.projects.get(project.id) as Project;
+    endRun('controller session crashed', { mode: 'controller' });
+    const own = (await list()).find((x) => x.facts.mode === 'controller')!;
+    expect((await send(own.id)).status).toBe(409);
+    expect(sent).toEqual([]);
+    expect((await send('01M979WWWRNAZH1HMVQTEZXSZZ')).status).toBe(404);
   });
 });
 

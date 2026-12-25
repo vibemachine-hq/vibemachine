@@ -8,8 +8,10 @@ import {
   INTEGRATION_EXTRA_SECRET_FIELDS,
   mcpSessionModes,
   INTEGRATION_PROVIDER_KINDS,
+  INTEGRATION_ROLE_NAMES,
   INTEGRATION_ROLES,
   INTEGRATION_SETTING_FIELDS,
+  roleNeeding,
   notifyRouted,
   POLL_SECONDS_MAX,
   POLL_SECONDS_MIN,
@@ -20,6 +22,8 @@ import {
   type IntegrationKind,
   type IntegrationRateLimit,
   type IntegrationProviderInfo,
+  type IntegrationRole,
+  type IntegrationTestResult,
   type ProjectIntegrations,
   type RunMode,
   type Secret,
@@ -27,6 +31,7 @@ import {
   PROVIDER_NAMES,
 } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
+import { capitalFirst } from '../../lib/capitalFirst.js';
 
 export interface IntegrationTab {
   /** URL segment: `/integrations/<path>`. */
@@ -35,7 +40,13 @@ export interface IntegrationTab {
   kind: IntegrationKind;
   /** One line under the tabs: what this kind is for. */
   blurb: string;
-  /** Title of the Add dialog on this tab (VM-1250: 'Add an AI integration', not 'Add a ai integration'). */
+  /** The tab's one add button, named after what it adds (VM-2784). */
+  addLabel: string;
+  /** Heading over the cards of a tab that shows more than its cards (VM-2806: named after the tab, not 'Other …'). */
+  group?: string;
+  /** Title of the tab's empty state (VM-2742); the panel tabs have a list of their own. */
+  emptyTitle?: string;
+  /** Title of the Add dialog on this tab (VM-1250: 'Add an AI provider', not 'Add a ai provider'). */
   addTitle: string;
 }
 
@@ -45,51 +56,73 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     label: 'Git',
     kind: 'git',
     blurb: 'Where project repos live: clone, push, merge, webhooks.',
-    addTitle: 'Add a git integration',
+    addLabel: 'Add git provider',
+    addTitle: 'Add a git provider',
+    group: 'Git integrations',
   },
   {
     path: 'registry',
     label: 'Registry',
     kind: 'registry',
     blurb: 'Container registries that builds push images to.',
+    addLabel: 'Add registry',
     addTitle: 'Add a container registry',
+    group: 'Registries',
   },
   {
     path: 'notifications',
     label: 'Notifications',
     kind: 'notify',
     blurb: 'Channels that deliver notifications. Which events go where is set in Settings › Notifications.',
+    addLabel: 'Add channel',
     addTitle: 'Add a notification channel',
+    group: 'Channels',
   },
   {
     path: 'ai',
     label: 'AI',
     kind: 'ai',
     blurb: 'Model providers and accounts that runs use.',
-    addTitle: 'Add an AI integration',
+    addLabel: 'Add AI account',
+    addTitle: 'Add an AI provider',
+    group: 'AI providers',
   },
   {
     path: 'trackers',
     label: 'Trackers',
     kind: 'tracker',
     blurb: 'Issue trackers whose issues become tasks.',
+    addLabel: 'Add tracker',
     addTitle: 'Add an issue tracker',
+    emptyTitle: 'No issue trackers yet',
   },
   {
     path: 'deploy',
     label: 'Deploy',
     kind: 'deploy',
     blurb: 'Targets that pipelines deploy to.',
+    addLabel: 'Add deploy target',
     addTitle: 'Add a deploy target',
+    emptyTitle: 'No deploy targets yet',
   },
   {
     path: 'secrets',
     label: 'Secrets',
     kind: 'secrets',
     blurb: 'External secret stores next to the built-in vault.',
+    addLabel: 'Add secret store',
     addTitle: 'Add a secret store',
+    emptyTitle: 'No external secret stores yet',
   },
-  { path: 'mcp', label: 'MCP', kind: 'mcp', blurb: 'MCP servers that agents can use.', addTitle: 'Add an MCP server' },
+  {
+    path: 'mcp',
+    label: 'MCP',
+    kind: 'mcp',
+    blurb: 'MCP servers that agents can use.',
+    addLabel: 'Add MCP server',
+    addTitle: 'Add an MCP server',
+    group: 'MCP integrations',
+  },
 ];
 
 /**
@@ -108,10 +141,15 @@ export function needsIntegrationCard(
   i: Pick<Integration, 'provider' | 'migrated_from'> & { kinds?: readonly string[] },
 ): boolean {
   if (i.migrated_from?.table !== 'git_providers') return false;
-  // A Gitea's further secrets are its registry's (VM-1695): only a Gitea that is a registry needs its card for them.
-  if (i.provider === 'gitea' && !i.kinds?.includes('registry')) return false;
+  // A Gitea's (VM-1695) and a GitLab's (VM-2965) further secrets are their registry's: only one that is a registry
+  // needs its card for them.
+  if ((i.provider === 'gitea' || i.provider === 'gitlab') && !i.kinds?.includes('registry')) return false;
   return (INTEGRATION_EXTRA_SECRET_FIELDS[i.provider]?.length ?? 0) > 0;
 }
+
+/** A channel moved over from the retired notification settings: no panel lists it, so it has its card (VM-2800). */
+const channelRow = (i: Pick<Integration, 'kinds' | 'migrated_from'>): boolean =>
+  i.kinds.includes('notify') && i.migrated_from?.table === 'config';
 
 /**
  * The cards a tab lists: the integrations of its kind, without the panel's mirrored rows (except those the panel
@@ -125,9 +163,15 @@ export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrate
     .filter(
       (i) =>
         i.kinds.includes(tab.kind) &&
-        !(PANEL_TABS.has(tab.path) && i.migrated_from !== null && !needsIntegrationCard(i)),
+        !(PANEL_TABS.has(tab.path) && i.migrated_from !== null && !needsIntegrationCard(i) && !channelRow(i)),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The other tabs an integration is listed on, e.g. a Gitea's Registry card: `Git, Trackers`; null = only this one. */
+export function alsoOn(kinds: readonly IntegrationKind[], tab: Pick<IntegrationTab, 'kind'>): string | null {
+  const others = INTEGRATION_TABS.filter((t) => t.kind !== tab.kind && kinds.includes(t.kind));
+  return others.length ? others.map((t) => t.label).join(', ') : null;
 }
 
 /** Query key of a project's roles (`GET /projects/:id/integrations`). */
@@ -185,6 +229,10 @@ export interface ProviderChoice {
   url: string;
   /** The provider needs a URL (self-hosted or a fixed public one). */
   needsUrl: boolean;
+  /** A URL that only some credentials need (VM-2703: a Kubernetes token, not a kubeconfig): offered, not required. */
+  optionalUrl?: boolean;
+  /** This master has no connection test for the provider (VM-2703). */
+  untestable?: boolean;
   /** Auth methods offered, first = default. */
   auth: readonly AuthChoice[];
   /** Provider settings the dialog asks for (VM-1176). */
@@ -245,6 +293,17 @@ export function fieldsForMethod(fields: readonly SettingField[], method: string)
 }
 
 /**
+ * Whether the git form folds a field under "More options" (VM-2784): what the chosen sign-in does not need. With a
+ * token the GitHub App's fields only serve MCP servers in run containers (VM-1210), and a git host's registry fields
+ * belong to its Registry role. Keys are settings and `auth.extra` ones; other tabs show every field.
+ */
+export function foldedField(kind: IntegrationKind, method: string, key: string): boolean {
+  if (kind !== 'git' && kind !== 'tracker') return false;
+  if (key.startsWith('app_')) return method !== 'app';
+  return /^(?:registry|pull)(?:_|$)/.test(key);
+}
+
+/**
  * Why the "Command in run containers" form cannot be saved for this integration (VM-1210), as the API would answer
  * (`run_tokens_unsupported`): the provider mints no per-run tokens, or the row lacks their setup (a GitHub App). Null =
  * it can, or an older master that does not say (the API still checks on save).
@@ -257,7 +316,7 @@ export function runTokensProblem(i: Pick<Integration, 'run_tokens' | 'provider'>
     i.provider === 'github'
       ? ' Add the GitHub App id and its private key with Edit on this integration.'
       : ' Complete the setup with Edit on this integration.';
-  return `${i.run_tokens.problem.charAt(0).toUpperCase()}${i.run_tokens.problem.slice(1)}.${fix}`;
+  return `${capitalFirst(i.run_tokens.problem)}.${fix}`;
 }
 
 /** One further secret of the dialog (VM-1210): `GET /integration-providers` `extra_secret_fields`. */
@@ -412,6 +471,8 @@ export function presetLabel(label: string, provider: string): string {
 export interface TokenGuide {
   href: string;
   scopes: string;
+  /** What else decides which token to create: other token kinds, what a weaker one cannot do. */
+  note?: string;
 }
 
 /** Official token creation page and least useful scopes for a provider's git and review integration. */
@@ -419,15 +480,28 @@ export function tokenGuideFor(provider: string, url: string): TokenGuide | null 
   const origin = url.replace(/\/$/, '');
   switch (provider) {
     case 'github':
-      return { href: `${origin}/settings/tokens/new`, scopes: 'repo (classic token)' };
+      return {
+        href: `${origin}/settings/tokens/new`,
+        scopes: 'repo (classic token)',
+        note: 'Add delete_repo to let it delete repos too. Fine-grained tokens need Administration, Contents, Issues and Pull requests (read and write) and Commit statuses (read), and the pipeline step check_ci fails with them.',
+      };
     case 'gitlab':
-      return origin ? { href: `${origin}/-/user_settings/personal_access_tokens`, scopes: 'api' } : null;
+      return origin
+        ? {
+            href: `${origin}/-/user_settings/personal_access_tokens`,
+            scopes: 'api',
+            note: 'A group token needs the Maintainer role in the group.',
+          }
+        : null;
     case 'gitea':
     case 'forgejo':
       return origin
         ? {
             href: `${origin}/user/settings/applications`,
             scopes: 'read:repository, write:repository, read:issue, write:issue',
+            ...(provider === 'gitea'
+              ? { note: "With a site admin's token each run gets its own token for its project's repos only." }
+              : {}),
           }
         : null;
     case 'bitbucket':
@@ -442,7 +516,23 @@ export function tokenGuideFor(provider: string, url: string): TokenGuide | null 
 }
 
 /** Providers that need no URL (a hosted API with one address, or nothing to reach). */
-const NO_URL = new Set(['webpush', 'claude', 'codex', 'telegram', 'discord', 'slack', 'dockerhub', 'ghcr']);
+const NO_URL = new Set(['webpush', 'claude', 'codex', 'telegram', 'discord', 'slack', 'dockerhub', 'ghcr', 'ssh']);
+/** Providers whose URL depends on the credential. */
+const OPTIONAL_URL = new Set(['kubernetes']);
+/**
+ * Deploy targets whose secret is a file with line breaks (VM-2703): the label and hint of its multi-line field.
+ */
+export const FILE_SECRET: Readonly<Record<string, { label: string; hint: string }>> = {
+  docker: {
+    label: 'Private key',
+    hint: 'The SSH private key for ssh://, or the TLS client key (PEM) for tcp://.',
+  },
+  ssh: { label: 'Private key', hint: 'The SSH private key that signs in on the host.' },
+  kubernetes: {
+    label: 'Kubeconfig or token',
+    hint: 'A kubeconfig file, or a service-account token (then fill in the URL and the CA certificate).',
+  },
+};
 /** Providers whose usual address is fixed. */
 const DEFAULT_URL: Readonly<Record<string, string>> = {
   github: 'https://github.com',
@@ -500,7 +590,9 @@ export function providerChoices(
       label: i.provider === 'github' ? 'GitHub Enterprise Server' : providerLabel(i.provider),
       provider: i.provider,
       url: DEFAULT_URL[i.provider] ?? '',
-      needsUrl: needsUrlOf(i),
+      needsUrl: needsUrlOf(i) && !OPTIONAL_URL.has(i.provider),
+      ...(OPTIONAL_URL.has(i.provider) ? { optionalUrl: true } : {}),
+      ...(infos && !i.adapter ? { untestable: true } : {}),
       auth: authOf(i),
       settings: settingFieldsOf(i),
       extraSecrets: extraSecretFieldsOf(i),
@@ -540,9 +632,31 @@ export function gitRemoteCredentials(secrets: readonly Secret[]): Secret[] {
   return secrets.filter((secret) => !secret.name.startsWith('VIBEM_'));
 }
 
-/** A suggested name: the preset or provider id, made unique against the taken names (`gitea`, `gitea-2`). */
+/** Integrations the master keeps as git provider records (`legacy-bridge.ts`), with that record's name rules. */
+const GIT_RECORDS: ReadonlySet<string> = new Set(['gitea', 'github', 'gitlab']);
+export const isGitRecord = (provider: string): boolean => GIT_RECORDS.has(provider);
+const RESERVED_PROVIDER_NAMES: readonly string[] = ['none', 'builtin', 'gitea'];
+
+/**
+ * Why a git provider record cannot have this name (the API's rules), null when it can. Built-in names stay reserved
+ * even when not listed (`gitea` = the Gitea of the master's environment, task VM-45).
+ */
+export function gitProviderNameProblem(name: string): string | null {
+  if (RESERVED_PROVIDER_NAMES.includes(name)) {
+    return `${name} is reserved for a built-in provider; choose another name.`;
+  }
+  if (name.length > 40) return `At most 40 characters (${name.length} now).`;
+  if (!/^[a-z][a-z0-9-]*$/.test(name)) return 'Lower-case letters, digits and -, starting with a letter.';
+  return null;
+}
+
+/**
+ * A suggested name: the preset or provider id, made unique against the taken names (`github`, `github-2`); a Gitea is
+ * `gitea-home`, as `gitea` is reserved.
+ */
 export function suggestName(choice: Pick<ProviderChoice, 'id' | 'provider'>, taken: readonly string[]): string {
-  const base = (choice.id.includes('.') ? choice.provider : choice.id).toLowerCase();
+  const id = (choice.id.includes('.') ? choice.provider : choice.id).toLowerCase();
+  const base = id === 'gitea' ? 'gitea-home' : id;
   const lower = new Set(taken.map((t) => t.toLowerCase()));
   if (!lower.has(base)) return base;
   for (let i = 2; ; i++) if (!lower.has(`${base}-${i}`)) return `${base}-${i}`;
@@ -558,6 +672,18 @@ export function nameProblem(name: string, taken: readonly string[], current?: st
   const lower = name.toLowerCase();
   if (lower !== current?.toLowerCase() && taken.some((t) => t.toLowerCase() === lower)) return 'This name is taken.';
   return null;
+}
+
+/**
+ * Whether the add/edit form shows the URL field. Once edited it stays, also when emptied: a new address is typed into
+ * the field the old one was deleted from (VM-2605).
+ */
+export function showsUrlField(
+  choice: Pick<ProviderChoice, 'needsUrl' | 'optionalUrl'> | undefined,
+  url: string,
+  edited: boolean,
+): boolean {
+  return Boolean(choice?.needsUrl || choice?.optionalUrl || url || edited);
 }
 
 /** URL check: null = fine (empty is fine when the provider needs none). */
@@ -582,10 +708,30 @@ export const HEALTH_TONE: Readonly<Record<Integration['health']['state'], Tone>>
   unknown: 'tx3',
 };
 
-/** Health pill text: `ok`, `failing`, `not checked`, `no adapter yet`. */
+type Capability = Integration['capabilities']['items'][number];
+
+/** A capability the adapter leaves out by design (`not used: the issues are polled`): no problem of this integration. */
+export const notUsed = (c: Pick<Capability, 'ok' | 'detail'>): boolean => !c.ok && /^not used\b/i.test(c.detail ?? '');
+
+/**
+ * The failed capabilities a role of the integration needs whose reason is a setting, not a scope (VM-2700: a tracker
+ * without a project key): the card shows the reason as text, as phones have no hover.
+ */
+export function lackingReasons(kinds: readonly string[], caps: readonly Capability[]): Capability[] {
+  return caps.filter(
+    (c) =>
+      !c.ok &&
+      c.detail &&
+      c.missing_scopes.length === 0 &&
+      !/^not checked\b/i.test(c.detail) &&
+      roleNeeding(c.name, kinds) !== null,
+  );
+}
+
+/** Health pill text: `ok`, `failing`, `not checked`, `no test yet`. */
 export function healthText(i: Pick<Integration, 'health' | 'adapter' | 'enabled'>): string {
   if (!i.enabled) return 'disabled';
-  if (!i.adapter && i.health.state === 'unknown') return 'no adapter yet';
+  if (!i.adapter && i.health.state === 'unknown') return 'no test yet';
   return i.health.state === 'unknown' ? 'not checked' : i.health.state;
 }
 
@@ -723,6 +869,29 @@ export function usedBy(id: string, projects: readonly { slug: string; roles?: Pr
     });
   }
   return out;
+}
+
+/**
+ * The roles the master refuses to remove an integration under (409 `in_use`, VM-2560): the global default and the
+ * projects' own choices that name it. A project that only inherits the default is not a user of its own; a name left
+ * out of the effective roles (disabled) still counts.
+ */
+export function removalBlockers(
+  i: Pick<Integration, 'id' | 'name'>,
+  projects: readonly { slug: string; name: string; roles?: ProjectIntegrations | undefined }[],
+  roles: Readonly<Record<string, unknown>> | undefined,
+): { global: IntegrationRole[]; projects: { slug: string; name: string; roles: IntegrationRole[] }[] } {
+  const names = (v: unknown) => (Array.isArray(v) ? v.includes(i.name) : v === i.name);
+  const uses = (r: ProjectIntegrations['roles'][number]) => names(r.value) || r.effective.some((e) => e.id === i.id);
+  const set = (p: { roles?: ProjectIntegrations | undefined }, source: 'project' | 'global') =>
+    (p.roles?.roles ?? []).filter((r) => r.source === source && uses(r)).map((r) => r.role);
+  const inherited = new Set(projects.flatMap((p) => set(p, 'global')));
+  return {
+    global: INTEGRATION_ROLE_NAMES.filter((r) => names(roles?.[r]) || inherited.has(r)),
+    projects: projects
+      .map((p) => ({ slug: p.slug, name: p.name, roles: set(p, 'project') }))
+      .filter((p) => p.roles.length > 0),
+  };
 }
 
 /** Global roles (`integrations.roles.*` of the effective config) that name this integration. */
@@ -926,6 +1095,14 @@ export function eventsText(e: IntegrationEvents): string {
   return e.failures > 0 ? `${base} · backing off after ${e.failures} failed` : base;
 }
 
+/** Which polled repos have more branches than a pass reads (VM-2461); null when none. */
+export function branchListsText(e: Pick<IntegrationEvents, 'branch_lists_cut'>): string | null {
+  const cut = e.branch_lists_cut ?? [];
+  if (!cut.length) return null;
+  const names = `${cut.slice(0, 3).join(', ')}${cut.length > 3 ? ` and ${cut.length - 3} more` : ''}`;
+  return `too many branches in ${names}: only the first 10 pages, the merge and the default branch are watched`;
+}
+
 /**
  * The card's webhook line (VM-2195): the last delivery, or that none came since the install (red), and the deliveries
  * refused for a bad signature (yellow); null when there is nothing to say. `agoOf` formats a time as "5 min ago".
@@ -1035,7 +1212,28 @@ export function pollSettings(
 
 /** A status line as a sentence (VM-1250): adapters word failures in lower case ('the registry is unreachable …'). */
 export function sentence(text: string): string {
-  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text;
+  return capitalFirst(text);
+}
+
+/** The Test just pressed: its result (or why the request failed) and what the integration was when it was pressed. */
+export interface PressedTest {
+  result: IntegrationTestResult | string;
+  version: number | undefined;
+  /** The integration's stored test at that time. */
+  before: string | null;
+}
+
+/** A pressed Test's result while it still counts (VM-2561): gone once the integration was changed or tested again. */
+export function currentTest(
+  test: PressedTest | null,
+  entry: Pick<Integration, 'version' | 'last_test'> | undefined,
+): PressedTest['result'] | null {
+  if (!test) return null;
+  if (!entry) return test.result;
+  if (test.version !== undefined && entry.version !== test.version) return null;
+  const at = typeof test.result === 'string' ? test.before : test.result.tested_at;
+  const stored = entry.last_test?.tested_at;
+  return stored && (!at || stored > at) ? null : test.result;
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   isEmptyShare,
   isShareId,
   lastShareProject,
+  leftOutNote,
   readShare,
   rememberShareProject,
   shareBodyOf,
@@ -22,12 +23,14 @@ import {
 } from '../lib/share.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import { AttachButtons, AttachmentTray, useComposerAttachments } from '../ui/Attachments.js';
-import { Note } from '../ui/kit.js';
+import { LoadError, Note } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { taskHref } from '../ui/TaskRef.js';
 import { duplicateCandidates } from './board/model.js';
 import { AREA, Button, INPUT, Segmented } from './controls.js';
 
+/** A task draft that exists already, in the project it was created in. */
+type Draft = { project: Project; task: Pick<Task, 'id' | 'key'> };
 type Target = 'task' | 'controller';
 const TARGET_LABELS: Record<Target, string> = { task: 'Task draft', controller: 'Controller message' };
 
@@ -59,7 +62,7 @@ export function SharePage() {
   return (
     <div className="mx-auto flex max-w-[560px] flex-col gap-3">
       <header>
-        <h1 className="text-[18px] font-[650]">Share to VibeMachine</h1>
+        <h2 className="text-[18px] font-[650]">Share to VibeMachine</h2>
         <p className="text-[13px] text-tx2">
           Turn what you shared into a task draft or a message to a project's controller.
         </p>
@@ -81,15 +84,18 @@ export function SharePage() {
   );
 }
 
-function ShareForm({
+export function ShareForm({
   shared,
   shareId,
   explained,
+  unfinished = null,
 }: {
   shared: SharedContent;
   shareId: string | null;
   /** A notice above says why the sheet is empty already. */
   explained: boolean;
+  /** Start with a draft that still lacks its files (tests). */
+  unfinished?: Draft | null;
 }) {
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -105,7 +111,9 @@ function ShareForm({
     const last = lastShareProject();
     setProjectId(choices.find((p) => p.id === last)?.id ?? choices[0]!.id);
   }, [choices, projectId]);
-  const project = choices.find((p) => p.id === projectId) ?? null;
+  // A draft whose files failed to attach (VM-2643): its fields are saved and locked, a retry only attaches the files.
+  const [draft, setDraft] = useState<Draft | null>(unfinished);
+  const project = draft?.project ?? choices.find((p) => p.id === projectId) ?? null;
 
   const [target, setTarget] = useState<Target>('task');
   const [title, setTitle] = useState(() => taskTitleOf(shared));
@@ -125,29 +133,27 @@ function ShareForm({
     void navigate(to);
   };
 
-  // A draft whose files failed to attach: a retry attaches them to it instead of creating another task.
-  const created = useRef<{ project: string; task: Task } | null>(null);
   const send = useMutation({
     mutationFn: async ({ p, allowDuplicate = false }: { p: Project; allowDuplicate?: boolean }): Promise<string> => {
       const attachments = att.payload();
       if (target === 'task') {
         const task =
-          created.current?.project === p.id
-            ? created.current.task
-            : ((await api.ops.createTask({
-                params: { id: p.id },
-                body: {
-                  title: title.trim(),
-                  ...(text.trim() ? { description: text.trim() } : {}),
-                  status: 'backlog',
-                  ...(allowDuplicate ? { allow_duplicate: true } : {}),
-                },
-              })) as Task);
-        created.current = { project: p.id, task };
+          draft?.task ??
+          ((await api.ops.createTask({
+            params: { id: p.id },
+            body: {
+              title: title.trim(),
+              ...(text.trim() ? { description: text.trim() } : {}),
+              status: 'backlog',
+              ...(allowDuplicate ? { allow_duplicate: true } : {}),
+            },
+          })) as Task);
         if (attachments.length) {
           try {
             await api.ops.addTaskAttachments({ params: { id: task.id }, body: { attachments } });
           } catch (err) {
+            setDraft({ project: p, task });
+            void client.invalidateQueries({ queryKey: ['tasks'] });
             throw new Error(
               `${task.key} was created, but its files were not attached (${errorMessage(err)}) — try again.`,
               { cause: err },
@@ -170,14 +176,17 @@ function ShareForm({
     att.problem ??
     (!project
       ? null
-      : target === 'task'
-        ? title.trim()
-          ? null
-          : 'A task draft needs a title.'
-        : text.trim() || att.drafts.length
-          ? null
-          : 'A message needs text or a file.');
+      : draft
+        ? null
+        : target === 'task'
+          ? title.trim()
+            ? null
+            : 'A task draft needs a title.'
+          : text.trim() || att.drafts.length
+            ? null
+            : 'A message needs text or a file.');
   const busy = send.isPending || att.busy;
+  const leftOut = leftOutNote(shared);
   // Open tasks with the same title (a screenshot shared twice): listed, "Create anyway" repeats with allow_duplicate.
   const duplicates = target === 'task' ? duplicateCandidates(send.error) : null;
   const submit = (e: FormEvent) => {
@@ -185,16 +194,23 @@ function ShareForm({
     if (project && !problem && !busy) send.mutate({ p: project });
   };
   const discard = async () => {
+    if (draft) return finish(draft.project, taskHref({ project_slug: draft.project.slug, key: draft.task.key }));
     if (shareId) await dropShare(shareId);
     void navigate('/');
   };
 
-  if (projects.isSuccess && choices.length === 0) {
+  // Offline the list is not asked for until the connection is back; then it loads by itself.
+  const unloaded = projects.error
+    ? 'Projects not loaded'
+    : projects.fetchStatus === 'paused'
+      ? 'Offline: waiting for the connection'
+      : 'Loading projects…';
+  if (projects.data && choices.length === 0) {
     return <Note>There is no active project to share to yet. Create a project first.</Note>;
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-4 max-md:p-3">
-      {isEmptyShare(shared) && !explained ? (
+      {isEmptyShare(shared) && !explained && !leftOut ? (
         <Note>Nothing was shared: write the text yourself or attach files.</Note>
       ) : null}
       <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${uid}-project`}>
@@ -202,11 +218,11 @@ function ShareForm({
         <select
           id={`${uid}-project`}
           className={INPUT}
-          value={projectId}
-          disabled={!projects.isSuccess}
+          value={draft?.project.id ?? projectId}
+          disabled={!projects.data || !!draft}
           onChange={(e) => setProjectId(e.currentTarget.value)}
         >
-          {projects.isSuccess ? null : <option value="">Loading projects…</option>}
+          {projects.data ? null : <option value="">{unloaded}</option>}
           {choices.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -214,12 +230,23 @@ function ShareForm({
           ))}
         </select>
       </label>
+      {projects.error && !projects.data ? (
+        <div className="[&>p]:p-0">
+          <LoadError
+            what="the projects"
+            error={projects.error}
+            retrying={projects.isFetching}
+            onRetry={() => void projects.refetch()}
+          />
+        </div>
+      ) : null}
       <Segmented
         label="Send as"
         value={target}
         options={['task', 'controller'] as const}
         labels={TARGET_LABELS}
         onChange={setTarget}
+        disabled={!!draft}
         fill
       />
       {target === 'task' ? (
@@ -227,8 +254,9 @@ function ShareForm({
           <span className="text-tx2">Title</span>
           <input
             id={`${uid}-title`}
-            className={INPUT}
+            className={`${INPUT} read-only:opacity-60`}
             value={title}
+            readOnly={!!draft}
             maxLength={200}
             onChange={(e) => setTitle(e.currentTarget.value)}
           />
@@ -238,8 +266,9 @@ function ShareForm({
         <span className="text-tx2">{target === 'task' ? 'Details' : 'Message'}</span>
         <textarea
           id={`${uid}-text`}
-          className={`${AREA} min-h-28`}
+          className={`${AREA} min-h-28 read-only:opacity-60`}
           value={text}
+          readOnly={!!draft}
           rows={5}
           onChange={(e) => setText(e.currentTarget.value)}
           onPaste={att.onPaste}
@@ -248,14 +277,22 @@ function ShareForm({
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2 text-[13px] text-tx2">
           <AttachButtons att={att} disabled={busy} />
-          <span>{att.drafts.length ? `${att.drafts.length} attached` : 'No files'}</span>
+          <span>
+            {att.drafts.length ? `${att.drafts.length} attached` : 'No files'}
+            {att.drafts.length > att.limits.max_files ? (
+              <span className="text-yellow">{`, at most ${att.limits.max_files} can be sent`}</span>
+            ) : null}
+          </span>
         </div>
+        {leftOut ? <p className="text-[13px] text-yellow">{leftOut}</p> : null}
         <AttachmentTray att={att} />
       </div>
       <p className="text-[12px] text-tx3">
-        {target === 'task'
-          ? 'The task is created in the backlog of the project: review it there and move it to ready.'
-          : "The message goes to the project's controller chat, with the files attached."}
+        {draft
+          ? `The title and details are saved in ${draft.task.key}. To change them, open the task.`
+          : target === 'task'
+            ? 'The task is created in the backlog of the project: review it there and move it to ready.'
+            : "The message goes to the project's controller chat, with the files attached."}
       </p>
       {duplicates && project ? (
         <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="duplicate-warning">
@@ -284,15 +321,25 @@ function ShareForm({
         <p role="alert" className="text-[13px] text-red">
           {errorMessage(send.error)}
         </p>
-      ) : problem && project ? (
+      ) : problem && project && problem !== att.problem ? (
         <p className="text-[12px] text-tx3">{problem}</p>
       ) : null}
       <div className="flex flex-wrap justify-end gap-2 max-md:flex-col-reverse">
-        <Button onClick={() => void discard()} disabled={send.isPending}>
-          Discard
-        </Button>
+        {draft && !att.drafts.length ? null : (
+          <Button onClick={() => void discard()} disabled={send.isPending}>
+            {draft ? `Open ${draft.task.key} without the files` : 'Discard'}
+          </Button>
+        )}
         <Button kind="primary" type="submit" disabled={!project || !!problem || busy}>
-          {send.isPending ? 'Sending…' : target === 'task' ? 'Create task draft' : 'Send to the controller'}
+          {send.isPending
+            ? 'Sending…'
+            : draft
+              ? att.drafts.length
+                ? `Attach the files to ${draft.task.key}`
+                : `Open ${draft.task.key}`
+              : target === 'task'
+                ? 'Create task draft'
+                : 'Send to the controller'}
         </Button>
       </div>
     </form>

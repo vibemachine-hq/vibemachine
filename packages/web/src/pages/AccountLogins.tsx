@@ -11,6 +11,7 @@ import type { Account, AccountLoginCheckResult, AccountLoginPrompt, ActivityEven
 import { Check, Copy, ExternalLink, LogIn, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
+import { masterNow } from '../lib/masterClock.js';
 import { copyText } from '../ui/clipboard.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../ui/kit.js';
@@ -169,7 +170,7 @@ export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]
       ) : (
         <>
           <div className="overflow-x-auto max-md:hidden">
-            <table className="w-full text-start text-[13px]" style={{ minWidth: 320 + nodes.length * 150 }}>
+            <table className="w-full text-[13px]" style={{ minWidth: 320 + nodes.length * 150 }}>
               <thead className="text-[12px] text-tx3">
                 <tr className="border-b border-bd">
                   <th className="w-[200px] px-4 py-2 font-normal">Account</th>
@@ -270,13 +271,57 @@ export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]
 
 type Outcome = { ok: true } | { ok: false; error: string } | null;
 
+/** The account's login on the node and the failed logins as they were before a login started. */
+interface LoginBefore {
+  at: string | null;
+  failed: ReadonlySet<string>;
+}
+
+/**
+ * How a login ended, null while it runs: told by what is new since `before`, never by comparing times, as the browser's
+ * clock can be minutes off the master's (VM-2626).
+ */
+export function loginOutcome(
+  before: LoginBefore,
+  account: Pick<Account, 'id' | 'node_states'>,
+  failed: readonly Pick<ActivityEvent, 'id' | 'data' | 'summary'>[],
+  nodeId: string,
+): Outcome {
+  const at = account.node_states[nodeId]?.last_login_at ?? null;
+  if (at && at !== before.at) return { ok: true };
+  const mine = failed.find((e) => {
+    const d = e.data as { account_id?: string; node_id?: string };
+    return !before.failed.has(e.id) && d.account_id === account.id && d.node_id === nodeId;
+  });
+  return mine ? { ok: false, error: (mine.data as { error?: string | null }).error ?? mine.summary } : null;
+}
+
+const loginState = async (id: string) => {
+  const [account, events] = await Promise.all([
+    api.ops.getAccount({ params: { id } }) as Promise<Account>,
+    api.ops.listActivity({ query: { type: 'account.login_failed', limit: 20 } }),
+  ]);
+  return { account, failed: events.items as ActivityEvent[] };
+};
+
 export function DeviceLoginDialog({ account, node, onClose }: Target & { onClose: () => void }) {
   const qc = useQueryClient();
-  const [startedAt] = useState(() => new Date().toISOString());
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => masterNow());
   const start = useMutation({
-    mutationFn: () =>
-      api.ops.loginAccount({ params: { id: account.id }, body: { node: node.id } }) as Promise<AccountLoginPrompt>,
+    mutationFn: async () => {
+      const was = await loginState(account.id);
+      const prompt = (await api.ops.loginAccount({
+        params: { id: account.id },
+        body: { node: node.id },
+      })) as AccountLoginPrompt;
+      const before: LoginBefore = {
+        at: was.account.node_states[node.id]?.last_login_at ?? null,
+        failed: new Set(was.failed.map((e) => e.id)),
+      };
+      return { prompt, before };
+    },
+    // The answer told the master's time: the countdown starts right.
+    onSuccess: () => setNow(masterNow()),
   });
   // Start once per dialog (a ref, so StrictMode's double effect never starts two logins).
   const started = useRef(false);
@@ -285,26 +330,17 @@ export function DeviceLoginDialog({ account, node, onClose }: Target & { onClose
     started.current = true;
     start.mutate();
   }, [start]);
-  const prompt = start.data;
+  const prompt = start.data?.prompt;
   const expired = prompt ? Date.parse(prompt.expires_at) <= now : false;
   const waiting = !!prompt && !expired;
   // The node reports the outcome: success updates the account, failure is an activity event.
   const watch = useQuery({
-    queryKey: ['accounts', 'login-watch', account.id, node.id, startedAt],
+    queryKey: ['accounts', 'login-watch', account.id, node.id, start.submittedAt],
     enabled: waiting,
     refetchInterval: 3000,
     queryFn: async (): Promise<Outcome> => {
-      const a = (await api.ops.getAccount({ params: { id: account.id } })) as Account;
-      const at = a.node_states[node.id]?.last_login_at;
-      if (at && at >= startedAt) return { ok: true };
-      const failed = (
-        await api.ops.listActivity({ query: { type: 'account.login_failed', since: startedAt, limit: 20 } })
-      ).items as ActivityEvent[];
-      const mine = failed.find((e) => {
-        const d = e.data as { account_id?: string; node_id?: string; error?: string | null };
-        return d.account_id === account.id && d.node_id === node.id;
-      });
-      return mine ? { ok: false, error: (mine.data as { error?: string | null }).error ?? mine.summary } : null;
+      const is = await loginState(account.id);
+      return loginOutcome(start.data!.before, is.account, is.failed, node.id);
     },
   });
   const outcome = watch.data ?? null;
@@ -313,7 +349,7 @@ export function DeviceLoginDialog({ account, node, onClose }: Target & { onClose
   }, [outcome, qc]);
   useEffect(() => {
     if (!waiting || outcome) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => setNow(masterNow()), 1000);
     return () => clearInterval(t);
   }, [waiting, outcome]);
   return (

@@ -7,7 +7,6 @@ import {
   lastDelivery,
   NOTIFICATION_CARD_KEYS,
   NOTIFY_LABELS,
-  withArticle,
 } from './NotificationsSettings.js';
 
 describe('notification settings (task 86)', () => {
@@ -104,7 +103,7 @@ describe('last delivery per channel (VM-2188)', () => {
   });
 });
 
-describe('other notification keys (VM-360)', () => {
+describe('reports and alerts: the keys no card edits (VM-360)', () => {
   it('lists only what no card and no Schedule block edits: the digest inbox item and the watchdog (VM-1736)', () => {
     const leaves = (o: object, at: string): string[] =>
       Object.entries(o).flatMap(([k, v]) =>
@@ -120,13 +119,5 @@ describe('other notification keys (VM-360)', () => {
       'notifications.weekly_report.enabled',
       'notifications.weekly_report.summary',
     ]);
-  });
-});
-
-describe('channel wording (VM-1862)', () => {
-  it('picks the article by the first letter', () => {
-    expect(withArticle('Email')).toBe('an Email');
-    expect(withArticle('Telegram')).toBe('a Telegram');
-    expect(withArticle('Slack')).toBe('a Slack');
   });
 });

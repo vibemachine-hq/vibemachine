@@ -4,6 +4,8 @@
  * internals; the owner reads what is wrong and where to fix it. Unknown messages give null: the caller shows the raw
  * message as before.
  */
+import type { UiMode } from '@vibem/shared';
+import { fullTime } from './format.js';
 
 export interface PlainRefusal {
   /** One or two plain sentences: what is wrong and what to do. */
@@ -37,6 +39,29 @@ function accountWhy(why: string): { provider: string; detail: string } | null {
   return m ? { provider: m[1]!, detail: m[2]! } : null;
 }
 
+/** The word node in a reason, not in a name such as `node-1` or a key. */
+const NODE_WORD = /(?<![\w.-])node(s?)(?![\w-])/g;
+
+/**
+ * A start refusal as shown in `mode` (VM-2977): simple mode says machine and offline ("No machine can take the run:
+ * pi is offline."), node names stay. Expert mode and any other message: unchanged.
+ */
+export function refusalText(message: string, mode: UiMode): string {
+  if (mode !== 'simple') return message;
+  if (/^no nodes have joined this master\.?$/i.test(message)) return 'No machine has joined yet.';
+  const prefix = /^no node can take the run:\s*/i.exec(message);
+  if (!prefix) return message;
+  const all = parts(message.slice(prefix[0].length).replace(/\.$/, ''));
+  if (all.length === 0) return message;
+  const offline = (why: string) => /^(unreachable|not connected)/.test(why);
+  const why = all.every(([name, w]) => name && offline(w))
+    ? `${new Intl.ListFormat('en-GB').format(all.map(([name]) => name))} ${all.length === 1 ? 'is' : 'are'} offline`
+    : all
+        .map(([name, w]) => `${name ? `${name}: ` : ''}${offline(w) ? 'offline' : w.replace(NODE_WORD, 'machine$1')}`)
+        .join('; ');
+  return `No machine can take the run: ${why}.`;
+}
+
 export function plainRefusal(message: string | null | undefined): PlainRefusal | null {
   if (!message) return null;
   if (/no nodes have joined this master/.test(message)) {
@@ -48,6 +73,14 @@ export function plainRefusal(message: string | null | undefined): PlainRefusal |
   if (all.every(([, why]) => /^not connected/.test(why))) {
     const names = all.map(([n]) => n).join(', ');
     return { text: `No node is connected (${names}): start the node or check it on the Nodes page.`, fix: NODES };
+  }
+  // Nodes without Docker and a run that needs containers (VM-2705).
+  if (all.every(([, why]) => /^has no Docker \(/.test(why))) {
+    const names = all.map(([n]) => n).join(', ');
+    return {
+      text: `This run needs Docker, and ${names} ${all.length === 1 ? 'has' : 'have'} none. Install Docker there, or set the project's runtime for these runs to host.`,
+      fix: NODES,
+    };
   }
   // The account reasons are the same on every node in most cases: the first one decides the sentence.
   const acc = all.map(([node, why]) => ({ node, a: accountWhy(why) })).find((x) => x.a !== null);
@@ -80,12 +113,8 @@ export function plainRefusal(message: string | null | undefined): PlainRefusal |
   }
   const limited = / (?:limited|at its limit) until (\S+)/.exec(first);
   if (limited) {
-    const until = new Date(limited[1]!);
-    const when = Number.isNaN(until.getTime())
-      ? limited[1]!
-      : until.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' });
     return {
-      text: `The ${P} account ${name} reached its usage limit until ${when}. Runs start again then, or add a ${other(provider)} account to keep working.`,
+      text: `The ${P} account ${name} reached its usage limit until ${fullTime(limited[1])}. Runs start again then, or add a ${other(provider)} account to keep working.`,
       fix: ACCOUNTS,
     };
   }

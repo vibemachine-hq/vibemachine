@@ -87,6 +87,33 @@ export const DbSecretScan = named(
 );
 export type DbSecretScan = z.infer<typeof DbSecretScan>;
 
+/** The last run of a maintenance action since the master started: its result, or why it failed. */
+const lastRun = <T extends z.ZodType>(result: T) =>
+  z
+    .object({
+      at: z.string().describe('when it ended'),
+      ms: z.number().int().describe('how long it took'),
+      error: z.string().nullable(),
+      result: result.nullable(),
+    })
+    .nullable();
+
+/**
+ * What each maintenance action last did (task VM-2835), kept in the master's memory: a page that was reloaded while one
+ * ran shows how it ended. Null = not run since the master started.
+ */
+export const DbMaintenanceLast = named(
+  'DbMaintenanceLast',
+  z.object({
+    integrity: lastRun(DbIntegrity),
+    backup: lastRun(DbBackup),
+    migrations: lastRun(DbRepairResult),
+    node_status: lastRun(DbRepairResult),
+    scan: lastRun(DbSecretScan),
+  }),
+);
+export type DbMaintenanceLast = z.infer<typeof DbMaintenanceLast>;
+
 export const DbSqlRequest = named(
   'DbSqlRequest',
   z.object({
@@ -111,8 +138,14 @@ export const DbSqlResult = named(
     columns: z.array(z.string()),
     rows: z.array(z.array(z.unknown())),
     truncated: z.boolean(),
-    /** Writes: rows changed (or that would change, dry run). */
+    /** Reads: names of the columns that hold or may hold a secret; their values read `[hidden]` (VM-2842). */
+    hidden: z.array(z.string()).optional(),
+    /** Writes: rows changed (or that would change, dry run), with those deleted through foreign keys (VM-2466). */
     changes: z.number().int(),
+    /** Writes: rows deleted per table, by the statement and through foreign keys. */
+    removed: z.array(z.object({ table: z.string(), rows: z.number().int() })).optional(),
+    /** Writes: tables whose references to deleted rows were set to null (rows not in `changes`). */
+    cleared: z.array(z.string()).optional(),
     /** Writes (not dry run): the copy taken first. */
     backup: DbBackup.nullable(),
   }),

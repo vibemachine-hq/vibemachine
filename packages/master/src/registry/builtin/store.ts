@@ -11,11 +11,15 @@
  * ```
  *
  * Names follow the distribution spec's grammar (no `..`, no leading `_`), so `_layers`/`_manifests` never clash with
- * a nested repository. Only sha256 digests. Garbage collection removes blobs no repository links any more.
+ * a nested repository. Only sha256 digests.
+ *
+ * Garbage collection ({@link RegistryStore.collect}) starts from the tags. A link's or blob's mtime is the last time a
+ * push used it; what a push used within the grace time stays. The collection checks the time and deletes in one
+ * synchronous step, and {@link renew} is one too, so a push never hears "exists" about something that goes right then.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream, type ReadStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { createReadStream, createWriteStream, rmSync, statSync, utimesSync, type ReadStream } from 'node:fs';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
@@ -70,6 +74,31 @@ const exists = async (path: string): Promise<boolean> => {
   }
 };
 
+const isMissing = (err: unknown): boolean =>
+  ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException | null)?.code ?? '');
+
+/** `undefined` for a path that is not there; any other error is thrown (the collection must not take it for "empty"). */
+const ifThere = async <T>(read: Promise<T>): Promise<T | undefined> => {
+  try {
+    return await read;
+  } catch (err) {
+    if (isMissing(err)) return undefined;
+    throw err;
+  }
+};
+
+/** Sets the time of a link or blob to now: a push uses it. False when it is not there. */
+const renew = (path: string): boolean => {
+  const now = new Date();
+  try {
+    utimesSync(path, now, now);
+    return true;
+  } catch (err) {
+    if (isMissing(err)) return false;
+    throw err;
+  }
+};
+
 export interface StoredManifest {
   digest: string;
   mediaType: string;
@@ -83,6 +112,9 @@ export interface UploadState {
 }
 
 export class RegistryStore {
+  /** Uploads a request is writing or completing right now (requests per uuid): never abandoned, however slow. */
+  private readonly writing = new Map<string, number>();
+
   constructor(readonly dir: string) {}
 
   private blobPath(hex: string): string {
@@ -114,10 +146,16 @@ export class RegistryStore {
 
   // --- blobs ---------------------------------------------------------------------------------------------------
 
-  /** Size of a blob the repository links (manifests count as blobs too), null when unknown there. */
-  async blobSize(name: string, digest: string): Promise<number | null> {
+  /**
+   * Size of a blob the repository links (manifests count as blobs too), null when unknown there. A push that hears a
+   * size skips the blob, so asking renews it for the garbage collection; `renewed: false` for a mere reader.
+   */
+  async blobSize(name: string, digest: string, opts: { renewed?: boolean } = {}): Promise<number | null> {
     const hex = hexOf(digest);
-    if (!(await exists(this.layerLink(name, hex))) && !(await exists(this.revisionLink(name, hex)))) return null;
+    const links = [this.layerLink(name, hex), this.revisionLink(name, hex)];
+    if (opts.renewed ?? true) {
+      if (links.filter(renew).length === 0 || !renew(this.blobPath(hex))) return null;
+    } else if (!(await exists(links[0]!)) && !(await exists(links[1]!))) return null;
     try {
       return (await stat(this.blobPath(hex))).size;
     } catch {
@@ -170,8 +208,24 @@ export class RegistryStore {
     }
   }
 
+  /** Runs `work` with the upload marked as being written, so that a garbage collection leaves it alone. */
+  private async whileWriting<T>(uuid: string, work: () => Promise<T>): Promise<T> {
+    this.writing.set(uuid, (this.writing.get(uuid) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      const left = this.writing.get(uuid)! - 1;
+      if (left > 0) this.writing.set(uuid, left);
+      else this.writing.delete(uuid);
+    }
+  }
+
   /** Appends a chunk; `start` (from Content-Range) must be the current size. */
-  async append(name: string, uuid: string, body: Readable, start?: number): Promise<UploadState> {
+  append(name: string, uuid: string, body: Readable, start?: number): Promise<UploadState> {
+    return this.whileWriting(uuid, () => this.appendChunk(name, uuid, body, start));
+  }
+
+  private async appendChunk(name: string, uuid: string, body: Readable, start?: number): Promise<UploadState> {
     const state = await this.upload(name, uuid);
     if (start !== undefined && start !== state.size) {
       body.resume();
@@ -189,7 +243,11 @@ export class RegistryStore {
   }
 
   /** Completes an upload: verifies the digest, moves the content into place and links it into the repository. */
-  async finish(name: string, uuid: string, digest: string): Promise<number> {
+  finish(name: string, uuid: string, digest: string): Promise<number> {
+    return this.whileWriting(uuid, () => this.complete(name, uuid, digest));
+  }
+
+  private async complete(name: string, uuid: string, digest: string): Promise<number> {
     const hex = hexOf(digest);
     await this.upload(name, uuid);
     const path = this.uploadPath(uuid);
@@ -200,8 +258,11 @@ export class RegistryStore {
     }
     const target = this.blobPath(hex);
     await mkdir(dirname(target), { recursive: true });
-    if (await exists(target)) await rm(path, { force: true });
-    else await rename(path, target);
+    if (renew(target)) await rm(path, { force: true });
+    else {
+      renew(path);
+      await rename(path, target);
+    }
     await rm(`${path}.json`, { force: true });
     await this.link(this.layerLink(name, hex));
     return (await stat(target)).size;
@@ -218,7 +279,7 @@ export class RegistryStore {
   private async putContent(body: Buffer): Promise<string> {
     const hex = createHash('sha256').update(body).digest('hex');
     const target = this.blobPath(hex);
-    if (!(await exists(target))) {
+    if (!renew(target)) {
       await mkdir(dirname(target), { recursive: true });
       const tmp = join(this.dir, 'uploads', `${randomUUID()}.tmp`);
       await mkdir(dirname(tmp), { recursive: true });
@@ -290,8 +351,7 @@ export class RegistryStore {
       if (!Array.isArray(doc.manifests)) throw new RegistryError(400, 'MANIFEST_INVALID', 'an index needs manifests');
       for (const m of doc.manifests) {
         if (typeof m.digest !== 'string') throw new RegistryError(400, 'MANIFEST_INVALID', 'a manifest without digest');
-        hexOf(m.digest);
-        if (!(await exists(this.revisionLink(name, hexOf(m.digest))))) missing.push(m.digest);
+        if (!renew(this.revisionLink(name, hexOf(m.digest)))) missing.push(m.digest);
       }
     } else {
       if (typeof doc.config?.digest !== 'string' || !Array.isArray(doc.layers)) {
@@ -314,8 +374,22 @@ export class RegistryStore {
     }
     await this.putContent(body);
     await this.link(this.revisionLink(name, hex), mediaType);
-    if (!reference.includes(':')) await this.link(this.tagLink(name, reference), `sha256:${hex}`);
+    if (!reference.includes(':')) {
+      await this.renewTagged(name, reference);
+      await this.link(this.tagLink(name, reference), `sha256:${hex}`);
+    }
     return `sha256:${hex}`;
+  }
+
+  /** A client with push access asked for a manifest and may skip it now: the collection takes it as just pushed. */
+  renewManifest(name: string, digest: string): boolean {
+    return renew(this.revisionLink(name, hexOf(digest)));
+  }
+
+  /** The image a tag names loses the tag: whoever pulls it right now gets the grace time to end. */
+  private async renewTagged(name: string, tag: string): Promise<void> {
+    const digest = (await ifThere(readFile(this.tagLink(name, tag), 'utf8')))?.trim();
+    if (digest && DIGEST_RE.test(digest)) this.renewManifest(name, digest);
   }
 
   /** Deletes a manifest by digest with every tag on it, or only a tag. False when neither is there. */
@@ -323,6 +397,7 @@ export class RegistryStore {
     if (!reference.includes(':')) {
       const link = this.tagLink(name, reference);
       if (!(await exists(link))) return false;
+      await this.renewTagged(name, reference);
       await rm(link, { force: true });
       return true;
     }
@@ -350,21 +425,17 @@ export class RegistryStore {
   }
 
   /** Every repository with at least one manifest, sorted. */
-  async repositories(): Promise<string[]> {
+  repositories(): Promise<string[]> {
+    return this.repositoriesWith(['_manifests']);
+  }
+
+  /** The repositories with one of these folders, sorted. */
+  private async repositoriesWith(folders: string[]): Promise<string[]> {
     const out: string[] = [];
     const walk = async (dir: string, prefix: string[]): Promise<void> => {
-      let entries;
-      try {
-        entries = await readdir(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      for (const e of entries) {
-        if (!e.isDirectory()) continue;
-        if (e.name === '_manifests') {
-          if (prefix.length > 0) out.push(prefix.join('/'));
-        } else if (!e.name.startsWith('_')) await walk(join(dir, e.name), [...prefix, e.name]);
-      }
+      const dirs = ((await ifThere(readdir(dir, { withFileTypes: true }))) ?? []).filter((e) => e.isDirectory());
+      if (prefix.length > 0 && dirs.some((e) => folders.includes(e.name))) out.push(prefix.join('/'));
+      for (const e of dirs) if (!e.name.startsWith('_')) await walk(join(dir, e.name), [...prefix, e.name]);
     };
     await walk(join(this.dir, 'repositories'), []);
     return out.sort();
@@ -390,81 +461,125 @@ export class RegistryStore {
   }
 
   /**
-   * Garbage collection (VM-209 cleanup applied to the built-in registry): per repository, blob links no manifest of
-   * it references go; then blobs no repository links go; then abandoned uploads. Only things older than `graceMs`
-   * (default 1 h): a push in progress links its layers before its manifest arrives.
+   * Garbage collection (VM-209 cleanup applied to the built-in registry; VM-2444). Abandoned uploads go first: those
+   * that got no data for `graceMs` (default 1 h). Then, per repository, the manifests nothing needs (no tag names
+   * them, no index in use lists them) and the links of blobs no manifest left references; then the blobs no
+   * repository links. Only what no push used within `graceMs`: a push sends its layers before its manifest, and the
+   * images of an index before the index. A repository with an upload in progress is left alone altogether, because a
+   * push that takes longer than `graceMs` has sent its other layers long ago.
    */
   async collect(opts: { now?: number; graceMs?: number } = {}): Promise<{ blobs: number; bytes: number }> {
     const now = opts.now ?? Date.now();
     const grace = opts.graceMs ?? 3_600_000;
-    const old = async (path: string) => {
-      const s = await stat(path).catch(() => null);
-      return s !== null && now - s.mtimeMs > grace;
+    /** Size and age of a file, null when it is gone. Synchronous, see the head of this file. */
+    const look = (path: string): { size: number; old: boolean } | null => {
+      const s = statSync(path, { throwIfNoEntry: false });
+      return s ? { size: s.size, old: now - s.mtimeMs > grace } : null;
     };
+    /** Removes a file no push used lately; its size, or null when it stays (or is gone). */
+    const removeOld = (path: string): number | null => {
+      const s = look(path);
+      if (!s?.old) return null;
+      rmSync(path, { force: true });
+      return s.size;
+    };
+    const list = async (dir: string): Promise<string[]> => (await ifThere(readdir(dir))) ?? [];
+
+    const pushing = await this.collectUploads(look);
     const live = new Set<string>();
-    for (const name of await this.repositories()) {
-      const refs = new Set<string>();
-      const revDir = join(this.repoDir(name), '_manifests', 'revisions');
-      for (const hex of await readdir(revDir).catch(() => [] as string[])) {
-        refs.add(hex);
-        const body = await readFile(this.blobPath(hex), 'utf8').catch(() => null);
-        if (!body) continue;
-        try {
-          const doc = JSON.parse(body) as { config?: { digest?: string }; layers?: { digest?: string }[] };
-          for (const d of [doc.config?.digest, ...(doc.layers ?? []).map((l) => l.digest)]) {
-            const m = typeof d === 'string' ? DIGEST_RE.exec(d) : null;
-            if (m) refs.add(m[1]!);
-          }
-        } catch {
-          /* not JSON: nothing referenced */
+    for (const name of await this.repositoriesWith(['_manifests', '_layers'])) {
+      const busy = pushing.has(name);
+      const revisions = join(this.repoDir(name), '_manifests', 'revisions');
+      const known = new Map<string, ManifestRefs>();
+      const refsOf = async (hex: string): Promise<ManifestRefs> => {
+        const refs = known.get(hex) ?? manifestRefs(await ifThere(readFile(this.blobPath(hex), 'utf8')));
+        known.set(hex, refs);
+        return refs;
+      };
+      if (!busy) {
+        const needed = new Set<string>();
+        const need = async (hex: string): Promise<void> => {
+          if (needed.has(hex)) return;
+          needed.add(hex);
+          for (const part of (await refsOf(hex)).manifests) await need(part);
+        };
+        for (const tag of await list(join(this.repoDir(name), '_manifests', 'tags'))) {
+          const target = await ifThere(readFile(join(this.repoDir(name), '_manifests', 'tags', tag), 'utf8'));
+          const m = DIGEST_RE.exec(target?.trim() ?? '');
+          if (m) await need(m[1]!);
         }
+        const all = await list(revisions);
+        for (const hex of all) if (look(join(revisions, hex))?.old === false) await need(hex);
+        for (const hex of all) if (!needed.has(hex)) removeOld(join(revisions, hex));
       }
-      const layerDir = join(this.repoDir(name), '_layers');
-      for (const hex of await readdir(layerDir).catch(() => [] as string[])) {
-        if (refs.has(hex) || !(await old(join(layerDir, hex)))) live.add(hex);
-        else await rm(join(layerDir, hex), { force: true });
+      // Listed again: a manifest renewed or pushed meanwhile is still there, and so its layers are needed.
+      const used = new Set<string>();
+      for (const hex of await list(revisions)) {
+        used.add(hex);
+        for (const blob of (await refsOf(hex)).blobs) used.add(blob);
       }
-      for (const hex of refs) live.add(hex);
+      const layers = join(this.repoDir(name), '_layers');
+      for (const hex of await list(layers)) {
+        if (busy || used.has(hex) || removeOld(join(layers, hex)) === null) live.add(hex);
+      }
+      for (const hex of used) live.add(hex);
     }
-    // Repositories without manifests (a push that never finished) keep their fresh links alive.
-    const walkLayers = async (dir: string): Promise<void> => {
-      for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-        if (!e.isDirectory()) continue;
-        if (e.name === '_layers') {
-          for (const hex of await readdir(join(dir, e.name)).catch(() => [] as string[])) {
-            if (live.has(hex)) continue;
-            if (await old(join(dir, e.name, hex))) await rm(join(dir, e.name, hex), { force: true });
-            else live.add(hex);
-          }
-        } else if (e.name !== '_manifests') await walkLayers(join(dir, e.name));
-      }
-    };
-    await walkLayers(join(this.dir, 'repositories'));
     let blobs = 0;
     let bytes = 0;
     const root = join(this.dir, 'blobs', 'sha256');
-    for (const shard of await readdir(root).catch(() => [] as string[])) {
-      for (const hex of await readdir(join(root, shard)).catch(() => [] as string[])) {
-        if (live.has(hex)) continue;
-        const path = join(root, shard, hex);
-        const s = await stat(path).catch(() => null);
-        if (!s || now - s.mtimeMs <= grace) continue;
-        await rm(path, { force: true });
+    for (const shard of await list(root)) {
+      for (const hex of await list(join(root, shard))) {
+        const size = live.has(hex) ? null : removeOld(join(root, shard, hex));
+        if (size === null) continue;
         blobs++;
-        bytes += s.size;
+        bytes += size;
       }
-    }
-    const up = join(this.dir, 'uploads');
-    for (const f of await readdir(up).catch(() => [] as string[])) {
-      if (await old(join(up, f))) await rm(join(up, f), { force: true });
     }
     return { blobs, bytes };
   }
 
-  /** Refreshes a link's time (tests; a re-push of an existing blob). */
-  async touch(path: string, at: Date): Promise<void> {
-    await utimes(path, at, at);
+  /**
+   * Removes the abandoned uploads and answers the repositories with one in progress. An upload is as young as the newer
+   * of its files: the state file keeps the time of the start, the data file has that of the last bytes.
+   */
+  private async collectUploads(look: (path: string) => { old: boolean } | null): Promise<Set<string>> {
+    const dir = join(this.dir, 'uploads');
+    const pushing = new Set<string>();
+    const ids = new Set(((await ifThere(readdir(dir))) ?? []).map((f) => f.replace(/\.json$/, '')));
+    for (const id of ids) {
+      const files = [join(dir, id), join(dir, `${id}.json`)];
+      if (!this.writing.has(id) && files.every((f) => look(f)?.old !== false)) {
+        for (const f of files) rmSync(f, { force: true });
+        continue;
+      }
+      const state = await ifThere(readFile(files[1]!, 'utf8'));
+      const name = state && (parseJson(state) as { name?: unknown } | null)?.name;
+      if (typeof name === 'string') pushing.add(name);
+    }
+    return pushing;
   }
+}
+
+/** What a manifest references, as hex: config and layers of an image, the manifests of an index. */
+interface ManifestRefs {
+  blobs: string[];
+  manifests: string[];
+}
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+function manifestRefs(body: string | undefined): ManifestRefs {
+  type Ref = { digest?: unknown };
+  const doc = (body ? parseJson(body) : null) as { config?: Ref; layers?: Ref[]; manifests?: Ref[] } | null;
+  const hexes = (refs: (Ref | undefined)[]) =>
+    refs.flatMap((r) => (typeof r?.digest === 'string' ? (DIGEST_RE.exec(r.digest)?.[1] ?? []) : []));
+  return { blobs: hexes([doc?.config, ...(doc?.layers ?? [])]), manifests: hexes(doc?.manifests ?? []) };
 }
 
 const MANIFEST_TYPES_IMAGE = 'application/vnd.oci.image.manifest.v1+json';

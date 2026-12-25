@@ -59,6 +59,18 @@ it('a sign-out closes the ended sockets at once and leaves the live ones', () =>
   expect([ended.socket.codes, other.socket.codes]).toEqual([[4401], []]);
 });
 
+it('recheck closes an ended socket at once and reports it once, before the peer answers', () => {
+  const socket = new FakeSocket();
+  const ended = vi.fn(() => socket.codes.length);
+  logins.watch(socket as unknown as WebSocket, token, ended);
+  logins.recheck();
+  expect(ended).not.toHaveBeenCalled();
+  live = false;
+  logins.recheck();
+  logins.recheck();
+  expect([socket.codes, ended.mock.results.map((r) => r.value)]).toEqual([[4401], [1]]);
+});
+
 it('no login never passes; a failing check closes with 1011', () => {
   const none = watch(null);
   expect([none.check(), none.socket.codes]).toEqual([false, [4401]]);

@@ -17,6 +17,7 @@ import { memoryDb } from '../../master/test/db.js';
 import { listenOnTestPort } from '../../master/test/ports.js';
 import { pinnedFetch } from '../../cli/src/http.js';
 import { NodeAgent, nodeHello, nodeMain, pinnedWebSocketFactory, runMasterUrl } from '../src/index.js';
+import { masterRefusesToken } from '../src/join.js';
 
 /** A local IPv4 address that is not loopback, Docker's bridge first. */
 function localAddress(): string | undefined {
@@ -99,6 +100,10 @@ describe.skipIf(!address)('node channel over the internal TLS (task 260)', () =>
     expect(runMasterUrl(cfg)).toBe(master);
     const health = await pinnedFetch(cfg.ca)(`${master}/api/v1/health`, { method: 'GET', headers: {} });
     expect(health.status).toBe(200);
+    // The watchdog's question to the master goes over the pinned CA too (VM-2457).
+    const { master: at, ca } = cfg;
+    expect(await masterRefusesToken({ master: at, ca, token: cfg.token })).toBe(false);
+    expect(await masterRefusesToken({ master: at, ca, token: 'fake-unknown-token' })).toBe(true);
     // A name outside the certificate works too (pinned CA, no host-name check): packages/cli/src/http-tls.test.ts.
 
     const agent = new NodeAgent({

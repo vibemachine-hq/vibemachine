@@ -126,6 +126,14 @@ export function useProjectSubscriptions(projectId: string): AccountUsage[] {
   return projectSubscriptions(usage.data?.accounts ?? [], accounts.data ?? [], projectId);
 }
 
+/** "codex-pi limited until 02:51" for the accounts at their limit now (the header's status line, VM-2756); else null. */
+export function limitedText(accounts: readonly AccountUsage[], now = Date.now()): string | null {
+  const over = paceRows(accounts, now).filter((r) => r.pace.endsAt !== null && r.pace.endsAt <= now);
+  return over.length
+    ? over.map(({ a, pace }) => `${a.name} ${pace.label ? `${pace.label} ` : ''}${pace.text}`).join(' · ')
+    : null;
+}
+
 /**
  * The phone status strip's item (VM-1834, design VM-1598): only when an account of the project is limited or runs
  * out before its reset (a toned pace); the Status sheet shows the whole pace line with a link to Usage. On the phone

@@ -27,7 +27,17 @@
  * `preferred_projects` adds +8 for runs of those projects. A run with full machine access (task VM-36) only goes to a
  * node with `runtime.allow_full_access`.
  */
-import { inWorkWindows, isTestNode, nodeSetting, type Node, type NodeRunMode, type Run } from '@vibem/shared';
+import {
+  inWorkWindows,
+  isTestNode,
+  nodeLabels,
+  parseTaint,
+  nodeDockerState,
+  nodeSetting,
+  type Node,
+  type NodeRunMode,
+  type Run,
+} from '@vibem/shared';
 import { LIVE_STATS_MAX_AGE_MS } from './resources.js';
 
 /**
@@ -103,34 +113,27 @@ export interface PlacementResult<A> {
   candidates: PlacementCandidate[];
 }
 
-/** `key=value:Effect` (value optional). */
-export function parseTaint(t: string): { key: string; value: string | null; effect: string } | null {
-  const m = /^([^=:\s]+)(?:=([^:\s]*))?:(NoSchedule|PreferNoSchedule|NoExecute)$/.exec(t.trim());
-  return m ? { key: m[1]!, value: m[2] ?? null, effect: m[3]! } : null;
-}
-
-/**
- * The node's labels plus `arch` and `name` from its own fields and, from its last system facts (VM-2167), `os` (the
- * node's platform: `linux`, `darwin`) and on a Mac with Xcode `xcode` (its version), so a task can target a Mac node
- * with `requirements.labels`. Owner labels win.
- */
-export function nodeLabels(
-  node: Pick<Node, 'labels' | 'arch' | 'name'> & { last_heartbeat?: Node['last_heartbeat'] },
-): Record<string, string> {
-  // Facts may be partial (an older node, a heartbeat without the collector's os block): read every level optionally.
-  const system = node.last_heartbeat?.system as
-    { os?: { platform?: string | null } | null; macos?: { xcode?: string | null } | null } | null | undefined;
-  const facts: Record<string, string> = {};
-  if (system?.os?.platform) facts.os = system.os.platform;
-  if (system?.macos?.xcode) facts.xcode = system.macos.xcode;
-  return { arch: node.arch, name: node.name, ...facts, ...node.labels };
-}
+export { nodeLabels, parseTaint };
 
 /** Raspberry Pi `get_throttled` style flags: bit 2 = throttled now, bit 3 = soft temperature limit active. */
 export function throttledNow(throttling: string | null | undefined): boolean {
   if (!throttling) return false;
   const v = Number.parseInt(throttling, 16);
   return Number.isFinite(v) && (v & 0xc) !== 0;
+}
+
+/** A node without Docker refuses a container run (VM-2705); the scheduler and the web UI know the text. */
+export const NO_DOCKER_HERE = 'has no Docker (it takes host runtime runs only)';
+
+/** Why the node takes no further run of this mode (node setting `max_runs_per_mode.<mode>`), or null. */
+export function modeLimitRefusal(
+  node: Pick<Node, 'settings'>,
+  mode: NonNullable<PlacementInput<unknown>['mode']>,
+  active: readonly Pick<Run, 'mode'>[],
+): string | null {
+  const cap = nodeSetting(node.settings, `max_runs_per_mode.${mode}`);
+  if (cap === null || active.filter((r) => r.mode === mode).length < cap) return null;
+  return `at its ${mode} run limit (max_runs_per_mode.${mode} ${cap})`;
 }
 
 export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
@@ -172,6 +175,11 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
       refuse(`no ${input.runtime} runtime`);
       continue;
     }
+    if (input.runtime === 'docker' && nodeDockerState(node) === 'host_only') {
+      // Every node lists the docker runtime; one that never had Docker cannot run it (VM-2705).
+      refuse(NO_DOCKER_HERE);
+      continue;
+    }
     if (!nodeSetting(node.settings, 'runtime.allowed_runtimes').includes(input.runtime)) {
       refuse(`runtime ${input.runtime} not allowed (node setting runtime.allowed_runtimes)`);
       continue;
@@ -190,10 +198,9 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
         refuse(`${input.mode} runs not allowed (node setting runtime.allowed_modes)`);
         continue;
       }
-      const cap = nodeSetting(node.settings, `max_runs_per_mode.${input.mode}`);
-      const same = active.filter((r) => r.mode === input.mode).length;
-      if (cap !== null && same >= cap) {
-        refuse(`at its ${input.mode} run limit (max_runs_per_mode.${input.mode} ${cap})`);
+      const full = modeLimitRefusal(node, input.mode, active);
+      if (full !== null) {
+        refuse(full);
         continue;
       }
     }

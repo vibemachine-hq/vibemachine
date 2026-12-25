@@ -21,7 +21,7 @@ import {
   type Run,
   type RunInputRecord,
 } from '@vibem/shared';
-import { FoldVertical, Loader2, Moon, Pencil, RotateCcw, Square } from 'lucide-react';
+import { FoldVertical, ListChevronsUpDown, Loader2, Moon, Pencil, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
@@ -36,6 +36,7 @@ import {
   deliveryKey,
   editableInput,
   inputsKey,
+  ownerInputsQuery,
   linkAnswers,
   mergeByTime,
   ownerBlocks,
@@ -46,8 +47,15 @@ import {
 import { OwnerEditProvider, type OwnerEdit } from '../../transcript/ownerEdit.js';
 import { reposFetchedOf, wakeBlock, type ReposFetched } from '../workshop/wake.js';
 import { QueuedInputs, queuedOf } from '../../transcript/QueuedInputs.js';
-import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
-import { ErrorLine, Note, Pill, RunStatusPill } from '../../ui/kit.js';
+import {
+  PendingDivider,
+  TranscriptView,
+  useElapsed,
+  useRunTranscript,
+  type ExpandAllControl,
+} from '../../transcript/Transcript.js';
+import { ErrorLine, Note, Pill, RunStatusPill, QueryLoadError } from '../../ui/kit.js';
+import { refusalText } from '../../ui/runRefusal.js';
 import { useKitMode, usePlain } from '../../ui/simple.js';
 import { usd } from '../../ui/format.js';
 import type { TranscriptStats } from '../../transcript/model.js';
@@ -55,14 +63,15 @@ import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
 import { DangerModeStrip } from './DangerModeStrip.js';
-import { SessionMenu } from './SessionMenu.js';
+import { SessionMenu, type SessionMenuItem } from './SessionMenu.js';
 import { LimitStatus } from './LimitStatus.js';
+import { currentEdit, editDraft, type MessageEdit } from './messageEdit.js';
 import { EarlierSessions, useEarlierSessions } from './EarlierSessions.js';
 import { Composer, ComposerChip } from '../../ui/Composer.js';
 import { ComposerNoteProvider } from '../../transcript/composerNote.js';
 import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
-import { useDraft } from '../../ui/drafts.js';
+import { afterSend, draftSent, type SentMessage, useDraft, writeDraft } from '../../ui/drafts.js';
 import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
 import { useModelCatalog } from '../../ui/modelCatalog.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
@@ -70,6 +79,7 @@ import { ActivityButton, useRunActivity } from '../../ui/activity.js';
 import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
 import { RequestsButton } from '../../transcript/RequestsButton.js';
 import { REVEAL_ROW } from '../../transcript/VirtualList.js';
+import { useBackCloses } from '../../ui/backClose.js';
 
 export interface ControllerChatProps {
   /**
@@ -111,7 +121,11 @@ export interface ControllerChatProps {
   headerExtra?: ((run: Run) => ReactNode) | undefined;
   /** A title row above the status bar, inside the sticky block so it stays in view (a chat's title, VM-399). */
   title?: ReactNode;
-  /** Token scope of the session, shown in the header (`controller:<slug>`, `controller:global`). */
+  /** Phones name the chat above the card already (the Controller's chat select, VM-2766): no title row there. */
+  titleOnPhone?: boolean;
+  /** Actions on the chat itself (rename, make main, close), after the session's in the ⋯ menu. */
+  chatActions?: SessionMenuItem[] | undefined;
+  /** Token scope of the session, shown in the header in expert mode (`controller:<slug>`, `controller:global`). */
   scope: string;
   /**
    * Actor of the controller (`controller:<project id>` / `controller:global`): its open confirmations of destructive
@@ -136,11 +150,25 @@ export interface ControllerChatProps {
 }
 
 /** What the session's state means for the next message; `nodeDown` = its node is not connected (task 430). */
-export function sessionHint(run: Run | null, nodeDown?: string | null, hadEarlier = false): string {
+export function sessionHint(
+  run: Run | null,
+  nodeDown?: string | null,
+  hadEarlier = false,
+  nodeUnread: 'loading' | 'failed' | null = null,
+  simple = false,
+): string {
   // Earlier sessions on the page (task VM-613): the next message starts a new one, not the first.
   if (!run) return hadEarlier ? 'Your next message starts a new session.' : 'Your first message starts the session.';
   if (nodeDown && (run.status === 'running' || run.status === 'idle')) {
-    return `Node ${nodeDown} is not connected — messages reach the session once it is back.`;
+    return simple
+      ? `Machine ${nodeDown} is offline — your message waits until it is back.`
+      : `Node ${nodeDown} is not connected — messages reach the session once it is back.`;
+  }
+  // Whether the node is connected is not read (VM-2628): no promise about the next message.
+  if (nodeUnread && (run.status === 'running' || run.status === 'idle')) {
+    return nodeUnread === 'failed'
+      ? `Could not read whether the session’s ${simple ? 'machine' : 'node'} is connected — a message waits if it is not.`
+      : 'Loading the session…';
   }
   switch (run.status) {
     case 'queued':
@@ -149,6 +177,12 @@ export function sessionHint(run: Run | null, nodeDown?: string | null, hadEarlie
     case 'running':
       return 'Running — your message goes straight into the session.';
     case 'idle':
+      // The provider named no session (stopped in its first seconds, VM-2631): there is nothing to wake.
+      if (!run.session_ref) {
+        return run.mode === 'controller'
+          ? "This session can't wake (the provider recorded no session) — your next message starts a new one."
+          : "This session can't wake (the provider recorded no session) — start a new chat to go on.";
+      }
       return 'Sleeping — it wakes on your next message (its container is gone, its context is kept).';
     default:
       return 'This session ended — your next message starts a new one.';
@@ -164,11 +198,6 @@ export function replacedSession(shown: string | null, next: string | null): stri
   return shown !== null && shown !== next ? shown : null;
 }
 
-const SLEEP_HINT =
-  'Sleep: after its current turn the session frees its node; your next message wakes it with its context';
-const FRESH_HINT = 'Fresh context: end this session and start the next one from a summary';
-const END_HINT = 'End the chat; its commits merge';
-
 export function ControllerChat({
   draftKey,
   queryKey,
@@ -182,6 +211,8 @@ export function ControllerChat({
   end,
   headerExtra,
   title,
+  titleOnPhone = true,
+  chatActions = [],
   scope,
   confirmActor,
   projectId,
@@ -217,7 +248,7 @@ export function ControllerChat({
     if (!sessionProject && run?.project_id) setSessionProject(run.project_id);
   }, [sessionProject, run?.project_id]);
   const historyProject = projectId ?? sessionProject;
-  const hadEarlier = useEarlierSessions(history ? historyProject : null, run?.id ?? null, chatOf).length > 0;
+  const hadEarlier = useEarlierSessions(history ? historyProject : null, run?.id ?? null, chatOf).sessions.length > 0;
   // The session's node (task 430): a running session on an unreachable node takes no message.
   const sessionOpen = run?.status === 'running' || run?.status === 'idle';
   const node = useQuery({
@@ -227,6 +258,7 @@ export function ControllerChat({
     staleTime: 15_000,
   });
   const nodeDown = node.data?.status === 'unreachable' ? node.data.name : null;
+  const nodeUnread = node.data ? null : node.isError ? 'failed' : node.isLoading ? 'loading' : null;
   const pendingKey = useMemo(() => [...queryKey, 'pending'], [queryKey]);
   const pending = useQuery({
     queryKey: pendingKey,
@@ -235,8 +267,8 @@ export function ControllerChat({
     staleTime: 15_000,
   });
   useEventListener((e) => {
-    // The controller queue changed (task VM-645): an activity event of type `controller.pending`.
-    if (loadPending && e.type === 'activity' && (e.data as { type?: string } | null)?.type === 'controller.pending') {
+    // The controller queue changed (task VM-645).
+    if (loadPending && e.type === 'controller.pending') {
       if (!projectId || e.project_id === projectId) void qc.invalidateQueries({ queryKey: pendingKey });
       return;
     }
@@ -254,26 +286,39 @@ export function ControllerChat({
   });
   const [text, setText] = useDraft(draftKey ?? null);
   const att = useComposerAttachments(draftKey ?? null);
+  // The server took it: gone from the composer, also when this page was left meanwhile (VM-2637).
+  const sent = (message: SentMessage) => {
+    if (draftKey) return void draftSent(draftKey, message);
+    setText('');
+    att.clear();
+  };
   // Messages waiting for the agent's turn (task VM-173): the composer says how many.
   // A sleeping session too: its last message may be edited (task VM-1415).
-  const delivery = useRunDelivery(
-    run?.id ?? '',
-    !!run && (LIVE_STATUSES.has(run.status) || run.status === 'idle'),
-  ).data;
-  const queuedCount = queuedOf(delivery?.items).length;
+  const holds = !!run && (LIVE_STATUSES.has(run.status) || run.status === 'idle');
+  const delivery = useRunDelivery(run?.id ?? '', holds).data;
+  // An ended session has no queue: what was read before its end does not count (VM-2631).
+  const queuedCount = holds ? queuedOf(delivery?.items).length : 0;
+  const queueTitle =
+    run?.status === 'idle'
+      ? 'Messages the sleeping session has not got'
+      : "Messages waiting for the agent's turn to end";
   // Transcript blocks shown: opening a chat starts at its end, new messages follow while the owner is at the bottom.
   const [count, setCount] = useState(0);
   const scroll = useChatScroll(count, run?.id ?? null);
+  const taken = (r: Run) => {
+    qc.setQueryData(queryKey, r);
+    void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
+    void qc.invalidateQueries({ queryKey: deliveryKey(r.id) });
+    if (loadPending) void qc.invalidateQueries({ queryKey: pendingKey });
+  };
   const say = useMutation({
-    mutationFn: (m: { text: string; attachments: MessageAttachment[] }) => send(m.text, m.attachments),
-    onSuccess: (r) => {
-      setText('');
-      att.clear();
-      qc.setQueryData(queryKey, r);
-      void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
-      void qc.invalidateQueries({ queryKey: deliveryKey(r.id) });
-      if (loadPending) void qc.invalidateQueries({ queryKey: pendingKey });
+    mutationFn: async (m: { text: string; attachments: MessageAttachment[] }) => {
+      const files = att.ids();
+      const r = await send(m.text, m.attachments);
+      sent({ text: m.text, files });
+      return r;
     },
+    onSuccess: taken,
   });
   // Stop the reply in progress (task VM-1415): the turn ends, what it wrote stays; the session waits for a message.
   const turnRunning = run?.status === 'running' && delivery?.busy === true;
@@ -286,16 +331,28 @@ export function ControllerChat({
     },
   });
   // Edit of the owner's last sent message (task VM-1415): its text goes into the composer; sending re-runs the turn.
-  const [editing, setEditing] = useState<{ inputId: string; draft: string } | null>(null);
+  // It has a draft of its own (VM-2618), `text` stays the unsent message.
+  const [editing, setEditing] = useState<MessageEdit | null>(null);
+  const edit = useCallback((inputId: string, value: string) => {
+    setEditing({ inputId, text: value });
+    writeDraft(editDraft(inputId), value);
+  }, []);
   const editable = run && (run.status === 'running' || run.status === 'idle') ? editableInput(delivery?.items) : null;
+  const editableId = editable?.id ?? null;
+  useEffect(() => setEditing((e) => currentEdit(e, editableId)), [editableId]);
   const doRerun = useMutation({
-    mutationFn: (m: { runId: string; inputId: string; text: string }) =>
-      api.ops.rerunRunInput({
+    mutationFn: async (m: { runId: string; inputId: string; text: string }) => {
+      const r = (await api.ops.rerunRunInput({
         params: { id: m.runId, input_id: m.inputId },
         body: { text: m.text },
-      }) as Promise<RunInputRecord>,
-    onSuccess: (r) => {
-      setText(editing?.draft ?? '');
+      })) as RunInputRecord;
+      writeDraft(editDraft(m.inputId), '');
+      return r;
+    },
+    onSuccess: (r, m) => {
+      // Typed on behind the edit while it was sent: goes to the unsent message.
+      const rest = editing ? afterSend(editing.text, m.text) : '';
+      if (rest.trim()) setText(text.trim() ? `${text}\n\n${rest}` : rest);
       setEditing(null);
       void qc.invalidateQueries({ queryKey });
       void qc.invalidateQueries({ queryKey: inputsKey(r.run_id) });
@@ -303,21 +360,20 @@ export function ControllerChat({
     },
   });
   const cancelEdit = () => {
-    setText(editing?.draft ?? '');
+    if (editing) writeDraft(editDraft(editing.inputId), '');
     setEditing(null);
     doRerun.reset();
   };
   const ownerEdit = useMemo<OwnerEdit>(
     () => ({
-      inputId: editable?.id ?? null,
+      inputId: editableId,
       editing: editing?.inputId ?? null,
       start: (inputId, original) => {
-        setEditing((e) => ({ inputId, draft: e ? e.draft : text }));
-        setText(original);
+        edit(inputId, original);
         doRerun.reset();
       },
     }),
-    [editable?.id, editing?.inputId, text, setText],
+    [editableId, editing?.inputId, edit],
   );
   const [confirmRefresh, setConfirmRefresh] = useState(false);
   const [refreshed, setRefreshed] = useState(false);
@@ -394,6 +450,7 @@ export function ControllerChat({
     return { window, threshold: t.warn, source } as const;
   }, [run?.context_window, refreshConfig]);
   const pastThreshold = Boolean(run && open && meter.threshold && used >= meter.threshold);
+  const simple = useKitMode() === 'simple';
   // The phone frame's status strip (VM-1626) takes the node-offline line and the refresh-threshold note.
   const inStrip = usePageStatus(`chat:${scope}`, [
     ...(run && nodeDown
@@ -402,7 +459,9 @@ export function ControllerChat({
             key: `chat-node`,
             tone: 'red' as const,
             short: `${nodeDown} offline`,
-            text: `Node ${nodeDown} offline — messages reach the session once it is back.`,
+            text: simple
+              ? `Machine ${nodeDown} is offline — your message waits until it is back.`
+              : `Node ${nodeDown} offline — messages reach the session once it is back.`,
             order: STATUS_ORDER.node,
           },
         ]
@@ -442,18 +501,18 @@ export function ControllerChat({
             session.isError
             ? 'Could not read the session state.'
             : 'Loading the session…'
-          : sessionHint(run, nodeDown, hadEarlier);
+          : sessionHint(run, nodeDown, hadEarlier, nodeUnread, simple);
   // The status bar's slot for the transcript's filters and stats (task VM-76).
   const [toolbarIn, setToolbarIn] = useState<HTMLDivElement | null>(null);
   const [compactOpen, setCompactOpen] = useState(false);
   // Simple mode (VM-2203): the conversation, not the session — housekeeping, stats and the model in the ⋯ menu.
-  const simple = useKitMode() === 'simple';
   const plain = usePlain();
   const [stats, setStats] = useState<TranscriptStats | null>(null);
+  const [expandAll, setExpandAll] = useState<ExpandAllControl | null>(null);
   const doCompact = useMutation({
     mutationFn: (instructions: string) => compact!(instructions || undefined),
     onSuccess: (r) => {
-      setText('');
+      if (!editing) setText('');
       setCompactOpen(false);
       qc.setQueryData(queryKey, r);
       void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
@@ -497,8 +556,9 @@ export function ControllerChat({
         provider: run?.provider ?? null,
         configProject,
         attach: !closed,
+        mode: simple ? 'simple' : 'expert',
       }),
-    [open, chat, run, refresh, compact, canCompact, configProject, closed],
+    [open, chat, run, refresh, compact, canCompact, configProject, closed, simple],
   );
   const commands = useMemo(() => slashRegistry(builtins, agentCommands), [builtins, agentCommands]);
   // The controller row of the model table (VM-1675), in the column of the session's provider (the one the command
@@ -526,12 +586,16 @@ export function ControllerChat({
         ]);
         return;
       case 'status':
-        void statusLines(run, {
-          used,
-          window: meter.window,
-          threshold: meter.threshold,
-          compacted: compaction?.count ?? 0,
-        }).then((body) => say_(name, body));
+        void statusLines(
+          run,
+          {
+            used,
+            window: meter.window,
+            threshold: meter.threshold,
+            compacted: compaction?.count ?? 0,
+          },
+          simple ? 'simple' : 'expert',
+        ).then((body) => say_(name, body));
         return;
       case 'fresh':
         setConfirmRefresh(true);
@@ -578,11 +642,11 @@ export function ControllerChat({
   // The composer checks text, attachments and busy state before it calls this (task VM-70). A built-in command runs
   // here (task VM-80); anything else — also an unknown `/something` — goes to the agent unchanged.
   const submit = () => {
-    const t = text.trim();
     if (editing && run) {
-      doRerun.mutate({ runId: run.id, inputId: editing.inputId, text: t });
+      doRerun.mutate({ runId: run.id, inputId: editing.inputId, text: editing.text.trim() });
       return;
     }
+    const t = text.trim();
     const builtin = builtinOf(commands, t);
     if (builtin) {
       setText('');
@@ -593,8 +657,15 @@ export function ControllerChat({
   };
 
   const fill = useFillMain<HTMLElement>();
-  // Text in the composer goes with a widget answer as the owner's note (task VM-1417).
-  const composerNote = useMemo(() => ({ text, clear: () => setText('') }), [text, setText]);
+  // Text in the composer goes with a widget answer as the owner's note (task VM-1417); an edit is none.
+  const noteText = editing ? '' : text;
+  const composerNote = useMemo(
+    () => ({
+      text: noteText,
+      clear: () => (draftKey ? void draftSent(draftKey, { text: noteText, files: [] }) : setText('')),
+    }),
+    [noteText, setText, draftKey],
+  );
 
   return (
     // Task 559: the chat fills the visible height, so the composer sits at the bottom even with a short transcript.
@@ -613,7 +684,10 @@ export function ControllerChat({
           message does is its tooltip), context, the transcript's filters and stats, and the session actions. */}
           <div className="@container sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] rounded-t-lg bg-s1 max-md:top-[calc(var(--vm-head,0px)-12px)]">
             {title ? (
-              <div data-testid="chat-title" className="flex min-w-0 items-center gap-2 border-b border-bd px-3 py-2">
+              <div
+                data-testid="chat-title"
+                className={`flex min-w-0 items-center gap-2 border-b border-bd px-3 py-2 ${titleOnPhone ? '' : 'max-md:hidden'}`}
+              >
                 {title}
               </div>
             ) : null}
@@ -625,12 +699,15 @@ export function ControllerChat({
             controller tab): the scope, branch and stats give way first; this group clips rather than pushing the
             filters and actions out, and a running step comes right after the state so it stays in view. */}
               <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden max-md:gap-1.5">
-                {/* Without a session the hint is the only explanation: the scope gives way on narrow cards (VM-708). */}
-                <span
-                  className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@5xl:inline'}` : 'hidden @xl:inline'}`}
-                >
-                  {scope}
-                </span>
+                {/* Without a session the hint is the only explanation: the scope gives way on narrow cards (VM-708).
+                    Simple mode never shows this internal name (VM-2528). */}
+                {simple ? null : (
+                  <span
+                    className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@5xl:inline'}` : 'hidden @xl:inline'}`}
+                  >
+                    {scope}
+                  </span>
+                )}
                 {run ? (
                   <>
                     {/* While the session waits, its activity control says more than "running": the pill gives way on
@@ -649,7 +726,11 @@ export function ControllerChat({
                     {/* Wide cards: a pill in the bar; narrow ones get a line of its own below (task VM-286). */}
                     {nodeDown ? (
                       <span className="hidden shrink-0 @xl:inline-flex">
-                        <Pill tone="red">{simple ? 'computer offline' : 'node offline'}</Pill>
+                        <Pill tone="red">{plain('node offline')}</Pill>
+                      </span>
+                    ) : nodeUnread === 'failed' ? (
+                      <span className="inline-flex shrink-0" title={hint}>
+                        <Pill tone="tx3">{simple ? 'machine unknown' : 'node unknown'}</Pill>
                       </span>
                     ) : null}
                     {/* Simple mode: no meter; the refresh warning below still shows past the threshold. */}
@@ -678,127 +759,111 @@ export function ControllerChat({
               {/* Armed follow-ups and open requests of the session (VM-1363): a count and a panel. */}
               {run ? <RequestsButton runId={run.id} /> : null}
               {compact && open ? (
-                <CompactButton
-                  hideTrigger={simple}
-                  enabled={canCompact}
+                <CompactPopover
                   running={run?.status === 'running'}
-                  provider={run?.provider ?? ''}
-                  open={compactOpen}
+                  open={compactOpen && canCompact}
                   setOpen={setCompactOpen}
                   pending={doCompact.isPending}
                   error={doCompact.error ? errorMessage(doCompact.error) : null}
                   onCompact={(instructions) => doCompact.mutate(instructions)}
                 />
               ) : null}
-              {/* Wide cards: the session actions as icon buttons. Narrow cards (phones) fold them into one "⋯" menu so
-              the state stays readable and Sleep is still reachable (tasks VM-957, VM-967). */}
-              {simple ? null : (
-                <div className="hidden shrink-0 items-center gap-2 max-md:gap-1.5 @md:flex">
-                  {sleepable ? (
-                    <Button
-                      square
-                      disabled={doSleep.isPending}
-                      onClick={() => doSleep.mutate(sleepable.id)}
-                      title={doSleep.error ? `Sleep failed: ${errorMessage(doSleep.error)}` : SLEEP_HINT}
-                      label="Sleep"
-                    >
-                      <Moon size={14} aria-hidden="true" />
-                    </Button>
-                  ) : null}
-                  {canRefresh ? (
-                    <Button square onClick={() => setConfirmRefresh(true)} title={FRESH_HINT} label="Fresh context">
-                      <RotateCcw size={14} aria-hidden="true" />
-                    </Button>
-                  ) : null}
-                  {canEnd ? (
-                    <Button square onClick={() => setConfirmEnd(true)} title={END_HINT} label="End chat">
-                      <Square size={13} aria-hidden="true" />
-                    </Button>
-                  ) : null}
-                </div>
-              )}
-              <div className={simple ? '' : '@md:hidden'}>
-                <SessionMenu
-                  dense={simple}
-                  footer={
-                    simple && run ? (
-                      <SessionFacts
-                        stats={stats}
-                        model={`${run.model}${run.effort ? ` · ${plain('effort')} ${run.effort}` : ''}`}
-                      />
-                    ) : null
-                  }
-                  items={[
-                    ...(sleepable
-                      ? [
-                          {
-                            label: plain('Sleep'),
-                            icon: <Moon size={14} />,
-                            hint: 'Frees its node after this turn; your next message wakes it with its context',
-                            disabled: doSleep.isPending,
-                            onSelect: () => doSleep.mutate(sleepable.id),
-                          },
-                        ]
-                      : []),
-                    // Compact folds in here too on narrow cards: its button cost the bar's status group the room the
-                    // activity control needs on a phone (VM-242, VM-1372). The popover is the same.
-                    ...(compact && open
-                      ? [
-                          {
-                            label: 'Compact',
-                            icon: <FoldVertical size={14} />,
-                            hint: canCompact
-                              ? 'Summarises its context in place; the same session goes on'
-                              : `${run?.provider || 'This'} sessions cannot compact in place — use Fresh context`,
-                            disabled: !canCompact,
-                            onSelect: () => setCompactOpen(true),
-                          },
-                        ]
-                      : []),
-                    ...(canRefresh
-                      ? [
-                          {
-                            label: plain('Fresh context'),
-                            icon: <RotateCcw size={14} />,
-                            hint: 'Ends this session; the next one starts from a summary',
-                            onSelect: () => setConfirmRefresh(true),
-                          },
-                        ]
-                      : []),
-                    ...(canEnd
-                      ? [
-                          {
-                            label: 'End chat',
-                            icon: <Square size={13} />,
-                            hint: 'Stops the session; its commits merge',
-                            danger: true,
-                            onSelect: () => setConfirmEnd(true),
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
-              </div>
+              {/* Every session and chat action in words, in one menu at every width (VM-2766). */}
+              <SessionMenu
+                footer={
+                  run ? (
+                    <SessionFacts
+                      stats={stats}
+                      context={
+                        !simple && open && used > 0
+                          ? `context ${kTokens(used)}${(meter.window ?? meter.threshold) ? ` / ${kTokens((meter.window ?? meter.threshold)!)}` : ''}`
+                          : null
+                      }
+                      model={`${run.model}${run.effort ? ` · ${plain('effort')} ${run.effort}` : ''}`}
+                    />
+                  ) : null
+                }
+                items={[
+                  ...(sleepable
+                    ? [
+                        {
+                          label: plain('Sleep'),
+                          icon: <Moon size={14} />,
+                          hint: `Frees its ${plain('node')} after this turn; your next message wakes it with its context`,
+                          disabled: doSleep.isPending,
+                          onSelect: () => doSleep.mutate(sleepable.id),
+                        },
+                      ]
+                    : []),
+                  ...(compact && open
+                    ? [
+                        {
+                          label: 'Compact',
+                          icon: <FoldVertical size={14} />,
+                          hint: canCompact
+                            ? 'Summarises its context in place; the same session goes on'
+                            : `${run?.provider || 'This'} sessions cannot compact in place — use Fresh context`,
+                          disabled: !canCompact,
+                          onSelect: () => setCompactOpen(true),
+                        },
+                      ]
+                    : []),
+                  ...(canRefresh
+                    ? [
+                        {
+                          label: plain('Fresh context'),
+                          icon: <RotateCcw size={14} />,
+                          hint: 'Ends this session; the next one starts from a summary',
+                          onSelect: () => setConfirmRefresh(true),
+                        },
+                      ]
+                    : []),
+                  ...(expandAll && !simple
+                    ? [
+                        {
+                          label: expandAll.on ? 'Collapse tool calls' : 'Expand all tool calls',
+                          icon: <ListChevronsUpDown size={14} />,
+                          hint: expandAll.on
+                            ? 'Folds them again; failed ones stay open'
+                            : 'Shows every call in the transcript; remembered in this browser',
+                          onSelect: () => expandAll.set(!expandAll.on),
+                        },
+                      ]
+                    : []),
+                  ...chatActions,
+                  ...(canEnd
+                    ? [
+                        {
+                          label: 'End chat',
+                          icon: <Square size={13} />,
+                          hint: 'Stops the session; its commits merge',
+                          danger: true,
+                          onSelect: () => setConfirmEnd(true),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
             </div>
             {/* Node offline on a narrow card (task VM-286): a line of its own instead of a pill the bar would clip. */}
             {run && nodeDown && !inStrip ? (
               <div
                 role="note"
-                aria-label="node offline"
+                aria-label={plain('node offline')}
                 className="flex items-center gap-1.5 border-b border-bd px-3 py-1.5 text-[12px] text-red max-md:px-2 @xl:hidden"
                 style={{ background: 'color-mix(in srgb, var(--red) 8%, transparent)' }}
               >
                 <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-red" />
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {simple
-                    ? `Computer ${nodeDown} is offline — your message waits until it is back.`
+                    ? `Machine ${nodeDown} is offline — your message waits until it is back.`
                     : `Node ${nodeDown} offline — messages reach the session once it is back.`}
                 </span>
               </div>
             ) : null}
-            {/* A failed Sleep on a narrow card (task VM-967): the menu has no tooltip to carry it. */}
+            {/* A failed Sleep (task VM-967): the closed menu cannot carry it. */}
             {doSleep.error ? (
-              <div role="alert" className="border-b border-bd px-2 py-1.5 text-[12px] text-red @md:hidden">
+              <div role="alert" className="border-b border-bd px-3 py-1.5 text-[12px] text-red max-md:px-2">
                 {`Sleep failed: ${errorMessage(doSleep.error)}`}
               </div>
             ) : null}
@@ -884,7 +949,7 @@ export function ControllerChat({
           ) : null}
           {confirmActor ? <Confirmations actor={confirmActor} /> : null}
           {session.error ? (
-            <Note tone="red">{errorMessage(session.error)}</Note>
+            <QueryLoadError what="the chat" q={session} />
           ) : session.isPending ? (
             <Note>Loading…</Note>
           ) : (
@@ -908,6 +973,7 @@ export function ControllerChat({
                   toolbarIn={toolbarIn}
                   plain={simple}
                   onStats={setStats}
+                  onExpandAll={setExpandAll}
                 />
               ) : refreshedFrom && history ? null : (
                 // Short inline code (a CLI line) never breaks inside a flag (VM-708); a `data-wrap` code (a long slug)
@@ -941,11 +1007,18 @@ export function ControllerChat({
               </button>
             ) : null}
             {loadPending ? <LimitStatus list={pending.data} /> : null}
-            {run ? <QueuedInputs runId={run.id} live={LIVE_STATUSES.has(run.status)} /> : null}
+            {run ? (
+              <QueuedInputs
+                key={draftKey ?? scope}
+                run={run}
+                // Not through `say`: the composer keeps its own text and files.
+                {...(closed ? {} : { onSend: async (t: string) => taken(await send(t, [])) })}
+              />
+            ) : null}
             <Composer
               className="px-4 pt-3 pb-2 max-md:px-2 max-md:pt-1.5 max-md:pb-1.5"
-              value={text}
-              onChange={setText}
+              value={editing ? editing.text : text}
+              onChange={editing ? (v) => edit(editing.inputId, v) : setText}
               onSend={submit}
               att={att}
               commands={commands}
@@ -979,20 +1052,21 @@ export function ControllerChat({
                 ) : null
               }
               closed={closed}
+              running={run?.status === 'running' || starting}
               keysHint={!simple}
               placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
               right={
                 simple ? (
                   // The model · effort chip sits in the ⋯ menu in simple mode; the queue count stays.
                   queuedCount > 0 ? (
-                    <ComposerChip keep title="Messages waiting for the agent's turn to end">
+                    <ComposerChip keep title={queueTitle}>
                       {`${queuedCount} queued`}
                     </ComposerChip>
                   ) : null
                 ) : run ? (
                   <>
                     {queuedCount > 0 ? (
-                      <ComposerChip keep title="Messages waiting for the agent's turn to end">
+                      <ComposerChip keep title={queueTitle}>
                         {`${queuedCount} queued`}
                       </ComposerChip>
                     ) : null}
@@ -1012,7 +1086,7 @@ export function ControllerChat({
               }
               error={
                 say.error
-                  ? errorMessage(say.error)
+                  ? refusalText(errorMessage(say.error), simple ? 'simple' : 'expert')
                   : doRerun.error
                     ? `Edit failed: ${errorMessage(doRerun.error)}`
                     : doStopTurn.error
@@ -1240,11 +1314,13 @@ function ChatTranscript({
   toolbarIn,
   plain = false,
   onStats,
+  onExpandAll,
 }: {
   run: Run;
   /** Simple mode (VM-2203): the conversation without session detail ({@link TranscriptView} `plain`). */
   plain?: boolean;
   onStats?: (stats: TranscriptStats) => void;
+  onExpandAll?: (control: ExpandAllControl | null) => void;
   onCount?: (n: number) => void;
   onCompaction?: (c: Compaction) => void;
   /** The session's own slash commands (task VM-80). */
@@ -1253,14 +1329,11 @@ function ChatTranscript({
   toolbarIn?: HTMLElement | null;
 }) {
   const live = LIVE_STATUSES.has(run.status);
+  const ended = !live && run.status !== 'idle';
   const snap = useRunTranscript(run.id, live);
-  const inputs = useQuery({
-    queryKey: inputsKey(run.id),
-    queryFn: async () =>
-      (await api.ops.listActivity({ query: { run: run.id, type: 'run.input', limit: 200 } })).items as ActivityEvent[],
-  });
+  const inputs = useQuery(ownerInputsQuery(useQueryClient(), run.id));
   // Delivery state (task VM-173): queued messages wait in the Queued block, delivered ones sit where the agent got them.
-  const delivery = useRunDelivery(run.id, live);
+  const delivery = useRunDelivery(run.id, !ended);
   // The wake step (VM-772): what fetching the session's other repos brought, as a system row of its own.
   const fetched = useQuery({
     queryKey: reposFetchedKey(run.id),
@@ -1285,14 +1358,14 @@ function ChatTranscript({
     // Requests the session sent into the chat (task VM-994) sit where they were asked.
     const owner = [
       // Answers to its requests read as answer rows labelled from the request (VM-1150).
-      ...linkAnswers(ownerBlocks(inputs.data ?? [], delivery.data?.items), requests.data ?? []),
+      ...linkAnswers(ownerBlocks(inputs.data ?? [], delivery.data?.items, ended), requests.data ?? []),
       ...wake,
       ...stoppedBlocks(stops.data ?? []),
       // Follow-ups of an earlier controller session are listed in the header's requests panel only (VM-1363).
       ...chatRequestBlocks((requests.data ?? []).filter((r) => r.run_id === run.id)),
     ].sort((a, b) => a.at.localeCompare(b.at));
     return withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), owner), live);
-  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, stops.data, live, run.id]);
+  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, stops.data, live, ended, run.id]);
   useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
   // Compactions for the status bar's meter and live state (task VM-77).
   const compaction = useMemo(() => compactionsOf(blocks), [blocks]);
@@ -1315,6 +1388,7 @@ function ChatTranscript({
           {...(toolbarIn !== undefined ? { toolbarIn } : {})}
           plain={plain}
           {...(onStats ? { onStats } : {})}
+          {...(onExpandAll ? { onExpandAll } : {})}
         />
       )}
     </div>
@@ -1326,12 +1400,22 @@ function PlainChatTranscript({ run }: { run: Run }) {
   return <ChatTranscript run={run} plain />;
 }
 
-/** Simple mode's ⋯ menu (VM-2203): the session's stats and model, which expert mode shows in the bar and composer. */
-function SessionFacts({ stats, model }: { stats: TranscriptStats | null; model: string }) {
+/** Under the ⋯ menu's actions (VM-2203): the session's model, stats and, in expert mode, its context. */
+function SessionFacts({
+  stats,
+  model,
+  context,
+}: {
+  stats: TranscriptStats | null;
+  model: string;
+  /** Phones show it in the bar only when it runs full (VM-2766). */
+  context: string | null;
+}) {
   return (
     <div data-testid="session-facts" className="flex flex-col gap-0.5 px-3 py-2 text-[12px] text-tx2">
       <p className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">This conversation</p>
       <p className="font-mono [overflow-wrap:anywhere]">{model}</p>
+      {context ? <p className="font-mono">{context}</p> : null}
       {stats ? (
         <p className="font-mono">
           {`${stats.messages} msg · ${stats.tools === 1 ? '1 step' : `${stats.tools} steps`}${stats.cost !== null ? ` · ${usd(stats.cost)}` : ''}`}
@@ -1345,7 +1429,8 @@ function SessionFacts({ stats, model }: { stats: TranscriptStats | null; model: 
  * The session's context in the status bar (tasks VM-76, VM-77, VM-78): `used / window` of its model with a tick at the
  * refresh threshold, yellow past the threshold, red from 95 % of the window. Without a known window it shows the
  * threshold as the limit; without either just the size. After a compaction it says how often, and `—` until the next
- * call reports the new size.
+ * call reports the new size. Narrow cards (phones) show it only from 80 % or past the threshold (VM-2766): below that
+ * the state and the filter need the room.
  */
 export function ContextMeter({
   used,
@@ -1378,6 +1463,7 @@ export function ContextMeter({
           : 'muted';
   const text = { muted: 'text-tx3', yellow: 'text-yellow', red: 'text-red' }[tone];
   const fill = { muted: 'bg-tx3', yellow: 'bg-yellow', red: 'bg-red' }[tone];
+  const full = tone !== 'muted' || (!reset && pct !== null && pct >= 80);
   const sourceText =
     source === 'share'
       ? 'a share of the window (context warning)'
@@ -1395,7 +1481,10 @@ export function ContextMeter({
     .filter(Boolean)
     .join(' · ');
   return (
-    <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 font-mono whitespace-nowrap ${text}`}>
+    <span
+      title={title}
+      className={`${full ? 'inline-flex' : 'hidden @md:inline-flex'} shrink-0 items-center gap-1.5 font-mono whitespace-nowrap ${text}`}
+    >
       {pct !== null ? (
         <span aria-hidden="true" className="relative hidden h-1.5 w-12 rounded-full bg-s3 @xl:block">
           <span className={`block h-full rounded-full ${fill}`} style={{ width: `${reset ? 0 : pct}%` }} />
@@ -1415,25 +1504,18 @@ export function ContextMeter({
 }
 
 /**
- * Compact in place (task VM-79) in the status bar: an icon button opening a small popover with an optional "what to
- * keep" field. Disabled with the reason for providers that cannot compact in place (Codex: Fresh context instead).
+ * Compact in place (task VM-79): a small popover under the status bar with an optional "what to keep" field, opened
+ * from the ⋯ menu.
  */
-function CompactButton({
-  hideTrigger = false,
-  enabled,
+function CompactPopover({
   running,
-  provider,
   open,
   setOpen,
   pending,
   error,
   onCompact,
 }: {
-  /** Simple mode (VM-2203): the ⋯ menu opens the popover; no button in the bar. */
-  hideTrigger?: boolean;
-  enabled: boolean;
   running: boolean;
-  provider: string;
   open: boolean;
   setOpen: (open: boolean) => void;
   pending: boolean;
@@ -1442,6 +1524,7 @@ function CompactButton({
 }) {
   const [instructions, setInstructions] = useState('');
   const root = useRef<HTMLDivElement>(null);
+  useBackCloses(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const close = (e: Event) => {
@@ -1456,21 +1539,11 @@ function CompactButton({
       window.removeEventListener('keydown', close);
     };
   }, [open, setOpen]);
-  const title = enabled
-    ? `Compact: summarise this session's context in place and go on in the same session${running ? ' (after the current turn)' : ''}`
-    : `${provider || 'This'} sessions cannot compact in place — use Fresh context (a new session from a summary)`;
   return (
     // Not positioned itself: the popover anchors to the status bar block, so it fits the card on a phone. No box of its
-    // own either: on narrow cards the button is hidden (the session menu offers Compact) and leaves no gap in the bar.
+    // own either, so it leaves no gap in the bar.
     <div ref={root} className="contents">
-      {hideTrigger ? null : (
-        <span className="hidden shrink-0 @md:flex">
-          <Button square onClick={() => setOpen(!open)} title={title} label="Compact" disabled={!enabled}>
-            <FoldVertical size={14} aria-hidden="true" />
-          </Button>
-        </span>
-      )}
-      {open && enabled ? (
+      {open ? (
         <form
           role="dialog"
           aria-label="Compact context"

@@ -14,32 +14,48 @@ import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { ErrorLine, Pill } from '../../ui/kit.js';
 import { SecretField } from '../../ui/SecretField.js';
-import { Button, Dialog, INPUT, Toggle } from '../controls.js';
+import { ExpertOnly } from '../../ui/simple.js';
+import { Button, ConfirmDialog, Dialog, INPUT, Toggle } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { useProjectConfig } from '../settings/ProjectSettings.js';
 import {
+  credentialOf,
+  hasCredential,
+  jobWaits,
   mirrorForm,
   mirrorFormError,
   mirrorsBody,
   mirrorStatus,
   pushLine,
+  type MirrorDivergence,
   type MirrorForm,
   type MirrorStatus,
 } from './model.js';
 
 const mono = 'font-mono text-[12px]';
+const commits = (n: number) => `${n} ${n === 1 ? 'commit' : 'commits'}`;
 
-/** The project's recent `mirror_push` jobs (task VM-869), followed while one runs. */
-function useMirrorJobs(projectId: string, enabled: boolean) {
+type MirrorJobs = Parameters<typeof mirrorStatus>[0];
+
+/**
+ * The newest `mirror_push` jobs of each mirror of a repo (task VM-869), followed while one runs. Asked per mirror: among
+ * the newest of the whole project a mirror pushed long ago has none and read "never pushed" (VM-2696).
+ */
+function useMirrorJobs(projectId: string, repo: Repo) {
+  const names = repo.mirrors.map((m) => m.name);
   return useQuery({
-    queryKey: ['mirror-jobs', projectId],
-    enabled,
-    queryFn: async () =>
-      (
-        await api.ops.listJobs({
-          query: { filter: { kind: { eq: 'mirror_push' }, project_id: { eq: projectId } }, limit: 100 } as never,
-        })
-      ).items as unknown as Parameters<typeof mirrorStatus>[0],
+    queryKey: ['mirror-jobs', projectId, repo.id, ...names],
+    enabled: names.length > 0,
+    queryFn: async (): Promise<MirrorJobs> => {
+      const lists = await Promise.all(
+        names.map((mirror) =>
+          api.ops.listJobs({
+            query: { project: projectId, kind: 'mirror_push', repo: repo.id, mirror, limit: 100 } as never,
+          }),
+        ),
+      );
+      return lists.flatMap((l) => l.items as unknown as MirrorJobs);
+    },
     refetchInterval: (q) => (q.state.data?.some((j) => j.status === 'queued' || j.status === 'running') ? 3000 : false),
   });
 }
@@ -54,8 +70,9 @@ function useSaveMirrors(project: Project, repo: Repo) {
         { ifVersion: repo.version },
       ),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['repos'] });
       void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // a pasted credential created or rotated a secret
+      // Awaited: the next change needs the new version.
+      return qc.invalidateQueries({ queryKey: ['repos'] });
     },
   });
 }
@@ -67,7 +84,7 @@ function saveError(err: unknown): string | null {
 }
 
 export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; project: Project; owner: boolean }) {
-  const jobs = useMirrorJobs(project.id, r.mirrors.length > 0);
+  const jobs = useMirrorJobs(project.id, r);
   const config = useProjectConfig(project.id);
   const gates = (config.data?.effective?.['gates'] as string[] | undefined) ?? [];
   const gated = gates.includes('push_public');
@@ -75,7 +92,10 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
   const [editing, setEditing] = useState<{ mirror: RepoMirror | null } | null>(null);
   const [removing, setRemoving] = useState<RepoMirror | null>(null);
   const [pushing, setPushing] = useState<RepoMirror | null>(null);
-  const [queued, setQueued] = useState<string | null>(null);
+  // The divergence as it was shown: a newer one does not slip under an open question (VM-2831).
+  const [resetting, setResetting] = useState<{ mirror: RepoMirror; diverged: MirrorDivergence } | null>(null);
+  // Said until that push has ended; then the mirror's own line has the result (VM-2644).
+  const [queued, setQueued] = useState<{ jobId: string; text: string } | null>(null);
   if (!owner && r.mirrors.length === 0) return null;
   // Only auto pushes to public mirrors wait for the push_public approval (VM-1365).
   const autoOn = r.mirrors.some((m) => m.auto && m.public !== false);
@@ -108,6 +128,7 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
               onPush={() => setPushing(m)}
               onEdit={() => setEditing({ mirror: m })}
               onRemove={() => setRemoving(m)}
+              onReset={(diverged) => setResetting({ mirror: m, diverged })}
             />
           ))}
         </ul>
@@ -126,7 +147,9 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
           </Link>
         </p>
       ) : null}
-      {queued ? <p className="mt-1 text-[12px] text-green">{queued}</p> : null}
+      {queued && jobWaits(jobs.data ?? [], queued.jobId) ? (
+        <p className="mt-1 text-[12px] text-green">{queued.text}</p>
+      ) : null}
       {save.error && !editing && !removing ? (
         <ErrorLine className="mt-1 text-[12px]">{saveError(save.error)}</ErrorLine>
       ) : null}
@@ -147,9 +170,22 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
           project={project}
           repo={r}
           mirror={pushing}
-          onClose={(branch) => {
+          onClose={(done) => {
             setPushing(null);
-            if (branch) setQueued(`Push of ${branch} to ${pushing.name} queued.`);
+            if (done) setQueued({ jobId: done.jobId, text: `Push of ${done.branch} to ${pushing.name} queued.` });
+          }}
+        />
+      ) : null}
+      {resetting ? (
+        <ResetMirrorDialog
+          project={project}
+          repo={r}
+          mirror={resetting.mirror}
+          diverged={resetting.diverged}
+          onClose={(jobId) => {
+            setResetting(null);
+            if (jobId)
+              setQueued({ jobId, text: `Reset of ${resetting.diverged.branch} on ${resetting.mirror.name} queued.` });
           }}
         />
       ) : null}
@@ -175,6 +211,7 @@ function MirrorRow({
   onPush,
   onEdit,
   onRemove,
+  onReset,
 }: {
   mirror: RepoMirror;
   repo: Repo;
@@ -185,6 +222,7 @@ function MirrorRow({
   onPush: () => void;
   onEdit: () => void;
   onRemove: () => void;
+  onReset: (diverged: MirrorDivergence) => void;
 }) {
   const line = pushLine(st);
   return (
@@ -211,7 +249,7 @@ function MirrorRow({
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         {owner ? (
           <label className="flex items-center gap-1.5 text-tx2" title={`Push ${r.merge_to} after every merge`}>
-            <Toggle on={m.auto} label={`Auto push to ${m.name}`} disabled={saving} onChange={onAuto} />
+            <Toggle on={m.auto} label={`Auto push to ${m.name}`} saving={saving} onChange={onAuto} />
             <span>{m.auto ? `auto after merges into ${r.merge_to}` : 'manual pushes only'}</span>
           </label>
         ) : m.auto ? (
@@ -269,6 +307,24 @@ function MirrorRow({
       {st.last?.error ? (
         <p className="line-clamp-2 min-w-0 text-[11px] text-red [overflow-wrap:anywhere]">{st.last.error}</p>
       ) : null}
+      {st.diverged.length > 0 ? (
+        <ExpertOnly>
+          {st.diverged.map((d) => (
+            <div key={d.branch} className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="min-w-0 text-tx2 [overflow-wrap:anywhere]">
+                {`${d.branch} has diverged: ${commits(d.dropped_count)} only on the mirror.`}
+              </span>
+              {owner ? (
+                <Button kind="danger" label={`Reset the mirror ${m.name}, ${d.branch}…`} onClick={() => onReset(d)}>
+                  Reset the mirror…
+                </Button>
+              ) : (
+                <span className="text-tx3">Only the owner resets a mirror.</span>
+              )}
+            </div>
+          ))}
+        </ExpertOnly>
+      ) : null}
     </li>
   );
 }
@@ -292,16 +348,16 @@ function MirrorDialog({
   const invalid = mirrorFormError(form, r.mirrors, mirror?.name ?? null);
   const unchanged =
     mirror !== null &&
-    !form.credentialValue &&
     form.name.trim() === mirror.name &&
     form.url.trim() === mirror.url &&
-    (form.credential || null) === mirror.credential &&
+    credentialOf(form) === mirror.credential &&
     form.auto === mirror.auto &&
     form.public === (mirror.public !== false) &&
     form.force === (mirror.force === true);
   const id = useId();
   return (
     <Dialog
+      size="form"
       title={mirror ? `Edit mirror ${mirror.name}` : `Add a mirror to ${r.name}`}
       onClose={onClose}
       actions={
@@ -347,19 +403,14 @@ function MirrorDialog({
           <SecretField
             label="Credential"
             current={form.credential || null}
-            value={form.credentialValue ? { value: form.credentialValue } : null}
+            value={form.credentialInput}
             placeholder="Paste a token or user:password"
             hint="A token with push access to the mirror (e.g. a fine-grained GitHub token). Only the master uses it."
-            onChange={(v) => {
-              if (v === null) set('credentialValue', '');
-              else if (typeof v === 'string') setForm((f) => ({ ...f, credential: v, credentialValue: '' }));
-              else if ('secret' in v) setForm((f) => ({ ...f, credential: v.secret, credentialValue: '' }));
-              else set('credentialValue', v.value);
-            }}
+            onChange={(v) => set('credentialInput', v)}
           />
-          {form.credential ? (
+          {hasCredential(form) ? (
             <span>
-              <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialValue: '' }))}>
+              <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialInput: null }))}>
                 Push anonymously
               </Button>
             </span>
@@ -432,6 +483,15 @@ function RemoveMirrorDialog({
   );
 }
 
+/** What Push now does: a one-way mirror (`force`) loses the commits only it has (VM-2689). */
+export function pushMirrorText(mirror: Pick<RepoMirror, 'url' | 'force'>, branch: string): string {
+  const b = branch || 'the branch';
+  const push = `A job scans the new commits for secrets, then pushes ${b} to ${mirror.url}`;
+  return mirror.force
+    ? `${push}. This is a one-way mirror: commits that exist only on the mirror's ${branch || 'branch'} are overwritten; the dropped commits go to Activity.`
+    : `${push} without force.`;
+}
+
 function PushDialog({
   project,
   repo: r,
@@ -441,7 +501,7 @@ function PushDialog({
   project: Project;
   repo: Repo;
   mirror: RepoMirror;
-  onClose: (branch?: string) => void;
+  onClose: (queued?: { jobId: string; branch: string }) => void;
 }) {
   const qc = useQueryClient();
   const [branch, setBranch] = useState(r.merge_to);
@@ -449,9 +509,9 @@ function PushDialog({
   const push = useMutation({
     mutationFn: (b: string) =>
       api.ops.pushRepoMirror({ params: { id: project.id, repo: r.id, mirror: mirror.name }, body: { branch: b } }),
-    onSuccess: (_res, b) => {
+    onSuccess: (res, b) => {
       void qc.invalidateQueries({ queryKey: ['mirror-jobs', project.id] });
-      onClose(b);
+      onClose({ jobId: res.job_id, branch: b });
     },
   });
   const b = branch.trim();
@@ -486,11 +546,93 @@ function PushDialog({
             ))}
           </datalist>
         </label>
-        <p className="[overflow-wrap:anywhere]">
-          {`A job scans the new commits for secrets, then pushes ${b || 'the branch'} to ${mirror.url} without force.`}
-        </p>
+        <p className="[overflow-wrap:anywhere]">{pushMirrorText(mirror, b)}</p>
         {push.error ? <ErrorLine>{errorMessage(push.error)}</ErrorLine> : null}
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * The question before a diverged mirror branch is overwritten (VM-2831): both heads and the commits that are lost. It
+ * sends the mirror head shown here (`reset_from`), so the master refuses when somebody pushed to the mirror since.
+ */
+export function ResetMirrorDialog({
+  project,
+  repo: r,
+  mirror,
+  diverged: d,
+  onClose,
+  initialError = null,
+}: {
+  project: Pick<Project, 'id'>;
+  repo: Pick<Repo, 'id' | 'name'>;
+  mirror: Pick<RepoMirror, 'name' | 'url'>;
+  diverged: MirrorDivergence;
+  /** With the id of the queued push. */
+  onClose: (jobId?: string) => void;
+  /** For tests: a failed request. */
+  initialError?: unknown;
+}) {
+  const qc = useQueryClient();
+  const reset = useMutation({
+    mutationFn: () =>
+      api.ops.pushRepoMirror({
+        params: { id: project.id, repo: r.id, mirror: mirror.name },
+        body: { branch: d.branch, reset_from: d.mirror_sha },
+      }),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['mirror-jobs', project.id] });
+      onClose(res.job_id);
+    },
+  });
+  const more = d.dropped_count - d.dropped.length;
+  const head = (label: string, sha: string) => (
+    <div className="flex min-w-0 flex-wrap gap-x-2">
+      <dt className="w-[130px] shrink-0 text-tx3">{label}</dt>
+      <dd className={`min-w-0 text-tx ${mono}`} title={sha}>
+        {sha.slice(0, 12)}
+      </dd>
+    </div>
+  );
+  return (
+    <ConfirmDialog
+      title={`Reset ${d.branch} on ${mirror.name}?`}
+      action={`Reset and lose ${commits(d.dropped_count)}`}
+      pending={reset.isPending}
+      error={reset.error ?? initialError}
+      onConfirm={() => reset.mutate()}
+      onClose={() => onClose()}
+    >
+      <div className="flex min-w-0 flex-col gap-3">
+        <p>{`VibeMachine overwrites ${d.branch} on ${mirror.url} with ${d.branch} of ${r.name}.`}</p>
+        <dl className="flex flex-col gap-1 text-[12px]">
+          {head('On the mirror', d.mirror_sha)}
+          {head(`${r.name}, last push`, d.sha)}
+        </dl>
+        <div>
+          <p className="font-semibold text-tx">{`Lost from the mirror: ${commits(d.dropped_count)}`}</p>
+          <ul aria-label="Commits that are lost" className="mt-1 flex flex-col divide-y divide-bd text-[12px]">
+            {d.dropped.map((c) => (
+              <li key={c.sha} className="flex min-w-0 flex-col py-1.5">
+                <span className="text-tx">{c.subject || '(no message)'}</span>
+                <span className="text-tx3">
+                  <span className="font-mono">{c.sha.slice(0, 12)}</span>
+                  {` · ${c.author || 'unknown author'} · ${c.date.slice(0, 10)}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {more > 0 ? <p className="mt-1 text-[12px] text-tx3">{`… and ${commits(more)} more.`}</p> : null}
+          <Link to={`/activity/jobs?job=${d.job_id}`} className="text-[12px] text-blue hover:underline">
+            Job log of the failed push
+          </Link>
+        </div>
+        <p className="text-[12px] text-tx3">
+          To keep them, push them to the source first. If somebody pushes to the mirror before the reset, it stops and
+          the new commits show here.
+        </p>
+      </div>
+    </ConfirmDialog>
   );
 }

@@ -4,29 +4,31 @@
  * mean, by type) and per day as a trend, and tasks done / verified / merged per day.
  */
 import { EntityLink } from '../../ui/EntityLink.js';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UsageEfficiency, WasteReason } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { tokens, usd } from '../../ui/format.js';
 import { CsvButton, csvName } from '../../ui/csv.js';
-import { Card, CardHeader, Kpi, ModePill, Note } from '../../ui/kit.js';
+import { Kpi, Card, CardHeader, ModePill, Note, QueryLoadError } from '../../ui/kit.js';
 import { useKitMode } from '../../ui/simple.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
-import { Delta, windowQuery, type UsageWindow } from './period.js';
+import { Delta, movingWindow, windowQuery, type UsageWindow } from './period.js';
 import { shareLabel, type PeriodProps } from './SpendSection.js';
 
 export const efficiencyKey = (win: UsageWindow, project: string | null) =>
   ['usage', 'efficiency', win.since, win.until, project] as const;
 
 function useEfficiency(win: UsageWindow, project: string | null) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: efficiencyKey(win, project),
     queryFn: () =>
       api.ops.getUsageEfficiency({
         query: { ...windowQuery(win), ...(project ? { project } : {}) },
       }) as Promise<UsageEfficiency>,
+    ...movingWindow<UsageEfficiency>(client, win, project),
   });
 }
 
@@ -53,9 +55,9 @@ export function costPerDone(d: Pick<Day, 'work_usd' | 'done'>): number | null {
   return d.done > 0 ? d.work_usd / d.done : null;
 }
 
-/** `Nov 25` from `2026-11-25` (UTC days). */
+/** `25 Nov` from `2026-11-25` (UTC days). */
 export function dayLabel(day: string): string {
-  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 }
 
 /** Points of a line over the days (x = day centre); null values break it into segments. */
@@ -196,7 +198,7 @@ export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps)
   // The previous period of the same length, for the deltas (VM-1012).
   const before = useEfficiency(prev, project).data;
   const e = q.data;
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !e) return <QueryLoadError what="the efficiency figures" q={q} />;
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label="Efficiency" data-testid="usage-efficiency">
       <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
@@ -220,9 +222,12 @@ export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps)
       </div>
       {e ? (
         <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
-          <Trend e={e} slug={slug} />
+          {/* Run ends fills the room under Per day beside the longer Wasted spend (VM-2777). */}
+          <div className="flex min-w-0 flex-col gap-3">
+            <Trend e={e} slug={slug} />
+            <RunEnds e={e} />
+          </div>
           <Wasted e={e} slug={slug} />
-          <RunEnds e={e} />
         </div>
       ) : null}
     </section>
@@ -252,7 +257,7 @@ export function EfficiencyDetails({ win, prev, vs, slug, project, lead }: Period
         <WastedKpi e={e} before={before} vs={vs} label="Spent on failed work" />
         <CostPerTaskKpi e={e} before={before} vs={vs} label="Average cost of a finished task" />
       </div>
-      {q.error ? <Note tone="red">{errorMessage(q.error)}</Note> : null}
+      {q.error && !e ? <QueryLoadError what="the efficiency figures" q={q} /> : null}
       {e ? (
         <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
           <Trend e={e} slug={slug} />
@@ -611,6 +616,6 @@ function RunEnds({ e }: { e: UsageEfficiency }) {
   );
 }
 
-const TH = 'px-2 py-1.5 text-start text-[12px] font-medium text-tx3';
+const TH = 'px-2 py-1.5 text-[12px] font-medium text-tx3';
 const TD = 'px-2 py-1.5 align-middle';
 const NUM = 'text-right font-mono tabular-nums';

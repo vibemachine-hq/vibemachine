@@ -16,9 +16,11 @@ export interface ControllerPendingInput {
   created_at?: string;
   /** The global controller chat it goes to (VM-2120); null/absent = the main chat. */
   chat_id?: string | null;
+  /** The channel it came through (VM-2339). */
+  via?: string | null;
 }
 
-export type ControllerPendingRow = ControllerPendingMessage & { owner_noted: boolean };
+export type ControllerPendingRow = ControllerPendingMessage & { owner_noted: boolean; via: string | null };
 
 export function controllerPendingRepository({ db, newId, now }: RepoContext) {
   return {
@@ -37,6 +39,7 @@ export function controllerPendingRepository({ db, newId, now }: RepoContext) {
           owner_noted: false,
           created_at: input.created_at ?? now(),
           chat_id: input.chat_id ?? null,
+          via: input.via ?? null,
         })
         .returning()
         .get();

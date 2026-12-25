@@ -1,7 +1,7 @@
 // Task 206 (security): nothing a run can write in its session repos may be executed or trusted by the node on the
 // host. The run owns its session `.git` (config, hooks, refs, alternates); nothing node-owned is mounted (VM-955).
 import { execFile, execFileSync } from 'node:child_process';
-import { appendFile, chmod, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -228,5 +228,29 @@ describe('workspace isolation against a hostile run (task 206)', () => {
       await rm(tmp, { recursive: true, force: true });
       tmp = await mkdtemp(join(tmpdir(), 'vibem-ws-iso-'));
     }
+  });
+
+  it('hooks linked from the repo do not keep the work of the run from being pushed (VM-2409)', async () => {
+    const { wm, repo, common, origin, p } = await preparedRun();
+    await mkdir(join(common, 'hooks'), { recursive: true });
+    await symlink('../../scripts/pre-commit', join(common, 'hooks', 'pre-commit'));
+    const head = git(p.dir, 'rev-parse', 'HEAD');
+    await wm.commits('demo', 'RUN1', repo, 'vibem/run-RUN1', p.repos[0]!.base);
+    await wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1');
+    expect(git(origin, 'rev-parse', 'vibem/run-RUN1')).toBe(head);
+    // The node's view of the session repo is gone; only the staging repo stays.
+    expect(await readdir(join(tmp, 'nodes', 'demo', 'sessions', 'RUN1', 'push'))).toEqual(['workspace.git']);
+  });
+
+  it('a ref that leads to a linked hook is not followed (VM-2409)', async () => {
+    const { wm, repo, common, origin, p } = await preparedRun();
+    // Outside the session: a file naming a commit the session has, so following the link would push the branch.
+    const outside = join(tmp, 'outside-ref');
+    await writeFile(outside, `${git(p.dir, 'rev-parse', 'HEAD')}\n`);
+    await mkdir(join(common, 'hooks'), { recursive: true });
+    await symlink(outside, join(common, 'hooks', 'x'));
+    await writeFile(join(common, 'refs', 'heads', 'vibem', 'run-RUN1'), 'ref: hooks/x\n');
+    await expect(wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1')).rejects.toThrow();
+    expect(git(origin, 'branch', '--list', 'vibem/run-RUN1')).toBe('');
   });
 });

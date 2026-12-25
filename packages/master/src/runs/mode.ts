@@ -23,6 +23,7 @@ import {
   type ReviewQueue,
 } from '../tasks/review-gate.js';
 import { projectCycles } from '../tasks/cycles.js';
+import { isVariantRun } from '../tasks/design-variants.js';
 import { gateHoldRun } from './merge.js';
 
 export interface ModeInput {
@@ -187,14 +188,16 @@ const emptyInput = (now: number): Omit<ModeInput, 'cycle'> => ({
 /**
  * A dev, merge or test run kept idle on a usage limit (VM-1677; `isLimitKept` without its soft-stopped ones): it is the
  * same run and keeps its tasks, so the project's own rules (direct phases, `max_dev_runs`, lanes, the pause drain)
- * count it as active; cluster and node slots do not until it resumes (VM-2035).
+ * count it as active; cluster and node slots do not until it resumes (VM-2035). Not while it steps aside for the other
+ * provider (`stamps.limit_aside`, VM-2328).
  */
 export function isKeptWorkRun(r: Pick<Run, 'status' | 'mode' | 'takeover' | 'stamps'>): boolean {
   return (
     r.status === 'idle' &&
     (r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test') &&
     r.takeover !== true &&
-    !r.stamps?.soft_stop
+    !r.stamps?.soft_stop &&
+    !r.stamps?.limit_aside
   );
 }
 
@@ -202,8 +205,10 @@ export function isKeptWorkRun(r: Pick<Run, 'status' | 'mode' | 'takeover' | 'sta
 export function directRuns(repos: Pick<Repositories, 'runs'>, projectId: string): DirectRuns {
   const work = repos.runs
     .list({ project_id: projectId })
-    // Pipeline agent step runs (VM-1190) are no phase of the loop (VM-2036).
-    .filter((r) => (r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test') && !r.pipeline_step);
+    // Pipeline agent step runs (VM-1190) and design variant runs are no phase of the loop (VM-2036, VM-2302).
+    .filter(
+      (r) => (r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test') && !r.pipeline_step && !isVariantRun(r),
+    );
   const active = { dev: 0, merge: 0, test: 0 };
   for (const r of work) {
     if (r.status === 'queued' || r.status === 'starting' || r.status === 'running' || isKeptWorkRun(r)) {

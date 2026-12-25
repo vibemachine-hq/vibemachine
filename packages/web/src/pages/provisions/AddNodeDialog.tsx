@@ -23,10 +23,11 @@ import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
-import { clock } from '../../ui/format.js';
+import { fullTime, until } from '../../ui/format.js';
+import { useSimple } from '../../ui/uiMode.js';
 import { AddAccountDialog } from '../AccountAdd.js';
-import { joinTokensQuery, NotJoinedHints, notJoinedYet } from '../JoinTokensCard.js';
-import { useNow } from '../../ui/activity.js';
+import { NotJoinedHints, notJoinedYet, useTokenEnd } from '../JoinTokensCard.js';
+import { useNow } from '../../lib/pageClock.js';
 import { loginConfirmed } from '../AccountLogins.js';
 
 type Method = 'autonomous' | 'manual';
@@ -148,7 +149,8 @@ export function CommandBlock({
 }: {
   text: string;
   label: string;
-  wrap?: 'anywhere' | 'words';
+  /** `whole`: no break inside a word, not at its hyphens either (`--no-deps`), for commands that are typed off the screen. */
+  wrap?: 'anywhere' | 'words' | 'whole';
 }) {
   const [copied, copy] = useCopied();
   const id = useId();
@@ -157,9 +159,15 @@ export function CommandBlock({
       <pre
         id={id}
         aria-label={label}
-        className={`overflow-x-auto whitespace-pre-wrap ${wrap === 'words' ? 'break-words' : 'break-all'} rounded-md border border-[#2A303A] bg-[#0B0D10] px-3 py-2.5 pr-12 font-mono text-[12px] leading-relaxed text-[#D7DBE0]`}
+        className={`overflow-x-auto whitespace-pre-wrap ${wrap === 'anywhere' ? 'break-all' : 'break-words'} rounded-md border border-[#2A303A] bg-[#0B0D10] px-3 py-2.5 pr-12 font-mono text-[12px] leading-relaxed text-[#D7DBE0]`}
       >
-        {text}
+        {wrap === 'whole'
+          ? text.split(/(\s+)/).map((word, i) => (
+              <span key={i} className={i % 2 ? undefined : 'whitespace-nowrap'}>
+                {word}
+              </span>
+            ))
+          : text}
       </pre>
       <button
         type="button"
@@ -182,13 +190,90 @@ function Section({ n, title, children }: { n: number; title: string; children: R
   );
 }
 
+/** How long a line can be valid (VM-2830), in seconds; the first is the default. */
+export const VALID_FOR = { '1 hour': 3600, '1 day': 24 * 3600, '7 days': 7 * 24 * 3600 } as const;
+export type ValidFor = keyof typeof VALID_FOR;
+const VALID_OPTIONS = Object.keys(VALID_FOR) as ValidFor[];
+
+/** The master gives a bootstrap line one hour at most (SPEC §17.36): it is fetched over plain HTTP and runs as root. */
+const BOOTSTRAP_LIMIT = 'A bootstrap line is valid for 1 hour at most, because it gives root on the machine.';
+
+function ValidForField({
+  value,
+  onChange,
+  limit,
+}: {
+  value: ValidFor;
+  onChange: (v: ValidFor) => void;
+  /** Why only one hour can be chosen. */
+  limit?: string;
+}) {
+  return (
+    <div className="flex w-full flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-[12px] text-tx2">Valid for</span>
+        <Segmented
+          label="Valid for"
+          value={value}
+          options={VALID_OPTIONS}
+          onChange={onChange}
+          {...(limit ? { unavailable: { '1 day': limit, '7 days': limit } } : {})}
+        />
+      </div>
+      {limit ? <p className="text-[12px] text-tx3">{limit}</p> : null}
+    </div>
+  );
+}
+
+/** Whether a line with this expiry can no longer be used. */
+export const lineExpired = (expiresAt: string | null, now: number) =>
+  expiresAt !== null && Date.parse(expiresAt) <= now;
+
+/** "Valid until 24 Dec 2026, 14:05 (in 60 min)". */
+export function validUntil(expiresAt: string | null, now: number): string {
+  return expiresAt === null
+    ? 'Valid until it is used'
+    : `Valid until ${fullTime(expiresAt)} (${until(expiresAt, now)})`;
+}
+
+/** In place of a line that ran out or was revoked: which of the two, and a new one with the same name and validity. */
+export function ExpiredLine({
+  what,
+  expiresAt,
+  pending,
+  onRenew,
+}: {
+  what: 'bootstrap line' | 'join command';
+  /** When it ran out; null = its token was revoked (VM-2569). */
+  expiresAt: string | null;
+  pending: boolean;
+  onRenew: () => void;
+}) {
+  return (
+    <div role="status" data-testid="line-expired" className="flex flex-wrap items-center gap-2 text-[13px]">
+      <p className="min-w-0 flex-1 basis-48 text-yellow">
+        {expiresAt === null
+          ? `The token of this ${what} was revoked.`
+          : `This ${what} expired on ${fullTime(expiresAt)}.`}{' '}
+        It no longer works.
+      </p>
+      <Button kind="primary" disabled={pending} onClick={onRenew}>
+        Create a new one
+      </Button>
+    </div>
+  );
+}
+
 const nameInput =
   'h-8 min-w-[min(100%,12rem)] flex-1 rounded-md border border-bd bg-s1 px-2 text-[13px] placeholder:text-tx3 hover:border-tx3 max-md:h-11 max-md:text-[16px]';
 
 function Autonomous({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const simple = useSimple();
+  const now = useNow();
   const [name, setName] = useState('');
+  const [valid, setValid] = useState<ValidFor>('1 hour');
   // Probes that existed before the line was made: the new machine is the probe that is not among them.
   const [known, setKnown] = useState<Set<string> | null>(null);
   const create = useMutation({
@@ -196,7 +281,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
       const before = await api.ops.listProbes({ query: { limit: 100 } });
       setKnown(new Set((before.items as Probe[]).map((p) => p.id)));
       return api.ops.createProvisionToken({
-        body: name.trim() ? { name: name.trim() } : {},
+        body: { ...(name.trim() ? { name: name.trim() } : {}), expires_in_s: VALID_FOR[valid] },
       }) as Promise<ProvisionTokenCreated>;
     },
   });
@@ -212,6 +297,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
         .filter((p) => !known?.has(p.id))
         .sort((a, b) => Number(b.name === created.name) - Number(a.name === created.name))[0]
     : undefined;
+  const expired = !!created && !arrived && lineExpired(created.expires_at, now);
   const open = (s: ProvisionSession) => {
     onClose();
     void navigate(`/nodes/provisions/${s.id}`);
@@ -270,6 +356,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Name (optional)"
+              data-discard-ok
               aria-label="Machine name"
               maxLength={100}
               className={nameInput}
@@ -277,7 +364,15 @@ function Autonomous({ onClose }: { onClose: () => void }) {
             <Button kind="primary" type="submit" disabled={create.isPending}>
               Create bootstrap line
             </Button>
+            {simple ? null : <ValidForField value={valid} onChange={setValid} limit={BOOTSTRAP_LIMIT} />}
           </form>
+        ) : expired ? (
+          <ExpiredLine
+            what="bootstrap line"
+            expiresAt={created.expires_at}
+            pending={create.isPending}
+            onRenew={() => create.mutate()}
+          />
         ) : (
           <>
             <CommandBlock text={bootstrapLine(origin, created.bootstrap_path)} label="bootstrap line" />
@@ -286,14 +381,14 @@ function Autonomous({ onClose }: { onClose: () => void }) {
               <Note tone="red">{certWarning(origin, created.cert_hosts)}</Note>
             ) : null}
             <p className="text-[12px] text-tx3">
-              One-time · for “{created.name}” · expires {clock(created.expires_at)} · checks the master CA{' '}
+              {validUntil(created.expires_at, now)} · one-time · for “{created.name}” · checks the master CA{' '}
               <span className="break-all font-mono">{created.ca_fingerprint}</span>
             </p>
           </>
         )}
         {create.error ? <Note tone="red">{errorMessage(create.error)}</Note> : null}
       </Section>
-      {created ? (
+      {created && !expired ? (
         <Section n={3} title="The machine">
           {!arrived ? (
             <p className="flex items-center gap-2 text-[13px] text-tx2" role="status">
@@ -370,13 +465,19 @@ export const QEMU_CHECK = [
 ].join('\n');
 
 /**
- * Whether the node of the created token joined (task VM-2196): the token leaves the unused list when it does. After a
- * few minutes without it, "not joined yet" with what to check on the machine.
+ * Whether the node of the created token joined (task VM-2196). After a few minutes without it, "not joined yet" with
+ * what to check on the machine.
  */
-export function JoinProgress({ created, masterUrl }: { created: NodeJoinTokenCreated; masterUrl: string }) {
-  const q = useQuery({ ...joinTokensQuery, refetchInterval: 10_000 });
+export function JoinProgress({
+  created,
+  joined,
+  masterUrl,
+}: {
+  created: Pick<NodeJoinTokenCreated, 'token'>;
+  joined: boolean;
+  masterUrl: string;
+}) {
   const now = useNow(15_000);
-  const joined = q.data !== undefined && !q.data.some((t) => t.id === created.token.id);
   if (joined) {
     return (
       <p role="status" className="text-[12px]" style={{ color: 'var(--green)' }}>
@@ -403,16 +504,23 @@ export function JoinProgress({ created, masterUrl }: { created: NodeJoinTokenCre
 
 function Manual() {
   const qc = useQueryClient();
+  const simple = useSimple();
+  const now = useNow();
   const [name, setName] = useState('');
+  const [valid, setValid] = useState<ValidFor>('1 hour');
   const create = useMutation({
     mutationFn: () =>
       api.ops.createNodeJoinToken({
-        body: name.trim() ? { name: name.trim() } : {},
+        body: { ...(name.trim() ? { name: name.trim() } : {}), expires_in_s: VALID_FOR[valid] },
       }) as Promise<NodeJoinTokenCreated>,
     // The Nodes page lists unused join tokens (task VM-186).
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['tokens'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['tokens'] }),
   });
   const created = create.data;
+  const end = useTokenEnd(created?.token);
+  const joined = end === 'joined';
+  const revoked = end === 'revoked';
+  const over = !!created && !joined && (revoked || lineExpired(created.token.expires_at, now));
   const origin = typeof window === 'undefined' ? 'http://master:3100' : window.location.origin;
   return (
     <div className="flex flex-col gap-4">
@@ -434,6 +542,7 @@ function Manual() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Token name (optional)"
+              data-discard-ok
               aria-label="Token name"
               maxLength={100}
               className={nameInput}
@@ -441,10 +550,18 @@ function Manual() {
             <Button kind="primary" type="submit" disabled={create.isPending}>
               Create join token
             </Button>
+            {simple ? null : <ValidForField value={valid} onChange={setValid} />}
           </form>
+        ) : over ? (
+          <ExpiredLine
+            what="join command"
+            expiresAt={revoked ? null : created.token.expires_at}
+            pending={create.isPending}
+            onRenew={() => create.mutate()}
+          />
         ) : (
           <p className="text-[12px] text-tx3">
-            One-time · expires {created.token.expires_at ? clock(created.token.expires_at) : 'never'}
+            {joined ? 'Used' : `${validUntil(created.token.expires_at, now)} · one-time`}
             {created.ca_fingerprint ? (
               <>
                 {' '}
@@ -457,14 +574,14 @@ function Manual() {
         )}
         {create.error ? <Note tone="red">{errorMessage(create.error)}</Note> : null}
       </Section>
-      {created ? (
+      {created && !over ? (
         <Section n={2} title="Run on the new machine">
           <CommandBlock text={manualCommand(origin, created)} label="join command" wrap="words" />
           {joinWarning(origin, created) ? <Note tone="yellow">{joinWarning(origin, created)}</Note> : null}
-          <JoinProgress created={created} masterUrl={joinMasterUrl(origin, created)} />
+          <JoinProgress created={created} joined={joined} masterUrl={joinMasterUrl(origin, created)} />
         </Section>
       ) : null}
-      {created ? (
+      {created && !over ? (
         <Section n={3} title="Optional: foreign-architecture test containers">
           <p className="text-[13px] text-tx2">
             Recommended: QEMU emulation lets runs test linux/amd64 containers on an arm64 machine (and the other way
@@ -498,9 +615,21 @@ export function AddNodeDialog({ onClose }: { onClose: () => void }) {
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
   });
   const usable = accounts.data ? accounts.data.some((a) => a.enabled !== false && loginConfirmed(a)) : null;
-  const method = picked ?? defaultMethod(usable);
+  // Chosen once, when the accounts are known: a later change of them does not take the method away (VM-2569).
+  const [opened, setOpened] = useState<Method | null>(usable === null ? null : defaultMethod(usable));
+  if (opened === null && usable !== null) setOpened(defaultMethod(usable));
+  const method = picked ?? opened ?? defaultMethod(usable);
+  // A method once shown stays mounted: its one-time line is not shown again by the master.
+  const [seen, setSeen] = useState<readonly Method[]>([method]);
+  if (!seen.includes(method)) setSeen([...seen, method]);
   return (
-    <Dialog title="Add node" onClose={onClose} wide anchor="top" actions={<Button onClick={onClose}>Close</Button>}>
+    <Dialog
+      title="Add node"
+      onClose={onClose}
+      size="wide"
+      anchor="top"
+      actions={<Button onClick={onClose}>Close</Button>}
+    >
       <div className="flex flex-col gap-4">
         <Segmented
           label="Method"
@@ -518,7 +647,16 @@ export function AddNodeDialog({ onClose }: { onClose: () => void }) {
             <Button onClick={() => setAdding(true)}>Add account</Button>
           </div>
         ) : null}
-        {method === 'autonomous' ? <Autonomous onClose={onClose} /> : <Manual />}
+        {seen.includes('autonomous') ? (
+          <div hidden={method !== 'autonomous'}>
+            <Autonomous onClose={onClose} />
+          </div>
+        ) : null}
+        {seen.includes('manual') ? (
+          <div hidden={method !== 'manual'}>
+            <Manual />
+          </div>
+        ) : null}
       </div>
       {adding ? <AddAccountDialog onClose={() => setAdding(false)} /> : null}
     </Dialog>

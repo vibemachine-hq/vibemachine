@@ -346,7 +346,7 @@ export class AccountService {
   markChecked(accountId: string, tested?: string): void {
     const account = this.opts.repos.accounts.get(accountId);
     if (!account || account.state === 'invalid' || this.replacedSince(account, tested)) return;
-    this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() });
+    this.opts.repos.accounts.record(account.id, { checked_at: new Date(this.now()).toISOString() });
   }
 
   create(input: AccountCreate, actor: string, checked = false): Account {
@@ -372,7 +372,7 @@ export class AccountService {
         ...(input.color !== undefined ? { color: input.color } : {}),
       });
       const saved = checked
-        ? (this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() }) ?? account)
+        ? (this.opts.repos.accounts.record(account.id, { checked_at: new Date(this.now()).toISOString() }) ?? account)
         : account;
       this.opts.events?.publish({
         type: 'account.created',
@@ -452,7 +452,7 @@ export class AccountService {
       });
       // Back to ok (all node logins too): its open re-login items have nothing left to ask.
       if (patch.state === 'ok') {
-        for (const item of this.health.openWith(reloginKey(account.id))) {
+        for (const item of this.health.episodesWith(reloginKey(account.id))) {
           this.health.resolve(item.dedup_key!, `set back to ok by ${actor}`);
         }
       }
@@ -587,13 +587,23 @@ export class AccountService {
     });
   }
 
-  delete(account: Account, actor: string): void {
-    this.atomic(() => {
+  /** Deletes the account; returns the names of the secrets that went with it. */
+  delete(account: Account, actor: string): string[] {
+    return this.atomic(() => {
+      const deleted: string[] = [];
+      // Deleting it clears `account_id` of its runs: sessions that may still be resumed remember it (VM-2330).
+      for (const status of ['queued', 'starting', 'running', 'idle'] as const) {
+        for (const run of this.opts.repos.runs.list({ status })) {
+          if (run.account_id === account.id) {
+            this.opts.repos.runs.update(run.id, { stamps: { account_removed: account.name } });
+          }
+        }
+      }
       this.opts.repos.accounts.delete(account.id);
       // A secret the account created for itself (task 527) goes with it unless another account uses it.
       const s = account.secret;
       if (s?.startsWith(ACCOUNT_SECRET_PREFIX) && !this.opts.repos.accounts.list().some((a) => a.secret === s)) {
-        this.opts.vault?.delete(s);
+        if (this.opts.vault?.delete(s)) deleted.push(s);
       }
       this.opts.events?.publish({
         type: 'account.deleted',
@@ -601,6 +611,7 @@ export class AccountService {
         summary: `account ${account.name} deleted`,
         data: { id: account.id, name: account.name },
       });
+      return deleted;
     });
   }
 
@@ -732,6 +743,34 @@ export class AccountService {
       });
     }
     return changed;
+  }
+
+  /**
+   * The owner deleted the logins `removed` (directory names: account ULID or name) on a node (VM-2830): the accounts
+   * leave its list and forget the login's state there, which would else still say "ok" or "invalid".
+   */
+  nodeLoginsWiped(nodeId: string, removed: readonly string[]): void {
+    const gone = new Set(removed);
+    for (const account of this.opts.repos.accounts.list()) {
+      if (account.secret || !(gone.has(account.id) || gone.has(account.name))) continue;
+      if (!account.nodes.includes(nodeId) && !account.node_states[nodeId]) continue;
+      const node_states = { ...account.node_states };
+      delete node_states[nodeId];
+      this.atomic(() => {
+        const nodes = account.nodes.filter((n) => n !== nodeId);
+        const updated = this.opts.repos.accounts.update(account.id, { nodes, node_states })!;
+        this.opts.events?.publish({
+          type: 'account.updated',
+          actor: 'owner',
+          node_id: nodeId,
+          summary: `account ${account.name} no longer logged in on node ${nodeId}`,
+          data: { account: updated, fields: ['nodes', 'node_states'] } as unknown as JsonObject,
+        });
+        if (account.node_states[nodeId]?.state === 'invalid') {
+          this.health.resolve(reloginKey(account.id, nodeId), 'its login was deleted from the node');
+        }
+      });
+    }
   }
 
   /**
@@ -982,7 +1021,7 @@ export class AccountService {
       const base = fresh ? { ...EMPTY_WINDOW, window_start: start } : w;
       return addTo(base, delta);
     };
-    this.opts.repos.accounts.update(accountId, {
+    this.opts.repos.accounts.record(accountId, {
       usage_windows: {
         five_hour: add(account.usage_windows.five_hour, USAGE_WINDOWS.five_hour.spanMs, 'five_hour'),
         weekly: add(account.usage_windows.weekly, USAGE_WINDOWS.weekly.spanMs, 'weekly'),
@@ -1062,7 +1101,7 @@ export class AccountService {
         moved = true;
       }
       if (moved) {
-        this.opts.repos.accounts.update(account.id, { usage_windows: next });
+        this.opts.repos.accounts.record(account.id, { usage_windows: next });
         changed.push(account.name);
       }
     }
@@ -1166,7 +1205,8 @@ export class AccountService {
   observe(run: Pick<Run, 'id' | 'account_id' | 'project_id' | 'node_id'>, ev: AgentEvent): void {
     if (!run.account_id) return;
     if (ev.kind === 'result') {
-      this.nodeLoginOk(run);
+      // A failed session may never have reached the provider: it proves nothing about the login (VM-2289).
+      if (ev.ok) this.nodeLoginOk(run);
       // A successful result proves the limit is gone (task VM-452); an error result says nothing about it. Not while
       // the provider still reports a full window (VM-738): a late result of a run that finished before the limit.
       // A sibling run's result proves nothing either (VM-1796): its turn may have ended just before the limit.
@@ -1255,7 +1295,7 @@ export class AccountService {
     const byName = new Map((account.provider_limits?.windows ?? []).map((w) => [w.name, w]));
     for (const w of reported) byName.set(w.name, w);
     const providerLimits = { windows: [...byName.values()], updated_at: new Date(this.now()).toISOString() };
-    const updated = this.opts.repos.accounts.update(accountId, {
+    const updated = this.opts.repos.accounts.record(accountId, {
       provider_limits: providerLimits,
       ...this.realignedWindows(account, providerLimits),
     });
@@ -1304,7 +1344,7 @@ export class AccountService {
       }
       const current = account.node_states[nodeId];
       if (current?.state === 'invalid') return; // only a re-login clears a refusal
-      this.opts.repos.accounts.update(account.id, {
+      this.opts.repos.accounts.record(account.id, {
         node_states: {
           ...account.node_states,
           [nodeId]: {
@@ -1362,7 +1402,7 @@ export class AccountService {
 
   /**
    * A session authenticated: remember it for the node login (`last_ok_at`), or for a vault account its `checked_at`
-   * (VM-2189; once an hour at most, so every result does not bump the account's version).
+   * (VM-2189; once an hour at most).
    */
   private nodeLoginOk(run: Pick<Run, 'id' | 'account_id' | 'node_id'>): void {
     const account = this.opts.repos.accounts.get(run.account_id!);
@@ -1370,14 +1410,14 @@ export class AccountService {
     if (account.secret !== null) {
       const last = account.checked_at ? Date.parse(account.checked_at) : 0;
       if (account.state !== 'invalid' && this.now() - last > 3_600_000) {
-        this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() });
+        this.opts.repos.accounts.record(account.id, { checked_at: new Date(this.now()).toISOString() });
       }
       return;
     }
     if (!run.node_id) return;
     const current = account.node_states[run.node_id];
     if (current?.state === 'invalid') return; // a stale result must not hide a refusal; re-login clears it
-    this.opts.repos.accounts.update(account.id, {
+    this.opts.repos.accounts.record(account.id, {
       node_states: {
         ...account.node_states,
         [run.node_id]: { state: 'ok', reason: null, invalid_at: null, last_ok_at: new Date(this.now()).toISOString() },

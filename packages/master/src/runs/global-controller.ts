@@ -363,6 +363,8 @@ export class GlobalController {
   /**
    * `POST /controller/chats` (VM-2120): a new chat — its own provider session, started with `text` when given. At most
    * {@link CONTROLLER_CHAT_LIMIT} open chats, the main one included: another is refused (409 `chat_limit`).
+   * A first message held for the usage limit waits in the chat; one refused for any other reason leaves no chat
+   * behind (VM-2397).
    */
   async openChat(
     body: { title?: string | undefined; text?: string | undefined },
@@ -381,7 +383,21 @@ export class GlobalController {
     }
     const title = body.title?.trim() || chatTitle(body.text) || `Chat ${open.length + 2}`;
     const row = store.create({ project_id: project.id, title, created_by: actor });
-    if (body.text) await this.say(body.text, actor, [], { chat: row.id });
+    if (body.text) {
+      try {
+        await this.say(body.text, actor, [], { chat: row.id });
+      } catch (err) {
+        const held = (this.opts.repos.controllerPending?.list(project.id, row.id).length ?? 0) > 0;
+        const queued = (err as { details?: { reason?: string } }).details?.reason === 'controller_queued';
+        if (!(held && queued)) {
+          // Another client may have written in the listed chat meanwhile: then it stays.
+          const { runs } = this.opts;
+          const used = held || !!(runs.lastController?.(project, row.id) ?? runs.controllerOf(project, row.id));
+          if (!used) store.remove(row.id);
+          throw err;
+        }
+      }
+    }
     return this.chats().items.find((c) => c.id === row.id)!;
   }
 
@@ -398,16 +414,19 @@ export class GlobalController {
     const project = this.project()!;
     const before = this.chats().items.find((c) => c.id === id)!;
     const current = this.opts.runs.controllerOf(project, id);
+    let ending: Promise<unknown> | undefined;
     if (current && !ENDED_RUN_STATUSES.has(current.status)) {
-      if (current.status === 'running' || current.status === 'idle') {
-        await this.opts.runs.controllerRefresh(project, actor, id);
-      } else {
-        await this.opts.runs.stop?.(current, actor, 'its chat was closed');
-      }
+      ending =
+        current.status === 'running' || current.status === 'idle'
+          ? this.opts.runs.controllerRefresh(project, actor, id)
+          : this.opts.runs.stop?.(current, actor, 'its chat was closed');
     }
+    // Closed before the node has answered (VM-2363): an answer that comes in meanwhile goes to the main chat instead of
+    // starting a session in this one.
+    this.opts.repos.controllerChats?.close(id!);
+    await ending;
     const pending = this.opts.repos.controllerPending;
     pending?.delete(pending.list(project.id, id).map((m) => m.id));
-    this.opts.repos.controllerChats?.close(id!);
     return { ...before, run_id: null, status: null };
   }
 
@@ -434,7 +453,12 @@ export class GlobalController {
     text: string,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { meta?: JsonObject; hold_if_unavailable?: boolean; chat?: string | null; orMain?: boolean } = {},
+    opts: {
+      meta?: JsonObject;
+      hold_if_unavailable?: boolean | 'starting';
+      chat?: string | null;
+      orMain?: boolean;
+    } = {},
   ): Promise<Run> {
     const { chat, orMain, ...rest } = opts;
     const id = this.chatOf(chat, { orMain: orMain ?? false });

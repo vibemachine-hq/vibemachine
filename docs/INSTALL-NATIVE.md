@@ -13,7 +13,8 @@ nightly's own tag; VM-1848), which install.sh pulls before it starts them when D
 install time or in the settings file names another one.
 It needs `git` (the built-in git provider and the runs' clones): install.sh installs it with the system's package
 manager when it is missing (`apt-get`, `dnf`, `yum`, `zypper`, `apk`, `pacman`) or stops and names the command to run
-(VM-1849); nothing else is installed.
+(VM-1849); nothing else is installed. Projects that keep files in Git LFS also need `git-lfs` on their nodes: without it
+the node refuses to push a run's branch that adds such files (VM-2410).
 
 ## One line (recommended)
 
@@ -32,7 +33,8 @@ master's Nodes › Add node). `--port`, `--user`, `--allow-root-runs`, `--memory
 Runs go into Docker containers when Docker is there: without it the one line installs Docker Engine (`apt-get install
 docker.io` on Debian and Ubuntu) and says so; `--no-docker` skips that. On other distributions install Docker Engine
 first. Without Docker runs need the host runtime (systemd transient units: weaker isolation), which starts units as
-root, so it needs `--user root --allow-root-runs` (below); the installer says so.
+root, so it needs `--user root --allow-root-runs` (below); the installer says so. See
+[Without Docker](#without-docker).
 
 Every GitHub release and nightly pre-release since v0.5.1 carries the bundles for amd64 and arm64 (their checksums
 also in `SHA256SUMS`); `.github/workflows/images.yml` cuts them from the published image (`scripts/release-bundles.sh`).
@@ -78,6 +80,40 @@ and `--prefix`, `--data`, `--etc`, `--bin`, `--systemd-dir` to move the paths be
 | Commands | `/usr/local/bin/vibem`, `vibem-master` (local admin with the master's settings), `vibem-node` |
 | Services | `vibemachine-master.service`, `vibemachine-node.service` |
 
+### The master's address for run containers
+
+The installer writes `VIBEM_RUN_MASTER_URL=http://<this machine's LAN address>:<port>` into `vibemachine.env` (VM-2906):
+run containers and other nodes reach the master and its built-in git there, as `127.0.0.1` in a container is the
+container itself. An upgrade adds it to an older install, and the master then moves repos of the built-in git that were
+stored with a loopback address to it at its next start. A value that is there is kept: change it and restart the master
+when the machine's address changes (better: give the machine a fixed address), or set the variable for `install.sh` to
+choose another one at the first install. It is not written when `VIBEM_HOST` names one address (the master uses that
+one), nor on a Mac without a running Docker, where host runs use `127.0.0.1`; run `install.sh` again after Docker is
+there.
+
+### Without Docker
+
+```sh
+curl -fsSL …/install.sh | sudo sh -s -- --native --no-docker --user root --allow-root-runs
+```
+
+A Linux machine without Docker runs sessions on the `host` runtime only, so set it for the project: `runtime.dev`,
+`runtime.test` and `runtime.merge` = `host` (VM-2711), or once in the global settings, which the global controller
+follows too (controllers and chats use `runtime.dev`).
+
+- **Run user:** the sessions run as the system user `vibem`, never as root. `install.sh` creates it with
+  `--allow-root-runs` and `--uninstall --purge` removes it; `VIBEM_HOST_RUN_USER` in the settings file names another one.
+- **Tools:** Claude Code, Codex and the other tools are installed on the machine itself, into
+  `/var/lib/vibemachine/node/tools`, with the npm the bundle carries; nothing goes into the system. The sessions also get
+  the bundle's Node.js, after the machine's own one. As soon as Docker is there, installs use the run image again.
+- **Browsers:** Playwright's Chromium needs system libraries that a server usually lacks. Its install then fails and
+  names the missing library and the command that installs them, for example
+  `sudo env PATH="/opt/vibemachine/current/node/bin:$PATH" npm exec --yes -- playwright@<version> install-deps`
+  (Debian and Ubuntu). Runs that use no browser do not need it.
+- **MCP servers from PyPI** (`uvx`) need `uv`: put its binary into `/usr/local/bin`.
+- **Not without Docker:** what runs in containers of its own, such as browser sessions, Nix packages, the sign-in to an
+  account from the web UI and the format check after a CLI update (skipped). Use an account with an API key or a token.
+
 ### Service user
 
 A new install runs its services as the system user `vibemachine` (VM-1665): `useradd --system` (BusyBox `adduser -S`
@@ -86,12 +122,12 @@ user). When Docker is installed the user joins the `docker` group, so its runs g
 later needs `install.sh` run again (it adds the group then). The host runtime starts systemd units and needs root
 services, so a `vibemachine` install has none. `--user root` installs write `VIBEM_HOST_RUNTIME=off` into the
 settings: root services start no host-runtime runs unless `--allow-root-runs` (on a first install or an upgrade; it
-removes that line), for a machine without Docker where weaker isolation is accepted.
+removes that line and creates the run user `vibem`), for a machine without Docker where weaker isolation is accepted.
 
 Upgrades keep the install's user (`install.conf`): an install made as `root` before VM-1665 stays `root` with its host
 runtime as it was. To move it to the system user, run the newer bundle's `install.sh --user vibemachine` (or `--native
 --user vibemachine` through the one line): the user is created, `/var/lib/vibemachine/master` and `…/node` are
-chowned to it, the units get `User=vibemachine`. Docker runs need the `docker` group (added when Docker is there);
+chowned to it, its group may read the settings files, the units get `User=vibemachine`. Docker runs need the `docker` group (added when Docker is there);
 host-runtime runs stop, as a service user cannot start them.
 
 The installer prints the master's address and its one-time setup code; later: `journalctl -u vibemachine-master | grep
@@ -104,7 +140,8 @@ file (`/etc/vibemachine/vibemachine.env` or `vibemachine-node.env`), then `syste
 The one line updates in place: `curl -fsSL …/install.sh | sudo sh -s -- --update [--version vX.Y.Z | --channel
 prerelease]` downloads the release's bundle, checks its `.sha256` and runs `vibem self-update` with it (below; a node
 never goes ahead of its master, [`INSTALL.md`](INSTALL.md#updating)). By hand: run `install.sh` of the newer bundle (the role and user are read from the installed settings: `install.conf`, else the role's own unit): the new
-release becomes `current`, the previous one stays as `previous`, data and settings stay, and the services restart.
+release becomes `current`, the previous one stays as `previous`, data and settings stay, and the services restart. It
+waits up to 3 minutes for the master (`VIBEM_INSTALL_HEALTH_TIMEOUT=<seconds>` changes that).
 Back the master up first (`vibem backup --wait`). Going back by hand: `ln -sfn "$(readlink /opt/vibemachine/previous)"
 /opt/vibemachine/current && systemctl restart vibemachine-master` — with the backup if migrations ran.
 
@@ -128,12 +165,14 @@ It does the upgrade above and checks the result: the bundle (URL or file) is dow
 `/opt/vibemachine/releases/.update-*` and its sha256 compared with `--sha256` or the `.sha256` file next to it (no
 checksum, no update); VERSION and ARCH are checked; a master (roles `master`, `master+node`) is backed up with
 `vibem-master backup`; the new bundle's `install.sh` switches `current`, keeps the running release as `previous` and
-restarts the units; then it waits up to `--health-timeout` seconds (default 120) for the services: the master's
+restarts the units; then it waits up to `--health-timeout` seconds (default 120, at most 3600; raise it when the first
+start of a release migrates a large database) for the services: the master's
 `/api/v1/health` on its configured port, a node's health file written by an agent started after the restart and
 connected to the master. When that fails, `current` goes back to the old release, the failed release is removed,
 `previous` points at the release before the old one again (it is set aside during the update, so a second step back
 still works),
-`install.conf` is restored (its `VIBEM_INSTALL_VERSION` names the old release again) and the units restart on the old one (exit 1, status `rolled_back`; `rollback_failed` with the backup's path when the old
+`install.conf` is restored (its `VIBEM_INSTALL_VERSION` names the old release again), so are the unit files (they name
+the release's run image), and the units restart on the old one (exit 1, status `rolled_back`; `rollback_failed` with the backup's path when the old
 release is not healthy either — restore it with `vibem-master restore`). Paths come from
 `/etc/vibemachine/install.conf` (written by `install.sh`). `--no-restart` only installs (no restart, health check or
 rollback), `--force` reinstalls the running version, `--no-backup` skips the backup, `--json` prints the result.
@@ -156,7 +195,12 @@ curl -fsSL …/install.sh | sudo sh -s -- --native     # system services running
   `~/Library/VibeMachine-native` (`app/` with `current` and `previous`, `data/`, `etc/` with the settings and
   `install.conf`, `bin/` with `vibem`, `vibem-master`, `vibem-node`: add it to your `PATH`), the jobs
   `com.vibemachine.master` / `com.vibemachine.node` are in `~/Library/LaunchAgents` and run in your login session
-  (`gui/<uid>`; `user/<uid>` over SSH without a login). They start at login, not at boot.
+  (`gui/<uid>`). They start at login, not at boot.
+- **Without root over SSH, nobody logged in on the Mac:** the jobs go into `user/<uid>` with `LimitLoadToSessionType`
+  `Background` (launchd refuses them there otherwise). They keep running after the SSH session ends, and later updates
+  leave them in that domain. Whether they come back by themselves after a restart of the Mac has not been checked: for
+  a Mac nobody logs in to, install with sudo (starts at boot). To move the jobs into your login session, log in, then
+  run `install.sh --uninstall --native` (keeps the data) and install again.
 - **With sudo:** LaunchDaemons in `/Library/LaunchDaemons` (domain `system`, start at boot) running as the hidden
   system user `vibemachine` (created with `dscl`, id below 500) or `--user <existing user>`; paths as on Linux
   (`/opt/vibemachine`, `/var/lib/vibemachine`, `/etc/vibemachine`, `/usr/local/bin`). `--user root --allow-root-runs`
@@ -196,6 +240,17 @@ encrypted secrets file (`vibem secret export|import`), see [`INSTALL.md`](INSTAL
 sudo /opt/vibemachine/current/install.sh --uninstall          # data and settings stay
 sudo /opt/vibemachine/current/install.sh --uninstall --purge  # also /var/lib/vibemachine, /etc/vibemachine and the --user it created
 ```
+
+The paths are the ones the install was made with (`install.conf`), also when they were moved; an option such as `--data`
+overrides one. With the settings, the commands and the services all moved, add `--etc <dir>`. Services and commands of another install in
+the same directories stay, named in the output, and with `--purge` so do the system users they need. After an `--uninstall`
+without `--purge` the paths stay in `/etc/vibemachine/uninstalled.conf`, so a bundle's `install.sh --uninstall --purge`
+still finds the data. A new install on that data keeps its user, and a later `--purge` still removes the users the first
+install created. Sessions of the host runtime that still run are stopped (10 s to end, then killed), with and
+without `--purge`; on macOS only a process group that is provably the session's, any other is named. The containers of
+this machine's node are stopped too (they carry its id as the label `vibem.node`), and `--purge` removes them. Other
+running containers with VibeMachine's label, for example another install's, go on and the output says how to list them:
+`docker ps -a --filter label=vibem.managed=true`. Only what VibeMachine made is removed: a directory that holds other files stays and is named.
 
 ## Tests
 

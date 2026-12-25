@@ -44,7 +44,13 @@ describe.skipIf(!enabled)('project images with the docker CLI (task 34)', () => 
     const second = await images.ensure(input);
     expect(second).toEqual({ ...first, built: false });
 
-    await writeFile(join(ws, '.vibemachine', 'Dockerfile'), 'FROM alpine:latest\nRUN echo two > /two\n');
+    await writeFile(
+      join(ws, '.vibemachine', 'Dockerfile'),
+      'FROM alpine:latest\nCOPY bin /opt/\nRUN /opt/two > /two\n',
+    );
+    // The build works on a copy of the context (VM-2495): files keep their mode.
+    await mkdir(join(ws, '.vibemachine', 'bin'));
+    await writeFile(join(ws, '.vibemachine', 'bin', 'two'), '#!/bin/sh\necho two\n', { mode: 0o755 });
     const third = await images.ensure(input);
     expect(third.built).toBe(true);
     expect(third.image).not.toBe(first.image);

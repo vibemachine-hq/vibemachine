@@ -28,6 +28,7 @@ import { fetchFailure, type FetchLike } from '../git/fetch.js';
 const TIMEOUT_MS = 10_000;
 const MAX_BODY = 8000;
 const ROOM = /^[!#][^:\s]{1,200}:\S{1,250}$/;
+const ROOM_HINT = 'Use a room id such as !id:example.com or an alias such as #name:example.com, without spaces';
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
@@ -189,7 +190,7 @@ export class MatrixIntegrationAdapter implements IntegrationAdapter {
   readonly authMethods = ['token'] as const;
   readonly capabilities = { dryRun: true };
   readonly needsUrl = true;
-  readonly settingsSchema = z.object({ room: z.string().regex(ROOM).optional() }).passthrough();
+  readonly settingsSchema = z.object({ room: z.string(ROOM_HINT).regex(ROOM, ROOM_HINT).optional() }).passthrough();
   readonly facets = {
     notify: (cfg: IntegrationConfig): NotificationChannel =>
       matrixChannel(cfg, this.fetchFn, this.timeoutMs, this.opts.txnId),

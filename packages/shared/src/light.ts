@@ -11,6 +11,7 @@ export * from './native-bundles.js';
 export * from './deprecation.js';
 export * from './suggest.js';
 export * from './wait.js';
+export * from './git-credential.js';
 export * from './api/call-context.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export {
@@ -34,10 +35,11 @@ export { formatTaskNext, formatTaskNote } from './format/next.js';
 export { codeChangeHint, taskRoute, taskRouteText, type TaskTypeRouting, type TaskRoute } from './format/task-route.js';
 export { quoteUntrusted, untrustedTaskBlock, untrustedTitle, UNTRUSTED_RULE } from './format/untrusted.js';
 export { DOCTOR_TRIGGER_TEXT, doctorCheckLines, doctorSummary, plural } from './format/doctor.js';
-export { hideMarkers } from './format/markers.js';
+export { hideMarkers, packageRequestAttrs, packageRequestMarker, packageRequestText } from './format/markers.js';
+export { plainText } from './format/plain-text.js';
 export { formatDuration, runLogEntryLines, runLogText } from './format/run-log.js';
 export * from './format/transcript-scan.js';
-export { overrideAtPath, EXPLICIT_NULL } from './config/path.js';
+export { configPathKeys, overrideAtPath, EXPLICIT_NULL } from './config/path.js';
 export { CONFIG_SHAPE, configKeysAt, configShapeAt, type ConfigShape } from './config/shape.js';
 export { expandModeDefaults, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from './config/mode-defaults.js';
 export { preGateCommandsSummary, preGateLine } from './config/merge-gate.js';
@@ -47,6 +49,7 @@ export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';
 export { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from './key-prefix.js';
 export * from './format/ui-shots.js';
 export { deployKeyPage, genericRemoteInfo, isSshRemoteUrl, repoSshKeyName } from './format/generic-remote.js';
+export { agentBranchPatternProblem, EXAMPLE_RUN_ID, isRunBranch, runBranchName } from './format/run-branch.js';
 export { reserveExplanation } from './schemas/node-reserve.js';
 export {
   ACCOUNT_PLAN_PATTERN,
@@ -99,5 +102,6 @@ export {
   ATTACHMENT_FILE_MAX_MB,
   attachmentMimeOf,
 } from './schemas/attachment-limits.js';
+export { attachmentPathName } from './schemas/attachment-names.js';
 export * from './schemas/follow-up-when.js';
 export { INSTALL_SCRIPT_URL, nodeInstallCommand } from './format/node-install.js';

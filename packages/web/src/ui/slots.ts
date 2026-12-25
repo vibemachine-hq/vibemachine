@@ -93,7 +93,7 @@ export const sessionsNote = (n: number) => (n ? ` · ${n} session${n === 1 ? '' 
 
 export const RUNS_OVERVIEW_KEY = ['runs', 'dashboard'] as const;
 
-type RunPage = { items: Run[]; next_cursor?: string | null };
+export type RunPage = { items: Run[]; next_cursor?: string | null };
 /** `GET /runs` as the overview calls it (injected in tests). */
 export type ListRuns = (query: Record<string, string | number>) => Promise<RunPage>;
 

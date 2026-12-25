@@ -6,7 +6,8 @@
  * `X-Hub-Signature: sha256=…`), GitLab sends the secret itself (`X-Gitlab-Token`, compared in constant time). Answered
  * at once (202), handled afterwards:
  * - issue, comment, pull request and review events → a provider sync pass of the project soon (coalesced), so issues
- *   become tasks and review comments task notes without waiting for `git.poll_minutes` (VM-21);
+ *   become tasks and review comments task notes without waiting for `git.poll_minutes` (VM-21); VibeMachine's own
+ *   comments (they carry its mark) ask for none (VM-2427);
  * - CI failures (`status` failure/error, `workflow_job`/`workflow_run` completed with conclusion failure, a GitLab
  *   `pipeline` that failed, a Bitbucket `repo:commit_status_*` with state FAILED) → on the head
  *   branch of an open pull request VibeMachine opened: a note on its tasks; on `merge_to`/the default branch: one open
@@ -28,9 +29,11 @@ import { ciFailureLine, fileCiFailure, noteTask, publishCiFailed, type CiFailure
 import { actionsJobOf } from '../git/ci-logs.js';
 import { ciRunTrust, protectedRefs, type CiTrust } from '../git/ci-trust.js';
 import { ownMergeShas } from '../git/poll.js';
+import { latestPush, runBranchMatcher } from '../git/ref-events.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
 import type { CiWorkflowRuns } from '../git/ci-workflow-runs.js';
 import type { ProjectGit } from '../git/providers.js';
+import { VIBEM_MARK } from '../runs/merge.js';
 import type { TaskService } from '../tasks/service.js';
 
 export { ciTaskTitle, type CiFailure } from '../git/ci-failures.js';
@@ -38,6 +41,8 @@ export { ciTaskTitle, type CiFailure } from '../git/ci-failures.js';
 /** Vault secret of a project's webhook secret (not scoped to the project: runs never see it). */
 export const WEBHOOK_SECRET_PREFIX = 'VIBEM_WEBHOOK_';
 export const webhookSecretName = (projectId: string) => `${WEBHOOK_SECRET_PREFIX}${projectId}`;
+/** A name in the webhook secrets' namespace, any case (a system secret, VM-2564). */
+export const isWebhookSecret = (name: string) => name.toUpperCase().startsWith(WEBHOOK_SECRET_PREFIX);
 
 /** Gitea events the installed hooks send. */
 export const GITEA_WEBHOOK_EVENTS = [
@@ -143,8 +148,11 @@ export interface GitWebhookOptions {
   /** Records completed GitHub workflow runs (`ci:` follow-ups, VM-1421). */
   ciRuns?: Pick<CiWorkflowRuns, 'fromWebhook'>;
   tasks: Pick<TaskService, 'create' | 'handoff'>;
-  /** An authenticated delivery for a project arrived: webhooks reach the master (integration polling, VM-859). */
-  delivered?: (projectId: string) => void;
+  /**
+   * An authenticated delivery for a project arrived: webhooks reach the master (integration polling, VM-859). Called
+   * again with the repo once the payload names one of the project: only that repo has a working hook (VM-2461).
+   */
+  delivered?: (projectId: string, repoId?: string) => void;
   /** A delivery for a project was refused for a bad or missing signature/token (VM-2195: counted on the card). */
   rejected?: (projectId: string) => void;
   events?: EventBus;
@@ -343,6 +351,18 @@ export function payloadRepoName(kind: WebhookKind, payload: Record<string, unkno
   return typeof name === 'string' ? name : null;
 }
 
+/** The text of the comment a delivery is about, or null. */
+function commentOf(kind: WebhookKind, payload: Record<string, unknown>): string | null {
+  const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+  const text =
+    kind === 'gitlab'
+      ? payload.object_kind === 'note' && obj(payload.object_attributes).note
+      : kind === 'bitbucket'
+        ? obj(obj(payload.comment).content).raw
+        : obj(payload.comment).body;
+  return typeof text === 'string' ? text : null;
+}
+
 /** What the headers of a delivery say. */
 export interface DeliveryMeta {
   event: string;
@@ -472,6 +492,7 @@ export class GitWebhooks {
             .find((r) => r.provider_access && remoteName(r)?.toLowerCase() === repoName.toLowerCase())
         : undefined;
     if (!repo) return { status: 202, body: { accepted: false, reason: 'repo is not part of the project' } };
+    this.opts.delivered?.(project.id, repo.id);
     // A redelivery publishes nothing again: tag and merge pipelines would deploy twice (VM-1273).
     if (this.repeated(project.id, kind, meta.delivery))
       return { status: 202, body: { accepted: false, reason: 'duplicate', duplicate: true } };
@@ -485,6 +506,9 @@ export class GitWebhooks {
           ? (BITBUCKET_SYNC_FAMILIES[meta.event.split(':')[0] ?? ''] ?? meta.event)
           : meta.event;
     if (SYNC_EVENTS.test(event)) {
+      // The sync's own comment coming back: a pass for it would answer itself (VM-2427).
+      if (commentOf(kind, payload)?.startsWith(VIBEM_MARK.trim()))
+        return { status: 202, body: { accepted: false, reason: 'own comment' } };
       if (!this.opts.sync) return { status: 202, body: { accepted: false, reason: 'sync unavailable' } };
       void this.opts.sync
         .soon(project.id)
@@ -504,8 +528,8 @@ export class GitWebhooks {
       });
     }
     if (branches.length > 0) {
-      const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
-      const watched = branches.filter((p) => !(runPrefix && p.branch.startsWith(runPrefix)));
+      const isRun = runBranchMatcher(this.opts.repos, repo);
+      const watched = branches.filter((p) => !isRun(p.branch));
       if (watched.length === 0) {
         return tags.length > 0
           ? { status: 202, body: { accepted: true, action: 'tag' } }
@@ -654,10 +678,15 @@ export class GitWebhooks {
     return action;
   }
 
-  /** Publishes `repo.pushed` unless the push is one of VibeMachine's own recent merge commits. */
+  /**
+   * Publishes `repo.pushed` unless the push is one of VibeMachine's own recent merge commits or the poller saw it before
+   * its delivery came (VM-2227). A pass sees several pushes as one move: the first starts, the last ends where it does.
+   */
   private pushed(repo: Repo, push: BranchPush, delivery: string | null = null): boolean {
     const now = (this.opts.now ?? Date.now)();
     if (push.after && ownMergeShas(this.opts.repos, repo, now).has(push.after)) return false;
+    const latest = latestPush(this.opts.repos, repo, push.branch, now);
+    if (latest?.via === 'poll' && (latest.after === push.after || latest.before === push.before)) return false;
     this.opts.events?.publish({
       type: 'repo.pushed',
       actor: 'system',

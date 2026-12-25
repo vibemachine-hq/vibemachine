@@ -1,12 +1,15 @@
 /**
  * Task drawer (task 63, DESIGN §4 `TaskDrawer`): 380 px right panel (full screen on phones) with key + status, title,
- * the status actions the owner may take now, Start run (task VM-499), a fields grid, description, acceptance checklist, handoff (mono block),
- * notes (VM-879), assumptions, dependencies and subtasks, runs, commits and related inbox items. Deep link `?task=KEY`.
+ * the facts that say something as chips, one action row (Start run, task VM-499; the status actions the owner may take
+ * now), description, acceptance checklist, handoff (mono block), notes (VM-879), assumptions, then folded rows: all
+ * fields, runs, commits, inbox, attachments, dependencies, subtasks. One order at every width (VM-2755). Deep link
+ * `?task=KEY`.
  * VM-1017: the left edge resizes the panel on desktop (width remembered per browser) and "Open in a separate window"
  * opens the standalone task page `/projects/<slug>/tasks/<KEY>` (`TaskPage.tsx`) with the same content.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  describeGpuRequest,
   preGateLine,
   runProfileSet,
   type LaneView,
@@ -32,9 +35,11 @@ import {
   Pencil,
   Play,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCopied } from '../../ui/clipboard.js';
 import { useModal } from '../../ui/useModal.js';
 import { useNextMode } from '../../ui/phase.js';
 import { Link } from 'react-router';
@@ -48,25 +53,41 @@ import { TaskKeyText } from '../../ui/TaskRef.js';
 import { CostMark, TaskCostView, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { EmptyState, ErrorLine, ModePill, Note, Pill, RunStatusPill, StatusPill, type Tone } from '../../ui/kit.js';
+import { typeLabel } from '../inbox/ItemCard.js';
+import {
+  EmptyState,
+  ErrorLine,
+  ModePill,
+  Note,
+  Pill,
+  QueryRefreshError,
+  RunStatusPill,
+  StatusPill,
+  type Tone,
+  QueryLoadError,
+} from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { RunProfileBadge, RunProfileDialog } from '../../ui/RunProfile.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
+import { CancelTaskDialog, UndoTaskDialog, VerifyTaskDialog } from './TaskDialogs.js';
+import { FollowupWait, useFollowups } from './Later.js';
 import { UiShots } from './UiShots.js';
 import { TaskNotes } from './TaskNotes.js';
 import { LaneBadge, LaneContext } from './Lanes.js';
-import { heldRun, runPath, StartRunAction, StartRunDialog, startOffer } from './StartRun.js';
+import { heldRun, runPath, START_RUN_LABEL, StartRunAction, StartRunDialog, startOffer } from './StartRun.js';
 import { PauseAfter, PauseAfterDialog, pointFor, usePausePoints, useRemovePoint } from '../pause-points/PausePoints.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
-import { SHEET_LABEL, SHEET_ROW, Sheet } from '../../ui/Sheet.js';
+import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_DANGER, Sheet } from '../../ui/Sheet.js';
+import { CiBranchLink, useCiOffered } from '../repos/Ci.js';
 import { GitLinkAnchor, GitLinkState, useGitLinks } from '../repos/Reviews.js';
 import { useSimple } from '../../ui/uiMode.js';
 import {
-  ACTION_LABEL,
   actionLabel,
+  actionTitle,
   actOnTask,
+  asksFirst,
   assumptionLabel,
   pauseAfterLabel,
   assumptionState,
@@ -79,13 +100,15 @@ import {
   drawerFields,
   drawerSections,
   priorityWord,
-  NOTE_ACTIONS,
   priorityTone,
-  sourceLabel,
   taskFlags,
   taskKey,
+  requirementsFormOf,
+  TEST_RUN_LABEL,
+  testRunOf,
   upsert,
 } from './model.js';
+import { AREA } from '../../ui/fields.js';
 
 export const taskRunsKey = (id: string) => ['runs', 'task', id] as const;
 export const taskInboxKey = (id: string) => ['inbox', 'task', id] as const;
@@ -247,7 +270,9 @@ export function TaskDrawer({
   const task = deleted ? undefined : fresh;
   useEffect(() => {
     // Escape closes the sheet or dialog on top first (the ⋯ sheet, VM-1630), not the drawer under it as well.
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('[role="dialog"]') && onClose();
+    // The ⋯ menu too (VM-2508): it is still in the page here, its own listener was added later.
+    const onKey = (e: KeyboardEvent) =>
+      e.key === 'Escape' && !document.querySelector('[role="dialog"], [role="menu"]') && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -270,7 +295,7 @@ export function TaskDrawer({
       ref={root}
       aria-label="Task details"
       style={{ '--drawer-w': `${width}px` } as React.CSSProperties}
-      className="fixed inset-y-0 right-0 z-40 flex w-[var(--drawer-w,380px)] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0 outline-none"
+      className="fixed inset-y-0 right-0 z-40 flex w-[var(--drawer-w,380px)] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0 outline-none!"
     >
       <ResizeEdge width={width} onResize={setWidth} />
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4 max-md:h-[52px] max-md:gap-1 max-md:px-1">
@@ -336,7 +361,7 @@ export function TaskDrawer({
             milestones={milestones}
             onOpen={onOpen}
             onClose={onClose}
-            phone={phone}
+            bar={phone}
           />
         ) : deleted && seen.current ? (
           <div className="p-4">
@@ -358,7 +383,7 @@ export function TaskDrawer({
                   {project.name}.
                 </>
               ) : (
-                errorMessage(q.error)
+                <QueryLoadError what="the task" q={q} />
               )}{' '}
               <button type="button" className="text-blue hover:underline" onClick={onClose}>
                 Back to the board
@@ -402,7 +427,8 @@ function PhoneActionBar({
   const [starting, setStarting] = useState(false);
   const [model, setModel] = useState(false);
   const [del, setDel] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, copy] = useCopied();
+  const [undoing, setUndoing] = useState(false);
   const [pausing, setPausing] = useState(false);
   const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
   const points = usePausePoints(project.id);
@@ -433,7 +459,7 @@ function PhoneActionBar({
             onClick={() => setStarting(true)}
             className={`${BAR_BUTTON} bg-ac text-ac-tx`}
           >
-            <Play size={14} aria-hidden="true" /> Run now…
+            <Play size={14} aria-hidden="true" /> {START_RUN_LABEL}
           </button>
         ) : null}
         {bar.actions.map((a, i) => (
@@ -473,7 +499,7 @@ function PhoneActionBar({
                   act.run(a);
                 }}
               >
-                {`${actionLabel(a, mode)}${NOTE_ACTIONS.has(a) ? '…' : ''}`}
+                {`${actionLabel(a, mode)}${asksFirst(a, mode) ? '…' : ''}`}
               </button>
             ))}
           <p className={SHEET_LABEL}>Task</p>
@@ -515,31 +541,38 @@ function PhoneActionBar({
           <button
             type="button"
             className={SHEET_ROW}
-            onClick={() => {
-              void navigator.clipboard
-                ?.writeText(new URL(taskPageHref(project, task.key), window.location.origin).href)
-                .then(() => setCopied(true));
-            }}
+            onClick={() => copy(new URL(taskPageHref(project, task.key), window.location.origin).href)}
           >
             <Link2 size={14} aria-hidden="true" className="shrink-0 text-tx3" />
             {copied ? 'Link copied' : 'Copy link'}
+          </button>
+          <button
+            type="button"
+            className={SHEET_ROW}
+            onClick={() => {
+              close();
+              setUndoing(true);
+            }}
+          >
+            <Undo2 size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+            Undo my last change…
           </button>
           <div className="mt-1 border-t border-bd" />
           {bar.rest.includes('cancel') ? (
             <button
               type="button"
-              className={`${SHEET_ROW} text-red`}
+              className={SHEET_ROW_DANGER}
               onClick={() => {
                 close();
                 act.run('cancel');
               }}
             >
-              Cancel task
+              Cancel task…
             </button>
           ) : null}
           <button
             type="button"
-            className={`${SHEET_ROW} text-red`}
+            className={SHEET_ROW_DANGER}
             onClick={() => {
               close();
               setDel(true);
@@ -562,6 +595,9 @@ function PhoneActionBar({
       {model ? <ModelOverrideDialog task={task} onClose={() => setModel(false)} /> : null}
       {pausing ? (
         <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={() => setPausing(false)} />
+      ) : null}
+      {undoing ? (
+        <UndoTaskDialog task={task} historyHref={taskHistoryHref(project, task)} onClose={() => setUndoing(false)} />
       ) : null}
       {del ? <DeleteTaskDialog task={task} onClose={() => setDel(false)} onDeleted={onDeleted} /> : null}
     </>
@@ -628,9 +664,7 @@ function DrawerField({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-/** Phones (VM-1630): the drawer's long tail (fields, runs, attachments, dependencies…) folds into 48 px rows. */
-const FoldSections = createContext(false);
-
+/** A part of the drawer; `fold`: the long tail (fields, runs, attachments…), a 48 px row that opens in place. */
 function Section({
   title,
   children,
@@ -640,11 +674,9 @@ function Section({
   title: string;
   children: ReactNode;
   right?: ReactNode;
-  /** Part of the long tail: a 48 px row that opens in place on phones; `always` folds it at every width. */
-  fold?: boolean | 'always';
+  fold?: boolean;
 }) {
-  const folds = useContext(FoldSections);
-  if ((folds && fold) || fold === 'always') {
+  if (fold) {
     return (
       <details className="group/fold border-t border-bd" data-fold={title}>
         <summary className="flex h-12 cursor-pointer list-none items-center gap-2 px-4 text-[14px] text-tx [&::-webkit-details-marker]:hidden">
@@ -678,7 +710,7 @@ export function DrawerBody({
   milestones,
   onOpen,
   onClose,
-  phone = false,
+  bar = false,
 }: {
   task: Task;
   project: Project;
@@ -686,8 +718,8 @@ export function DrawerBody({
   milestones: MilestoneView[];
   onOpen: (key: string) => void;
   onClose: () => void;
-  /** Phones (VM-1630): reading order first, the long tail folded, no action buttons (the drawer's bar has them). */
-  phone?: boolean;
+  /** The drawer on phones (VM-1630): its sticky bar has the actions, so the body shows no action row. */
+  bar?: boolean;
 }) {
   const projects = useProjectMap();
   const byId = new Map(all.map((t) => [t.id, t]));
@@ -697,21 +729,24 @@ export function DrawerBody({
   // Research tasks: the task they answer, and the ones filed for this task (VM-225).
   const asking = task.for_task_id ? byId.get(task.for_task_id) : undefined;
   const filedFor = all.filter((t) => t.for_task_id === task.id).sort(byPriority);
+  // Both ends of a cancelled duplicate (VM-2826).
+  const original = task.duplicate_of ? byId.get(task.duplicate_of) : undefined;
+  // A follow-up that still waits (VM-2827).
+  const followup = useFollowups(project.id).get(task.id);
+  const duplicates = all.filter((t) => t.duplicate_of === task.id).sort(byPriority);
   const dependents = all.filter((t) => t.depends_on.includes(task.id)).sort(byPriority);
   const flags = taskFlags(task).filter((f) => f.label !== task.status);
   const closed = task.status === 'done' || task.status === 'verified';
-  const taskRuns = useTaskRuns(task.id);
   const cost = useTaskCostIndex(project.id).get(task.id);
   const laneOf = useContext(LaneContext);
   const lane = laneOf.get(task.id);
-  const lanesOn = laneOf.size > 0;
   // What this interface mode shows (VM-2199): simple mode leaves out run tuning, provenance and git internals.
   const mode = useSimple() ? 'simple' : 'expert';
   const show = drawerFields(task, mode);
   const sections = drawerSections(mode);
   const extras = drawerExtras(mode);
   const priorityText = mode === 'simple' ? priorityWord(task.priority) : `P${task.priority}`;
-  // Untrusted external content (VM-844): where it came from and whether it is approved for work. Phones show it
+  // Untrusted external content (VM-844): where it came from and whether it is approved for work. It stands
   // with the key facts, never folded away: the source link is what the owner checks before approving (VM-1652).
   const trust = task.untrusted ? (
     <span className="flex min-w-0 flex-col gap-1" data-testid="task-untrusted">
@@ -728,7 +763,7 @@ export function DrawerBody({
           href={task.external_url}
           target="_blank"
           rel="noreferrer noopener"
-          className="min-w-0 break-all text-ac hover:underline"
+          className="min-w-0 break-all text-blue hover:underline"
         >
           {task.external_url}
         </a>
@@ -741,21 +776,23 @@ export function DrawerBody({
   const blocks = {
     fields: (
       <>
-        <Section title={phone ? 'All fields' : 'Fields'} fold>
-          {show.has('lane') && (lane || lanesOn) ? (
+        <Section title="All fields" fold>
+          {show.has('lane') && lane ? (
             <DrawerField label="Lane">
               <span className="flex min-w-0 items-center gap-1.5" data-testid="task-lane">
-                <LaneBadge lane={lane ?? null} />
-                {lane ? <span className="min-w-0 truncate text-tx2">{lane.name}</span> : null}
+                <LaneBadge lane={lane} />
+                <span className="min-w-0 truncate text-tx2">{lane.name}</span>
               </span>
             </DrawerField>
           ) : null}
           {show.has('type') ? <DrawerField label="Type">{task.type}</DrawerField> : null}
-          <DrawerField label="Priority">
-            <Pill tone={priorityTone(task.priority)} mono={mode !== 'simple'}>
-              {priorityText}
-            </Pill>
-          </DrawerField>
+          {show.has('priority') ? (
+            <DrawerField label="Priority">
+              <Pill tone={priorityTone(task.priority)} mono={mode !== 'simple'}>
+                {priorityText}
+              </Pill>
+            </DrawerField>
+          ) : null}
           {show.has('size') ? (
             <DrawerField label="Size">
               <span className="font-mono" data-testid="task-size">
@@ -768,7 +805,6 @@ export function DrawerBody({
               <SourceTag source={task.source} projectName={(id) => projects.get(id)?.slug} />
             </DrawerField>
           ) : null}
-          {trust && !phone ? <DrawerField label="Trust">{trust}</DrawerField> : null}
           {show.has('mode') ? (
             <DrawerField label="Mode">
               <ModePill mode={task.mode} />
@@ -780,22 +816,21 @@ export function DrawerBody({
                 <EntityLink to={{ kind: 'milestone', project: project.slug, id: ms.id }} className="break-words">
                   <span className="font-mono text-tx3">{ms.key}</span> {ms.title}
                 </EntityLink>
-              ) : (
-                <span className="text-tx3">none</span>
-              )}
+              ) : task.milestone_id ? (
+                // The list is loading, failed or older than the milestone: never "none" (VM-2707).
+                <EntityLink to={{ kind: 'milestone', project: project.slug, id: task.milestone_id }}>
+                  Open its milestone
+                </EntityLink>
+              ) : null}
             </DrawerField>
           ) : null}
           {show.has('labels') ? (
             <DrawerField label="Labels">
-              {task.labels.length ? (
-                <span className="flex flex-wrap gap-1">
-                  {task.labels.map((l) => (
-                    <Tag key={l}>{l}</Tag>
-                  ))}
-                </span>
-              ) : (
-                <span className="text-tx3">none</span>
-              )}
+              <span className="flex flex-wrap gap-1">
+                {task.labels.map((l) => (
+                  <Tag key={l}>{l}</Tag>
+                ))}
+              </span>
             </DrawerField>
           ) : null}
           {show.has('paths') && task.paths?.length ? (
@@ -809,8 +844,9 @@ export function DrawerBody({
               </span>
             </DrawerField>
           ) : null}
-          {show.has('owner_review') ? (
-            <DrawerField label={sections.ownerReviewLabel}>{task.owner_review ? 'required' : 'no'}</DrawerField>
+          {show.has('owner_review') ? <DrawerField label={sections.ownerReviewLabel}>required</DrawerField> : null}
+          {show.has('test_run') && task.test_verification != null ? (
+            <DrawerField label="Test run">{TEST_RUN_LABEL[testRunOf(task)].toLowerCase()}</DrawerField>
           ) : null}
           {show.has('run_profile') ? (
             <DrawerField label="Run profile">
@@ -820,6 +856,13 @@ export function DrawerBody({
           {show.has('model_override') ? (
             <DrawerField label="Model override">
               <ModelOverrideField task={task} />
+            </DrawerField>
+          ) : null}
+          {show.has('requirements') ? (
+            <DrawerField label="Requirements">
+              <span className="break-words" data-testid="task-requirements">
+                {requirementsText(task)}
+              </span>
             </DrawerField>
           ) : null}
           {show.has('attempts') ? (
@@ -863,9 +906,7 @@ export function DrawerBody({
                   {task.waiting_on}
                 </a>
               ) : (
-                <span className="font-mono text-[12px] break-all">
-                  {byId.get(task.waiting_on)?.key ?? task.waiting_on}
-                </span>
+                <WaitingOn id={task.waiting_on} local={byId.get(task.waiting_on)} onOpen={onOpen} />
               )}
             </DrawerField>
           ) : null}
@@ -885,6 +926,7 @@ export function DrawerBody({
             <PreGateField gate={task.pre_gate} hold={all.find((t) => t.key === task.pre_gate?.hold)} onOpen={onOpen} />
           ) : null}
           <TaskGitLinks task={task} />
+          <TaskCi task={task} project={project} />
           <DrawerField label="Created">
             <span title={fullTime(task.created_at)}>{`${ago(task.created_at)} by ${task.created_by}`}</span>
           </DrawerField>
@@ -920,14 +962,14 @@ export function DrawerBody({
                   >
                     {closed ? <Check size={11} strokeWidth={3} /> : null}
                   </span>
-                  <span className="min-w-0 break-words">
+                  <span className="min-w-0 break-words whitespace-pre-wrap">
                     <TaskKeyText text={a} />
                   </span>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-[13px] text-tx3">No acceptance criteria.</p>
+            <p className="text-[13px] text-tx3">{extras.noAcceptance}</p>
           )}
         </Section>
         {task.verification?.trim() ? (
@@ -970,7 +1012,9 @@ export function DrawerBody({
     notes: (
       <>
         <TaskNotes
+          key={task.id}
           task={task}
+          project={project}
           section={(title, right, body) => (
             <Section title={title} right={right}>
               {body}
@@ -994,11 +1038,7 @@ export function DrawerBody({
     dependencies:
       sections.dependenciesWhenSet && !task.depends_on.length && !dependents.length ? null : (
         <>
-          <Section
-            title="Dependencies"
-            right={phone && task.depends_on.length ? task.depends_on.length : undefined}
-            fold
-          >
+          <Section title="Dependencies" right={task.depends_on.length || undefined} fold>
             {task.depends_on.length ? (
               <ul className="flex flex-col gap-1">
                 {task.depends_on.map((id) => (
@@ -1028,7 +1068,7 @@ export function DrawerBody({
     subtasks: (
       <>
         {subtasks.length ? (
-          <Section title="Subtasks" right={phone ? subtasks.length : undefined} fold>
+          <Section title="Subtasks" right={subtasks.length} fold>
             <ul className="flex flex-col gap-1">
               {subtasks.map((t) => (
                 <li key={t.id}>
@@ -1042,91 +1082,105 @@ export function DrawerBody({
     ),
     runs: (
       <>
-        <RunsAndCommits task={task} project={project} commits={sections.commits} fold={sections.foldRunsInbox} />
-        <InboxLinks task={task} fold={sections.foldRunsInbox} />
+        <RunsAndCommits task={task} project={project} commits={sections.commits} />
+        <InboxLinks task={task} />
       </>
     ),
   };
-  if (phone) {
-    // Phones (VM-1630, design VM-1598 §3): what you read first — title, the key facts as chips, description,
-    // acceptance, handoff, notes; the long tail as rows that open in place; the actions live in the bar below.
-    return (
-      <FoldSections.Provider value={true}>
-        <div className="px-4 pt-3 pb-3">
-          <h2 className="text-[17px] leading-6 font-[650] break-words">{task.title}</h2>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="task-facts">
-            {mode !== 'simple' || task.priority !== 2 ? (
-              <Pill tone={priorityTone(task.priority)} mono={mode !== 'simple'}>
-                {priorityText}
-              </Pill>
-            ) : null}
-            {show.has('type') ? <Tag>{task.type}</Tag> : null}
-            {ms ? (
-              <span title={ms.title}>
-                <Tag>{ms.key}</Tag>
-              </span>
-            ) : null}
-            {show.has('lane') && (lane || lanesOn) ? <LaneBadge lane={lane ?? null} /> : null}
-            {show.has('source') ? <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag> : null}
-            {show.has('attempts') ? (
-              <span className="font-mono text-[11px] text-tx3">{`${task.attempts}/${task.max_attempts} attempts`}</span>
-            ) : null}
-            {cost && cost.cost_usd > 0 ? (
-              <span className="text-[11px] text-tx3">
-                <CostMark cost={cost} />
-              </span>
-            ) : null}
-            {show.has('mode') ? <ModePill mode={task.mode} /> : null}
-            {flags.map((f) => (
-              <Pill key={f.label} tone={f.tone}>
-                {f.label}
-              </Pill>
-            ))}
-          </div>
-          {trust ? <div className="mt-2 text-[13px] leading-6">{trust}</div> : null}
-        </div>
-        {blocks.description}
-        {blocks.acceptance}
-        {blocks.handoff}
-        {blocks.notes}
-        {blocks.assumptions}
-        {blocks.fields}
-        {blocks.runs}
-        {blocks.attachments}
-        {blocks.dependencies}
-        {blocks.subtasks}
-      </FoldSections.Provider>
-    );
-  }
+  // One order at every width (VM-2755, design VM-1598 §3): what you read first — title, the facts that say something as
+  // chips, the actions in one row, description, acceptance, handoff, notes; the long tail as rows that open in place.
   return (
     <>
-      <div className="px-4 py-3">
-        <h2 className="text-[16px] leading-6 font-[650] break-words">{task.title}</h2>
-        {flags.length ? (
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            {flags.map((f) => (
-              <Pill key={f.label} tone={f.tone}>
-                {f.label}
-              </Pill>
-            ))}
-          </div>
+      <div className="px-4 pt-3 pb-3">
+        <h2 className="text-[16px] leading-6 font-[650] break-words max-md:text-[17px]">{task.title}</h2>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 empty:hidden" data-testid="task-facts">
+          {mode !== 'simple' || task.priority !== 2 ? (
+            <Pill tone={priorityTone(task.priority)} mono={mode !== 'simple'}>
+              {priorityText}
+            </Pill>
+          ) : null}
+          {mode !== 'simple' || show.has('type') ? <Tag>{task.type}</Tag> : null}
+          {show.has('size') ? <Tag>{`size ${task.size}`}</Tag> : null}
+          {show.has('lane') && lane ? <LaneBadge lane={lane} /> : null}
+          {ms ? (
+            <span title={ms.title}>
+              <Tag>{ms.key}</Tag>
+            </span>
+          ) : null}
+          {show.has('attempts') ? (
+            <span className="font-mono text-[11px] text-tx3">{`${task.attempts}/${task.max_attempts} attempts`}</span>
+          ) : null}
+          {cost && cost.cost_usd > 0 ? (
+            <span className="text-[11px] text-tx3">
+              <CostMark cost={cost} />
+            </span>
+          ) : null}
+          {flags.map((f) => (
+            <Pill key={f.label} tone={f.tone}>
+              {f.label}
+            </Pill>
+          ))}
+        </div>
+        {trust ? <div className="mt-2 text-[13px] leading-6">{trust}</div> : null}
+        {followup ? (
+          <FollowupWait
+            followup={followup}
+            link={<DependencyRow id={followup.ref_id} local={byId.get(followup.ref_id)} onOpen={onOpen} />}
+          />
+        ) : null}
+        {original ? <DuplicateLinks label="Duplicate of" tasks={[original]} onOpen={onOpen} /> : null}
+        {duplicates.length ? (
+          <DuplicateLinks
+            label={duplicates.length === 1 ? 'Cancelled duplicate' : 'Cancelled duplicates'}
+            tasks={duplicates}
+            onOpen={onOpen}
+          />
         ) : null}
       </div>
-      <StatusActions task={task} project={project} />
-      <StartRunAction task={task} project={project} runs={taskRuns.data} />
-      <DesktopPauseAfter task={task} project={project} />
-      {blocks.fields}
+      {bar ? null : <TaskActionRow task={task} project={project} onDeleted={onClose} />}
       {blocks.description}
       {blocks.acceptance}
-      {blocks.attachments}
       {blocks.handoff}
       {blocks.notes}
       {blocks.assumptions}
+      {blocks.fields}
+      {blocks.runs}
+      {blocks.attachments}
       {blocks.dependencies}
       {blocks.subtasks}
-      {blocks.runs}
-      <DeleteTask task={task} onDeleted={onClose} />
     </>
+  );
+}
+
+/** `arch=arm64, device usb-serial, 1 GPU` — what a task needs of its node. */
+function requirementsText(task: Pick<Task, 'requirements'>): string {
+  const f = requirementsFormOf(task.requirements);
+  return [
+    f.labels,
+    f.devices ? `device ${f.devices}` : '',
+    task.requirements.gpu ? describeGpuRequest(task.requirements.gpu) : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** The tasks at the other end of a duplicate, under the title (VM-2826). */
+function DuplicateLinks({
+  label,
+  tasks,
+  onOpen,
+}: {
+  label: string;
+  tasks: readonly Task[];
+  onOpen: (key: string) => void;
+}) {
+  return (
+    <div className="mt-2" data-testid="task-duplicates">
+      <p className="text-[12px] text-tx2">{label}</p>
+      {tasks.map((t) => (
+        <TaskLink key={t.id} t={t} onOpen={onOpen} />
+      ))}
+    </div>
   );
 }
 
@@ -1155,12 +1209,42 @@ function DependencyRow({ id, local, onOpen }: { id: string; local: Task | undefi
   const t = local ?? q.data;
   if (!t) return <span className="font-mono text-[12px] text-tx3">{q.error ? `${id} (not found)` : id}</span>;
   if (local) return <TaskLink t={t} onOpen={onOpen} />;
+  return <OtherTaskLink t={t} />;
+}
+
+/** A task of another project: a link to its own board (VM-2827). */
+function OtherTaskLink({ t }: { t: Pick<Task, 'key' | 'title' | 'status' | 'project_id'> }) {
+  const slug = useProjectMap().get(t.project_id)?.slug;
   return (
     <span className="flex min-w-0 items-center gap-2 px-1 py-1 text-[13px]">
-      <span className="shrink-0 font-mono text-[12px] text-tx3">{t.key}</span>
-      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+      <EntityLink
+        to={slug ? { kind: 'task', project: slug, key: t.key } : null}
+        className="flex min-w-0 flex-1 items-center gap-2 max-md:min-h-11"
+      >
+        <span className="shrink-0 font-mono text-[12px]">{t.key}</span>
+        <span className="min-w-0 flex-1 truncate">{t.title}</span>
+      </EntityLink>
       <StatusPill status={t.status} />
     </span>
+  );
+}
+
+/** What a waiting task waits for: a request, often in another project (VM-2827), or an inbox item (`wait-owner`). */
+function WaitingOn({ id, local, onOpen }: { id: string; local: Task | undefined; onOpen: (key: string) => void }) {
+  const q = useQuery({
+    queryKey: taskKey(id),
+    queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
+    enabled: !local,
+    staleTime: 60_000,
+    retry: false,
+  });
+  if (local) return <TaskLink t={local} onOpen={onOpen} />;
+  if (q.data) return <OtherTaskLink t={q.data} />;
+  // No such task: the id is an inbox item's.
+  return (
+    <EntityLink to={isNotFound(q.error) ? { kind: 'inbox', id } : null} className="font-mono text-[12px] break-all">
+      {id}
+    </EntityLink>
   );
 }
 
@@ -1168,14 +1252,11 @@ function RunsAndCommits({
   task,
   project,
   commits: withCommits = true,
-  fold = false,
 }: {
   task: Task;
   project: Project;
   /** The Commits section (expert mode). */
   commits?: boolean;
-  /** Runs as a closed fold with its count at every width (simple mode). */
-  fold?: boolean;
 }) {
   const runs = useTaskRuns(task.id);
   const names = useRunNames();
@@ -1183,12 +1264,9 @@ function RunsAndCommits({
   const commits = list.flatMap((r) => r.commits.map((c) => ({ ...c, run: r.id })));
   return (
     <>
-      <Section
-        fold={fold ? 'always' : true}
-        title="Runs"
-        right={<span className="font-mono normal-case">{list.length || ''}</span>}
-      >
-        {runs.error ? (
+      <Section fold title="Runs" right={<span className="font-mono normal-case">{list.length || ''}</span>}>
+        <QueryRefreshError what="the runs" q={runs} />
+        {runs.error && !runs.data ? (
           <ErrorLine className="text-[13px]">{errorMessage(runs.error)}</ErrorLine>
         ) : runs.isPending ? (
           <p className="text-[13px] text-tx3">Loading…</p>
@@ -1306,22 +1384,13 @@ function Assumptions({ task, mode }: { task: Task; mode: UiMode }) {
   );
 }
 
-function InboxLinks({
-  task,
-  fold = false,
-}: {
-  task: Task;
-  /** A closed fold at every width (simple mode). */ fold?: boolean;
-}) {
+function InboxLinks({ task }: { task: Task }) {
   const q = useTaskInbox(task);
   const items = q.data ?? [];
   return (
-    <Section
-      fold={fold ? 'always' : true}
-      title="Inbox"
-      right={<span className="font-mono normal-case">{items.length || ''}</span>}
-    >
-      {q.error ? (
+    <Section fold title="Inbox" right={<span className="font-mono normal-case">{items.length || ''}</span>}>
+      <QueryRefreshError what="the inbox items" q={q} />
+      {q.error && !q.data ? (
         <ErrorLine className="text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : items.length === 0 ? (
         <p className="text-[13px] text-tx3">{q.isPending ? 'Loading…' : 'No inbox items.'}</p>
@@ -1344,7 +1413,7 @@ function InboxLinks({
                           : 'ac'
                   }
                 >
-                  {i.type === 'assumption' ? 'agent decision' : i.type.replace(/_/g, ' ')}
+                  {typeLabel(i.type)}
                 </Pill>
                 <span className="min-w-0 flex-1 truncate">{i.title}</span>
                 <StatusPill status={i.status} />
@@ -1376,6 +1445,21 @@ function TaskCostField({ task, project }: { task: Task; project: Project }) {
   );
 }
 
+/** The Edit link of a field that is changed in place; without a value the link stands alone, its tooltip says why. */
+function EditLink({ label, hint, onClick }: { label: string; hint: string | undefined; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={hint ?? label}
+      onClick={onClick}
+      className="text-[13px] text-blue hover:underline max-md:min-h-11 max-md:min-w-11 max-md:text-start"
+    >
+      Edit
+    </button>
+  );
+}
+
 function RunProfileField({ task, lane }: { task: Task; lane: LaneView | undefined }) {
   const client = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -1400,12 +1484,12 @@ function RunProfileField({ task, lane }: { task: Task; lane: LaneView | undefine
           <RunProfileBadge profile={inherited} from={`lane ${lane.key}`} wide />
           <span className="text-[12px] text-tx3">{`from lane ${lane.key}`}</span>
         </>
-      ) : (
-        <span className="text-tx3">none — the usual choice</span>
-      )}
-      <Button square label="Edit the run profile" title="Edit the run profile" onClick={() => setEditing(true)}>
-        <Pencil size={13} aria-hidden="true" />
-      </Button>
+      ) : null}
+      <EditLink
+        label="Edit the run profile"
+        hint={own || inherited ? undefined : 'None set: the usual choice'}
+        onClick={() => setEditing(true)}
+      />
       {editing ? (
         <RunProfileDialog
           title={`Run profile of ${task.key}`}
@@ -1429,18 +1513,16 @@ function ModelOverrideField({ task }: { task: Task }) {
   const set = WORK_MODES.filter((m) => task.model_override[m]);
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {set.length ? (
-        set.map((m) => (
-          <Tag key={m}>
-            <span className="text-tx3">{m}</span> {task.model_override[m]}
-          </Tag>
-        ))
-      ) : (
-        <span className="text-tx3">none — the mode&apos;s model</span>
-      )}
-      <Button square label="Edit the model override" title="Edit the model override" onClick={() => setEditing(true)}>
-        <Pencil size={13} aria-hidden="true" />
-      </Button>
+      {set.map((m) => (
+        <Tag key={m}>
+          <span className="text-tx3">{m}</span> {task.model_override[m]}
+        </Tag>
+      ))}
+      <EditLink
+        label="Edit the model override"
+        hint={set.length ? undefined : "None set: the mode's model"}
+        onClick={() => setEditing(true)}
+      />
       {editing ? <ModelOverrideDialog task={task} onClose={() => setEditing(false)} /> : null}
     </span>
   );
@@ -1509,7 +1591,14 @@ function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => voi
   );
 }
 
-/** A status action on the task: block / reject ask for their note first (`prompt` renders that dialog). */
+/**
+ * A status action on the task: block / reject ask for their note first (`prompt` renders that dialog). It closes when
+ * the master took the action; a refusal shows in it, with the note kept (VM-2721).
+ */
+/** The versions of a task (Activity › History). */
+const taskHistoryHref = (project: Pick<Project, 'slug'>, task: Pick<Task, 'id'>) =>
+  `/activity/history?entity=task&project=${project.slug}&id=${task.id}`;
+
 function useTaskAct(task: Task): {
   run: (a: TaskAction) => void;
   pending: boolean;
@@ -1517,9 +1606,12 @@ function useTaskAct(task: Task): {
   prompt: ReactNode;
 } {
   const client = useQueryClient();
+  const mode = useSimple() ? 'simple' : 'expert';
   const [asking, setAsking] = useState<TaskAction | null>(null);
+  type Extra = Parameters<typeof actOnTask>[4];
   const act = useMutation({
-    mutationFn: ({ action, note }: { action: TaskAction; note?: string }) => actOnTask(task, action, note),
+    mutationFn: ({ action, note, extra }: { action: TaskAction; note?: string; extra?: Extra }) =>
+      actOnTask(task, action, note, undefined, extra),
     onSuccess: (t) => {
       client.setQueryData(taskKey(t.key), t);
       client.setQueryData(taskKey(t.id), t);
@@ -1527,99 +1619,123 @@ function useTaskAct(task: Task): {
       void client.invalidateQueries({ queryKey: ['tasks'] });
       void client.invalidateQueries({ queryKey: ['inbox'] });
     },
+    // A stale version: load the task as it is now, so that the next press goes through.
+    onError: () => void client.invalidateQueries({ queryKey: ['tasks'] }),
   });
+  const error = act.error ? errorMessage(act.error) : null;
+  const back = () => {
+    setAsking(null);
+    if (!act.isPending) act.reset();
+  };
+  const confirm = (action: TaskAction, note: string, extra?: Extra) =>
+    act.mutate({ action, note, ...(extra ? { extra } : {}) }, { onSuccess: () => setAsking(null) });
+  const question = { task, busy: act.isPending, error };
   return {
-    run: (a) => (NOTE_ACTIONS.has(a) ? setAsking(a) : act.mutate({ action: a })),
+    run: (a) => {
+      if (!asksFirst(a, mode)) return act.mutate({ action: a });
+      act.reset(); // an earlier action's error does not belong in this dialog
+      setAsking(a);
+    },
     pending: act.isPending,
-    error: act.error ? errorMessage(act.error) : null,
-    prompt: asking ? (
-      <NotePrompt
-        task={task}
-        action={asking}
-        onCancel={() => setAsking(null)}
-        onConfirm={(note) => {
-          act.mutate({ action: asking, note });
-          setAsking(null);
-        }}
-      />
-    ) : null,
+    error: asking ? null : error,
+    prompt:
+      asking === 'cancel' ? (
+        <CancelTaskDialog
+          {...question}
+          onClose={back}
+          onConfirm={(note, original) => confirm('cancel', note, original ? { duplicate_of: original.id } : undefined)}
+        />
+      ) : asking === 'verify' ? (
+        <VerifyTaskDialog
+          {...question}
+          onClose={back}
+          onConfirm={(note, noBrowser) => confirm('verify', note, noBrowser ? { no_browser: true } : undefined)}
+        />
+      ) : asking ? (
+        <NotePrompt {...question} action={asking} onCancel={back} onConfirm={(note) => confirm(asking, note)} />
+      ) : null,
   };
 }
 
 /**
- * Pause after this on desktop: its own button in expert mode; in simple mode only the pause point once set (with
- * Remove) — setting one sits under the ⋯ beside the status buttons, as on phones (VM-2214).
+ * The task's actions in one row under the title (VM-2755), everywhere but in the phone drawer (its bar has them): the run
+ * button first, Mark done (and Reject in review), everything else behind ⋯. A pause point once set shows below with
+ * Remove.
  */
-function DesktopPauseAfter({ task, project }: { task: Task; project: Project }) {
-  const mode = useSimple() ? 'simple' : 'expert';
-  const target = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
-  const points = usePausePoints(project.id);
-  if (drawerExtras(mode).pauseUnderMore && !pointFor(points.data, target)) return null;
-  return (
-    <div className="px-4 pb-3 empty:hidden">
-      <PauseAfter projectId={project.id} target={target} />
-    </div>
-  );
-}
-
-function StatusActions({ task, project }: { task: Task; project: Project }) {
+function TaskActionRow({ task, project, onDeleted }: { task: Task; project: Project; onDeleted: () => void }) {
   const act = useTaskAct(task);
   const mode = useSimple() ? 'simple' : 'expert';
-  // Simple mode (VM-2199): Mark done and Cancel; the other moves under ⋯ More.
-  const { shown, more } = drawerActions(task, mode);
-  // Simple mode (VM-2214): "Stop after this task…" under the same ⋯ while the task is open and has no pause point.
+  const { shown, more } = drawerActions(task);
+  const runs = useTaskRuns(task.id);
   const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
   const points = usePausePoints(project.id);
+  const pausePoint = pointFor(points.data, pauseTarget);
   const [pausing, setPausing] = useState(false);
+  const [del, setDel] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const closed = ['done', 'verified', 'cancelled'].includes(task.status);
-  const pauseItem = drawerExtras(mode).pauseUnderMore && points.data && !closed && !pointFor(points.data, pauseTarget);
-  if (shown.length + more.length === 0 && !pauseItem && !pausing) return null;
+  const statusItem = (a: TaskAction): MenuItem => ({
+    label: `${actionLabel(a, mode)}${asksFirst(a, mode) ? '…' : ''}`,
+    onPick: () => act.run(a),
+    danger: a === 'cancel',
+  });
+  const groups: MenuItem[][] = [
+    more.filter((a) => a !== 'cancel').map(statusItem),
+    points.data && !closed && !pausePoint
+      ? [{ label: `${pauseAfterLabel(mode)}…`, icon: <PauseCircle size={13} />, onPick: () => setPausing(true) }]
+      : [],
+    [{ label: 'Undo my last change…', icon: <Undo2 size={13} />, onPick: () => setUndoing(true) }],
+    [
+      ...more.filter((a) => a === 'cancel').map(statusItem),
+      { label: 'Delete task…', icon: <Trash2 size={13} />, onPick: () => setDel(true), danger: true },
+    ],
+  ];
   return (
-    <div className="px-4 pb-3">
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status actions">
-        {shown.map((a) => (
-          <Button
-            key={a}
-            kind={a === 'cancel' ? 'danger' : 'secondary'}
-            disabled={act.pending}
-            onClick={() => act.run(a)}
-          >
-            {ACTION_LABEL[a]}
-          </Button>
-        ))}
-        {more.length || pauseItem ? (
-          <MoreStatusActions
-            actions={more}
-            disabled={act.pending}
-            onPick={act.run}
-            extra={pauseItem ? { label: `${pauseAfterLabel(mode)}…`, onPick: () => setPausing(true) } : undefined}
-          />
-        ) : null}
+    <div className="flex flex-col gap-2 px-4 pb-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <StartRunAction task={task} project={project} runs={runs.data} />
+        <div className="contents" role="group" aria-label="Status actions">
+          {shown.map((a) => (
+            <Button key={a} className="px-2.5!" disabled={act.pending} onClick={() => act.run(a)}>
+              {actionLabel(a, mode)}
+            </Button>
+          ))}
+          <MoreActions groups={groups.filter((g) => g.length > 0)} disabled={act.pending} />
+        </div>
       </div>
-      {act.error ? <ErrorLine className="mt-2 text-[13px]">{act.error}</ErrorLine> : null}
+      {act.error ? <ErrorLine className="text-[13px]">{act.error}</ErrorLine> : null}
+      {pausePoint ? <PauseAfter projectId={project.id} target={pauseTarget} /> : null}
       {act.prompt}
       {pausing ? (
         <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={() => setPausing(false)} />
       ) : null}
+      {undoing ? (
+        <UndoTaskDialog task={task} historyHref={taskHistoryHref(project, task)} onClose={() => setUndoing(false)} />
+      ) : null}
+      {del ? <DeleteTaskDialog task={task} onClose={() => setDel(false)} onDeleted={onDeleted} /> : null}
     </div>
   );
 }
 
-/** ⋯ More beside the simple-mode status buttons: the rarer moves (To review, Reopen, Put on hold…) in a small menu. */
-function MoreStatusActions({
-  actions,
-  disabled,
-  onPick,
-  extra,
-}: {
-  actions: TaskAction[];
-  disabled: boolean;
-  onPick: (a: TaskAction) => void;
-  /** One more item after the status moves, behind a divider (simple mode: Stop after this task…, VM-2214). */
-  extra?: { label: string; onPick: () => void };
-}) {
+interface MenuItem {
+  label: string;
+  icon?: ReactNode;
+  onPick: () => void;
+  danger?: boolean;
+}
+
+/** ⋯ at the end of the action row: the rarer actions in a small menu, groups behind dividers. */
+function MoreActions({ groups, disabled }: { groups: MenuItem[][]; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  // Opens to the right of the button, or to its left where it would leave the panel (VM-2755).
+  const [left, setLeft] = useState(false);
+  useLayoutEffect(() => {
+    if (!open || !root.current || !menu.current) return;
+    const panel = root.current.closest('aside, article')?.getBoundingClientRect().right ?? window.innerWidth;
+    setLeft(root.current.getBoundingClientRect().left + menu.current.offsetWidth > panel - 8);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onEvent = (e: Event) => {
@@ -1638,53 +1754,46 @@ function MoreStatusActions({
     <div ref={root} className="relative">
       <button
         type="button"
-        aria-label="More status actions"
-        title="More status actions"
+        aria-label="More actions"
+        title="More actions"
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen(!open)}
-        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 disabled:cursor-not-allowed disabled:opacity-50 max-md:size-11"
       >
         <Ellipsis size={14} aria-hidden="true" />
       </button>
       {open ? (
         <div
+          ref={menu}
           role="menu"
-          aria-label="More status actions"
-          className="absolute left-0 z-20 mt-1 flex min-w-44 flex-col rounded-md border border-bd bg-s1 py-1 shadow-xl"
+          aria-label="More actions"
+          className={`absolute z-20 mt-1 flex min-w-44 flex-col rounded-md border border-bd bg-s1 py-1 whitespace-nowrap shadow-xl ${left ? 'right-0' : 'left-0'}`}
         >
-          {actions.map((a) => (
-            <button
-              key={a}
-              type="button"
-              role="menuitem"
-              className="flex h-8 w-full items-center px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none"
-              onClick={() => {
-                setOpen(false);
-                onPick(a);
-              }}
-            >
-              {`${actionLabel(a, 'simple')}${NOTE_ACTIONS.has(a) ? '…' : ''}`}
-            </button>
+          {groups.map((items, i) => (
+            <div key={i} role="group" className={i ? 'mt-1 border-t border-bd pt-1' : ''}>
+              {items.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  role="menuitem"
+                  className={`flex h-8 w-full items-center gap-2 px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11 ${item.danger ? 'text-red' : ''}`}
+                  onClick={() => {
+                    setOpen(false);
+                    item.onPick();
+                  }}
+                >
+                  {item.icon ? (
+                    <span aria-hidden="true" className={`shrink-0 ${item.danger ? '' : 'text-tx3'}`}>
+                      {item.icon}
+                    </span>
+                  ) : null}
+                  {item.label}
+                </button>
+              ))}
+            </div>
           ))}
-          {extra ? (
-            <>
-              {actions.length ? <div className="my-1 border-t border-bd" /> : null}
-              <button
-                type="button"
-                role="menuitem"
-                className="flex h-8 w-full items-center gap-2 px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none"
-                onClick={() => {
-                  setOpen(false);
-                  extra.onPick();
-                }}
-              >
-                <PauseCircle size={13} aria-hidden="true" className="shrink-0 text-tx3" />
-                {extra.label}
-              </button>
-            </>
-          ) : null}
         </div>
       ) : null}
     </div>
@@ -1696,28 +1805,38 @@ const NOTE_HINT: Partial<Record<TaskAction, string>> = {
   reject: 'The note becomes the handoff; the attempt counter goes up.',
 };
 
-/** Asks for the note of a block / reject before the action runs. */
+const SIMPLE_HOLD_HINT = 'Needs me shows the note with the task.';
+
+/** Asks for the note of a block / reject before the action runs; the caller closes it once the action went through. */
 export function NotePrompt({
   task,
   action,
+  busy = false,
+  error = null,
   onCancel,
   onConfirm,
 }: {
   task: Task;
   action: TaskAction;
+  /** The action is on its way to the master. */
+  busy?: boolean;
+  /** Why the last try failed; the note stays for the next one. */
+  error?: string | null;
   onCancel: () => void;
   onConfirm: (note: string) => void;
 }) {
   const [note, setNote] = useState('');
+  const mode = useSimple() ? 'simple' : 'expert';
+  const hint = mode === 'simple' && action === 'block' ? SIMPLE_HOLD_HINT : NOTE_HINT[action];
   return (
     <Dialog
-      title={`${ACTION_LABEL[action]} ${task.key}`}
+      title={actionTitle(action, task.key, mode)}
       onClose={onCancel}
       actions={
         <>
           <Button onClick={onCancel}>Back</Button>
-          <Button kind="primary" onClick={() => onConfirm(note)}>
-            {ACTION_LABEL[action]}
+          <Button kind="primary" disabled={busy} onClick={() => onConfirm(note)}>
+            {actionLabel(action, mode)}
           </Button>
         </>
       }
@@ -1730,22 +1849,11 @@ export function NotePrompt({
         value={note}
         rows={4}
         onChange={(e) => setNote(e.target.value)}
-        className="w-full rounded-md border border-bd bg-bg px-2 py-1.5 text-[13px] text-tx"
+        className={AREA}
       />
-      {NOTE_HINT[action] ? <p className="mt-1 text-[12px] text-tx3">{NOTE_HINT[action]}</p> : null}
+      {hint ? <p className="mt-1 text-[12px] text-tx3">{hint}</p> : null}
+      {error ? <ErrorLine className="mt-2 text-[13px]">{error}</ErrorLine> : null}
     </Dialog>
-  );
-}
-
-function DeleteTask({ task, onDeleted }: { task: Task; onDeleted: () => void }) {
-  const [confirm, setConfirm] = useState(false);
-  return (
-    <div className="border-t border-bd px-4 py-3">
-      <Button kind="danger" onClick={() => setConfirm(true)}>
-        <Trash2 size={13} aria-hidden="true" /> Delete task
-      </Button>
-      {confirm ? <DeleteTaskDialog task={task} onClose={() => setConfirm(false)} onDeleted={onDeleted} /> : null}
-    </div>
   );
 }
 
@@ -1792,6 +1900,27 @@ function TaskGitLinks({ task }: { task: Task }) {
           <li key={l.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
             <GitLinkAnchor link={l} className="min-w-0" />
             <GitLinkState link={l} />
+          </li>
+        ))}
+      </ul>
+    </DrawerField>
+  );
+}
+
+/** The CI of the task's newest run branch, per repo (VM-2838); nothing where the repo host has no CI to show. */
+function TaskCi({ task, project }: { task: Task; project: Project }) {
+  const offered = useCiOffered(project.id);
+  const runs = useTaskRuns(task.id).data;
+  const branches = Object.entries(runs?.find((r) => Object.keys(r.branches ?? {}).length > 0)?.branches ?? {});
+  if (!offered || !branches.length) return null;
+  return (
+    <DrawerField label="CI">
+      <ul className="flex min-w-0 flex-col gap-1 text-[12px]" data-testid="task-ci">
+        {branches.map(([repo, branch]) => (
+          <li key={repo} className="min-w-0 [overflow-wrap:anywhere]">
+            {`${repo} · `}
+            <span className="font-mono text-tx2">{branch}</span>{' '}
+            <CiBranchLink project={project} repo={repo} branch={branch} />
           </li>
         ))}
       </ul>

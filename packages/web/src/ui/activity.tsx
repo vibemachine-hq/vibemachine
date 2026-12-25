@@ -10,8 +10,10 @@ import type { RunActivityView, RunBackgroundTask } from '@vibem/shared';
 import { AlarmClock, Layers } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
+import { useNow } from '../lib/pageClock.js';
 import { clock } from './format.js';
 import { Pill, type Tone } from './kit.js';
+import { useBackCloses } from './backClose.js';
 
 export const runActivityKey = (runId: string) => ['runs', runId, 'activity'] as const;
 
@@ -112,16 +114,6 @@ const STATUS_TONE: Record<RunBackgroundTask['status'], Tone> = {
   killed: 'gray',
 };
 
-/** Re-renders every `ms` so running times and "in N min" move on. */
-export function useNow(ms = 15_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), ms);
-    return () => window.clearInterval(t);
-  }, [ms]);
-  return now;
-}
-
 /** "Waiting · wakes at 18:05 (in 12 min) — reason" with an alarm clock; nothing while the session works. */
 export function WaitingLine({ activity, now }: { activity: RunActivityView | undefined; now?: number }) {
   const text = waitingText(activity, now);
@@ -177,6 +169,7 @@ export function BackgroundList({ tasks, now }: { tasks: readonly RunBackgroundTa
  */
 export function ActivityButton({ activity }: { activity: RunActivityView | undefined }) {
   const [open, setOpen] = useState(false);
+  useBackCloses(open, () => setOpen(false));
   const root = useRef<HTMLDivElement>(null);
   const now = useNow();
   useEffect(() => {
@@ -256,7 +249,14 @@ export function ActivityButton({ activity }: { activity: RunActivityView | undef
  * The waiting state in a status bar (one short chip): "wakes 18:05" or "waiting"; the whole line with the reason is
  * its tooltip and accessible name. Nothing while the session works.
  */
-export function WaitingChip({ activity }: { activity: RunActivityView | undefined }) {
+export function WaitingChip({
+  activity,
+  short = false,
+}: {
+  activity: RunActivityView | undefined;
+  /** Without "(in 23 min)" at any width (table cells, VM-2757). */
+  short?: boolean;
+}) {
   const now = useNow();
   const text = waitingText(activity, now);
   if (!text || !activity) return null;
@@ -270,7 +270,7 @@ export function WaitingChip({ activity }: { activity: RunActivityView | undefine
     >
       <AlarmClock size={13} aria-hidden="true" />
       <span className="font-mono text-[11px]">{activity.wake ? `wakes ${clock(activity.wake.at)}` : 'waiting'}</span>
-      {activity.wake ? (
+      {activity.wake && !short ? (
         <span className="hidden text-[11px] text-tx3 @xl:inline">{`(${inText(activity.wake.at, now)})`}</span>
       ) : null}
     </span>

@@ -3916,7 +3916,7 @@ describe('workspace terminals left by a dead node process (task 498)', () => {
     expect((await rt.list()).find((i) => i.runId === TERM)?.state).toBe('exited');
   });
 
-  it('a master that no longer knows the terminal: no push, the checkout goes, the end carries the reason', async () => {
+  it('a master that does not know the terminal: no push, the checkout stays, the reason is reported (VM-2482)', async () => {
     const order: string[] = [];
     const before = new FakeRuntime();
     before.script({ hang: true });
@@ -3931,14 +3931,14 @@ describe('workspace terminals left by a dead node process (task 498)', () => {
       requestSecrets: () =>
         Promise.reject(Object.assign(new Error('run is not assigned to this node'), { code: 'not_found' })),
     });
-    const ended: { errors: string[] }[] = [];
+    const ended: { kept?: boolean; errors: string[] }[] = [];
     next.onTerminalSalvaged((e) => ended.push(e));
     await next.reapOrphans();
     await until(() => ended.length > 0);
     expect(order.some((o) => o.startsWith('push'))).toBe(false);
-    expect(order).toContain(`release ${TERM}`);
-    expect(ended[0]!.errors).toEqual([expect.stringContaining('not assigned')]);
-    expect(existsSync(stateFile())).toBe(false);
+    expect(order).not.toContain(`release ${TERM}`);
+    expect(ended[0]).toMatchObject({ kept: true, errors: [expect.stringContaining('not assigned')] });
+    expect(existsSync(stateFile())).toBe(true);
   });
 
   it.each(['commit', 'push'])(
@@ -5179,7 +5179,7 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       expect(salvaged).toEqual([
         expect.objectContaining({ run_id: RUN, pushed: [], kept: true, errors: [expect.stringContaining(why)] }),
       ]);
-      expect(logs.join('\n')).toMatch(new RegExp(`${why}.*; the session dir is kept for the next start`));
+      expect(logs.join('\n')).toMatch(new RegExp(`${why}.*; the session dir is kept for another try`));
       expect(logs.join('\n')).not.toContain('nothing to salvage');
       expect(order).not.toContain(`release ${RUN}`);
       expect(existsSync(stateFile())).toBe(true);
@@ -5681,7 +5681,9 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       expect(await second.adoptRuns()).toEqual([RUN]);
       await until(() => boxes.adopted.length === 1);
       expect(boxes.adopted).toEqual([{ id: 'c1', skipLines: 0, stdinDir: io }]);
-      await until(() => second.adoptableRuns().length === 1);
+      // Adoptable again comes a disk write before the session takes input.
+      const live = (second as unknown as { active: Map<string, { startedAt?: number }> }).active;
+      await until(() => live.get(RUN)?.startedAt !== undefined);
       expect(await second.steer(RUN, 'after the restart', 'owner')).toMatchObject({ delivered: true });
       expect(boxes.boxes.get('c1')!.input.at(-1)).toContain('after the restart');
       boxes.finish('c1', 0);
@@ -5723,7 +5725,8 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       second.attach({ ...channel, requestSecrets: () => Promise.resolve(freshCreds) });
       expect(await second.adoptRuns()).toEqual([RUN]);
       await until(() => second.adoptableRuns().length === 1);
-      await second.input(RUN, 'hello again');
+      // Its record is written a moment before the session takes input.
+      await vi.waitFor(() => second.input(RUN, 'hello again'), { timeout: 5000, interval: 5 });
       expect(boxes.boxes.get('c1')!.input.at(-1)).toContain('hello again');
       boxes.finish('c1', 0);
       await until(() => second.activeRuns().length === 0);

@@ -14,6 +14,7 @@ import {
   generateDeployKey,
   hostPattern,
   KnownHosts,
+  lineFingerprint,
   looksLikePrivateKey,
   publicKeyOf,
   sshPrivateKeyProblem,
@@ -131,6 +132,91 @@ describe('KnownHosts (task 323)', () => {
     expect(kh.lines([remote])).toBe(`[git.lan]:2222 ${k2}\n`);
     expect(mdb.repos.knownHosts.get('[git.lan]:2222')).toMatchObject({ pending_keys: null, changed_at: null });
     expect(kh.accept('[git.lan]:2222')).toBeNull(); // nothing pending any more
+  });
+
+  describe('accepting binds to the keys the owner was shown', () => {
+    const k3 = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD';
+    const remote = 'ssh://git@git.example.com/o/r.git';
+    let offered: string[];
+    let kh: KnownHosts;
+    beforeEach(async () => {
+      offered = [k1];
+      kh = new KnownHosts({
+        repos: mdb.repos,
+        events,
+        keyscan: () => Promise.resolve(offered),
+        ask: (i) => void mdb.repos.inbox.create({ ...i, type: 'decision', created_by: 'system' } as never),
+      });
+      await kh.ensure([remote]);
+    });
+    const open = () => mdb.repos.inbox.list({ status: 'open' });
+    const offer = async (...keys: string[]) => {
+      offered = keys;
+      return kh.recheck(remote, null);
+    };
+    const accept = (item: object) =>
+      kh.onEvent({ type: 'inbox.answered', data: { ...item, answer: { option: 'accept', by: 'owner' } } as never });
+    const pinned = () => mdb.repos.knownHosts.get('git.example.com')!.keys;
+
+    it('another pending key replaces the open item; the answer to the old one asks again', async () => {
+      await offer(k2);
+      const first = open()[0]!;
+      expect(first.context).toContain(lineFingerprint(k2));
+      await offer(k3);
+      const second = open();
+      expect(second).toHaveLength(1);
+      expect(second[0]!.context).toContain(lineFingerprint(k3));
+      expect(second[0]!.context).not.toContain(lineFingerprint(k2));
+      mdb.repos.inbox.update(second[0]!.id, { status: 'resolved' });
+      accept(first);
+      expect(pinned()).toEqual([k1]);
+      expect(open()).toHaveLength(1);
+      accept(open()[0]!);
+      expect(pinned()).toEqual([k3]);
+    });
+
+    it('a key offered next to the shown one is not pinned with it', async () => {
+      await offer(k2);
+      const first = open()[0]!;
+      await offer(k2, k3);
+      accept(first);
+      expect(pinned()).toEqual([k1]);
+      expect(kh.accept('git.example.com', [lineFingerprint(k2)])).toBe('mismatch');
+      expect(kh.accept('git.example.com', [k3, k2].map(lineFingerprint))).toMatchObject({ keys: [k2, k3] });
+    });
+
+    it('the pinned key answering again drops the pending one and its item', async () => {
+      await offer(k2);
+      const item = open()[0]!;
+      expect(await offer(k1)).toBe('same');
+      expect(open()).toEqual([]);
+      expect(mdb.repos.knownHosts.get('git.example.com')).toMatchObject({ pending_keys: null, changed_at: null });
+      accept(item);
+      expect(pinned()).toEqual([k1]);
+    });
+
+    it('only the item the master made counts', async () => {
+      await offer(k2);
+      accept({ ...open()[0]!, created_by: 'run:01MAAAAAAAAAAAAAAAAAAAAAAA' });
+      expect(pinned()).toEqual([k1]);
+    });
+
+    it("an open item of a run under the same title does not keep the master's away (VM-2348)", async () => {
+      const filed = mdb.repos.inbox.create({
+        type: 'question',
+        title: 'SSH host key of git.example.com changed',
+        context: 'x',
+        created_by: 'run:01MAAAAAAAAAAAAAAAAAAAAAAA',
+      } as never);
+      expect(await offer(k2)).toBe('changed');
+      const own = open().filter((i) => i.id !== filed.id);
+      expect(own).toHaveLength(1);
+      expect(own[0]!.context).toContain(lineFingerprint(k2));
+      accept(filed);
+      expect(pinned()).toEqual([k1]);
+      accept(own[0]!);
+      expect(pinned()).toEqual([k2]);
+    });
   });
 
   it('a failed scan pins nothing and is logged', async () => {

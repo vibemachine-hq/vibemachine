@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { JsonObject, KeyPrefix, NonEmptyString, Slug, Timestamp, Ulid, BodyText, NameText, Version } from './common.js';
+import { IMPORT_MAX_FILE_MB_LIMIT } from '../constants.js';
 import { named } from './registry.js';
 import { RepoCreate } from './repo.js';
 
@@ -104,6 +105,42 @@ export const ProjectCreate = named(
 );
 export type ProjectCreate = z.input<typeof ProjectCreate>;
 
+/** `POST /projects/import-folder` (VM-2833); the body is the archive itself. */
+export const FolderImportQuery = named(
+  'FolderImportQuery',
+  z.object({
+    /** Workshop name; default: the archive's folder (required when it holds files instead of one folder). */
+    name: NameText.optional(),
+    description: z.string().max(2000).optional(),
+    /** Files above this many MB are left out (default 10). */
+    max_file_mb: z.coerce.number().positive().max(IMPORT_MAX_FILE_MB_LIMIT).optional(),
+    git_provider: z.string().min(1).max(40).optional(),
+    /** Only check the archive and report; no project, commit or memory entry. */
+    dry_run: z.enum(['true', 'false']).optional(),
+  }),
+);
+export type FolderImportQuery = z.output<typeof FolderImportQuery>;
+
+export const FolderImportResult = named(
+  'FolderImportResult',
+  z.object({
+    dry_run: z.boolean(),
+    /** The new workshop; null for a dry run. */
+    project: Project.nullable(),
+    /** The name it has or would get; null when the archive names no folder and the request no name. */
+    name: z.string().nullable(),
+    /** Files and bytes imported (dry run: that would be). */
+    files: z.int().min(0),
+    bytes: z.int().min(0),
+    /** The first 1000 of them. */
+    included: z.array(z.object({ path: z.string(), size: z.int().min(0) })),
+    /** How many files and folders were left out, and the first 1000 with the reason (a folder ends in `/`). */
+    skipped_count: z.int().min(0),
+    skipped: z.array(z.object({ path: z.string(), reason: z.string() })),
+  }),
+);
+export type FolderImportResult = z.infer<typeof FolderImportResult>;
+
 /**
  * `POST /projects/:id/git-provider` (owner, task VM-1355): the project's repos were moved to another provider by hand
  * (mirror → push → change remote, decision 59); this switches the project over to it. Every repo the old provider
@@ -128,6 +165,8 @@ export const ProjectGitProviderMoveRepo = named(
     /** Whether the repo had / gets the provider's credential (false for repos with their own credential). */
     provider_access_before: z.boolean(),
     provider_access: z.boolean(),
+    /** The owner set the remote (`Repo.remote_trusted`); a hosted repo without it gets no access (VM-2856). */
+    remote_trusted: z.boolean().optional(),
   }),
 );
 export type ProjectGitProviderMoveRepo = z.infer<typeof ProjectGitProviderMoveRepo>;

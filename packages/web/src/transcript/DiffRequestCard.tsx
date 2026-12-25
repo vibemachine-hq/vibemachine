@@ -16,6 +16,7 @@ import { Pill } from '../ui/kit.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { lineDiff, type DiffFile, type DiffLine } from './diff.js';
 import { Markdown } from './markdown.js';
+import { useRequestDraft } from './requestDraft.js';
 import { DiffBlocks } from './Transcript.js';
 
 type View = 'unified' | 'side by side';
@@ -73,15 +74,16 @@ export function DiffRequestCard({ request }: { request: ChatRequest }) {
 function PendingDiff({ request, spec }: { request: ChatRequest; spec: ChatRequestDiffSpec }) {
   const { answer, busy, error } = useRequestActions(request);
   const [view, setView] = useState<View>('unified');
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState('');
+  const [{ rejecting, reason }, setDraft] = useRequestDraft(request.id, () => ({ rejecting: false, reason: '' }));
+  // Focus follows the click on Reject…, not a card that scrolls back into view.
+  const [clicked, setClicked] = useState(false);
   const file = useMemo(() => diffFileOf(spec), [spec]);
   const asOwner = !!spec.apply;
   return (
     <RequestShell
       request={request}
       title={spec.title}
-      icon={<GitCompare size={13} className="shrink-0 text-ac" aria-hidden="true" />}
+      icon={<GitCompare size={13} className="shrink-0" aria-hidden="true" />}
     >
       <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2">
         <Pill tone="tx2">{DIFF_TARGET_LABELS[spec.target]}</Pill>
@@ -124,13 +126,16 @@ function PendingDiff({ request, spec }: { request: ChatRequest; spec: ChatReques
             placeholder="Why not? The session gets this."
             value={reason}
             disabled={busy}
-            autoFocus
-            onChange={(e) => setReason(e.target.value)}
+            autoFocus={clicked}
+            onChange={(e) => {
+              const next = e.target.value;
+              setDraft((s) => ({ ...s, reason: next }));
+            }}
           />
           <Button kind="danger" type="submit" disabled={busy || !reason.trim()}>
             Reject
           </Button>
-          <Button disabled={busy} onClick={() => setRejecting(false)}>
+          <Button disabled={busy} onClick={() => setDraft((s) => ({ ...s, rejecting: false }))}>
             Back
           </Button>
         </form>
@@ -143,7 +148,13 @@ function PendingDiff({ request, spec }: { request: ChatRequest; spec: ChatReques
           >
             Apply
           </Button>
-          <Button disabled={busy} onClick={() => setRejecting(true)}>
+          <Button
+            disabled={busy}
+            onClick={() => {
+              setClicked(true);
+              setDraft((s) => ({ ...s, rejecting: true }));
+            }}
+          >
             Reject…
           </Button>
         </div>

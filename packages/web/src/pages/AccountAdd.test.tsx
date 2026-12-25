@@ -4,10 +4,12 @@ import type { Account, SetupTokenPrompt } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '../lib/api.js';
+import { ApiError, conflictVersion } from '../lib/api.js';
 import {
   AddAccountDialog,
   CredentialDialog,
+  credentialTitles,
+  accountError,
   DEFAULT_METHOD,
   METHODS,
   loginTarget,
@@ -16,6 +18,7 @@ import {
   type Method,
 } from './AccountAdd.js';
 import { MemoryRouter } from 'react-router';
+import { NODES_KEYS } from './NodesPage.js';
 import {
   cleanNodeError,
   finishBody,
@@ -56,7 +59,7 @@ describe('Add account wizard: Claude methods (task 545)', () => {
     const claude = (Object.keys(METHODS) as Method[]).filter((k) => METHODS[k].provider === 'claude');
     expect(claude).toEqual(['claude-login', 'claude-token', 'anthropic-key']);
     expect(DEFAULT_METHOD).toBe('claude-login');
-    expect(METHODS['claude-login'].title).toContain('Log in here (recommended)');
+    expect(METHODS['claude-login'].title).toContain('Log in here');
     expect(METHODS['claude-token'].title).toContain('Paste a setup token');
     expect(suggestName('claude-login', ['claude-main'])).toBe('claude-main-2');
     const html = wrap(<AddAccountDialog onClose={() => {}} />);
@@ -90,11 +93,50 @@ describe('re-login dialog: "Log in here" (task 545)', () => {
     expect(html).toContain('Log in here (recommended)');
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Log in here \(recommended\)/);
     expect(html).toContain('A node runs <code class="font-mono text-tx">claude setup-token</code>');
-    expect(html).toContain('>Start<');
     expect(html).not.toContain('>Save<');
     const key = wrap(<CredentialDialog account={account({ kind: 'api_key' })} onClose={() => {}} />);
     expect(key).not.toContain('Log in here');
     expect(key).toContain('New API key');
+  });
+
+  it('without a ready node it opens on the paste, says why in one line and recommends no login (VM-2818)', () => {
+    const at = (nodes: { id: string; name: string; status: string }[], dialog: ReactNode) => {
+      const c = new QueryClient();
+      c.setQueryData(NODES_KEYS.list, nodes);
+      return renderToString(
+        <MemoryRouter>
+          <QueryClientProvider client={c}>{dialog}</QueryClientProvider>
+        </MemoryRouter>,
+      ).replace(/<!-- -->/g, '');
+    };
+    const relogin = <CredentialDialog account={account()} onClose={() => {}} />;
+    const down = [{ id: 'n1', name: 'pi5-master', status: 'unreachable' }];
+    const html = at(down, relogin);
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Paste a setup token</);
+    expect(html.split('Paste a setup token')).toHaveLength(2);
+    expect(html).not.toContain('(recommended)');
+    expect(html).toMatch(/No node is ready to run the login\. <a[^>]*href="\/nodes\/n1"[^>]*>Open node</);
+    expect(at([], relogin)).toMatch(/href="\/nodes"[^>]*>Add node</);
+    expect(at(down, <AddAccountDialog onClose={() => {}} />)).not.toContain('(recommended)');
+    const ready = at([{ id: 'n1', name: 'pi5-master', status: 'ready' }], relogin);
+    expect(ready).toMatch(/role="radio" aria-checked="true"[^>]*>Log in here \(recommended\)</);
+    expect(ready).not.toContain('No node is ready');
+    // An API key account has no login to explain.
+    expect(at(down, <CredentialDialog account={account({ kind: 'api_key' })} onClose={() => {}} />)).not.toContain(
+      'No node is ready',
+    );
+  });
+
+  it('the titles say what is done to the account, never that one was added (VM-2573)', () => {
+    expect(credentialTitles(account({ name: 'claude-max', state: 'ok' }))).toEqual({
+      start: 'Replace the token of claude-max',
+      done: 'Token of claude-max replaced',
+    });
+    expect(credentialTitles(account({ name: 'claude-max', state: 'invalid' })).start).toBe('Re-login claude-max');
+    expect(credentialTitles(account({ name: 'work', state: 'ok', kind: 'api_key' }))).toEqual({
+      start: 'Replace the API key of work',
+      done: 'API key of work replaced',
+    });
   });
 
   it('the re-login finishes with `account`, never `create`', () => {
@@ -221,5 +263,18 @@ describe('Log in here: node failures in plain words (VM-1853)', () => {
     expect(p.details).toBe('weird: EIO');
     expect(view(new ApiError(409, 'conflict', 'something plain'))).not.toContain('<details');
     expect(cleanNodeError('a | vibem: oom-kill: x | b')).toBe('a | b');
+  });
+});
+
+describe('an account that changed meanwhile (VM-2571)', () => {
+  it('the conflict gives the version for the next Save and says to try again', () => {
+    const stale = new ApiError(409, 'version_conflict', 'stale version: expected 15, current is 19', {
+      current: { version: 19 },
+    });
+    expect(conflictVersion(stale)).toBe(19);
+    expect(accountError(stale)).toBe('The account changed meanwhile — reloaded, try again.');
+    const taken = new ApiError(409, 'exists', 'name taken', { current: { version: 19 } });
+    expect(conflictVersion(taken)).toBeNull();
+    expect(accountError(taken)).toBe('Name taken.');
   });
 });

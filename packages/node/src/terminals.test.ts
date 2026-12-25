@@ -1,5 +1,5 @@
 // Terminal manager (task 480) against a fake Docker engine: the exec socket is one end of a duplex pair.
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Duplex, PassThrough } from 'node:stream';
@@ -326,14 +326,32 @@ describe('workspace terminals (task 481)', () => {
     expect((calls[0]!.args[2] as { env: string[] }).env).toEqual(
       expect.arrayContaining(['API_KEY=project-secret', 'TERM=xterm-256color']),
     );
-    expect(await tm.close(TERM)).toEqual({
-      closed: true,
-      pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }],
-      errors: [],
-    });
+    const end = { pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }], errors: [] };
+    const closed = await tm.close(TERM);
+    expect(closed).toEqual({ closed: true, ...end, report: expect.any(String) });
     expect(sh.closes).toBe(1);
-    // Closed by the master: it got the result from close, nothing to report later.
-    expect(tm.drainEnded()).toEqual([]);
+    // Also a report, until the master confirms it: it may not have heard the answer (VM-2479).
+    const report = { id: TERM, project_id: PROJECT, ...end, report: closed.report };
+    expect(tm.takeReports([])).toEqual({ ended: [report], kept: [] });
+    expect(tm.takeReports(['another'])).toEqual({ ended: [report], kept: [] });
+    expect(tm.takeReports([closed.report!])).toEqual({ ended: [], kept: [] });
+  });
+
+  it('a workspace whose clean-up failed is not reported as ended: the next node process salvages it', async () => {
+    const { engine } = fakeEngine({ 'cid-term': { labels: wsLabels } });
+    const logs: string[] = [];
+    const tm = new TerminalManager({
+      engine,
+      reapEveryMs: 0,
+      log: (m) => logs.push(m),
+      shells: async () => ({ container: 'cid-term', close: () => Promise.reject(new Error('disk full')) }) as never,
+    });
+    await tm.open(spec({ kind: 'workspace', run_id: null, workspace: ws }));
+    await expect(tm.close(TERM)).rejects.toThrow('disk full');
+    await tm.open(spec({ kind: 'workspace', run_id: null, workspace: ws }));
+    await tm.closeAll();
+    expect(tm.takeReports([])).toEqual({ ended: [], kept: [] });
+    expect(logs).toContain(`terminal ${TERM}: closing the workspace failed: disk full`);
   });
 
   it('a root workspace terminal asks for a root-shell container (task 533)', async () => {
@@ -365,17 +383,28 @@ describe('workspace terminals (task 481)', () => {
         pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }],
         errors: [],
       };
-      expect(next.drainEnded()).toEqual([end]);
+      const [reported] = next.takeReports([]).ended;
+      expect(reported).toEqual({ ...end, report: expect.any(String) });
+      // Not confirmed yet: the process after it reports the same.
+      const third = new TerminalManager({ engine, reapEveryMs: 0, endedFile });
+      expect(third.takeReports([]).ended).toEqual([reported]);
+      expect(next.takeReports([reported!.report!]).ended).toEqual([]);
       expect(existsSync(endedFile)).toBe(false);
-      expect(new TerminalManager({ engine, reapEveryMs: 0, endedFile }).drainEnded()).toEqual([]);
+      expect(new TerminalManager({ engine, reapEveryMs: 0, endedFile }).takeReports([]).ended).toEqual([]);
+      // Saved by a node from before the report ids: it gets one.
+      writeFileSync(endedFile, JSON.stringify([end]));
+      expect(new TerminalManager({ engine, reapEveryMs: 0, endedFile }).takeReports([]).ended).toEqual([
+        { ...end, report: expect.any(String) },
+      ]);
       // A salvaged one (RunExecutor after a restart) is reported the same way.
       next.reportEnded({ ...end, pushed: [] });
-      expect(next.drainEnded()).toEqual([{ ...end, pushed: [] }]);
+      expect(next.takeReports()).toEqual({ ended: [{ ...end, pushed: [], report: expect.any(String) }], kept: [] });
       // One whose salvage failed is not ended (VM-2274): a list of its own.
       next.reportEnded({ ...end, kept: true });
-      expect(next.drainEnded()).toEqual([]);
-      expect(next.drainKept()).toEqual([{ ...end, kept: true }]);
-      expect(next.drainKept()).toEqual([]);
+      expect(next.takeReports([])).toEqual({ ended: [], kept: [{ ...end, kept: true, report: expect.any(String) }] });
+      // Saved by a later try: only that counts.
+      next.reportEnded(end);
+      expect(next.takeReports([])).toEqual({ ended: [{ ...end, report: expect.any(String) }], kept: [] });
       // A stop that hangs gives up after its time budget.
       const hanging = { closeAll: () => new Promise<void>(() => undefined) };
       const logs: string[] = [];
@@ -397,15 +426,16 @@ describe('workspace terminals (task 481)', () => {
     expect(sh.closes).toBe(1);
     expect(tm.list()).toEqual([]);
     // Ended on its own: the master learns what it pushed with the next list, once (task 495).
-    expect(tm.drainEnded()).toEqual([
+    expect(tm.takeReports().ended).toEqual([
       {
+        report: expect.any(String),
         id: TERM,
         project_id: '01HYYYYYYYYYYYYYYYYYYYYYYY',
         pushed: [{ repo: 'workspace', branch: ws.branch, commits: 2 }],
         errors: [],
       },
     ]);
-    expect(tm.drainEnded()).toEqual([]);
+    expect(tm.takeReports().ended).toEqual([]);
     const failing = new TerminalManager({ engine, reapEveryMs: 0, shells: shells({ fail: true }).start });
     await expect(failing.open(spec({ kind: 'workspace', run_id: null, workspace: ws }))).rejects.toMatchObject({
       code: 'failed',

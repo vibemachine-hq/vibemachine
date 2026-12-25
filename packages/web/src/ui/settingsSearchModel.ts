@@ -5,7 +5,7 @@
  * flashes the row). Used by the search box on both Settings pages and by the Ctrl K palette. On a project's Settings
  * page (VM-1020) it searches only what the project can set: the keys of its config and the sections it has.
  */
-import { GLOBAL_ONLY_SWITCHES, SETTING_GROUPS, settingsIndex } from '@vibem/shared';
+import { SETTING_GROUPS, settingScope, settingsIndex } from '@vibem/shared';
 import { displayValue } from './config.js';
 import { settingHome } from './settingHomes.js';
 
@@ -31,14 +31,23 @@ interface SectionEntry {
   keywords: string;
   /** The project settings section with the same content, if any. */
   project?: string;
+  /** A section only a project's settings have: found there alone. */
+  projectOnly?: boolean;
 }
 
-/** Settings sections that are more than config keys. */
+/** The settings sections: every one of both navigations, found by its name (VM-2595). */
 export const SETTINGS_SECTIONS: readonly SectionEntry[] = [
+  { key: 'general', label: 'General', keywords: 'basic advanced all keys recent changes', project: 'general' },
   {
     key: 'security',
     label: 'Security',
     keywords: 'password sessions devices sign out danger zone controllers approvals',
+  },
+  {
+    key: 'permissions',
+    label: 'Permissions',
+    keywords: 'permissions roles capabilities allow ask deny presets danger',
+    project: 'permissions',
   },
   { key: 'git', label: 'Git', keywords: 'provider gitea remote ssh known hosts deploy keys' },
   {
@@ -58,11 +67,51 @@ export const SETTINGS_SECTIONS: readonly SectionEntry[] = [
     keywords: 'rules additional instructions conventions per mode dev test merge versions',
     project: 'rules',
   },
+  { key: 'templates', label: 'Templates', keywords: 'project templates new project workspace files' },
   { key: 'notifications', label: 'Notifications', keywords: 'telegram ntfy web push digest routes channels' },
   { key: 'preview', label: 'Preview DNS', keywords: 'preview domain wildcard dns ports' },
   { key: 'secrets', label: 'Secrets', keywords: 'vault secrets tokens keys env', project: 'secrets' },
   { key: 'tokens', label: 'API tokens', keywords: 'api tokens controller token cli' },
+  {
+    key: 'updates',
+    label: 'Updates & backups',
+    keywords: 'update version upgrade whats new release backup restore schedule',
+  },
+  {
+    key: 'diagnostics',
+    label: 'Diagnostics',
+    keywords:
+      'diagnostics log database health samples maintenance memory heap statistics wal slow statements sql query',
+  },
   { key: 'about', label: 'About', keywords: 'version commit build image uptime' },
+  {
+    key: 'project-integrations',
+    label: 'Integrations',
+    keywords: 'integrations roles issue intake trackers deploy',
+    project: 'integrations',
+    projectOnly: true,
+  },
+  {
+    key: 'project-registry',
+    label: 'Registry',
+    keywords: 'registry container images',
+    project: 'registry',
+    projectOnly: true,
+  },
+  {
+    key: 'project-repos',
+    label: 'Repos & Git',
+    keywords: 'repos repositories git branch remote commit identity author',
+    project: 'repos',
+    projectOnly: true,
+  },
+  {
+    key: 'project-danger',
+    label: 'Danger zone',
+    keywords: 'danger switches delete finish archive project',
+    project: 'danger',
+    projectOnly: true,
+  },
 ];
 
 /** Keys edited in a dedicated section rather than General (`mcp.*` → MCP, …). */
@@ -82,9 +131,9 @@ function sectionOf(path: string): string | null {
   return hit ? hit[1] : null;
 }
 
-/** Keys only the platform sets (`controllers.danger_mode*`, VM-471): never in a project's search. */
+/** Keys that work only for the whole master (VM-2840, e.g. `controllers.danger_mode*`): never in a project's search. */
 export function platformOnlyKey(path: string): boolean {
-  return GLOBAL_ONLY_SWITCHES.some((sw) => path === `controllers.${sw}` || path.startsWith(`controllers.${sw}_`));
+  return settingScope(path) === 'master';
 }
 
 /** Where a search looks (VM-1020): the platform's Settings (default) or a project's. */
@@ -111,7 +160,8 @@ function rank(needle: string, fields: readonly string[]): number {
 
 /**
  * Settings and sections matching `q` (case-insensitive), best first: label prefix, a label word, label substring,
- * then key, description, group and value. `valueOf` gives the current value of a key (else its default).
+ * then key, description, group and value. `valueOf` gives the current value of a key (else its default). At most `max`:
+ * a list that may be cut asks for all of them and says how many it leaves out.
  */
 export function searchSettings(
   q: string,
@@ -140,7 +190,7 @@ export function searchSettings(
     });
   }
   for (const [i, s] of SETTINGS_SECTIONS.entries()) {
-    if (scope.project && !s.project) continue;
+    if (scope.project ? !s.project : s.projectOnly) continue;
     const score = rank(needle, [s.label, s.key, s.keywords]);
     if (score < 0) continue;
     out.push({
@@ -168,18 +218,23 @@ export function platformHref(hit: Pick<SettingHit, 'kind' | 'id'>): string {
   return `/settings?setting=${encodeURIComponent(hit.id)}`;
 }
 
-/** Sections that moved to an Integrations tab (task VM-1038). */
-const MOVED_SECTIONS: Readonly<Record<string, string>> = { git: '/integrations/git', mcp: '/integrations/mcp' };
+/** Sections at another address than their key: General, and those on an Integrations tab (task VM-1038). */
+const MOVED_SECTIONS: Readonly<Record<string, string>> = {
+  general: '/settings',
+  git: '/integrations/git',
+  mcp: '/integrations/mcp',
+};
 
-/** Link to a hit on a project's Settings page; null for platform-only sections. */
+/** Link to a hit on a project's Settings page; null for platform-only sections and keys. */
 export function projectHref(hit: Pick<SettingHit, 'kind' | 'id'>, slug: string): string | null {
   const base = `/projects/${encodeURIComponent(slug)}/settings`;
   if (hit.kind === 'section') {
     const s = SETTINGS_SECTIONS.find((x) => x.key === hit.id)?.project;
     return s ? `${base}?section=${s}` : null;
   }
+  if (platformOnlyKey(hit.id)) return null;
   const home = settingHome(hit.id);
-  if (home) return `${base}?section=${home.project}`;
+  if (home) return `${base}?section=${home.project}${home.query ? `&${home.query}` : ''}`;
   const section = sectionOf(hit.id);
   return section ? `${base}?section=${section}` : `${base}?setting=${encodeURIComponent(hit.id)}`;
 }

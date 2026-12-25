@@ -16,10 +16,11 @@ import { fromError, fromRepoAccess } from '../../ui/connectionTest.js';
 import { SshPublicKey } from '../../ui/SshKeyField.js';
 import { ConnectionResultView, TestConnection, type ConnectionTestState } from '../../ui/TestConnection.js';
 import { Button } from '../controls.js';
+import { capitalFirst } from '../../lib/capitalFirst.js';
 
 const mono = 'font-mono text-[12px]';
 /** The master's lower-case message as a sentence. */
-const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`;
+const sentence = (s: string) => `${capitalFirst(s)}${/[.!?]$/.test(s) ? '' : '.'}`;
 
 export function RepoAccess({ repo, project, auto = false }: { repo: Repo; project: Project; auto?: boolean }) {
   const test = useMutation({

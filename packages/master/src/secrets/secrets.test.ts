@@ -214,7 +214,7 @@ describe('/secrets API', () => {
   });
   afterEach(() => app.close());
 
-  const call = (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object, bearer = owner) =>
+  const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object, bearer = owner) =>
     app.inject({
       method,
       url: `/api/v1${url}`,
@@ -238,15 +238,30 @@ describe('/secrets API', () => {
   });
 
   it('refuses to replace or delete a project deploy key (system secret, task 345)', async () => {
-    vault.put({ name: 'VIBEM_DEPLOY_KEY_P1', value: VALUE, project_ids: [] });
-    const put = await call('POST', '/secrets', { name: 'VIBEM_DEPLOY_KEY_P1', value: `${VALUE}-x` });
+    const project = mdb.repos.projects.create({ slug: 'keyed', name: 'Keyed' });
+    const name = `VIBEM_DEPLOY_KEY_${project.id}`;
+    vault.put({ name, value: VALUE, project_ids: [] });
+    const put = await call('POST', '/secrets', { name, value: `${VALUE}-x` });
     expect(put.statusCode).toBe(409);
     expect(put.body).toContain('vibem git key rotate');
-    expect((await call('DELETE', '/secrets/VIBEM_DEPLOY_KEY_P1')).statusCode).toBe(409);
-    expect(vault.reveal('VIBEM_DEPLOY_KEY_P1')).toBe(VALUE);
+    expect((await call('DELETE', `/secrets/${name}`)).statusCode).toBe(409);
+    expect(vault.reveal(name)).toBe(VALUE);
     // Any case of the reserved prefix is refused (task 355).
     expect((await call('POST', '/secrets', { name: 'vibem_deploy_key_x', value: VALUE })).statusCode).toBe(409);
     expect(mdb.repos.secrets.get('vibem_deploy_key_x')).toBeUndefined();
+  });
+
+  it("refuses to write or rename a project's webhook secret; deleting it is how it is rotated (VM-2564)", async () => {
+    const project = mdb.repos.projects.create({ slug: 'hooked', name: 'Hooked' });
+    const name = `VIBEM_WEBHOOK_${project.id}`;
+    vault.put({ name, value: VALUE, project_ids: [] });
+    const put = await call('POST', '/secrets', { name, value: `${VALUE}-x` });
+    expect(put.statusCode).toBe(409);
+    expect(put.body).toContain('vibem git webhooks install');
+    expect((await call('PATCH', `/secrets/${name}`, { name: 'OTHER' })).statusCode).toBe(409);
+    expect((await call('POST', '/secrets', { name: 'vibem_webhook_x', value: VALUE })).statusCode).toBe(409);
+    expect(vault.reveal(name)).toBe(VALUE);
+    expect((await call('DELETE', `/secrets/${name}`)).statusCode).toBe(200);
   });
 
   it('validates input without echoing the value', async () => {

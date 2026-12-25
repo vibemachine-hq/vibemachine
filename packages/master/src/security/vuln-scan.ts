@@ -28,6 +28,8 @@ import type { ProjectGit } from '../git/providers.js';
 import { repoCredential } from '../git/remote-creds.js';
 
 export const VULN_SCAN_JOB = 'vuln_scan';
+/** Projects put away: frozen, so they get no scans, notices or tasks. */
+const NOT_SCANNED: ReadonlySet<string> = new Set(['archived', 'deleted']);
 
 /** Lockfiles trivy reads (by file name, anywhere in the tree; `requirements*.txt` by pattern). */
 export const LOCKFILES = [
@@ -44,6 +46,8 @@ export const LOCKFILES = [
   'Gemfile.lock',
 ];
 const REQUIREMENTS = /^requirements[\w.-]*\.txt$/;
+/** trivy reads only `requirements.txt` by itself; this names the others of {@link REQUIREMENTS} (VM-2450). */
+const PIP_FILES = String.raw`pip:(^|/)requirements[\w.-]*\.txt$`;
 /** Lockfiles copied per scan at most (a monorepo with many packages). */
 const MAX_LOCKFILES = 200;
 
@@ -170,6 +174,8 @@ export function hostTrivy(bin = process.env.VIBEM_TRIVY || 'trivy'): TrivyRunner
         cacheDir,
         '--scanners',
         'vuln',
+        '--file-patterns',
+        PIP_FILES,
         '--severity',
         severities.join(','),
         '--format',
@@ -222,13 +228,24 @@ export const vulnTaskTitle = (repo: string, pkg: string, installed: string, targ
 
 const PRIORITY: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 
-/** The `vuln_scan` job: params `{repo_id}` → `{repo, sha, lockfiles, findings, by_severity, report, items}`. */
+/** The `vuln_scan` job: params `{repo_id}` → `{repo, sha, lockfiles, findings, by_severity, report, items}` or `{repo, skipped}`. */
 export function vulnScanRunner(opts: VulnScanOptions): JobRunner {
   const exec = opts.exec ?? hostGitExec;
   const trivy = opts.trivy ?? hostTrivy();
   return async ({ params, log, progress }) => {
     const repo = opts.repos.repos.get(String(params.repo_id));
     if (!repo) throw new Error('repo not found');
+    // Its project may have gone to the archive or the trash since the job was queued, or during the scan (VM-2450).
+    const closed = () => {
+      const status = opts.repos.projects.get(repo.project_id)?.status;
+      return status === undefined || NOT_SCANNED.has(status) ? `the project is ${status ?? 'gone'}` : null;
+    };
+    const skipped = (reason: string) => {
+      log(`${reason}: nothing is scanned or reported`);
+      return { repo: repo.name, skipped: reason } as JsonObject;
+    };
+    const before = closed();
+    if (before) return skipped(before);
     const settings = security(opts.repos, repo.project_id);
     const branch = repo.merge_to;
     if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/.test(branch) || branch.includes('..')) {
@@ -265,8 +282,8 @@ export function vulnScanRunner(opts: VulnScanOptions): JobRunner {
       src.env,
     );
     const sha = (await exec(['-C', cache, 'rev-parse', `refs/heads/${branch}`])).trim();
-    const files = (await exec(['-C', cache, 'ls-tree', '-r', '--name-only', sha]))
-      .split('\n')
+    const files = (await exec(['-C', cache, 'ls-tree', '-r', '-z', '--name-only', sha]))
+      .split('\0')
       .filter((p) => p && isLockfile(p) && !p.split('/').includes('node_modules'))
       .slice(0, MAX_LOCKFILES);
     const base = { repo: repo.name, branch, sha, lockfiles: files, scanner: version };
@@ -288,6 +305,8 @@ export function vulnScanRunner(opts: VulnScanOptions): JobRunner {
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
+    const after = closed();
+    if (after) return skipped(after);
     const findings = parseTrivy(report, settings.vuln_severity);
     const bySeverity: Record<string, number> = {};
     for (const f of findings) bySeverity[f.severity] = (bySeverity[f.severity] ?? 0) + 1;
@@ -381,7 +400,7 @@ export function queueVulnScans(
 ): string[] {
   const queued: string[] = [];
   for (const project of deps.repos.projects.list()) {
-    if (project.status === 'archived' || project.internal) continue;
+    if (NOT_SCANNED.has(project.status) || project.internal) continue;
     const mode = security(deps.repos, project.id).vuln_scan;
     if (mode === 'off') continue;
     for (const repo of deps.repos.repos.list(project.id)) {

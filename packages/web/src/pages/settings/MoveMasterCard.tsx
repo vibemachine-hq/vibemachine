@@ -6,7 +6,7 @@
  * which is then made again. Expert mode; `?import=settings` (the setup wizard's link) opens the import in both modes.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Secret, SettingsArchive, SettingsImportItem, SettingsImportResult } from '@vibem/shared';
+import type { SettingsArchive, SettingsImportItem, SettingsImportResult } from '@vibem/shared';
 import {
   SETTINGS_ARCHIVE_FORMAT,
   SETTINGS_ARCHIVE_MAX_BYTES,
@@ -17,8 +17,9 @@ import { Download, Plus, Upload } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { readSecrets } from '../../lib/secrets.js';
 import { formatSize } from '../../ui/attachmentsModel.js';
-import { plural } from '../../ui/format.js';
+import { fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine } from '../../ui/kit.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { useKitMode } from '../../ui/simple.js';
@@ -236,7 +237,7 @@ function ImportSettingsDialog({ onClose }: { onClose: () => void }) {
   });
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    queryFn: readSecrets,
     enabled: adding !== null,
   });
   const choose = async (f: File) => {
@@ -313,7 +314,7 @@ export function ImportSettingsView(p: ImportSettingsViewProps) {
   const source = p.file?.archive.source;
   return (
     <Dialog
-      wide
+      size="wide"
       anchor="top"
       title="Import settings"
       onClose={p.onClose}
@@ -377,7 +378,7 @@ export function ImportSettingsView(p: ImportSettingsViewProps) {
         {p.fileError ? <ErrorLine className="[overflow-wrap:anywhere]">{p.fileError}</ErrorLine> : null}
         {p.file && source && !done ? (
           <p className="text-[12px] text-tx3">
-            {`Exported ${new Date(p.file.archive.exported_at).toLocaleString()} from VibeMachine ${source.version}`}
+            {`Exported ${fullTime(p.file.archive.exported_at)} from VibeMachine ${source.version}`}
           </p>
         ) : null}
         {p.error ? <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(p.error)}</ErrorLine> : null}

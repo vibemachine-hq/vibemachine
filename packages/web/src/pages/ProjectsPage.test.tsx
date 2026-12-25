@@ -107,7 +107,7 @@ describe('projects list helpers', () => {
 });
 
 describe('ProjectsPage (task 62)', () => {
-  it('rows show status, current task, milestone progress, last run and tokens today', () => {
+  it('rows show the current task, milestone progress, last run and tokens today', () => {
     const html = render('/projects', (c) => {
       c.setQueryData(PROJECTS_KEY, [
         project({}),
@@ -130,16 +130,45 @@ describe('ProjectsPage (task 62)', () => {
     expect(html).toContain('10k');
     expect(html).not.toContain('Archived one');
     expect(html).toContain('aria-haspopup="menu"');
+    // No counts line above the chips, no pill for the usual status (VM-2753).
+    expect(html).not.toContain('1 active');
+    expect(html).not.toContain('>active<');
     expect(html).toContain('> New');
+  });
+
+  it('the row knows nothing before its reads answered, and says why after they failed (VM-2738)', () => {
+    const keys = [PROJECTS_PAGE_KEYS.runs, PROJECTS_PAGE_KEYS.stats, currentTaskKey('P1'), milestonesKey('P1')];
+    const page = (fail: boolean) =>
+      render('/projects', (c) => {
+        c.setQueryData(PROJECTS_KEY, [project({})]);
+        if (!fail) return;
+        c.setDefaultOptions({ queries: { retryOnMount: false } });
+        for (const queryKey of keys)
+          c.getQueryCache()
+            .build(c, { queryKey: queryKey as readonly unknown[] })
+            .setState({ status: 'error', error: new Error('Database is locked.'), fetchStatus: 'idle' });
+      });
+    for (const html of [page(false), page(true)])
+      for (const made of ['no milestone', 'no runs yet', 'no task in progress']) expect(html).not.toContain(made);
+    expect(page(false).match(/data-testid="unread"/g)).toHaveLength(4);
+    expect(page(true).match(/title="Could not load: Database is locked."/g)).toHaveLength(4);
   });
 
   it('empty list invites to create a project', () => {
     expect(render('/projects', (c) => c.setQueryData(PROJECTS_KEY, []))).toContain('No projects yet');
   });
 
+  it('an empty status names itself, not a failed search; a paused project says so in its row (VM-2753)', () => {
+    const page = (path: string, list: Project[]) => render(path, (c) => c.setQueryData(PROJECTS_KEY, list));
+    for (const status of ['active', 'paused', 'done', 'archived'])
+      expect(page(`/projects?status=${status}`, [])).toContain(`No ${status} projects`);
+    expect(page('/projects', [project({ status: 'archived' })])).toContain('All projects are archived');
+    expect(page('/projects', [project({ status: 'paused' })])).toContain('>paused<');
+  });
+
   it('a list that did not load shows no counts; a failed read says so and offers Retry (VM-2087)', () => {
     const loading = render('/projects', () => {});
-    expect(loading).toContain('Loading projects…');
+    expect(loading).toContain('Loading…');
     expect(loading).not.toContain('0 projects');
     expect(loading).not.toMatch(/font-mono text-tx3">0</);
     const failed = render('/projects', (c) => {
@@ -149,11 +178,34 @@ describe('ProjectsPage (task 62)', () => {
         .build(c, { queryKey: PROJECTS_KEY })
         .setState({ status: 'error', error: new Error('Internal error.'), fetchStatus: 'idle' });
     });
-    expect(failed).toContain('Could not load the projects</p>');
     expect(failed).toContain('Could not load the projects: Internal error.');
     expect(failed).toContain('>Retry</button>');
     expect(failed).not.toContain('0 projects');
     expect(failed).not.toMatch(/font-mono text-tx3">0</);
+  });
+});
+
+describe('ProjectPage while the project loads (VM-2815)', () => {
+  const tabs = (html: string) => html.split('aria-label="Project sections"')[1]?.split('</nav>')[0] ?? '';
+
+  it('the tabs and grey blocks stand at once, the open tab is marked', () => {
+    const html = render('/projects/shop/board', () => {});
+    expect(tabs(html)).toMatch(/aria-current="page"[^>]*>Board/);
+    expect(tabs(html)).toContain('href="/projects/shop/runs"');
+    expect(html).toContain('data-testid="skeleton"');
+  });
+
+  it('a path only workshops have shows the tabs of a workshop', () => {
+    expect(tabs(render('/projects/tv/chats/R1', () => {}))).toMatch(/aria-current="page"[^>]*>Chat/);
+  });
+
+  it('a project the list knows already opens as itself; an unknown one keeps loading', () => {
+    const list = [project({ id: 'P1', slug: 'shop', status: 'paused' })];
+    const shop = render('/projects/shop/runs', (c) => c.setQueryData(PROJECTS_KEY, list));
+    expect(shop).toContain('>paused<');
+    const other = render('/projects/other/runs', (c) => c.setQueryData(PROJECTS_KEY, list));
+    expect(other).not.toContain('>paused<');
+    expect(other).toContain('data-testid="skeleton"');
   });
 });
 
@@ -184,6 +236,7 @@ describe('ProjectPage frame (task 62)', () => {
 
   it('a task page path (VM-1017) belongs to the Board tab and names its task', () => {
     expect(taskPageRef('tasks/SH-2')).toBe('SH-2');
+    expect(taskPageRef('tasks/100%')).toBe('100%'); // decoded by the router: never again (VM-2566)
     expect(taskPageRef('tasks/')).toBeNull();
     expect(taskPageRef('board')).toBeNull();
     expect(currentTab(projectTabs('product'), 'tasks/SH-2').key).toBe('board');
@@ -194,8 +247,7 @@ describe('ProjectPage frame (task 62)', () => {
 
   it('header with name, rename, pause, run now and every tab; the active tab is marked', () => {
     const html = render('/projects/shop/board', (c) => c.setQueryData(projectKey('shop'), project({})));
-    expect(html).toContain('<h2'); // the page's h1 is the shell's top bar (VM-2056)
-    expect(html).toContain('Shop');
+    expect(html).not.toContain('>Shop</h2>'); // the name stands only in the shell's top bar (VM-2756)
     expect(html).toContain('aria-label="Rename project"');
     expect(html).toContain('Pause');
     // "now" is screen-reader only on phones (VM-1440: the phone header says Run).
@@ -282,6 +334,8 @@ describe('new project dialog from the first-run checklist (VM-1859)', () => {
     const html = render('/projects', () => undefined, <NewProjectDialog onClose={() => undefined} />);
     expect(html).toContain('aria-label="Project source"');
     expect(html).toContain('New project');
+    // The choice is not named like the dialog (VM-2747).
+    expect(html).toContain('Empty repository');
     expect(html).toContain('Existing repository');
     expect(html).not.toContain('Repository URL');
     // The Name field stops at the master's limit (VM-2067: it took 200, the API refuses more than 100).
@@ -407,6 +461,7 @@ describe('new project name hint (VM-2070)', () => {
     { slug: 'shop', name: 'Shop' },
     { slug: 'sync-music', name: 'Sync Music' },
     { slug: 'sync-music-2', name: 'Sync Music' },
+    { slug: 'old-blog', name: 'Old blog', status: 'deleted' as const },
   ];
   const hint = (name: string, source: 'new' | 'existing' = 'new') =>
     renderToString(<NewProjectNameHint name={name} source={source} projects={projects} />).replace(/<!-- -->/g, '');
@@ -438,9 +493,24 @@ describe('new project name hint (VM-2070)', () => {
     expect(hint(long)).toMatch(/class="break-all font-mono text-tx2">a-very-long-project-name/);
   });
 
-  it('empty names and existing repositories keep their hints', () => {
+  it('an existing repository with a used name or slug gets the same warning (VM-2553)', () => {
+    for (const name of [' shop ', 'Shop!', 'Old blog']) {
+      expect(hint(name, 'existing')).toBe(hint(name));
+      expect(hint(name, 'existing')).toContain('text-yellow');
+      expect(hint(name, 'existing')).not.toContain('will be attached');
+    }
+    expect(hint('Garden planner', 'existing')).toContain('The repository will be attached');
+  });
+
+  it('a project in the trash still holds its slug (VM-2553)', () => {
+    const html = hint('Old blog');
+    expect(html).toContain('A project named “Old blog” is in the trash (');
+    expect(html).toContain('<span class="whitespace-nowrap font-mono">old-blog-2</span>');
+  });
+
+  it('empty names keep their hints', () => {
     expect(hint('  ')).toContain('Folder and repos are created automatically');
-    expect(hint('Shop', 'existing')).toContain('The repository will be attached');
+    expect(hint('  ', 'existing')).toContain('The repository will be attached');
   });
 });
 
@@ -476,9 +546,9 @@ describe('a failed project read (VM-2093)', () => {
 
 describe('Projects list in both modes (VM-2204)', () => {
   it('column set: six in expert mode; four in simple mode, Milestone only when a project has one', () => {
-    expect(projectColumns(false, false)).toEqual(['project', 'status', 'task', 'milestone', 'run', 'today']);
-    expect(projectColumns(true, false)).toEqual(['project', 'status', 'task', 'run']);
-    expect(projectColumns(true, true)).toEqual(['project', 'status', 'task', 'milestone', 'run']);
+    expect(projectColumns(false, false)).toEqual(['project', 'task', 'milestone', 'run', 'today', 'menu']);
+    expect(projectColumns(true, false)).toEqual(['project', 'task', 'run', 'menu']);
+    expect(projectColumns(true, true)).toEqual(['project', 'task', 'milestone', 'run', 'menu']);
     // One grid track per column, so the cells stay in their columns.
     for (const cols of [projectColumns(false, true), projectColumns(true, false), projectColumns(true, true)]) {
       const tracks = /grid-cols-\[(.+)\]/.exec(projectGrid(cols))![1]!.split('_');
@@ -486,11 +556,11 @@ describe('Projects list in both modes (VM-2204)', () => {
     }
   });
 
-  it('status chips: every one in expert mode; in simple mode only those with a project and the active one', () => {
+  it('status chips: All, the chosen one and those with a project', () => {
     const count = (f: string) => ({ all: 3, active: 3, paused: 0, done: 0, archived: 0, trash: 0 })[f];
-    expect(shownFilters(false, 'all', count)).toEqual(['all', 'active', 'paused', 'done', 'archived', 'trash']);
-    expect(shownFilters(true, 'all', count)).toEqual(['all', 'active']);
-    expect(shownFilters(true, 'trash', count)).toEqual(['all', 'active', 'trash']);
+    expect(shownFilters('all', count)).toEqual(['all', 'active']);
+    expect(shownFilters('trash', count)).toEqual(['all', 'active', 'trash']);
+    expect(shownFilters('all', () => undefined)).toEqual(['all']);
   });
 
   it('rows: simple mode drops key · priority, the task key, the mode pill, Today and an empty Milestone', () => {
@@ -504,9 +574,9 @@ describe('Projects list in both modes (VM-2204)', () => {
       c.setQueryData(milestonesKey('P1'), []);
     };
     const { simple, expert } = renderBothModes(<ProjectsPage />, { location: '/projects', seed });
-    for (const text of ['SHO-7', '>test<', '10k', '>Today<', '>Milestone<', 'no milestone', '>Paused<', '<select'])
+    for (const text of ['SHO-7', '>test<', '10k', '>Today<', '>Milestone<', 'no milestone', '<select'])
       expect(expert).toContain(text);
-    for (const text of ['SHO-7', '>test<', '10k', '>Today<', '>Milestone<', 'no milestone', '>Paused<', '<select'])
+    for (const text of ['SHO-7', '>test<', '10k', '>Today<', '>Milestone<', 'no milestone', '<select'])
       expect(simple).not.toContain(text);
     for (const html of [simple, expert]) {
       expect(html).toContain('Checkout with VAT');

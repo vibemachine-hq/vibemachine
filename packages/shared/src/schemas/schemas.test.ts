@@ -272,6 +272,7 @@ const memory = {
   source: 'controller',
   created_at: TS,
   superseded_by: null,
+  superseded_at: null,
   stale_at: null,
   stale_reason: null,
   keep: false,
@@ -305,6 +306,7 @@ describe('entity schemas accept valid samples', () => {
         order: 0,
         status: 'open',
         checked: null,
+        failed_check: null,
       },
     ],
     [

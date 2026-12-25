@@ -3,46 +3,55 @@
  * Registry (task VM-206), Secrets, Permissions (VM-901), Danger zone) beside the section. General shows the project facts and
  * the form for description, priority and definition of done (VM-2819), then the project's effective config
  * (`GET /projects/:id/config?effective=1&explain=1`) in the platform's intent groups with Basic/Advanced
- * (`SettingsGroups`): each key says "overridden here" (Reset to inherited) or "inherited from platform" (a link to the
+ * (`SettingsGroups`): each key has a "this project" badge (Reset) or a "platform" one (with a link to the
  * platform value); changes are pending edits sent by the sticky Save as one merge patch with If-Match. The former
- * config sections (`?section=models|limits|placement|gates|other`) open General with Advanced on; General also has Save as
- * template (VM-776). The Danger zone
+ * config sections (`?section=models|limits|placement|gates|other`) open General with Advanced on; General ends with
+ * Save as template (VM-776) and Export (VM-2778). The Danger zone
  * turns the project's danger switches on (owner password, auto-revert) / off, marks the project done, archives and deletes it.
  */
 import { OnDemand, useKitMode } from '../../ui/simple.js';
-import { ReposPage } from '../repos/ReposPage.js';
+import { ReposPage, reposKey } from '../repos/ReposPage.js';
 import { DanglingProvider } from '../../ui/dangling.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ConfigDocument, Project } from '@vibem/shared';
+import type { ConfigDocument, Project, Repo } from '@vibem/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, showValue } from '../../ui/config.js';
-import { ConfigSaveBar, SettingsSubNav, useConfigEditing, type ConfigEditing } from '../../ui/ConfigEditor.js';
+import {
+  ConfigSaveBar,
+  overrideBadge,
+  SettingsSubNav,
+  useConfigEditing,
+  type ConfigEditing,
+} from '../../ui/ConfigEditor.js';
+import { GATE_HOOKS_KEY } from './gateHooksModel.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { configValue } from './GeneralSettings.js';
 import { CycleLiveLine, ParallelismNote } from './WorkCycle.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
+import { inTrash } from '../ProjectTrash.js';
 import { DeleteProjectCard } from './DeleteProject.js';
 import { FinishProjectCard } from './FinishProject.js';
 import { ProjectDetailsForm } from './ProjectDetails.js';
 import { FullAccessCard } from './FullAccessCard.js';
 import { TestMachinesCard } from './TestMachinesCard.js';
-import { MemoryStatsCard } from './MemoryStatsCard.js';
+import { MemoryStats } from './MemoryStatsCard.js';
 import { ConfigSyncFact, ConfigSyncPanel, useConfigSync } from './ConfigSyncPanel.js';
-import { SaveAsTemplateCard } from '../templates/Templates.js';
-import { ExportProjectCard } from '../projects/ProjectArchive.js';
+import { SaveAsTemplateRow } from '../templates/Templates.js';
+import { ExportProjectRow } from '../projects/ProjectArchive.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, StatusPill } from '../../ui/kit.js';
-import { ConfigLoadError } from './ConfigLoadError.js';
+import { Card, CardHeader, ErrorLine, StatusPill, QueryLoadError } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { PromptOverrides } from '../prompts/PromptOverrides.js';
 import { RulesPanel } from '../prompts/RulesPanel.js';
 import { Secrets } from './GlobalSettings.js';
+import { SettingsHeader } from './VaultSettings.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { ProjectTools } from '../tools/ProjectTools.js';
 import { RegistrySettings } from './RegistrySettings.js';
@@ -53,7 +62,6 @@ import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { DormantPill } from '../workshop/WorkshopSummary.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
-import { NotificationTableCard, notificationTableKeys } from './NotificationsSettings.js';
 import { ConfigChangesProvider, RecentChangesPanel, useConfigChanges } from '../../ui/ConfigChanges.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
@@ -75,16 +83,19 @@ type SectionKey =
   | 'permissions'
   | 'danger';
 
-/** Where each key's project value comes from (VM-1020: "set here" / "inherited" in the search). */
-function sourcesOf(rows: readonly ConfigRow[]): (path: string) => ConfigRow['source'] | undefined {
+/** Where each key's project value comes from (VM-1020: its badge in the search). */
+export function sourcesOf(rows: readonly ConfigRow[]): (path: string) => ConfigRow['source'] | undefined {
   const by = new Map(rows.map((r) => [r.path, r.source]));
+  // With entries the gate webhooks have a row per field and none of their own (VM-2824).
+  const hooks = rows.filter((r) => r.path.startsWith(`${GATE_HOOKS_KEY}.`));
+  if (hooks.length) by.set(GATE_HOOKS_KEY, (hooks.find((r) => r.source === 'project') ?? hooks[0]!).source);
   return (path) => by.get(path);
 }
 
 /** Sections made of the project config alone: a failed read replaces them with the error (VM-2088). */
 const CONFIG_SECTIONS: readonly SectionKey[] = ['mcp', 'skills', 'permissions'];
 
-const NAV: { key: SectionKey; label: string }[] = [
+export const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
   { key: 'integrations', label: 'Integrations' },
   { key: 'mcp', label: 'MCP' },
@@ -159,6 +170,7 @@ export function ProjectSettings({ project }: { project: Project }) {
     const next = new URLSearchParams(params);
     next.delete('setting');
     next.delete('advanced');
+    next.delete('role');
     if (k === 'general') next.delete('section');
     else next.set('section', k);
     setParams(next); // pushed, so Back returns to the previous section (task 430)
@@ -166,16 +178,10 @@ export function ProjectSettings({ project }: { project: Project }) {
   const rows = rowsOf(doc.data);
   // A failed read of the project config (VM-2088): the sections that describe or edit it say so with Retry instead of
   // showing the platform defaults as this project's values.
-  const loadError =
-    doc.error && !doc.data ? (
-      <ConfigLoadError
-        error={doc.error}
-        what="the project's settings"
-        retrying={doc.isFetching}
-        onRetry={() => void doc.refetch()}
-      />
-    ) : null;
+  const loadError = doc.error && !doc.data ? <QueryLoadError what="the project's settings" q={doc} /> : null;
   const plainNav = useKitMode() === 'simple';
+  // Phones fold the search into an icon beside the section picker, as on the platform page (VM-2795).
+  const [searching, setSearching] = useState(false);
   const counts = new Map<string, number>();
   counts.set(
     'general',
@@ -206,16 +212,13 @@ export function ProjectSettings({ project }: { project: Project }) {
             value={section}
             onChange={go}
             history={historyHref}
+            phoneSelect
+            phoneSearch={{ open: searching, onToggle: () => setSearching((o) => !o) }}
             simpleKeys={SIMPLE_SECTIONS}
             items={NAV.map((n) => ({
               ...n,
               // The override count is a layering concept: expert only (VM-2206).
-              badge:
-                counts.get(n.key) && !plainNav ? (
-                  <span className="font-mono text-[11px] text-blue" title="Project overrides">
-                    {counts.get(n.key)}
-                  </span>
-                ) : undefined,
+              ...(plainNav ? {} : overrideBadge(counts.get(n.key) ?? 0, 'Project overrides')),
             }))}
           />
           <div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -223,7 +226,9 @@ export function ProjectSettings({ project }: { project: Project }) {
               project={project}
               valueOf={(p) => configValue(rows, editing, p)}
               sourceOf={rows.length ? sourcesOf(rows) : undefined}
+              phone={{ open: searching, onClose: () => setSearching(false) }}
             />
+            <SettingsHeader section={NAV.find((n) => n.key === section)!.label} />
             <UnknownSectionNote shown={NAV.find((n) => n.key === section)!.label} />
             {section === 'general' ? (
               <>
@@ -234,7 +239,7 @@ export function ProjectSettings({ project }: { project: Project }) {
                   advancedByDefault={legacy}
                   failed={!!loadError}
                 />
-                {loadError ? <Card>{loadError}</Card> : !doc.data ? <Note>Loading…</Note> : null}
+                {loadError ? <Card>{loadError}</Card> : !doc.data ? <Skeleton title control /> : null}
                 <RecentChangesPanel />
               </>
             ) : section === 'integrations' ? (
@@ -256,17 +261,13 @@ export function ProjectSettings({ project }: { project: Project }) {
               loadError ? (
                 <Card>{loadError}</Card>
               ) : !doc.data ? (
-                <Note>Loading…</Note>
+                <Skeleton title control />
               ) : (
                 <ProjectTools project={project} rows={rows} editing={editing} />
               )
             ) : section === 'prompts' ? (
               <>
-                {loadError ? (
-                  <Card>{loadError}</Card>
-                ) : (
-                  <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
-                )}
+                {loadError ? <Card>{loadError}</Card> : <PromptBuilder project={project} doc={doc.data} />}
                 <PromptOverrides project={project} />
               </>
             ) : section === 'rules' ? (
@@ -275,7 +276,7 @@ export function ProjectSettings({ project }: { project: Project }) {
               loadError ? (
                 <Card>{loadError}</Card>
               ) : !doc.data ? (
-                <Note>Loading…</Note>
+                <Skeleton title control />
               ) : (
                 <RegistrySettings rows={rows} editing={editing} layer="project" project={project.id} />
               )
@@ -286,7 +287,7 @@ export function ProjectSettings({ project }: { project: Project }) {
                 {loadError ? (
                   <Card>{loadError}</Card>
                 ) : !doc.data ? (
-                  <Note>Loading…</Note>
+                  <Skeleton cards={[2]} title control />
                 ) : (
                   <CommitIdentityCard
                     rows={rows}
@@ -342,6 +343,21 @@ function General({
   const sync = useConfigSync(project.id, doc?.version).data;
   const pendingSync = editing.pending.get('config_sync.enabled');
   const plain = useKitMode() === 'simple';
+  const repos = useQuery({
+    queryKey: reposKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
+    enabled: !plain,
+  });
+  const modelTable = (embedded: boolean) => (
+    <ModelTable
+      rows={rows}
+      editing={editing}
+      layer="project"
+      rulesHref={`${base}?setting=model_policy.rules`}
+      embedded={embedded}
+    />
+  );
   return (
     <div className="flex flex-col gap-3">
       <Card>
@@ -351,6 +367,14 @@ function General({
           {plain ? null : (
             <Fact label="Slug · key prefix">
               <span className="font-mono text-[12px]">{`${project.slug} · ${project.key_prefix}`}</span>
+            </Fact>
+          )}
+          {/* The project header no longer lists them (VM-2756). */}
+          {plain ? null : (
+            <Fact label="Repos">
+              <Link to={`${base}?section=repos`} className="text-blue hover:underline">
+                {repos.data ? `${repos.data.length} repo${repos.data.length === 1 ? '' : 's'}` : 'Repos & Git'}
+              </Link>
             </Fact>
           )}
           <Fact label="Status">
@@ -368,7 +392,7 @@ function General({
               <ConfigSyncFact status={sync} href={`${base}?setting=config_sync.enabled`} />
             </Fact>
           ) : null}
-          <Fact label={plain ? 'Set for this project' : 'Overridden here'}>
+          <Fact label={plain ? 'Set for this project' : 'Set in this project'}>
             {failed ? (
               <span className="text-red">unknown — the project&rsquo;s settings could not be loaded</span>
             ) : !doc ? (
@@ -402,26 +426,13 @@ function General({
         </dl>
         <ProjectDetailsForm key={project.id} project={project} />
       </Card>
-      {failed || plain ? null : <MemoryStatsCard project={project} doc={doc} />}
-      {/* Simple mode (VM-2206): the occasional actions folded into one line. */}
-      {plain ? (
-        <OnDemand label="More: save as template, export">
-          <div className="flex min-w-0 flex-col gap-3">
-            <SaveAsTemplateCard project={project} />
-            <ExportProjectCard project={project} />
-          </div>
-        </OnDemand>
-      ) : (
-        <>
-          <SaveAsTemplateCard project={project} />
-          <ExportProjectCard project={project} />
-        </>
-      )}
       {doc ? (
         <SettingsGroups
           rows={rows}
           editing={editing}
           layer="project"
+          // The internal project is the Controller's own: its layer may hold the Controller's keys (VM-2840).
+          wholeMaster={project.internal === true}
           advancedByDefault={advancedByDefault}
           sectionHref={(s) => `${base}?section=${s}`}
           dangerHref={`${base}?section=danger`}
@@ -441,6 +452,7 @@ function General({
             ),
           }}
           hints={{
+            'resources.requests.memory_mb': <MemoryStats project={project} doc={doc} />,
             'config_sync.enabled': (
               <ConfigSyncPanel
                 project={project}
@@ -450,22 +462,21 @@ function General({
               />
             ),
           }}
-          // The model table (VM-1676): cells this project sets are marked, with Reset to inherited.
+          // The model table (VM-1676): cells this project sets are marked, with Reset.
+          subgroupLeads={{ models: modelTable(true) }}
           extras={{
-            agents: (
-              <ModelTable
-                rows={rows}
-                editing={editing}
-                layer="project"
-                rulesHref={`${base}?setting=model_policy.rules`}
-              />
-            ),
-            // The event x channel table (VM-1734), as on the platform page (VM-1758).
-            notifications: <NotificationTableCard rows={rows} editing={editing} />,
+            agents: (advanced) => (advanced ? null : modelTable(false)),
           }}
-          replaced={[...MODEL_TABLE_KEYS, ...notificationTableKeys(rows)]}
+          replaced={[...MODEL_TABLE_KEYS]}
         />
       ) : null}
+      {/* Used once or never: after the settings (VM-2778); simple mode folds them into one line (VM-2206). */}
+      <OnDemand label="More: save as template, export">
+        <Card className="divide-y divide-bd">
+          <SaveAsTemplateRow project={project} />
+          <ExportProjectRow project={project} />
+        </Card>
+      </OnDemand>
     </div>
   );
 }
@@ -507,32 +518,47 @@ function DangerZone({
         </>
       )}
       <FinishProjectCard project={project} />
-      <Card>
-        <CardHeader title="Archive project" />
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-          <p className="min-w-0 flex-1 text-[13px] text-tx2">
-            {project.status === 'archived'
-              ? 'Archived: the scheduler starts no runs; tasks, memory and history stay readable. Unarchive makes it active again.'
-              : 'The scheduler stops starting runs; tasks, memory and history stay readable.'}
+      {inTrash(project) ? (
+        <Card>
+          <CardHeader title="Delete now" />
+          <p className="px-4 py-3 text-[13px] text-tx2">
+            The project is already in the trash. Delete it before its time runs out in{' '}
+            <Link to="/projects?status=trash" className="text-blue hover:underline">
+              Projects › Trash
+            </Link>
+            .
           </p>
-          {project.status === 'archived' ? (
-            // Archive is the undoable choice (VM-2099): undo it where it was done.
-            <Button onClick={() => unarchive.mutate()} disabled={unarchive.isPending}>
-              {unarchive.isPending ? 'Unarchiving…' : 'Unarchive'}
-            </Button>
-          ) : (
-            <Button kind="danger" onClick={() => setArchiving(true)}>
-              Archive…
-            </Button>
-          )}
-        </div>
-        {unarchive.isError ? (
-          <p role="alert" className="px-4 pb-3 text-[13px] text-red">
-            {errorMessage(unarchive.error)}
-          </p>
-        ) : null}
-      </Card>
-      <DeleteProjectCard project={project} />
+        </Card>
+      ) : (
+        <>
+          <Card>
+            <CardHeader title="Archive project" />
+            <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <p className="min-w-0 flex-1 text-[13px] text-tx2">
+                {project.status === 'archived'
+                  ? 'Archived: the scheduler starts no runs; tasks, memory and history stay readable. Unarchive makes it active again.'
+                  : 'The scheduler stops starting runs; tasks, memory and history stay readable.'}
+              </p>
+              {project.status === 'archived' ? (
+                // Archive is the undoable choice (VM-2099): undo it where it was done.
+                <Button onClick={() => unarchive.mutate()} disabled={unarchive.isPending}>
+                  {unarchive.isPending ? 'Unarchiving…' : 'Unarchive'}
+                </Button>
+              ) : (
+                <Button kind="danger" onClick={() => setArchiving(true)}>
+                  Archive…
+                </Button>
+              )}
+            </div>
+            {unarchive.isError ? (
+              <p role="alert" className="px-4 pb-3 text-[13px] text-red">
+                {errorMessage(unarchive.error)}
+              </p>
+            ) : null}
+          </Card>
+          <DeleteProjectCard project={project} />
+        </>
+      )}
       {archiving ? (
         <Dialog
           title={`Archive ${project.name}?`}

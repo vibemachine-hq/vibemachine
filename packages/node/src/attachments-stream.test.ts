@@ -1,6 +1,7 @@
 // Task VM-2106: a large attachment comes without `data`; the node streams it from the master (`attachment.fetch`,
 // chunks acknowledged once written) into the workspace file and never holds it whole.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ATTACHMENT_STREAM_PROTOCOL } from '@vibem/shared/node';
@@ -58,6 +59,22 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'vibem-att-'));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** Runs `fn` while one `write()` of a file takes only half of its bytes, as on a disk that runs full. */
+async function withShortWrites(dir: string, fn: () => Promise<void>): Promise<void> {
+  const fh = await open(join(dir, 'probe'), 'w');
+  const proto = Object.getPrototypeOf(fh) as { write: (data: Uint8Array) => Promise<unknown> };
+  await fh.close();
+  const write = proto.write;
+  proto.write = function (data) {
+    return write.call(this, data.subarray(0, data.byteLength >> 1));
+  };
+  try {
+    await fn();
+  } finally {
+    proto.write = write;
+  }
+}
 
 describe('streamed attachments on the node (task VM-2106)', () => {
   it('the agent asks for the artifact and acknowledges each chunk only after it was consumed', async () => {
@@ -142,5 +159,20 @@ describe('streamed attachments on the node (task VM-2106)', () => {
     // Without a way to fetch (an older agent) the file is reported, not saved.
     const none = await saveAttachments(ws, [{ ...broken, path: 'attachments/2026-12-15/120002-x.log' }]);
     expect(none.failed[0]!.error).toMatch(/cannot fetch large attachments/);
+  });
+
+  it('a write that takes only a part of a chunk does not cut the file short (VM-2442)', async () => {
+    const data = Buffer.alloc(300_000, 'x');
+    const path = 'attachments/2026-12-24/120000-a.log';
+    const file = { path, mime: 'text/plain', kind: 'file' as const, size: data.length, artifact_id: ART };
+    await withShortWrites(dir, async () => {
+      const saved = await saveAttachments(dir, [file], () =>
+        (async function* () {
+          yield await Promise.resolve(data);
+        })(),
+      );
+      expect(saved.saved).toEqual([path]);
+    });
+    expect(readFileSync(join(dir, path)).length).toBe(data.length);
   });
 });

@@ -53,7 +53,7 @@ describe('milestone forecast (VM-1023)', () => {
       likely: new Date(NOW + 14 * DAY).toISOString(),
       late: new Date(NOW + 22 * DAY).toISOString(),
     });
-    expect(forecastText(f)).toBe('Pace 0.5/day (14 d) · 7 left · done ≈ Dec 21 (Dec 20 – Dec 29)');
+    expect(forecastText(f, NOW)).toBe('Pace 0.5/day (14 d) · 7 left · done ≈ 21 Dec (20 Dec – 29 Dec)');
   });
 
   it("falls back to the project's pace when the milestone finished nothing lately", () => {
@@ -62,16 +62,16 @@ describe('milestone forecast (VM-1023)', () => {
     expect(f.source).toBe('project');
     expect(f.pace.done).toBe(2);
     expect(f.finish?.likely).toBe(new Date(NOW + 7 * DAY).toISOString());
-    expect(forecastText(f)).toMatch(/^Pace 0\.14\/day \(14 d, project\) · 1 left · done ≈ Dec 14/);
+    expect(forecastText(f, NOW)).toMatch(/^Pace 0\.14\/day \(14 d, project\) · 1 left · done ≈ 14 Dec/);
   });
 
   it('has no finish without a pace, and nothing left when all is done', () => {
     const idle = forecastMilestone(milestone(M1, 3, 0), [task('ready', M1), task('done', M1, 60)], NOW);
     expect(idle.finish).toBeNull();
-    expect(forecastText(idle)).toBe('3 left · no task done in the last 14 days: no forecast yet');
+    expect(forecastText(idle, NOW)).toBe('3 left · no task done in the last 14 days: no forecast yet');
     const doneAll = forecastMilestone(milestone(M1, 2, 2), [task('done', M1, 1), task('done', M1, 1)], NOW);
     expect(doneAll).toMatchObject({ remaining: 0, finish: null });
-    expect(forecastText(doneAll)).toBe('Nothing left');
+    expect(forecastText(doneAll, NOW)).toBe('Nothing left');
   });
 
   it('formats the pace', () => {
@@ -88,10 +88,20 @@ describe('milestone forecast (VM-1023)', () => {
       source: 'milestone',
       finish: { early: `${early}T12:00:00Z`, likely: `${early}T12:00:00Z`, late: `${late}T12:00:00Z` },
     });
-    expect(etaText(f('2026-12-10', '2026-12-10'))).toBe('≈ Dec 10');
-    expect(etaText(f('2026-12-10', '2026-12-12'))).toBe('≈ Dec 10–12');
-    expect(etaText(f('2026-12-30', '2027-01-02'))).toBe('≈ Dec 30 – Jan 2');
-    expect(etaText({ remaining: 3, pace, source: 'project', finish: null })).toBe('—');
-    expect(etaText({ ...f('2026-12-10', '2026-12-10'), remaining: 0 })).toBe('—');
+    const eta = (early: string, late: string) => etaText(f(early, late), NOW);
+    expect(eta('2026-12-10', '2026-12-10')).toBe('≈ 10 Dec');
+    expect(eta('2026-12-10', '2026-12-12')).toBe('≈ 10–12 Dec');
+    expect(eta('2026-11-30', '2026-12-02')).toBe('≈ 30 Nov – 2 Dec');
+    expect(etaText({ remaining: 3, pace, source: 'project', finish: null }, NOW)).toBe('—');
+    expect(etaText({ ...f('2026-12-10', '2026-12-10'), remaining: 0 }, NOW)).toBe('—');
+    // Another year is named (VM-2538): with the day soon, by the month further ahead.
+    expect(eta('2026-12-30', '2027-01-02')).toBe('≈ 30 Dec – 2 Jan 2027');
+    expect(eta('2027-01-05', '2027-01-20')).toBe('≈ 5–20 Jan 2027');
+    expect(eta('2027-01-05', '2027-02-03')).toBe('≈ 5 Jan – 3 Feb 2027');
+    expect(eta('2027-06-29', '2028-01-16')).toBe('≈ Jun 2027 – Jan 2028');
+    expect(eta('2027-06-03', '2027-06-29')).toBe('≈ Jun 2027');
+    expect(eta('2027-01-05', '2028-01-20')).toBe('≈ 5 Jan 2027 – Jan 2028');
+    expect(eta('2026-12-10', '2027-12-10')).toBe('≈ 10 Dec – Dec 2027');
+    expect(forecastText(f('2027-06-29', '2028-01-16'), NOW)).toContain('done ≈ Jun 2027 (Jun 2027 – Jan 2028)');
   });
 });

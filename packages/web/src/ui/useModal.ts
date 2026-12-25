@@ -6,9 +6,11 @@
  *
  * `root` is the modal's outermost element (scrim included: the scrim must stay clickable, so it is not made inert);
  * the focus target is its `[role="dialog"]` element, else the root itself (give it `tabIndex={-1}`).
+ * Back closes it through `onBack` (VM-2715); a modal with an address of its own gives none, the router closes it.
  * `modal: false` (a side panel such as the desktop task drawer) only moves focus in and returns it.
  */
 import { useEffect, type RefObject } from 'react';
+import { useBackCloses } from './backClose.js';
 
 const FOCUSABLE =
   'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), ' +
@@ -53,33 +55,50 @@ export function inertOutside(root: HTMLElement): () => void {
 }
 
 /**
- * The last focused element and the last menu button (`aria-haspopup`) focused: a menu item that opens a dialog is gone
- * by the time the dialog mounts (the menu closed), so focus returns to the menu's button instead of `<body>`.
+ * The elements focused last (newest first) and the last menu button (`aria-haspopup`) focused: a menu item that opens a
+ * dialog is gone by the time the dialog mounts (the menu closed), so focus returns to the menu's button instead of
+ * `<body>`. A few, not one: an autofocus field of the dialog takes the focus before the hook runs (VM-2652).
  */
-let lastFocused: HTMLElement | null = null;
+const KEPT_FOCUS = 8;
+const recentFocus: HTMLElement[] = [];
 let lastMenuButton: HTMLElement | null = null;
+
+export function rememberFocus(el: HTMLElement): void {
+  recentFocus.unshift(el);
+  recentFocus.length = Math.min(recentFocus.length, KEPT_FOCUS);
+}
+
+/** The element focused last outside `root`, also when `root` has the focus by now. */
+export function lastFocusedOutside(root: Pick<HTMLElement, 'contains'>): HTMLElement | null {
+  return recentFocus.find((el) => !root.contains(el)) ?? null;
+}
+
 if (typeof document !== 'undefined') {
   document.addEventListener(
     'focusin',
     (e) => {
       if (!(e.target instanceof HTMLElement)) return;
-      lastFocused = e.target;
+      rememberFocus(e.target);
       if (e.target.hasAttribute('aria-haspopup')) lastMenuButton = e.target;
     },
     true,
   );
 }
 
-/** Where focus goes back to when the modal closes: the opener, else the last focused element, else the menu button. */
+/** Where focus goes back to when the modal closes: the opener, else the last one focused outside it, else the menu button. */
 function openerOf(root: HTMLElement): () => HTMLElement | null {
   const active = document.activeElement;
   const opener = active instanceof HTMLElement && active !== document.body && !root.contains(active) ? active : null;
-  const recent = lastFocused && !root.contains(lastFocused) ? lastFocused : null;
+  const recent = lastFocusedOutside(root);
   const menu = lastMenuButton;
   return () => [opener, recent, menu].find((el) => !!el && el.isConnected && !el.closest('[inert]')) ?? null;
 }
 
-export function useModal(root: RefObject<HTMLElement | null>, { modal = true }: { modal?: boolean } = {}): void {
+export function useModal(
+  root: RefObject<HTMLElement | null>,
+  { modal = true, onBack }: { modal?: boolean; onBack?: () => void } = {},
+): void {
+  useBackCloses(modal, onBack ?? null);
   useEffect(() => {
     const el = root.current;
     if (!el) return;

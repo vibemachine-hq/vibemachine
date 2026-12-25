@@ -111,7 +111,8 @@ const searchLine = (h: SearchHit) =>
     h.key ?? h.id,
     `${oneLine(h.title, 80)} (${clean(h.status)})`,
     wordsShared(h),
-    oneLine(snippetText(h.snippet), 160),
+    h.labels?.length ? oneLine(`labels: ${h.labels.join(', ')}`, 80) : null,
+    h.snippet ? oneLine(snippetText(h.snippet), 160) : null,
   );
 
 /** `--open`, `--status` and `--any` of `vibem search` (task VM-891) as `GET /search` query fields. */
@@ -271,7 +272,7 @@ export const knowledgeCommands: Command[] = [
     summary:
       'delete memory entries of one kind (older than N days, only retired ones): lists them first; --dry-run stops ' +
       'there; a controller asks the owner once (VM-1926)',
-    write: true,
+    write: 'unversioned',
     options: {
       project: projectOpt,
       kind: { type: 'string', short: 'k', value: '<kind>', description: 'decision|fact|run_summary|state|note' },
@@ -301,8 +302,8 @@ export const knowledgeCommands: Command[] = [
         ]);
         return;
       }
-      ctx.io.err(`deleting ${preview.count} ${preview.count === 1 ? 'entry' : 'entries'}:`);
-      for (const l of listing(preview)) ctx.io.err(l);
+      ctx.err(`deleting ${preview.count} ${preview.count === 1 ? 'entry' : 'entries'}:`);
+      for (const l of listing(preview)) ctx.err(l);
       const done = await ctx.call('pruneMemory', { params: { id }, body: { ...body, dry_run: false } });
       ctx.print(done, () => [`deleted ${done.count}`]);
     },
@@ -410,7 +411,7 @@ export const knowledgeCommands: Command[] = [
     summary:
       'confirm an entry is still true: restarts its review clock; a fact stale for want of review is current again',
     args: [{ name: 'id', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const m = await ctx.call('confirmMemory', { params: { id: ctx.arg('id') as string } });
       ctx.print(m, () => [`confirmed ${memoryLine(m)}`]);
@@ -443,6 +444,7 @@ export const knowledgeCommands: Command[] = [
   {
     path: ['state'],
     summary: 'print the project state document; --set - (stdin) or --set <file> replaces it',
+    write: true,
     options: {
       project: projectOpt,
       set: { type: 'string', value: '<-|file>', description: 'new state from stdin (-) or a file' },

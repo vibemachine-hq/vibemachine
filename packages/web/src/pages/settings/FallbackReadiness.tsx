@@ -12,6 +12,7 @@ import { TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
 import { useNodesQuery } from '../../ui/nodeDown.js';
+import { usePlain } from '../../ui/simple.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 
 export interface FallbackGap {
@@ -58,16 +59,17 @@ export function fallbackGaps(
   return gaps;
 }
 
-/** The warning line of one gap. */
-export function gapText(g: FallbackGap): string {
-  const where = g.ready === 0 ? 'on no node' : `on ${g.ready} of ${g.nodes} nodes only`;
+/** The warning line of one gap (`node` = the mode's word for a node). */
+export function gapText(g: FallbackGap, node = 'node'): string {
+  const where = g.ready === 0 ? `on no ${node}` : `on ${g.ready} of ${g.nodes} ${node}s only`;
   return (
     `The fallback provider ${g.provider} (for ${g.from} runs at their limit) can run ${where}: ` +
-    `log a ${g.provider} account in on more nodes or add one to the vault, or runs wait for the limit's reset instead.`
+    `log a ${g.provider} account in on more ${node}s or add one to the vault, or runs wait for the limit's reset instead.`
   );
 }
 
 export function FallbackReadiness({ active }: { active: boolean }) {
+  const plain = usePlain();
   const accounts = useQuery({
     queryKey: ACCOUNTS_KEYS.list,
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
@@ -85,7 +87,7 @@ export function FallbackReadiness({ active }: { active: boolean }) {
         >
           <TriangleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-yellow" />
           <span className="min-w-0">
-            {gapText(g)}{' '}
+            {gapText(g, plain('node'))}{' '}
             <Link className="text-blue hover:underline" to="/integrations/ai">
               Accounts
             </Link>

@@ -25,13 +25,15 @@ import {
   VERSION,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { HttpError } from '../errors.js';
 import type { SecretVault } from '../secrets/index.js';
 import type { RegistryTokens } from './builtin/auth.js';
 import { BUILTIN_REGISTRY_ORIGIN } from './builtin/http.js';
 import { gitlabRegistryOrigin, gitlabUrlOfRegistry } from '../git/gitlab-registry.js';
+import { integrationByName } from '../integrations/by-name.js';
 import { registryProviderFor } from '../integrations/legacy.js';
-import { NO_REGISTRY, registryOfRow, type RegistrySetting } from './of-row.js';
+import { NO_REGISTRY, registryOfRow, registryRowProblem, type RegistrySetting } from './of-row.js';
 import { CatalogError, httpRegistryCatalog, type RegistryCatalog } from './catalog.js';
 import {
   BUILTIN_NAMESPACE,
@@ -58,9 +60,9 @@ export interface RegistryNodes {
 }
 
 export interface RegistryServiceDeps {
-  repos: Pick<Repositories, 'projects'> & Partial<Pick<Repositories, 'config' | 'integrations'>>;
-  /** The configured git providers (Gitea kind: URL, owner and token). */
-  gitProviders: { list(): GitProviderEntry[] };
+  repos: Pick<Repositories, 'projects'> & Partial<Pick<Repositories, 'config' | 'integrations' | 'events'>>;
+  /** The configured git providers (Gitea kind: URL, owner and token); `resolve`: a former name's current one. */
+  gitProviders: { list(): GitProviderEntry[]; resolve?(name: string): string };
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
   nodes?: RegistryNodes;
   /** `VIBEM_NODE_SECRETS_INSECURE=1`: credentials may travel over plain ws:// (trusted network). */
@@ -104,6 +106,20 @@ export interface RegistryTarget {
   secret: string;
 }
 
+/** Where a registry is, with the row of an external one. */
+type Located = ReturnType<RegistryService['locate']> & { row?: Pick<IntegrationRow, 'provider' | 'settings'> };
+
+/** The registry host in the names of Docker Hub's images. */
+const DOCKERHUB_HOST = 'docker.io';
+
+/** The adapter of an external registry: its row's provider; an `oci` row (or no row) the one its host names. */
+function externalAdapter(where: Located): string {
+  const provider = where.row?.provider;
+  if (provider === 'github') return 'ghcr';
+  if (provider === 'ghcr' || provider === 'dockerhub' || provider === 'harbor') return provider;
+  return registryProviderFor(where.origin);
+}
+
 const schemeOf = (origin: string): 'http' | 'https' => (origin.startsWith('http:') ? 'http' : 'https');
 
 /** Docker's answers when it speaks TLS to a registry that does not (or not with a certificate it trusts). */
@@ -125,6 +141,9 @@ export function plainHttpVerdict(
 }
 
 const conflict = (message: string, reason: string) => HttpError.conflict(message, { reason });
+/** The registry role names an integration that is gone or disabled: not configured, but not by choice (VM-2454). */
+const badRole = (message: string, integration: string) =>
+  HttpError.conflict(message, { reason: 'not_configured', integration });
 
 export class RegistryService {
   private readonly now: () => number;
@@ -139,6 +158,16 @@ export class RegistryService {
    * it means ({@link registryOfRow}). 409 when the role names a row that is gone, disabled or no registry.
    */
   effective(project?: Project): { registry: RegistrySetting; source: RegistryTarget['source'] } {
+    const { registry, source } = this.pick(project);
+    return { registry, source };
+  }
+
+  /** {@link effective} plus the row itself (absent for none and for the built-in registry before its row exists). */
+  private pick(project?: Project): {
+    registry: RegistrySetting;
+    source: RegistryTarget['source'];
+    row?: IntegrationRow;
+  } {
     const global = (this.deps.repos.config?.get()?.data ?? {}) as ConfigOverrides;
     const own = (project?.config_overrides ?? {}) as ConfigOverrides;
     const name = resolveConfig({ global, ...(project ? { project: own } : {}) }).config.integrations.roles.registry;
@@ -148,25 +177,27 @@ export class RegistryService {
     };
     const source = project && sets(own) ? 'project' : sets(global) ? 'global' : 'default';
     if (name === null) return { registry: NO_REGISTRY, source };
-    const row = this.deps.repos.integrations?.byName(name);
+    // A renamed integration's former name still finds it (SPEC §17.44.1, VM-2454).
+    const { integrations, events } = this.deps.repos;
+    const row = integrations && integrationByName({ integrations, ...(events ? { events } : {}) }, name);
     // The default names the built-in row, which the integrations mirror makes at start: before it (or on a master
     // without integrations) the built-in registry with its defaults.
     if (!row && name === 'builtin') return { registry: { ...NO_REGISTRY, kind: 'builtin' }, source };
     if (!row) {
-      throw conflict(
+      throw badRole(
         `the registry role names the integration ${name}, which does not exist (Settings › Registry)`,
-        'not_configured',
+        name,
       );
     }
-    if (!row.enabled) throw conflict(`the registry integration ${name} is disabled (Integrations)`, 'not_configured');
+    if (!row.enabled) throw badRole(`the registry integration ${row.name} is disabled (Integrations)`, row.name);
     const registry = registryOfRow(row);
     if (!registry) {
       throw conflict(
-        `the integration ${name} is no container registry with an address (Integrations › ${name})`,
+        `the integration ${row.name} ${registryRowProblem(row) ?? 'is no container registry'} (Integrations › ${row.name})`,
         'incomplete',
       );
     }
-    return { registry, source };
+    return { registry, source, row };
   }
 
   /** Host, namespace and username of the effective setting (no credentials); 409 with a reason when incomplete. */
@@ -179,7 +210,13 @@ export class RegistryService {
   locate(
     project?: Project,
   ): Omit<RegistryTarget, 'secret'> & { secret: string | null; pullSecret: string | null; origin: string } {
-    const { registry: r, source } = this.effective(project);
+    const { row: _r, ...where } = this.resolve(project);
+    return where;
+  }
+
+  /** {@link locate} plus the external registry's integration row: its provider's adapter serves it (VM-2393). */
+  private resolve(project?: Project): Located {
+    const { registry: r, source, row } = this.pick(project);
     if (r.kind === 'none') {
       throw conflict(
         'no container registry is configured (kind none): every node keeps its own images',
@@ -202,7 +239,7 @@ export class RegistryService {
       const own = r.url ? new URL(r.url).host : builtin.host();
       if (!own) {
         throw conflict(
-          'the address of the built-in registry is unknown: set the URL of its integration (Integrations › builtin) to https://<master host>:<port>',
+          'the address of the built-in registry is unknown: enter the address nodes use (Integrations › Registry), https://<master host>:<port>',
           'incomplete',
         );
       }
@@ -219,8 +256,9 @@ export class RegistryService {
     }
     if (r.kind === 'gitea') {
       const providers = this.deps.gitProviders.list();
-      const entry = r.provider
-        ? providers.find((p) => p.name === r.provider)
+      const named = r.provider && (this.deps.gitProviders.resolve?.(r.provider) ?? r.provider);
+      const entry = named
+        ? providers.find((p) => p.name === named)
         : (providers.find((p) => p.is_default && p.kind === 'gitea') ?? providers.find((p) => p.kind === 'gitea'));
       if (!entry || entry.kind !== 'gitea' || !entry.url) {
         throw conflict(
@@ -237,29 +275,35 @@ export class RegistryService {
       secret = r.secret ?? entry.token_secret;
     } else {
       if (!r.url) throw conflict('the registry integration has no URL', 'incomplete');
-      host = new URL(r.url).host;
+      // Docker Hub's images are named docker.io/<ns>/…, its API lives on another host.
+      host = row?.provider === 'dockerhub' ? DOCKERHUB_HOST : new URL(r.url).host;
       origin = new URL(r.url).origin;
       namespace = r.namespace;
       username = r.username;
       secret = r.secret;
+      const problem = row && registryRowProblem(row);
+      if (problem) {
+        throw conflict(`the registry integration ${row.name} ${problem} (Integrations › ${row.name})`, 'incomplete');
+      }
     }
     if (!namespace) throw conflict('the registry integration has no namespace', 'incomplete');
     if (!username) throw conflict('the registry integration has no username', 'incomplete');
-    return { kind: r.kind, source, registry: host, namespace, username, secret, pullSecret: r.pull_secret, origin };
+    const where = { kind: r.kind, source, registry: host, namespace, username, secret, origin };
+    return { ...where, pullSecret: r.pull_secret, ...(r.kind === 'external' && row ? { row } : {}) };
   }
 
   /**
    * The registry facet of the effective setting (task VM-834): the integration adapter of its provider — `vibemachine`
-   * for the built-in registry, `gitea` for Gitea packages, the provider an external registry migrated to (§17.44.8;
-   * `oci` while that provider has no adapter) — with a config built from the setting and its vault secrets. `host`
+   * for the built-in registry, `gitea` for Gitea packages, for an external registry its row's provider (an `oci` row:
+   * the one its host names; `oci` while that provider has no adapter) — with a config built from the setting and its vault secrets. `host`
    * overrides the built-in registry's address (a joining machine names the master as it reached it). 409 like
    * {@link locate}.
    */
   facet(project?: Project, opts: { host?: string } = {}): RegistryFacet {
-    return this.facetAt(this.locate(project), opts.host);
+    return this.facetAt(this.resolve(project), opts.host);
   }
 
-  private facetAt(where: ReturnType<RegistryService['locate']>, hostOverride?: string): RegistryFacet {
+  private facetAt(where: Located, hostOverride?: string): RegistryFacet {
     const reveal = (name: string | null): string | null => {
       const vault = this.deps.vault;
       return name && vault?.get(name) ? vault.reveal(name) : null;
@@ -281,7 +325,7 @@ export class RegistryService {
     } else {
       // A GitLab container registry (VM-837): the gitlab adapter, with the GitLab its catalog API lives on.
       const gitlab = where.kind === 'gitea' ? null : this.gitlabFor(where.origin);
-      provider = where.kind === 'gitea' ? 'gitea' : gitlab ? 'gitlab' : registryProviderFor(where.origin);
+      provider = where.kind === 'gitea' ? 'gitea' : gitlab ? 'gitlab' : externalAdapter(where);
       if (!this.deps.adapters?.get('adapter', provider)?.facets?.registry) {
         provider = where.kind === 'gitea' ? 'gitea' : 'oci';
       }
@@ -293,8 +337,8 @@ export class RegistryService {
           where.kind === 'gitea'
             ? { owner: where.namespace, registry_namespace: where.namespace }
             : provider === 'gitlab'
-              ? { registry_url: where.origin, registry_namespace: where.namespace }
-              : { namespace: where.namespace },
+              ? { ...where.row?.settings, registry_url: where.origin, registry_namespace: where.namespace }
+              : { ...where.row?.settings, namespace: where.namespace },
         auth: {
           method: secret ? 'basic' : 'none',
           username: where.username,
@@ -400,7 +444,9 @@ export class RegistryService {
    * and pull `<registry>/<namespace>/<project>-<image>:<tag>` and the pinned base image. Null with the 409 reason when
    * there is no usable setting (`not_configured` for kind none: nothing changes) or the vault lacks the secret.
    */
-  imageAccess(project: Project): { access: RegistryAccess; reason: null } | { access: null; reason: string } {
+  imageAccess(
+    project: Project,
+  ): { access: RegistryAccess; reason: null } | { access: null; reason: string; problem?: string } {
     const { vault } = this.deps;
     try {
       const target = this.target(project);
@@ -422,8 +468,11 @@ export class RegistryService {
         reason: null,
       };
     } catch (err) {
-      const reason = err instanceof HttpError ? (err.details as { reason?: unknown } | undefined)?.reason : undefined;
-      return { access: null, reason: typeof reason === 'string' ? reason : 'failed' };
+      const details =
+        err instanceof HttpError ? (err.details as { reason?: unknown; integration?: unknown }) : undefined;
+      const reason = typeof details?.reason === 'string' ? details.reason : 'failed';
+      // A role that names nothing usable is a mistake to show, unlike a project without a registry.
+      return { access: null, reason, ...(details?.integration ? { problem: (err as HttpError).message } : {}) };
     }
   }
 

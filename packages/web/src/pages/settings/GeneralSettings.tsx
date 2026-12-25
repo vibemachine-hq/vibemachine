@@ -9,22 +9,22 @@ import { useQuery } from '@tanstack/react-query';
 import type { Account } from '@vibem/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
-import { Button } from '../controls.js';
+import { api } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
+import { CleanUpCard } from './CleanUpCard.js';
 import { ParallelismNote } from './WorkCycle.js';
 import { FallbackReadiness, fallbackActive } from './FallbackReadiness.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
-import { NotificationTableCard, notificationTableKeys } from './NotificationsSettings.js';
+import { NotificationsLine, notificationTableKeys } from './NotificationsSettings.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Pill, LoadError } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
 import { ACCOUNTS_KEYS, poolOrder, priorityRanks, rankTitle, stateTone } from '../AccountsPage.js';
 import { AccountLabel } from '../../ui/accountColors.js';
+import { INPUT } from '../../ui/fields.js';
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 /** Typed access to one config key: the staged value if any, else the effective one. */
 export function configValue(rows: readonly ConfigRow[], editing: ConfigEditing, path: string): unknown {
@@ -83,15 +83,33 @@ export function stageRecord(
 }
 
 /** Stages `value` for `path`, or drops the staged edit when it equals the stored value again. */
-export function stageValue(rows: readonly ConfigRow[], editing: ConfigEditing, path: string, value: unknown) {
+export function stageValue(
+  rows: readonly ConfigRow[],
+  editing: ConfigEditing,
+  path: string,
+  value: unknown,
+  /** Why the value cannot be saved: it is staged as typed and Save waits (VM-2592), never an earlier valid part of it. */
+  invalid?: string,
+) {
   const row = rows.find((r) => r.path === path);
-  if (row && JSON.stringify(row.value) === JSON.stringify(value)) editing.undo(path);
+  if (invalid !== undefined) editing.edit(path, { kind: 'set', value, invalid });
+  else if (row && JSON.stringify(row.value) === JSON.stringify(value)) editing.undo(path);
   else editing.edit(path, { kind: 'set', value });
 }
 
 /**
- * A text field for a nullable string key: empty = null ("off" / host default). Shows a format error inline and
- * stages only valid values.
+ * {@link stageValue} for a list others write to as well (agent requests, `POST /tools/list`): entries they add or remove
+ * before the save stay as they left them (VM-2591).
+ */
+export function stageList(rows: readonly ConfigRow[], editing: ConfigEditing, path: string, value: readonly string[]) {
+  const base = rows.find((r) => r.path === path)?.value;
+  if (!Array.isArray(base) || JSON.stringify(base) === JSON.stringify(value)) stageValue(rows, editing, path, value);
+  else editing.edit(path, { kind: 'set', value, base: base as string[] });
+}
+
+/**
+ * A text field for a nullable string key: empty = null ("off" / host default). Shows a format error inline; a
+ * value with one blocks Save.
  */
 export function TextKey({
   rows,
@@ -128,7 +146,7 @@ export function TextKey({
         onChange={(e) => {
           const v = e.target.value.trim();
           setText(e.target.value);
-          if (valid(v)) stageValue(rows, editing, path, v === '' ? null : v);
+          stageValue(rows, editing, path, v === '' ? null : v, valid(v) ? undefined : error.replace(/\.$/, ''));
         }}
         onBlur={() => setText(null)}
         className={`${field} max-w-[260px] font-mono ${valid(shown.trim()) ? '' : 'border-red'}`}
@@ -148,6 +166,9 @@ export function GeneralSettings({
   /** Old "All keys" links open the Advanced view. */
   advancedByDefault?: boolean;
 }) {
+  const modelTable = (embedded: boolean) => (
+    <ModelTable rows={rows} editing={editing} rulesHref="/settings?setting=model_policy.rules" embedded={embedded} />
+  );
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <SettingsGroups
@@ -159,9 +180,10 @@ export function GeneralSettings({
           // The work cycle's switch and numbers lead the Cycle subgroup (VM-1724): lanes and the cluster cap with them.
           cycle: <ParallelismNote clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')} />,
         }}
+        subgroupLeads={{ models: modelTable(true) }}
         extras={{
           // The model table (VM-1676) is the one editor of models.* (its rows are left out below).
-          agents: <ModelTable rows={rows} editing={editing} rulesHref="/settings?setting=model_policy.rules" />,
+          agents: (advanced) => (advanced ? null : modelTable(false)),
           limits: (advanced) => (
             <>
               {/* A fallback provider that can run on too few nodes (VM-1655). */}
@@ -175,8 +197,15 @@ export function GeneralSettings({
               {advanced ? <AccountPriority /> : null}
             </>
           ),
-          // The event x channel table (VM-1734) is the one editor of the routes and approval flags (VM-1758).
-          notifications: <NotificationTableCard rows={rows} editing={editing} />,
+          // The clean-up those limits feed (VM-2836).
+          retention: (advanced) =>
+            advanced ? (
+              <ExpertOnly>
+                <CleanUpCard />
+              </ExpertOnly>
+            ) : null,
+          // The routes and approval flags are edited in the Notifications section only (VM-2804).
+          notifications: <NotificationsLine rows={rows} editing={editing} />,
         }}
         replaced={[...MODEL_TABLE_KEYS, ...notificationTableKeys(rows)]}
       />
@@ -256,15 +285,7 @@ export function AccountPriorityCard({
           }
         />
         {!list && error ? (
-          <ErrorLine
-            className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px]"
-            data-testid="account-priority-error"
-          >
-            {`Could not load the accounts: ${errorMessage(error)}`}
-            <Button onClick={onRetry} disabled={retrying}>
-              {retrying ? 'Retrying…' : 'Retry'}
-            </Button>
-          </ErrorLine>
+          <LoadError what="the accounts" error={error} retrying={retrying} onRetry={onRetry} />
         ) : !list ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : accounts.length === 0 ? (
@@ -314,6 +335,6 @@ function SchedulerHint() {
   const s = useSchedulerStatus().data;
   if (!s) return <>off = manual starts only</>;
   if (s.enabled) return <>on — the loop starts runs by itself; off = manual starts only</>;
-  // The label says what off means; the scheduler's reason would repeat it (VM-732). A lock is news, so it is named.
-  return <>{s.locked_by ? `now off — locked by the environment (${s.locked_by})` : 'now off'}</>;
+  // The switch says off (VM-2814) and the label what that means (VM-732). A lock is news, so it is named.
+  return s.locked_by ? <>{`now off — locked by the environment (${s.locked_by})`}</> : null;
 }

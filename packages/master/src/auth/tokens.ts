@@ -10,6 +10,7 @@ import {
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { hashSecret } from './service.js';
+import type { Principal } from './routes.js';
 
 /** What a caller may do, independent of how it authenticated. Run grants carry their run's project. */
 export type Grant =
@@ -38,6 +39,15 @@ export const TERMINAL_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
 
 /** The name of a controller session's token (`run <id>`, task 76). */
 const SESSION_TOKEN_NAME = /^run (\S+)$/;
+
+/** The session run a caller's token belongs to: a run token's run, a session controller token's (`name: run <id>`). */
+export function sessionRunId(principal: Principal | null): string | undefined {
+  if (!principal || principal.via !== 'token') return undefined;
+  const grant = principal.grant;
+  if (grant.kind === 'run') return grant.run;
+  if (grant.kind === 'controller') return SESSION_TOKEN_NAME.exec(principal.token.name)?.[1];
+  return undefined;
+}
 
 /**
  * Deletes the tokens of a run: its `run:<id>` tokens and the `controller:<project>` session token of a controller run

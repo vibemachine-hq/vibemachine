@@ -7,6 +7,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from '
 import { AuthGate, ME_KEY } from './auth/AuthGate.js';
 import { EventsProvider } from './lib/events.js';
 import { ApiError } from './lib/api.js';
+import { useNow } from './lib/pageClock.js';
 import { ControllerPage, MorePage, NotFoundPage, SettingsPage } from './pages/Pages.js';
 import { ActivityHub, ActivityRedirect } from './pages/ActivityHub.js';
 import { DashboardPage } from './pages/DashboardPage.js';
@@ -24,6 +25,7 @@ import { GlossaryPage } from './ui/Glossary.js';
 import { Shell } from './shell/Shell.js';
 import { ModelCatalogProvider } from './ui/ModelCatalogProvider.js';
 import { ErrorBoundary } from './ui/ErrorBoundary.js';
+import { useBackTracking } from './ui/backClose.js';
 
 /**
  * A 401 on any read or write means the session may have ended (signed out elsewhere, a password change; VM-2089): ask
@@ -54,6 +56,10 @@ export function makeQueryClient(): QueryClient {
 }
 
 export function AppRoutes() {
+  useBackTracking();
+  // Renders the shell and the page again as time passes, so "7 min ago" and "2 h left" stay right on a page left open
+  // (VM-2704). A component put behind `memo()` needs a clock of its own; a query key must not hold the bare time.
+  useNow(30_000);
   return (
     <Shell>
       <Routes>

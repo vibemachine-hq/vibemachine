@@ -209,10 +209,10 @@ export async function downloadFile(
   return { name, mime: file.mime, bytes };
 }
 
-/** `attachment; filename="…"` with an ASCII fallback and the UTF-8 name (RFC 6266). */
-export function attachmentHeader(name: string): string {
+/** `attachment; filename="…"` (or `inline`) with an ASCII fallback and the UTF-8 name (RFC 6266). */
+export function attachmentHeader(name: string, disposition: 'attachment' | 'inline' = 'attachment'): string {
   const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+  return `${disposition}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 }
 
 export function registerFileRoutes(

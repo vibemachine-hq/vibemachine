@@ -4,7 +4,7 @@
  * without a choice the page shows what matters — the project state, decisions and facts — and a search covers every
  * kind; run summaries and notes appear when their chip is on.
  */
-import type { Memory } from '@vibem/shared';
+import type { Memory, MemoryPruneRequest } from '@vibem/shared';
 import { DEFAULT_SORT, type Sort, type SortColumns } from '../../ui/sort.js';
 
 export type MemoryKindKey = 'state' | 'decision' | 'fact' | 'run_summary' | 'note';
@@ -102,11 +102,6 @@ export function listedKinds(f: MemoryFilter): MemoryKindKey[] {
   return f.kinds.filter((k) => k !== 'state');
 }
 
-/** Kinds that are not listed now, for the "hidden" hint (the state row counts as listed). */
-export function hiddenKinds(f: MemoryFilter): MemoryKindKey[] {
-  return ALL_KINDS.filter((k) => !f.kinds.includes(k));
-}
-
 export const MEMORY_PAGE = 50;
 
 export function memoryListQuery(f: MemoryFilter, cursor?: string): Record<string, unknown> {
@@ -140,6 +135,12 @@ export interface EntryForm {
   title: string;
   body: string;
   tags: string;
+  /** Lane id, '' = none (VM-2837). */
+  lane: string;
+  /** Last valid day (`YYYY-MM-DD`, UTC as the master counts it), '' = none. */
+  until: string;
+  /** The task whose end ends the entry: its key, or its id as stored; '' = none. Never together with `until`. */
+  untilTask: string;
 }
 
 export function formOf(m: Memory | null): EntryForm {
@@ -148,8 +149,59 @@ export function formOf(m: Memory | null): EntryForm {
     title: m?.title ?? '',
     body: m?.body ?? '',
     tags: m?.tags.join(', ') ?? '',
+    lane: m?.lane_id ?? '',
+    until: m?.until?.slice(0, 10) ?? '',
+    untilTask: m?.until_task_id ?? '',
   };
 }
+
+/** The form of an entry that replaces `m`: its text and lane; an expiry that has passed would retire it at once. */
+export function successorForm(m: Memory | null, now = Date.now()): EntryForm {
+  return { ...formOf(m), ...(expired(m, now) ? { until: '' } : {}), untilTask: '' };
+}
+
+const expiryOf = (f: Pick<EntryForm, 'until' | 'untilTask'>): string | null => f.until || f.untilTask.trim() || null;
+
+/** `lane` and `until` of a new entry, only what is set. */
+export function optionsOf(f: EntryForm): { lane?: string; until?: string } {
+  const until = expiryOf(f);
+  return { ...(f.lane ? { lane: f.lane } : {}), ...(until ? { until } : {}) };
+}
+
+/** Its last valid day has passed. */
+export function expired(m: Pick<Memory, 'until'> | null, now = Date.now()): boolean {
+  return Boolean(m?.until) && Date.parse(m!.until!) <= now;
+}
+
+const DAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+/** `31 Dec 2026`: the day an expiry names (the master ends it at midnight UTC). */
+export const expiryDay = (iso: string): string => DAY.format(new Date(iso));
+
+/** What an entry may replace: other current entries, never the project state. */
+export function replaceable(items: readonly Memory[], id: string): Memory[] {
+  return items.filter((m) => m.id !== id && m.kind !== 'state' && m.superseded_by === null);
+}
+export const candidatesKey = (projectId: string, kind: string, q: string) =>
+  ['memory', 'candidates', projectId, q ? '' : kind, q] as const;
+
+/** The choice of "Clean up…" (VM-2837); `days` as typed. */
+export interface CleanUp {
+  kind: MemoryKindKey;
+  days: string;
+  retired: boolean;
+}
+export const CLEAN_UP_KINDS: readonly { kind: MemoryKindKey; label: string }[] = [
+  ...KIND_CHIPS.filter((c) => c.kind !== 'state'),
+  { kind: 'state', label: 'Old versions of the project state' },
+];
+/** The request of a clean-up; null while the days are no whole number the master takes. */
+export function cleanUpBody(c: CleanUp): Omit<MemoryPruneRequest, 'dry_run'> | null {
+  const days = c.days.trim();
+  if (days && !(/^\d+$/.test(days) && Number(days) >= 1 && Number(days) <= 3650)) return null;
+  return { kind: c.kind, ...(days ? { older_than_days: Number(days) } : {}), ...(c.retired ? { stale: true } : {}) };
+}
+export const cleanUpKey = (projectId: string, body: Omit<MemoryPruneRequest, 'dry_run'> | null) =>
+  ['memory', 'clean-up', projectId, body] as const;
 
 /** Changed fields of an edit (PATCH sends only these). */
 export function patchOf(m: Memory, f: EntryForm): Record<string, unknown> {
@@ -158,6 +210,9 @@ export function patchOf(m: Memory, f: EntryForm): Record<string, unknown> {
   if (f.body !== m.body) out['body'] = f.body;
   const tags = parseTags(f.tags);
   if (tags.join(',') !== m.tags.join(',')) out['tags'] = tags;
+  const was = formOf(m);
+  if (f.lane !== was.lane) out['lane'] = f.lane || null;
+  if (f.until !== was.until || f.untilTask.trim() !== was.untilTask) out['until'] = expiryOf(f);
   return out;
 }
 

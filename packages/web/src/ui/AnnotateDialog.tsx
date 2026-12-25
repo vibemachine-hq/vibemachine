@@ -4,9 +4,18 @@
  * PNG with the marks burned in and it replaces the attachment; the original never leaves the browser.
  */
 import { ArrowUpRight, Droplets, Square, Type, Undo2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type SyntheticEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type SyntheticEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Dialog, INPUT, Segmented } from '../pages/controls.js';
+import { useDiscardGuard } from '../pages/DiscardGuard.js';
 import {
   ANNOTATE_TOOL_LABELS,
   ANNOTATE_TOOLS,
@@ -39,6 +48,13 @@ export function AnnotateDialog({
   const [drawing, setDrawing] = useState<Mark | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Escape, Back, a click beside the dialog, ✕ and Cancel ask before they drop marks (VM-2684).
+  const drawn = marks.length > 0 || drawing !== null;
+  const { requestClose, question } = useDiscardGuard({
+    dirty: drawn || text.trim() !== '',
+    what: drawn ? 'the marks' : 'the text',
+    onClose,
+  });
 
   useEffect(() => {
     const image = new Image();
@@ -122,12 +138,16 @@ export function AnnotateDialog({
   // bubble through the component tree, so the composer's paste/drop/key handlers must not see the dialog's own.
   if (typeof document === 'undefined') return null;
   const isolate = (e: SyntheticEvent) => e.stopPropagation();
+  // Except Escape: the dialog listens for it on the window, and stopping the React event stops the real one (VM-2684).
+  const isolateKeys = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') e.stopPropagation();
+  };
   return createPortal(
-    <div className="contents" onPaste={isolate} onDrop={isolate} onDragOver={isolate} onKeyDown={isolate}>
+    <div className="contents" onPaste={isolate} onDrop={isolate} onDragOver={isolate} onKeyDown={isolateKeys}>
       <Dialog
         title={`Annotate ${draft.name}`}
-        wide
-        onClose={onClose}
+        size="wide"
+        onClose={requestClose}
         actions={
           <>
             {saveError ? (
@@ -135,7 +155,7 @@ export function AnnotateDialog({
                 {saveError}
               </span>
             ) : null}
-            <Button onClick={onClose} disabled={saving}>
+            <Button onClick={requestClose} disabled={saving}>
               Cancel
             </Button>
             <Button kind="primary" onClick={() => void save()} disabled={!img || saving || marks.length === 0}>
@@ -185,6 +205,8 @@ export function AnnotateDialog({
                 className={INPUT}
                 value={text}
                 maxLength={120}
+                // The guard above asks about it, not the shared dialog as well.
+                data-discard-ok=""
                 placeholder="Type, then click where it goes"
                 onChange={(e) => setText(e.target.value)}
               />
@@ -217,6 +239,7 @@ export function AnnotateDialog({
           )}
         </div>
       </Dialog>
+      {question}
     </div>,
     document.body,
   );

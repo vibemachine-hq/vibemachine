@@ -1,12 +1,24 @@
 /**
  * Transcript storage (SPEC §2 data volume, task 39): one JSONL file of `TranscriptEntry`s per run,
  * `<dir>/<run id>.jsonl` while the run is live, gzip-compressed to `<run id>.jsonl.gz` when it is finalised. Writes
- * are synchronous appends (called from the node channel handler, in order). Entries are stored once per seq; the
- * service keeps them contiguous.
+ * are synchronous appends (called from the node channel handler, in order). Entries are stored once per seq, in
+ * ascending order; the service writes one entry in place of seqs that were lost (VM-2430).
  */
 import { boundedSet } from '../bounded-map.js';
 import { ensurePrivateDir } from '../fs-private.js';
-import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import type { TranscriptEntry } from '@vibem/shared';
@@ -14,7 +26,7 @@ import type { TranscriptEntry } from '@vibem/shared';
 export interface TranscriptStore {
   /** Highest stored seq of a run (0 = none). */
   lastSeq(runId: string): number;
-  /** Appends entries (already contiguous after `lastSeq`). */
+  /** Appends entries (all after `lastSeq`, ascending); all of them, or none when it throws. */
   append(runId: string, entries: readonly TranscriptEntry[]): void;
   /** Entries with `seq > afterSeq`, oldest first, at most `limit`. */
   read(runId: string, afterSeq: number, limit: number): TranscriptEntry[];
@@ -78,7 +90,11 @@ export class FileTranscriptStore implements TranscriptStore {
   /** Last seq per run, read from disk once (the most recently used {@link LAST_SEQ_KEPT} runs, VM-688). */
   private readonly last = new Map<string, number>();
 
-  constructor(private readonly dir: string) {
+  constructor(
+    private readonly dir: string,
+    /** Appends text to a file (tests: a full disk). */
+    private readonly write: (file: string, text: string, opts: { mode: number }) => void = appendFileSync,
+  ) {
     ensurePrivateDir(dir);
   }
 
@@ -102,10 +118,20 @@ export class FileTranscriptStore implements TranscriptStore {
     if (entries.length === 0) return;
     // A finalised transcript that gets more entries (late replay) is reopened as plain JSONL.
     if (existsSync(this.gz(runId)) && !existsSync(this.plain(runId))) {
-      writeFileSync(this.plain(runId), gunzipSync(readFileSync(this.gz(runId))), { mode: 0o600 });
+      const tmp = `${this.plain(runId)}.tmp`;
+      writeFileSync(tmp, gunzipSync(readFileSync(this.gz(runId))), { mode: 0o600 });
+      renameSync(tmp, this.plain(runId));
       rmSync(this.gz(runId));
     }
-    appendFileSync(this.plain(runId), entries.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
+    const file = this.plain(runId);
+    const size = repairTail(file);
+    try {
+      this.write(file, entries.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
+    } catch (err) {
+      // A full disk takes a part of the text first: whole entries that count as lost, then half a line (VM-2430).
+      if (existsSync(file)) truncateSync(file, size);
+      throw err;
+    }
     boundedSet(this.last, runId, entries.at(-1)!.seq, LAST_SEQ_KEPT);
   }
 
@@ -164,10 +190,44 @@ export class FileTranscriptStore implements TranscriptStore {
       try {
         out.push(JSON.parse(line) as TranscriptEntry);
       } catch {
-        // A torn last line (crash mid-append) is skipped; the node replays it (it was never acked).
+        // A torn last line (crash mid-append) is skipped; the node replays it (it was never acked), and append()
+        // cuts it off first.
       }
     }
     return out;
+  }
+}
+
+/**
+ * Makes a transcript file end in a line break before the next append and returns its size (0 = no file). A line torn by
+ * a crash is cut off, else the replayed entry would be glued to it (VM-2431). A last entry that lost only its line
+ * break is readable and counts in `lastSeq` (the node does not send it again): it gets the line break.
+ */
+function repairTail(file: string): number {
+  const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+  if (size === 0 || lastByte(file, size) === NEWLINE) return size;
+  const data = readFileSync(file);
+  const end = data.lastIndexOf(NEWLINE) + 1;
+  try {
+    JSON.parse(data.toString('utf8', end));
+  } catch {
+    truncateSync(file, end);
+    return end;
+  }
+  appendFileSync(file, '\n');
+  return size + 1;
+}
+
+const NEWLINE = 0x0a;
+
+function lastByte(file: string, size: number): number | undefined {
+  const fd = openSync(file, 'r');
+  try {
+    const byte = Buffer.alloc(1);
+    readSync(fd, byte, 0, 1, size - 1);
+    return byte[0];
+  } finally {
+    closeSync(fd);
   }
 }
 

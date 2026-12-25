@@ -4,11 +4,12 @@
  * per mode from `GET /projects/:id/mcp?mode=` (tool schemas per session, unchecked/failing servers), and Reset to global.
  */
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
-import type { ConfigDocument, Project, ProjectMcp as ProjectMcpView } from '@vibem/shared';
+import type { ConfigLayer, ConfigDocument, Project, ProjectMcp as ProjectMcpView } from '@vibem/shared';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { rowsOf } from '../../ui/config.js';
-import { Card, CardHeader, Note, Pill, toneVar } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, toneVar, QueryLoadError } from '../../ui/kit.js';
+import { ChangedBadge, sourceTitle } from '../../ui/Provenance.js';
 import { Button, Toggle } from '../controls.js';
 import { projectConfigKey } from '../settings/ProjectSettings.js';
 import { useMcpCatalog } from './McpSettings.js';
@@ -29,23 +30,34 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
   const lists = Object.fromEntries(
     MCP_MODES.map((m) => {
       const row = rows.find((r) => r.path === `mcp.${m}`);
-      return [m, { names: Array.isArray(row?.value) ? (row.value as string[]) : [], own: row?.source === 'project' }];
+      return [
+        m,
+        {
+          names: Array.isArray(row?.value) ? (row.value as string[]) : [],
+          own: row?.source === 'project',
+          source: row?.source ?? 'default',
+        },
+      ];
     }),
-  ) as Record<(typeof MCP_MODES)[number], { names: string[]; own: boolean }>;
+  ) as Record<(typeof MCP_MODES)[number], { names: string[]; own: boolean; source: ConfigLayer }>;
   const save = useMutation({
     mutationFn: (v: { mode: string; names: string[] | null }) =>
       api.ops.patchProjectConfig(
         { params: { id: project.id }, body: { mcp: { [v.mode]: v.names } } as never },
         { ifVersion: doc!.version },
       ),
+    // Awaited: the control stays locked until the new version is loaded, else the next click sends the old one (VM-2599).
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: projectConfigKey(project.id) });
       void qc.invalidateQueries({ queryKey: ['mcp', 'project', project.id] });
+      return qc.invalidateQueries({ queryKey: projectConfigKey(project.id) });
     },
   });
   const servers = projectServers(catalog.data ?? [], project.id);
   const known = new Set(servers.map((s) => s.name));
-  const missing = [...new Set(MCP_MODES.flatMap((m) => lists[m].names))].filter((n) => !known.has(n));
+  // Nothing is missing from a catalog that is not read yet (VM-2628).
+  const missing = catalog.data
+    ? [...new Set(MCP_MODES.flatMap((m) => lists[m].names))].filter((n) => !known.has(n))
+    : [];
   return (
     <Card>
       <CardHeader
@@ -56,17 +68,23 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
           </Link>
         }
       />
-      {catalog.error || !doc ? (
-        <Note tone={catalog.error ? 'red' : 'tx3'}>{catalog.error ? errorMessage(catalog.error) : 'Loading…'}</Note>
+      {catalog.error ? (
+        <QueryLoadError what="the MCP servers" q={catalog} />
+      ) : !doc ? (
+        <Note>Loading…</Note>
       ) : (
         // Phones cannot fit every mode column: the matrix scrolls sideways with a cue (VM-404).
         <ScrollX hint="Swipe the table for more modes">
           <table className="w-full text-[13px]" aria-label="MCP servers per mode">
             <thead>
-              <tr className="border-b border-bd text-start text-[12px] text-tx3">
+              <tr className="border-b border-bd text-[12px] text-tx3">
                 <th className="sticky left-0 z-[1] bg-s1 px-4 py-2 font-normal">Server</th>
                 {MCP_MODES.map((m) => (
-                  <th key={m} className="w-20 px-1 py-2 text-center font-normal max-md:w-14 max-md:px-0">
+                  <th
+                    key={m}
+                    title={sourceTitle(lists[m].source)}
+                    className="w-20 px-1 py-2 text-center font-normal max-md:w-14 max-md:px-0"
+                  >
                     <span className="flex flex-col items-center gap-0.5">
                       <span className="font-semibold text-tx">
                         {m === 'controller' ? (
@@ -80,7 +98,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                           m
                         )}
                       </span>
-                      <span className="text-[11px]">{lists[m].own ? 'project' : 'global'}</span>
+                      <ChangedBadge source={lists[m].source} />
                     </span>
                   </th>
                 ))}
@@ -107,7 +125,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                             <Toggle
                               on={on}
                               label={`${s.name} in ${m}`}
-                              disabled={save.isPending}
+                              saving={save.isPending}
                               onChange={(v) => save.mutate({ mode: m, names: toggled(lists[m].names, s.name, v) })}
                             />
                           </span>
@@ -156,8 +174,9 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                       {lists[m].own ? (
                         <button
                           type="button"
+                          disabled={save.isPending}
                           onClick={() => save.mutate({ mode: m, names: null })}
-                          className="mt-1 text-[11px] text-blue hover:underline"
+                          className="mt-1 text-[11px] text-blue hover:underline disabled:opacity-50"
                         >
                           Reset
                         </button>

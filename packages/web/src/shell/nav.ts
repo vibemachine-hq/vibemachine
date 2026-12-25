@@ -49,10 +49,13 @@ export const NAV: NavItem[] = [
 ];
 
 /**
- * Activity, Jobs and History: one entry low in the navigation (task VM-1006) — at the bottom of the sidebar, in More on
+ * Activity, Jobs and History: one entry low in the navigation (task VM-1006) — below Usage in the sidebar, in More on
  * phones — opening one page with the three as tabs.
  */
 export const NAV_LOW: NavItem = { to: '/activity', label: 'Activity · Jobs · History', icon: Activity, expert: true };
+
+/** The sidebar's entries: {@link NAV} with {@link NAV_LOW} below Usage (VM-2740). */
+export const SIDEBAR_NAV: NavItem[] = NAV.flatMap((n) => (n.to === '/usage' ? [n, NAV_LOW] : [n]));
 
 /**
  * The entries a mode shows (VM-1779): simple mode keeps Needs me, the Controller, the Dashboard, Projects, Usage and

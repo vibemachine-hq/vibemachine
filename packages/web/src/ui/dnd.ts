@@ -2,7 +2,8 @@
  * Pointer drag & drop without a library (task 535): one hook for mouse, pen and touch. Mouse / pen drags start after a
  * few pixels of movement; touch drags start on a long press (moving earlier scrolls the page as usual). While dragging
  * a lifted preview follows the pointer, the drop zone under it (`[data-drop-zone="<id>"]`) and the insertion index
- * among its items (`[data-drag-item]`) are reported, and scroll containers under the pointer auto-scroll near their
+ * among its items (`[data-drag-item]`) are reported; beside the zones of a `[data-drop-area]` the nearest one counts
+ * (VM-2723: the free space of a board column). Scroll containers under the pointer auto-scroll near their
  * edges. Escape cancels. A touch long press released without moving is a press, not a drop (`onPress`, VM-1629: it
  * opens the card's Move/Run sheet on phones).
  */
@@ -47,6 +48,32 @@ export function insertionIndex(mids: readonly number[], y: number): number {
   return i < 0 ? mids.length : i;
 }
 
+/** The span (a zone's top and bottom) nearest to `y`, -1 without any; the upper one of two equally near. */
+export function nearestSpan(spans: readonly { top: number; bottom: number }[], y: number): number {
+  let best = -1;
+  let least = Infinity;
+  spans.forEach((s, i) => {
+    const d = Math.max(s.top - y, y - s.bottom, 0);
+    if (d < least) [best, least] = [i, d];
+  });
+  return best;
+}
+
+/** The drop zone at a point: the one under it, else the nearest of the drop area under it. */
+function zoneAt(under: Element | null, y: number): HTMLElement | null {
+  const zone = under?.closest<HTMLElement>('[data-drop-zone]');
+  if (zone) return zone;
+  const zones = [...(under?.closest('[data-drop-area]')?.querySelectorAll<HTMLElement>('[data-drop-zone]') ?? [])];
+  return (
+    zones[
+      nearestSpan(
+        zones.map((z) => z.getBoundingClientRect()),
+        y,
+      )
+    ] ?? null
+  );
+}
+
 /**
  * Auto-scroll step (px per frame) for a pointer at `pos` inside `[start, end]`: negative near `start`, positive near
  * `end`, faster closer to the edge; 0 in the middle.
@@ -59,12 +86,27 @@ export function edgeSpeed(pos: number, start: number, end: number, edge = 48, ma
   return 0;
 }
 
+/**
+ * While `active()`, the finger that went down on `target` does not scroll the page (non-passive, so preventDefault
+ * works). It listens on the touched element itself: a touch keeps that element as its target, and once a list takes the
+ * dragged row out of the document its touch events no longer reach window (VM-2598). Returns the cleanup.
+ */
+export function holdTouch(target: EventTarget, active: () => boolean): () => void {
+  const onTouchMove = (ev: Event) => {
+    if (active() && ev.cancelable) ev.preventDefault();
+  };
+  target.addEventListener('touchmove', onTouchMove, { passive: false });
+  return () => target.removeEventListener('touchmove', onTouchMove);
+}
+
 /** Nested controls inside a draggable element keep their own behaviour (no drag starts on them). */
 const NO_DRAG = 'button, a, input, select, textarea, [role="menu"], [data-no-drag]';
 
 interface Session<T> {
   item: T;
   id: string;
+  /** The drop zone the item was in. */
+  zone: HTMLElement | null;
   pointerId: number;
   touch: boolean;
   startX: number;
@@ -138,8 +180,7 @@ export function usePointerDrag<T>(
   }, []);
 
   const updateHit = useCallback((s: Session<T>) => {
-    const under = document.elementFromPoint(s.x, s.y);
-    const zoneEl = under?.closest<HTMLElement>('[data-drop-zone]');
+    const zoneEl = zoneAt(document.elementFromPoint(s.x, s.y), s.y);
     let hit: DropHit | null = null;
     if (zoneEl?.dataset.dropZone) {
       const mids = [...zoneEl.querySelectorAll<HTMLElement>('[data-drag-item]')]
@@ -189,9 +230,15 @@ export function usePointerDrag<T>(
       body.userSelect = 'none';
       body.cursor = 'grabbing';
       document.getSelection()?.removeAllRanges();
+      // Lists take the dragged row out: the zone keeps its height, so the last row's place still takes the drop
+      // (VM-2598).
+      const zone = s.zone?.style;
+      const minHeight = zone?.minHeight ?? '';
+      if (zone) zone.minHeight = `${s.zone!.getBoundingClientRect().height}px`;
       const cleanup = s.cleanup;
       s.cleanup = () => {
         cleanup();
+        if (zone) zone.minHeight = minHeight;
         body.userSelect = before.userSelect;
         body.cursor = before.cursor;
       };
@@ -222,6 +269,7 @@ export function usePointerDrag<T>(
         const s: Session<T> = {
           item,
           id,
+          zone: e.currentTarget.closest<HTMLElement>('[data-drop-zone]'),
           pointerId: e.pointerId,
           touch: e.pointerType === 'touch',
           startX: e.clientX,
@@ -261,21 +309,19 @@ export function usePointerDrag<T>(
             end(false);
           }
         };
-        // Once a touch drag runs, the finger must not scroll the page (non-passive so preventDefault works).
-        const onTouchMove = (ev: TouchEvent) => s.active && ev.cancelable && ev.preventDefault();
         const onContext = (ev: Event) => s.touch && ev.preventDefault();
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
         window.addEventListener('pointercancel', onCancel);
         window.addEventListener('keydown', onKey);
-        window.addEventListener('touchmove', onTouchMove, { passive: false });
+        const freeTouch = holdTouch(target, () => s.active);
         window.addEventListener('contextmenu', onContext);
         s.cleanup = () => {
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
           window.removeEventListener('pointercancel', onCancel);
           window.removeEventListener('keydown', onKey);
-          window.removeEventListener('touchmove', onTouchMove);
+          freeTouch();
           window.removeEventListener('contextmenu', onContext);
         };
         session.current = s;

@@ -26,6 +26,9 @@
  * size, denied paths). Findings fail the job at once and open a "mirror push blocked" item (gate `mirror_scan`, owner
  * only) with fix-and-retry / allow-once / false-positive actions. Under `push_public` an auto push is a scan-only job
  * first; the approval is asked after a clean scan and its card shows it.
+ *
+ * Git LFS (task VM-2967, `mirror-lfs.ts`): the contents the pushed commits point to are copied to the mirror's LFS server
+ * before the push; a mirror without LFS refuses commits that bring such files.
  */
 import { execFile } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -42,6 +45,8 @@ import {
   type Repo,
   type RepoMirror,
 } from '@vibem/shared';
+import { gitFailure } from '@vibem/node';
+import { envCredentialHelper } from '@vibem/shared/node';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { HealthItems } from '../inbox/health.js';
@@ -54,6 +59,15 @@ import {
   type GitleaksRunner,
   type MirrorScan,
 } from './mirror-scan.js';
+import { LfsUpstream } from './lfs-upstream.js';
+import {
+  copyLfsContents,
+  fetchLfsFile,
+  MirrorWithoutLfs,
+  planLfsCopy,
+  rangePointers,
+  type LfsCopy,
+} from './mirror-lfs.js';
 import { parseCredential, repoCredential } from './remote-creds.js';
 import type { ProjectGit } from './providers.js';
 import { reviewMoves } from './ref-events.js';
@@ -76,9 +90,9 @@ const MIRROR_TITLE = /^Push (\S+) (\S+) to mirror (\S+)$/;
 export type Creds = { username: string; password: string } | null;
 
 /** Runs git without the host's config, prompts or non-http transports; credentials only via env. */
-export type GitExec = (args: readonly string[], env?: Record<string, string>) => Promise<string>;
+export type GitExec = (args: readonly string[], env?: Record<string, string>, signal?: AbortSignal) => Promise<string>;
 
-export const hostGitExec: GitExec = (args, env = {}) =>
+export const hostGitExec: GitExec = (args, env = {}, signal) =>
   new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -106,28 +120,20 @@ export const hostGitExec: GitExec = (args, env = {}) =>
         timeout: 30 * 60_000,
         // `git log --name-only` over a long first-push history (VM-869 scan) is a few MiB.
         maxBuffer: 128 * 1024 * 1024,
+        ...(signal ? { signal } : {}),
       },
       (err, stdout, stderr) => {
-        if (err)
-          reject(
-            new Error(
-              `git ${gitCommand(args)} failed: ${String(stderr || err.message)
-                .trim()
-                .slice(0, 2000)}`,
-            ),
-          );
+        if (err) reject(new Error(cutMiddle(gitFailure(args, String(stderr || err.message)), 2000)));
         else resolve(stdout);
       },
     );
   });
 
-/** The git subcommand of an argv (skips `-c k=v` / `-C dir` pairs and flags). */
-function gitCommand(args: readonly string[]): string {
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '-c' || args[i] === '-C') i++;
-    else if (!args[i]!.startsWith('-')) return args[i]!;
-  }
-  return '';
+/** `text` in at most `max` characters: a long one loses its middle, as git and ssh say last what failed (VM-2877). */
+export function cutMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.floor(max / 4);
+  return `${text.slice(0, head)} … ${text.slice(text.length - (max - head - 3))}`;
 }
 
 /**
@@ -188,10 +194,7 @@ async function step<T>(what: string, branch: string, fn: () => Promise<T>): Prom
 export function credentialArgs(creds: Creds): { args: string[]; env: Record<string, string> } {
   const args = ['-c', 'credential.helper='];
   if (!creds) return { args, env: {} };
-  args.push(
-    '-c',
-    'credential.helper=!f() { test "$1" = get || exit 0; echo "username=$VIBEM_GIT_USER"; echo "password=$VIBEM_GIT_PASS"; }; f',
-  );
+  args.push('-c', `credential.helper=${envCredentialHelper('VIBEM_GIT_USER', 'VIBEM_GIT_PASS')}`);
   return { args, env: { VIBEM_GIT_USER: creds.username, VIBEM_GIT_PASS: creds.password } };
 }
 
@@ -214,6 +217,8 @@ export interface MirrorPushOptions {
   sshSource?: (repo: Repo) => SshUpstream;
   /** Key dirs and ssh program of SSH sources. */
   ssh?: SshGitOptions;
+  /** Git LFS servers of the source and the mirror (VM-2967); the default asks http(s) remotes only. */
+  lfs?: LfsUpstream;
 }
 
 /** The pre-push scan settings of a project (task VM-869); defaults when the stored config is invalid. */
@@ -306,11 +311,31 @@ class PermanentFailure extends Error {
  * `status: diverged` (`mirror_sha`, `dropped`, `dropped_count`), before the scan; the trigger asks the owner (gate
  * `mirror_reset`). `reset_from` (the mirror head the owner saw) or the mirror's `force` setting overwrite it instead,
  * with a lease on that head: the result gets `reset {from, dropped, dropped_count}` and `repo.mirror_reset` is logged.
+ *
+ * A cancel stops it at any step before the push (VM-2451). A push that has begun is let finish, and the job's log says
+ * that the commits went out.
  */
 export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
-  const exec = opts.exec ?? hostGitExec;
-  const gitleaks = opts.gitleaks ?? hostGitleaks();
-  return async ({ job, params, log }) => {
+  const run = opts.exec ?? hostGitExec;
+  const scanner = opts.gitleaks ?? hostGitleaks();
+  const lfs = opts.lfs ?? new LfsUpstream();
+  return async ({ job, params, log, signal }) => {
+    // A cancel (or the master's shutdown) ends the git or gitleaks process at work and lets no further one start.
+    const stopped = () => new Error(`stopped before the push to the mirror (${String(signal.reason)})`);
+    const unlessStopped = async <T>(fn: () => Promise<T>): Promise<T> => {
+      if (signal.aborted) throw stopped();
+      try {
+        return await fn();
+      } catch (err) {
+        throw signal.aborted ? stopped() : err;
+      }
+    };
+    const exec: GitExec = (args, env) => unlessStopped(() => run(args, env, signal));
+    const gitleaks: GitleaksRunner = {
+      version: () => scanner.version(),
+      scan: (dir, logOpts, config) => unlessStopped(() => scanner.scan(dir, logOpts, config, signal)),
+      scanDir: (dir, config) => unlessStopped(() => scanner.scanDir(dir, config, signal)),
+    };
     const repo = opts.repos.repos.get(String(params.repo_id));
     if (!repo) throw new Error('repo not found');
     const mirror = repo.mirrors.find((m) => m.name === params.mirror);
@@ -345,11 +370,12 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     const src = credentialArgs(source);
     // A tag (VM-1389) travels as itself: `refs/tags/<name>` in the cache and on the mirror.
     const ref = branch.startsWith(TAG_REF) ? branch : `refs/heads/${branch}`;
+    const sshSource = viaSsh ? opts.sshSource!(repo) : null;
     log(`fetch ${refLabel(branch)} from ${repo.remote}`);
     const refspec = `+${ref}:${ref}`;
     await step(`fetch of ${branch} from ${repo.remote} failed`, branch, () =>
-      viaSsh
-        ? withSshGit(opts.ssh!, opts.sshSource!(repo), ({ env, transport }) =>
+      sshSource
+        ? withSshGit(opts.ssh!, sshSource, ({ env, transport }) =>
             exec([...transport, '-C', cache, 'fetch', '--quiet', repo.remote, refspec], env),
           )
         : exec([...src.args, '-C', cache, 'fetch', '--quiet', repo.remote, refspec], src.env),
@@ -434,6 +460,31 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       );
       if (known) exclude.push(oid);
     }
+    // Git LFS contents the push takes along (VM-2967); the scan reads them too (VM-2973).
+    const upstream = (url: string, creds: Creds) => ({
+      url,
+      project: repo.project_id,
+      ...(creds
+        ? { authorization: `Basic ${Buffer.from(`${creds.username}:${creds.password}`).toString('base64')}` }
+        : {}),
+    });
+    const copy: LfsCopy = {
+      lfs,
+      source: sshSource ? { ssh: sshSource, project: repo.project_id } : upstream(repo.remote, source),
+      mirror: upstream(mirror.url, target),
+      signal,
+      log,
+    };
+    const lfsStep = `Git LFS files of ${refLabel(branch)} for mirror ${mirror.name} (${mirror.url}) failed`;
+    const pointers = await unlessStopped(() => rangePointers(exec, cache, sha, exclude, signal));
+    const files = await step(lfsStep, branch, () => unlessStopped(() => planLfsCopy(copy, pointers))).catch(
+      (err: Error) => {
+        // Trying again changes nothing.
+        if (err.cause instanceof MirrorWithoutLfs)
+          throw new PermanentFailure(err.message, { status: 'no_lfs', ...base });
+        throw err;
+      },
+    );
     const settings = mirrorScanConfig(opts.repos, repo.project_id);
     const once = Array.isArray(params.allow) ? params.allow.map(String) : [];
     log(
@@ -448,8 +499,13 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       maxBlobBytes: settings.max_blob_mb * 1024 * 1024,
       deniedPaths: settings.denied_paths,
       allow: [...settings.scan_allow, ...once],
+      lfs: {
+        files,
+        fetch: (file, dest) => step(lfsStep, branch, () => unlessStopped(() => fetchLfsFile(copy, file, dest))),
+      },
       log,
     });
+    if (signal.aborted) throw stopped();
     for (const f of scan.findings) log(`finding: ${findingLine(f)} [${f.fingerprint}]`);
     if (scan.allowed)
       log(
@@ -473,9 +529,13 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       log(`clean: waiting for the owner's approval (${MIRROR_GATE})`);
       return { status: 'awaiting_approval', ...base, scan: scanJson };
     }
+    // Before the refs (VM-2967): the mirror never holds a pointer whose contents are still on their way.
+    await step(lfsStep, branch, () => unlessStopped(() => copyLfsContents(copy, files)));
     log(`push ${refLabel(branch)} (${sha.slice(0, 12)}) to mirror ${mirror.name} ${mirror.url}`);
+    // Without the signal: a push that is cut off may have arrived or not, one that ends says so.
+    if (signal.aborted) throw stopped();
     await step(`push of ${refLabel(branch)} to mirror ${mirror.name} (${mirror.url}) failed`, branch, () =>
-      exec(
+      run(
         [
           ...dst.args,
           '-C',
@@ -489,7 +549,13 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
         ],
         dst.env,
       ),
-    );
+    ).catch((err: unknown) => {
+      if (signal.aborted) log(`the push had begun and failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    });
+    if (signal.aborted) {
+      log(`stopped too late (${String(signal.reason)}): the push had begun, ${sha} is on mirror ${mirror.name}`);
+    }
     const resetJson = reset ? { reset: reset as unknown as JsonObject } : {};
     if (reset) {
       opts.events?.publish({
@@ -609,7 +675,7 @@ export interface MirrorTriggerOptions {
   fileTask?: (projectId: string, input: { title: string; description: string; acceptance: string[] }) => string;
   /** "Mark false positive": adds the fingerprints to the project's `mirrors.scan_allow` (as the owner). */
   allowFindings?: (projectId: string, fingerprints: string[]) => void;
-  /** Audit trail of the owner's one-off allowances. */
+  /** Audit trail of the owner's one-off allowances; tells the UI about cards that closed on their own. */
   events?: Pick<EventBus, 'publish'>;
   /** Health items of failed mirror pushes (task VM-59); none without it. */
   health?: Pick<HealthItems, 'raise' | 'resolve'>;
@@ -634,6 +700,7 @@ type ScanResult = {
  * the mirror's next `repo.mirrored`. Task VM-869: under `push_public` an auto push first runs as a scan-only job and
  * the approval is asked once it comes back clean (its card shows the scan); a push blocked by the scan opens a
  * "mirror push blocked" item instead of a health item, and its answers act (fix task, allow once, false positive).
+ * A "mirror diverged" item closes on the next `repo.mirrored` of its branch too (VM-2933).
  */
 export class MirrorTriggers {
   constructor(private readonly opts: MirrorTriggerOptions) {}
@@ -655,10 +722,30 @@ export class MirrorTriggers {
     }
   }
 
-  private openItem(projectId: string, title: string): boolean {
+  /** Whether the master's own card `title` of `gate` is open: anyone may file an item under the same title. */
+  private openItem(projectId: string, gate: string, title: string): boolean {
+    return this.openCards(projectId, gate, title).length > 0;
+  }
+
+  private openCards(projectId: string, gate: string, title: string): InboxItem[] {
     return this.opts.repos.inbox
       .list({ status: 'open', type: 'approval' })
-      .some((i) => i.project_id === projectId && i.title === title);
+      .filter((i) => i.project_id === projectId && i.title === title && i.gate === gate && i.created_by === 'system');
+  }
+
+  /** Resolves a card of the master that needs no answer anymore; the note at its end says why. */
+  private closeCard(card: InboxItem, note: string): void {
+    const closed = this.opts.repos.inbox.update(card.id, {
+      status: 'resolved',
+      context: `${card.context}\n\nNo longer needed: ${note}.`.slice(0, 65_536),
+    });
+    this.opts.events?.publish({
+      type: 'inbox.resolved',
+      actor: 'system',
+      ...(card.project_id ? { project_id: card.project_id } : {}),
+      summary: `${card.title} (no longer needed)`,
+      data: (closed ?? card) as unknown as JsonObject,
+    });
   }
 
   private afterRunMerge(projectId: string, payload: unknown): void {
@@ -701,7 +788,7 @@ export class MirrorTriggers {
         continue;
       }
       // An open approval already pushes the branch as it is when approved; the scan runs again then.
-      if (this.openItem(repo.project_id, mirrorTitle(repo.name, branch, mirror.name))) continue;
+      if (this.openItem(repo.project_id, MIRROR_GATE, mirrorTitle(repo.name, branch, mirror.name))) continue;
       enqueueMirrorPush(this.opts.jobs, repo, mirror, branch, 'system', { await_approval: true });
     }
   }
@@ -713,7 +800,7 @@ export class MirrorTriggers {
     if (!repo || !mirror) return;
     const branch = String(job.params.branch || repo.merge_to);
     const title = mirrorTitle(repo.name, branch, mirror.name);
-    if (this.openItem(repo.project_id, title)) return;
+    if (this.openItem(repo.project_id, MIRROR_GATE, title)) return;
     const scan = result.scan;
     this.opts.ask({
       project_id: repo.project_id,
@@ -736,7 +823,7 @@ export class MirrorTriggers {
     const mirror = String(job.params.mirror);
     const branch = String(job.params.branch || repo.merge_to);
     const title = scanTitle(repo.name, branch, mirror);
-    if (this.openItem(repo.project_id, title)) return;
+    if (this.openItem(repo.project_id, MIRROR_SCAN_GATE, title)) return;
     const scan = result.scan;
     // A list, not a table: long paths and matches stay readable on a phone.
     const rows = scan.findings
@@ -766,7 +853,8 @@ export class MirrorTriggers {
     if (item.type !== 'approval' || typeof item.project_id !== 'string') return;
     if (item.gate === MIRROR_SCAN_GATE) return this.afterScanAnswer(item);
     if (item.gate === MIRROR_RESET_GATE) return this.afterResetAnswer(item);
-    if (item.gate !== MIRROR_GATE) return;
+    // Runs may file approvals of this gate too: only the master's own card pushes.
+    if (item.gate !== MIRROR_GATE || item.created_by !== 'system') return;
     if (item.answer?.option !== 'approve' || item.answer.by !== 'owner') return;
     const m = MIRROR_TITLE.exec(item.title ?? '');
     if (!m) return;
@@ -781,7 +869,8 @@ export class MirrorTriggers {
 
   /**
    * A mirror branch that diverged (task VM-1561): one open owner-only item per repo/mirror/branch listing the commits
-   * a reset drops. Answered "reset", the push runs again with `reset_from` = the head shown.
+   * a reset drops. Answered "reset", the push runs again with `reset_from` = the head shown. A mirror that moved since
+   * gets a new item (VM-2933): changing the open one would let an answer to the old list drop commits it never showed.
    */
   private diverged(job: Job, result: ScanResult): void {
     const repo = this.opts.repos.repos.get(String(job.params.repo_id));
@@ -789,7 +878,11 @@ export class MirrorTriggers {
     const mirror = String(job.params.mirror);
     const branch = String(job.params.branch || repo.merge_to);
     const title = resetTitle(repo.name, branch, mirror);
-    if (this.openItem(repo.project_id, title)) return;
+    const head = `Mirror head: \`${result.mirror_sha}\`.`;
+    const open = this.openCards(repo.project_id, MIRROR_RESET_GATE, title);
+    if (open.some((i) => i.context.includes(head))) return;
+    for (const old of open)
+      this.closeCard(old, `the mirror moved to \`${result.mirror_sha.slice(0, 12)}\`, a new item lists its commits`);
     const dropped = result.dropped ?? [];
     const count = result.dropped_count ?? dropped.length;
     const url = repo.mirrors.find((m) => m.name === mirror)?.url ?? '';
@@ -808,7 +901,7 @@ export class MirrorTriggers {
           )
           .join('\n') +
         (count > dropped.length ? `\n- … ${count - dropped.length} more (\`vibem job logs ${job.id}\`)` : '') +
-        `\n\nMirror head: \`${result.mirror_sha}\`.\n\n` +
+        `\n\n${head}\n\n` +
         '**Reset mirror to source** force-pushes the source branch while the mirror is still at that head ' +
         '(recorded in Activity); **Leave diverged** does nothing. Whoever wrote these commits to the mirror should ' +
         'push to the source instead; a one-way mirror can always force: ' +
@@ -925,11 +1018,17 @@ export class MirrorTriggers {
 
   private afterMirrored(payload: unknown): void {
     const data = payload as { repo_id?: string; mirror?: string; branch?: string; sha?: string } | null;
-    if (!this.opts.health || !data?.repo_id || !data.mirror) return;
-    this.opts.health.resolve(
+    if (!data?.repo_id || !data.mirror) return;
+    this.opts.health?.resolve(
       mirrorHealthKey(data.repo_id, data.mirror),
       `pushed ${data.branch ?? ''} ${data.sha?.slice(0, 12) ?? ''}`.trim(),
     );
+    // The branch went out, so it no longer diverges: reset on the Repos page or the CLI, or fixed by hand (VM-2933).
+    const repo = this.opts.repos.repos.get(data.repo_id);
+    if (!repo || !data.branch) return;
+    const title = resetTitle(repo.name, data.branch, data.mirror);
+    for (const card of this.openCards(repo.project_id, MIRROR_RESET_GATE, title))
+      this.closeCard(card, `\`${data.branch}\` was pushed to the mirror (\`${data.sha?.slice(0, 12) ?? ''}\`)`);
   }
 
   private gated(projectId: string): boolean {

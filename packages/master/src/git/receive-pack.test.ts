@@ -91,6 +91,19 @@ describe('checkPush (VM-806)', () => {
     expect([...(await checkPush(thin, rules)).values()][0]).toMatch(
       /^refused by the push checks: the pack has 1 thin delta .*git push --no-thin/,
     );
+    // Only the node may save a rewritten branch beside it (VM-2283).
+    const aside = parseReceivePack(
+      body([`${ZERO_SHA} ${two} refs/heads/vibem/run-1-salvaged`], 'report-status', packOf(two)),
+    );
+    expect([...(await checkPush(aside, rules)).values()][0]).toMatch(/platform merge/);
+    expect((await checkPush(aside, { ...rules, salvage: 'vibem/run-1-salvaged' })).size).toBe(0);
+    // And commits made outside it (VM-2422).
+    const stray = (name: string) =>
+      parseReceivePack(body([`${ZERO_SHA} ${two} refs/heads/${name}`], 'report-status', packOf(two)));
+    const node = { ...rules, salvage: 'vibem/run-1-salvaged' };
+    expect((await checkPush(stray('vibem/run-1-salvaged-0123abcd'), node)).size).toBe(0);
+    expect((await checkPush(stray('vibem/run-1-salvaged-0123abcd'), rules)).size).toBe(1);
+    expect((await checkPush(stray('vibem/run-1-salvaged-main'), node)).size).toBe(1);
     const reverse = parseReceivePack(body([`${two} ${one} refs/heads/vibem/run-1`], 'report-status', packOf(one)));
     expect([...(await checkPush(reverse, rules)).values()][0]).toMatch(/non-fast-forward/);
     const del = parseReceivePack(body([`${two} ${ZERO_SHA} refs/heads/vibem/run-1`], 'report-status delete-refs'));
@@ -194,8 +207,8 @@ describe('file names and secrets in pushes on a base the remote has (VM-1029, VM
     const rules = { branch: 'vibem/run-1', maxBlobBytes: 1 << 20 };
 
     const full = git(repo, ['pack-objects', '--stdout', '--revs'], `${head}\n^${base}\n`);
-    expect([...(await checkPush(request(base, head, full), rules)).values()][0]).toBe(
-      'refused by the push checks: deploy/.env.deploy: looks like a secret (rule private-key)',
+    expect([...(await checkPush(request(base, head, full), rules)).values()][0]).toMatch(
+      /^refused by the push checks: deploy\/\.env\.deploy: looks like a secret \(rule private-key\)\. A fake test value/,
     );
     const thinPack = git(repo, ['pack-objects', '--stdout', '--revs', '--thin'], `${head}\n^${base}\n`);
     expect((await parsePack(thinPack, limits)).thin.length).toBeGreaterThan(0); // the file really travels as a thin delta

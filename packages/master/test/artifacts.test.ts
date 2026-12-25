@@ -130,6 +130,13 @@ describe('artifacts (task 155)', () => {
     const months = await readdir(join(dir, 'artifacts'));
     expect((await readdir(join(dir, 'artifacts', months[0]!))).every((f) => !f.endsWith('.part'))).toBe(true);
 
+    // A stale If-Match deletes nothing (VM-2366).
+    const stale = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/artifacts/${json.body.id}`,
+      headers: { authorization: `Bearer ${owner}`, 'if-match': '"99"' },
+    });
+    expect(stale.json()).toMatchObject({ error: { code: 'version_conflict' } });
     expect(
       (
         await app.inject({
@@ -294,6 +301,12 @@ describe('task attachments (task VM-147)', () => {
     const list = (await get(`/tasks/${t.task.id}/attachments`)).json() as { items: Artifact[] };
     expect(list.items.map((a) => a.kind).sort()).toEqual(['attachment', 'screenshot', 'test_report']);
     // Filter by kind, and the owner deletes one.
+    // The board's paperclip counts only files without a run (VM-2720).
+    const own = (await get(`/artifacts?project=${t.task.project_id}&filter[run_id]=null`)).json() as {
+      items: Artifact[];
+    };
+    expect(own.items).toHaveLength(3); // two here, one of the other task
+    expect(own.items.every((a) => a.run_id === null)).toBe(true);
     const shots = (await get(`/tasks/${t.task.id}/attachments?filter[kind]=screenshot`)).json() as {
       items: Artifact[];
     };

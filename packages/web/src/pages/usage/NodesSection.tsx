@@ -2,17 +2,20 @@
  * The Usage page's node section (task VM-1011, SPEC §17.8): per node four small charts over the page's range from
  * `GET /usage/nodes` — CPU, memory used vs reserved by runs (the gap placement leaves, VM-947), disk and the runs
  * running at once. One crosshair per node: hovering (or touching) any of its charts shows the bucket's values in all
- * four and lists the runs that were active in it.
+ * four and lists the runs that were active in it, as long as the mouse is on the card or its list; a click keeps the
+ * bucket (VM-2669).
  */
 import { EntityLink } from '../../ui/EntityLink.js';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NodeUsage, NodeUsageQuery, NodeUsageReport, NodeUsageRun, NodeUsageSample } from '@vibem/shared';
-import { useState, type PointerEvent, type ReactNode } from 'react';
+import { useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { CsvButton, csvName, type CsvCell } from '../../ui/csv.js';
-import { Card, CardHeader, ModePill, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ModePill, Note, Pill, QueryLoadError } from '../../ui/kit.js';
+import { movingWindow } from './period.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
+import { useDismiss } from '../../ui/useDismiss.js';
 
 export const nodeUsageKey = (q: NodeUsageQuery) =>
   ['usage', 'nodes', q.range ?? null, q.since ?? null, q.until ?? null] as const;
@@ -134,7 +137,7 @@ export function linePaths(values: readonly (number | null)[], max: number): stri
 /** Time label of a bucket. */
 function atLabel(ms: number, stepS: number): string {
   const d = new Date(ms);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   return stepS < 3600
     ? `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`
     : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${time}`;
@@ -168,15 +171,17 @@ function Chart({
   scale: string;
   aria: string;
   hover: number | null;
-  onHover: (i: number | null) => void;
+  /** A bucket under the pointer; `keep` = clicked. */
+  onHover: (i: number, how: { keep: boolean; mouse: boolean }) => void;
   slots: number;
   children: ReactNode;
 }) {
   const x = (i: number) => (slots <= 1 ? W / 2 : (i / (slots - 1)) * W);
-  const pick = (e: PointerEvent<SVGSVGElement>) => {
+  const pick = (e: MouseEvent<SVGSVGElement> | PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const i = Math.round(((e.clientX - r.left) / Math.max(1, r.width)) * (slots - 1));
-    onHover(Math.max(0, Math.min(slots - 1, i)));
+    const mouse = 'pointerType' in e && e.pointerType === 'mouse';
+    onHover(Math.max(0, Math.min(slots - 1, i)), { keep: e.type === 'click', mouse });
   };
   return (
     <div className="min-w-0">
@@ -186,8 +191,9 @@ function Chart({
           {value}
         </span>
       </div>
-      <div className="relative">
-        <span className="pointer-events-none absolute top-0 right-0 font-mono text-[10px] text-tx3">{scale}</span>
+      {/* Above the plot: inside it the line runs through it (VM-2790). */}
+      <div className="py-0.5 text-right font-mono text-[10px] leading-none text-tx3">{scale}</div>
+      <div>
         <svg
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
@@ -196,9 +202,7 @@ function Chart({
           aria-label={aria}
           onPointerMove={pick}
           onPointerDown={pick}
-          onPointerLeave={(e) => {
-            if (e.pointerType === 'mouse') onHover(null);
-          }}
+          onClick={pick}
         >
           <line
             x1={0}
@@ -316,31 +320,41 @@ function RunList({ runs, nodeName }: { runs: readonly NodeUsageRun[]; nodeName: 
 
 /**
  * The runs of a hovered bucket, floating under the node's card (VM-1741; the card is `relative`). In the flow it grew
- * the card on every hover and the cards below jumped. A mouse closes it by leaving the chart; touch keeps it until Hide.
+ * the card on every hover and the cards below jumped. The gap above it is part of it, so the mouse gets from the card to
+ * the links without leaving both (VM-2669); touch keeps it until Hide.
  */
 export function RunsPanel({ title, onHide, children }: { title: string; onHide: () => void; children: ReactNode }) {
   return (
-    <div
-      className="absolute inset-x-0 top-full z-20 mt-1 min-w-0 rounded-md border border-bd bg-s1 p-3 shadow-xl"
-      data-testid="node-usage-runs"
-    >
-      <div className="mb-1 flex min-w-0 items-baseline gap-2 text-[11px] text-tx3">
-        <span className="min-w-0 flex-1">{title}</span>
-        <button type="button" className="shrink-0 text-blue hover:underline max-md:min-h-11" onClick={onHide}>
-          Hide
-        </button>
+    <div className="absolute inset-x-0 top-full z-20 min-w-0 pt-1" data-testid="node-usage-runs">
+      <div className="min-w-0 rounded-md border border-bd bg-s1 p-3 shadow-xl">
+        <div className="mb-1 flex min-w-0 items-baseline gap-2 text-[11px] text-tx3">
+          <span className="min-w-0 flex-1">{title}</span>
+          <button type="button" className="shrink-0 text-blue hover:underline max-md:min-h-11" onClick={onHide}>
+            Hide
+          </button>
+        </div>
+        {children}
       </div>
-      {children}
     </div>
   );
 }
 
-function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
-  const [hover, setHover] = useState<number | null>(null);
+function NodeBlock({ n, report, alone }: { n: NodeUsage; report: NodeUsageReport; alone: boolean }) {
+  // The bucket by its time: the window moves on while a kept one is read.
+  const [picked, setPicked] = useState<{ at: number; kept: boolean } | null>(null);
+  const card = useRef<HTMLElement>(null);
+  useDismiss(picked?.kept === true, () => setPicked(null), card);
   const stepS = report.step_s;
   const slots = slotsOf(n.samples, report.since, report.until, stepS);
   const count = slots.length;
+  const found = picked ? slots.findIndex((x) => x.at === picked.at) : -1;
+  const hover = found >= 0 ? found : null;
   const cur = hover !== null ? slots[hover] : undefined;
+  const onHover = (i: number, { keep, mouse }: { keep: boolean; mouse: boolean }) => {
+    const at = slots[i]!.at;
+    // A kept bucket stays while the mouse crosses the other charts on its way to the list.
+    setPicked((p) => (keep ? { at, kept: true } : p?.kept && mouse ? p : { at, kept: p?.kept ?? false }));
+  };
   const s = cur ? cur.s : null;
   const vals = (f: (s: NodeUsageSample) => number | null) => slots.map((x) => (x.s ? f(x.s) : null));
   const memTotal = Math.max(
@@ -378,7 +392,11 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
   const x = (i: number) => (count <= 1 ? W / 2 : (i / (count - 1)) * W);
   return (
     <section
+      ref={card}
       aria-label={`Node ${n.name}`}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'mouse') setPicked((p) => (p?.kept ? p : null));
+      }}
       data-testid="usage-node"
       className="relative flex min-w-0 flex-col gap-2.5 rounded-md border border-bd bg-s1 p-3"
     >
@@ -392,21 +410,23 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
         </EntityLink>
         {n.status !== 'ready' ? <Pill tone={n.status === 'unreachable' ? 'red' : 'yellow'}>{n.status}</Pill> : null}
         <span className="ml-auto text-[11px] text-tx3" aria-live="polite">
-          {cur ? atLabel(cur.at, stepS) : empty ? '' : 'hover a chart for a moment and its runs'}
+          {cur ? atLabel(cur.at, stepS) : empty ? '' : 'hover a chart for its runs, click to keep them'}
         </span>
       </div>
       {empty ? (
         <p className="text-[12px] text-tx3">No heartbeats or runs in this range.</p>
       ) : (
         <>
-          <div className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 max-sm:grid-cols-1">
+          <div
+            className={`grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 max-sm:grid-cols-1 ${alone ? 'min-[1600px]:grid-cols-4' : ''}`}
+          >
             <Chart
               label="CPU"
               value={cpuText}
               scale="100%"
               aria={`${n.name}: CPU use over the range, ${cpuText}`}
               hover={hover}
-              onHover={setHover}
+              onHover={onHover}
               slots={count}
             >
               {linePaths(
@@ -422,7 +442,7 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
               scale={mb(memTotal)}
               aria={`${n.name}: memory used and reserved by runs over the range, ${memText}`}
               hover={hover}
-              onHover={setHover}
+              onHover={onHover}
               slots={count}
             >
               {linePaths(
@@ -444,7 +464,7 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
               scale="100%"
               aria={`${n.name}: disk use over the range, ${diskText}`}
               hover={hover}
-              onHover={setHover}
+              onHover={onHover}
               slots={count}
             >
               {linePaths(
@@ -460,7 +480,7 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
               scale={String(runsTop)}
               aria={`${n.name}: runs running at once over the range, ${runsText}`}
               hover={hover}
-              onHover={setHover}
+              onHover={onHover}
               slots={count}
             >
               {slots.map((sl, i) =>
@@ -486,7 +506,7 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
           {cur ? (
             <RunsPanel
               title={`Runs active ${atLabel(cur.at, stepS)}${report.runs_truncated ? ' (only the newest runs of the range are listed)' : ''}`}
-              onHide={() => setHover(null)}
+              onHide={() => setPicked(null)}
             >
               <RunList runs={active} nodeName={n.name} />
             </RunsPanel>
@@ -498,10 +518,13 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
 }
 
 export function NodesSection({ query, slug = '' }: { query: NodeUsageQuery; slug?: string }) {
+  const client = useQueryClient();
   const q = useQuery({
     queryKey: nodeUsageKey(query),
     queryFn: () => api.ops.getNodeUsage({ query }) as Promise<NodeUsageReport>,
     refetchInterval: query.until ? false : 60_000,
+    // Custom days up to today end now: the end moves with the clock, the days (`slug`) stay.
+    ...movingWindow<NodeUsageReport>(client, query.until && slug ? { id: slug } : {}, 'nodes'),
   });
   return (
     <Card>
@@ -521,16 +544,18 @@ export function NodesSection({ query, slug = '' }: { query: NodeUsageQuery; slug
         }
         wrap
       />
-      {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+      {q.error && !q.data ? (
+        <QueryLoadError what="the node history" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : q.data.nodes.length === 0 ? (
         <Note>No nodes yet.</Note>
       ) : (
-        <div className="grid min-w-0 gap-3 p-4 max-md:p-3 min-[1100px]:grid-cols-2">
+        <div
+          className={`grid min-w-0 gap-3 p-4 max-md:p-3 ${q.data.nodes.length > 1 ? 'min-[1100px]:grid-cols-2' : ''}`}
+        >
           {q.data.nodes.map((n) => (
-            <NodeBlock key={n.id} n={n} report={q.data} />
+            <NodeBlock key={n.id} n={n} report={q.data} alone={q.data.nodes.length === 1} />
           ))}
         </div>
       )}

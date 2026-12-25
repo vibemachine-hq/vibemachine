@@ -23,6 +23,8 @@ import { secretInputName, type InlineSecrets, type SecretVault } from '../secret
 /** What services need: the provider of a project, and the one a new project gets. */
 export interface ProjectGit {
   forProject(projectId: string): GitProvider;
+  /** The name of the project's provider record; `forProject(id).name` is its kind (`github`), shared by accounts. */
+  nameFor(projectId: string): string;
   forNewProject(name?: string): { name: string; git: GitProvider };
 }
 
@@ -179,8 +181,12 @@ export class GitProviderService implements ProjectGit {
   }
 
   forProject(projectId: string): GitProvider {
+    return this.get(this.nameFor(projectId)) ?? this.default();
+  }
+
+  nameFor(projectId: string): string {
     const name = this.deps.repos.projects.get(projectId)?.git_provider;
-    return (name ? this.get(name) : undefined) ?? this.default();
+    return name && this.get(name) ? name : this.defaultName();
   }
 
   forNewProject(name?: string): { name: string; git: GitProvider } {
@@ -372,9 +378,13 @@ export class GitProviderService implements ProjectGit {
    * Removes an added provider. Its auto-created token secret is reported in `unused_secrets` when nothing else uses
    * it, and deleted with `deleteSecret` (task VM-65).
    */
-  delete(ref: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {
+  delete(
+    ref: string,
+    actor: string,
+    opts: { deleteSecret?: boolean; ifMatch?: number[] | undefined } = {},
+  ): UnusedSecrets & { ok: true } {
     const name = this.resolve(ref);
-    const row = this.row(name);
+    const row = checkVersion(this.row(name), opts.ifMatch);
     if (row.env) throw HttpError.conflict(`${name} is a built-in or env-configured provider and cannot be removed`);
     if (row.is_default) throw HttpError.conflict(`${name} is the default provider: make another one the default first`);
     // Every project counts here, the internal one too: removing its provider would break the global controller.
@@ -523,5 +533,5 @@ export class GitProviderService implements ProjectGit {
 
 /** A single fixed provider (tests and embedders that pass their own `git` to `buildApp`). */
 export function fixedProjectGit(git: GitProvider): ProjectGit {
-  return { forProject: () => git, forNewProject: () => ({ name: git.name, git }) };
+  return { forProject: () => git, nameFor: () => git.name, forNewProject: () => ({ name: git.name, git }) };
 }

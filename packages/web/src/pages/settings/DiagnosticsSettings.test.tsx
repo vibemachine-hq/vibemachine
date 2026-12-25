@@ -4,7 +4,15 @@ import type { DoctorCheck, DoctorState } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { DiagnosticsSettings, DOCTOR_KEY, groupChecks, NodeChecksCard, sortedChecks } from './DiagnosticsSettings.js';
+import { renderBothModes } from '../../ui/renderModes.js';
+import {
+  DiagnosticsSettings,
+  DOCTOR_KEY,
+  doctorPoll,
+  groupChecks,
+  NodeChecksCard,
+  sortedChecks,
+} from './DiagnosticsSettings.js';
 
 const check = (over: Partial<DoctorCheck>): DoctorCheck => ({
   id: 'disk',
@@ -103,6 +111,15 @@ describe('Diagnostics', () => {
     expect(html).toMatch(/<button[^>]*disabled/);
   });
 
+  it('database statistics and master memory: closed in expert mode, not there in simple mode (VM-2790)', () => {
+    const { simple, expert } = renderBothModes(<DiagnosticsSettings />);
+    for (const title of ['Database statistics', 'Master memory']) {
+      expect(simple).not.toContain(title);
+      expect(expert).toMatch(new RegExp(`aria-expanded="false"[^>]*>(?:(?!</button>).)*${title}`));
+    }
+    expect(expert).not.toContain('history range');
+  });
+
   it('loading state before the first answer', () => {
     expect(render(<DiagnosticsSettings />)).toContain('Loading…');
   });
@@ -114,6 +131,12 @@ describe('Diagnostics', () => {
     expect(html).toContain('href="/settings/diagnostics"');
     expect(render(<NodeChecksCard nodeId="N2" />, report(CHECKS))).toContain('no checks for this node');
     expect(render(<NodeChecksCard nodeId="N2" />, { report: null, running: false })).toContain('No self-test yet');
+  });
+
+  it('reads again only while a self-test runs (VM-2672)', () => {
+    expect(doctorPoll({ running: true })).toBe(3_000);
+    expect(doctorPoll({ running: false })).toBe(false);
+    expect(doctorPoll(undefined)).toBe(false);
   });
 
   it('sorting and grouping', () => {

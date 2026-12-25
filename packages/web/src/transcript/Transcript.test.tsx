@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { buildBlocks, groupSummary, groupTools, withDays, type Block } from './model.js';
 import { claudeFixture, codexFixture, syntheticTranscript } from './testing.js';
 import { DayDivider } from '../ui/DayDivider.js';
-import { FIT_MIN_PX, fitHeight, imageSrc, TranscriptView, usageParts } from './Transcript.js';
+import { FIT_MIN_PX, fitHeight } from '../ui/fitHeight.js';
+import { imageSrc, shortDuration, TranscriptView, usageParts } from './Transcript.js';
 import { INITIAL_ROWS, shiftedTop } from './VirtualList.js';
 
 const render = (blocks: Block[], opts: { live?: boolean; expanded?: string[] } = {}) =>
@@ -29,15 +30,14 @@ describe('transcript view (task 65)', () => {
     expect(html).toMatch(/turn finished<\/span>(?:<\/span>)?<span[^>]*>\d\d:\d\d:\d\d</);
     expect(html).toContain('claude-haiku-5-5');
     // The summary counts match the filter chips (the finished turn counts as a message, task 342).
-    expect(html).toMatch(/2 msg · 1 tool</);
+    expect(html).not.toMatch(/\d+ msg/); // the chips count (VM-2743)
   });
 
-  it('a running turn: live usage in the toolbar, no usage row (task VM-938)', () => {
+  it('a running turn has no usage row yet (task VM-938)', () => {
     const { items, facts } = claudeFixture();
     const result = items.findIndex((i) => i.events.some((e) => e.kind === 'result'));
     const html = render(buildBlocks(items.slice(0, result), facts), { live: true });
     expect(html).not.toContain('data-testid="usage-line"');
-    expect(html).toContain('4 in · 22 out · 37k cache');
   });
 
   it('usage line separates every number group with "·" (VM-385)', () => {
@@ -198,13 +198,13 @@ describe('transcript view (task 65)', () => {
     expect(html).toContain('Transcript could not be loaded: Permission denied.');
     expect(html).toContain('>Retry</button>');
     expect(html).not.toContain('has not said anything');
-    expect(html).not.toContain('0 msg');
+    expect(html).not.toContain('>Messages<');
     // Something already read stays shown, with the error and Retry beside it.
     const some = renderToString(
       <TranscriptView blocks={buildBlocks(claudeFixture().items)} live error="boom" onRetry={() => {}} />,
     );
     expect(some).toContain('>Retry</button>');
-    expect(some).toContain('msg');
+    expect(some).toContain('>Messages<');
   });
 
   it('only raster base64 images become data URLs', () => {
@@ -215,6 +215,11 @@ describe('transcript view (task 65)', () => {
 });
 
 describe('tool call groups (VM-51)', () => {
+  it('rounds the seconds of a duration before it splits off the minutes (VM-2692)', () => {
+    const texts = [400, 12_400, 59_700, 65_000, 119_700].map(shortDuration);
+    expect(texts).toEqual(['', '12 s', '1 min', '1 min 5 s', '2 min']);
+  });
+
   const at = (s: number) => `2026-11-29T10:00:${String(s).padStart(2, '0')}Z`;
   const tool = (seq: number, name: string, input: Record<string, unknown>) => ({
     seq,
@@ -345,15 +350,13 @@ describe('fitHeight (VM-937)', () => {
 });
 
 describe('live transcript of a run whose node stopped reporting (VM-1233)', () => {
-  it('shows a still red "node offline" mark instead of the pulsing live dot', () => {
+  it('drops the pulsing live dot; the run header says that the node is offline (VM-2743)', () => {
     const { items, facts } = claudeFixture();
     const blocks = buildBlocks(items, facts);
     const live = renderToString(<TranscriptView blocks={blocks} live />);
     expect(live).toContain('animate-pulse');
-    expect(live).not.toContain('transcript-offline');
     const offline = renderToString(<TranscriptView blocks={blocks} live offline />);
-    expect(offline).toContain('data-testid="transcript-offline"');
-    expect(offline).toContain('node offline');
+    expect(offline).not.toContain('node offline');
     expect(offline).not.toContain('animate-pulse');
   });
 });

@@ -2,9 +2,10 @@
  * A small, safe markdown renderer for agent messages (task 65; no markdown library in the bundle). Text is parsed
  * into blocks and inline tokens and rendered as React elements only — never as HTML — so nothing in a message can
  * inject markup. Supported: paragraphs, headings, lists (nested, `-`/`*`/`+`/`1.`, task boxes), block quotes, rules,
- * fenced code (highlighted), GFM pipe tables, inline code, bold, italic, links with safe protocols or to a page of this
- * app (`/inbox?item=…`, opened in place, task VM-200), bare URLs, and task keys as links with a preview (task VM-159;
- * not in fenced code or links).
+ * fenced code (highlighted), GFM pipe tables, inline code, bold, italic, struck text, links with safe protocols or to a
+ * page of this app (`/inbox?item=…`, opened in place, task VM-200), bare and `<…>` URLs, images as links (nothing is
+ * loaded from another host), the common entities (`&lt;`), and task keys as links with a preview (task VM-159; not in
+ * fenced code or links). Path globs outside code (`src/**`, `*.ts`) keep their stars (task VM-2718).
  */
 import type { ReactNode } from 'react';
 import { Link, useInRouterContext } from 'react-router';
@@ -25,6 +26,7 @@ export type MdInline =
   | { t: 'code'; text: string }
   | { t: 'strong'; children: MdInline[] }
   | { t: 'em'; children: MdInline[] }
+  | { t: 'del'; children: MdInline[] }
   | { t: 'link'; href: string; children: MdInline[] };
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
@@ -195,21 +197,160 @@ function AppLink({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-/** Inline tokens of one block's text. */
-export function parseInline(src: string): MdInline[] {
-  const out: MdInline[] = [];
-  let text = '';
-  const push = (node: MdInline) => {
-    if (text) out.push({ t: 'text', text });
-    text = '';
-    out.push(node);
+/** The length of `s` up to its first unmatched `)`: `Foo_(bar)) x` → `Foo_(bar)`. */
+function balanced(s: string): number {
+  let open = 0;
+  for (let k = 0; k < s.length; k++) {
+    if (s[k] === '\\' && /[()]/.test(s[k + 1] ?? '')) k++;
+    else if (s[k] === '(') open++;
+    else if (s[k] === ')' && --open < 0) return k;
+  }
+  return s.length;
+}
+
+/**
+ * `[label](target "title")` at the start of `s`; the label may hold images, the target balanced parentheses or stand in
+ * `<…>`.
+ */
+function inlineLink(s: string): { label: string; target: string; length: number } | null {
+  const label = /^\[((?:!\[[^[\]\n]*\]\([^()\n]*\)|[^\]\n])*)\]\(/.exec(s);
+  if (!label) return null;
+  const rest = s.slice(label[0].length);
+  // Spaces only: browsers drop a tab inside an address, which could turn a path of this app into another host.
+  const angle = /^<((?:[^\s<>]| )+)>/.exec(rest);
+  const word = /^\S+/.exec(rest)?.[0] ?? '';
+  const raw = angle ? angle[0] : word.slice(0, balanced(word));
+  const end = /^(?:\s+"[^"]*")?\)/.exec(rest.slice(raw.length));
+  if (!raw || !end) return null;
+  const target = angle ? angle[1]!.trim().replace(/ /g, '%20') : raw;
+  return {
+    label: label[1]!,
+    target: target.replace(/\\([()])/g, '$1'),
+    length: label[0].length + raw.length + end[0].length,
+  };
+}
+
+/** A bare address at the start of `s`: without the punctuation of the sentence or the `)` of a bracket around it. */
+function bareUrl(s: string): string | null {
+  const word = /^https?:\/\/[^\s<>]+/.exec(s)?.[0];
+  if (!word) return null;
+  const url = word.slice(0, balanced(word)).replace(/[.,;:!?'"*_~]+$/, '');
+  return /^https?:\/\/[^/]/.test(url) ? url : null;
+}
+
+const ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  '#39': "'",
+  nbsp: '\u00a0',
+};
+
+/** A run of `*`, `_` or `~` that may open or close emphasis, with the characters around it. */
+interface Delim {
+  ch: string;
+  n: number;
+  open: boolean;
+  close: boolean;
+  before: string;
+  after: string;
+}
+
+/**
+ * The run of `src[i]` and whether it may open or close emphasis. As in CommonMark a run before a space opens nothing and
+ * one after a space closes nothing; `_` works only at the edge of a word. More lenient than CommonMark: `**Note:**text`
+ * is bold. Stricter, so that globs and products keep their stars: a star after `/` opens nothing (`src/**, docs/**`) and
+ * inside a path closes nothing (`src/*.ts`); a star run before a slash and a star, `*.ts` and `2*3` are text.
+ */
+function delimAt(src: string, i: number): Delim {
+  const ch = src[i]!;
+  let end = i;
+  while (src[end] === ch) end++;
+  const n = end - i;
+  const before = src[i - 1] ?? '';
+  const after = src[end] ?? '';
+  const rest = src.slice(end, end + 3);
+  let open = /\S/.test(after) && !(/\S/.test(before) && /^(?:[,;:!?)]|\.(?!\w))/.test(rest));
+  let close = /\S/.test(before);
+  if (ch === '_') {
+    open &&= !/[\p{L}\p{N}]/u.test(before);
+    close &&= !/[\p{L}\p{N}]/u.test(after);
+  } else if (ch === '~') {
+    open &&= n === 2;
+    close &&= n === 2;
+  } else {
+    if (before === '/') {
+      open = false;
+      close &&= !/^(?:\/|\.?[\p{L}\p{N}_{*])/u.test(rest);
+    }
+    if (rest.startsWith('/*') || (n === 1 && /^\.\w/.test(rest)) || (/\d/.test(before) && /\d/.test(after))) {
+      open = close = false;
+    }
+  }
+  return { ch, n, open, close, before, after };
+}
+
+/** Whether `close` ends the emphasis `open` began. */
+function matches(open: Delim, close: Delim): boolean {
+  if (open.ch !== close.ch) return false;
+  if (open.ch === '~') return true;
+  // Two globs, not bold text: `**/dist and src/**`.
+  if (open.ch === '*' && open.after === '/' && close.before === '/') return false;
+  // CommonMark's rule of three: `*a**b*` is one italic text.
+  const both = (open.open && open.close) || (close.open && close.close);
+  return !both || (open.n + close.n) % 3 !== 0 || (open.n % 3 === 0 && close.n % 3 === 0);
+}
+
+function pushNode(out: MdInline[], node: MdInline): void {
+  const last = out[out.length - 1];
+  if (node.t === 'text' && last?.t === 'text') last.text += node.text;
+  else if (node.t !== 'text' || node.text) out.push(node);
+}
+
+/** Inline tokens of one block's text; `links` is off inside a link's label (a link holds no other link). */
+export function parseInline(src: string, links = true): MdInline[] {
+  // The open emphasis, innermost last; the first level is the text itself.
+  const levels: { delim: Delim | null; nodes: MdInline[] }[] = [{ delim: null, nodes: [] }];
+  const push = (node: MdInline) => pushNode(levels[levels.length - 1]!.nodes, node);
+  const text = (t: string) => push({ t: 'text', text: t });
+  /** Drops the levels above `depth`: their marks were text. */
+  const unwind = (depth: number) => {
+    while (levels.length > depth) {
+      const { delim, nodes } = levels.pop()!;
+      if (delim) text(delim.ch.repeat(delim.n));
+      nodes.forEach(push);
+    }
+  };
+  const delimiter = (run: Delim) => {
+    const d = { ...run };
+    while (d.close && d.n > 0) {
+      let at = levels.length - 1;
+      while (at > 0 && !matches(levels[at]!.delim!, d)) at--;
+      if (at === 0) break;
+      unwind(at + 1);
+      const level = levels[at]!;
+      const open = level.delim!;
+      const used = Math.min(open.n, d.n, 2);
+      const t = d.ch === '~' ? 'del' : used === 2 ? 'strong' : 'em';
+      level.nodes = [{ t, children: level.nodes }];
+      open.n -= used;
+      d.n -= used;
+      if (open.n === 0) {
+        levels.pop();
+        level.nodes.forEach(push);
+      }
+    }
+    if (d.n > 0 && d.open) levels.push({ delim: d, nodes: [] });
+    else text(d.ch.repeat(d.n));
   };
   let i = 0;
   while (i < src.length) {
     const c = src[i]!;
     const rest = src.slice(i);
-    if (c === '\\' && i + 1 < src.length && /[\\`*_[\]()#|>-]/.test(src[i + 1]!)) {
-      text += src[i + 1];
+    if (c === '\\' && i + 1 < src.length && /[\\`*_[\]()#|<>~!&-]/.test(src[i + 1]!)) {
+      text(src[i + 1]!);
       i += 2;
       continue;
     }
@@ -222,45 +363,61 @@ export function parseInline(src: string): MdInline[] {
         continue;
       }
     }
-    if (c === '[') {
-      const m = /^\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(rest);
+    if (c === '!' && src[i + 1] === '[') {
+      const m = inlineLink(rest.slice(1));
       if (m) {
-        const href = safeHref(m[2]!);
-        if (href) push({ t: 'link', href, children: parseInline(m[1]!) });
-        else text += m[1];
+        const href = links ? safeHref(m.target) : null;
+        const alt: MdInline = { t: 'text', text: m.label || m.target };
+        push(href ? { t: 'link', href, children: [alt] } : alt);
+        i += 1 + m.length;
+        continue;
+      }
+    }
+    if (c === '[' && links) {
+      const m = inlineLink(rest);
+      if (m?.label) {
+        const href = safeHref(m.target);
+        if (href) push({ t: 'link', href, children: parseInline(m.label, false) });
+        else text(m.label);
+        i += m.length;
+        continue;
+      }
+    }
+    if (c === '<' && links) {
+      const m = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i.exec(rest);
+      if (m) {
+        push({ t: 'link', href: m[1]!, children: [{ t: 'text', text: m[1]! }] });
         i += m[0].length;
         continue;
       }
     }
-    if ((c === '*' || c === '_') && src[i + 1] === c) {
-      const end = src.indexOf(c + c, i + 2);
-      if (end > i + 2) {
-        push({ t: 'strong', children: parseInline(src.slice(i + 2, end)) });
-        i = end + 2;
-        continue;
-      }
-    }
-    if (c === '*' || (c === '_' && (i === 0 || /\W/.test(src[i - 1]!)))) {
-      const m = c === '*' ? /^\*([^*\s](?:[^*]*[^*\s])?)\*/.exec(rest) : /^_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.exec(rest);
-      if (m) {
-        push({ t: 'em', children: parseInline(m[1]!) });
+    if (c === '&') {
+      const m = /^&(#39|[a-z]+);/.exec(rest);
+      if (m && Object.hasOwn(ENTITIES, m[1]!)) {
+        text(ENTITIES[m[1]!]!);
         i += m[0].length;
         continue;
       }
     }
-    if (c === 'h' && (i === 0 || /[\s(]/.test(src[i - 1]!))) {
-      const m = /^https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]/.exec(rest);
-      if (m) {
-        push({ t: 'link', href: m[0], children: [{ t: 'text', text: m[0] }] });
-        i += m[0].length;
+    if (c === '*' || c === '_' || c === '~') {
+      const run = delimAt(src, i);
+      delimiter(run);
+      i += run.n;
+      continue;
+    }
+    if (c === 'h' && links && (i === 0 || /[\s(*_~]/.test(src[i - 1]!))) {
+      const url = bareUrl(rest);
+      if (url) {
+        push({ t: 'link', href: url, children: [{ t: 'text', text: url }] });
+        i += url.length;
         continue;
       }
     }
-    text += c;
+    text(c);
     i++;
   }
-  if (text) out.push({ t: 'text', text });
-  return out;
+  unwind(1);
+  return levels[0]!.nodes;
 }
 
 /** Task keys become links in text and inline code (task VM-159); never inside links or fenced code. */
@@ -283,6 +440,8 @@ function renderInline(nodes: MdInline[], keys = true): ReactNode[] {
         );
       case 'em':
         return <em key={k}>{renderInline(n.children, keys)}</em>;
+      case 'del':
+        return <del key={k}>{renderInline(n.children, keys)}</del>;
       case 'link':
         if (isAppPath(n.href)) {
           return (
@@ -393,7 +552,7 @@ function Block({ block, breaks }: { block: MdBlock; breaks: boolean }) {
             <thead>
               <tr>
                 {block.head.map((c, k) => (
-                  <th key={k} className="border border-bd bg-s2 px-2 py-1 text-start font-semibold">
+                  <th key={k} className="border border-bd bg-s2 px-2 py-1 font-semibold">
                     <Inline text={c} />
                   </th>
                 ))}

@@ -1,7 +1,6 @@
 /**
  * Standalone task page (task VM-1017): `/projects/<slug>/tasks/<KEY>` shows what the Board's task drawer shows —
- * status actions, Start run, fields, description, acceptance, handoff, notes, attachments, dependencies, runs,
- * commits, inbox — in the page instead of a side panel, so it can sit in its own window beside the board. Links to
+ * facts, actions, description, acceptance, handoff, notes and the folded rows, in the same order — in the page instead of a side panel, so it can sit in its own window beside the board. Links to
  * other tasks stay on this page; Edit opens the same form; deleting the task returns to the board.
  */
 import { useQuery } from '@tanstack/react-query';
@@ -9,8 +8,9 @@ import type { Project, Task } from '@vibem/shared';
 import { ArrowLeft, Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { api, errorMessage, isNotFound } from '../../lib/api.js';
-import { EmptyState, Note, StatusPill } from '../../ui/kit.js';
+import { api, isNotFound } from '../../lib/api.js';
+import { EmptyState, QueryRefreshError, StatusPill, QueryLoadError } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { useBoardTasks, useMilestones } from './BoardPage.js';
 import { LaneContext, laneIndex, useLanes } from './Lanes.js';
 import { taskKey } from './model.js';
@@ -67,6 +67,7 @@ export function TaskPage({ project, taskRef }: { project: Project; taskRef: stri
             </button>
           ) : null}
         </header>
+        <QueryRefreshError what="this task" q={q} />
         {task ? (
           <DrawerBody
             task={task}
@@ -85,7 +86,7 @@ export function TaskPage({ project, taskRef }: { project: Project; taskRef: stri
                   {project.name}.
                 </>
               ) : (
-                errorMessage(q.error)
+                <QueryLoadError what="the task" q={q} />
               )}{' '}
               <Link className="text-blue hover:underline" to={board}>
                 Back to the board
@@ -93,7 +94,7 @@ export function TaskPage({ project, taskRef }: { project: Project; taskRef: stri
             </EmptyState>
           </div>
         ) : (
-          <Note>Loading…</Note>
+          <Skeleton cards={[6]} bare />
         )}
       </article>
       {editing ? (

@@ -35,6 +35,20 @@ const base = (nodes: Node[], extra: Partial<PlacementInput<string>> = {}): Place
 });
 
 describe('placement engine (task 91)', () => {
+  it('a node without Docker takes host runs only (VM-2705); one whose Docker is just down is judged as before', () => {
+    const mac = node('mac', {}, { docker_ok: false, runtimes: ['docker', 'host'] });
+    const r = placeRun(base([mac]));
+    expect(r.chosen).toBeNull();
+    expect(explainPlacement(r)).toEqual(['mac: has no Docker (it takes host runtime runs only)']);
+    expect(placeRun(base([mac], { runtime: 'host' })).chosen?.node.name).toBe('mac');
+    const down = node(
+      'pi',
+      {},
+      { docker_ok: false, docker_last_ok_at: '2026-12-02T12:00:00.000Z', runtimes: ['docker', 'host'] },
+    );
+    expect(placeRun(base([down])).chosen?.node.name).toBe('pi');
+  });
+
   it('test runs only on x86, dev prefers the fast node; the explanation names every node', () => {
     const pi = node('pi', { labels: { speed: 'slow' } });
     const x86 = node('x86', { arch: 'amd64', labels: { speed: 'fast' } });

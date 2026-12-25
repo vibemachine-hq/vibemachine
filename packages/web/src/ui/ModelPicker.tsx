@@ -17,7 +17,12 @@ import {
 } from '@vibem/shared';
 import { Check, ChevronDown } from 'lucide-react';
 import { useModelCatalog } from './modelCatalog.js';
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useMenuPlacement } from './useMenuPlacement.js';
+import { isImeKey } from './ime.js';
+import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
+
+/** The list's height where the window has the room; else it takes what there is, on the side with more (VM-2811). */
+const LIST_PX = 300;
 
 type Option = { kind: 'model'; model: CatalogModel } | { kind: 'custom'; id: string };
 
@@ -75,6 +80,7 @@ export function ModelPicker({
   disabled,
   className = '',
   inputClassName = '',
+  compact = false,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -85,6 +91,8 @@ export function ModelPicker({
   disabled?: boolean | undefined;
   className?: string;
   inputClassName?: string;
+  /** For tables (VM-2775): the hint of a known model is the field's hover title, only a warning takes a line. */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   // Opening lists every model; only what the owner types filters (the current value would match only itself).
@@ -92,7 +100,7 @@ export function ModelPicker({
   const [active, setActive] = useState(0);
   const catalog = useModelCatalog();
   const listId = useId();
-  const input = useRef<HTMLInputElement>(null);
+  const { button: input, menu: list, style } = useMenuPlacement<HTMLInputElement, HTMLUListElement>(open, LIST_PX);
   const options = useMemo(() => modelOptions(typed ? value : '', provider, catalog), [typed, value, provider, catalog]);
   const note = modelNote(value, provider, catalog);
   const currentId = findModel(value, provider, catalog)?.id;
@@ -102,6 +110,7 @@ export function ModelPicker({
     setTyped(false);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(e)) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!open) {
@@ -120,6 +129,10 @@ export function ModelPicker({
     }
   };
   const optionId = (i: number) => `${listId}-o${i}`;
+  // The chosen option stays in sight in a list that scrolls: the current model on opening, then the arrow keys.
+  useEffect(() => {
+    if (open) document.getElementById(`${listId}-o${active}`)?.scrollIntoView({ block: 'nearest' });
+  }, [open, active, listId]);
   let lastProvider: Provider | null = null;
   return (
     <span className={`relative flex min-w-0 flex-col gap-1 ${className}`}>
@@ -136,6 +149,7 @@ export function ModelPicker({
           spellCheck={false}
           maxLength={200}
           value={value}
+          title={compact && note && !note.warn ? note.text : undefined}
           placeholder={placeholder}
           disabled={disabled}
           onChange={(e) => {
@@ -172,10 +186,12 @@ export function ModelPicker({
         </button>
         {open ? (
           <ul
+            ref={list}
             id={listId}
             role="listbox"
             aria-label={`${label} options`}
-            className="absolute top-full right-0 left-0 z-30 mt-1 max-h-[300px] min-w-[260px] overflow-y-auto rounded-md border border-bd bg-s1 py-1 text-[13px] shadow-lg"
+            style={style}
+            className="z-30 overflow-y-auto rounded-md border border-bd bg-s1 py-1 text-[13px] shadow-lg"
           >
             {options.length === 0 ? <li className="px-3 py-2 text-tx3">Type a model id</li> : null}
             {options.map((o, i) => {
@@ -226,7 +242,7 @@ export function ModelPicker({
           </ul>
         ) : null}
       </span>
-      {note ? (
+      {note && (note.warn || !compact) ? (
         <span
           className={`text-[11px] ${note.warn ? 'text-yellow' : 'text-tx3'}`}
           role={note.warn ? 'status' : undefined}

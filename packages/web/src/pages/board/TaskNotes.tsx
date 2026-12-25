@@ -2,12 +2,15 @@
  * Notes of a task in the drawer (task VM-879): append-only, signed remarks and evidence that runs, controllers and the
  * owner add to any task of the project (`vibem task note`), newest first — who (the run's mode and short id, linked to
  * the run), when, the text. The owner adds one with the composer below the list. Notes are never edited or deleted.
+ * Render it with `key={task.id}`: an add in flight or its error belongs to one task.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Task, TaskNote } from '@vibem/shared';
-import { useState, type ReactNode } from 'react';
+import type { Project, Task, TaskNote } from '@vibem/shared';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { draftSent, useDraft } from '../../ui/drafts.js';
+import { entityHref } from '../../ui/EntityLink.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, ModePill } from '../../ui/kit.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
@@ -27,9 +30,11 @@ export function noteAuthor(n: Pick<TaskNote, 'actor' | 'run_id'>): string {
 
 export function TaskNotes({
   task,
+  project,
   section,
 }: {
   task: Task;
+  project: Pick<Project, 'slug'>;
   section: (title: string, right: ReactNode, body: ReactNode) => ReactNode;
 }) {
   const qc = useQueryClient();
@@ -37,11 +42,15 @@ export function TaskNotes({
     queryKey: taskNotesKey(task.id),
     queryFn: async () => (await api.ops.getTaskNotes({ params: { id: task.id } })).items,
   });
-  const [text, setText] = useState('');
+  // Each task keeps its own unsent note (VM-2622): it can never end up on the next task opened in the drawer.
+  const target = `task-note:${task.id}`;
+  const [text, setText] = useDraft(target);
   const add = useMutation({
-    mutationFn: () => api.ops.addTaskNote({ params: { id: task.id }, body: { text: text.trim() } }),
+    mutationFn: async () => {
+      await api.ops.addTaskNote({ params: { id: task.id }, body: { text: text.trim() } });
+      void draftSent(target, { text, files: [] });
+    },
     onSuccess: () => {
-      setText('');
       void qc.invalidateQueries({ queryKey: taskNotesKey(task.id) });
     },
   });
@@ -61,7 +70,15 @@ export function TaskNotes({
               <div className="mb-1 flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-tx3">
                 {n.run_mode ? <ModePill mode={n.run_mode} /> : null}
                 {n.run_id ? (
-                  <Link to={`/runs/${n.run_id}`} className="font-mono text-tx2 hover:underline">
+                  <Link
+                    to={entityHref({
+                      kind: 'run',
+                      project: project.slug,
+                      id: n.run_id,
+                      mode: n.run_mode ?? undefined,
+                    })}
+                    className="font-mono text-tx2 hover:underline"
+                  >
                     {noteAuthor(n)}
                   </Link>
                 ) : (

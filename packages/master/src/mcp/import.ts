@@ -3,6 +3,9 @@
  * the `[mcp_servers.<name>]` tables of a Codex `config.toml`. The TOML reader covers what those blocks use — tables,
  * strings (basic and literal), integers, booleans, string arrays (also multi-line) and inline tables of strings —
  * and reports anything else with its line number instead of guessing.
+ *
+ * The snippet arrives as it was pasted, also with values the vault knows (VM-2870): `clean` takes those out of everything
+ * but the env and header values, which the import moves to the vault.
  */
 import { MCP_NAME_PATTERN, type McpServerCreate } from '@vibem/shared';
 import { HttpError } from '../errors.js';
@@ -13,9 +16,37 @@ export interface ParsedImport {
   skipped: { name: string; reason: string }[];
 }
 
-export function parseMcpImport(text: string, format?: 'claude' | 'codex'): ParsedImport {
+/** Takes known secret values out of every string of a JSON value (`Redactor.redactValues`). */
+type Clean = <T>(value: T) => T;
+
+export function parseMcpImport(
+  text: string,
+  format?: 'claude' | 'codex',
+  clean: Clean = (value) => value,
+): ParsedImport {
   const fmt = format ?? (/^\s*[{]/.test(text) ? 'claude' : 'codex');
-  return fmt === 'claude' ? parseClaude(text) : parseCodex(text);
+  const parse = fmt === 'claude' ? parseClaude : parseCodex;
+  try {
+    return parse(text, clean);
+  } catch (err) {
+    const safe = clean(text);
+    if (safe === text) throw err;
+    // The message quotes the text, perhaps a part of a secret: the cleaned text's error instead.
+    parse(safe, clean);
+    throw HttpError.badRequest('the snippet cannot be parsed near a value that is a stored secret');
+  }
+}
+
+/** Fields whose values may be secrets: kept as pasted, only their keys are cleaned. */
+const VALUE_FIELDS = ['env', 'headers', 'http_headers'];
+
+function cleanDef(def: Record<string, unknown>, clean: Clean): Record<string, unknown> {
+  const out = { ...clean(def) };
+  for (const field of VALUE_FIELDS) {
+    const values = def[field];
+    if (isRecord(values)) out[field] = Object.fromEntries(Object.entries(values).map(([k, v]) => [clean(k), v]));
+  }
+  return out;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -24,7 +55,7 @@ const strings = (v: unknown): string[] | undefined =>
 const stringMap = (v: unknown): Record<string, string> | undefined =>
   isRecord(v) && Object.values(v).every((x) => typeof x === 'string') ? (v as Record<string, string>) : undefined;
 
-function parseClaude(text: string): ParsedImport {
+function parseClaude(text: string, clean: Clean): ParsedImport {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -34,12 +65,14 @@ function parseClaude(text: string): ParsedImport {
   const map = isRecord(doc) && isRecord(doc.mcpServers) ? doc.mcpServers : doc;
   if (!isRecord(map)) throw HttpError.badRequest('expected {"mcpServers": {...}} or a map of servers');
   const out: ParsedImport = { format: 'claude', servers: [], skipped: [] };
-  for (const [rawName, def] of Object.entries(map)) {
+  for (const [key, pasted] of Object.entries(map)) {
+    const rawName = clean(key);
     const name = normaliseName(rawName);
-    if (!name || !isRecord(def)) {
+    if (!name || !isRecord(pasted)) {
       out.skipped.push({ name: rawName, reason: name ? 'not an object' : 'invalid name' });
       continue;
     }
+    const def = cleanDef(pasted, clean);
     const type = typeof def.type === 'string' ? def.type : def.url ? 'http' : 'stdio';
     if (type === 'stdio') {
       if (typeof def.command !== 'string') {
@@ -66,12 +99,14 @@ function parseClaude(text: string): ParsedImport {
   return out;
 }
 
-function parseCodex(text: string): ParsedImport {
+function parseCodex(text: string, clean: Clean): ParsedImport {
   const tables = parseToml(text);
   const out: ParsedImport = { format: 'codex', servers: [], skipped: [] };
   const servers = tables.get('mcp_servers');
   if (!servers || servers.size === 0) throw HttpError.badRequest('no [mcp_servers.<name>] tables found');
-  for (const [rawName, def] of servers) {
+  for (const [key, pasted] of servers) {
+    const rawName = clean(key);
+    const def = cleanDef(pasted, clean);
     const name = normaliseName(rawName);
     if (!name) {
       out.skipped.push({ name: rawName, reason: 'invalid name' });

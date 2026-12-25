@@ -32,6 +32,7 @@ import { containerNixRunner, NixManager, type NixRunner } from './nix.js';
 import { AccountLocks, hostToolPlatform, type NodeDataDir, type ToolPlatform } from './data-dir.js';
 import {
   engineDiskDocker,
+  GC_DU_TIMEOUT_MS,
   hostDiskFs,
   measureDisk,
   runDiskGc,
@@ -58,6 +59,8 @@ import { execDropUser, execSelf, hostExecMode, NodeExecutor } from './node-exec.
 import { TestMachines } from './test-machines.js';
 import {
   containerToolInstaller,
+  dockerAbsent,
+  dockerOrNativeInstaller,
   nativeToolInstaller,
   npmRegistry,
   TOOL_CATALOG,
@@ -76,6 +79,7 @@ import {
   checkToolConformance,
   CONFORMANCE_TIMEOUT_MS,
   containerConformanceRunner,
+  isConformanceTool,
   nodeLogins,
   type ConformanceRunner,
 } from './conformance.js';
@@ -202,7 +206,8 @@ export interface NodeCapabilitiesInput {
   /**
    * The tool set of host runs (task VM-2169); default: `darwin-<arch>` on a macOS node with the host runtime, else the
    * containers' `linux` one. Not `linux`: a second tool manager installs into `tools-<platform>/` with
-   * {@link hostToolInstaller} (default the native installer).
+   * {@link hostToolInstaller} (default the native installer); `linux`: that installer fills the common `tools/` while
+   * the machine has no Docker (VM-2711).
    */
   hostToolPlatform?: ToolPlatform;
   hostToolInstaller?: ToolInstaller;
@@ -269,6 +274,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
             stateDir: join(input.dataDir.path('runtime'), 'host'),
             commands: hostCommands({ sudo: hostMode.sudo }),
             chownRw: !hostMode.sudo,
+            ...(hostMode.sudo ? {} : { closedDir: input.dataDir.root }),
           })
         : undefined);
   const hostRunUser = hostMode?.enabled ? hostMode.user : undefined;
@@ -426,23 +432,40 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     models: cheapModels,
     ...input.probe,
   };
+  const containerInstaller = containerToolInstaller({
+    runtime: new DockerRuntime({ engine: engine(15 * 60_000) }),
+    get image() {
+      return runImageState.current();
+    },
+    ...(nodeUser ? { user: nodeUser } : {}),
+    ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+  });
+  // A Linux machine without Docker whose runs use the host runtime gets its tools natively (VM-2711).
+  const nativeTools = () =>
+    hostRuntime && hostPlatform === 'linux'
+      ? dockerAbsent(() => engine(10_000).json('GET', '/version'))
+      : Promise.resolve(false);
   const tools: ToolManager = new ToolManager({
     ...log,
     dataDir: input.dataDir,
     registry: toolRegistry,
     installer:
       input.toolInstaller ??
-      containerToolInstaller({
-        runtime: new DockerRuntime({ engine: engine(15 * 60_000) }),
-        get image() {
-          return runImageState.current();
-        },
-        ...(process.getuid && process.getgid ? { user: `${process.getuid()}:${process.getgid()}` } : {}),
-        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+      dockerOrNativeInstaller({
+        absent: nativeTools,
+        container: containerInstaller,
+        native: input.hostToolInstaller ?? nativeToolInstaller({ sessionPaths: true }),
       }),
     inUse: () => runs.toolVersionsInUse(),
-    conformance: (name, version) =>
-      checkToolConformance(name, version, { ...log, runner: conformanceRunner, accounts: nodeLogins(input.dataDir) }),
+    conformance: async (name, version) =>
+      // The check's call runs in a container; without Docker there is nothing to report as failed (VM-2711).
+      !input.conformanceRunner && isConformanceTool(name) && (await nativeTools())
+        ? { status: 'skipped', reason: 'the check needs Docker, which this machine does not have' }
+        : checkToolConformance(name, version, {
+            ...log,
+            runner: conformanceRunner,
+            accounts: nodeLogins(input.dataDir),
+          }),
   });
   // The node channel's tool commands (list/update/rollback, mcp.install) cover the darwin set too (VM-2172).
   const toolSets: ToolManager | ToolSets = hostTools ? new ToolSets([tools, hostTools], input.log) : tools;
@@ -523,7 +546,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           run: (runId) => runs.hostShellOf(runId),
         },
       });
-      runs.onTerminalSalvaged((end) => t.reportEnded(end));
+      runs.onTerminalSalvaged((end) => void t.reportEnded(end));
       return t;
     })();
   return {
@@ -552,7 +575,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         enginePurgeDocker(engine(120_000)),
         p,
       ),
-    pruneSessions: (sessions) => pruneProviderSessions(input.dataDir.path('accounts'), sessions),
+    pruneSessions: (sessions) =>
+      pruneProviderSessions(input.dataDir.path('accounts'), sessions, (dir) => input.dataDir.assertNotHostLogin(dir)),
     registryTest: input.registryTest ?? ((test) => runRegistryTest(test, dockerCliRegistry())),
     ...(input.masterCa
       ? {
@@ -570,8 +594,11 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       : {}),
     diskGc: (gc) =>
       runDiskGc(
-        nodeDiskLayout(input.dataDir, nix),
-        input.diskFs ?? hostDiskFs(),
+        {
+          ...nodeDiskLayout(input.dataDir, nix),
+          runImages: () => [runImageState.current(), runImageState.own],
+        },
+        input.diskFs ?? hostDiskFs(GC_DU_TIMEOUT_MS),
         input.diskDocker ?? engineDiskDocker(engine(120_000)),
         gc,
       ),

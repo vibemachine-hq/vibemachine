@@ -7,7 +7,14 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fullTime } from '../ui/format.js';
 import { chatRequestsKey } from './chatRequestParts.js';
-import { recentResult, requestsPanel, RequestsButton, RequestsPanelBody, untilText } from './RequestsButton.js';
+import {
+  endsText,
+  recentResult,
+  requestsLabel,
+  requestsPanel,
+  RequestsButton,
+  RequestsPanelBody,
+} from './RequestsButton.js';
 
 const NOW = Date.parse('2026-12-08T12:00:00.000Z');
 // The components read the clock (useNow): pin it to the fixtures' NOW, never wall time (VM-2101: the fixtures expired).
@@ -97,16 +104,14 @@ describe('requests panel model (VM-1363)', () => {
       'Smoke-test prod.',
     ]);
     expect(p.open.map((r) => r.kind)).toEqual(['plan', 'secret']);
-    expect(p.count).toBe(5);
+    expect(p.count).toBe(2);
     expect(p.recent.map((r) => r.state)).toEqual(['answered', 'cancelled']);
     expect(requestsPanel([], NOW)).toEqual({ followUps: [], open: [], recent: [], count: 0 });
   });
 
   it('says when a follow-up stops waiting and what became of a recent one', () => {
-    expect(untilText('2026-12-08T12:20:00.000Z', NOW)).toBe('in 20 min');
-    expect(untilText('2026-12-08T19:00:00.000Z', NOW)).toBe('in 7 h');
-    expect(untilText('2026-12-15T10:00:00.000Z', NOW)).toBe('in 7 d');
-    expect(untilText('2026-12-08T11:00:00.000Z', NOW)).toBe('now');
+    expect(endsText('2026-12-08T12:20:00.000Z', NOW)).toMatch(/^until \d\d:20$/);
+    expect(endsText('2026-12-15T10:00:00.000Z', NOW)).toBe('until 15 Dec');
     const [fired, cancelled] = requestsPanel(items(), NOW).recent;
     expect(recentResult(fired!)).toEqual({
       label: 'fired',
@@ -120,32 +125,52 @@ describe('requests panel model (VM-1363)', () => {
 });
 
 describe('requests button and panel (VM-1363)', () => {
+  it('the label counts in singular and leaves out what is zero (VM-2926)', () => {
+    expect(requestsLabel(1, 1)).toBe('Follow-ups and requests: 1 follow-up armed, 1 request waiting for you');
+    expect(requestsLabel(2, 0)).toBe('Follow-ups and requests: 2 follow-ups armed');
+    expect(requestsLabel(0, 2)).toBe('Follow-ups and requests: 2 requests waiting for you');
+    expect(requestsLabel(0, 0)).toBe('Follow-ups and requests');
+  });
+
   it('the button shows the count; nothing when there is nothing to list', () => {
     const html = render(<RequestsButton runId={RUN} />, items());
     expect(html).toContain('data-testid="chat-requests-button"');
-    expect(text(html)).toBe('5');
-    expect(html).toContain('aria-label="Follow-ups and requests: 3 follow-ups armed, 2 requests open"');
+    expect(text(html)).toBe('2');
+    expect(html).toContain('border-ac/50');
+    expect(html).toContain('aria-label="Follow-ups and requests: 3 follow-ups armed, 2 requests waiting for you"');
     expect(render(<RequestsButton runId={RUN} />, [])).toBe('');
+    // Only follow-ups: their number in grey (VM-2762).
+    const armed = render(<RequestsButton runId={RUN} />, items().slice(0, 3));
+    expect(text(armed)).toBe('3');
+    expect(armed).not.toContain('text-ac');
     // Only recent ones: the button stays (no badge), so the history is reachable.
     const recentOnly = render(<RequestsButton runId={RUN} />, items().slice(7, 8));
     expect(recentOnly).toContain('chat-requests-button');
     expect(recentOnly).not.toContain('chat-requests-count');
   });
 
-  it('the panel: conditions in words with instruction, times and Cancel; open requests with Show; recent collapsed', () => {
-    const html = render(<RequestsPanelBody panel={requestsPanel(items(), NOW)} now={NOW} onJump={() => {}} />);
+  it('the panel: conditions in words with instruction, end and Cancel; open requests; recent collapsed', () => {
+    const html = render(
+      <RequestsPanelBody panel={requestsPanel(items(), NOW)} now={NOW} onJump={() => Promise.resolve(true)} />,
+    );
     const t = text(html);
     expect(t).toContain('Follow-ups (3)');
     expect(t).toContain(`at ${fullTime('2026-12-08T18:00:00.000Z')}`);
     expect(t).toContain('Look at the queue.');
-    expect(t).toContain('stops waiting in 7 h');
+    expect(t).toMatch(/until (\d\d:00|9 Dec)/);
+    expect(t).toContain('until 15 Dec');
+    // When it was set stands in the tooltip only (VM-2816).
+    expect(t).not.toMatch(/armed \d|Set /);
+    expect(html).toContain(`Set ${fullTime('2026-12-08T10:00:00.000Z')}`);
     expect(t).toContain('VM-1355 done');
     expect(t).toContain('Smoke-test prod.');
-    expect(t.match(/Cancel/g)).toHaveLength(3);
+    expect(html.match(/aria-label="Cancel the follow-up: /g)).toHaveLength(3);
     expect(t).toContain('Open requests (2)');
     expect(t).toContain('PlanLane plan for M19');
     expect(t).toContain('SecretSecret');
-    expect(t.match(/Show/g)).toHaveLength(2);
+    // The line itself leads to the card.
+    expect(html.match(/<button[^>]*data-testid="chat-requests-open"/g)).toHaveLength(2);
+    expect(t).not.toContain('Show');
     expect(html).toMatch(/<details[^>]*data-testid="chat-requests-recent"(?![^>]*open)/);
     expect(t).toContain('Recent (2, last 7 days)');
     expect(t).toContain('verified on main');
@@ -154,7 +179,9 @@ describe('requests button and panel (VM-1363)', () => {
 
   it('nothing armed: says so', () => {
     seq = 0;
-    const t = text(render(<RequestsPanelBody panel={requestsPanel([], NOW)} now={NOW} onJump={() => {}} />));
+    const t = text(
+      render(<RequestsPanelBody panel={requestsPanel([], NOW)} now={NOW} onJump={() => Promise.resolve(true)} />),
+    );
     expect(t).toContain('Follow-ups (0)None armed.');
   });
 });

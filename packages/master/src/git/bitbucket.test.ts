@@ -220,7 +220,7 @@ describe('BitbucketProvider (VM-1160)', () => {
     expect(await p.getPullRequest('app', 99)).toBeNull();
     await p.listPullRequests('app', { state: 'closed', limit: 99 });
     expect(s.calls.at(-1)!.path).toBe(
-      `${R}/pullrequests?state=MERGED&state=DECLINED&state=SUPERSEDED&sort=-created_on&pagelen=50`,
+      `${R}/pullrequests?state=MERGED&state=DECLINED&state=SUPERSEDED&sort=-created_on&pagelen=50&page=1`,
     );
     const comments = await p.listComments('app', 9, { pullRequest: true });
     expect(comments.map((c) => [c.kind, c.author, c.body, c.path, c.state])).toEqual([
@@ -598,6 +598,27 @@ describe('BitbucketProvider (VM-1160)', () => {
         ],
       });
       expect(await provider(s.fetchFn).commitChecks('app', 'nope')).toBeNull();
+    });
+
+    it('commitChecks fails when more statuses exist than were read; exactly 1000 are all (VM-2904)', async () => {
+      const read = (n: number, opts?: { partial: boolean }) => {
+        const all = Array.from({ length: n }, (_, i) => ({
+          key: `ci/${i}`,
+          state: i < 1000 ? 'SUCCESSFUL' : 'FAILED',
+        }));
+        const path = `${R}/commit/${TAGGED}/statuses`;
+        const s = repo({
+          [`GET ${path}`]: ({ url }) => {
+            const page = Number(url.searchParams.get('page') ?? 1);
+            const next = `https://api.bitbucket.org/2.0${path}?pagelen=100&page=${page + 1}`;
+            return [200, { values: all.slice((page - 1) * 100, page * 100), ...(page * 100 < n ? { next } : {}) }];
+          },
+        });
+        return provider(s.fetchFn).commitChecks('app', 'v1.0.0', opts);
+      };
+      await expect(read(1001)).rejects.toThrow('v1.0.0 has more build statuses on Bitbucket than the 1000 read');
+      expect((await read(1000))?.checks).toHaveLength(1000);
+      expect((await read(1001, { partial: true }))?.sha).toBe(TAGGED);
     });
   });
 

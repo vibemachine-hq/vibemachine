@@ -1,4 +1,5 @@
 import { mkdirSync, realpathSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { FileTranscriptStore } from './transcripts/index.js';
 import { githubReleaseSource } from './updates/release-check.js';
@@ -195,13 +196,17 @@ export async function startMaster(
         ...(nodeTls ? { masterCa: nodeTls.ca().pem } : {}),
         spoolDir: processEnv.VIBEM_NODE_SPOOL_DIR || join(env.dataDir, 'spool'),
         reapOrphans: processEnv.VIBEM_NODE_REAP_ORPHANS?.trim() !== '0',
-        // Its container platforms (native + QEMU-emulated, task VM-509) through a read-only host inspection.
-        hostPlatforms: true,
+        // Pending OS updates (VM-37) and container platforms (native + QEMU-emulated, VM-509): read-only host inspection.
+        hostInspection: true,
         ...(processEnv.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: processEnv.VIBEM_NODE_ACCOUNTS_DIR } : {}),
         log: (msg) => logger.info(msg),
         onState: (state) => logger.info({ state }, 'local node state'),
       });
       logger.info({ node: localNode.node.name, nodeId: localNode.node.id, url: nodeUrl }, 'local node started');
+      // The id its containers are labelled with, for the native uninstall (VM-2937): a joined node has it in node.json.
+      await writeFile(join(nodeData.root, 'node-id'), `${localNode.node.id}\n`).catch((err: unknown) =>
+        logger.warn({ err }, 'could not write the node id file'),
+      );
       // Danger mode's default host (task VM-473): the master's own node.
       app.runs?.setMasterNode(localNode.node.id);
     }
@@ -248,7 +253,16 @@ async function acquireMasterLocks(
   return locks;
 }
 
-/** Closes on SIGTERM/SIGINT; exits non-zero if graceful shutdown takes longer than the timeout. */
+/** The end of the shutdown time kept for the close hooks: requests still in flight are cut off before it (VM-2415). */
+const SHUTDOWN_HOOKS_MS = 10_000;
+/** How often connections are cut off from then on (a request may still arrive until the server closes). */
+const SHUTDOWN_CUT_MS = 250;
+
+/**
+ * Closes on SIGTERM/SIGINT; exits non-zero if graceful shutdown takes longer than the timeout. Long answers (a git
+ * pack, an MCP call, a long poll) may end until {@link SHUTDOWN_HOOKS_MS} before it (at most half of it), then their
+ * connections are closed, so that the close hooks run and the database closes in order.
+ */
 export function installShutdown(master: RunningMaster, timeoutMs: number, exit = process.exit): void {
   const onSignal = (signal: NodeJS.Signals) => {
     master.app.log.info({ signal }, 'shutting down');
@@ -257,6 +271,17 @@ export function installShutdown(master: RunningMaster, timeoutMs: number, exit =
       exit(1);
     }, timeoutMs);
     timer.unref();
+    const cut = () => {
+      master.app.server.closeAllConnections();
+      setTimeout(cut, SHUTDOWN_CUT_MS).unref();
+    };
+    setTimeout(
+      () => {
+        master.app.log.warn('shutdown: closing the connections of requests still in flight');
+        cut();
+      },
+      timeoutMs - Math.min(SHUTDOWN_HOOKS_MS, timeoutMs / 2),
+    ).unref();
     master.close().then(
       () => exit(0),
       (err: unknown) => {

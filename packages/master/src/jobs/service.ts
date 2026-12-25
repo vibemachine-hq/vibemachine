@@ -20,7 +20,7 @@ export interface JobContext {
   signal: AbortSignal;
   /** Reports progress (0–100, clamped) and an optional message; persisted and published at most once a second. */
   progress(percent: number, message?: string): void;
-  /** Appends a log line (secrets redacted, long lines cut, capped per job). */
+  /** Appends a log line (secrets redacted, long lines cut; a long log keeps its head and newest lines). */
   log(line: string): void;
 }
 
@@ -67,7 +67,11 @@ export interface JobServiceOptions {
   kinds?: JobKindFilter;
 }
 
+/** A job's log keeps at most about this many lines: its first {@link JOB_LOG_HEAD} and the newest ones (VM-2907). */
 export const JOB_LOG_LIMIT = 2000;
+export const JOB_LOG_HEAD = 500;
+/** Lines removed at once when the log is full, so that a long output does not trim on every line. */
+const JOB_LOG_TRIM = 100;
 /** A job log line is cut at this many characters. */
 export const JOB_LOG_LINE_MAX = 4000;
 const LINE_MAX = JOB_LOG_LINE_MAX;
@@ -106,6 +110,8 @@ interface Active {
   done: Promise<void>;
   /** Started by {@link JobService.startNow}: outside the concurrency limit, never queued again (task VM-347). */
   immediate?: boolean;
+  /** A {@link JobService.stop} aborted it and gave it its grace time; a second stop does not wait for it again. */
+  stopped?: boolean;
 }
 
 export class JobService {
@@ -366,8 +372,12 @@ export class JobService {
     this.started = false;
     if (this.timer !== undefined) this.timers.clear(this.timer);
     this.timer = undefined;
-    const running = [...this.active.values()];
-    for (const a of running) a.controller.abort('shutdown');
+    const running = [...this.active.values()].filter((a) => !a.stopped);
+    if (!running.length) return;
+    for (const a of running) {
+      a.stopped = true;
+      a.controller.abort('shutdown');
+    }
     await Promise.race([
       Promise.allSettled(running.map((a) => a.done)),
       new Promise((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS).unref()),
@@ -408,12 +418,17 @@ export class JobService {
     }
   }
 
-  /** Arms the wake-up timer: now when work is runnable, else at the earliest backoff expiry. */
+  /**
+   * Arms the wake-up timer: now when work is runnable, else at the earliest backoff expiry. None while every slot is
+   * taken: nothing could start, and an expired backoff would fire it again and again (VM-2420); the end of a running
+   * job calls this again.
+   */
   private schedule(): void {
     if (!this.started) return;
     if (this.timer !== undefined) this.timers.clear(this.timer);
     this.timer = undefined;
-    if (this.counted() < this.limit() && this.repo.runnable(this.iso(), 1, this.opts.kinds).length > 0) {
+    if (this.counted() >= this.limit()) return;
+    if (this.repo.runnable(this.iso(), 1, this.opts.kinds).length > 0) {
       this.timer = this.timers.set(() => {
         this.timer = undefined;
         this.tick();
@@ -506,10 +521,11 @@ export class JobService {
         if (!open) return;
         const redacted = this.opts.redact ? this.opts.redact(String(text)) : String(text);
         for (const raw of redacted.split('\n')) {
-          if (lines > JOB_LOG_LIMIT) return;
-          const line = lines === JOB_LOG_LIMIT ? `… log truncated at ${JOB_LOG_LIMIT} lines` : raw.slice(0, LINE_MAX);
-          this.repo.appendLog(job.id, attempt, line);
-          lines++;
+          this.repo.appendLog(job.id, attempt, raw.slice(0, LINE_MAX));
+          if (++lines > JOB_LOG_LIMIT) {
+            const tail = JOB_LOG_LIMIT - JOB_LOG_TRIM - JOB_LOG_HEAD - 1;
+            lines = this.opts.db.transaction(() => this.repo.trimLog(job.id, JOB_LOG_HEAD, tail));
+          }
         }
       },
     };
@@ -595,6 +611,7 @@ export class JobService {
       patch = {
         status: 'succeeded',
         result: outcome.result,
+        error: null, // a retry succeeded: the failed attempt stays in the job's log (VM-2432)
         ended_at: at,
         progress: { percent: 100, message: this.repo.get(job.id)?.progress.message ?? '' },
       };

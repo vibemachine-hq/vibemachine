@@ -599,8 +599,8 @@ describe('paused projects (task VM-160, VM-939)', () => {
 
     mdb.repos.projects.update(project.id, { status: 'archived' } as never);
     const archived = mdb.repos.projects.get(project.id)!;
-    await expect(svc.startChat(archived, { text: 'hi' }, 'owner')).rejects.toThrow(/is archived/);
-    await expect(svc.start(archived, {}, 'owner')).rejects.toThrow(/is archived/);
+    await expect(svc.startChat(archived, { text: 'hi' }, 'owner')).rejects.toThrow(/is archived; unarchive it/);
+    await expect(svc.start(archived, {}, 'owner')).rejects.toThrow(/is archived; unarchive it/);
   });
 });
 
@@ -777,6 +777,35 @@ describe('stop racing the session going idle (task VM-93)', () => {
     expect(started).toBe(1);
   });
 
+  it('a session that went idle with work its node could not push is stopped there once more, after its end (VM-2869)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'chat',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      node_id: pi.id,
+    } as never) as Run;
+    const seen: string[] = [];
+    svc.setDispatcher({
+      start: () => Promise.resolve(),
+      stop: (r) => {
+        const now = mdb.repos.runs.get(r.id) as Run;
+        seen.push(now.status);
+        if (now.status === 'running') {
+          mdb.repos.runs.update(r.id, { stamps: { work_kept: { at: new Date().toISOString() } } });
+          svc.idle(now, 'idle after its turn', 'node:pi');
+        }
+        return Promise.resolve(false);
+      },
+    } as RunDispatcher);
+    expect(await svc.stop(run, 'owner')).toMatchObject({ status: 'stopped' });
+    expect(seen).toEqual(['running', 'stopped']);
+  });
+
   it('an idle report with a stale copy of the run still sees the refresh and ends it', () => {
     const run = mdb.repos.runs.create({
       project_id: project.id,
@@ -904,7 +933,7 @@ describe('a resume the provider cannot find continues in a fresh session (task V
 });
 
 describe('waking a sleeping session whose node or account is unavailable (VM-959)', () => {
-  function sleeping(mode: 'controller' | 'chat', opts: { accountId?: string } = {}) {
+  function sleeping(mode: 'controller' | 'chat' | 'dev', opts: { accountId?: string } = {}) {
     const pi = node('pi');
     const run = mdb.repos.runs.create({
       project_id: project.id,
@@ -1008,6 +1037,61 @@ describe('waking a sleeping session whose node or account is unavailable (VM-959
     expect(resumed).toEqual([run.id]);
   });
 
+  it.each([
+    ['its account is at the usage limit', /^account claude-a is at its usage limit until 2099-01-01/],
+    ['its node is not connected', /^its node pi is not connected$/],
+  ])(
+    'a taken-over run is never replaced: %s, 409 resume_blocked and it stays taken over (VM-2424)',
+    async (why, blocker) => {
+      const a = account('claude-a');
+      account('claude-b');
+      const { pi, run, starts, resumed, stopped } = sleeping('dev', { accountId: a.id });
+      mdb.repos.runs.update(run.id, { takeover: true, reason: 'taken over by owner' });
+      // Another node and account could take a fresh session.
+      connected.add(node('deck').id);
+      if (why.startsWith('its account')) {
+        connected.add(pi.id);
+        mdb.repos.accounts.update(a.id, { state: 'limited', limited_until: '2099-01-01T00:00:00.000Z' } as never);
+      }
+      const say = () => svc.input(mdb.repos.runs.get(run.id) as Run, 'now fix the test', 'owner');
+      await expect(say()).rejects.toMatchObject({
+        statusCode: 409,
+        details: { reason: 'resume_blocked', blocker: expect.stringMatching(blocker) },
+      });
+      await settle();
+      expect(mdb.repos.runs.get(run.id)).toMatchObject({
+        status: 'idle',
+        takeover: true,
+        reason: 'taken over by owner',
+      });
+      // No fresh chat, its node keeps the worktree, and the refused message is not recorded as sent.
+      expect([starts, stopped, resumed, lost()]).toEqual([[], [], [], []]);
+      expect(mdb.repos.events.list({ type: 'run.input' })).toEqual([]);
+      // Its node and account are back: the same session resumes.
+      connected.add(pi.id);
+      mdb.repos.accounts.update(a.id, { state: 'ok', limited_until: null } as never);
+      await say();
+      expect(resumed).toEqual([run.id]);
+      expect(starts).toEqual([]);
+    },
+  );
+
+  it('a wake-up does not resume a session of an archived, done or deleted project; a paused one it does (VM-2331)', async () => {
+    account('claude-main');
+    const { pi, run, starts, resumed } = sleeping('chat');
+    connected.add(pi.id);
+    const wake = () => svc.input(mdb.repos.runs.get(run.id) as Run, 'Scheduled wake-up', 'system');
+    for (const status of ['archived', 'done', 'deleted'] as const) {
+      mdb.repos.projects.update(run.project_id, { status });
+      await expect(wake()).rejects.toMatchObject({ statusCode: 409, details: { reason: 'resume_blocked' } });
+    }
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('idle');
+    expect([starts, resumed]).toEqual([[], []]);
+    mdb.repos.projects.update(run.project_id, { status: 'paused' });
+    await wake();
+    expect(resumed).toEqual([run.id]);
+  });
+
   it('wakeBlocker names removed, draining and refused-login causes; a cordoned node still resumes', () => {
     const a = account('claude-main');
     const { pi, run } = sleeping('chat', { accountId: a.id });
@@ -1018,12 +1102,18 @@ describe('waking a sleeping session whose node or account is unavailable (VM-959
     expect(blocker()).toBeNull();
     mdb.repos.nodes.update(pi.id, { status: 'draining' });
     expect(blocker()).toBe('its node pi is draining');
+    mdb.repos.nodes.update(pi.id, { status: 'cordoned', cordon_reason: 'drain' });
+    expect(blocker()).toBe('its node pi is drained');
     mdb.repos.nodes.update(pi.id, { status: 'ready' });
     mdb.repos.accounts.update(a.id, { node_states: { [pi.id]: { state: 'invalid' } } } as never);
     expect(blocker()).toBe('the login of account claude-main on its node was refused');
     mdb.repos.accounts.update(a.id, { node_states: {}, enabled: false } as never);
     expect(blocker()).toBe('its account claude-main is switched off');
-    // A removed account (its runs keep no account id) leaves nothing to check.
+    mdb.repos.accounts.update(a.id, { enabled: true } as never);
+    accounts.delete(mdb.repos.accounts.get(a.id)!, 'owner');
+    expect(blocker()).toBe('its account claude-main was removed');
+    mdb.repos.nodes.delete(pi.id);
+    expect(blocker()).toBe('its node was removed');
   });
 
   it('sessions asleep for 14 days end; a controller writes its summary first', async () => {
@@ -1751,7 +1841,8 @@ describe('outcomes of approved calls reach a controller only with the owner next
     } as RunDispatcher);
     const asked: string[] = [];
     let pending: string | null = '[VibeMachine context] inbox I1 (POST /nodes/pi/exec): approved and executed';
-    svc.setControllerNotes((actor) => {
+    svc.setControllerNotes((actor, chat) => {
+      expect(chat).toBeNull();
       asked.push(actor);
       const out = pending;
       pending = null;

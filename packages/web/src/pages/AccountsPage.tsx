@@ -14,10 +14,11 @@
  *
  * Simple mode (VM-2205, research VM-2180 E §2): no pool line, Logins per node switch, choice note, token figures, Nodes /
  * Projects / Today columns or raw config keys; a node login gone
- * invalid shows in State ("login invalid on 1 machine", the Nodes column being gone); the on-limit details, its layering
+ * invalid shows in State ("login invalid on 1 machine", the Nodes column being gone) with a Re-login per machine under
+ * the account's name (VM-2506); the on-limit details, its layering
  * note and the tokens chart are on demand or expert only.
  */
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
   accountUnchecked,
   planLabel,
@@ -26,27 +27,52 @@ import {
   type AccountLoginCheckResult,
   type AccountRefreshResult,
   type ConfigDocument,
+  type Integration,
   type Node,
+  type SessionMode,
   type UsageReport,
   type UsageWindow,
 } from '@vibem/shared';
-import { ArrowDown, ArrowUp, KeyRound, Plus } from 'lucide-react';
+import { ArrowDown, ArrowUp, KeyRound } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { EntityLink } from '../ui/EntityLink.js';
 import { holdInView } from '../ui/scroll.js';
-import { ApiError, api, errorMessage } from '../lib/api.js';
-import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
-import { tokens } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../ui/kit.js';
+import { ApiError, api, conflictVersion, errorMessage } from '../lib/api.js';
+import { AccountColorField, AccountLabel, accountColor } from '../ui/accountColors.js';
+import { clock, tokens } from '../ui/format.js';
+import {
+  Card,
+  CardHeader,
+  EmptyState,
+  ErrorLine,
+  Note,
+  Pill,
+  RefreshError,
+  type Tone,
+  QueryLoadError,
+} from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
-import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
-import { loginCheckOutcome, LoginsMatrix } from './AccountLogins.js';
+import { CredentialDialog, accountError } from './AccountAdd.js';
+import { DeviceLoginDialog, loginCheckOutcome, LoginsMatrix } from './AccountLogins.js';
 import { markedInvalid, MarkWorkingDialog } from './MarkWorkingDialog.js';
 import { AccountHealth, AccountTestResult, useAccountTest } from './integrations/AccountIntegration.js';
-import { useIntegrations } from './integrations/query.js';
+import { INTEGRATIONS_KEY, useIntegrations } from './integrations/query.js';
+import {
+  AccountLimit,
+  choiceWarning,
+  limitOf,
+  storedModes,
+  unservedModes,
+  unservedText,
+  UseForField,
+} from './AccountModes.js';
+import { NOT_ALLOWED } from './settings/CheckAction.js';
+import { useMe } from '../auth/AuthGate.js';
 import { RowMenu, type RowMenuItem } from './automations/AutomationRow.js';
-import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
+import { SecretName } from '../ui/SecretName.js';
+import { ExpertOnly, OnDemand, PLAIN_ON_LIMIT, useKitMode } from '../ui/simple.js';
 import { Button, Dialog, Segmented, Toggle } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
 import { ageLabel, limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
@@ -156,7 +182,7 @@ export function moveName(names: string[], name: string, dir: -1 | 1): string[] {
 export function resetLabel(iso: string | null, now = Date.now()): string {
   if (!iso) return '—';
   const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const time = clock(iso);
   return d.toDateString() === new Date(now).toDateString()
     ? time
     : `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`;
@@ -169,7 +195,7 @@ export function resetLabel(iso: string | null, now = Date.now()): string {
 export function missingCredential(a: Account): { label: string; tone: Tone; line: string; reason: string } | null {
   if (!a.secret_missing || !a.secret) return null;
   // The visible line fits the narrow State column (the Nodes column names the secret); the tooltip says it all.
-  const fix = `store it again with Replace token or \`vibem secret set ${a.secret}\``;
+  const fix = 'store it again with Replace token';
   const n = a.nodes.length;
   return n
     ? {
@@ -191,7 +217,11 @@ export function missingCredential(a: Account): { label: string; tone: Tone; line
  * "login invalid on N machines" instead. Vault-backed accounts have no node logins of their own to count.
  */
 export function invalidLogins(a: Pick<Account, 'nodes' | 'node_states'>): number {
-  return a.nodes.filter((id) => a.node_states[id]?.state === 'invalid').length;
+  return invalidLoginNodes(a).length;
+}
+
+function invalidLoginNodes(a: Pick<Account, 'nodes' | 'node_states'>): string[] {
+  return a.nodes.filter((id) => a.node_states[id]?.state === 'invalid');
 }
 
 /** State's line for {@link invalidLogins}; null when every login is fine. */
@@ -300,9 +330,10 @@ function useConfigPatch() {
   return useMutation({
     mutationFn: (v: { limits: Partial<LimitsConfig>; version: number }) =>
       api.ops.patchConfig({ body: { limits: v.limits } as never }, { ifVersion: v.version }) as Promise<ConfigDocument>,
+    // Pending until the config is reloaded: the next patch needs its version (VM-2531).
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ['config'] });
       void qc.invalidateQueries({ queryKey: ['accounts'] });
+      return qc.invalidateQueries({ queryKey: ['config'] });
     },
   });
 }
@@ -345,6 +376,7 @@ export function AccountsPage() {
   // Simple mode has no Today column: no per-account usage requests (VM-2205).
   const today = useTodayTokens(simple ? undefined : accounts.data);
   const now = useLimitResetNow(accounts.data);
+  const integrations = useIntegrations();
   // `?account=<id>` (VM-2159, where entity links point): that account is marked and scrolled into view.
   const focus = view === 'limits' ? params.get('account') : null;
   const loaded = accounts.data !== undefined;
@@ -360,27 +392,25 @@ export function AccountsPage() {
     el.classList.add('vm-flash');
     return release;
   }, [focus, loaded]);
-  const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<Account | null>(null);
-  const addDialog = adding ? <AddAccountDialog onClose={() => setAdding(false)} /> : null;
-  const addButton = (
-    <Button kind="primary" onClick={() => setAdding(true)}>
-      <Plus size={14} aria-hidden="true" /> Account
-    </Button>
-  );
-
-  if (accounts.error) return <Note tone="red">{errorMessage(accounts.error)}</Note>;
+  // A failed refresh keeps the last list, with its open dialogs (VM-2568).
   if (accounts.isPending) return <Note>Loading…</Note>;
+  if (!accounts.data) return <QueryLoadError what="the accounts" q={accounts} />;
+  const stale = (
+    <RefreshError
+      what="the accounts"
+      error={accounts.error}
+      retrying={accounts.isFetching}
+      onRetry={() => void accounts.refetch()}
+    />
+  );
   if (accounts.data.length === 0) {
     return (
       <>
+        {stale}
         <EmptyState title="No provider account yet">
-          <span className="flex flex-col items-center gap-3">
-            <span>Add a Claude or Codex account: a vault secret (setup-token, API key) or a login on each node.</span>
-            {addButton}
-          </span>
+          Add a Claude or Codex account: a vault secret (setup-token, API key) or a login on each node.
         </EmptyState>
-        {addDialog}
       </>
     );
   }
@@ -398,6 +428,7 @@ export function AccountsPage() {
   };
   const ctx: RowCtx = {
     focus,
+    nodes: nodes.data ?? [],
     nodeNames,
     projects,
     canMove,
@@ -410,6 +441,7 @@ export function AccountsPage() {
     simple,
   };
 
+  const unserved = unservedText(unservedModes(pool, integrations.data));
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
   const setView = (v: View) => {
     setParams(
@@ -424,6 +456,7 @@ export function AccountsPage() {
   };
   return (
     <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-4">
+      {stale}
       <div className="flex flex-wrap items-center gap-3">
         <ExpertOnly>
           <p className="text-[13px] text-tx2">
@@ -441,10 +474,8 @@ export function AccountsPage() {
             onChange={setView}
           />
         </ExpertOnly>
-        {addButton}
       </div>
       {view === 'logins' ? <LoginsMatrix accounts={pool} nodes={nodes.data ?? []} /> : limitsView()}
-      {addDialog}
       {renaming ? (
         <EditAccountDialog
           account={renaming}
@@ -473,8 +504,9 @@ export function AccountsPage() {
             }
           />
           {reorder.error ? <Note tone="red">{patchError(reorder.error)}</Note> : null}
+          <ExpertOnly>{unserved ? <Note tone="yellow">{unserved}</Note> : null}</ExpertOnly>
           <div className="@container">
-            <table className="w-full table-fixed text-start text-[13px] @max-[920px]:hidden">
+            <table className="w-full table-fixed text-[13px] @max-[920px]:hidden">
               <thead className="text-[12px] text-tx3">
                 <tr className="border-b border-bd">
                   {/* Fixed widths, the limit (and Nodes) columns share the rest: Account never shrinks away (VM-2781). */}
@@ -516,7 +548,7 @@ export function AccountsPage() {
         </Card>
         <div className="flex flex-wrap items-start gap-4">
           <div className="min-w-0 flex-[1_1_360px]">
-            <OnLimitCard doc={config.data} loading={config.isPending} error={config.error} />
+            <OnLimitCard config={config} />
           </div>
           <div className="min-w-0 flex-[2_1_520px]">
             <OnDemand label="Tokens per day">
@@ -533,6 +565,7 @@ type Win = ReturnType<typeof windowUsage>;
 type RowCtx = {
   /** The account `?account=` points at (VM-2159). */
   focus: string | null;
+  nodes: readonly Node[];
   nodeNames: Map<string, string>;
   projects: ReturnType<typeof useProjectMap>;
   canMove: boolean;
@@ -661,27 +694,35 @@ const offCls = (a: Account) => (a.enabled === false ? 'opacity-55' : '');
 
 /**
  * The owner's on/off switch of an account (VM-739): off = placement skips it, sessions already using it finish. The
- * answer carries the stored account, so the list updates without a refetch.
+ * answer carries the stored account, so the list updates without a refetch. No `If-Match` (VM-2571): on or off is what
+ * the owner chose, whatever else changed on the account since the list was loaded.
  */
 function EnabledSwitch({ a }: { a: Account }) {
   const qc = useQueryClient();
   const set = useMutation({
     mutationFn: (enabled: boolean) =>
-      api.ops.updateAccount({ params: { id: a.id }, body: { enabled } }, { ifVersion: a.version }) as Promise<Account>,
+      api.ops.updateAccount({ params: { id: a.id }, body: { enabled } }) as Promise<Account>,
     onSuccess: (updated) =>
       qc.setQueryData<Account[]>(ACCOUNTS_KEYS.list, (list) => list?.map((x) => (x.id === updated.id ? updated : x))),
     onError: () => void qc.invalidateQueries({ queryKey: ACCOUNTS_KEYS.list }),
   });
   const on = a.enabled !== false;
   return (
-    <span title={on ? 'On: runs may use it' : 'Off: no new run uses it'} className="inline-flex">
-      <Toggle
-        on={on}
-        label={`${a.name} ${on ? 'on' : 'off'}`}
-        disabled={set.isPending}
-        onChange={(on) => set.mutate(on)}
-      />
-    </span>
+    <>
+      <span title={on ? 'On: runs may use it' : 'Off: no new run uses it'} className="inline-flex">
+        <Toggle
+          on={on}
+          label={`${a.name} ${on ? 'on' : 'off'}`}
+          saving={set.isPending}
+          onChange={(on) => set.mutate(on)}
+        />
+      </span>
+      {set.error ? (
+        <ErrorLine className="order-last basis-full text-[12px] [overflow-wrap:anywhere]">
+          {`Not switched ${set.variables ? 'on' : 'off'}: ${accountError(set.error)}`}
+        </ErrorLine>
+      ) : null}
+    </>
   );
 }
 
@@ -719,7 +760,7 @@ function AccountState({ a, now }: { a: Account; now: number }) {
           </Pill>
         ) : null}
         {invalid ? (
-          <Pill tone="red" title="Log in again on those machines (Nodes, or Logins per node in expert mode)" wrap>
+          <Pill tone="red" title="Log in again with Re-login under the account's name" wrap>
             {invalid}
           </Pill>
         ) : null}
@@ -751,9 +792,9 @@ function NodeList({ a, ctx }: { a: Account; ctx: RowCtx }) {
     return (
       <span className="block min-w-0 text-[12px] text-tx3">
         {a.secret_missing ? 'vault · secret missing' : 'vault · all nodes'}
-        {/* The whole name, wrapped at any point if it must (VM-433: 'CLAUDE_SETUP_TOK…' at 1280). */}
-        <span className="block font-mono text-[11px] [overflow-wrap:anywhere]" title={a.secret}>
-          {a.secret}
+        {/* The whole name (VM-433: 'CLAUDE_SETUP_TOK…' at 1280), never broken inside a word that fits (VM-2862). */}
+        <span className="block font-mono text-[11px] break-words" title={a.secret}>
+          <SecretName name={a.secret} />
         </span>
       </span>
     );
@@ -793,6 +834,7 @@ function ProjectList({ a, ctx }: { a: Account; ctx: RowCtx }) {
 }
 
 function AccountName({ a }: { a: Account }) {
+  const limit = limitOf(a.id, useIntegrations().data);
   return (
     <div className="min-w-0">
       <div className="flex min-h-6 min-w-0 items-center">
@@ -808,6 +850,9 @@ function AccountName({ a }: { a: Account }) {
       >
         {accountKindLabel(a)}
       </div>
+      <ExpertOnly>
+        <AccountLimit limit={limit} />
+      </ExpertOnly>
     </div>
   );
 }
@@ -941,14 +986,24 @@ const replaceLabels = (a: Pick<Account, 'name' | 'state'>) =>
     ? { label: 'Re-login', aria: `Re-login ${a.name}` }
     : { label: 'Replace token', aria: `Replace the credential of ${a.name}` };
 
+const FIX_CLS =
+  'inline-flex min-h-7 items-center gap-1 rounded text-[12px] font-semibold text-red hover:underline max-md:min-h-11';
+
+/**
+ * A dialog of an account's row, rendered outside it (VM-2986): the table row and the card are both in the page and CSS
+ * hides one by width, which took an open dialog (and the token pasted into it) with it when a phone was turned.
+ */
+const overPage = (dialog: ReactNode) => (dialog ? createPortal(dialog, document.body) : null);
+
 /**
  * The actions of an account: `menu` ends its row or tops its card, `outcome` (what the last ones answered) goes under its
- * name. `fix` is Re-login / Replace token in sight, only while the account is broken without it.
+ * name. `fix` is Re-login / Replace token in sight, only while the account is broken without it (simple mode: also
+ * Re-login per machine).
  */
 function useAccountActions(a: Account, ctx: RowCtx) {
   const refresh = useRefreshLimits(a, ctx.now);
   const login = useCheckLogin(a);
-  const { test, result } = useAccountTest(a.id);
+  const test = useAccountTest(a.id);
   const integrated = useIntegrations().data?.some((i) => i.id === a.id) ?? false;
   const [replacing, setReplacing] = useState(false);
   const [marking, setMarking] = useState(false);
@@ -957,36 +1012,35 @@ function useAccountActions(a: Account, ctx: RowCtx) {
     edit: () => ctx.rename(a),
     refresh: { pending: refresh.pending, run: refresh.ask },
     check: login.can ? { pending: login.pending, run: login.run } : null,
-    test: integrated ? { pending: test.isPending, run: () => test.mutate() } : null,
+    test: integrated ? { pending: test.pending, run: test.run } : null,
     replace,
     markWorking: () => setMarking(true),
   });
   const busy = [
     refresh.pending ? 'Asking the provider…' : null,
     login.pending ? 'Checking the login…' : null,
-    test.isPending ? 'Testing…' : null,
+    test.pending ? 'Testing…' : null,
   ].filter(Boolean);
   const labels = replaceLabels(a);
   return {
     menu: (
       <>
         <RowMenu items={items} label={`Actions of ${a.name}`} />
-        {refresh.dialog}
-        {marking ? <MarkWorkingDialog account={a} nodeNames={ctx.nodeNames} onClose={() => setMarking(false)} /> : null}
-        {replacing ? <CredentialDialog account={a} onClose={() => setReplacing(false)} /> : null}
+        {overPage(refresh.dialog)}
+        {overPage(
+          marking && <MarkWorkingDialog account={a} nodeNames={ctx.nodeNames} onClose={() => setMarking(false)} />,
+        )}
+        {overPage(replacing && <CredentialDialog account={a} onClose={() => setReplacing(false)} />)}
       </>
     ),
     fix:
       a.secret && (a.state === 'invalid' || a.secret_missing) ? (
-        <button
-          type="button"
-          onClick={replace}
-          aria-label={labels.aria}
-          className="inline-flex min-h-7 items-center gap-1 rounded text-[12px] font-semibold text-red hover:underline max-md:min-h-11"
-        >
+        <button type="button" onClick={replace} aria-label={labels.aria} className={FIX_CLS}>
           <KeyRound size={12} aria-hidden="true" />
           {labels.label}
         </button>
+      ) : ctx.simple ? (
+        <MachineLogins a={a} nodes={ctx.nodes} />
       ) : null,
     outcome: (
       <>
@@ -997,10 +1051,46 @@ function useAccountActions(a: Account, ctx: RowCtx) {
         ) : null}
         {refresh.outcome}
         {login.outcome}
-        {test.isPending ? null : <AccountTestResult result={result} />}
+        {test.pending ? null : <AccountTestResult result={test.result} />}
       </>
     ),
   };
+}
+
+/**
+ * Simple mode's way back from "login invalid on N machines" (VM-2506): one line per machine with its name and Re-login,
+ * the device login of Logins per node. A machine that is not ready cannot log in, and its line says why.
+ */
+function MachineLogins({ a, nodes }: { a: Account; nodes: readonly Node[] }) {
+  const [target, setTarget] = useState<Node | null>(null);
+  const invalid = invalidLoginNodes(a);
+  const broken = nodes.filter((n) => invalid.includes(n.id));
+  if (a.secret || broken.length === 0) return null;
+  return (
+    <>
+      <ul className="flex flex-col">
+        {broken.map((n) => (
+          <li key={n.id} className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px]">
+            <span className="min-w-0 font-mono text-[11px] text-tx2 [overflow-wrap:anywhere]">{n.name}</span>
+            {n.status === 'ready' ? (
+              <button
+                type="button"
+                onClick={() => setTarget(n)}
+                aria-label={`Re-login ${a.name} on ${n.name}`}
+                className={FIX_CLS}
+              >
+                <KeyRound size={12} aria-hidden="true" />
+                Re-login
+              </button>
+            ) : (
+              <span className="text-[11px] text-tx3">{`is ${n.status}: log in again once it is ready`}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {overPage(target && <DeviceLoginDialog account={a} node={target} onClose={() => setTarget(null)} />)}
+    </>
+  );
 }
 
 function AccountRow({ a, five, week, index, ctx }: RowProps) {
@@ -1154,7 +1244,7 @@ function DailyTokens({ accounts }: { accounts: Account[] }) {
     <Card>
       <CardHeader title="Tokens per day · 14 days" />
       {usage.error ? (
-        <Note tone="red">{errorMessage(usage.error)}</Note>
+        <QueryLoadError what="the token usage" q={usage} />
       ) : !usage.data ? (
         <Note>Loading…</Note>
       ) : total === 0 ? (
@@ -1212,14 +1302,8 @@ const POLICY_TEXT: Record<OnLimit, string> = {
   ask: 'An inbox item asks you whether to wait or fall back.',
 };
 
-/** Simple mode's names of the on-limit choices (VM-2205; the same words as Settings › General). */
-const PLAIN_ON_LIMIT: Record<OnLimit, string> = {
-  wait: 'Wait for the reset',
-  fallback: 'Use the other provider',
-  ask: 'Ask me',
-};
-
-function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined; loading: boolean; error: unknown }) {
+function OnLimitCard({ config }: { config: UseQueryResult<ConfigDocument> }) {
+  const doc = config.data;
   const patch = useConfigPatch();
   const limits = limitsOf(doc);
   // Simple mode (VM-2205): plain choices, no raw key or layering note, the fallback and wait details on demand.
@@ -1230,9 +1314,9 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
         title={<span className="whitespace-normal">When an account hits its limit</span>}
         right={simple ? undefined : <span className="font-mono">limits.on_limit</span>}
       />
-      {error ? (
-        <Note tone="red">{errorMessage(error)}</Note>
-      ) : loading || !doc ? (
+      {config.error ? (
+        <QueryLoadError what="the settings" q={config} />
+      ) : !doc ? (
         <Note>Loading…</Note>
       ) : (
         <div className="flex flex-col gap-3 px-4 py-3 text-[13px]">
@@ -1242,7 +1326,7 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
               value={limits.on_limit}
               options={ON_LIMIT}
               {...(simple ? { labels: PLAIN_ON_LIMIT } : {})}
-              disabled={patch.isPending}
+              saving={patch.isPending}
               onChange={(on_limit) => patch.mutate({ limits: { on_limit }, version: doc.version })}
             />
             {limits.on_limit && <span className="text-tx2">{POLICY_TEXT[limits.on_limit]}</span>}
@@ -1287,9 +1371,18 @@ const nameField =
 /**
  * Edits an account's name, colour, plan and priority (VM-1728: lower first; equal priorities share the work by
  * headroom). A rename (task VM-46): runs, projects and usage keep it (they use its id); the master audits
- * `account.renamed`, and the CLI still accepts the old name. The colour (task VM-348): one of the 64 palette swatches; others' colours are marked.
+ * `account.renamed`, and the CLI still accepts the old name. The colour (task VM-348): one of the 64 palette swatches, in a popover
+ * (VM-2802); others' colours are marked.
  */
-function EditAccountDialog({ account, others, onClose }: { account: Account; others: Account[]; onClose: () => void }) {
+export function EditAccountDialog({
+  account,
+  others,
+  onClose,
+}: {
+  account: Account;
+  others: Account[];
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const [name, setName] = useState(account.name);
   const [color, setColor] = useState(account.color);
@@ -1299,9 +1392,49 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   const [priority, setPriority] = useState(String(account.priority));
   const prio = /^-?\d+$/.test(priority.trim()) ? Number(priority.trim()) : null;
   const next = name.trim();
+  // Changed meanwhile (VM-2571): the next Save goes to the account as it is now; only the fields edited here are sent.
+  const [version, setVersion] = useState(account.version);
+  // Use for (VM-2845) belongs to the account's ai integration (same id), so it is a request of its own.
+  const integrations = useIntegrations();
+  const me = useMe().data;
+  const row = integrations.data?.find((i) => i.id === account.id);
+  const [picked, setPicked] = useState<SessionMode[] | null>(null);
+  const modes = picked ?? row?.run_modes ?? [];
+  const modesChanged = row !== undefined && String(storedModes(modes)) !== String(storedModes(row.run_modes ?? []));
+  const accountChanged =
+    next !== account.name || color !== account.color || plan !== ownerPlan || prio !== account.priority;
+  const warning = choiceWarning(
+    account,
+    others,
+    integrations.data?.map((i) => (i.id === account.id ? { ...i, run_modes: storedModes(modes) } : i)),
+  );
   const save = useMutation({
-    mutationFn: () =>
-      api.ops.updateAccount(
+    mutationFn: async () => {
+      // First: an account PATCH is mirrored into the integration and moves its version. The list keeps what was
+      // stored, so a second Save after the account PATCH failed sends only that one.
+      if (modesChanged) {
+        const stored = (await api.ops.patchIntegration(
+          { params: { ref: row.id }, body: { run_modes: storedModes(modes) } },
+          { ifVersion: row.version },
+        )) as Integration;
+        qc.setQueryData<Integration[]>(INTEGRATIONS_KEY, (l) => l?.map((i) => (i.id === stored.id ? stored : i)));
+      }
+      if (accountChanged) await saveAccount();
+    },
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['config'] });
+      void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+      onClose();
+    },
+  });
+  const saveAccount = () =>
+    api.ops
+      .updateAccount(
         {
           params: { id: account.id },
           body: {
@@ -1311,21 +1444,15 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             ...(prio !== null && prio !== account.priority ? { priority: prio } : {}),
           },
         },
-        { ifVersion: account.version },
-      ),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['accounts'] });
-      void qc.invalidateQueries({ queryKey: ['config'] });
-      onClose();
-    },
-  });
+        { ifVersion: version },
+      )
+      .catch((err: unknown) => {
+        setVersion((v) => conflictVersion(err) ?? v);
+        throw err;
+      });
   const taken = next !== account.name && others.some((o) => o.name === next);
   const valid = next.length > 0; // like Add account: any non-empty name, unique
-  const ok =
-    valid &&
-    !taken &&
-    prio !== null &&
-    (next !== account.name || color !== account.color || plan !== ownerPlan || prio !== account.priority);
+  const ok = valid && !taken && prio !== null && (accountChanged || modesChanged);
   const loginPlan = account.plan_source === 'provider' && account.plan ? planLabel(account.plan) : null;
   const choices = [...new Set([...PLAN_CHOICES[account.provider], ...(ownerPlan ? [ownerPlan] : [])])];
   const usedBy = new Map<number, string[]>();
@@ -1336,10 +1463,15 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   };
   return (
     <Dialog
+      size="form"
       title={`Edit ${account.name}`}
       onClose={onClose}
       actions={
         <>
+          {/* By the buttons: the form scrolls, its end is out of sight. */}
+          {save.error ? (
+            <ErrorLine className="basis-full pt-2 text-[13px]">{accountError(save.error)}</ErrorLine>
+          ) : null}
           <Button onClick={onClose}>Cancel</Button>
           <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
             Save
@@ -1348,35 +1480,33 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
       }
     >
       <form className="flex flex-col gap-3" onSubmit={submit}>
-        <label className="flex flex-col gap-1 text-[12px] text-tx2">
-          Name
-          <input
-            className={nameField}
-            value={name}
-            autoFocus
-            maxLength={100}
-            onChange={(e) => setName(e.target.value)}
-            aria-invalid={next !== '' && (!valid || taken)}
-          />
-          {taken ? <span className="text-red">Another account has this name.</span> : null}
-        </label>
+        <div className="flex flex-col gap-1 text-[12px]">
+          <div className="flex min-w-0 items-end gap-2">
+            <label className="flex min-w-0 flex-1 flex-col gap-1 text-tx2">
+              Name
+              <input
+                className={nameField}
+                value={name}
+                autoFocus
+                maxLength={100}
+                onChange={(e) => setName(e.target.value)}
+                aria-invalid={next !== '' && (!valid || taken)}
+                aria-describedby={taken ? 'account-name-taken' : undefined}
+              />
+            </label>
+            <AccountColorField value={color} onChange={setColor} usedBy={usedBy} />
+          </div>
+          {taken ? (
+            <span id="account-name-taken" className="text-red">
+              Another account has this name.
+            </span>
+          ) : null}
+        </div>
         {next !== account.name ? (
           <p className="text-[12px] text-tx2">
             Runs, projects and usage keep the account. The CLI accepts the old name for a while, with a hint.
           </p>
         ) : null}
-        <div className="flex flex-col gap-1.5 text-[12px] text-tx2">
-          <span className="flex min-w-0 items-center gap-2">
-            Colour
-            <span className="min-w-0 text-tx">
-              <AccountLabel name={next || account.name} color={color} />
-            </span>
-          </span>
-          <AccountColorPicker value={color} onChange={setColor} usedBy={usedBy} />
-          <span className="text-tx3">
-            Shown beside the name on runs, limits and usage. A dot marks colours other accounts use.
-          </span>
-        </div>
         {account.kind === 'subscription' ? (
           <label className="flex flex-col gap-1 text-[12px] text-tx2">
             Plan
@@ -1408,7 +1538,20 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             same priority share the work, the one with the most headroom first.
           </span>
         </label>
-        {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
+        <ExpertOnly>
+          {row ? (
+            <UseForField
+              value={modes}
+              onChange={setPicked}
+              warning={warning}
+              refused={me && me.scope !== 'owner' ? NOT_ALLOWED : null}
+            />
+          ) : integrations.error ? (
+            <p className="text-[12px] text-tx2">
+              {`Use for: the kinds of runs could not be read. ${errorMessage(integrations.error)}`}
+            </p>
+          ) : null}
+        </ExpertOnly>
         <button type="submit" hidden />
       </form>
     </Dialog>

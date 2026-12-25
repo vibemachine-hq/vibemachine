@@ -54,7 +54,7 @@ describe('transcript blocks from recorded fixtures (task 65)', () => {
     const done = buildBlocks(items, facts);
     expect(done.filter((b) => b.type === 'usage' && b.live)).toEqual([]);
     expect(statsOf(done)).toMatchObject({ input: 4, output: 73, cache: 30345 + 6777 });
-    // A call reported twice counts once; a new session keeps what a turn without a result spent.
+    // A call reported twice counts once; a new process keeps what a turn without a result spent.
     const call = (seq: number, id: string, output: number) => ({
       seq,
       at: AT,
@@ -62,9 +62,18 @@ describe('transcript blocks from recorded fixtures (task 65)', () => {
         { kind: 'usage_live', model: 'm', id, stream: '', usage: { input: 1, output, cache_read: 0, cache_write: 0 } },
       ],
     });
-    const session = (seq: number) => ({ seq, at: AT, events: [{ kind: 'session', sessionId: 's' }] });
+    const session = (seq: number, mark: object = { newProcess: true }) => ({
+      seq,
+      at: AT,
+      events: [{ kind: 'session', sessionId: 's', ...mark }],
+    });
     const blocks = buildBlocks([call(1, 'a', 2), call(2, 'a', 5), call(3, 'b', 1), session(4), call(5, 'c', 3)]);
     expect(statsOf(blocks)).toMatchObject({ input: 3, output: 9 });
+    // The session line of a further turn keeps it provisional: that turn's result covers it (VM-2329).
+    const usage = { input: 2, output: 8, cache_read: 0, cache_write: 0, requests: 2 };
+    const exact = { seq: 4, at: AT, events: [{ kind: 'usage', model: 'm', usage }] };
+    const next = buildBlocks([call(1, 'a', 5), session(2, {}), call(3, 'b', 3), exact]);
+    expect(statsOf(next)).toMatchObject({ input: 2, output: 8 });
   });
 
   it('Claude without raw lines: tool calls render without results', () => {
@@ -311,6 +320,33 @@ describe('diffs', () => {
   });
 });
 
+describe('unified diff names (VM-2810)', () => {
+  const add = (header: string, plus: string, line: string) =>
+    [header, 'new file mode 100644', '--- /dev/null', `+++ ${plus}`, '@@ -0,0 +1 @@', `+${line}`].join('\n');
+
+  it('names git quotes are read, and never end up in the file before', () => {
+    const text = [
+      add('diff --git a/long.txt b/long.txt', 'b/long.txt', 'one'),
+      add(
+        String.raw`diff --git "a/\320\264 1/\360\237\230\200.md" "b/\320\264 1/\360\237\230\200.md"`,
+        String.raw`"b/\320\264 1/\360\237\230\200.md"`,
+        'two',
+      ),
+      add(String.raw`diff --git "a/say \"hi\"\t.md" "b/say \"hi\"\t.md"`, String.raw`"b/say \"hi\"\t.md"`, 'three'),
+      // A quoted binary has only its header line.
+      String.raw`diff --git "a/\303\234.png" "b/\303\234.png"` + '\nBinary files differ',
+      add('diff --git a/файл № 1.md b/файл № 1.md', 'b/файл № 1.md\t', 'four'),
+    ].join('\n');
+    expect(parseUnified(text).map((f) => [f.path, f.add])).toEqual([
+      ['long.txt', 1],
+      ['д 1/😀.md', 1],
+      ['say "hi"\t.md', 1],
+      ['Ü.png', 0],
+      ['файл № 1.md', 1],
+    ]);
+  });
+});
+
 describe('highlighting and markdown', () => {
   it('colours keywords, strings, comments, numbers and calls', () => {
     const toks = highlightLine('const x = load("a", 42); // note', 'ts');
@@ -377,7 +413,7 @@ describe('highlighting and markdown', () => {
       { t: 'link', href: 'https://f.dev/x', children: [{ t: 'text', text: 'https://f.dev/x' }] },
       { t: 'text', text: '.' },
     ]);
-    expect(parseInline('[x](javascript:alert(1))')).toEqual([{ t: 'text', text: 'x)' }]);
+    expect(parseInline('[x](javascript:alert(1))')).toEqual([{ t: 'text', text: 'x' }]);
     expect(safeHref('data:text/html,hi')).toBeNull();
     expect(safeHref('mailto:a@b.c')).toBe('mailto:a@b.c');
     // Pages of this app (task VM-200), never another host.

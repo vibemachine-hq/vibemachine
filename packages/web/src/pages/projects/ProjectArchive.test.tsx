@@ -1,12 +1,23 @@
 // Project export/import in the web UI (task VM-773).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Project, ProjectImportResult } from '@vibem/shared';
+import type { GitProviderEntry, Project, ProjectArchive, ProjectImportResult } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { ExportProjectCard, ImportPlan, countsText, exportFileName, readArchiveFile } from './ProjectArchive.js';
+import {
+  ExportProjectDialog,
+  ExportProjectRow,
+  ImportGitFields,
+  ImportPlan,
+  archiveRepos,
+  countsText,
+  exportFileName,
+  importGit,
+  planFor,
+  readArchiveFile,
+} from './ProjectArchive.js';
 
 const render = (node: ReactNode) =>
   renderToString(
@@ -68,8 +79,57 @@ describe('project archive in the web UI (VM-773)', () => {
     expect(html).toContain('2 in-progress tasks reset to ready');
   });
 
-  it('the export card offers artifacts and transcripts', () => {
-    const html = render(<ExportProjectCard project={{ id: 'p1', slug: 'shop', name: 'Shop' } as Project} />);
+  it('a plan holds only for the archive and the choices it was checked with (VM-2677)', () => {
+    const a = archive as unknown as ProjectArchive;
+    const other = { ...archive } as unknown as ProjectArchive;
+    const result = { dry_run: true } as unknown as ProjectImportResult;
+    const checked = { archive: a, key: '{}', result };
+    expect(planFor(checked, a, '{}')).toBe(result);
+    expect(planFor(checked, a, '{"key_prefix":"ALF"}')).toBeNull();
+    // The same choices for another file: a check that answers late is not its plan.
+    expect(planFor(checked, other, '{}')).toBeNull();
+    expect(planFor(checked, undefined, '{}')).toBeNull();
+    expect(planFor(null, a, '{}')).toBeNull();
+  });
+
+  it('import: a provider and an address per repo; only what was filled in is sent (VM-2832)', () => {
+    const repos = archiveRepos({
+      entities: { repos: [{ name: 'app', remote: 'https://git.example.com/shop/app.git' }, { name: 'docs' }, {}] },
+    } as unknown as ProjectArchive);
+    expect(repos).toEqual([
+      { name: 'app', remote: 'https://git.example.com/shop/app.git' },
+      { name: 'docs', remote: '' },
+    ]);
+    const fields = (list: typeof repos) =>
+      render(
+        <ImportGitFields
+          providers={[{ name: 'work', kind: 'github' } as unknown as GitProviderEntry]}
+          repos={list}
+          provider="work"
+          remotes={{ docs: 'https://git.example.com/new/docs.git' }}
+          onProvider={() => undefined}
+          onRemote={() => undefined}
+        />,
+      );
+    const html = fields(repos);
+    expect(html).toContain('work (GitHub)');
+    expect(html).toContain('aria-label="Address of app"');
+    expect(html).toContain('placeholder="https://git.example.com/shop/app.git"');
+    expect(html).toContain('value="https://git.example.com/new/docs.git"');
+    expect(fields([])).not.toContain('Repo addresses');
+    expect(importGit('', { app: '  ' })).toEqual({});
+    expect(importGit('work', { app: ' https://x.example.com/a.git ', docs: '' })).toEqual({
+      git_provider: 'work',
+      remotes: { app: 'https://x.example.com/a.git' },
+    });
+  });
+
+  it('export: one line on the page, the parts, artifacts and transcripts in its dialog (VM-2778)', () => {
+    const shop = { id: 'p1', slug: 'shop', name: 'Shop' } as Project;
+    const row = render(<ExportProjectRow project={shop} />);
+    expect(row).toContain('Export…');
+    expect(row).not.toContain('type="checkbox"');
+    const html = render(<ExportProjectDialog project={shop} onClose={() => undefined} />);
     expect(html).toContain('Artifact list (metadata only)');
     expect(html).toContain('Finished runs with transcripts');
     expect(html).toContain('Repo history (git bundles)');

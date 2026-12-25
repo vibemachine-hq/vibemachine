@@ -153,6 +153,20 @@ export const RunStamps = named(
      */
     limit_kept_at: z.string().max(40).optional(),
     /**
+     * What the last resume of a kept run changed (VM-2477): the account the session was on and why it was kept. Both
+     * come back when the wake-up fails before the agent starts.
+     */
+    limit_resume: z.object({ account_id: Ulid.nullable(), reason: z.string().max(4000).nullable() }).optional(),
+    /** When a wake-up of a kept run last failed before its agent started (VM-2477): tried again 5 min later. */
+    wake_failed_at: z.string().max(40).optional(),
+    /**
+     * A kept run steps aside while the limit policy lets the project use the other provider (VM-2328): it does not
+     * count as the project's active run until the provider has a usable account again.
+     */
+    limit_aside: z.boolean().optional(),
+    /** The name of the run's account, removed while the run was active or asleep (VM-2330): it cannot resume on it. */
+    account_removed: z.string().max(200).optional(),
+    /**
      * When the run first started (VM-2040): `started_at` is the start of the current segment, a session kept on a
      * usage limit and resumed (VM-1677) gets a new one; the direct-mode dev phase is measured from the first start.
      */
@@ -160,7 +174,8 @@ export const RunStamps = named(
     /**
      * Run merges queued and not finished yet (VM-2012): written before the merge is queued, removed when it ran; a
      * restarted master queues them again. `repos`/`allow`/`approved`: a held merge the owner approved or a secret-scan
-     * allowance (absent = the run-end merge of every repo).
+     * allowance (absent = the run-end merge of every repo). A merge whose node was away keeps its rest here
+     * (VM-2265): `settled` = the repos merged or failed before, `run_end` = it is the merge at the run's end.
      */
     merge_pending: z
       .array(
@@ -170,10 +185,30 @@ export const RunStamps = named(
           repos: z.array(z.string().max(200)).max(100).optional(),
           allow: z.array(z.string().max(500)).max(1000).optional(),
           approved: z.boolean().optional(),
+          settled: z.array(z.string().max(200)).max(100).optional(),
+          run_end: z.boolean().optional(),
         }),
       )
       .max(50)
       .optional(),
+    /**
+     * What the run changed outside the document paths (`task_types.research.write_paths`), one entry per merge on
+     * review and one per exit of its session (VM-2736): a task whose runs changed only documents may close without a
+     * test run. `unknown`: the changed paths could not be listed. An ended run without a `final` entry is unknown too.
+     */
+    doc_changes: z
+      .array(
+        z.object({
+          at: z.string().max(64),
+          outside: z.array(z.string().max(1200)).max(5),
+          unknown: z.boolean().optional(),
+          final: z.boolean().optional(),
+        }),
+      )
+      .max(200)
+      .optional(),
+    /** Repos whose run-end merge reached the merge branch (VM-2736). */
+    landed_repos: z.array(z.string().max(200)).max(100).optional(),
     /** VibeMachine version of the master that created the run. */
     vibem_version: z.string().nullable(),
     /** `vibem_version` of the node that ran it. */
@@ -212,6 +247,12 @@ export const RunStamps = named(
     model_profile: z.string().nullable().optional(),
     /** The account a run profile pinned the run to (VM-1911): a setup retry that moves the run keeps it. */
     account_pin: z.string().optional(),
+    /**
+     * The run draws a design variant (VM-504, VM-2302): its name and the account names it may use (empty = the
+     * provider's accounts). Such a run has a slot of its own beside the project's work, and its automatic retries and
+     * the resume of its kept session stay on these accounts. Absent on every other run.
+     */
+    design_variant: z.object({ name: z.string(), accounts: z.array(z.string()) }).optional(),
     /**
      * The run profile the run was started for (VM-1912, `runProfileKey`: `account=… model=… effort=…`); absent = a
      * plain run. `tasks/next` and a run's `task start` give it only tasks whose effective profile has this key.
@@ -307,7 +348,8 @@ export const RunStamps = named(
      * A stop that could not reach the run's node (VM-2014): the node was disconnected (its agent restarting for an
      * update, or not reconnected yet after a master restart). The run keeps running with the stop pending and the
      * master sends it when the node reports the session again (or on the next 30 s tick); a node that stays away past
-     * the unreachable grace loses the run as before. `kill` = the stop was a kill. Absent when none is pending.
+     * the unreachable grace loses the run as before. A controller refresh stores it for the moment its stop is on
+     * the way (VM-2363). `kill` = the stop was a kill. Absent when none is pending.
      */
     stop_pending: z
       .object({
@@ -317,6 +359,11 @@ export const RunStamps = named(
         at: z.string(),
       })
       .optional(),
+    /**
+     * The run ended with work its node could not push yet (VM-2283): the node keeps the session dir and may fetch git
+     * credentials to save it, as for a lost run. Removed once the node reports the work saved.
+     */
+    work_kept: z.object({ at: z.string() }).optional(),
     /**
      * "Finish and stop" (VM-1713, SPEC §17.19): the owner (or a controller, or a node drain) asked the run at `at` to
      * finish its current task (`task_key`, null = none in progress), take no new one (409 `finish_requested`) and end;
@@ -901,6 +948,20 @@ export const RunCompactRequest = named(
 export type RunCompactRequest = z.infer<typeof RunCompactRequest>;
 
 /**
+ * Providers whose sessions compact in place on `/compact` sent as input (task VM-79): Claude Code runs slash commands
+ * from stream-json input. Codex `exec` has no compaction command over its JSON mode.
+ */
+export const COMPACT_PROVIDERS: ReadonlySet<string> = new Set(['claude']);
+
+/**
+ * Whether the session's CLI runs this input as its compaction command (VM-2352): it takes everything after `/compact`
+ * as instructions for the summary, so the command never shares an input with a message.
+ */
+export function isCompactInput(provider: string, text: string): boolean {
+  return COMPACT_PROVIDERS.has(provider) && /^\s*\/compact(?:\s|$)/.test(text);
+}
+
+/**
  * `POST /projects/:id/chats` (SPEC §10, task 80): a manual chat — a free interactive session in the project, opened
  * with its first message. Without `provider`/`model`/`effort` the `models.chat` cell of the dev provider decides (model policy); a
  * provider other than the dev profile's takes the `models.chat.<provider>` cell unless `model` is given.
@@ -941,6 +1002,9 @@ export const RunStopRequest = named(
   }),
 );
 export type RunStopRequest = z.infer<typeof RunStopRequest>;
+
+/** Length limit of a chat's `title`. */
+export const CHAT_TITLE_MAX = 200;
 
 export const Run = named(
   'Run',
@@ -1022,6 +1086,11 @@ export const Run = named(
      * null/absent = the main chat (and every project controller's run).
      */
     chat_id: z.string().nullable().optional(),
+    /**
+     * Chats only (VM-2695): the first text message, whitespace collapsed, at most {@link CHAT_TITLE_MAX} characters;
+     * null = it has none. `GET /runs` and `GET /runs/:id` compute it, events and answers of actions leave it out.
+     */
+    title: z.string().nullable().optional(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );
@@ -1135,7 +1204,7 @@ export const RunGroup = named(
     failed: z.int(),
     /** Other ended outcomes (stopped, limited, lost, …). */
     other: z.int(),
-    /** Queued/starting/running (every mode). */
+    /** Not ended: queued/starting/running (every mode), and work runs kept (`idle`) until their usage limit resets. */
     active: z.int(),
     /**
      * Ended or idle chat/controller sessions (task VM-410): ending a session is not a failure, so they count in no
@@ -1147,12 +1216,16 @@ export const RunGroup = named(
     cache_read: z.number(),
     cache_write: z.number(),
     cost_usd: z.number(),
-    /** Summed wall-clock time (started → ended) of the group's ended runs that have both stamps (task VM-8). */
+    /**
+     * Summed wall-clock time (started → ended) of the group's ended runs that have both stamps (task VM-8). A work run
+     * resumed after a usage limit counts from its first start, the wait for the reset included (VM-2502); a
+     * chat/controller session counts its last segment.
+     */
     duration_ms: z.number(),
     /** Ended runs counted in `duration_ms` (average = duration_ms / timed). */
     timed: z.int(),
     /**
-     * Unattended runs (not chat/controller sessions) that ended within a minute of their start (task VM-1655): a run
+     * Unattended runs (not chat/controller sessions) that ended within a minute of their first start (task VM-1655): a run
      * placed on an account at its limit ends that fast; `limited` = those that ended `limited`.
      */
     quick_ends: z.object({ runs: z.int(), limited: z.int() }).optional(),

@@ -6,17 +6,19 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { actorLabel } from '../ui/format.js';
-import { PROJECTS_KEY } from '../ui/projects.js';
+import { PROJECTS_KEY, trashKey } from '../ui/projects.js';
 import {
   ACTIVITY_GROUPS,
   ActivityFeed,
   ActivityPage,
   ActivityRow,
-  shownInSimple,
+  SIMPLE_HIDDEN_DOMAINS,
   activityDomain,
+  activityFilters,
   activityKey,
   activityLink,
   activityTone,
+  activityWord,
   eventEntities,
   groupByDay,
   isDanger,
@@ -45,11 +47,11 @@ const pages = (...lists: ActivityEvent[][]): ActivityPages => ({
   pageParams: lists.map((_, i) => (i === 0 ? undefined : `c${i}`)),
 });
 
-function render(node: ReactNode, client: QueryClient) {
+function render(node: ReactNode, client: QueryClient, location = '/activity') {
   client.setQueryData(PROJECTS_KEY, [{ id: P, slug: 'shop', name: 'Shop' }]);
   return renderToString(
     <QueryClientProvider client={client}>
-      <StaticRouter location="/activity">{node}</StaticRouter>
+      <StaticRouter location={location}>{node}</StaticRouter>
     </QueryClientProvider>,
   );
 }
@@ -81,7 +83,9 @@ describe('activity screen (task 68)', () => {
     expect(html).toContain('Today');
     expect(html).toContain('Yesterday');
     expect(html.indexOf('Today')).toBeLessThan(html.indexOf('Yesterday'));
-    for (const t of ['task.done', 'run.failed', 'inbox.created']) expect(html).toContain(t);
+    // The type is a word, the raw name its tooltip (VM-2748).
+    for (const t of ['task.done', 'run.failed', 'inbox.created']) expect(html).toContain(`title="${t}"`);
+    for (const word of ['task', 'run', 'inbox']) expect(html).toContain(`>${word}</span>`);
     expect(html).toContain('Checkout flow done');
     expect(html).toContain('href="/projects/shop"');
     expect(html).toContain('>Shop<');
@@ -93,6 +97,33 @@ describe('activity screen (task 68)', () => {
     expect(html).toContain('Load older');
     for (const g of ACTIVITY_GROUPS) expect(html).toContain(g.label.replace('&', '&amp;'));
     expect(html).toContain('All projects');
+  });
+
+  it('a failed "Load older" keeps the rows with the error and Retry below; a failed first load has Retry (VM-2547)', () => {
+    const key = activityKey({ limit: 100, types: [] });
+    const failed = (rows: ActivityPages | undefined) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false, staleTime: Infinity } } });
+      if (rows) client.setQueryData(key, rows);
+      client
+        .getQueryCache()
+        .build(client, { queryKey: key })
+        .setState({
+          status: 'error',
+          error: new Error('Boom.'),
+          ...(rows ? { fetchMeta: { fetchMore: { direction: 'forward' } } } : {}),
+        });
+      return render(<ActivityPage />, client);
+    };
+    const older = failed(pages([ev({ type: 'task.done', summary: 'Checkout flow done' })]));
+    expect(older.indexOf('Checkout flow done')).toBeGreaterThan(-1);
+    expect(older.indexOf('Could not load older activity: Boom.')).toBeGreaterThan(older.indexOf('Checkout flow done'));
+    expect(older).toContain('>Retry</button>');
+    expect(older).not.toContain('>Load older</button>');
+    expect(older).not.toContain('Could not refresh');
+
+    const first = failed(undefined);
+    expect(first).toContain('Could not load activity: Boom.');
+    expect(first).toContain('>Retry</button>');
   });
 
   it('DANGER config rows are red; others are not', () => {
@@ -287,6 +318,38 @@ describe('activity filters (task 385)', () => {
   });
 });
 
+describe('activity filters in the address (VM-2545)', () => {
+  it('reads them; a value the page has not is any', () => {
+    const of = (q: string) => activityFilters(new URLSearchParams(q));
+    expect(of('')).toEqual({ type: 'all', project: '', actor: '', range: '' });
+    expect(of('type=task&project=shop&actor=owner&range=7d')).toEqual({
+      type: 'task',
+      project: 'shop',
+      actor: 'owner',
+      range: '7d',
+    });
+    expect(of('type=nope&actor=nope&range=nope')).toEqual({ type: 'all', project: '', actor: '', range: '' });
+  });
+
+  it('a page opened with filters shows them set and asks for those rows', () => {
+    const client = new QueryClient();
+    const types = ACTIVITY_GROUPS.find((g) => g.id === 'task')!.types;
+    client.setQueryData(
+      activityKey({ projectId: 'shop', types, actor: 'owner', limit: 100 }),
+      pages([ev({ type: 'task.updated', summary: 'task filtered in' })]),
+    );
+    const html = render(<ActivityPage />, client, '/activity?type=task&project=shop&actor=owner');
+    expect(html).toContain('task filtered in');
+    expect(html).toContain('Clear filters');
+    expect(html).toMatch(/<option value="shop" selected="">Shop</);
+    expect(html).toMatch(/<option value="owner" selected="">Owner</);
+    // A project the list has not is named, not shown as "All projects".
+    expect(render(<ActivityPage />, new QueryClient(), '/activity?project=gone')).toMatch(
+      /<option value="gone" selected="">gone</,
+    );
+  });
+});
+
 describe('summaries show short ids and readable failures (VM-1243)', () => {
   it('a chat request id and an integration id are short and mono, the full id in the title', () => {
     const client = new QueryClient();
@@ -305,6 +368,43 @@ describe('summaries show short ids and readable failures (VM-1243)', () => {
     expect(html).toContain(`chat request <span class="font-mono text-[0.92em]" title="${req}">w4tcqvac</span>`);
     expect(html).toContain(`created for integration <span class="font-mono text-[0.92em]" title="${integ}">`);
     expect(html).not.toContain('integration:');
+  });
+});
+
+describe('rows about something that is gone (VM-2546)', () => {
+  it('have no link: a deleted task, run or milestone and an unknown node', () => {
+    const task = { type: 'task.created', data: {}, task_id: 'T1' };
+    expect(activityLink(task, 'shop')?.label).toBe('task');
+    expect(activityLink({ ...task, gone: ['task'] }, 'shop')).toBeNull();
+    expect(activityLink({ ...task, type: 'task.deleted' }, 'shop')).toBeNull();
+    expect(activityLink({ type: 'run.ended', data: {}, run_id: 'R1', gone: ['run'] }, 'shop')).toBeNull();
+    const milestone = { type: 'milestone.updated', data: { id: 'M1' } };
+    expect(activityLink({ ...milestone, gone: ['milestone'] }, 'shop')).toBeNull();
+    // A run outlives its task: the row still opens the run.
+    expect(
+      activityLink({ type: 'run.ended', data: {}, run_id: 'R1', task_id: 'T1', gone: ['task'] }, 'shop')?.label,
+    ).toBe('run');
+    const node = { type: 'node.joined', data: {}, node_id: 'N1' };
+    expect(activityLink(node, undefined, false, new Set(['N2']))).toBeNull();
+    expect(activityLink(node, undefined, false, new Set(['N1']))?.href).toBe('/nodes/N1');
+  });
+
+  it('name their project, in the trash or deleted; only events without one are global', () => {
+    const client = new QueryClient();
+    client.setQueryData([...PROJECTS_KEY, 'with-internal'], [{ id: P, slug: 'shop', name: 'Shop' }]);
+    client.setQueryData(trashKey, [{ id: 'P-TRASH', slug: 'hunt', name: 'Hunt Gone' }]);
+    const html = (project_id: string | null) => {
+      client.setQueryData(
+        activityKey({ limit: 100 }),
+        pages([ev({ type: 'task.created', summary: 'made', project_id })]),
+      );
+      return render(<ActivityFeed />, client);
+    };
+    expect(html('P-TRASH')).toMatch(/<span title="Hunt Gone"[^>]*>Hunt Gone<\/span>/);
+    expect(html('P-TRASH')).not.toContain('global');
+    expect(html('P-PURGED')).toContain('>deleted project</span>');
+    expect(html(null)).toMatch(/>global<\/span>/);
+    expect(html(P)).toContain('href="/projects/shop"');
   });
 });
 
@@ -370,12 +470,32 @@ describe('entity values link (VM-2161)', () => {
 });
 
 describe('Recent activity in simple mode (VM-2204)', () => {
-  it('drops system-domain events, keeps work events', () => {
-    for (const type of ['probe.session', 'config.changed', 'node.status', 'integration.health', 'doctor.completed'])
-      expect(shownInSimple({ type }), type).toBe(false);
-    for (const type of ['auth.login', 'preferences.changed']) expect(shownInSimple({ type }), type).toBe(false);
-    for (const type of ['task.created', 'run.ended', 'inbox.created', 'milestone.done'])
-      expect(shownInSimple({ type }), type).toBe(true);
+  it('asks the master for its rows without the system domains; the expert feed asks for all (VM-2505)', () => {
+    const client = new QueryClient();
+    client.setQueryData(
+      activityKey({ limit: 8, without: SIMPLE_HIDDEN_DOMAINS }),
+      pages([ev({ type: 'milestone.done', summary: 'M1 finished' })]),
+    );
+    client.setQueryData(activityKey({ limit: 8 }), pages([ev({ type: 'config.changed', summary: 'mode switched' })]));
+    const simple = render(<ActivityFeed compact simple />, client);
+    expect(simple).toContain('M1 finished');
+    expect(simple).not.toContain('mode switched');
+    expect(render(<ActivityFeed compact />, client)).toContain('mode switched');
+  });
+
+  it('the Dashboard feed asks the master to leave backups out, in a feed of its own (VM-2817)', () => {
+    const client = new QueryClient();
+    client.setQueryData(
+      activityKey({ limit: 8 }),
+      pages([ev({ type: 'job.finished', summary: 'job backup succeeded' })]),
+    );
+    client.setQueryData(
+      activityKey({ limit: 8, withoutJobs: ['backup'] }),
+      pages([ev({ type: 'milestone.done', summary: 'M1 finished' })]),
+    );
+    const html = render(<ActivityFeed compact withoutJobs={['backup']} />, client);
+    expect(html).toContain('M1 finished');
+    expect(html).not.toContain('job backup');
   });
 
   it('a row: no type chip and no actor in simple mode; the sentence and its link stay', () => {
@@ -388,10 +508,33 @@ describe('Recent activity in simple mode (VM-2204)', () => {
           </ul>
         </StaticRouter>,
       );
-    expect(html(false)).toContain('>task.created<');
+    expect(html(false)).toContain('>task</span>');
+    expect(html(false)).toContain('title="task.created"');
     expect(html(false)).toContain('admin:local');
-    expect(html(true)).not.toContain('>task.created<');
+    expect(html(true)).not.toContain('>task</span>');
+    expect(html(true)).not.toContain('title="task.created"');
     expect(html(true)).not.toContain('admin:local');
     for (const h of [html(true), html(false)]) expect(h).toContain('created');
+  });
+});
+
+describe('the row says the type as a word and leaves out the usual actors (VM-2748)', () => {
+  it('maps raw types to words; owner and system stay in the tooltip of the time', () => {
+    expect(
+      ['preferences.changed', 'config.changed', 'integration.health', 'chat_request.done'].map(activityWord),
+    ).toEqual(['settings', 'settings', 'integration', 'chat']);
+    const row = (actor: string) =>
+      renderToString(
+        <StaticRouter location="/">
+          <ul>
+            <ActivityRow ev={ev({ type: 'job.finished', summary: 'done', actor })} />
+          </ul>
+        </StaticRouter>,
+      );
+    for (const actor of ['owner', 'system']) {
+      expect(row(actor)).not.toContain(`>${actor}<`);
+      expect(row(actor)).toContain(` · ${actor}"`);
+    }
+    expect(row('controller:shop')).toContain('>controller<');
   });
 });

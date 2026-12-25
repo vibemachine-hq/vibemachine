@@ -32,11 +32,12 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { PHONE_BAR_ROW, PhoneBar } from '../shell/phoneBar.js';
 import { sidebarProjects, useOpenInboxByProject } from '../shell/SidebarProjects.js';
+import { useCopied } from '../ui/clipboard.js';
 import { recentProjects, usePinnedIds, usePins } from '../ui/pins.js';
 import { resetMainScroll, riseIn } from '../ui/motion.js';
 import { useProjects } from '../ui/projects.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../ui/Sheet.js';
-import type { StartMode } from './board/StartRun.js';
+import { START_RUN_LABEL, type StartMode } from './board/StartRun.js';
 import { projectTabs, visibleTabs, type ProjectTabItem } from './ProjectPage.js';
 import { useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
@@ -209,6 +210,25 @@ export function ProjectPhoneBar({
   );
 }
 
+/** The bar while the project loads (VM-2815): back and the title from the start, in the same places; no menus yet. */
+export function ProjectPhoneBarLoading({ slug, rest, section }: { slug: string; rest: string; section: string }) {
+  const back = backTarget(slug, rest);
+  return (
+    <PhoneBar>
+      <div className={PHONE_BAR_ROW} data-testid="project-head">
+        <Link to={back.to} aria-label={back.label} title={back.label} className={ICON_BUTTON}>
+          <ArrowLeft size={20} strokeWidth={1.8} aria-hidden="true" />
+        </Link>
+        <h1 className="sr-only">{`${slug} · ${section}`}</h1>
+        <div aria-hidden="true" className="flex h-11 min-w-0 flex-1 flex-col justify-center px-1 leading-tight">
+          <span className="truncate text-[15px] font-[650]">{slug}</span>
+          <span className="truncate text-[12px] font-semibold">{section}</span>
+        </div>
+      </div>
+    </PhoneBar>
+  );
+}
+
 /** Section sheet (design VM-1598 Q1): the project's sections with their counts, then a switch to other projects. */
 function SectionSheet({
   project,
@@ -323,7 +343,7 @@ export interface MenuRun {
   reason?: string | undefined;
   modes: readonly { mode: StartMode; label: string; hint: string }[];
   onRun: (mode: StartMode) => void;
-  /** Choose task, node…; null in simple mode (VM-1779: no placement). */
+  /** Start a run…; null in simple mode (VM-1779: no placement). */
   onChoose: (() => void) | null;
 }
 
@@ -342,7 +362,7 @@ export interface MenuPause {
 
 /**
  * The project menu sheet's body (design VM-1598 "Project menu (⋮)"): Run now ▾ and Pause ▾ as big buttons — each opens
- * its choices in the sheet (every mode and "Choose task, node…"; Pause now / Pause after cycle) — then Search,
+ * its choices in the sheet (every mode and "Start a run…"; Pause now / Pause after cycle) — then Search,
  * Rename…, Pin, Copy link and Project settings as rows.
  */
 export function ProjectMenuBody({
@@ -357,12 +377,13 @@ export function ProjectMenuBody({
   close: () => void;
   run: MenuRun | null;
   pause: MenuPause | null;
-  onRename: () => void;
+  /** Null = no Rename (a project in the trash). */
+  onRename: (() => void) | null;
   /** More buttons in the action row (a workshop's Promote…). */
   extra?: ReactNode;
 }) {
   const [view, setView] = useState<'main' | 'run' | 'pause'>('main');
-  const [copied, setCopied] = useState(false);
+  const [copied, copy] = useCopied();
   const pauseWords = pauseChoices(useKitMode() === 'simple', pause?.draining ?? false, 'bar');
   const pins = usePins();
   const base = `/projects/${encodeURIComponent(project.slug)}`;
@@ -403,7 +424,7 @@ export function ProjectMenuBody({
               act(() => run.onRun(m.mode)),
             ),
           )}
-          {run.onChoose ? choice('Choose task, node…', 'mode, task, node, overcommit', act(run.onChoose)) : null}
+          {run.onChoose ? choice(START_RUN_LABEL, 'choose mode, task and node', act(run.onChoose)) : null}
         </div>
       </>
     );
@@ -464,25 +485,18 @@ export function ProjectMenuBody({
       <Link to="/search" onClick={close} className={SHEET_ROW}>
         <Search size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" /> Search
       </Link>
-      <button type="button" onClick={act(onRename)} className={SHEET_ROW}>
-        <Pencil size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" /> Rename…
-      </button>
+      {onRename ? (
+        <button type="button" onClick={act(onRename)} className={SHEET_ROW}>
+          <Pencil size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" /> Rename…
+        </button>
+      ) : null}
       {pinnable ? (
         <button type="button" aria-pressed={pinned} onClick={act(() => pins.toggle(project.id))} className={SHEET_ROW}>
           <Pin size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" />
           {pinned ? 'Unpin from the sidebar' : 'Pin to the sidebar'}
         </button>
       ) : null}
-      <button
-        type="button"
-        onClick={() => {
-          void navigator.clipboard?.writeText(`${location.origin}${base}`).then(
-            () => setCopied(true),
-            () => setCopied(false),
-          );
-        }}
-        className={SHEET_ROW}
-      >
+      <button type="button" onClick={() => copy(`${location.origin}${base}`)} className={SHEET_ROW}>
         <Link2 size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" />
         <span className="flex-1">{copied ? 'Copied' : 'Copy link'}</span>
       </button>

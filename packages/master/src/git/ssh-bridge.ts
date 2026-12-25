@@ -184,6 +184,56 @@ export interface SshServeOptions {
 export class SshBridge {
   constructor(private readonly opts: SshBridgeOptions) {}
 
+  /** Opens one SSH channel with the repo's key and pinned host keys only; `cleanup` removes the key file after it. */
+  private start(
+    up: SshUpstream,
+    target: NonNullable<ReturnType<typeof sshTarget>>,
+    command: string,
+    extraEnv: NodeJS.ProcessEnv = {},
+  ): { child: ChildProcess; cleanup: () => void } {
+    const dir = join(this.opts.dir, randomBytes(8).toString('hex'));
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const keyFile = join(dir, 'id_deploy');
+    const knownFile = join(dir, 'known_hosts');
+    const material = openSshPrivateKey(up.key);
+    writeFileSync(keyFile, material.endsWith('\n') ? material : `${material}\n`, { mode: 0o600 });
+    writeFileSync(knownFile, up.knownHosts, { mode: 0o600 });
+    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, ...extraEnv };
+    const argv = sshArgv(target, keyFile, knownFile, command);
+    const child = (this.opts.spawnSsh ?? ((a, e) => spawn('ssh', [...a], { env: e, stdio: 'pipe' })))(argv, env);
+    return { child, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  }
+
+  /**
+   * Runs a short command on the remote and returns its output, at most 64 KiB (VM-2888: `git-lfs-authenticate`).
+   * `code` is ssh's: 255 = ssh itself failed, null = it was ended (after 30 s) or never started.
+   */
+  async run(up: SshUpstream, command: string): Promise<{ code: number | null; out: string }> {
+    const target = sshTarget(up.remote);
+    if (!target) return { code: null, out: '' };
+    const { child, cleanup } = this.start(up, target, command);
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end();
+    let out = '';
+    let stderr = '';
+    child.stdout?.on('data', (d: Buffer) => {
+      if (out.length < 65_536) out += d.toString();
+    });
+    child.stderr?.on('data', (d: Buffer) => {
+      if (stderr.length < 8192) stderr += d.toString();
+    });
+    const timer = setTimeout(() => child.kill('SIGTERM'), 30_000);
+    timer.unref?.();
+    const code = await new Promise<number | null>((resolve) => {
+      child.once('close', resolve);
+      child.once('error', () => resolve(null));
+    });
+    clearTimeout(timer);
+    cleanup();
+    if (code !== 0 && HOST_KEY_FAILURE.test(stderr)) this.opts.onHostKeyFailure?.(up.remote);
+    return { code, out };
+  }
+
   serve(
     request: FastifyRequest,
     reply: FastifyReply,
@@ -198,21 +248,13 @@ export class SshBridge {
       options.done?.(false, 'not an SSH remote');
       return Promise.resolve(void reply.code(502).type('text/plain; charset=utf-8').send('not an SSH remote\n'));
     }
-    const dir = join(this.opts.dir, randomBytes(8).toString('hex'));
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const keyFile = join(dir, 'id_deploy');
-    const knownFile = join(dir, 'known_hosts');
-    const material = openSshPrivateKey(up.key);
-    writeFileSync(keyFile, material.endsWith('\n') ? material : `${material}\n`, { mode: 0o600 });
-    writeFileSync(knownFile, up.knownHosts, { mode: 0o600 });
     const proto = String(request.headers['git-protocol'] ?? '');
-    const env: NodeJS.ProcessEnv = {
-      PATH: process.env.PATH ?? '/usr/bin:/bin',
-      HOME: dir,
-      ...(GIT_PROTOCOL.test(proto) ? { GIT_PROTOCOL: proto } : {}),
-    };
-    const argv = sshArgv(target, keyFile, knownFile, remoteCommand(service, target.path));
-    const child = (this.opts.spawnSsh ?? ((a, e) => spawn('ssh', [...a], { env: e, stdio: 'pipe' })))(argv, env);
+    const { child, cleanup } = this.start(
+      up,
+      target,
+      remoteCommand(service, target.path),
+      GIT_PROTOCOL.test(proto) ? { GIT_PROTOCOL: proto } : {},
+    );
     // The service may exit before it read everything we write (an advertisement's flush, v0 rounds, a remote that fails
     // early): EPIPE on its stdin is not an error of the bridge (VM-1158); the exit code reports the failure.
     child.stdin?.on('error', () => undefined);
@@ -227,7 +269,6 @@ export class SshBridge {
         resolve(null);
       });
     });
-    const cleanup = () => rmSync(dir, { recursive: true, force: true });
     void exited.then(cleanup, cleanup);
     reply.hijack();
     const res = reply.raw;

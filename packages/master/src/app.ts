@@ -10,6 +10,7 @@ import {
   DEFAULT_CONFIG,
   MASTER_LOG_KEEP_LINES,
   PROTOCOL_VERSION,
+  accountLimitedUntil,
   buildIdent,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
@@ -28,6 +29,7 @@ import {
   type InboxItem,
   type Job,
   type MasterUpdate,
+  CALL_CONTEXT_HEADER,
   CONFIRM_HEADER,
   type OpenApiDocument,
   type Node,
@@ -49,8 +51,13 @@ import {
   isSideMode,
   publishedImage,
   masterUpdateHowTo,
+  configModeOf,
+  type Account,
   effectiveRunProfile,
   runProfileKey,
+  healthEpisode,
+  withHealthEpisode,
+  RUN_STATUSES,
 } from '@vibem/shared';
 import { RegistryService } from './registry/service.js';
 import { NODE_UPDATE_JOB, NodeUpdates, publishedNodeRefs } from './nodes/node-update.js';
@@ -118,6 +125,7 @@ import { registerNativeBundleRoutes } from './api/native-bundles.js';
 import { readArtifact, taskFilesLoader } from './runs/task-files.js';
 import { UploadStore } from './runs/uploads.js';
 import {
+  PREVIEW_HOST,
   PreviewSessions,
   registerPreviewHosts,
   registerPreviewRoutes,
@@ -149,6 +157,7 @@ import { CiWorkflowRuns } from './git/ci-workflow-runs.js';
 import { sweepConfigLayers } from './config/migrate.js';
 import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
+import { serverEnvironment } from './server-environment.js';
 import { StorageMeter } from './storage-meter.js';
 import { StorageUseService } from './storage-use.js';
 import { registerAccountRoutes } from './api/accounts.js';
@@ -238,8 +247,13 @@ import { renameInConfig, swapSecretSettings } from './config/rename-refs.js';
 import { renameInLayers, type ConfigRef } from './config/refs.js';
 import { clearDeletedRefs } from './config/cleanup.js';
 import { gcRunner, JobService } from './jobs/index.js';
+import { FolderImporter } from './projects/folder-import.js';
 import { registerProjectRoutes } from './api/projects.js';
-import { registerProjectArchiveRoutes, registerSettingsArchiveRoutes } from './api/project-archive.js';
+import {
+  registerFolderImportRoute,
+  registerProjectArchiveRoutes,
+  registerSettingsArchiveRoutes,
+} from './api/project-archive.js';
 import { SettingsArchiver } from './config/settings-archive.js';
 import { ProjectExporter } from './projects/export.js';
 import { ConfigSync } from './projects/config-sync.js';
@@ -263,6 +277,7 @@ import {
   AutomationService,
   automationFailureItems,
   failureCount,
+  failureKey,
   type AutomationActions,
 } from './automations/index.js';
 import { registerScheduleRoutes } from './api/schedules.js';
@@ -270,7 +285,7 @@ import { registerPipelineHooks, registerPipelineRoutes } from './api/pipelines.j
 import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './pipelines/executor.js';
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
-import { pipelineSecretUses, renamePipelineSecret } from './pipelines/secret-uses.js';
+import { pipelineExternalRefs, pipelineSecretUses, renamePipelineSecret } from './pipelines/secret-uses.js';
 import type { PipelineTargets } from './pipelines/targets.js';
 import { KubernetesTarget } from './pipelines/targets/kubernetes.js';
 import { PortainerTarget } from './pipelines/targets/portainer.js';
@@ -311,7 +326,7 @@ import { AuthService, BrowserGuard, LiveLogins, registerAuth, TokenService } fro
 import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
-import { HttpError, installErrorHandlers } from './errors.js';
+import { HttpError, installErrorHandlers, routerErrorBody } from './errors.js';
 import type {
   Config,
   ExtensionRegistry,
@@ -322,6 +337,7 @@ import type {
 } from '@vibem/shared';
 import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
+import { moveLoopbackRemotes } from './git/builtin-remotes.js';
 import { dataMigrationRecords } from './db/data-migrations.js';
 import { INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from './integrations/legacy.js';
 import { legacyBridge, type LegacyBridge } from './integrations/legacy-bridge.js';
@@ -339,6 +355,7 @@ import {
 } from './git/read-proxy.js';
 import { GitProxyLimiter } from './git/proxy-limiter.js';
 import { GitProxyTracer } from './git/proxy-trace.js';
+import { LfsUpstream } from './git/lfs-upstream.js';
 import { SshBridge, type SshUpstream } from './git/ssh-bridge.js';
 import { httpReceivePackProbe, sshLsRemote, sshReceivePackProbe } from './git/poll.js';
 import type { ReceivePackProbe } from './git/repo-access.js';
@@ -385,6 +402,7 @@ import {
 } from './observability/index.js';
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService, type TaskActor } from './tasks/index.js';
+import { DocumentReviews } from './tasks/document-review.js';
 import { unclaimedReview } from './tasks/test-scope.js';
 import { isVariant } from './tasks/design-variants.js';
 import {
@@ -392,7 +410,9 @@ import {
   redactExceptSecretInputs,
   SECRET_INPUT_FIELDS,
   CREDENTIAL_BODY_ROUTES,
+  OWNER_SNIPPET_FIELDS,
   secretRenamedTo,
+  vaultByFormerNames,
   SecretVault,
   SessionSecrets,
 } from './secrets/index.js';
@@ -447,6 +467,7 @@ import { provisionAgentState, ProvisionSessionService } from './nodes/provision-
 import { SessionWakeups, WAKEUP_TICK_MS } from './runs/wakeups.js';
 import { keptMoveAllowed, LimitedSessions, LIMIT_RESUME_TICK_MS } from './runs/limit-resume.js';
 import { claimIds } from './tasks/claims.js';
+import type { RequestAddress } from './nodes/bootstrap-url.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
@@ -488,7 +509,7 @@ import {
   type TranscriptStore,
 } from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
-import { registerWebUi, webBuildReader } from './web.js';
+import { isPagePath, registerWebUi, sendWebEntry, webBuildReader } from './web.js';
 import { registerFileRoutes } from './api/files.js';
 import { registerVibemMcp } from './api/vibem-mcp.js';
 import { noNodeFits, runResources } from './runs/resources.js';
@@ -501,10 +522,10 @@ import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
 import { queueVulnScans, VULN_SCAN_JOB, vulnScanRunner } from './security/vuln-scan.js';
 import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } from './git/merge-scan.js';
-import { MasterDownItems, watchdogConfig, watchdogTarget } from './inbox/master-down.js';
+import { MasterDownItems, watchdogChannel, watchdogConfig, watchdogTargets } from './inbox/master-down.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
-import { LimitPolicy } from './accounts/limits.js';
+import { keptLimitText, LimitPolicy } from './accounts/limits.js';
 import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js';
 
 /** Workshop sleep sweep interval (task 441). */
@@ -514,8 +535,22 @@ const GC_FIRST_MS = 3600_000;
 const GC_INTERVAL_MS = 24 * 3600_000;
 const BACKUP_FIRST_MS = 10 * 60_000;
 const BACKUP_CHECK_MS = 3600_000;
+/** The headers of every answer: its ids (SPEC §17.9) and the browser hardening. */
+function commonHeaders(reply: FastifyReply, ctx: Correlation): void {
+  reply.header('x-request-id', ctx.request_id);
+  reply.header('traceparent', formatTraceparent(ctx));
+  // Browser hardening (task 241): never framed (clickjacking of an auto-login address), no MIME sniffing, no
+  // cross-origin referrers. The full CSP comes with the web UI (M4).
+  reply.header('x-frame-options', 'DENY');
+  reply.header('content-security-policy', "frame-ancestors 'none'");
+  reply.header('x-content-type-options', 'nosniff');
+  reply.header('referrer-policy', 'same-origin');
+}
+
 /** How often a closing server ends connections that went idle after closing started (VM-331). */
 const CLOSE_REAP_MS = 50;
+/** How long a stop waits for approved calls the master is executing (VM-2297). */
+const CONFIRMATION_DRAIN_MS = 3000;
 
 export interface AppDeps {
   env: MasterEnv;
@@ -757,6 +792,24 @@ export async function buildApp({
     // first untrusted hop, never a client-supplied value from an untrusted peer.
     trustProxy: env.trustedProxies.length > 0 ? env.trustedProxies : false,
     bodyLimit: 5 * 1024 * 1024,
+    // An address the router cannot read (`/nodes/%E0%A4%A`) ends here, before routes and hooks (VM-2566): a page address
+    // gets the app, which shows its not-found page; anything else the API error format.
+    frameworkErrors: (err, request, rawReply) => {
+      const reply = rawReply as unknown as FastifyReply; // typed for the route generics otherwise
+      commonHeaders(reply, correlationOf.get(request.raw) ?? correlationFromHeaders(request.headers));
+      const refuse = () => {
+        const { status, body } = routerErrorBody(err);
+        void reply.code(status).send(body);
+      };
+      const page =
+        webRoot !== null &&
+        err.code === 'FST_ERR_BAD_URL' &&
+        request.method === 'GET' &&
+        !PREVIEW_HOST.test(request.headers.host ?? '') &&
+        isPagePath(request.url.split('?')[0]!, API_PREFIX);
+      if (page) sendWebEntry(webRoot, reply).catch(refuse);
+      else refuse();
+    },
     // Bracket nesting for list filters (`filter[status][ne]=done`, SPEC §17.21).
     routerOptions: { querystringParser: parseQueryString },
     // Fastify's built-in request log writes `req.url` verbatim; ours redacts query secrets (task 116).
@@ -799,14 +852,7 @@ export async function buildApp({
   });
   app.addHook('onRequest', (request, reply, done) => {
     const ctx = correlationOf.get(request.raw) ?? correlationFromHeaders(request.headers);
-    reply.header('x-request-id', ctx.request_id);
-    reply.header('traceparent', formatTraceparent(ctx));
-    // Browser hardening (task 241): never framed (clickjacking of an auto-login address), no MIME sniffing, no
-    // cross-origin referrers. The full CSP comes with the web UI (M4).
-    reply.header('x-frame-options', 'DENY');
-    reply.header('content-security-policy', "frame-ancestors 'none'");
-    reply.header('x-content-type-options', 'nosniff');
-    reply.header('referrer-policy', 'same-origin');
+    commonHeaders(reply, ctx);
     withCorrelation(ctx, done);
   });
   app.addHook('onResponse', (request, reply, done) => {
@@ -1007,9 +1053,8 @@ export async function buildApp({
   }
   // Inline secrets (task VM-65): pasted values become auto-named vault secrets; users register as `used_by` sources.
   // A rename (task VM-105) moves every reference below in one transaction; former names resolve via the audit log.
-  const inlineSecrets = secretVault
-    ? new InlineSecrets(secretVault, bus, db ? secretRenamedTo(db.repos) : undefined)
-    : undefined;
+  const renamedSecret = db ? secretRenamedTo(db.repos) : undefined;
+  const inlineSecrets = secretVault ? new InlineSecrets(secretVault, bus, renamedSecret) : undefined;
   if (inlineSecrets && db) {
     inlineSecrets.addSource(
       function* () {
@@ -1085,7 +1130,7 @@ export async function buildApp({
         ...(secretVault ? { vault: secretVault } : {}),
         ...(inlineSecrets ? { inline: inlineSecrets } : {}),
         ...(bus ? { events: bus } : {}),
-        redact: (text) => redactor.redactString(text),
+        redact: (text, own, mask) => redactor.redactString(text, own, mask),
         healthMinutes: () => {
           try {
             return resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.integrations
@@ -1131,6 +1176,7 @@ export async function buildApp({
     inlineSecrets.addSource(
       () => integrationService.secretRefs(),
       (from, to) => integrationService.renameSecret(from, to),
+      () => integrationService.storedExternalRefs(),
     );
   }
   // Legacy mirror (SPEC §17.44.8, task VM-819): once the integrations migration is applied, the integration rows
@@ -1168,11 +1214,16 @@ export async function buildApp({
       done();
     });
     if (bus) {
-      const off = bus.subscribe((event) => {
+      const off = bus.subscribe((envelope) => {
+        // Most of these types travel as `activity`.
+        const event = eventOf(envelope);
+        const moved = event.type === 'project.updated' && (event.data.fields as string[] | undefined);
         if (
           /^account\.(created|updated|deleted|renamed)$|^accounts\.wipe$|^config\.changed$|^git_provider\./.test(
             event.type,
-          )
+          ) ||
+          // A project on another git provider: its `repo_host` role follows (VM-2327).
+          (moved && moved.includes('git_provider'))
         ) {
           mirror();
         }
@@ -1188,7 +1239,7 @@ export async function buildApp({
           vault: secretVault,
           ...(bus ? { events: bus } : {}),
           ...(inlineSecrets ? { usedSecrets: () => inlineSecrets.uses() } : {}),
-          redact: (text) => redactor.redactString(text),
+          redact: (text, own, mask) => redactor.redactString(text, own, mask),
           now,
         })
       : undefined;
@@ -1256,7 +1307,7 @@ export async function buildApp({
           ...(gitProviders ? { legacyGit: (name: string) => gitProviders.get(name) } : {}),
           projectGitName: (projectId: string) => {
             try {
-              return projectGit.forProject(projectId).name;
+              return projectGit.nameFor(projectId);
             } catch {
               return undefined;
             }
@@ -1389,6 +1440,11 @@ export async function buildApp({
   // whenever the master hosts repos, also when another provider is the default.
   const builtinGit = git ?? registry.get('git', 'builtin');
   if (builtinGit instanceof BuiltinGitProvider) {
+    // Repos made while the master only knew its loopback address follow it to the real one (VM-2906).
+    const moved = db ? moveLoopbackRemotes(db.repos.repos, builtinGit, env.port) : [];
+    if (moved.length) {
+      app.log.info({ repos: moved.map((r) => r.remote) }, 'built-in repos moved from a loopback clone URL');
+    }
     // Pushes to built-in repos publish repo.pushed / repo.tagged like provider webhooks (VM-1128).
     const onPush: OnBuiltinPush | undefined = db
       ? (name, updates) => {
@@ -1838,10 +1894,14 @@ export async function buildApp({
       }
     }
     app.addHook('onReady', async () => jobs.start());
+    // Before the wait for requests in flight (VM-2415): a closing master starts no more jobs. Again at the end for a job
+    // such a request started (`startNow`).
+    app.addHook('preClose', async () => jobs.stop());
     app.addHook('onClose', async () => jobs.stop());
   }
   if (nodeUpdateJobs) {
     app.addHook('onReady', async () => nodeUpdateJobs.start());
+    app.addHook('preClose', async () => nodeUpdateJobs.stop());
     app.addHook('onClose', async () => nodeUpdateJobs.stop());
   }
   app.decorate('jobs', jobs);
@@ -1883,6 +1943,13 @@ export async function buildApp({
               app.log.warn({ err }, 'host key item could not be created');
             }
           }),
+        settle: (item) => {
+          try {
+            inboxService?.resolve(item, { kind: 'controller', actor: 'system' });
+          } catch (err) {
+            app.log.warn({ err }, 'host key item could not be closed');
+          }
+        },
         log: (msg) => app.log.warn(msg),
       })
     : undefined;
@@ -1987,6 +2054,13 @@ export async function buildApp({
                 dir: join(env.dataDir, 'ssh-mirror'),
                 onHostKeyFailure: (remote: string) => sshHostKeyFailure(remote),
               },
+              // Their Git LFS server is the one `git-lfs-authenticate` names (VM-2967).
+              lfs: new LfsUpstream((up, command) =>
+                new SshBridge({
+                  dir: join(env.dataDir, 'ssh-bridge'),
+                  onHostKeyFailure: (remote) => sshHostKeyFailure(remote),
+                }).run(up, command),
+              ),
             }
           : {}),
       }),
@@ -2426,13 +2500,37 @@ export async function buildApp({
     );
     // Pipelines (task VM-2190): step credentials, secret headers, `secrets` and webhook trigger keys.
     inlineSecrets.addSource(
-      () => pipelineSecretUses(db.repos.pipelines.list(), (id) => db.repos.projects.get(id)?.slug),
+      () => pipelineSecretUses(db.repos.pipelines.list(), (id) => db.repos.projects.get(id)?.slug, renamedSecret),
       (from, to) => {
         for (const p of db.repos.pipelines.list()) {
           const next = renamePipelineSecret(p, from, to);
           if (next) db.repos.pipelines.update(p.id, next);
         }
       },
+      () => db.repos.pipelines.list().flatMap(pipelineExternalRefs),
+    );
+    // Node env vars (VM-1221, VM-2445); their external refs follow a rename of their integration (VM-2322).
+    inlineSecrets.addSource(
+      function* () {
+        for (const n of db.repos.nodes.list()) {
+          for (const e of n.env ?? []) {
+            if (!e.secret || parseExternalSecretRef(e.secret)) continue;
+            yield {
+              secret: e.secret,
+              kind: 'node_env',
+              id: `${n.name}/${e.name}`,
+              label: `env ${e.name} of node ${n.name}`,
+            };
+          }
+        }
+      },
+      (from, to) => {
+        for (const n of db.repos.nodes.list()) {
+          if (!n.env?.some((e) => e.secret === from)) continue;
+          db.repos.nodes.update(n.id, { env: n.env.map((e) => (e.secret === from ? { ...e, secret: to } : e)) });
+        }
+      },
+      () => db.repos.nodes.list().flatMap((n) => (n.env ?? []).flatMap((e) => (e.secret ? [e.secret] : []))),
     );
   }
   // Automation scripts (task 356): built once the node service exists; the session secrets and the automation service
@@ -2566,7 +2664,7 @@ export async function buildApp({
                         const { secret_env } = runNodeMounts(node, {
                           projectId: r.project_id,
                           projectSlug: project?.slug,
-                          mode: r.mode,
+                          mode: configModeOf(r.mode),
                         });
                         for (const e of secret_env) {
                           try {
@@ -2654,7 +2752,7 @@ export async function buildApp({
                         ? runNodeMounts(node, {
                             projectId: row.project_id,
                             projectSlug: db.repos.projects.get(row.project_id)?.slug,
-                            mode: row.mode,
+                            mode: configModeOf(row.mode),
                           })
                             .secret_env.map((e) => e.secret)
                             .filter((ref) => parseExternalSecretRef(ref) !== null)
@@ -2684,6 +2782,7 @@ export async function buildApp({
               }
             : {}),
           onError: (err) => app.log.error({ err }, 'node channel error'),
+          onRejected: (entry) => app.log.warn(entry, 'rejected node message'),
         })
       : undefined;
   // stdio MCP servers of integrations run in node sidecars (VM-1058); integration writes stop the ones switched off.
@@ -2834,7 +2933,19 @@ export async function buildApp({
       })
     : undefined;
   // Usage-limit policy (task 50): wait past max_hours / ask / owner-chosen fallback.
-  const limitPolicy = db ? new LimitPolicy({ repos: db.repos, ...(bus ? { events: bus } : {}), now }) : undefined;
+  const limitPolicy = db
+    ? new LimitPolicy({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        ...(accountService
+          ? {
+              servesMode: (account: Account, mode: Run['mode']) =>
+                accountService.servesMode(account, configModeOf(mode)),
+            }
+          : {}),
+        now,
+      })
+    : undefined;
   // Progress and stall detection after every run (task 49); the inbox item is created once the inbox exists.
   const stallMonitor = db
     ? new StallMonitor({
@@ -3018,7 +3129,12 @@ export async function buildApp({
           ),
         ...(pacingHold ? { pacing: (project: Project) => pacingHold(project.id) } : {}),
         ...(limitPolicy
-          ? { limitFallback: (project: Project, provider: Provider) => limitPolicy.fallbackAllowed(project, provider) }
+          ? {
+              limitFallback: (project: Project, provider: Provider) => limitPolicy.fallbackAllowed(project, provider),
+              // A run kept on its limit does not end (VM-2328): the owner is asked now.
+              onLimitKept: (run: Run) =>
+                void limitPolicy.afterRun({ ...run, status: 'limited', reason: keptLimitText(run.reason ?? '') }),
+            }
           : {}),
         ...(budgetMonitor ? { budgetHold: (project: Project) => budgetMonitor.holdMessage(project) } : {}),
         ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
@@ -3034,7 +3150,10 @@ export async function buildApp({
       ask: async (run, text, itemId) => {
         const project = repos.projects.get(run.project_id);
         if (!project) throw new Error('project not found');
-        const sent = await runService.controllerSend(project, text, 'system', [], { item_id: itemId });
+        const sent = await runService.controllerSend(project, text, 'system', [], {
+          item_id: itemId,
+          hold_if_unavailable: 'starting',
+        });
         if (!sent.run && !sent.queued) throw new Error('no Controller session could take it');
       },
       tell: (run, text) => runService.steer(run, text, 'system'),
@@ -3080,6 +3199,10 @@ export async function buildApp({
   // The credential of a generic remote for a node-side merge (task 333): like session secrets, only over TLS/loopback.
   const mergeCredentials = (repo: Repo, nodeId: string): { username: string; password: string } | null => {
     if (!repo.credential || !secretVault) return null;
+    // Without a connection nothing is known about the channel: the node is away, not insecure (VM-2265).
+    if (nodeService && !nodeService.connected(nodeId)) {
+      throw HttpError.conflict('the node is not connected', { reason: 'node_unavailable' });
+    }
     if (nodeService && !nodeService.channelSecure(nodeId) && env.nodeSecretsInsecure !== true) {
       throw new HttpError(
         403,
@@ -3131,6 +3254,8 @@ export async function buildApp({
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
   // The post-run merge queue (task 52); the scheduler asks it whether merges are in flight (VM-183).
   let runMerges: MergeService | undefined;
+  // Closes document-only tasks at review without a test run (VM-2736); set with the task service below.
+  let documentReviews: DocumentReviews | undefined;
   // Secret scan before every platform merge (task VM-1133, `security.secret_scan`).
   const mergeScan = db
     ? new MergeSecretScan({
@@ -3139,19 +3264,29 @@ export async function buildApp({
         gitFor: projectGit,
         ...(secretVault ? { vault: secretVault } : {}),
         cacheDir: join(env.dataDir, 'merge-scan-cache'),
+        // SSH remotes (VM-2314): fetched with the key and pinned host keys their merges use.
+        ...(deployKeys && knownHosts
+          ? {
+              sshSource: (repo: Repo) => sshUpstreamOf(repo),
+              ssh: { dir: join(env.dataDir, 'ssh-merge'), onHostKeyFailure: sshHostKeyFailure },
+            }
+          : {}),
         // An owner-only item with the actions; created after the merge's own events.
-        block: ({ project_id, title, context }) =>
+        block: ({ project_id, title, context }, raised) =>
           queueMicrotask(() => {
             try {
-              inboxService?.raiseInternalApproval({
-                projectId: project_id,
-                title,
-                context,
-                actor: 'system',
-                gate: MERGE_SCAN_GATE,
-                options: MERGE_SCAN_OPTIONS,
-                urgency: 'urgent',
-              });
+              inboxService?.raiseInternalApproval(
+                {
+                  projectId: project_id,
+                  title,
+                  context,
+                  actor: 'system',
+                  gate: MERGE_SCAN_GATE,
+                  options: MERGE_SCAN_OPTIONS,
+                  urgency: 'urgent',
+                },
+                (item) => raised(item.id),
+              );
             } catch (err) {
               app.log.warn({ err }, 'merge scan item could not be created');
             }
@@ -3283,6 +3418,8 @@ export async function buildApp({
                   branchPaths: (repo: Repo, branch: string) => mergeScan.branchPaths(repo, branch),
                 }
               : {}),
+            // Document-only tasks close once their work is merged (VM-2736).
+            onSettled: (runId: string) => documentReviews?.afterRun(runId),
             // The project's pre-merge gate (VM-1696/VM-1702), read per merge.
             preGate: (projectId: string) => projectConfigOf(db.repos, projectId).merge.pre_gate,
             // A run that worked on untrusted input waits for the owner (VM-856): an owner-only card.
@@ -3327,6 +3464,7 @@ export async function buildApp({
                     credentials: mergeCredentials(repo, run.node_id ?? ''),
                     ...(input.identity ? { git_identity: input.identity } : {}),
                   }),
+            nodeConnected: (nodeId) => nodeService.connected(nodeId),
             identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           })),
         })
@@ -3359,10 +3497,15 @@ export async function buildApp({
         runSalvage?.onSalvaged(nodeId, msg);
       },
       unreachable: (node, minutes) => runDispatcher.onNodeUnreachable(node, minutes),
+      removed: (node) => runDispatcher.onNodeRemoved(node),
     };
+    // Runs an earlier master left behind when their node was removed (VM-2330).
+    app.addHook('onReady', async () => runDispatcher.endRunsWithoutNode());
   }
   // Scheduler (SPEC §7, task 48): only when enabled (server.ts, VIBEM_SCHEDULER) — test masters never start runs alone.
   let scheduler: Scheduler | undefined;
+  // Built below; the scheduler's pass gives its kept runs their turn for a slot (VM-2357).
+  let limitedSessions: LimitedSessions | undefined;
   let schedulerStatus: (() => SchedulerStatus) | undefined;
   const notRunning = { enabled: false, reason: 'this master runs without a scheduler (a test or tooling instance)' };
   // Built whenever runs can start so `GET /scheduler` can explain why runs start or not (task 530); it only ticks when
@@ -3399,6 +3542,10 @@ export async function buildApp({
       },
       // `vibem next`'s work cycle gate (VM-1873): no dev run starts that would get `cycle_full` and end empty.
       cycleFull: (project) => cycleFullReason(db.repos, project, now()),
+      kept: {
+        due: () => limitedSessions?.due() ?? [],
+        resume: (run) => limitedSessions?.resume(run) ?? Promise.resolve(false),
+      },
       // Device tasks (VM-2) and GPU tasks (VM-435) get a run of their own on a node with their devices / GPUs.
       deviceTask: (project, lane, mode) =>
         deviceTaskFor(new TaskService({ db, laneScope, ...pacingOpt }), project.id, lane, mode),
@@ -3436,6 +3583,10 @@ export async function buildApp({
             },
           }
         : {}),
+      limitedUntil: (run) => {
+        const account = run.account_id ? db.repos.accounts.get(run.account_id) : undefined;
+        return account ? accountLimitedUntil(account, now()) : null;
+      },
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
       ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
       ...(accountService ? { pacing: (project: Project) => accountService.pacing(project.id)?.reason ?? null } : {}),
@@ -3537,7 +3688,7 @@ export async function buildApp({
         },
         sweep: (live) => {
           const health = new HealthItems({ repos: db.repos, events: bus, now });
-          for (const item of health.openWith(PLACEMENT_WAIT_PREFIX)) {
+          for (const item of health.episodesWith(PLACEMENT_WAIT_PREFIX)) {
             if (!live.has(item.dedup_key!)) health.resolve(item.dedup_key!, 'the work no longer waits for a node');
           }
         },
@@ -3921,6 +4072,8 @@ export async function buildApp({
       packageSync.onConnected(nodeId);
       // Messages held for a controller asleep on this node, or with no node to start on (VM-2226).
       runService?.nodeConnected();
+      // Run merges that wait for this node (VM-2265).
+      runMerges?.nodeConnected(nodeId);
     };
     if (bus) {
       const off = bus.subscribe((event) => {
@@ -4014,6 +4167,8 @@ export async function buildApp({
   // Before the node sockets close (VM-2258): an interrupted step still gets its `script.stop`, and its run ends as
   // interrupted instead of taking the lost connection for a failed step (a retry or rollback beside the running deploy).
   app.addHook('preClose', async () => pipelineJobs?.stop());
+  // Also before them (VM-2265): a run merge its node is cut off from keeps its mark for the next master process.
+  app.addHook('preClose', async () => runMerges?.close());
   app.addHook('preClose', async () => nodeService?.stop());
   app.decorate('nodes', nodeService);
   // Per-run preview origins (tasks 253, 271): routes on the root instance for `<run>-<port>.<suffix>`; the suffix is
@@ -4068,6 +4223,7 @@ export async function buildApp({
         ...(artifactService ? { artifacts: artifactService } : {}),
         ...(transcripts ? { transcripts } : {}),
         ...(nodeService ? { nodePurge: (project) => nodeService.purgeProject(project) } : {}),
+        tasksPurged: (project) => new TaskService({ db, ...(bus ? { events: bus } : {}) }).projectPurged(project),
         now,
       })
     : undefined;
@@ -4150,6 +4306,8 @@ export async function buildApp({
         void runService
           ?.finishSoftStops()
           .catch((err: unknown) => app.log.warn({ err }, 'finishing soft stops failed'));
+        // Sessions whose wake-up failed and whose messages still wait (VM-2477).
+        void runService?.retryWakes().catch((err: unknown) => app.log.warn({ err }, 'waking sessions again failed'));
         // Runs waiting for their automatic setup retry (VM-1744) whose backoff is over go to their node again.
         void runService
           ?.dispatchSetupRetries()
@@ -4191,19 +4349,27 @@ export async function buildApp({
       nodeId: run.node_id ?? '',
       mode: run.mode as AccountMode,
     });
-    const limited = new LimitedSessions({
+    const limited = (limitedSessions = new LimitedSessions({
       idle: () => db.repos.runs.list({ status: 'idle' }) as Run[],
       account: (id) => db.repos.accounts.get(id),
       usable: (account, run) => accounts.usable(account, query(run)),
       another: (run, current) => {
-        const next = accounts.select({ ...query(run), login: current && current.secret !== null ? 'vault' : 'node' });
-        if (!next) return null;
+        // A design variant's session moves only among the accounts the variant names (VM-2302).
+        const variant = runs.variantOf(run);
+        const next = accounts.select({
+          ...query(run),
+          login: current && current.secret !== null ? 'vault' : 'node',
+          ...(variant ? { names: variant.accounts } : {}),
+        });
+        // Run profiles do not apply to a variant, as at its start.
+        if (!next || variant) return next ?? null;
         // A strict pin of its tasks' run profiles keeps the session waiting for the pinned account (VM-2029).
         const lane = run.lane_id ? (db.repos.lanes.get(run.lane_id) ?? null) : null;
         const profiles = db.repos.tasks.getMany(claimIds(run)).map((t) => effectiveRunProfile(t, lane));
         return keptMoveAllowed(run, next, profiles, db.repos.accounts) ? next : null;
       },
       held: (run) => runs.resumeHold(run),
+      sync: (run) => runs.syncLimitAside(run),
       connected: (nodeId) => nodes.connected(nodeId),
       resume: async (run, message, moveTo) => {
         await runs.resumeLimited(run, message, 'system', moveTo);
@@ -4213,7 +4379,7 @@ export async function buildApp({
       },
       now,
       log: (msg, data) => app.log.warn(data, msg),
-    });
+    }));
     let limitTimer: NodeJS.Timeout | undefined;
     app.addHook('onReady', async () => {
       limitTimer = setInterval(
@@ -4310,9 +4476,13 @@ export async function buildApp({
         if (CREDENTIAL_BODY_ROUTES.includes(route)) return;
         // Fields that take a pasted secret (`{"value"}`, task VM-65) are the one exemption: they go to the vault.
         const secretInputs = SECRET_INPUT_FIELDS[route];
+        // A pasted snippet of the owner: its secrets go to the vault, the route cleans the rest (VM-2870).
+        const snippet = request.principal?.grant.kind === 'owner' ? OWNER_SNIPPET_FIELDS[route] : undefined;
+        const pasted = snippet ? (request.body as Record<string, unknown>)[snippet] : undefined;
         request.body = secretInputs
           ? redactExceptSecretInputs(request.body, secretInputs, (b) => redactor.redactValues(b))
           : redactor.redactValues(request.body);
+        if (snippet && typeof pasted === 'string') request.body = { ...(request.body as object), [snippet]: pasted };
       });
       if (authService) {
         const browser = new BrowserGuard({ publicHosts: env.publicHosts, allowedOrigins: env.allowedOrigins });
@@ -4360,7 +4530,7 @@ export async function buildApp({
           : undefined;
         await registerAuth(api, authService, tokenService, browser, setupTools);
       }
-      if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
+      if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus, logins);
       if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && projectService)
         registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets, secretNeeds);
@@ -4382,6 +4552,17 @@ export async function buildApp({
       }
       if (db && projectService) {
         // Project export / import (SPEC §17.16, task VM-23); repo history as git bundles (task VM-774).
+        await registerFolderImportRoute(
+          api,
+          { repos: db.repos },
+          new FolderImporter({
+            projects: projectService,
+            memory: new MemoryService({ db, now, ...(bus ? { events: bus } : {}) }),
+            identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+            dir: join(env.dataDir, 'folder-imports'),
+            log: (msg) => app.log.warn(msg),
+          }),
+        );
         const repoHistory =
           repoHistoryOption ?? new RepoHistory({ gitFor: projectGit, ...(secretVault ? { vault: secretVault } : {}) });
         registerProjectArchiveRoutes(
@@ -4403,6 +4584,7 @@ export async function buildApp({
             history: repoHistory,
             newId,
             gitFor: projectGit,
+            ...(integrationService ? { tracker: integrationService } : {}),
             // The global controller's workspace goes into the internal project (VM-1542).
             ...(globalController
               ? { internal: { current: () => globalController.project(), ensure: () => globalController.ensure() } }
@@ -4436,6 +4618,14 @@ export async function buildApp({
         };
         const repoService = new RepoService({
           db,
+          // A remote change drops the old repository's links; tasks waiting for its pull requests go back (VM-2312).
+          tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+          ...(integrationService
+            ? {
+                trackerFor: (projectId: string) => integrationService.trackerFor(projectId),
+                hasTracker: (projectId: string) => integrationService.hasTracker(projectId),
+              }
+            : {}),
           git: gitProvider,
           gitFor: projectGit,
           identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
@@ -4556,7 +4746,7 @@ export async function buildApp({
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
             ...(integrationPoller
               ? {
-                  delivered: (id: string) => integrationPoller.noteWebhook(id),
+                  delivered: (id: string, repoId?: string) => integrationPoller.noteWebhook(id, repoId),
                   rejected: (id: string) => integrationPoller.noteRejected(id),
                 }
               : {}),
@@ -4641,6 +4831,17 @@ export async function buildApp({
           },
         });
         mirrorTaskService = taskService;
+        const documents = (documentReviews = new DocumentReviews({ repos: db.repos, tasks: taskService }));
+        if (bus) {
+          const off = bus.subscribe((event) => {
+            try {
+              documents.onEvent(event);
+            } catch (err) {
+              app.log.error({ err }, 'closing a document-only task failed');
+            }
+          });
+          app.addHook('onClose', async () => off());
+        }
         registerMilestoneRoutes(api, { repos: db.repos }, milestones);
         // Pause points (task VM-95): checked on task/milestone events, pause the project and ask to resume.
         if (projectService) {
@@ -4668,7 +4869,8 @@ export async function buildApp({
           if (bus) {
             const off = bus.subscribe((event) => {
               try {
-                pausePoints.onEvent(eventOf(event));
+                const actor = event.type === 'activity' ? (event.data as { actor?: string }).actor : undefined;
+                pausePoints.onEvent({ ...eventOf(event), ...(actor ? { actor } : {}) });
               } catch (err) {
                 app.log.error({ err }, 'pause point check failed');
               }
@@ -4688,12 +4890,16 @@ export async function buildApp({
             ? {
                 discussWith: async (item: InboxItem, message: string, actor: string) => {
                   const project = item.project_id ? db.repos.projects.get(item.project_id) : undefined;
+                  // A check the master routes waits for a session that is just starting instead of going back to the
+                  // owner (VM-2355); the owner's own Discuss gets the 409 and is sent again.
+                  const hold = actor === 'owner' ? {} : { hold_if_unavailable: 'starting' as const };
                   // A project in the trash has no controller (task VM-677): the global controller discusses it.
                   if (!project || project.status === 'deleted')
-                    return { run_id: (await globalController.say(message, actor)).id };
+                    return { run_id: (await globalController.say(message, actor, [], hold)).id };
                   // Held for the controller's usage limit (task VM-645): the item gets the note, no session yet.
                   const sent = await runService.controllerSend(project as Project, message, actor, [], {
                     item_id: item.id,
+                    ...hold,
                   });
                   return { run_id: sent.run?.id ?? null };
                 },
@@ -4740,7 +4946,9 @@ export async function buildApp({
           const live = new LiveAnswers({
             repos: db.repos,
             steer: (run, text) => runService.steer(run, text, 'system'),
-            input: (run, text, itemId) => runService.controllerInput(run, text, 'system', [], { item_id: itemId }),
+            // Nobody sends an answer again: a session that is still starting gets it once it runs (VM-2353).
+            input: (run, text, itemId) =>
+              runService.controllerInput(run, text, 'system', [], { item_id: itemId, hold_if_unavailable: true }),
             ...(globalController ? { globalProject: () => globalController.project() } : {}),
             onError: (err, run) => app.log.warn({ err, run: run.id }, 'live answer not delivered'),
           });
@@ -4770,7 +4978,10 @@ export async function buildApp({
           const designReviews = new DesignReviewRouter({
             repos: db.repos,
             send: (project, text, actor, itemId) =>
-              runService.controllerSend(project, text, actor, [], { item_id: itemId }),
+              runService.controllerSend(project, text, actor, [], {
+                item_id: itemId,
+                hold_if_unavailable: 'starting',
+              }),
             note: (item, text) => {
               const current = db.repos.inbox.get(item.id);
               if (current) inbox.message(current, text, 'system');
@@ -4803,6 +5014,8 @@ export async function buildApp({
             headers: {
               [REPLAY_HEADER]: replay.nonce,
               [CONFIRM_HEADER]: replay.confirm,
+              ...(request.if_match ? { 'if-match': request.if_match } : {}),
+              ...(request.call_context ? { [CALL_CONTEXT_HEADER]: request.call_context } : {}),
               ...(request.body !== null && request.body !== undefined ? { 'content-type': 'application/json' } : {}),
             },
             ...(request.body !== null && request.body !== undefined ? { payload: JSON.stringify(request.body) } : {}),
@@ -4816,6 +5029,12 @@ export async function buildApp({
           return { status: res.statusCode, body };
         };
         app.decorate('confirmations', confirmations);
+        // A stop gives running calls a moment to end, then answers the waiting reads (VM-2415); what it still cuts off is settled at the next start (VM-2297).
+        app.addHook('preClose', () => confirmations.close(CONFIRMATION_DRAIN_MS));
+        app.addHook('onReady', async () => {
+          const interrupted = confirmations.settleInterrupted();
+          if (interrupted) app.log.warn({ interrupted }, 'approved calls interrupted by the last stop ended as failed');
+        });
         if (bus) {
           const off = bus.subscribe((event) => {
             if (event.type === 'inbox.answered') {
@@ -4852,7 +5071,7 @@ export async function buildApp({
           });
         }
         // Outcomes of approved calls reach a controller only as context of the owner's next message (VM-1035).
-        runService?.setControllerNotes((actor) => confirmations.takeNotes(actor));
+        runService?.setControllerNotes((actor, chat) => confirmations.takeNotes(actor, chat));
         // The 'Needs me' queue (VM-1752): open owner actions of every project, chat requests included.
         registerNeedsMeRoutes(api, { repos: db.repos }, () =>
           needsMe({
@@ -4873,7 +5092,10 @@ export async function buildApp({
                 inbox,
                 reload: (id) => db.repos.inbox.get(id),
                 send: (project, text, actor, itemId) =>
-                  runService.controllerSend(project, text, actor, [], { item_id: itemId }),
+                  runService.controllerSend(project, text, actor, [], {
+                    item_id: itemId,
+                    hold_if_unavailable: 'starting',
+                  }),
                 // VM-1046: a request to place tasks in the lane they are in already is refused up front.
                 ...(laneService
                   ? {
@@ -4975,6 +5197,7 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
           notice: (projectId, text, taskIds) =>
             inbox.notice(projectId, { text, tasks: taskIds }, { kind: 'controller', actor: 'system' }),
+          closeNotice: (item, actor) => void inbox.resolve(item, { kind: 'owner', actor }),
           // Nobody sends a diagnosis again: a controller that cannot take it now (queued, starting, no node) gets it
           // held in its queue (VM-2045, like follow-ups VM-2018).
           ...(runService
@@ -5020,7 +5243,7 @@ export async function buildApp({
             const open = automationFailureItems(db.repos, actor)[0];
             if (!open) {
               const { item } = health.raise({
-                key: `failure:${actor}`,
+                key: failureKey(actor),
                 ...(projectId ? { project_id: projectId } : {}),
                 title: `${input.label ?? 'Automation'} ${input.name} failed`,
                 context: input.context,
@@ -5031,7 +5254,8 @@ export async function buildApp({
             const count = failureCount(open.title) + 1;
             db.repos.inbox.update(open.id, {
               title: `${input.label ?? 'Automation'} ${input.name} failed (${count} times)`,
-              context: input.context,
+              // The episode (how often it came back, since when) stays with the item (VM-2401).
+              context: open.dedup_key ? withHealthEpisode(input.context, healthEpisode(open)) : input.context,
             });
             const fresh = db.repos.inbox.get(open.id) ?? open;
             inbox.message(fresh, `Failed again (${count} times):\n\n${input.context}`, actor);
@@ -5039,10 +5263,10 @@ export async function buildApp({
           },
           resolveFailure: (actor) => {
             const health = new HealthItems({ repos: db.repos, events: bus, now });
-            let n = 0;
+            // Without an open item it ends the quiet time after "Got it" (VM-2372).
+            let n = health.resolve(failureKey(actor), 'it succeeded again') ? 1 : 0;
             for (const item of automationFailureItems(db.repos, actor)) {
-              if (item.type === 'health' && item.dedup_key) health.resolve(item.dedup_key, 'it succeeded again');
-              else inbox.resolve(item, { kind: 'owner', actor }); // items from before VM-166
+              inbox.resolve(item, { kind: 'owner', actor }); // items from before VM-166
               n++;
             }
             return n;
@@ -5061,6 +5285,7 @@ export async function buildApp({
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           actions: automationActions,
+          health: new HealthItems({ repos: db.repos, events: bus, now }),
         });
         // Runbooks (task 456): run as a chat with the runbook prompt; the run's end is recorded on the runbook.
         const runbooks = new RunbookService({
@@ -5149,6 +5374,7 @@ export async function buildApp({
         // Pipelines (SPEC §17.45, task VM-987): definitions, validation and the dry-run; the executor is VM-988.
         // Step targets (VM-848): node (script.run on a node), ssh and http from the master; tests pass fakes.
         let stepTargets: PipelineTargets = {};
+        const pipelineVault = secretVault && renamedSecret ? vaultByFormerNames(secretVault, renamedSecret) : undefined;
         const pipelines = new PipelineService({
           repos: db.repos,
           targets: () => stepTargets,
@@ -5159,7 +5385,7 @@ export async function buildApp({
               resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.schedule
                 .timezone,
             ),
-          ...(secretVault ? { secrets: secretVault } : {}),
+          ...(pipelineVault ? { secrets: pipelineVault } : {}),
           ...(bus ? { events: bus } : {}),
           ...(nodeService
             ? {
@@ -5231,6 +5457,11 @@ export async function buildApp({
                   return runService.start(project, { mode }, 'pipeline', { pipelineStep: step });
                 },
                 get: (id) => db.repos.runs.get(id),
+                active: () =>
+                  RUN_STATUSES.filter((status) => !ENDED_RUN_STATUSES.has(status))
+                    .flatMap((status) => db.repos.runs.list({ status }))
+                    // A stop on its way (a shutdown while the node was away, VM-2014) keeps its reason.
+                    .filter((r) => r.pipeline_step && !r.stamps?.stop_pending),
                 stop: async (id, why) => {
                   const run = db.repos.runs.get(id);
                   if (run) await runService.softStop(run, 'system', 'pipeline', why);
@@ -5293,13 +5524,18 @@ export async function buildApp({
               };
             })()),
         };
+        /** The open approval card of a pipeline run. */
+        const pipelineCard = (runId: string): InboxItem | undefined =>
+          db.repos.inbox
+            .list({ status: 'open', type: 'approval' })
+            .find((i) => i.dedup_key === `${PIPELINE_APPROVAL_KEY}${runId}`);
         const pipelineRuns = pipelineJobs
           ? new PipelineRunService({
               repos: db.repos,
               pipelines,
               jobs: pipelineJobs,
               targets: stepTargets,
-              ...(secretVault ? { secrets: secretVault } : {}),
+              ...(pipelineVault ? { secrets: pipelineVault } : {}),
               ...(integrationService
                 ? {
                     integrationCredentials: (ref: string, projectId: string | null) => {
@@ -5308,7 +5544,7 @@ export async function buildApp({
                     },
                   }
                 : {}),
-              redact: (text) => redactor.redactString(text),
+              redact: (text, own) => redactor.redactString(text, own),
               ...(bus ? { events: bus } : {}),
               now,
               ...(pipelineTiming ?? {}),
@@ -5336,10 +5572,7 @@ export async function buildApp({
                   );
                 },
                 close: (run, note) => {
-                  const key = `${PIPELINE_APPROVAL_KEY}${run.id}`;
-                  const item = db.repos.inbox
-                    .list({ status: 'open', type: 'approval' })
-                    .find((i) => i.dedup_key === key);
+                  const item = pipelineCard(run.id);
                   if (!item) return;
                   const closed = db.repos.inbox.update(item.id, {
                     status: 'resolved',
@@ -5353,6 +5586,7 @@ export async function buildApp({
                     data: (closed ?? item) as unknown as JsonObject,
                   });
                 },
+                cardId: (runId) => pipelineCard(runId)?.id ?? null,
               },
             })
           : undefined;
@@ -5362,7 +5596,7 @@ export async function buildApp({
           ? new PipelineTriggers({
               repos: db.repos,
               runs: pipelineRuns,
-              ...(secretVault ? { secrets: secretVault } : {}),
+              ...(pipelineVault ? { secrets: pipelineVault } : {}),
               ...(bus ? { events: bus } : {}),
               now,
               timeZone: () =>
@@ -5535,13 +5769,17 @@ export async function buildApp({
           // outages become the `master-down` health item when the master is back.
           const masterDown = new MasterDownItems({ repos: db.repos, events: bus, now });
           const nodes = nodeService;
+          const ntfySource = push.ntfy && watchdogChannel(push.ntfy, () => nodes.refreshWatchdog());
+          const telegramSource = watchdogChannel(telegram, () => nodes.refreshWatchdog());
+          const addedTargets =
+            integrationService && watchdogTargets(db.repos, integrationService, () => nodes.refreshWatchdog());
           nodes.watchdog = {
             config: (_nodeId, channel) =>
               watchdogConfig(
                 {
                   repos: db.repos,
-                  ntfy: () => push.ntfy?.configured() ?? null,
-                  telegram: () => telegram.configured(),
+                  ntfy: () => ntfySource?.() ?? null,
+                  telegram: telegramSource,
                   webpush: () => {
                     const subs = db.repos.pushSubscriptions.list();
                     if (subs.length === 0) return null;
@@ -5552,9 +5790,7 @@ export async function buildApp({
                     };
                   },
                   // Added notify integrations by name (VM-1354): ntfy and Telegram, with their own credentials.
-                  ...(integrationService
-                    ? { integration: (name: string) => watchdogTarget(db.repos, integrationService, name) }
-                    : {}),
+                  ...(addedTargets ? { integration: addedTargets } : {}),
                   allowInsecure: env.nodeSecretsInsecure === true,
                 },
                 channel,
@@ -5636,8 +5872,14 @@ export async function buildApp({
         }
         {
           let scheduleTimer: NodeJS.Timeout | undefined;
-          const scheduleTick = () =>
+          const scheduleTick = () => {
             void schedules.tick().catch((err: unknown) => app.log.warn({ err }, 'schedule tick failed'));
+            try {
+              automations.settleLimits();
+            } catch (err) {
+              app.log.warn({ err }, 'settling automation limits failed');
+            }
+          };
           app.addHook('onReady', async () => {
             schedules.recompute();
             scheduleTick();
@@ -5645,10 +5887,15 @@ export async function buildApp({
             scheduleTimer.unref();
           });
           app.addHook('onClose', async () => clearInterval(scheduleTimer));
-          // The owner's timezone drives every expression: a config change recomputes the next fires.
+          // The owner's timezone drives every expression: a config change recomputes the next fires. Imported schedules
+          // arrive without a next fire and get it here (VM-2414).
           if (bus) {
             const off = bus.subscribe((event) => {
-              if (event.type === 'config.changed') schedules.recompute();
+              // Types that are not WebSocket types travel as `activity`.
+              const type = event.type === 'activity' ? (event.data as { type?: string }).type : event.type;
+              if (type === 'config.changed' || type === 'project.imported' || type === 'settings.imported') {
+                schedules.recompute();
+              }
               if (event.type === 'inbox.answered') {
                 void schedules.onInboxAnswered(event.data as InboxItem).catch(() => undefined);
               }
@@ -5709,7 +5956,9 @@ export async function buildApp({
           const history = new HistoryService({
             db,
             tasks: taskService,
+            milestones,
             config: configService,
+            skills: skillService!,
             writer: (grant, projectId) => configWriter(api, grant ?? undefined, projectId),
             ...(permissionService ? { permissions: permissionService } : {}),
             ...(bus ? { events: bus } : {}),
@@ -5892,6 +6141,7 @@ export async function buildApp({
           runService
             ? (run, actor) => runService.requestFinish(run, actor, `requested by ${stopActorText(actor)} (node drain)`)
             : undefined,
+          logins,
         );
         // Test machines for runs (task VM-534): node-managed privileged machines, removed at run end, TTL and by
         // orphan reaping when a node connects and every few minutes.
@@ -5905,8 +6155,8 @@ export async function buildApp({
           // Run-driven provisioning of its own test machine (task VM-535).
           ...(provision
             ? {
-                bootstrap: (tm: { run_id: string; id: string }, actor: string, host: string | undefined) =>
-                  provision.create({ name: `test machine ${tm.id}` }, actor, host, tm),
+                bootstrap: (tm: { run_id: string; id: string }, actor: string, from: RequestAddress) =>
+                  provision.create({ name: `test machine ${tm.id}` }, actor, from, tm),
               }
             : {}),
           // The newest probe registered from the machine's bootstrap line (task VM-554; list() is newest first).
@@ -6017,6 +6267,13 @@ export async function buildApp({
             .header('x-content-type-options', 'nosniff');
           return reply.send(body) as never;
         });
+        // The server settings from the environment for Settings › About (VM-2847), secrets already left out.
+        registerRoute(
+          api,
+          routes.getServerEnvironment,
+          { repos: db.repos },
+          () => env.serverEnvironment ?? serverEnvironment({}, env),
+        );
         // The data dir and its size for Settings › About (task VM-26), owner only.
         const storage = new StorageMeter({ dataDir: env.dataDir });
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
@@ -6110,7 +6367,7 @@ export async function buildApp({
             ? {
                 joinTokens: {
                   create: (name) => {
-                    const t = nodeService.createJoinToken({ name });
+                    const t = nodeService.createJoinToken({ name }, 'system');
                     return { id: t.token.id, secret: t.secret, expires_at: t.token.expires_at };
                   },
                   caFingerprint: () => (nodeTls ? nodeTls.ca().fingerprint : null),
@@ -6270,7 +6527,12 @@ export async function buildApp({
           // Follow-ups (VM-1002): a time or an event of the session's project; the instruction wakes the session.
           followUps: new ChatFollowUps({
             repos: db.repos,
-            ...(ciRuns ? { ciProblem: (projectId: string) => ciRuns.problem(projectId) } : {}),
+            ...(ciRuns
+              ? {
+                  ciProblem: (projectId: string) => ciRuns.problem(projectId),
+                  ciRerun: (repoId: string, runId: string) => ciRuns.rerun(repoId, runId),
+                }
+              : {}),
           }),
           // Tables and charts (VM-1003): datasets read from usage, accounts, node history and run stats when shown.
           data: new ChatData({
@@ -6412,8 +6674,9 @@ export async function buildApp({
             new NodeUpdatePlans({
               probes,
               nodes: db.repos.nodes,
+              // As NodeService.activeRuns: a sleeping session or a run kept on a limit has no container there (VM-2358).
               activeRuns: (nodeId) =>
-                (['queued', 'starting', 'running', 'idle'] as const).flatMap((status) =>
+                (['queued', 'starting', 'running'] as const).flatMap((status) =>
                   db.repos.runs.list({ node_id: nodeId, status }),
                 ),
               ...(bus ? { publish: (event) => bus.publish(event) } : {}),

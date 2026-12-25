@@ -36,6 +36,11 @@ const WEBHOOK_URL =
 const str = (v: unknown): string | null =>
   typeof v === 'number' ? String(v) : typeof v === 'string' && v.trim() ? v.trim() : null;
 
+/** A Discord id. */
+const SNOWFLAKE = /^\d{5,25}$/;
+const snowflake = (hint: string) =>
+  z.union([z.string().regex(SNOWFLAKE, hint), z.number().int(hint)], { error: hint }).optional();
+
 /** Where a config posts: a webhook (id + token) or a bot channel (token + channel id); an error text otherwise. */
 export type DiscordTarget =
   { mode: 'webhook'; id: string; token: string } | { mode: 'bot'; token: string; channel: string } | { error: string };
@@ -45,13 +50,13 @@ export function discordTarget(cfg: Pick<IntegrationConfig, 'auth' | 'settings'>)
   const channel = str(cfg.settings.channel_id);
   if (!secret) return { error: 'Discord is not set up: no webhook URL or bot token set' };
   if (channel) {
-    if (!/^\d{5,25}$/.test(channel)) return { error: 'settings.channel_id is not a Discord channel id' };
+    if (!SNOWFLAKE.test(channel)) return { error: 'settings.channel_id is not a Discord channel id' };
     return { mode: 'bot', token: secret, channel };
   }
   const m = WEBHOOK_URL.exec(secret);
   if (m) return { mode: 'webhook', id: m[1]!, token: m[2]! };
   const id = str(cfg.settings.webhook_id);
-  if (id && /^\d{5,25}$/.test(id) && /^[\w-]{20,200}$/.test(secret)) return { mode: 'webhook', id, token: secret };
+  if (id && SNOWFLAKE.test(id) && /^[\w-]{20,200}$/.test(secret)) return { mode: 'webhook', id, token: secret };
   return {
     error:
       'Discord is not set up: the secret must be a webhook URL (https://discord.com/api/webhooks/…) or a bot token with settings.channel_id',
@@ -175,8 +180,8 @@ export class DiscordIntegrationAdapter implements IntegrationAdapter {
   readonly needsUrl = false;
   readonly settingsSchema = z
     .object({
-      channel_id: z.union([z.string().regex(/^\d{5,25}$/), z.number().int()]).optional(),
-      webhook_id: z.union([z.string().regex(/^\d{5,25}$/), z.number().int()]).optional(),
+      channel_id: snowflake('Use the channel id, not its name: 5 to 25 digits, such as 123456789012345678'),
+      webhook_id: snowflake('Use the number in the webhook URL: 5 to 25 digits, such as 123456789012345678'),
     })
     .passthrough();
   readonly facets = {

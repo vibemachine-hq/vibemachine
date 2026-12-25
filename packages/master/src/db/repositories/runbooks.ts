@@ -86,6 +86,13 @@ export function runbookRepository({ db, newId, now }: RepoContext) {
         .get();
     },
 
+    /** Stores the newest run (VM-2578): no edit, so `version` and `updated_at` stay and an open edit is not stale. */
+    record(id: string, patch: Pick<RunbookUpdate, 'last_run_id' | 'last_run_at'>): Runbook | undefined {
+      const values = defined(patch);
+      if (!hasKeys(values)) return this.get(id);
+      return db.update(runbooks).set(values).where(eq(runbooks.id, id)).returning().get();
+    },
+
     delete(id: string): boolean {
       return db.delete(runbooks).where(eq(runbooks.id, id)).run().changes > 0;
     },

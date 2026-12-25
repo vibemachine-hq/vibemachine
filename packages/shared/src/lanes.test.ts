@@ -32,6 +32,19 @@ describe('lane globs (SPEC §17.35)', () => {
     expect(overlappingGlobs(['a/**', 'b/**'], ['c/**', 'b/x/*'])).toEqual([['b/**', 'b/x/*']]);
   });
 
+  it('braces that span a slash are compared by their alternatives (VM-2478)', () => {
+    const both = '{packages/web,packages/cli}/**';
+    expect(pathInGlobs('packages/web/src/App.tsx', [both])).toBe(true);
+    expect(globsOverlap(both, 'packages/web/**')).toBe(true);
+    expect(globsOverlap('packages/cli/src/*.ts', both)).toBe(true);
+    expect(globsOverlap(both, 'packages/master/**')).toBe(false);
+    expect(globsOverlap(both, '{docs,packages/{node,cli/src}}/**')).toBe(true);
+    expect(globsOverlap(both, '{docs,packages/{node,shared/src}}/**')).toBe(false);
+    // What cannot be told counts as overlapping: a brace not closed, too many alternatives.
+    expect(globsOverlap('{packages/web,docs', 'scripts/**')).toBe(true);
+    expect(globsOverlap('{a/b,c}'.repeat(8), 'scripts/**')).toBe(true);
+  });
+
   it('files in one directory are compared by their segment (VM-300)', () => {
     const pages = 'packages/web/src/pages';
     expect(globsOverlap(`${pages}/SearchPage.tsx`, `${pages}/NodesPage*`)).toBe(false);

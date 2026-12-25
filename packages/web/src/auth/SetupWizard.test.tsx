@@ -11,9 +11,11 @@ import {
   setupDefaultsProblem,
   SETUP_INFO_KEY,
   SetupWizard,
+  skipStep,
   stepMark,
   DRAFT_KEY,
   GUIDED_STATE_KEY,
+  firstTaskBody,
   firstTaskPrefill,
   loadDraft,
   loadGuided,
@@ -98,18 +100,23 @@ describe('setup wizard, onboarding v2 (VM-1750)', () => {
   });
 
   it('keeps the guided step, project and task across a reload; a broken entry starts at the AI account', () => {
+    const none = { title: '', description: '' };
     const store = memoryStorage();
-    expect(loadGuided(store)).toEqual({ step: 1, project: null, task: null, skipped: [] });
+    expect(loadGuided(store)).toEqual({ step: 1, project: null, task: null, skipped: [], taskDraft: none });
     const state = {
       step: 4,
       project: { id: 'P1', slug: 'sync', name: 'Sync' },
       task: { id: 'T1', key: 'SYNC-1', title: 'Plan' },
       skipped: [1],
+      taskDraft: { title: 'Plan', description: 'Syncs playlists.' },
     };
     saveGuided(state, store);
     expect(loadGuided(store)).toEqual(state);
     saveGuided({ ...state, step: 99, project: null }, store);
-    expect(loadGuided(store)).toEqual({ step: 4, project: null, task: null, skipped: [1] });
+    expect(loadGuided(store)).toEqual({ step: 4, project: null, task: null, skipped: [1], taskDraft: none });
+    // Saved before the draft was kept, or another shape: no draft, the rest stays.
+    store.setItem(GUIDED_STATE_KEY, JSON.stringify({ ...state, taskDraft: { title: 1 } }));
+    expect(loadGuided(store)).toEqual({ ...state, taskDraft: none });
     store.setItem(GUIDED_STATE_KEY, '{nope');
     expect(loadGuided(store).step).toBe(1);
   });
@@ -152,9 +159,28 @@ describe('guided first run (VM-1657)', () => {
     );
     expect(html).toContain('2 / 5');
     expect(html).toContain('Add an AI account');
-    expect(html).toContain('Continue — first project');
     expect(html).toContain('>Skip<');
     expect(html).not.toContain('>Back<');
+  });
+  it('the AI account step: Add is the only main button without an account, Continue comes with one (VM-2805)', () => {
+    const footer = (accounts: Partial<Account>[]) => {
+      const client = new QueryClient();
+      client.setQueryData(ACCOUNTS_KEYS.list, accounts);
+      const html = renderToString(
+        <QueryClientProvider client={client}>
+          <SetupWizard resume />
+        </QueryClientProvider>,
+      );
+      return [...html.split('<footer')[1]!.matchAll(/<button type="(\w+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]);
+    };
+    expect(footer([])).toEqual([
+      ['button', 'Skip'],
+      ['button', 'Add an AI account'],
+    ]);
+    expect(footer([{ id: 'A1', name: 'a', provider: 'claude', kind: 'api_key', nodes: [], node_states: {} }])).toEqual([
+      ['button', 'Skip'],
+      ['submit', 'Continue — first project'],
+    ]);
   });
   it('from a description: a new project carrying it; without one it cannot be sent', () => {
     expect(firstProjectBody(form({ source: 'description', sample: false, description: ' Syncs playlists ' }))).toEqual({
@@ -271,6 +297,29 @@ describe('AI account step counts confirmed logins only (VM-1855)', () => {
   });
 });
 
+describe('Skip on a guided step (VM-2525)', () => {
+  const none = { account: false, project: false, task: false };
+  it('marks what is missing as skipped; no project skips the task too', () => {
+    expect(skipStep(1, none)).toEqual({ step: 2, marks: [[1, true]] });
+    expect(skipStep(2, none)).toEqual({
+      step: 4,
+      marks: [
+        [2, true],
+        [3, true],
+      ],
+    });
+    expect(skipStep(3, { ...none, project: true })).toEqual({ step: 4, marks: [[3, true]] });
+  });
+  it('keeps the check mark of a step whose login, project or task exists', () => {
+    const all = { account: true, project: true, task: true };
+    expect([1, 2, 3].map((s) => skipStep(s, all))).toEqual([
+      { step: 2, marks: [[1, false]] },
+      { step: 3, marks: [[2, false]] },
+      { step: 4, marks: [[3, false]] },
+    ]);
+  });
+});
+
 describe('the ready check screen (VM-1750)', () => {
   afterEach(() => vi.unstubAllGlobals());
   it('a reload on the last step comes back on the ready check with the project and task, Finish later, no Continue', () => {
@@ -281,6 +330,7 @@ describe('the ready check screen (VM-1750)', () => {
         project: { id: 'P1', slug: 'sync', name: 'Sync' },
         task: { id: 'T1', key: 'SYNC-1', title: 'Plan Sync' },
         skipped: [1],
+        taskDraft: { title: 'Plan Sync', description: '' },
       },
       store,
     );
@@ -293,9 +343,38 @@ describe('the ready check screen (VM-1750)', () => {
     expect(html).toContain('5 / 5');
     expect(html).toContain('Ready check');
     expect(html).toContain('SYNC-1 Plan Sync');
-    expect(html).toContain('Start the first run');
+    // Start is the footer's main button (VM-2805).
+    expect(html.split('<footer')[1]).toContain('Start the first run');
     expect(html).toContain('>Finish later<');
     expect(html).not.toContain('Continue —');
+  });
+});
+
+describe('a reload on the First task step (VM-2524)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('keeps the suggested title, and the task still carries the owner’s description', () => {
+    const store = memoryStorage();
+    const taskDraft = firstTaskPrefill(
+      { source: 'description', name: 'Notes app', description: 'Notes with tags.' },
+      null,
+    );
+    saveGuided(
+      { step: 3, project: { id: 'P1', slug: 'notes', name: 'Notes app' }, task: null, skipped: [1], taskDraft },
+      store,
+    );
+    vi.stubGlobal('sessionStorage', store);
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <SetupWizard resume />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('4 / 5');
+    expect(html).toContain('value="Plan Notes app and build its first step"');
+    expect(html).toMatch(/<button type="submit"(?![^>]*disabled="")[^>]*>Add task</);
+    // A title typed over the suggestion keeps the description.
+    const body = firstTaskBody({ ...loadGuided(store).taskDraft, title: ' My title ' });
+    expect(body).toMatchObject({ title: 'My title', status: 'ready' });
+    expect(body.description).toMatch(/^Notes with tags\.\n\n.*build the smallest useful first step/s);
   });
 });
 

@@ -1362,7 +1362,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 - **2026-11-30 — Diagnose with controller through the probe and the existing confirmations (task VM-30).** The
   diagnostic session is the global controller's own session: `POST /diagnose` (owner) sends it a brief (subject,
   related self-test results, node state, recent events, log tail); no separate node-scoped session kind. Root access to
-  a machine goes only through its provisioning probe (matched by name/hostname, a diagnostic probe session per call,
+  a machine goes only through its provisioning probe (matched by name, by hostname only with a network address of the connected node (VM-2437), a diagnostic probe session per call,
   every command audited as `probe.exec`): `POST /diagnostics/inspect` runs reading commands only (the provisioning
   inspection allowlist) without approval; `POST /diagnostics/fix` is a destructive route, so the owner approves the
   exact plan via the task-147 confirmation (409 → inbox → repeat with `X-Vibem-Confirm`). A step the provisioning guard
@@ -2028,7 +2028,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   names `vibem node update <node>`; `POST /nodes/:id/update` and `vibem node update --step …` already apply OS update
   plans (VM-196). The image update is `POST /nodes/:id/image-update`, and `vibem node update <node>` runs it unless
   `--reason/--downtime/--step` are given (then the OS plan, as before). The update offer is sent only when the owner
-  started an update of that node (never to every refused node) and rides on the existing `protocol_mismatch` error,
+  started an update of that node (never to every refused node; since VM-2320 also for the automatic update of a node
+  that follows the master) and rides on the existing `protocol_mismatch` error,
   read by nodes from the raw JSON so later protocol changes cannot break it. Images are built inline in the update
   job (master jobs run one at a time, so waiting on a separate `node.image_build` job would deadlock); the job result
   records them and later updates count them as present. Nodes of protocols before this change have no offer
@@ -5236,7 +5237,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   here: a channel that was on but routed nowhere sent nothing and now is off — it also leaves the master-down watchdog,
   which takes the channels the table names; the notify role rewrites the layer's rows (a target left out leaves every
   row, null leaves the table), since there is no switch list left to set. `urgent_bypass_quiet`, `digest_inbox` and
-  `watchdog` stay separate keys ("Other notification keys" on the same page): they are not per channel. Settings ›
+  `watchdog` stay separate keys ("Other notification keys" on the same page, "Reports and alerts" since VM-2804): they are not per channel. Settings ›
   Notifications shows a table at ≥ 768 px and one card per event below; Integrations › Notifications lists each
   built-in channel with the number of events it gets instead of a switch.
 - 2026-12-13 (task VM-1857): **The first-run wizard identifies the installation kind and prints one usable setup-code command.**
@@ -6371,3 +6372,950 @@ If a lookup fails (not "no such user", which is an answer), the comments of that
 error in the sync report; on a pull request merged or closed meanwhile they are noted as untrusted data, because no
 later pass reads it. GitHub's rate limit on the collaborator lookup (403) counts as such a failure, not as "no
 collaborator".
+
+### 2026-12-23 — A run's session dir goes only when its work is pushed (VM-2283)
+
+VM-155 kept the dir of a run that died with its node process, but the normal end of a run removed it whatever became of
+the last push. It now stays when a push failed, when the node ended the run with an error, and when the master stops a
+run it had given up; the salvage of VM-155 then pushes the work with fresh credentials. This replaces the assumption that
+post-run git pushes the work of a returning node: its tokens are withdrawn by then. The node tries again after a minute
+and then every hour, because it can run for weeks. The master hands credentials only for runs whose exit says
+`work_kept`, not for every ended run, and issues them anew for each try, since an earlier answer may be empty or expired.
+A rewritten branch goes to `<branch>-salvaged`: forcing it would drop commits, and the owner sees both. What a normal end
+would not merge is not merged this way either, and work on untrusted input still waits for the owner. The protocol number
+stays: the fields are optional, and with an older master the node removes the dir as before.
+
+### 2026-12-23 — Links go with the repository a repo pointed at (VM-2312)
+
+Pull request and issue links are found by number, and every repository counts from 1, so after a remote change old links
+finished tasks through somebody else's pull request and closed foreign issues. A remote change now deletes the links in
+the same transaction. Closing them is not enough: a repo holds each number once. Tasks that wait for a dropped pull
+request go back to `ready`, like after one closed without a merge, because nobody follows it any more. The provider
+decides whether it is the same repository: the new optional `GitProvider.resolveRepo` follows its redirect of a renamed
+repo, within the API's origin only, since a token must not leave it. When the provider gives no such answer the links go:
+an issue taken in twice is a smaller error than a wrong task finished. A transfer to another owner counts as another
+repository, because a provider here has one owner. Links that an older version kept are recognised by the repository name
+in their URL and dropped by the next sync pass.
+
+### 2026-12-23 — A run says that it draws a design variant (VM-2302)
+
+Since VM-1839 variant runs are dev runs, and nothing on them said otherwise: they filled the work slots, and the automatic
+retries lost the variant's model and accounts. The start now stamps `stamps.design_variant {name, accounts}`. Stamped runs
+are left out of the cluster cap, the project's active runs, the direct-mode phases and slice fairness; a node's
+`capacity.max_runs` still counts them. Retries take the provider, model and effort from the killed run, not from the
+config, which may have changed since. A run started by hand for a variant's task is stamped too, with no accounts of its
+own. Runs from before the update have no stamp: they count as work until they end, but their retries and kept sessions
+look the accounts up in the config.
+
+### 2026-12-23 — Pipeline windows and `replace` apply when a run starts (VM-2263)
+
+Both were decided when a run was created: a run that had to wait for approval or its window stopped a running deploy, and
+a queued run started after the window closed. They now apply when a run gets its turn. A new run cancels older ones that
+have not started at once, but one waiting for approval cancels only others waiting for approval: it may be declined, and
+an approved deploy must not be lost to it. A queued run outside the window waits, or is skipped with `window_policy:
+skip`; in a pipeline with `approval` it waits, like an approval given after the window closed. A run that stopped a
+running one starts even if the window closes while the old one stops, and a run interrupted by a restart continues
+outside the window: a half-done deploy is worse than a late one. A rerun of an old version follows the pipeline's
+current rules.
+
+### 2026-12-23 — Provisional usage becomes final at a new CLI process, not at a session line (VM-2329)
+
+Claude Code prints its `system init` line at the start of every turn. The master took each for a new session and made the
+provisional usage final, so what a background subagent spent between two turns counted again in the next result. The node
+knows when it starts a process, so it marks the first `session` event of each one (`newProcess`), and only that settles
+Claude's provisional usage; Codex starts a process per turn and settles as before. While a node is older than its master
+nothing is marked: a killed turn's provisional usage is then replaced by the next result instead of kept. Figures recorded
+before the update are not corrected.
+
+### 2026-12-23 — Nodes refused for their protocol follow the master too (VM-2320)
+
+The automatic update looked only at connected nodes in service, so a release that raised the protocol by two or more left
+out exactly the nodes that need it. VM-448 (2026-12-02) sent an update to a refused node only when the owner started
+one; the owner's later request that nodes update themselves (VM-1593, 2026-12-11) covers these nodes as well, so the
+`follow_master` channel now starts the same `node.update` job for them. A cordon of the owner stays, and `latest` and
+`stable` still need a connection: they update inside a window, over the live channel.
+
+### 2026-12-23 — A Telegram chat message is followed to its own turn (VM-2339)
+
+The Telegram channel took the next `result` of the controller's session as the end of the message's turn, which is wrong
+when the message waits. It now follows the message by its `run.input` events, and the run service keeps the channel of a
+message (`via`) wherever it waits: behind a turn, for the usage limit (stored) or while a fresh session starts for it.
+Approvals stay held from its arrival to the end of that turn; the 30 minutes count from when it goes in. When messages go
+in together, the reply is the text of their common turn.
+
+### 2026-12-23 — Issue trackers look a repo up by project and by a name the owner set (VM-2272)
+
+One Jira or Plane integration may serve several projects, and its `projects` setting named repos only by name. Entries
+may now be `<project slug>/<repo name>`; a bare name stays valid for repos the owner named (`repos.name_trusted`). A
+mark of its own, not `remote_trusted`: a provisioned remote is trusted whoever chose the repo's name, and a rename must
+not take the remote's mark away. Existing names are trusted by the last add or rename in the activity log, without one
+in projects the owner created. Repos of other projects that a bare entry names stop syncing with an error that gives
+both ways out. An issue call without `repo` follows the project's own repos and asks when they lead to several tracker
+projects.
+
+### 2026-12-23 — A waiting `/compact` is an input of its own (VM-2352)
+
+Claude Code reads everything after `/compact` as instructions for the summary, so joining the waiting messages (VM-1416)
+lost the ones behind the command and turned the command behind a message into plain text. The queue now goes in as up to
+three inputs, one per turn: the messages before the command, the command, the messages after it. When the messages move
+to a fresh session, the command is dropped: there is nothing to compact.
+
+### 2026-12-23 — What a controller's turn got is stored until the turn ends well (VM-2354)
+
+Only messages sent through the controller route were remembered for a turn that fails on the usage limit, and only in
+memory. The run service now records every message where it goes into a controller session, in the table
+`controller_turn_inputs`. The activity log was not enough as a source: it does not know which turn ended well, and it
+holds messages joined and without their inbox item. Messages still waiting behind a turn stay in memory, as before.
+
+### 2026-12-23 — A run kept on a usage limit steps aside for the other provider (VM-2328)
+
+Kept sessions (VM-1677) count as the project's active run (VM-2035), which switched off `limits.on_limit: fallback` and
+the owner's answer to `ask` for the usual limited run. The kept run now stops counting while the policy allows the other
+provider and only that one has a usable account. It is not ended: the node would delete what the session had not
+committed, and the session is worth resuming after the reset. The price is that its own tasks wait, at most the 36 h of
+VM-1677, and that it resumes only when the project has room again. A limit question whose reset has passed is resolved
+and asked anew; nobody is asked while another account of the provider is free.
+
+### 2026-12-23 — A silent node's runs are given up under the master's own cordons too (VM-2359)
+
+VM-1278 left the master's own cordons (`protocol_mismatch`, node updates) out of the sweep so that the status does not
+flap. That also kept the runs of such a node `running` until it was back. The status still stays `cordoned`, but the runs
+are lost 10 minutes after the last heartbeat, as on any silent node. A refused node that updates itself (VM-2320) within
+that time keeps its sessions; one that takes longer has them stopped when it is back.
+
+### 2026-12-23 — The CLI's waits outlast a master that is away (VM-2381)
+
+A poll without an answer (no connection, a gateway's 502–504) counts as "not yet" until the wait's own deadline, also the
+first one: a wait is often started again during the restart that ended the last one. A wrong address therefore ends a
+wait only at its timeout, but the note on stderr names the error at once. A 502 for which the master gives a
+`details.reason` (an integration that failed) is an answer and ends the wait as before. Single calls keep their two
+retries.
+
+### 2026-12-23 — The native uninstaller removes by name, from the paths of install.conf (VM-2371)
+
+It deleted the whole `--prefix`, `--data` and `--etc` directories, but only the default ones unless the options were
+repeated. It now reads the install's `install.conf` and removes only what the installer and the services made there. An
+`--uninstall` without `--purge` renames that file to `uninstalled.conf`: a later `--purge` finds the data, and `--update`
+does not take the machine for an installed one. In `<data>`, the service user's home, only known entries (`.cache`,
+`.config`, …) owned by a user the installer created go; anything else stays and is named. Settings that belong to
+another install are refused.
+
+### 2026-12-23 — A lock whose pid belongs to another process now is dead (VM-2383)
+
+After a power cut a leftover lock often names a pid that another boot service got, and the master refused to start until
+someone deleted the file. The master's lock has a heartbeat, so its silence decides, not the process: another boot id or
+10 minutes without a beat, and no beat while the new master watches for 25 s. The watching keeps a machine that wakes
+from sleep, or whose clock was just set, from losing its lock. The node's account locks have no heartbeat: they now
+record the boot id and the process's start (Linux), which need no clock. This adds to VM-2034, which left them out
+because they do not help with the process's own pid. On macOS, and for locks of older versions, the time of the lock is
+compared with the start of the process or the boot.
+
+### 2026-12-23 — install.sh --update restores the backup only after the switch (VM-2389)
+
+Every failure of the new release's install.sh led to a restore, also a failed download, which threw away what the
+running master had stored since the backup. The Docker update now runs that install.sh twice: first with `--no-start`
+and `VIBEM_INSTALL_PREPARE=1`, which gets the files and images, then, after the backup, to start them. Whether the old
+container still exists tells if the new version took its place; until then only `.env` and the compose files go back,
+from local copies. The rollback uses the same copies instead of the old release's install.sh, which may be gone (pruned
+nightlies). The installed version is the running container's image, not only `.env`.
+
+### 2026-12-23 — A kept run waits while its project is put away or its node is drained (VM-2331)
+
+A run kept on a usage limit resumed whatever had become of its project or node. Archive and done do not end it: both are
+undone with one click, and ending it would drop what the session had not committed. It waits, and ends after its 36 h as
+before. Deleting is refused like for a live run, so nothing in the trash can come back to life. The drain still does not
+wait for kept runs (that could take 36 h); the node just does not take them back until it is uncordoned. The owner's
+plain cordon keeps its meaning (VM-959): the node goes on with its own sessions. A message from the owner still wakes a
+sleeping chat of an archived or done project; only the master's own wake-ups stop.
+
+### 2026-12-23 — A registry row is read by its own provider's rules (VM-2393)
+
+GHCR, Docker Hub and Harbor rows were read like a plain OCI registry (URL + `settings.namespace`) and could not be used.
+Host, namespace and login now follow the provider of the row; only `oci` rows are still guessed from the host. The
+`registry` role refuses a row that lacks one of them instead of failing at the first image. GHCR without `owner` and
+without a login name is refused too: asking GitHub for the token's login at every use would make the setting depend on
+the network. A GitHub App row is refused: GHCR takes no installation tokens, and its secret is the App's private key.
+
+### 2026-12-23 — Backups of chosen parts have a retention of their own (VM-2384)
+
+`backups.keep` and the schedule counted every backup alike, so a daily copy of one part replaced the full ones. A backup
+now counts as a scheduled one only when it holds every part a scheduled one would take; the others are kept `keep` times
+again, apart. So up to twice `keep` directories may lie there. A guard keeps the newest backup of a part that no other
+kept one has: it covers a part that just appeared or a changed `backups.parts`, where older full backups count as
+partial. Parts switched off (transcripts, registry) are not guarded, or their large old copies would never go.
+
+### 2026-12-23 — The CI poll reads as far back as a run can have started (VM-2394)
+
+GitHub lists workflow runs by creation, so a long nightly ends behind the younger runs and never was among the 30 the poll
+read. It now reads all pages of the time window (at most 1000 runs, GitHub's own limit), only the workflow's own runs when
+it is named by its file, and a pinned run by its id. To keep the calls few it records only runs something waits for and
+asks for the failed jobs of those alone; before, other runs of the page were recorded too. Naming the file is the cheaper
+form on a busy repo.
+
+### 2026-12-23 — The node uploads a run's Git LFS files itself (VM-2410)
+
+Refusing every new pointer would have been enough to lose nothing, but would have stopped all work on projects with LFS.
+The node runs `git lfs push` from its staging repo instead of the repo's hooks, which the run could have changed. It
+ignores the address in `.lfsconfig`, which the run can write too: another server means a refusal, not an upload there.
+The image gets Debian's `git-lfs` without its system-wide filters; with them every checkout of the node would download
+LFS files. On a native node git-lfs stays the owner's choice: without it only runs that add LFS files are refused.
+
+### 2026-12-23 — A kept run takes its turn for a slot in the scheduler's pass (VM-2357)
+
+A run kept on a usage limit asked once a minute for a free slot, which the scheduler had always filled seconds after a
+run ended. The pass now resumes it itself, ordered like its project (priority, then least recently run) and before that
+project's new runs. Reserving a slot for the minute check was the other way; it leaves slots empty and needs the same
+order twice. A better project priority still goes first, so a kept run of a low-priority project may wait longer. The
+minute check stays: it ends sessions after 36 h and resumes them while the scheduler is off.
+
+### 2026-12-23 — A host setup script can be stopped and has a time limit (VM-2417)
+
+A script that hung held its run, and every host run waiting for the same script, until the node restarted. A stop now
+ends the wait. `host_setup` and the repo script run in a unit with the workspace and account of the run that started
+them, so they end with that run and a waiting one starts them again; the root script uses nothing of the run and goes on
+while anyone waits. The limit is the run's own `max_run_minutes`, at least 60 minutes, so that a mode with short runs
+does not cut off a first install, and there is no new setting.
+
+### 2026-12-23 — A tracker issue moves its task only when the issue itself moved (VM-2426)
+
+The status sync compared the issue's mapped status with the task's. Those differ for good where no tracker status stands
+for the task's (Jira's To Do is backlog and ready alike, blocked has none), so untouched issues pulled ready and blocked
+tasks back. The link now keeps the issue's own last status (`remote_status`) and only a change of it counts. Links from
+before the update have none: their first pass only notes it, so a move made in the tracker right around the update is
+not taken over. An issue filed directly in a status mapped to ready still makes its trusted task ready, as before; for one
+taken in by a card the owner's answer decides.
+
+### 2026-12-23 — A transcript goes on after entries the master lost (VM-2430)
+
+The master acknowledges a batch it cannot store (VM-630), and a power loss can take lines it had acknowledged. It still
+waited for the first of them, so the run's transcript, usage and limits ended there. The node sends in order from the
+first entry not acknowledged, so a gap in front of an entry never fills: it is now marked by one error entry and
+accepted. Not acknowledging on a full disk would lose nothing, but the node sends a batch again only after a reconnect;
+that needs a protocol change and is left out.
+
+### 2026-12-23 — Commits a run made outside its run branch are kept (VM-2422)
+
+An agent that starts a feature branch or ends on a detached HEAD lost its commits: the node reads only the run branch.
+When HEAD continues the run branch the node takes it as the run branch, because that is the run's work under another
+name. Other commits may be a dropped try, so they are not merged: the node pushes them to a branch beside the run branch
+and names them in the run's git errors. Keeping the session dir for them instead would hold the test work of the run's
+tasks for up to 7 days over a forgotten branch. Only commits made since the run was created count, so a pull request an
+agent fetched to look at is neither taken over nor saved. Not covered: a detached HEAD in an extra `git worktree`.
+
+### 2026-12-23 — Deploy keys and auto-created secrets survive a move to a new master (VM-2458)
+
+A deploy key's name holds the project's id, which a project import changes. The secrets file now names the project, and
+the import stores the key under the id the project has here; without the project it is left out, because a key under the
+old id would never be used. `created_for` goes along too, but integrations and automations get new ids. Instead of
+mapping them in the file, a pasted value also rotates an auto-created secret whose only user is the field's owner, who
+then counts as the one it was created for. That needs no order between the secrets and the settings import. A secret
+made by hand, or used elsewhere too, is still never overwritten.
+
+### 2026-12-23 — Pipelines of a closed project start nothing (VM-2423)
+
+Triggers and waiting runs looked only at the pipeline's own switch, so an archived or trashed project went on deploying.
+A done project counts too, as for schedules (VM-2819). The status is checked where runs start and on the 30 s tick, not
+by switching the pipelines off when the project closes: so a resumed project has them as the owner left them. A skipped
+trigger is recorded as fired, else the last missed nightly deploy would run the moment the project is resumed. A running
+deploy is not cut off, because half a deploy is worse than a finished one. A start by hand is refused as for agent runs.
+
+### 2026-12-23 — The built-in registry keeps what a tag needs, nothing else (VM-2444)
+
+Its garbage collection counted every manifest as in use, so the images below a deleted index and the former images of a
+moving tag stayed on the master's disk for good. It now starts from the tags. The former image of a moved tag does not
+count as "previous": the policy counts tagged versions, no list shows an untagged one, and a rollback by tag could not
+reach it. An image that a deployment pins by digest therefore needs a tag of its own (one tag per build, as the image
+recipe does). It keeps an hour after losing its tag, so that a pull can end. A repository with an upload in progress is
+skipped until the next collection: a push longer than an hour has sent its other layers long before its manifest, and
+nothing tells which of them belong to it. That may delay the freed space by a day.
+
+### 2026-12-23 — The provisioning guard lists allowed forms, not refused ones (VM-2439)
+
+The inspection allowlist named tools, but for several of them it only refused known changing options and verbs. Tools
+accept shortened and bundled spellings, so every such list has gaps. For the tools whose options or verbs decide
+(requests, `tar`, `sed`, the network tools, wrappers) the guard now lists the reading forms, and the same check decides
+the `network` danger inside approved steps. Tools whose first operand is the verb take only listed options before it:
+the value of an unknown one could be read as the verb. The cost: an unusual but harmless option (`systemctl --prop=Id
+show x`, `xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
+interpreter code is still judged by patterns. Options that only exist at run time were not seen; VM-2900 closed that.
+
+### 2026-12-23 — A kept session goes on with the repos it has (VM-2474)
+
+A resume carries the project's repos of today. A repo added since the session's first start is not cloned into it: the
+workspace belongs to the run by then, so the node would write where an agent may have put a symlink, and SPEC §6.1 says
+that a kept session clones nothing. The agent hears that the repo is missing and how to read it; work on it needs a new
+session. A repo whose folder changed in the project stays in its old folder, because its open work is there.
+
+### 2026-12-23 — `check_ci` fails when GitHub does not show all checks (VM-2463)
+
+A refused list of check runs read as "no checks", which counts as green, so a merge or release could go out on red CI.
+Either list refused (check runs or commit statuses) now fails the step, also with `check: <name>`: a red status of that
+name could be in the refused list. An App without `Commit statuses: Read` that passed so far has to be given it; the
+error names it. The CI poll still takes the one list it can read, because it only files the failures it sees.
+
+### 2026-12-23 — A pipeline rerun takes the commits of the old run, from any step (VM-2476)
+
+The commits were kept in memory by run id, so a rerun of a failed deploy and a run resumed after a restart deployed the
+branch as it was by then, with outputs built from older code. They are stored on the run now. A rerun from the first step
+could take the new head without mixing anything, but SPEC §17.45.5 says "same commits", and a button that repeats a run
+should not depend on the step it starts at. To run the new head, start the pipeline again.
+
+### 2026-12-23 — A rerun of a CI run is another completion (VM-2469)
+
+"Recorded once per host run" (VM-1421) meant one completion seen by the webhook and by the poll. GitHub keeps the run's
+id when failed jobs are run again, so a nightly that turned green on the second attempt was dropped, and what waited for
+its success did not start. Runs are now recorded once per attempt. Where an attempt is unknown (events of an older
+master) the conclusion tells a rerun apart; the time does not, as GitHub changes `updated_at` for other reasons too. A
+rerun also keeps the creation time GitHub filters by: the poll asks for runs up to 7 days older, but reads no more pages
+for them. A rerun of an older run is seen by the webhook only.
+
+### 2026-12-23 — A wake-up that never started the agent is no end (VM-2477)
+
+The node treated every error of a run as its end and deleted the session's folder, also when a session asleep for days
+was only being woken and Docker was restarting. It now reports such a session as still asleep, with `resume_failed`. The
+outcome stays `idle` / `limited` + `session_kept`, so an older master keeps the session as well. The messages wait on
+the master and wake the session again after 5 min, doubling to an hour. Trying at once, as after an ordinary idle, would
+loop for as long as the cause lasts. The retries have no limit of their own: the session's 14 days and a kept run's 36 h
+end them, so neither starts again on a failed wake-up. The waiting messages are in the master's memory like all held
+ones: after a master restart the next message wakes the session.
+
+### 2026-12-23 — A tracker issue counts as closed only when it is (VM-2425)
+
+After reporting a finished task the sync recorded its issue as closed without looking. Where a Jira workflow has no step
+to Done, the next pass took the open issue for reopened and brought the task back. The sync now reads the issue after the
+report (one request per finished task) and keeps the link open when the issue is. It does not walk the workflow through
+the steps between: each may notify people or need fields, so the task asks the owner to close the issue by hand.
+
+### 2026-12-23 — The disk cleanup removes images of earlier releases, the previous one late (VM-2483)
+
+The node knew VibeMachine's images by a tag starting with `vibemachine`; published ones start with `ghcr.io/…` or have
+only a digest, so they counted as 0 MB and stayed for good. They are recognised by their title label now. Projects'
+images inherit that label, so only an image whose every name is VibeMachine's own counts as a release. The previous
+release is kept for going back, but not at any price: it goes after the caches and before workspaces, because an image
+can be pulled again and unpushed work cannot. It uses the step `old_run_image`, so an older master understands the
+result. A node's reported disk use rises by these images with the update; one over 90 % of its budget cleans up then.
+
+### 2026-12-23 — A refused close is tried again without a second report (VM-2427)
+
+The sync posted a finished task's report and closed its issue in one step, and recorded both only when both worked. A
+host that refuses the close got the report again on every pass; with webhooks the comment itself asked for the next one.
+The report is now recorded first. Which closes are still open is kept in memory, not in the database: after a master
+restart the link looks like one whose issue somebody reopened, which the sync must not close, and the task's note
+already asks for a close by hand. One issue's failure no longer ends the pass for the others; an unreachable host or a
+rate limit still does, or each issue would wait for its own timeout.
+
+### 2026-12-23 — A workspace terminal ends by a result, not by its absence (VM-2479)
+
+The master took a terminal missing from the node's list for ended, but the node takes it off the list before it commits
+and pushes; and the node told each end once, to whoever asked first. So a page reload, a run that ended, a slow push or a
+restart left pushed branches unmerged. Now every end is a report with an id that the node repeats until the master
+confirms it. The confirmation is an optional field of `terminal.list`, so the protocol version stays: an older node
+ignores it, and an older master gets each report once as before. A terminal nobody reports keeps its git tokens for 15
+minutes instead of none: revoking them early is what broke pushes, and a late report is merged from the audit trail
+anyway. With an older node, a close that times out is still not reported.
+
+### 2026-12-23 — The master's own questions are never repeats (VM-2487)
+
+The stale rules (VM-934) look at titles and linked tasks. A runbook that asks first asks the same question every week, and
+a pause point's question names tasks that are done by design, so both were closed after an hour with nobody told. The
+repeat rule now skips what the master files itself (`system`, `schedule:`, `runbook:`) and controller requests. The rule
+on closed tasks stays for the master's other items: one about a task is unneeded once the task is closed. Only the pause
+question is exempt from it; answering it or resuming the project ends it.
+
+### 2026-12-23 — The clean-up at node start does not depend on Docker (VM-2494)
+
+One failed Docker call skipped all of it until the node's next start. Each runtime now has its own part, and only that
+part waits. Docker is asked every 5 s for 10 min: Docker Desktop needs minutes after a login, and a machine without
+Docker should not be asked for ever. Lost host runs do not wait, since their task may start again meanwhile. Their
+uncommitted work still needs a container, so it is tried once more as soon as Docker answers. Where a runtime never
+answers, leftover session dirs stay: one may belong to a session the node cannot see.
+
+### 2026-12-23 — The git proxy serves Git LFS and refuses pointers without contents (VM-2888)
+
+Serving LFS alone would not have been enough: a push with `--no-verify`, or from a clone without the git-lfs hook, brought
+the pointer alone to the remote, and the node's check looks only at commits that are not there yet. So the proxy does
+both. Transfer addresses are the proxy's own, because servers put credentials into theirs (Gitea repeats the caller's,
+which here is the master's). It asks the server again for every transfer instead of remembering the answer: one more
+small request, but no state, and the rights are checked each time. Transfers do not wait for a proxy slot, since git-lfs
+drops a connection that is silent for 30 s. Projects whose `.lfsconfig` names another LFS server cannot push new
+pointers from a run, as already decided for the node (VM-2410). The node uploads through the proxy with its own few
+requests, not with git-lfs, which cannot be given the address behind the certificate's name.
+
+### 2026-12-23 — A chat that ends with an error commits its files too (VM-2499)
+
+Only sleep and a stop were covered; a Codex chat at its usage limit lost everything it had changed in that turn. Every
+end the owner did not ask for now commits first. A kill still gives the work up. Work runs that end `failed` or
+`limited` keep their rules: they are told to commit, and a run at a limit keeps its session.
+
+### 2026-12-23 — An update plan does not wait for the session that asked for it (VM-2890)
+
+With one node the controller always works on the machine it wants to update, so its own turn refused every plan. Only the
+calling session is left out of the wait; another controller chat may be in the middle of something and still counts. The
+stored call keeps the session's run id, because its token is replaced with every turn and the approval may come later.
+Starting the plan only after the caller's turn was the alternative, but the CLI waits for the approval within that turn.
+A step that restarts Docker therefore may end the caller's turn. That is accepted: the owner approved the commands and
+the downtime, and the master, not the session, runs the plan and keeps its result.
+
+### 2026-12-23 — `check_ci` reads every commit status on Gitea and Forgejo (VM-2892)
+
+Gitea 1.22–1.25 and Forgejo 9–13 page the combined status of a commit (30 by default, at most 50), its `state` and
+`total_count` cover only that page, and only the `x-total-count` header has the real count. All pages are read now, and
+fewer statuses than that count fail the step after three tries, as on GitHub (VM-2463).
+
+### 2026-12-23 — The provisioning guard refuses words that may become options (VM-2900)
+
+Refusing every run-time word would have sent ordinary loops over disks or interfaces to the owner, so the guard follows
+the variables a script sets itself: plain values pass, everything else (`read`, `$(…)`, the environment, `$1`) may be an
+option. Tools that read whatever they get (`cat`, `grep`, `stat` …) are not affected. The cost: `sed -n 1p "$f"` with a
+file name read from a pipe needs `--` before it, `sysctl` and `nft` take no variables, and `find "$HOME"` needs the path
+spelled out.
+
+### 2026-12-23 — Commits made in a terminal outside its branch are kept (VM-2891)
+
+The rule of VM-2422 for runs also holds for workspace terminals: HEAD that continues the terminal branch is the terminal
+branch and merges per `terminal.merge`; other commits go to a branch beside it, which the owner merges or deletes. They
+are named among the pushed branches, not as errors, because an error keeps the checkout and tries again.
+
+### 2026-12-23 — Native installs name the master's LAN address; loopback built-in remotes follow it (VM-2906)
+
+`install.sh` of the native bundle writes `VIBEM_RUN_MASTER_URL` like the compose installer, also into older settings
+files, because run containers cannot use the `127.0.0.1` fallback. Clone URLs are absolute (task 322), so existing repos
+would stop matching the provider; the master moves them itself, but only its own repos on a loopback host and its own
+port. A change from one LAN address to another is still the owner's to make: the old address may be another master's.
+On a Mac without Docker nothing is written, as host runs work over loopback and laptops change networks.
+
+### 2026-12-23 — An undo applies the previewed plan or nothing (VM-2543)
+
+A preview answers a `plan` (the newest history record it saw and a hash of what it would do). A fixed end time alone
+would not do: a revert goes back to the version before the range, so it would also drop a later edit of a previewed
+entity by the same actor. Such an edit makes the undo fail as a whole instead of skipping the item, because the owner
+confirmed a set of changes. Without `plan` (the CLI, older callers) the range is judged when it is applied, as before.
+
+### 2026-12-23 — *Update anyway* waits for active runs: `reinstall` next to `force` (VM-2570)
+
+`force` of `POST /nodes/:id/image-update` means two things: update when nothing differs, and do not wait for active runs.
+The dialog therefore preselected it on an up-to-date node, and without it the master refused (409 `up_to_date`), so no
+update of such a node could wait. `reinstall` is the first half alone; *Update anyway* sends it, and Force in the dialog
+only means "do not wait" and is never preselected. The dialog counts the runs the restarted node re-adopts (VM-1661)
+apart: they go on either way.
+
+### 2026-12-23 — Usage of an account does not bump its version (VM-2571)
+Every turn of a run raised the account's `version` through its usage counters, so on an account in use every owner edit
+with `If-Match` was stale. Counters, provider limit windows, `checked_at` and `last_ok_at` are telemetry, stored like
+node heartbeats (VM-729) without a bump. State changes (limited, invalid) still bump it: an owner who marks a login as
+working should see the newest refusal first. The on/off switch sends no `If-Match`: it sets one absolute value.
+
+### 2026-12-23 — A provisioning approval names its plan revision (VM-2639)
+
+`POST /provisions/:id/approve` takes `plan_revision` and requires it from the owner, so a script or an older `vibem`
+that approves without it gets 400 `revision_required` instead of a silent default. Filling in the current revision on
+the server or in the CLI would approve a plan nobody named. A counter, not a hash: step progress changes the stored
+plan but not what was approved. A run approving its own throwaway test machine proposes the plan itself and may leave it out.
+
+### 2026-12-23 — Deploy targets are tested by the pipelines' own login; a test may end "not tested" (VM-2703)
+
+Changes the VM-817 note of 2026-12-06: the Test of a provider without an adapter answered `ok: false`, which counted as a
+failed health check, so a working target stood as failing for good. `docker`, `kubernetes` and `portainer` now have
+adapters that reuse the pipeline dry-run's login, so a test and a dry-run cannot disagree. A third outcome,
+`not_tested`, covers a provider without a test and a target the master cannot reach: steps connect from a node, so the
+master's view proves nothing. The price: a target that goes down shows as "not checked", not as failing, also when the
+master reached it before; an alert from the wrong place that no edit can clear was the worse error.
+
+### 2026-12-23 — A node without Docker is a host runtime node, not a broken one (VM-2705)
+
+Every node lists the docker runtime and `docker_ok: false` looked the same for "never installed" and "crashed". The master
+now keeps when Docker last answered (`docker_last_ok_at`); a node that takes host runs and never had it is *host only*.
+Offering the host runtime alone does not make it so: a normal root install offers both, and a Docker crash there must
+stay an error. The master stamps it, so older nodes need no update. An owner who removes Docker from a node for good
+says so with `runtime.allowed_runtimes: [host]`. A node whose Docker was already down when the master was updated reads
+as host only until Docker answers once.
+
+### 2026-12-23 — Tools on a Linux machine without Docker (VM-2711)
+
+A Linux node with the host runtime whose Docker daemon is not there installs its tools natively into the common `tools/`,
+with npm from the native bundle. No tool set of its own as on macOS: the builds and the session paths are the same, so
+Docker can come later without a reinstall. System libraries of browsers are not installed by VibeMachine; the error names
+the command. `install.sh --allow-root-runs` creates the run user `vibem`.
+
+### 2026-12-23 — An invalid message does not cost a node its channel (VM-2919)
+
+One Docker label of 1590 characters closed a node's channel (4400) after every reconnect, and nothing said why. The master
+now keeps a greeted node connected, uses the parts of the message that pass the schema and drops the rest. Reports the
+node sends only once (`run.exit`, `run.salvaged`) get defaults for unusable fields: a run that ends with a wrong reason is
+better than one that never ends. Free text is cut to its limit; ids, branches and commits never are. The price is data
+that can go missing quietly, hence the log line and the health item.
+
+### 2026-12-23 — Document-only research closes at review without a test run (VM-2736)
+
+Owner: bug hunts and audits need no test run. The check is by what the runs changed, not by the task type alone, and
+what is not known counts as code. It is kept on the run, not read from the activity log, which is pruned. Any task may
+opt in, also by a run: the opt-in cannot skip the test of a change outside the document paths.
+
+### 2026-12-23 — The task drawer has one order at every width, the phone's (VM-2755)
+
+Owner: the drawer and the task page use the order of the phone drawer (VM-1598 §3) everywhere: what is read first
+(facts, description, acceptance, handoff, notes) stands above the fields, which fold together with runs, commits and
+attachments. One action row stands under the title; the rarer moves are behind ⋯. Fields leave out default values. This
+replaces the earlier desktop order (all status buttons, then the fields grid, then the description).
+
+### 2026-12-23 — The project name stands only in the top bar (VM-2756)
+
+Owner: the name with pencil and pin leaves the project header, which repeated it 50 px below the top bar. This replaces
+the part of VM-2056 that kept it there as an h2; the top bar's h1 stays. The header is one row with one status line:
+blocked, node unreachable, account limited, else what runs; the other lines open on a click and close with the section,
+so every page starts with its full height. Slug, priority and repos are read in Settings › General.
+
+### 2026-12-23 — In a workshop Send is the only main button (VM-2763)
+
+Owner: one orange button in the Workshop, Send. Run now on runbook cards is a normal button everywhere, which replaces
+"Run now (primary)" of DESIGN `RunbookCard`; New chat is a normal button too and puts the caret into the message box
+instead of opening a second way to write the same message. This replaces the Options… button of VM-712: model, effort
+and node are a chip in the box.
+
+### 2026-12-24 — One add button per Integrations tab, one form for git (VM-2784)
+
+The "+ Provider" dialog of the Git tab is gone: the integration form adds every git provider (a Gitea, GitHub or GitLab
+still becomes a git provider record), with "Make it the default for new projects" and that record's name rules. The
+pencil of a Git providers row keeps its own dialog. This replaces the two buttons that VM-1087 and VM-1250 kept on Git,
+AI and MCP: AI and MCP ask for the kind in the first step.
+
+### 2026-12-24 — Cordon acts at once and always shows its result (VM-2786)
+
+Owner (2026-12-23): Cordon asks nothing, because one click on Uncordon undoes it; the result must be visible at once,
+also on an unreachable node, whose status stays `unreachable` while the cordon is held (VM-557). The node page shows a
+second pill `cordoned` and the button Uncordon then. Drain… asks first; Rename and Remove node… are in the ⋮ menu.
+
+### 2026-12-24 — Force starts a waiting node update at once; a bootstrap line stays at one hour (VM-2830)
+
+`POST /nodes/:id/image-update {force: true}` answered 409 `update_running` while an update waited for the node's runs, so
+the only way on was to cancel it and start again. It now makes that same job stop waiting; at every other step the 409
+stays. "Valid for" in Add node offers 1 hour, 1 day and 7 days for a join token. The bootstrap line keeps its limit of one
+hour (SPEC §17.36), because it is fetched over plain HTTP and gives root on the machine: the longer ones are shown
+disabled with the reason.
+
+### 2026-12-24 — The owner sends and closes failure diagnoses (VM-2828)
+
+The Failures fold of the Runs page needs two things the API lacked. `POST /diagnoses/:id/send` (owner only) sends a held
+diagnosis to its controller, past the hourly limit and `notify`, because the owner asks for that one turn; the global
+controller's own failure is still never sent to it. An outcome the owner records closes the open Inbox notice and makes
+no new one: the owner does not need to read what they just wrote. A controller's outcome still reaches them as a notice.
+
+### 2026-12-24 — A cancelled duplicate keeps its original; undo is previewed (VM-2826)
+
+`duplicate_of` was read for runs only and stored nowhere, so nothing could link the two tasks. It is a field of the
+cancelled task now, for whoever cancels it, and goes with the cancelled status. The caller's own undo got a read-only
+preview (`GET /tasks/:id/revert`) instead of a diff computed in the browser: which fields come back is the master's rule.
+The "no node can meet this" warning of the task form is computed in the browser from the node list, by the placement
+rules moved to `packages/shared/src/node-fit.ts`; offline, full or busy nodes count as able, because that passes.
+
+### 2026-12-24 — Follow-ups can be listed, and the form refuses an event that is over (VM-2827)
+
+The board has to say what a waiting follow-up waits for, and nothing listed them: `GET /projects/:id/followups` joins the
+name of the trigger, so the browser needs no lookup per card. A follow-up whose event already holds still fires at once
+for the CLI and runs, which rely on it; the form sends `refuse_held` and gets a 409, because an owner who picks a merged
+task by mistake wants a normal task. Follow-ups take the task's other fields from the owner and controllers only: the type
+gate of research and design runs does not apply to follow-ups, so a run keeps to title and description.
+
+### 2026-12-24 — "What runs may push" names remotes, not branches (VM-2831)
+
+The task asked for "Allowed branches" and "Denied branches", but `push_allow` and `push_deny` hold names of git remotes,
+and only `origin` has an effect. A branch typed there would look protected and change nothing, so the Edit repo dialog
+says "Allowed remotes" and "Denied remotes" and refuses what cannot be a remote's name. Branches need no rule: a run
+pushes only its own branch (owner decision 2026-12-06, VM-806), and the example branch shows that. The branch name of
+runs is editable on the workspace repo only, because that pattern names the branch in every repo of the project.
+
+### 2026-12-24 — A folder is imported by upload with the CLI's checks (VM-2833)
+
+The checks and the commit of `vibem project import-folder` moved to `@vibem/shared/import-folder`; the master unpacks the
+archive to its data dir and runs them there, because `.gitignore` is git's to read. A dry run therefore unpacks too, but
+removes it with the request and creates nothing; the real import uploads the archive again instead of keeping it staged.
+The zip and tar readers are our own: the master image has no `unzip`, and both tools write before the paths, links and
+size can be checked. The limits are fixed values, not settings. A link to the outside refuses the archive (the CLI only
+leaves links out), because in an upload it is either an attack or a file the owner would miss. The files go straight to
+the seeded branch before it is protected, so a failed push undoes the project; the CLI needs its import branch only
+because it pushes later.
+
+### 2026-12-24 — Deleting unused secrets deletes the listed ones only (VM-2836)
+
+`POST /secrets/cleanup` deleted whatever was unused at that moment, which can be more than the preview showed. It takes
+`names` now, and Settings › Secrets sends the names of its question. The master still checks each one: a secret in use
+again or made by hand stays. "Clean up now" asks nothing, because the same job runs every day with the same limits.
+
+### 2026-12-24 — The CI card uses the integration operations and starts a log at its first error (VM-2838)
+
+Settings › Repos & Git shows CI through the `ci.*` operations of the project's `repo_host`, with no route of its own: the
+master already checks the rights and the repo there and audits each call. The last 2000 lines of a long log can miss the
+failure, so `ci.logs` takes `first_error` and answers the lines around the first error instead. A failure a tool marks
+(`##[error]`, `FAIL`, `error TS…`) goes before a line that only starts like an error, because passing tests print such
+lines, and GitHub's "exit code" line comes last. The download holds the shown lines; the whole log is at the provider.
+"Run workflow…" takes a file name with suggestions from the listed runs: no operation lists a repo's workflows.
+
+### 2026-12-24 — Which settings a project may override follows what the code reads (VM-2840)
+
+A key is marked `master` only when no code resolves it with a project's layer. The audit VM-2225 took more keys for
+whole-master ones (`placement.memory_*`, `git.push_max_*`, `mirrors.*`, `terminal.merge`, `config_sync.*`,
+`vibem_mcp.tools.<mode>`); they do work per project and keep their rows. The notification table and the approval flags do
+not: the project page showed them, but notifications are sent by the global table only, so they left that page and a
+project's `notify` role no longer writes a table nobody reads. Stored values are not migrated away: the owner removes
+them from the note.
+
+### 2026-12-24 — Settings › Permissions opens on what was changed (VM-2881)
+
+Owner decision 2026-12-23 (VM-2224): the page opens on "Changed from default" when something differs, and an unchanged
+cell is plain text until a click or Enter makes it a select. This replaces the matrix of about 800 selects of VM-901.
+Ours: the diff is editable, else opening on it would cost a click more for every change; kept unsaved edits open the
+matrix, because the diff shows saved values only; a project's value that equals the shipped default but not the global
+value stays a select, because it is the owner's change; the view is chosen once, so a save never switches it.
+
+### 2026-12-24 — All pull requests and issues are read at the provider, and a blocking rule is named with its certainty (VM-2839)
+
+The "All" view reads the repo host through the `pr.*` and `issue.*` operations and stores nothing: the synced links stay
+those of VibeMachine. `pr.comment` is an operation of its own, because on GitLab an issue and a merge request can have the
+same number and `issue.comment` picks the issue. Checks are read by the head commit, not the branch name: a fork's `main`
+is not ours. A task made of an entry waits in the backlog even when the owner makes it, so the text is approved by moving
+it to ready. Rules that refuse every push (`update`, `pull_request`, `merge_queue`) without bypass actors "refuse" merges;
+all others "may", because GitHub names bypass actors by id only and some rules depend on the commit. The rules are read
+when a repo is opened, not for every row: each ruleset costs a call.
+
+### 2026-12-24 — The native uninstall stops the host-runtime sessions (VM-2922)
+
+`vibem-run-*` units outlive the services on purpose (a restarted node takes them over), so the uninstaller stops them
+itself, also without `--purge`: nothing would watch them any more. It goes by the state files in the install's node
+data, not by the unit name pattern, because another install on the machine may have sessions of its own. Without
+`--purge` the state files stay, so the node of a reinstall reports how the sessions ended. A session that survives
+SIGKILL is named and makes the uninstall exit 1.
+
+### 2026-12-24 — A pipeline run's rollback point is stored with the run (VM-2264)
+
+What the docker, portainer and kubernetes steps replaced lived in the master's memory, so a restart during a health check
+lost it. It is a table of its own, not a field of the run: runs go to the API and into lists, and a stack file can be large
+and hold credentials (the values are sealed with the master key). A rerun from a later step takes it over only while no
+other run of the pipeline started since, because an old version is a worse rollback than none. A portainer or kubernetes
+rollback step that does not know the version the run replaced fails: deploying its own files put the bad version there
+again and reported success.
+
+### 2026-12-24 — "No such session" at a node's hello does not end a run with a waiting stop (VM-2288)
+
+The master sends a waiting stop (VM-2014) while it handles the node's hello, before the `welcome`, and the node sends
+queued exits only after the `welcome`. Its answer to that stop therefore says nothing about an exit on its way. Ending the
+run on it dropped the exit, and the pushed branch was never merged. The stop of the next 30 s tick is answered after the
+queued exits on the same channel, so that answer ends the run. A stop without any answer (a timeout) no longer ends a run:
+it waits like one for a disconnected node. This changes the "ends at once" of VM-2014 for those two cases.
+
+### 2026-12-24 — A run merge waits for its node (VM-2265)
+
+VM-2012 kept the mark of a run merge over a master restart, but a merge that runs on the run's node (a remote with its own
+credential) failed at once, because a master that shuts down or has just started has no node connected. An unreachable
+node is now a reason to wait, not a failure: the mark stays with the repos that are left and the merge runs when the node
+connects. It waits 15 minutes and then fails visibly as before, so a node that is really gone does not hold the project's
+tests for long. This also covers a node that restarts by itself. The other repos of the run are merged at once;
+`run.integrated` waits, so "deploy after merges" still fires once per run. If the node finished the merge while the master
+went down, the run branch is gone; the master then asks for the run's newest commit, and a merge branch that has it means
+merged.
+
+### 2026-12-24 — An approved call keeps its condition and does not survive a restart (VM-2297)
+
+A call the owner decides later is stored with its `If-Match`: the condition is part of the fingerprint and the card, and
+the execution (or Apply of an `owner_action` card) sends it, so a newer version answers 409 and is not overwritten. An
+execution that a master stop or crash cuts off is not repeated by itself: nobody knows how far it got. It ends `failed`
+at the next start with its approval used up, and the same call asks the owner again. A normal stop first waits up to
+3 seconds for running calls.
+
+### 2026-12-24 — The focus of a recurring pause point rests while its condition holds (VM-2311)
+
+A recurring point is always pending, so its focus stayed after it fired and a resumed project was offered only finished
+tasks. The option says "until then": the focus now applies only while the condition does not hold, worked out from the
+task states each time. The point stays listed as pending with its focus option, and the focus is back when the condition
+stops holding (a new or reopened task).
+
+### 2026-12-24 — Deleting a milestone removes its pending pause points (VM-2386)
+
+A point whose milestone is gone can never fire, and with focus it held back all work. Its pending points are now deleted
+with the milestone, also when the creation of the milestone is undone, and the delete dialog says so. Points left by an
+earlier delete stay listed until they are removed, but their focus holds nothing. An existing milestone without tasks
+still never fires (VM-95).
+
+### 2026-12-24 — Who adds an integration without being the owner brings its credential (VM-2349)
+
+`integrations.create` opens adding and testing integrations and git providers, not the vault: from a caller that is not
+the owner their credentials are pasted values, and the name of a stored secret or an external ref is refused (403),
+whatever permissions or presets allow. Changing a git provider keeps the rule of VM-917 (an explicit allow of
+`integrations.edit` opens `url` and `token_secret`).
+
+### 2026-12-24 — Bulk acknowledge follows an explicit deny of the health capabilities (VM-2350)
+
+`POST /inbox/bulk` `acknowledge` asks for `inbox.answer`; a health item in it now also follows an explicit deny (or
+`ask`) of `inbox.acknowledge` or `inbox.acknowledge_many` and fails with `forbidden`, as VM-2010 did for bulk task ops.
+Without an override nothing changes: a project controller may still acknowledge health items of its project in bulk.
+
+### 2026-12-24 — The answer on a blocked merge uses the stored scan result (VM-2351)
+
+What "Allow this once" and "Mark false positive" accept is stored with the item as the event `run.merge_scan_blocked`, like
+the mirror scan takes it from its job. The item's text is for reading. An item that is still open from an earlier version
+has no stored result: its answer accepts nothing, the branch is scanned again and a new item asks.
+
+### 2026-12-24 — A refused node keeps the owner's cordon or drain, also from offline or draining (VM-2364)
+
+The master's `protocol_mismatch` cordon no longer replaces a cordon held while the node was offline, nor a drain still
+waiting for its runs: after its update the node comes back `cordoned` with the old reason until it is uncordoned. While
+such a node keeps trying with its old protocol (last try at most 5 min ago) the sweep leaves it `cordoned`; otherwise it
+would switch between offline and cordoned with every try, each time with a new offline item.
+
+### 2026-12-24 — Follow-ups keep the pipeline, not its name (VM-2376)
+
+`deployed:<KEY>@<pipeline>` and a chat's `deployed:<pipeline>` store the pipeline's id (`followups.pipeline_id`,
+`when.pipeline_id`). A renamed pipeline is still the one named, also when another takes its old name. A deleted one
+cancels the follow-up with a note, unless it deployed the task before. Waiting rows from before get the id by name in
+migration 0163; one whose name no pipeline has any more is cancelled as gone. `@master` keeps its meaning.
+
+### 2026-12-24 — A failed macOS bundle job does not hold back a release (VM-2391)
+
+What VM-2168 set for nightlies holds for vX.Y.Z releases too: the darwin bundles are waited for, not required.
+`github-release.sh` reads the jobs of an Images run that did not succeed and releases with a warning when only *Native
+bundle darwin (…)* jobs failed. Any other failed job still stops the release, and the message names it. A later green
+re-run of the job and another Release run add the bundles.
+
+### 2026-12-24 — The activity feed and the event stream follow the read permissions (VM-2404)
+
+What VM-883 set for the search holds for `GET /activity` and the events WebSocket: a run gets the entries its direct
+reads answer. Inbox and notice entries follow `GET /inbox` (its own and task-linked items, all with
+`inbox.read_project`), messages into other sessions follow `runs.read`. Such entries are left out, not reduced; a page
+is filled with older ones. The WebSocket needs `activity.read` like the feed; denied while a stream is open, it closes
+with `4403`.
+
+### 2026-12-24 — A request in flight does not hold up the master's shutdown (VM-2415)
+
+A closing master stops its job runners first, then answers every `GET /confirmations/:id?wait=` with the state it has
+(approved calls being executed still get 3 s to end). Other long answers (git packs, MCP calls, long polls) may end
+until 10 s before `VIBEM_SHUTDOWN_TIMEOUT_MS` (at most half of it before); then their connections are closed, so that
+the close hooks run and the database and the lock are released in order.
+
+### 2026-12-24 — Probe and master ping each other (VM-2434)
+
+The provisioning probe pings the master every 30 s itself, instead of waiting for the master's first ping: every
+WebSocket server answers pings, so this works with older masters too. The master pings its probes the same way. Each
+side ends the connection after three pings without a word. Pings are counted, not clock time, so that a machine back
+from suspend does not drop a live connection and the command running on it.
+
+### 2026-12-24 — The git poller counts webhook deliveries per repo and never guesses from a cut list (VM-2461)
+
+This replaces "`auto` decides per project" of 2026-12-07 (VM-859). A working webhook makes polling needless, but a hook
+is set per repo: a repo added later, one whose hook could not be created and every reference repo has none, and nobody
+saw its pushes while another repo of the project delivered. `auto` now polls each repo without a delivery of its own in
+24 h. A quiet repo with a working hook is therefore polled too; those requests are conditional and mostly free.
+
+A branch list longer than 10 pages is cut. Deletions and creations are not reported from it, because a branch may only
+have moved past the last page and a false "created" of the merge branch starts a deploy. `merge_to` and the default
+branch are asked for by name, so their pushes are always seen; for the others the limit stays, and the card says so.
+
+### 2026-12-24 — Node settings and scopes no longer name research and design (VM-2471)
+
+These two modes stayed in the node settings and in the mount and env scopes when research and design tasks became dev
+runs (VM-1839 to VM-1841), without any effect. They are gone; a data migration drops stored ones with one notice. They
+are not turned into `dev` beside other modes, as VM-1904 did for AI integrations: a node the owner closed for dev runs
+would open. Only a list that named nothing else becomes `dev`, since an empty scope would mean every mode.
+A per-run maximum above what a shrunken machine has is a warning and is capped for runs; a patch is refused only for a
+maximum it sets itself or pushes out of range.
+
+### 2026-12-24 — An OOM retry is planned with the start's own checks (VM-2480)
+
+The plan looked at a node's status and memory only, so the owner was told of retries whose start was then refused. It
+now runs the checks of an ordinary start (`checkStart`, one synchronous step) for each node, in the same transaction
+that ends the run. What still changes between the plan and the start is corrected by `run.oom_retry_failed`.
+The run of a pipeline `agent` step is not retried: its pipeline follows only that run, and the step's own failure
+handling decides. A retry that carries the step would need the pipeline to follow a second run.
+
+### 2026-12-24 — Controller sessions count against `guards.controller`, per 24 hours (VM-2481)
+
+The limits existed, but only chats reached them: a controller session's token is not a run token. Its session is now found
+through the token. A controller session lives for days, so a limit per session would sooner or later stop one that does
+nothing wrong; the counts of controller and chat sessions therefore start anew every 24 hours. The defaults stay. A
+hold stays as decided in VM-1763: the owner has 15 minutes, then the session ends cleanly, and the next message or event
+starts a fresh one. Calls the owner approved are not counted when the master makes them, so a paused session cannot
+make an approval fail.
+
+### 2026-12-24 — A workspace terminal is written down before it opens, and a refusal deletes nothing (VM-2482)
+
+Opening a workspace terminal takes up to minutes, and the master knew of it only after the node's answer. When that got
+lost, the terminal was usable, but the master refused its push and the node then deleted the only copy. The master now
+records `terminal.opening` first. The node no longer takes a refused request for credentials as final: it cannot tell a
+terminal that is over from one the master lost track of, so the checkout stays for the 7 days of VM-2274. The time a
+node cannot reach its master is no failed try and does not use up these 7 days.
+
+### 2026-12-24 — Automation and gate webhooks do not follow redirects (VM-2488)
+
+A 301 or 302 turned the POST into a GET without the event, and the 200 of the page behind it was logged as delivered.
+Any redirect now fails the execution or the gate job, with the new address in the error, as in the notification webhook
+and the pipelines' http step. This includes 307 and 308, which keep the POST and used to work: the signed message would
+go to an address the owner never entered. Such a webhook needs its final address as the URL.
+
+### 2026-12-24 — A host run's command is a staged script, not the unit's command line (VM-2889)
+
+The wrapper, the stdin relay and the argv were passed to `systemd-run` as text of several lines. systemd 252 writes
+them into the transient unit file unescaped and cannot read the file back after a `daemon-reload`. The unit then runs
+on as `LoadState=error`, and systemd no longer knows its limits and `OOMPolicy`. Checked on Debian 12: the cgroup kept
+the limits, also after a `daemon-reexec`. The script is now a file bound at `/vibem/run.sh` like the run's other files,
+and the command line is `/bin/sh /vibem/run.sh`. It has no `$` or `%`, so `--expand-environment=no` and the `$$`
+escaping for systemd < 254 (VM-714) are gone, and the node no longer asks for systemd's version. Environment values with
+line breaks stay unit properties: systemd escapes those correctly.
+
+### 2026-12-24 — Work a sleeping session could not push outlives the session's end (VM-2869)
+
+VM-2283 kept the session dir of a run that ended with a failed push, but not that of a session that went idle with one
+and was ended later. The node now remembers the repos in the kept state and salvages them at the end. It does not retry
+while the session sleeps: the next turn pushes anyway, and the master gives an idle run no credentials. The 14 days of a
+kept session do not apply to one with such work, because the dir is the only copy; it stays until the session ends.
+A stop that did not reach the node is repeated when the node connects: waiting for its next restart could take longer
+than the 7 days in which the master still gives credentials.
+
+### 2026-12-24 — The built-in git server stores Git LFS files in the repo's directory (VM-2901)
+
+The task allowed a sentence in the docs instead. Serving LFS was small, since the runs' proxy already speaks it, and the
+built-in git is the default: a project on it could not use LFS at all. The contents live in `<name>.git/lfs` instead of
+one shared store: nothing has to be counted or cleaned across repos, and backups, sizes and removal cover them without
+code of their own. The price is that two repos with the same file keep it twice. Contents no commit points to any more
+stay, as git objects do on this server (`gc.auto 0`).
+
+### 2026-12-24 — A pinned `ci:` follow-up waits for a rerun in progress (VM-2893)
+
+A run id pins a run, not an attempt, so the failure recorded before "Re-run failed jobs" answered the follow-up at once.
+Before a completion older than the follow-up counts, the master now asks the host whether the run is queued or running
+again, and waits for that attempt if so. A host that cannot be read is asked three times, 2.5 min apart; then the
+recorded completion counts, as before. Once a rerun is known, a host that is away no longer ends the wait. At the
+follow-up's expiry the session gets the recorded attempt with a note that the run is still being run again.
+
+### 2026-12-24 — git-lfs in runs reaches a TLS master (VM-2902)
+
+Two causes. git-lfs looks a CA up by host only, so the one set for the proxy's path was not found; it is now also set for
+the master's host and port. This hit container runs too, not only host runs. And git-lfs does not know
+`http.curloptResolve`: host runs now use the master's own address when its certificate names it, which works with any
+git version, and keep the pinned name otherwise. A relay on the node would have covered an address outside the
+certificate as well, but it is one more server with run tokens; the owner can add the address to `VIBEM_PUBLIC_HOSTS`.
+
+### 2026-12-24 — `If-Match` on a write without a version is refused (VM-2948)
+
+It was ignored, so the caller believed the write was protected. The routes that check a version are now marked `ifMatch`
+in the route registry, and only their handlers get the version, so the compiler finds a missing mark. Every other write
+answers 400 before anything runs. Giving all those entities a version was the alternative; most are created and removed,
+hardly ever edited, and nobody asked for it. The CLI used to send `--if-version` with every write of a command: it now
+sends it to marked routes only, refuses it before the first write otherwise, and commands without a versioned write no
+longer have the option. An older CLI with `--if-version` on such a command gets the 400. A chat proposal with `if_match`
+for such a call is refused when it is made; one stored before fails with the 400 when the owner applies it.
+
+### 2026-12-24 — A mirror push copies Git LFS contents before the refs (VM-2967)
+
+The master streams each file from the source's LFS server to the mirror's and keeps no copy. A mirror without LFS refuses
+the push, by file name, as the runs' proxy does. Contents the source itself lacks do not hold a push back: a project whose
+`.lfsconfig` names another server has a complete mirror, since the clone reads the same file, and contents lost long ago
+would otherwise block the mirror for good. The job's log names them.
+
+### 2026-12-24 — The mirror scan reads Git LFS contents, large ones pass unread (VM-2973)
+
+Contents up to `mirrors.max_blob_mb` go through gitleaks before a mirror gets them. Larger files are what LFS is for, so
+they are no finding; blocking them would block every such mirror. The approval card and the job say how many were not
+scanned. The files are downloaded once for the scan and again for the copy, at most 256 MiB on the master's disk at a time.
+
+### 2026-12-24 — A lane's preferred node is a preference, not a pin (VM-2539)
+
+A run of the lane goes to the preferred node when that node can take it, else to any node placement chooses; before, a
+node that was misspelled, removed, cordoned or full held the lane. Work that needs a certain node says so with the
+task's requirement labels or a run profile's account. An unknown node is refused when the lane is written.
+
+### 2026-12-24 — A LaunchAgent install without a login session gets Background jobs (VM-2951)
+
+Checked on GitHub's Intel macOS 15 runner as a user that never logged in, over SSH: `launchctl bootstrap user/<uid>`
+refuses a plist without `LimitLoadToSessionType`, or with `Aqua`, with error 5, and takes one with `Background`. So
+install.sh writes `Background` when the job goes into `user/<uid>`. Not both types: a login could then load a second
+copy into `gui/<uid>`, which would fight over the port and the data. Updates and rollbacks keep a loaded job in its
+domain. `scripts/native-macos-it.sh` step 5 covers the install, a rolled-back update, an update and the removal.
+
+### 2026-12-24 — A fire does not bump the version of its schedule or runbook (VM-2578)
+
+Same rule as VM-2571: `last_run_at`, `last_status`, `last_error` and `next_run_at` of a schedule and `last_run_id` /
+`last_run_at` of a runbook record what happened and are no edits. A schedule firing every few minutes could hardly be
+edited. A runbook's `updated_at` also stays: it is the time of the last edit. Two edits at once still conflict; the
+dialogs then say so, and Save again replaces the other version knowingly.
+
+### 2026-12-24 — A failed milestone check is kept beside the passed one (VM-2602)
+
+`failed_check {at, by, note}` is a field of its own: `checked` keeps meaning "passed" for every reader (status, CLI,
+API clients). One is set at most. Other acceptance criteria clear both, as a failure of the old ones says nothing about
+the new. Checks that failed before the upgrade are not filled in from the activity log; the next check shows.
+
+### 2026-12-24 — Attachments keep the name the user gave; only the workspace path is ASCII (VM-2648)
+
+The artifact's name (lists, downloads, chat cards) takes letters of any script. `NodeAttachment.path` stays ASCII: nodes
+check it against their own `ATTACHMENT_PATH`, and an older one would refuse the whole message. A path that loses
+letters ends in a hash of the full name, so the master, the prompt and `vibem task files` get the same file without
+storing it, and the agent is told the given name beside the path. Names stored before this stay as they are.
+
+### 2026-12-24 — Settings, lower part of Advanced: fewer rows, Revert stays where it adds something (VM-2814)
+
+Danger mode's repos, companion repo and host rules must be set before it is turned on, so they are folded behind "Show
+its settings" while it is off, not removed. The line under a changed field keeps its Revert (owner request, VM-1751)
+unless the row's Reset does the same, that is when the layer had no value before the change. The limits per kind of
+session stay the one block under the guard level that VM-2824 made of them.
+
+### 2026-12-24 — The event stream says it is alive, when asked (VM-2728)
+
+A page cannot see WebSocket ping frames, so the master sends `{type: "alive"}` with each ping to clients that connect
+with `alive=1`; others (scripts, runs) see only events, as before. The page gives up a silent connection only after its
+master sent one `alive`, so a page kept open over a downgrade to an older master does not reconnect every minute.
+
+### 2026-12-24 — An SSH host keeps its address in `settings.ssh_host` (agent decision, VM-2920)
+
+An integration's `url` is http(s) without credentials (§17.44), so an SSH host could only be added with an address that
+means nothing for it. It follows the Docker host (`settings.docker_host`, VM-1157): the dialog asks for
+`ssh://user@host[:port]` and the private key, and for no URL. SSH hosts added before keep their `url`. Pipelines still
+take no SSH-host integrations; the dialog says so.
+
+### 2026-12-23 — Task cards name a source only when it is not the owner; the lane limit is grey (owner, VM-2751)
+
+Nearly every card said "owner", in two places, and the lane limit wore the accent colour, which means "needs you". A
+card now shows its source only when somebody else filed the task, always in its last line. The limit is part of one grey
+chip ("Lanes 3 of 8"), orange only while a lane is stuck; a board without open lanes has no lanes row, and + Lane is in
+Board › Lanes. In the same task: Review cards are marked once merged, not before.
+
+### 2026-12-23 — Needs me and the Inbox draw an item with one card (owner decision, VM-2767)
+
+The same open item looked different on the two pages (pill words, order and tones, a second way to the Inbox, the
+recommended answer twice). Both now use `ItemCard`. Needs me stays the queue; the Inbox adds groups, FYI and history.
+A chat request keeps its own window, which on Needs me has no frame of its own.
+
+### 2026-12-23 — Settings carry a source badge only where a value was changed (owner, VM-2882)
+
+Expert mode had a DEFAULT badge on nearly every row; a mark on every row says nothing. A row now has a badge only when
+the platform or the project set a value that differs from the built-in one, or put the built-in one back over another
+layer's. The source of any value stays in the row's explanation (click the label) and Reset stays where it was.
+
+### 2026-12-25 — A template's name is fixed; repos, config and automations are edited in its file (agent decision, VM-2843)
+
+Custom templates can be changed (`PATCH /templates/:name`, versioned). The name is what `vibem project new --template`
+and scripts use, so an edit changes the title and a copy gets a new name. The editor has fields for text, files,
+milestones, skills and prompts; the other parts are structured settings with editors of their own in a project, so they
+go through the downloaded file (create it again with Replace) or through a project saved as a template.
+
+### 2026-12-25 — SQL reads hide columns with secrets for the owner too (VM-2842)
+
+`POST /admin/db/sql` got a dialog in Settings › Diagnostics. The redactor covers vault values and token shapes, not
+password and token hashes, sealed values or the owner-only values of inbox items. The master now hides those columns by
+their origin, in the UI and in `vibem admin db sql`. A statement that computes on such a column or unites it with others
+gets its results hidden as a whole, because SQLite does not name their origin; counts and other columns stay readable.
+
+### 2026-12-25 — Server settings are shown, not edited; the compose file hands its own values over (agent decision, VM-2847)
+
+The `VIBEM_*` variables stay in the machine's `.env` or service file: the master cannot restart itself with other ones,
+so Settings › About shows the values with the file and command. Values only Compose reads were invisible to the master;
+`docker-compose.yml` now passes them as text in `VIBEM_COMPOSE_SETTINGS`. It also passes `VIBEM_MASTER_KEY`,
+`VIBEM_SETUP_CODE`, `VIBEM_NODE_SECRETS_INSECURE`, `VIBEM_NODE_LOST_AFTER_S` and `VIBEM_DB_TIMING`, which the guide
+documented but which had no effect from `.env`. Secrets leave the master only as "set" or "not set".
+
+### 2026-12-25 — The native uninstall stops its node's containers and macOS sessions (agent decision, VM-2937)
+
+Both outlive the services on purpose, as the systemd units do (VM-2922). Containers are matched by the label `vibem.node`,
+because several installs may share one Docker; a master+node kept its node id only in the database, so it now writes it to
+`<node data>/node-id`. A container also inherits its image's labels, so one started by hand from an image that a run built
+looks like the node's: when the image carries the label too, the container goes on and is covered by the note about other
+containers. Without `--purge` containers are stopped, not removed, so the node of a reinstall reports how the runs ended.
+On macOS a process group number alone is no proof after a reboot, so the uninstaller makes the node's own check (boot id
+and start time of the leader) and names a group it cannot tell.

@@ -1,7 +1,8 @@
 /**
  * Workbench › Terminal (task 483, SPEC §14.1, DESIGN `WbTerminal` / `TerminalTabs` / `Terminal` / `ExtraKeyRow` /
- * `TerminalPhone`): the project's terminals (task 480) in tabs, a "New terminal" card (a live run's container or a
- * running container of the project), and the terminal itself — xterm.js on the always-dark terminal surface, attached
+ * `TerminalPhone`): the project's terminals (task 480) in tabs, a "New terminal" form (a live run's container or a
+ * running container of the project; a card while no terminal is open, then behind "+ New terminal" beside the tabs,
+ * VM-2809), and the terminal itself, as tall as the room left in the window — xterm.js on the always-dark terminal surface, attached
  * over the master's WebSocket. The node keeps the scrollback, so a reload or a dropped connection re-attaches with the
  * screen intact (reconnect banner with Retry now). A run's terminal is read-only until the run is taken over. Phones
  * get the extra key row (Esc, Tab, Ctrl toggle, Alt, arrows, PgUp/PgDn, Paste). xterm.js loads only on this tab.
@@ -17,11 +18,15 @@ import type { Terminal as XTermInstance } from '@xterm/xterm';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { shortRun } from '../runs/model.js';
-import { Card, EmptyState, Note, Pill } from '../../ui/kit.js';
-import { Button, Toggle } from '../controls.js';
+import { Card, EmptyState, Note, Pill, QueryLoadError } from '../../ui/kit.js';
+import { copyText } from '../../ui/clipboard.js';
+import { useFitHeight } from '../../ui/fitHeight.js';
+import { Button, Dialog, Toggle } from '../controls.js';
 import { NoReadyNode } from '../NoReadyNode.js';
+import { useProjectConfig } from '../settings/ProjectSettings.js';
 import {
   attachUrl,
+  chosenTarget,
   EXTRA_KEYS,
   finalClose,
   inputFrame,
@@ -29,6 +34,7 @@ import {
   resizeFrame,
   shortContainer,
   shortTabLabel,
+  targetHint,
   tabLabel,
   withCtrl,
 } from './terminal-model.js';
@@ -36,7 +42,14 @@ import { WorkspaceBanner } from './WorkspaceHelpers.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 /** Run events that change which run terminals exist or accept input (task 490). */
-const RUN_STATE_EVENTS = new Set(['run.started', 'run.takeover', 'run.released', 'run.ended', 'run.idle']);
+const RUN_STATE_EVENTS = new Set([
+  'run.started',
+  'run.takeover',
+  'run.released',
+  'run.ended',
+  'run.idle',
+  'run.wake_failed',
+]);
 
 export const terminalsKey = (projectId: string) => ['terminals', 'project', projectId] as const;
 
@@ -68,7 +81,13 @@ export function TerminalPane({ project }: { project: Project }) {
     return [...live, ...[...ended.values()].filter((t) => !ids.has(t.id))];
   }, [terminals.data, ended]);
   const [chosen, setChosen] = useState<string | null>(null);
-  const current = list.find((t) => t.id === chosen) ?? list[0] ?? null;
+  // Opened from a run or container (`?run=`, `?container=&node=`): its terminal if there is one, else the form for it.
+  const [params] = useSearchParams();
+  const asked = askedTarget(params);
+  const askedOpen = asked ? list.find((t) => isAsked(t, asked)) : undefined;
+  const current = list.find((t) => t.id === chosen) ?? askedOpen ?? list[0] ?? null;
+  const [form, setForm] = useState<boolean | null>(null);
+  const formOpen = form ?? (asked !== null && !askedOpen);
   // The shown terminal left the list before its socket reported the end (a refetch won the race): keep it as ended.
   const shown = useRef<Terminal | null>(null);
   /** Tabs the owner closed: they never come back as ended. */
@@ -89,10 +108,19 @@ export function TerminalPane({ project }: { project: Project }) {
   useEffect(() => {
     shown.current = current;
   });
+  /** The terminal just opened: it takes the keyboard once, not again when its tab is chosen later (VM-2698). */
+  const opened = useRef<string | null>(null);
+  const takeFocus = useCallback((id: string) => {
+    if (opened.current !== id) return false;
+    opened.current = null;
+    return true;
+  }, []);
   /** A terminal just opened: in the list at once and selected (not after the next refetch, task 499). */
   const adopt = (t: Terminal) => {
+    opened.current = t.id;
     qc.setQueryData<Terminal[]>(terminalsKey(project.id), (old) => [...(old ?? []).filter((x) => x.id !== t.id), t]);
     setChosen(t.id);
+    setForm(false);
   };
   const forget = (id: string) => {
     dismissed.current.add(id);
@@ -143,47 +171,59 @@ export function TerminalPane({ project }: { project: Project }) {
   });
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
-        <section className="flex min-w-0 flex-col" aria-label="Terminals">
-          <div className="flex min-w-0 items-end gap-1 overflow-x-auto" role="tablist" aria-label="Terminal sessions">
-            {list.map((t, i) => (
-              <span
-                key={t.id}
-                className={`inline-flex h-8 max-w-[240px] min-w-[112px] flex-1 basis-0 max-md:min-w-[140px] items-center gap-1.5 rounded-t-md border border-b-0 pr-1 pl-2.5 text-[12px] max-md:h-10 ${
-                  t === current ? 'border-[#2A303A] bg-[#0B0D10] text-[#E7E9EC]' : 'border-bd bg-s2 text-tx2'
-                }`}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={t === current}
-                  tabIndex={rovingTabIndex(list, i, (x) => x === current)}
-                  onClick={() => setChosen(t.id)}
-                  className="inline-flex min-w-0 flex-1 items-center gap-1.5"
-                  title={`${tabLabel(t)} — ${t.container}`}
+      <div className={`grid min-w-0 gap-3 ${current ? '' : 'lg:grid-cols-[minmax(0,1fr)_280px]'}`}>
+        <section data-fit-column className="flex h-fit min-w-0 flex-col" aria-label="Terminals">
+          <div className="flex min-w-0 items-end gap-2">
+            <div
+              className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto"
+              role="tablist"
+              aria-label="Terminal sessions"
+            >
+              {list.map((t, i) => (
+                <span
+                  key={t.id}
+                  className={`inline-flex h-8 max-w-[300px] min-w-[112px] flex-1 basis-0 max-md:min-w-[140px] items-center gap-1.5 rounded-t-md border border-b-0 pr-1 pl-2.5 text-[12px] max-md:h-10 ${
+                    t === current ? 'border-[#2A303A] bg-[#0B0D10] text-[#E7E9EC]' : 'border-bd bg-s2 text-tx2'
+                  }`}
                 >
-                  <span
-                    aria-hidden="true"
-                    className={`size-1.5 shrink-0 rounded-full ${ended.has(t.id) ? 'bg-tx3' : t.writable ? 'bg-green' : 'bg-yellow'}`}
-                  />
-                  {t.root ? <Pill tone="red">root</Pill> : null}
-                  <span className="min-w-0 truncate max-md:hidden">{tabLabel(t)}</span>
-                  <span className="min-w-0 truncate md:hidden">{shortTabLabel(t)}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Close terminal ${tabLabel(t)}`}
-                  onClick={() => (ended.has(t.id) ? forget(t.id) : close.mutate(t.id))}
-                  disabled={close.isPending}
-                  className="flex size-6 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100 max-md:size-8"
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              </span>
-            ))}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={t === current}
+                    tabIndex={rovingTabIndex(list, i, (x) => x === current)}
+                    onClick={() => setChosen(t.id)}
+                    className="inline-flex min-w-0 flex-1 items-center gap-1.5"
+                    title={`${tabLabel(t)} — ${t.container}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 shrink-0 rounded-full ${ended.has(t.id) ? 'bg-tx3' : t.writable ? 'bg-green' : 'bg-yellow'}`}
+                    />
+                    {t.root ? <Pill tone="red">root</Pill> : null}
+                    <span className="min-w-0 truncate max-md:hidden">{tabLabel(t)}</span>
+                    <span className="min-w-0 truncate md:hidden">{shortTabLabel(t)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Close terminal ${tabLabel(t)}`}
+                    onClick={() => (ended.has(t.id) ? forget(t.id) : close.mutate(t.id))}
+                    disabled={close.isPending}
+                    className="flex size-6 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100 max-md:size-8"
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+            {current ? (
+              <Button label="New terminal" className="mb-1 max-md:w-11 max-md:px-0" onClick={() => setForm(true)}>
+                <Plus size={14} aria-hidden="true" />
+                <span className="max-md:hidden">New terminal</span>
+              </Button>
+            ) : null}
           </div>
           {terminals.error ? (
-            <Note tone="red">{errorMessage(terminals.error)}</Note>
+            <QueryLoadError what="the terminals" q={terminals} />
           ) : !terminals.data ? (
             <Note>Loading…</Note>
           ) : current ? (
@@ -193,6 +233,7 @@ export function TerminalPane({ project }: { project: Project }) {
               project={project}
               ended={ended.has(current.id)}
               onEnded={onEnded}
+              takeFocus={takeFocus}
               reopen={
                 current.run_id && current.kind === 'run'
                   ? {
@@ -205,14 +246,13 @@ export function TerminalPane({ project }: { project: Project }) {
             />
           ) : (
             <EmptyState title="No terminal open">
-              Open a shell in a fresh checkout of the project, in a live run&apos;s container or in one of the
-              project&apos;s containers. Terminals live on the node: closing the page keeps them running, and you come
-              back to the same screen.
+              Terminals keep running on their node when you leave this page.
             </EmptyState>
           )}
           {close.error ? <Note tone="red">{errorMessage(close.error)}</Note> : null}
         </section>
-        <NewTerminal project={project} onOpened={adopt} />
+        {current ? null : <NewTerminal project={project} onOpened={adopt} />}
+        {current && formOpen ? <NewTerminal project={project} onOpened={adopt} onClose={() => setForm(false)} /> : null}
       </div>
     </div>
   );
@@ -224,8 +264,35 @@ type Target =
   | { kind: 'node'; node: string }
   | { kind: 'container'; container: string; node: string };
 
-function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Terminal) => void }) {
+type Asked = { run: string } | { container: string; node: string };
+
+/** The target a run page or container row links here with. */
+function askedTarget(params: URLSearchParams): Asked | null {
+  const run = params.get('run');
+  if (run) return { run: run.toUpperCase() };
+  const container = params.get('container');
+  const node = params.get('node');
+  return container && node ? { container, node } : null;
+}
+
+function isAsked(t: Terminal, asked: Asked): boolean {
+  return 'run' in asked
+    ? t.kind === 'run' && t.run_id === asked.run
+    : t.kind === 'container' && t.container === asked.container && t.node_id === asked.node;
+}
+
+/** The form for a new terminal: a card, or a dialog when `onClose` is given (a terminal is open, VM-2809). */
+function NewTerminal({
+  project,
+  onOpened,
+  onClose,
+}: {
+  project: Project;
+  onOpened: (t: Terminal) => void;
+  onClose?: () => void;
+}) {
   const qc = useQueryClient();
+  const config = useProjectConfig(project.id);
   const [params] = useSearchParams();
   const runs = useQuery({
     // Under `runs`: run events refresh it (a run that went idle or ended leaves the list, task 492).
@@ -257,7 +324,7 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
     refetchInterval: 60_000,
   });
   const options = useMemo(() => {
-    const out: { value: string; label: string; target: Target }[] = [
+    const out: { value: string; label: string; target: Target; takenOver?: boolean }[] = [
       {
         value: 'workspace',
         label: 'Workspace · new branch',
@@ -271,6 +338,7 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
         value: `run:${r.id}`,
         label: `${shortRun(r.id).replace(/^run/, 'Run')} · ${r.mode}${r.takeover ? ' · taken over' : ' · read-only'}`,
         target: { kind: 'run', run: r.id },
+        takenOver: Boolean(r.takeover),
       });
     }
     for (const c of (containers.data ?? []).filter((x) => nodes.data === undefined || ready.has(x.node_id))) {
@@ -289,14 +357,13 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
     }
     return out;
   }, [runs.data, containers.data, nodes.data, project.id]);
-  const wanted = params.get('run')
-    ? `run:${params.get('run')!.toUpperCase()}`
-    : params.get('container') && params.get('node')
-      ? `container:${params.get('node')}:${params.get('container')}`
-      : null;
-  const [choice, setChoice] = useState<string | null>(null);
-  const value = choice ?? (wanted && options.some((o) => o.value === wanted) ? wanted : (options[0]?.value ?? ''));
-  const selected = options.find((o) => o.value === value) ?? null;
+  const asked = askedTarget(params);
+  const wanted = asked && ('run' in asked ? `run:${asked.run}` : `container:${asked.node}:${asked.container}`);
+  const [choice, setChoice] = useState<{ value: string; label: string } | null>(null);
+  // The run or container the page was linked with counts as chosen once it is in the list.
+  const linked = choice === null && wanted ? options.find((o) => o.value === wanted) : undefined;
+  if (linked) setChoice(linked);
+  const { selected, gone } = chosenTarget(options, linked ?? choice);
   const workspace = selected?.target.kind === 'workspace';
   const noNode = nodes.data !== undefined && nodes.data.length === 0;
   // Workspace terminals (task 497): an optional provider account (locked while open) and a root shell.
@@ -323,15 +390,14 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
     onSuccess: (t) => onOpened(t),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['terminals'] }),
   });
-  return (
-    <Card className="flex h-fit flex-col gap-2.5 p-3">
-      <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">New terminal</span>
+  const fields = (
+    <>
       <label className="flex flex-col gap-1 text-[12px]">
         <span className="text-tx2">Where</span>
         <select
           aria-label="Terminal target"
-          value={value}
-          onChange={(e) => setChoice(e.target.value)}
+          value={selected?.value ?? ''}
+          onChange={(e) => setChoice(options.find((o) => o.value === e.target.value) ?? null)}
           disabled={options.length === 0}
           className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] max-md:h-11"
         >
@@ -343,6 +409,19 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
           ))}
         </select>
       </label>
+      {selected ? (
+        <p className="-mt-1.5 text-[12px] text-tx3" data-testid="terminal-where">
+          {targetHint(selected.target, {
+            takenOver: selected.takenOver,
+            merge: (config.data?.effective?.['terminal'] as { merge?: string } | undefined)?.merge,
+          })}
+        </p>
+      ) : null}
+      {gone ? (
+        <p role="status" className="text-[12px] [overflow-wrap:anywhere] text-yellow">
+          {gone}
+        </p>
+      ) : null}
       {workspace ? (
         <>
           <label className="flex flex-col gap-1 text-[12px]">
@@ -371,27 +450,62 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
           </div>
         </>
       ) : null}
-      <p className="text-[12px] text-tx3">
-        A workspace terminal works on its own branch in the project&apos;s run image with its tools and secrets; when it
-        ends, leftover changes are committed and the branch is merged (unless the project&apos;s terminal merge is
-        manual). Run terminals are read-only until you take the run over. A node shell runs on the node host. Opening
-        and closing is recorded in Activity.
-      </p>
+    </>
+  );
+  const notices = (
+    <>
       {noNode ? <NoReadyNode>No node is ready: terminals open on a node.</NoReadyNode> : null}
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
-      <Button
-        kind="primary"
-        disabled={!selected || open.isPending || noNode}
-        onClick={() => selected && open.mutate(selected.target)}
+    </>
+  );
+  const submit = (
+    <Button
+      kind="primary"
+      disabled={!selected || open.isPending || noNode}
+      onClick={() => selected && open.mutate(selected.target)}
+    >
+      <Plus size={14} aria-hidden="true" />
+      {open.isPending ? 'Opening…' : 'Open terminal'}
+    </Button>
+  );
+  if (onClose) {
+    return (
+      <Dialog
+        title="New terminal"
+        onClose={onClose}
+        actions={
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            {submit}
+          </>
+        }
       >
-        <Plus size={14} aria-hidden="true" />
-        {open.isPending ? 'Opening…' : 'Open terminal'}
-      </Button>
+        <div className="flex flex-col gap-2.5">
+          {fields}
+          {notices}
+        </div>
+      </Dialog>
+    );
+  }
+  return (
+    <Card className="flex h-fit flex-col gap-2.5 p-3">
+      <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">New terminal</span>
+      {/* The button right under the fields, why it is off under it (VM-2769). */}
+      {fields}
+      {submit}
+      {notices}
     </Card>
   );
 }
 
 type Conn = 'connecting' | 'connected' | 'reconnecting' | 'ended';
+
+/**
+ * A new terminal takes the focus, so typing goes to its prompt and Enter does not press 'Open terminal' again
+ * (VM-2698). Not on touch screens, where the on-screen keyboard would cover it, nor from a field in use by now.
+ */
+const mayFocus = () =>
+  !window.matchMedia('(pointer: coarse)').matches && !document.activeElement?.matches('input, textarea, select');
 
 /** Loaded on first use: xterm.js and its addons are a separate chunk. */
 const loadXterm = () =>
@@ -407,6 +521,7 @@ function TerminalView({
   project,
   ended: endedBefore,
   onEnded,
+  takeFocus,
   reopen,
 }: {
   terminal: Terminal;
@@ -414,10 +529,13 @@ function TerminalView({
   /** It ended earlier (kept as a tab): no attach, just the reason. */
   ended: boolean;
   onEnded: (t: Terminal) => void;
+  /** Whether this terminal was just opened and gets the keyboard; true once. */
+  takeFocus: (id: string) => boolean;
   /** A run terminal can be opened again (a taken-over run gets a shell on its kept worktree, task 490). */
   reopen?: { pending: boolean; error: string | null; go: () => void };
 }) {
   const box = useRef<HTMLDivElement | null>(null);
+  const height = useFitHeight(box, true);
   const ws = useRef<WebSocket | null>(null);
   const xterm = useRef<{
     term: XTermInstance;
@@ -434,6 +552,11 @@ function TerminalView({
   const [loadError, setLoadError] = useState<string | null>(null);
   const writable = useRef(terminal.writable);
   writable.current = terminal.writable;
+  // The list is read every 15 s and answers with a new object each time (`last_used_at`, `clients`): the socket below
+  // must not depend on it, or every read would cut the connection (VM-2673).
+  const latest = useRef(terminal);
+  latest.current = terminal;
+  const attachPath = terminal.attach_path;
 
   const send = useCallback((data: string) => {
     if (!writable.current) return;
@@ -484,7 +607,7 @@ function TerminalView({
           }
           if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
             const sel = term.getSelection();
-            if (sel) void navigator.clipboard?.writeText(sel).catch(() => undefined);
+            if (sel) void copyText(sel);
             return false;
           }
           return true;
@@ -502,6 +625,7 @@ function TerminalView({
         observer = new ResizeObserver(() => refit());
         observer.observe(box.current);
         refit();
+        if (takeFocus(latest.current.id) && mayFocus()) term.focus();
         setAttempt((a) => a + 1); // connect now that the terminal exists
       },
       (err: unknown) => setLoadError(errorMessage(err)),
@@ -512,7 +636,7 @@ function TerminalView({
       xterm.current?.term.dispose();
       xterm.current = null;
     };
-  }, [sendTyped]);
+  }, [sendTyped, takeFocus]);
 
   // The attach socket: (re)connects on every `attempt`; the node replays the scrollback, so the screen is reset first.
   useEffect(() => {
@@ -520,7 +644,7 @@ function TerminalView({
     if (attempt === 0 || !x || endedBefore) return;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let ended = false;
-    const sock = new WebSocket(attachUrl(terminal.attach_path));
+    const sock = new WebSocket(attachUrl(attachPath));
     sock.binaryType = 'arraybuffer';
     ws.current = sock;
     sock.onopen = () => {
@@ -536,7 +660,7 @@ function TerminalView({
       if (ended) return;
       if (finalClose(ev.code)) {
         setConn('ended');
-        onEnded(terminal);
+        onEnded(latest.current);
         return;
       }
       setConn('reconnecting');
@@ -548,7 +672,7 @@ function TerminalView({
       sock.close();
     };
     // `attempt` drives reconnects; the path never changes for one terminal.
-  }, [attempt, terminal, endedBefore, onEnded]);
+  }, [attempt, attachPath, endedBefore, onEnded]);
 
   useEffect(() => {
     const x = xterm.current;
@@ -560,9 +684,10 @@ function TerminalView({
       ctrlRef.current = !ctrlRef.current;
       setCtrl(ctrlRef.current);
     } else if (k.kind === 'paste') {
+      // As the browser's own paste: xterm marks it as pasted, so its lines wait at the prompt for Enter (VM-2699).
       void navigator.clipboard
         ?.readText()
-        .then((t) => t && send(t))
+        .then((t) => t && xterm.current?.term.paste(t))
         .catch(() => undefined);
     } else if (k.send) sendTyped(k.send);
     xterm.current?.term.focus();
@@ -662,7 +787,8 @@ function TerminalView({
       <div
         ref={box}
         aria-label={`Terminal ${tabLabel(terminal)}`}
-        className="h-[min(62vh,560px)] min-h-[260px] min-w-0 px-2 pt-2 max-md:h-[46vh]"
+        className="h-[46vh] min-w-0 overflow-hidden px-2 pt-2"
+        style={height ? { height: height.px } : undefined}
       />
       <div className="md:hidden" role="toolbar" aria-label="Extra keys">
         {EXTRA_KEYS.map((row, i) => (
@@ -686,7 +812,8 @@ function TerminalView({
           </div>
         ))}
       </div>
-      <div className="flex items-center gap-x-3 border-t border-[#2A303A] px-3 py-1 font-mono text-[11px] text-[#8B94A1]">
+      {/* The dark theme's tones in both themes: the bar is always dark (VM-2809). */}
+      <div className="vm-dark flex items-center gap-x-3 border-t border-[#2A303A] px-3 py-1 font-mono text-[11px] text-[#8B94A1]">
         <span className="min-w-0 flex-1 truncate" title={terminal.branch ?? terminal.container}>
           {terminal.branch ? `branch ${terminal.branch}` : terminal.container}
         </span>

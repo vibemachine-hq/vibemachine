@@ -35,6 +35,11 @@ describe('CONFIG_SHAPE (VM-1464)', () => {
       'budgett',
       'modes.dev.efort',
       'schedule.quiet_hours.deeper',
+      'inbox.auto_resolve_minutes.default.urgent',
+      'network.default.policy',
+      'run_as.default',
+      'network.default.nope',
+      'schedule.default',
     ]) {
       expect(configShapeAt(path) !== undefined, path).toBe(settingSchema(path) !== undefined);
     }

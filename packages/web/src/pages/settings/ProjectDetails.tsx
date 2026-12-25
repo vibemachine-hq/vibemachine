@@ -12,6 +12,7 @@ import { projectKey, PROJECTS_KEY } from '../../ui/projects.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { useKitMode } from '../../ui/simple.js';
 import { AREA, Button, INPUT } from '../controls.js';
+import { useHoldReload } from '../../lib/update.js';
 
 export type DetailField = 'description' | 'definition_of_done' | 'priority';
 type Base = Pick<Project, DetailField | 'version'>;
@@ -65,6 +66,7 @@ export function ProjectDetailsForm({ project }: { project: Project }) {
   const [started, setStarted] = useState<Project | null>(null);
   const [newer, setNewer] = useState<DetailsDraft | null>(null);
   const dirty = Object.keys(draft).length > 0;
+  useHoldReload(dirty);
   const base = dirty && started ? started : project;
   const refresh = (p: Project) => {
     client.setQueryData(projectKey(p.slug), p);
@@ -175,6 +177,7 @@ export function ProjectDetailsView({
         {LABELS[f]}
       </label>
       <textarea
+        data-edit-tracked
         id={`${id}-${f}`}
         dir="auto"
         rows={4}

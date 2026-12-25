@@ -54,6 +54,8 @@ export const FollowUpWhen = named(
     z.strictObject({
       on: z.literal('deployed'),
       pipeline: PipelineName.optional(),
+      /** Set by the master: the id of `pipeline`, so a rename keeps it (VM-2376). */
+      pipeline_id: Ulid.optional(),
       /** The project whose pipelines count (id or slug; VM-1112): the global controller names any, others their own. */
       project: z.string().trim().min(1).max(64).optional(),
       /** Set by the master: the project's id, or null for global pipelines (the global controller without `project`). */

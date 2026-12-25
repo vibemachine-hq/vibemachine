@@ -1,11 +1,12 @@
-// Usage page › where the money goes (task VM-1009): work vs sessions, the bar table by project/mode/lane/milestone
-// with links, and the most expensive tasks and runs with their task, lane and account links.
+// Usage page › where the money goes (task VM-1009): work vs sessions, the one spending table with links (VM-2777) and
+// the most expensive runs with their task, lane and account links.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project, UsageBreakdown, UsageGroup } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
+import { ComparableContext } from './period.js';
 import { groupHref, shareLabel, SpendSection, spendKey, splitParts } from './SpendSection.js';
 
 const SINCE = '2026-12-01T00:00:00.000Z';
@@ -43,25 +44,25 @@ const report = (group_by: UsageGroup, groups: Row[], rest: UsageBreakdown['rest'
   sessions: counters(2.5),
 });
 
-function render(path: string, data: Array<[UsageGroup, UsageBreakdown, number]>, kind = 'all') {
+function render(path: string, data: Array<[UsageGroup, UsageBreakdown, number]>, kind = 'all', comparable = true) {
   const c = new QueryClient();
   c.setQueryData(PROJECTS_KEY, [P]);
+  c.setQueryData(['accounts', 'list'], [{ id: '01ACC', name: 'claude-main', color: 3 }]);
   c.setQueryData([...PROJECTS_KEY, 'with-internal'], [P, G]);
   for (const [g, b, limit] of data)
-    c.setQueryData(
-      spendKey(
-        g,
-        g === 'task' ? 'work' : g === 'run' ? 'all' : (kind as never),
-        { since: SINCE, until: null },
-        null,
-        limit,
-      ),
-      b,
-    );
+    c.setQueryData(spendKey(g, g === 'run' ? 'all' : (kind as never), { since: SINCE, until: null }, null, limit), b);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
-        <SpendSection win={{ since: SINCE, until: null }} prev={PREV} vs="the previous 7 days" slug="" project={null} />
+        <ComparableContext value={comparable}>
+          <SpendSection
+            win={{ since: SINCE, until: null }}
+            prev={PREV}
+            vs="the previous 7 days"
+            slug=""
+            project={null}
+          />
+        </ComparableContext>
       </StaticRouter>
     </QueryClientProvider>,
   );
@@ -90,14 +91,13 @@ const RUNS = report('run', [
 ]);
 
 describe('SpendSection (VM-1009)', () => {
-  it('splits work and sessions, groups by project with links and the rest, lists top tasks and runs', () => {
+  it('splits work and sessions, groups by project with links and the rest, lists the most expensive runs', () => {
     const html = render('/usage', [
       [
         'project',
         report('project', [row(P.id, 'shop', 6, 0.6), row(null, '(none)', 1, 0.1)], { ...counters(3), groups: 4 }),
         12,
       ],
-      ['task', TASKS, 11],
       ['run', RUNS, 11],
     ]);
     expect(html).toContain('Where the money goes');
@@ -106,9 +106,10 @@ describe('SpendSection (VM-1009)', () => {
     expect(html).toContain('href="/projects/shop"');
     expect(html).toContain('No project');
     expect(html).toMatch(/4<!-- --> more <!-- -->groups/);
-    // Top tasks: key, title linked to the board; the task-less share is left out.
-    expect(html).toContain('href="/projects/shop/board?task=SH-7"');
-    expect(html).toContain('Checkout page');
+    // One list of runs, no second list of tasks: Tasks is a chip of the table (VM-2777).
+    expect(html.match(/>Most expensive [a-z]+</g)).toEqual(['>Most expensive runs<']);
+    for (const t of ['Projects', 'Models', 'Accounts', 'Tasks', 'Modes', 'Lanes', 'Milestones'])
+      expect(html, t).toContain(`>${t}</button>`);
     // Top runs: the run, its task (+1 more), lane and account; the controller opens its page.
     expect(html).toContain('href="/projects/shop/runs/01RUN00000000000000000ABCDEF"');
     expect(html).toMatch(/>SH-7(<!-- -->)*\s*\+1</);
@@ -123,6 +124,26 @@ describe('SpendSection (VM-1009)', () => {
     const html = render('/usage?spend=lane&kind=work', [['lane', lanes, 12]], 'work');
     expect(html).toContain('href="/projects/shop/board?view=lanes&amp;lane=ui"');
     expect(html).toContain('aria-label="Cost by lane, worker runs"');
+  });
+
+  it('groups by task, account and model from `by`: titles, colour dots and links (VM-2777)', () => {
+    const tasks = render('/usage?by=task', [['task', TASKS, 12]]);
+    expect(tasks).toContain('href="/projects/shop/board?task=SH-7"');
+    expect(tasks).toContain('Checkout page');
+    expect(tasks).toContain('No task');
+    const accounts = report('account', [row('01ACC', 'claude-main', 5, 0.5), row(null, '(none)', 1, 0.1)]);
+    const byAccount = render('/usage?by=account', [['account', accounts, 12]]);
+    expect(byAccount).toContain('href="/integrations/ai?account=01ACC"');
+    expect(byAccount).toContain('No account');
+    const models = render('/usage?by=model', [['model', report('model', [row('opus', 'opus', 5, 1)]), 12]]);
+    expect(models).toContain('aria-label="Cost by model, all"');
+    expect(models).toMatch(/font-mono[^>]*>opus</);
+  });
+
+  it('leaves the Change column out when the previous period has no data (VM-2777)', () => {
+    const data = [['project', report('project', [row(P.id, 'shop', 6, 1)]), 12]] as never;
+    expect(render('/usage', data)).toContain('>Change<');
+    expect(render('/usage', data, 'all', false)).not.toContain('>Change<');
   });
 
   it('helpers', () => {

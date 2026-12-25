@@ -33,15 +33,21 @@ export const NIX_SHA256: Readonly<Record<string, string>> = {
 export const NIX_MOUNT = '/nix';
 const PROFILES = '/nix/var/vibem/profiles';
 const GCROOTS = '/nix/var/nix/gcroots/vibem';
+const CONF_DIR = '/nix/var/vibem/etc';
 const NIX_BIN = '/nix/var/nix/profiles/default/bin';
 
-/** Only the official cache, signatures required; no sandbox (unprivileged container), source builds limited. */
+/**
+ * Only the official cache, signatures required; no sandbox (unprivileged container), source builds limited. The empty
+ * `build-users-group` makes a single-user store also as root: Nix's default for uid 0 is `nixbld`, which the run image
+ * does not have (VM-3023).
+ */
 export const NIX_CONF = `# VibeMachine node Nix config (generated, SPEC §17.32).
 experimental-features = nix-command flakes
 substituters = https://cache.nixos.org
 trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 require-sigs = true
 sandbox = false
+build-users-group =
 max-jobs = 1
 cores = 2
 `;
@@ -61,6 +67,24 @@ export interface NixProfileSpec {
    * another nixpkgs revision (a pin); the profile is made to hold exactly these.
    */
   attrs: string[];
+  /** Commands that must exit 0 once their package is in the profile, by attribute (VM-2844). */
+  smoke?: Record<string, string> | undefined;
+}
+
+/** A check ({@link NixProfileSpec.smoke}) that failed. */
+export interface NixFailedCheck {
+  attr: string;
+  command: string;
+  /** How it ended (`exit 127`) and the last lines of its output. */
+  output: string;
+  at: string;
+}
+
+/** The last result of a check: a passed one runs again only when its command or the installed package changed. */
+interface CheckRecord extends NixFailedCheck {
+  ok: boolean;
+  /** The package it ran against (its store paths). */
+  store: string;
 }
 
 export interface NixPackage {
@@ -91,6 +115,8 @@ export interface NixProfileState {
   generation?: number | null;
   /** What the last converge of this profile failed to install or remove (VM-1267; `[]` after a clean one). */
   failed?: NixFailure[];
+  /** Checks that failed on what is installed (VM-2844); absent when none did. */
+  failed_checks?: NixFailedCheck[];
 }
 
 export interface NixConvergeResult {
@@ -114,7 +140,7 @@ export class NixError extends Error {
 
 /** Runs a POSIX shell script with the store mounted read-write at `/nix` (the node's uid); resolves with its output. */
 export interface NixRunner {
-  run(script: string, opts?: { memoryMb?: number; timeoutMs?: number }): Promise<string>;
+  run(script: string, opts?: { memoryMb?: number; timeoutMs?: number; readonlyStore?: boolean }): Promise<string>;
 }
 
 /** Profile directory name of a scope. */
@@ -142,6 +168,9 @@ const LINE_SEP = '\x1f';
 /** The last 12 lines of `$out`, joined by {@link LINE_SEP}. */
 const FAIL_TAIL = `printf %s "$out" | tail -n 12 | tr '\\n' '\\037'`;
 
+/** Longest a check may take. */
+const CHECK_TIMEOUT_S = 60;
+
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /**
@@ -156,6 +185,7 @@ export function bootstrapScript(arch: string): string {
   return [
     'set -eu',
     'mkdir -p /tmp/home && export HOME=/tmp/home && cd /tmp',
+    `export NIX_CONF_DIR=${CONF_DIR}`,
     `curl -fsSL --retry 3 -o nix.tar.xz https://releases.nixos.org/nix/nix-${NIX_VERSION}/${name}.tar.xz`,
     `echo '${sha}  nix.tar.xz' | sha256sum -c -`,
     'tar -xJf nix.tar.xz',
@@ -178,7 +208,7 @@ export function bootstrapScript(arch: string): string {
 const SCRIPT_ENV = [
   'set -u',
   'mkdir -p /tmp/home && export HOME=/tmp/home',
-  'export NIX_CONF_DIR=/nix/var/vibem/etc XDG_CACHE_HOME=/nix/var/vibem/cache',
+  `export NIX_CONF_DIR=${CONF_DIR} XDG_CACHE_HOME=/nix/var/vibem/cache`,
   `mkdir -p ${PROFILES} ${GCROOTS}`,
 ];
 
@@ -248,6 +278,7 @@ export class NixManager {
           .filter((n) => n === 'shared' || (n.startsWith('project-') && !/-\d+-link$/.test(n)))
           .sort();
     const failures = await this.failures();
+    const checks = await this.checks();
     const out: NixProfileState[] = [];
     for (const name of names) {
       const scope: NixScope =
@@ -257,6 +288,7 @@ export class NixManager {
         packages: packagesOf(await this.manifest(name)),
         generation: await this.generation(name),
         failed: failures[name] ?? [],
+        ...failedChecks(checks[name]),
       });
     }
     return out;
@@ -363,8 +395,87 @@ export class NixManager {
         for (const f of failed) this.opts.log?.(`nix: ${p.name} ${f.attr} failed: ${f.error}`);
       }
       await this.writeFailures(failures);
+      const checks = await this.runChecks(plans.map((p, i) => ({ ...p, packages: result.profiles[i]!.packages })));
+      plans.forEach((p, i) => Object.assign(result.profiles[i]!, failedChecks(checks[p.name])));
       return result;
     });
+  }
+
+  /**
+   * Runs the checks of the given profiles (VM-2844) that have no passed result for this command and package yet, in one
+   * throwaway container with the store read-only: a check cannot change what is installed. A failed check leaves the
+   * package installed; it runs again at the next converge.
+   */
+  private async runChecks(
+    profiles: readonly { name: string; spec: NixProfileSpec; packages: readonly NixPackage[] }[],
+  ): Promise<Record<string, CheckRecord[]>> {
+    const records = await this.checks();
+    const due: { profile: string; attr: string; command: string; store: string }[] = [];
+    let changed = false;
+    for (const p of profiles) {
+      const before = records[p.name] ?? [];
+      const kept: CheckRecord[] = [];
+      for (const [attr, command] of Object.entries(p.spec.smoke ?? {})) {
+        const store = p.packages.find((x) => x.attr === attr)?.store_paths.join(' ');
+        if (store === undefined) continue; // not installed: its install failure says why
+        const passed = before.find((r) => r.ok && r.attr === attr && r.command === command && r.store === store);
+        if (passed) kept.push(passed);
+        else due.push({ profile: p.name, attr, command, store });
+      }
+      if (before.length || kept.length) changed = true;
+      records[p.name] = kept;
+    }
+    if (due.length) {
+      const script = [
+        'mkdir -p /tmp/home && export HOME=/tmp/home',
+        ...due.map(
+          (d, i) =>
+            `out=$(PATH=${shq(`${PROFILES}/${d.profile}/bin`)}:"$PATH" timeout -k 5 ${CHECK_TIMEOUT_S} sh -c ${shq(d.command)} </dev/null 2>&1); ` +
+            `echo "VIBEM_CHECK ${i} $? $(${FAIL_TAIL})"`,
+        ),
+      ].join('\n');
+      let output = '';
+      let broken: string | null = null;
+      try {
+        output = await this.opts.runner.run(script, {
+          memoryMb: 1024,
+          timeoutMs: (due.length * (CHECK_TIMEOUT_S + 5) + 60) * 1000,
+          readonlyStore: true,
+        });
+      } catch (err) {
+        broken = err instanceof Error ? err.message : String(err);
+      }
+      const at = (this.opts.now?.() ?? new Date()).toISOString();
+      const lines = output.split('\n');
+      due.forEach((d, i) => {
+        const line = lines.find((l) => l.startsWith(`VIBEM_CHECK ${i} `))?.slice(`VIBEM_CHECK ${i} `.length);
+        const code = line === undefined ? null : Number(line.split(' ', 1)[0]);
+        const said =
+          line
+            ?.replace(/^\d+ ?/, '')
+            .split(LINE_SEP)
+            .join('\n')
+            .trimEnd() ?? '';
+        const how =
+          code === null
+            ? `The check did not run: ${broken ?? 'no result'}`
+            : code === 124
+              ? `stopped after ${CHECK_TIMEOUT_S} s`
+              : `exit ${code}`;
+        const ok = code === 0;
+        if (!ok) this.opts.log?.(`nix: check of ${d.profile} ${d.attr} failed: ${how}`);
+        records[d.profile]!.push({
+          attr: d.attr,
+          command: d.command,
+          store: d.store,
+          ok,
+          output: ok ? '' : [how, said.slice(-4000)].filter(Boolean).join('\n'),
+          at,
+        });
+      });
+    }
+    if (due.length || changed) await this.writeChecks(records);
+    return records;
   }
 
   /** Drops old profile generations and collects unreferenced store paths; resolves with the freed MiB. */
@@ -449,6 +560,40 @@ export class NixManager {
     }
   }
 
+  private get checksFile(): string {
+    return join(this.opts.storeDir, 'var', 'vibem', 'checks.json');
+  }
+
+  /** The last check results per profile name (`{}` when none were recorded or the file is unreadable). */
+  private async checks(): Promise<Record<string, CheckRecord[]>> {
+    try {
+      const parsed = JSON.parse(await readFile(this.checksFile, 'utf8')) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      return Object.fromEntries(
+        Object.entries(parsed as Record<string, unknown>).map(([name, list]) => [
+          name,
+          (Array.isArray(list) ? (list as Partial<CheckRecord>[]) : []).filter(
+            (r): r is CheckRecord =>
+              !!r &&
+              [r.attr, r.command, r.output, r.store, r.at].every((x) => typeof x === 'string') &&
+              typeof r.ok === 'boolean',
+          ),
+        ]),
+      );
+    } catch {
+      return {};
+    }
+  }
+
+  private async writeChecks(checks: Record<string, CheckRecord[]>): Promise<void> {
+    const kept = Object.fromEntries(Object.entries(checks).filter(([, l]) => l.length));
+    try {
+      await writeFile(this.checksFile, `${JSON.stringify(kept)}\n`);
+    } catch (err) {
+      this.opts.log?.(`nix: could not record checks: ${(err as Error).message}`);
+    }
+  }
+
   private async writeFailures(failures: Record<string, NixFailure[]>): Promise<void> {
     const kept = Object.fromEntries(Object.entries(failures).filter(([, l]) => l.length));
     try {
@@ -486,6 +631,14 @@ export class NixManager {
     this.chain = next.catch(() => undefined);
     return next;
   }
+}
+
+/** The failed ones of a profile's checks as a field of its state. */
+function failedChecks(records: readonly CheckRecord[] | undefined): Pick<NixProfileState, 'failed_checks'> {
+  const failed = (records ?? []).filter((r) => !r.ok);
+  return failed.length
+    ? { failed_checks: failed.map(({ attr, command, output, at }) => ({ attr, command, output, at })) }
+    : {};
 }
 
 /** `legacyPackages.<system>.<attr>` → `<attr>`. */
@@ -535,7 +688,7 @@ export function containerNixRunner(opts: {
         argv: ['sh', '-c', script],
         env: { NIX_SSL_CERT_FILE: '/etc/ssl/certs/ca-certificates.crt', HOME: '/tmp' },
         cwd: '/tmp',
-        mounts: [{ source: opts.storeDir, target: NIX_MOUNT, readonly: false }],
+        mounts: [{ source: opts.storeDir, target: NIX_MOUNT, readonly: o.readonlyStore === true }],
         limits: { memoryMb: o.memoryMb ?? 1024, cpus: 2, pids: 1024 },
         labels: {
           ...managedLabels({ kind: 'job', createdBy: 'system' }),

@@ -103,7 +103,8 @@ async function saveStreamed(
   let written = 0;
   try {
     for await (const chunk of data()) {
-      await fh.write(chunk);
+      // Not write(): on a disk running full it may take only a part of the chunk and report no error (VM-2442).
+      await fh.appendFile(chunk);
       written += chunk.length;
     }
     if (size !== undefined && written !== size) throw new Error(`got ${written} of ${size} bytes`);

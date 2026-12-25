@@ -99,6 +99,8 @@ export function telegramChannel(cfg: IntegrationConfig, api: TelegramApi): Notif
   };
 }
 
+const CHAT_HINT = 'Use the chat id, at most 64 characters, such as 123456789';
+
 export interface TelegramAdapterOptions {
   api?: TelegramApi;
   fetch?: FetchLike;
@@ -112,7 +114,7 @@ export class TelegramIntegrationAdapter implements IntegrationAdapter {
   readonly needsUrl = false;
   readonly settingsSchema = z
     .object({
-      chat_id: z.union([z.string().max(64), z.number().int()]).optional(),
+      chat_id: z.union([z.string().max(64, CHAT_HINT), z.number().int(CHAT_HINT)], { error: CHAT_HINT }).optional(),
       /** Two-way chat with the Controller (VM-842; the row's setting since VM-1692). */
       controller_chat: z.boolean().optional(),
     })
@@ -151,7 +153,7 @@ export class TelegramIntegrationAdapter implements IntegrationAdapter {
     }
     const identity = typeof me?.username === 'string' ? `@${me.username}` : 'bot';
     const chatId = str(cfg.settings.chat_id);
-    let chat: { ok: boolean; detail: string | null } = { ok: false, detail: 'settings.chat_id is not set' };
+    let chat: { ok: boolean; detail: string | null } = { ok: false, detail: 'no chat id is set' };
     if (chatId) {
       try {
         await this.api.call(token, 'getChat', { chat_id: chatId }, AbortSignal.timeout(10_000));

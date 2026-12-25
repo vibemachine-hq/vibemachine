@@ -67,12 +67,13 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
       await expect(
         page.getByRole('heading', { name: 'Git providers' }).or(page.getByText('Git providers')).first(),
       ).toBeVisible();
-      await page.getByRole('button', { name: 'Provider' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByPlaceholder('gitea-home').fill(name);
-      await dialog.getByPlaceholder('http://gitea.lan:3000').fill(`http://${host}:3000`);
+      await dialog.getByLabel('Provider').selectOption('gitea');
+      await dialog.getByLabel(/^Name/).fill(name);
+      await dialog.getByLabel('URL', { exact: true }).fill(`http://${host}:3000`);
       // "Paste value" is the default: a password field.
-      const input = dialog.getByLabel('Admin token value');
+      const input = dialog.getByLabel('Token value');
       await expect(input).toHaveAttribute('type', 'password');
       await input.fill(token);
       await shot(page, info, 'inline-secret-add-provider');
@@ -80,13 +81,15 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
       await dialog.getByRole('radio', { name: 'Use existing secret' }).click();
       await expect(dialog.getByRole('listbox', { name: /Vault secrets/ })).toBeVisible();
       await dialog.getByLabel(/Search vault secrets/).fill('shared');
-      await expect(dialog.getByRole('option')).toHaveCount(1);
+      await expect(dialog.getByRole('listbox', { name: /Vault secrets/ }).getByRole('option')).toHaveCount(1);
       await dialog.getByRole('option', { name: new RegExp(shared) }).click();
       await expect(dialog.getByRole('option', { name: new RegExp(shared) })).toHaveAttribute('aria-selected', 'true');
       await shot(page, info, 'inline-secret-pick-existing');
       await dialog.getByRole('radio', { name: 'Paste value' }).click();
-      await dialog.getByLabel('Admin token value').fill(token);
-      await dialog.getByRole('button', { name: 'Add provider' }).click();
+      await dialog.getByLabel('Token value').fill(token);
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      // The host does not exist: the dialog says that the test failed.
+      await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toHaveCount(0);
       await expect(page.getByRole('list', { name: 'Git providers' }).getByText(name, { exact: true })).toBeVisible();
 
@@ -146,7 +149,11 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
 
     // MCP: a new server with a secret env var pasted in the drawer.
     await page.goto(`${base()}/settings?section=mcp`);
-    await page.getByRole('button', { name: 'Add server' }).click();
+    await page.getByRole('button', { name: 'Add MCP server' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /^Server in the run/ })
+      .click();
     await page.getByLabel('Server name').fill(server);
     await page.getByLabel('Command', { exact: true }).fill('search-mcp');
     await page.getByRole('button', { name: 'Add a secret variable' }).click();
@@ -230,14 +237,20 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Secret name').fill(name);
     await dialog.getByLabel('Secret value').fill('not-a-real-secret');
-    await dialog.getByLabel('Add a project').selectOption({ label: 'shop' });
+    await dialog.getByRole('combobox', { name: 'Add a project' }).fill('shop');
+    await dialog.getByRole('option', { name: 'Shop', exact: true }).click();
     await dialog.getByRole('button', { name: 'Save secret' }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole('cell', { name, exact: true })).toBeVisible();
+    await expect(page.getByRole('table').getByText(name, { exact: true })).toBeVisible();
     await check(page, w, info, 'settings-secrets-filled');
     await page.getByRole('button', { name: `Delete ${name}` }).click();
+    // A secret a project uses needs a tick first (VM-2190).
+    await page
+      .getByRole('dialog')
+      .getByRole('checkbox', { name: /Delete it anyway/ })
+      .check();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
-    await expect(page.getByRole('cell', { name, exact: true })).toHaveCount(0);
+    await expect(page.getByRole('table').getByText(name, { exact: true })).toHaveCount(0);
   });
 
   await step(
@@ -267,58 +280,37 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
     },
   );
 
-  await step(
-    page,
-    'settings: dangling references show as missing with Remove and a fix link, global and project (VM-235)',
-    async () => {
-      const w = watch(page);
-      // registry.* is gone (VM-1695): the companion repo credential, a secret row on both layers. (A gate hook's
-      // secret is no row of its own: gate_hooks is one JSON setting.)
-      const credential = (name: string | null) => ({ controllers: { danger_companion_credential: name } });
-      const setGlobal = (name: string | null) =>
-        page.request.patch(`${base()}/api/v1/config`, { data: credential(name) });
-      const setShop = (name: string | null) =>
-        page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: credential(name) });
-      // Unknown secret names are saved with a warning (onUnknown: warn); GET /config/check reports them.
-      const global = await setGlobal('REGISTRY_TOKEN_GONE');
-      expect(global.ok(), await global.text()).toBe(true);
-      const shop = await setShop('SHOP_PULL_TOKEN_GONE');
-      expect(shop.ok(), await shop.text()).toBe(true);
-      try {
-        await page.goto(`${base()}/settings?setting=controllers.danger_companion_credential`);
-        await settle(page);
-        const row = page
-          .locator('[data-setting="controllers.danger_companion_credential"]')
-          .locator('visible=true')
-          .first();
-        const list = row.getByRole('list', { name: 'Missing references' });
-        await expect(list).toContainText('missing secret');
-        await expect(list).toContainText('REGISTRY_TOKEN_GONE');
-        await expect(list.getByRole('link', { name: 'Add secret' })).toHaveAttribute('href', '/settings/secrets');
-        await row.scrollIntoViewIfNeeded();
-        await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-dangling-row.png') });
-        // Remove stages the setting without the name: the row shows as edited and the list goes away.
-        await list.getByRole('button', { name: 'Remove REGISTRY_TOKEN_GONE' }).click();
-        await expect(row.getByRole('list', { name: 'Missing references' })).toHaveCount(0);
-        await expect(row.getByRole('button', { name: 'Undo' })).toBeVisible();
-        await check(page, w, info, 'settings-dangling-global');
-        // The project page shows the project's own dangling names only.
-        await page.goto(`${base()}/projects/shop/settings?setting=controllers.danger_companion_credential`);
-        await settle(page);
-        const pull = page
-          .locator('[data-setting="controllers.danger_companion_credential"]')
-          .locator('visible=true')
-          .first();
-        await expect(pull.getByRole('list', { name: 'Missing references' })).toContainText('SHOP_PULL_TOKEN_GONE');
-        // The global name shows only as the overridden inherited value, never as a missing reference here.
-        await expect(
-          page.getByRole('list', { name: 'Missing references' }).filter({ hasText: 'REGISTRY_TOKEN_GONE' }),
-        ).toHaveCount(0);
-        await check(page, w, info, 'settings-dangling-project');
-      } finally {
-        await setShop(null);
-        await setGlobal(null);
-      }
-    },
-  );
+  await step(page, 'settings: dangling references show as missing with Remove and a fix link (VM-235)', async () => {
+    const w = watch(page);
+    // registry.* is gone (VM-1695): the companion repo credential, a secret row. It works for the whole master only
+    // (VM-2840), so there is no project layer to check. (A gate hook's secret is no row of its own: gate_hooks is one
+    // JSON setting.)
+    const credential = (name: string | null) => ({ controllers: { danger_companion_credential: name } });
+    const setGlobal = (name: string | null) =>
+      page.request.patch(`${base()}/api/v1/config`, { data: credential(name) });
+    // Unknown secret names are saved with a warning (onUnknown: warn); GET /config/check reports them.
+    const global = await setGlobal('REGISTRY_TOKEN_GONE');
+    expect(global.ok(), await global.text()).toBe(true);
+    try {
+      await page.goto(`${base()}/settings?setting=controllers.danger_companion_credential`);
+      await settle(page);
+      const row = page
+        .locator('[data-setting="controllers.danger_companion_credential"]')
+        .locator('visible=true')
+        .first();
+      const list = row.getByRole('list', { name: 'Missing references' });
+      await expect(list).toContainText('missing secret');
+      await expect(list).toContainText('REGISTRY_TOKEN_GONE');
+      await expect(list.getByRole('link', { name: 'Add secret' })).toHaveAttribute('href', '/settings/secrets');
+      await row.scrollIntoViewIfNeeded();
+      await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-dangling-row.png') });
+      // Remove stages the setting without the name: the row shows as edited and the list goes away.
+      await list.getByRole('button', { name: 'Remove REGISTRY_TOKEN_GONE' }).click();
+      await expect(row.getByRole('list', { name: 'Missing references' })).toHaveCount(0);
+      await expect(row.getByRole('button', { name: 'Undo' })).toBeVisible();
+      await check(page, w, info, 'settings-dangling-global');
+    } finally {
+      await setGlobal(null);
+    }
+  });
 });

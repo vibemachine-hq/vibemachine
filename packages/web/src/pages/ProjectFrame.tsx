@@ -15,6 +15,7 @@ import { SchedulesSection } from './automations/SchedulesSection.js';
 import { PipelinesPage, usePipelineList } from './pipelines/PipelinesPage.js';
 import { RunbooksPage, useProjectSchedules, useRunbookList } from './workshop/RunbooksPage.js';
 import { Segmented } from './controls.js';
+import { holdInView } from '../ui/scroll.js';
 
 /** Where an old project URL moved: `to` (absolute, with its query) and the toast's text; `key` = the old tab. */
 export interface MovedTab {
@@ -202,8 +203,9 @@ export function AutomationTab({ project, sub }: { project: Project; sub: string 
   const runbooks = useRunbookList(project.id);
   useEffect(() => {
     const id = location.hash.slice(1);
-    if (!id) return;
-    document.getElementById(`automation-${id}`)?.scrollIntoView({ block: 'start' });
+    const el = id ? document.getElementById(`automation-${id}`) : null;
+    // The lists arrive one by one after the jump, some of them late: hold the section until the owner acts (VM-2675).
+    return el ? holdInView(el, { block: 'start', quietMs: 10_000 }) : undefined;
   }, [location.hash]);
   if (head === 'pipelines' && rest.length > 0) {
     return <PipelinesPage project={project} sub={rest.join('/')} />;

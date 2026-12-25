@@ -9,6 +9,7 @@ import {
   SEARCH_PAGE_LIMIT,
   SearchPage,
   countText,
+  fieldText,
   totalOf,
   hitHref,
   parseTypes,
@@ -16,6 +17,7 @@ import {
   searchKey,
   plainMarkdown,
   searchTypeTone,
+  snippetAdds,
   splitHighlights,
   toggleType,
   type SearchData,
@@ -216,6 +218,22 @@ describe('search screen (task 72)', () => {
     expect(html).toContain('value="checkout"');
   });
 
+  it('a snippet the title already contains is left out; matching labels are tags (VM-2765)', () => {
+    const title = 'Checkout: when a customer switches the country, recompute VAT';
+    expect(snippetAdds({ title, snippet: '\uE000Checkout\uE001: when a customer…' })).toBe(false);
+    expect(snippetAdds({ title, snippet: '…a customer\nswitches the \uE000country\uE001…' })).toBe(false);
+    expect(snippetAdds({ title, snippet: '' })).toBe(false);
+    expect(snippetAdds({ title, snippet: 'the \uE000checkout\uE001 page' })).toBe(true);
+    const html = render('/search?q=checkout', {
+      items: [hit({ title: 'Prices', snippet: '', labels: ['checkout', 'pre-checkout'] })],
+      counts: { task: 1 },
+      ms: 3,
+    });
+    expect(html).toMatch(/>checkout<\/span>/);
+    expect(html).toMatch(/>pre-checkout<\/span>/);
+    expect(html).not.toContain('<mark');
+  });
+
   it('type chips with counts and the project select', () => {
     const html = render('/search?q=checkout', {
       items: [task, inbox, memory],
@@ -308,7 +326,7 @@ describe('search screen (task 72)', () => {
         </StaticRouter>
       </QueryClientProvider>,
     );
-    expect(html).toContain('Search failed: Master down.');
+    expect(html).toContain('Could not load the results: Master down.');
     expect(html).toContain('Retry');
   });
 });
@@ -320,5 +338,18 @@ describe('search date filter (task 385)', () => {
     expect(sinceOf(null, now)).toBeUndefined();
     expect(sinceOf('nonsense', now)).toBeUndefined();
     expect(sinceOf('24h', now)).toBe('2026-11-26T10:30:00.000Z');
+  });
+});
+
+describe('the query field and the URL (VM-2542)', () => {
+  it('keeps what is typed when its own query comes back, and follows a query from elsewhere', () => {
+    // A space before a pause: the URL has the trimmed query.
+    expect(fieldText('checkout ', 'checkout', 'checkout')).toBe('checkout ');
+    // Typed on before the URL change arrived.
+    expect(fieldText('checkout vat', 'checkout', 'checkout')).toBe('checkout vat');
+    expect(fieldText('  ', '', '')).toBe('  ');
+    // The top bar's search, Back, a cleared query.
+    expect(fieldText('checkout ', 'cart', 'checkout')).toBe('cart');
+    expect(fieldText('checkout', '', 'checkout')).toBe('');
   });
 });

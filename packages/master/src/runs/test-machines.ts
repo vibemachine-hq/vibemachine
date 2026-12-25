@@ -16,12 +16,11 @@
  * gone (VM-555). Every create, script and removal is an
  * Activity event (`test_machine.created|exec|removed`) on the run and the node.
  */
+import type { RequestAddress } from '../nodes/bootstrap-url.js';
 import {
   NodeExecResult,
   NodeTestMachine,
   NodeTestMachineRemoved,
-  NODE_EXEC_LOG_PREFIX,
-  NODE_EXEC_TAIL_MAX,
   nodeSetting,
   resolveConfig,
   TEST_MACHINE_EXEC_DEFAULT_S,
@@ -50,7 +49,8 @@ import { PassThrough, type Readable } from 'node:stream';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import { prefixedLogLines, type JobContext, type JobService } from '../jobs/service.js';
+import type { JobContext, JobService } from '../jobs/service.js';
+import { ExecOutput } from '../nodes/exec-output.js';
 import type { NodeService } from '../nodes/service.js';
 import { runDeadline } from '../tasks/deadline.js';
 
@@ -112,7 +112,7 @@ export interface TestMachinesDeps {
   now?: () => number;
   log?: (msg: string) => void;
   /** A provisioning token bound to the machine (task VM-535); absent = no autonomous provisioning on this master. */
-  bootstrap?: (tm: { run_id: string; id: string }, actor: string, host: string | undefined) => ProvisionTokenCreated;
+  bootstrap?: (tm: { run_id: string; id: string }, actor: string, from: RequestAddress) => ProvisionTokenCreated;
   /** The probe registered from the machine's bootstrap line (task VM-554); absent = always null. */
   probeOf?: (tm: { run_id: string; id: string }) => string | null;
   /** After a machine was removed (any reason): its probe, sessions and test node go too (task VM-535). */
@@ -122,19 +122,6 @@ export interface TestMachinesDeps {
    * ended runs are swept even when no node reports the machine removed (its node was offline as it went away).
    */
   bound?: () => { run_id: string; id: string }[];
-}
-
-/** Keeps the last `max` characters of a stream. */
-class Tail {
-  private text = '';
-  constructor(private readonly max: number) {}
-  add(line: string): void {
-    this.text += `${line}\n`;
-    if (this.text.length > this.max * 2) this.text = this.text.slice(-this.max);
-  }
-  value(): string {
-    return this.text.length > this.max ? this.text.slice(-this.max) : this.text;
-  }
 }
 
 const notAllowed = (why: string) => new HttpError(403, 'forbidden', why, { reason: 'test_machines_not_allowed' });
@@ -203,38 +190,55 @@ export class TestMachines {
     return { ...tm, node_id: node.id, node: node.name, probe_id: this.deps.probeOf?.(tm) ?? null };
   }
 
+  /** The machines one node reports, of `run` or of every run; a failed answer goes in `errors`. */
+  private async ask(node: Node, run: Run | null): Promise<TestMachineList> {
+    const failed = (message: string): TestMachineList => ({ items: [], errors: [{ node: node.name, message }] });
+    try {
+      const res = await this.deps.nodes.testMachineRequest(node.id, SHORT_TIMEOUT_MS, (request_id) => ({
+        type: 'test_machine.list',
+        request_id,
+        ...(run ? { run_id: run.id } : {}),
+      }));
+      if (!res.ok) {
+        return res.error?.code === 'unsupported' ? { items: [], errors: [] } : failed(res.error?.message ?? '?');
+      }
+      const parsed = NodeTestMachine.array().safeParse((res.result as { items?: unknown } | undefined)?.items);
+      if (!parsed.success) return failed('invalid answer');
+      const own = parsed.data.filter((tm) => !run || tm.run_id === run.id);
+      return { items: own.map((tm) => this.toApi(tm, node)), errors: [] };
+    } catch (err) {
+      return failed(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   /** The run's machines on every connected node of protocol 37 (failed answers in `errors`). */
   async list(run: Run): Promise<TestMachineList> {
-    const items: TestMachine[] = [];
-    const errors: TestMachineList['errors'] = [];
-    await Promise.all(
-      this.deps.nodes.connectedNodeIds(TEST_MACHINE_PROTOCOL).map(async (nodeId) => {
+    const answers = await Promise.all(
+      this.deps.nodes.connectedNodeIds(TEST_MACHINE_PROTOCOL).map((nodeId) => {
         let node: Node;
         try {
           node = this.deps.nodes.load(nodeId);
         } catch {
-          return;
+          return { items: [], errors: [] };
         }
-        try {
-          const res = await this.deps.nodes.testMachineRequest(nodeId, SHORT_TIMEOUT_MS, (request_id) => ({
-            type: 'test_machine.list',
-            request_id,
-            run_id: run.id,
-          }));
-          if (!res.ok) {
-            if (res.error?.code !== 'unsupported') errors.push({ node: node.name, message: res.error?.message ?? '?' });
-            return;
-          }
-          const parsed = NodeTestMachine.array().safeParse((res.result as { items?: unknown } | undefined)?.items);
-          if (!parsed.success) errors.push({ node: node.name, message: 'invalid answer' });
-          else for (const tm of parsed.data) if (tm.run_id === run.id) items.push(this.toApi(tm, node));
-        } catch (err) {
-          errors.push({ node: node.name, message: err instanceof Error ? err.message : String(err) });
-        }
+        return this.ask(node, run);
       }),
     );
-    items.sort((a, b) => a.id.localeCompare(b.id));
-    return { items, errors };
+    return {
+      items: answers.flatMap((a) => a.items).sort((a, b) => a.id.localeCompare(b.id)),
+      errors: answers.flatMap((a) => a.errors),
+    };
+  }
+
+  /** The machines of every run on one node (VM-2829); a node that is not connected is an entry in `errors`. */
+  async listOnNode(nodeId: string): Promise<TestMachineList> {
+    const node = this.deps.nodes.load(nodeId);
+    const protocol = this.deps.nodes.protocolOf(node.id);
+    if (protocol === null) return { items: [], errors: [{ node: node.name, message: 'the node is not connected' }] };
+    // An older node has no test machines at all.
+    if (protocol < TEST_MACHINE_PROTOCOL) return { items: [], errors: [] };
+    const { items, errors } = await this.ask(node, null);
+    return { items: items.sort((a, b) => a.id.localeCompare(b.id)), errors };
   }
 
   /** One machine of the run (404 when no connected node has it). */
@@ -402,7 +406,10 @@ export class TestMachines {
     input: { script: string; timeout_s: number },
     actor: string,
   ): Promise<JsonObject> {
-    const tails = { stdout: new Tail(NODE_EXEC_TAIL_MAX), stderr: new Tail(NODE_EXEC_TAIL_MAX) };
+    const output = new ExecOutput(
+      (line) => ctx.log(line),
+      (text) => this.redact(text),
+    );
     ctx.log(`$ ${this.shown(input.script)}`);
     ctx.log(`(in test machine ${tm.id} on ${node.name} as root; ${input.timeout_s} s)`);
     let requestId: string | undefined;
@@ -427,12 +434,7 @@ export class TestMachines {
             timeout_s: input.timeout_s,
           };
         },
-        (stream, lines) => {
-          for (const line of lines) {
-            for (const l of prefixedLogLines(NODE_EXEC_LOG_PREFIX[stream], line)) ctx.log(l);
-            tails[stream].add(line);
-          }
-        },
+        output.add,
       );
       if (!res.ok) failure = res.error?.message ?? 'the node could not run the script';
       else {
@@ -445,6 +447,7 @@ export class TestMachines {
     } finally {
       ctx.signal.removeEventListener('abort', onAbort);
     }
+    output.end();
     const outcome = result
       ? (result.error ?? (result.exit_code !== null ? `exit ${result.exit_code}` : `killed (${result.signal ?? '?'})`))
       : `not run: ${failure}`;
@@ -474,8 +477,8 @@ export class TestMachines {
       ...result,
       test_machine: tm.id,
       node_id: node.id,
-      stdout_tail: this.redact(tails.stdout.value()),
-      stderr_tail: this.redact(tails.stderr.value()),
+      stdout_tail: output.tail('stdout'),
+      stderr_tail: output.tail('stderr'),
     };
     if (result.exit_code !== 0 || result.error) {
       throw Object.assign(new Error(outcome), { result: full });
@@ -560,14 +563,14 @@ export class TestMachines {
    * `POST /runs/:id/test-machines/:tm/bootstrap` (task VM-535): a one-time bootstrap line bound to the machine; the
    * probe it installs is the run's to provision.
    */
-  async bootstrap(run: Run, tmId: string, actor: string, host: string | undefined): Promise<ProvisionTokenCreated> {
+  async bootstrap(run: Run, tmId: string, actor: string, from: RequestAddress): Promise<ProvisionTokenCreated> {
     if (!this.deps.bootstrap) throw new HttpError(503, 'unavailable', 'this master has no autonomous provisioning');
     if (!ACTIVE.has(run.status)) {
       throw HttpError.conflict(`run ${run.id} is ${run.status}`, { reason: 'run_not_active' });
     }
     const tm = await this.find(run, tmId);
     this.gate(run, this.deps.nodes.load(tm.node_id));
-    const created = this.deps.bootstrap({ run_id: run.id, id: tm.id }, actor, host);
+    const created = this.deps.bootstrap({ run_id: run.id, id: tm.id }, actor, from);
     this.deps.events?.publish({
       type: 'test_machine.bootstrap',
       actor,

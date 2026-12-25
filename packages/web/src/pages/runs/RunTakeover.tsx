@@ -5,7 +5,7 @@
  */
 import type { MessageAttachment, Run } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
-import { useDraft } from '../../ui/drafts.js';
+import { draftSent, useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
 import { Hand, LogOut } from 'lucide-react';
 import { useState } from 'react';
@@ -27,15 +27,29 @@ export function isTakenOver(run: Pick<Run, 'status' | 'takeover'>): boolean {
   return run.takeover && ['starting', 'running', 'idle'].includes(run.status);
 }
 
-export function TakeoverButton({ run }: { run: Run }) {
+/** `link`: in the read-only banner's sentence (VM-2743); the header has the button. */
+export function TakeoverButton({ run, link = false }: { run: Run; link?: boolean }) {
   const [open, setOpen] = useState(false);
   const take = useRunAction<void>(run, () => api.ops.takeoverRun({ params: { id: run.id } }));
   return (
     <>
-      <Button onClick={() => setOpen(true)} title="Stop the agent and continue its session yourself">
-        <Hand size={13} aria-hidden="true" />
-        Take over
-      </Button>
+      {link ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          // Another name than the header's button, the visible words first (WCAG 2.5.3).
+          aria-label="Take over from the agent"
+          title="Stop the agent and continue its session yourself"
+          className="font-semibold text-blue hover:underline"
+        >
+          Take over
+        </button>
+      ) : (
+        <Button onClick={() => setOpen(true)} title="Stop the agent and continue its session yourself">
+          <Hand size={13} aria-hidden="true" />
+          Take over
+        </Button>
+      )}
       {open ? (
         <Dialog
           title={`Take over ${shortRun(run.id)}?`}
@@ -100,23 +114,19 @@ export function ReleaseButton({ run }: { run: Run }) {
 
 /** The owner's message box of a taken-over run (sticky under the transcript like the steer box). */
 export function TakeoverBox({ run }: { run: Run }) {
-  const [text, setText] = useDraft(`takeover:${run.id}`);
-  const att = useComposerAttachments(`takeover:${run.id}`);
-  const say = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, (body) =>
-    api.ops.inputRun({ params: { id: run.id }, body }),
-  );
+  const target = `takeover:${run.id}`;
+  const [text, setText] = useDraft(target);
+  const att = useComposerAttachments(target);
+  const say = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, async (body) => {
+    const files = att.ids();
+    const updated = await api.ops.inputRun({ params: { id: run.id }, body });
+    void draftSent(target, { text: body.text, files });
+    return updated;
+  });
   const starting = run.status === 'starting';
   const send = () => {
     const attachments = att.payload();
-    say.mutate(
-      { text: text.trim(), ...(attachments.length ? { attachments } : {}) },
-      {
-        onSuccess: () => {
-          setText('');
-          att.clear();
-        },
-      },
-    );
+    say.mutate({ text: text.trim(), ...(attachments.length ? { attachments } : {}) });
   };
   return (
     <Composer
@@ -126,6 +136,7 @@ export function TakeoverBox({ run }: { run: Run }) {
       onSend={send}
       att={att}
       busy={say.isPending || starting}
+      running={run.status !== 'idle'}
       accent
       rows={1}
       placeholder="Continue the session — you have taken over"

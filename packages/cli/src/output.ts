@@ -1,9 +1,19 @@
 /** Compact output (SPEC: token economy): one line per item, fields separated by two spaces, no decoration. */
 
-/** Removes control characters so server text can never drive the terminal. */
+/**
+ * Text as plain text: plain colour codes go, CRLF becomes a newline and every other control character but tab and
+ * newline a `?`. `Context.out`, `.err` and `.print` pass everything through it (VM-2268); what a command hands through
+ * byte for byte on purpose (exec, container logs, `repo cat`) uses `ctx.io` itself.
+ */
 export function clean(value: unknown): string {
-  // eslint-disable-next-line no-control-regex
-  return String(value ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '?');
+  return (
+    String(value ?? '')
+      // eslint-disable-next-line no-control-regex
+      .replace(/\u001b\[[0-9;:]*m/g, '')
+      .replace(/\r\n/g, '\n')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '?')
+  );
 }
 
 /** One-line form of a text (newlines → ` ⏎ `, cut to `max`). */
@@ -35,8 +45,13 @@ export function detail(fields: [string, unknown][]): string[] {
   return out;
 }
 
+/** Pretty JSON; the control characters JSON leaves as they are (DEL, C1) are escaped too, the value stays the same. */
 export function json(value: unknown): string {
-  return JSON.stringify(value, null, 2);
+  // `undefined` has no JSON text: it is printed as such, as before.
+  return String(JSON.stringify(value, null, 2)).replace(
+    /[\u007f-\u009f]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
 }
 
 /** The permission check of an integration or git provider test (VM-1420). */

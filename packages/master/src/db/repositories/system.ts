@@ -14,6 +14,7 @@ import {
   provisionSessions,
   provisionTokens,
   pushSubscriptions,
+  runs,
   secrets,
   telegramMessages,
 } from '../schema.js';
@@ -100,7 +101,7 @@ export interface SecretPutInput {
   /** Already encrypted by the vault; stored as is. */
   value_enc: string;
   project_ids?: string[];
-  /** Set on create only (an auto-created secret keeps it when replaced); undefined = created by hand. */
+  /** Kept on replace when undefined; undefined on create = created by hand. */
   created_for?: string;
 }
 
@@ -123,6 +124,7 @@ export function secretRepository({ db, now }: RepoContext) {
         ...defined({
           value_enc: input.value_enc,
           project_ids: input.project_ids,
+          created_for: input.created_for,
           updated_at: ts,
         }),
         ...bump(),
@@ -213,6 +215,8 @@ export interface EventListFilter {
   type?: string;
   /** Any of these types or type prefixes (`task` matches `task` and `task.*`). */
   types?: readonly string[];
+  /** None of these types or type prefixes (VM-2505). */
+  without_types?: readonly string[];
   /** `seq < before_seq` (backwards paging). */
   before_seq?: number;
   /** `ts >= since` */
@@ -225,12 +229,27 @@ export interface EventListFilter {
   task_id?: string;
   /** `seq > after_seq` (WS resume cursor). */
   after_seq?: number;
+  /** `data.host_run_id`: the events of one CI run (VM-2394). */
+  host_run_id?: string;
   limit?: number;
   /** Default `desc` (newest first); `asc` for replay. */
   order?: 'asc' | 'desc';
   /** Leave out job progress ticks (`job.updated` with `change: progress`): the activity log shows what happened (VM-383). */
   without_progress?: boolean;
+  /** Leave out the events of these job kinds, except those of a failed job (VM-2817). */
+  without_jobs?: readonly string[];
 }
+
+/** A `run.input*` event the retention keeps: its run's transcript is still there, or it opened a chat (VM-2695). */
+const keptMessage = sql`(
+  (${events.type} = 'run.input' OR ${prefixRange(events.type, 'run.input.')})
+  AND EXISTS (
+    SELECT 1 FROM ${runs} WHERE ${runs.id} = ${events.run_id} AND (
+      ${runs.transcript_ref} IS NOT NULL
+      OR (${runs.mode} = 'chat' AND ${events.type} = 'run.input' AND json_extract(${events.data}, '$.started') = 1)
+    )
+  )
+)`;
 
 /** Append-only activity / audit log. */
 export function eventRepository({ db, newId, now }: RepoContext) {
@@ -276,6 +295,9 @@ export function eventRepository({ db, newId, now }: RepoContext) {
             filter.types && filter.types.length > 0
               ? or(...filter.types.map((t) => sql`(${events.type} = ${t} OR ${prefixRange(events.type, `${t}.`)})`))
               : undefined,
+            ...(filter.without_types ?? []).map(
+              (t) => sql`NOT (${events.type} = ${t} OR ${prefixRange(events.type, `${t}.`)})`,
+            ),
             filter.before_seq !== undefined ? lt(events.seq, filter.before_seq) : undefined,
             filter.since ? gte(events.ts, filter.since) : undefined,
             filter.until ? lt(events.ts, filter.until) : undefined,
@@ -283,8 +305,16 @@ export function eventRepository({ db, newId, now }: RepoContext) {
               ? sql`(${events.actor} = ${filter.actor} OR ${prefixRange(events.actor, `${filter.actor}:`)})`
               : undefined,
             filter.after_seq !== undefined ? gt(events.seq, filter.after_seq) : undefined,
+            filter.host_run_id !== undefined
+              ? sql`json_extract(${events.data}, '$.host_run_id') = ${filter.host_run_id}`
+              : undefined,
             filter.without_progress
               ? sql`NOT (${events.type} = 'job.updated' AND coalesce(json_extract(${events.data}, '$.change'), '') = 'progress')`
+              : undefined,
+            filter.without_jobs?.length
+              ? sql`NOT (${prefixRange(events.type, 'job.')}
+                  AND coalesce(json_extract(${events.data}, '$.job.kind'), '') IN ${[...filter.without_jobs]}
+                  AND coalesce(json_extract(${events.data}, '$.job.status'), '') <> 'failed')`
               : undefined,
           ),
         )
@@ -293,18 +323,32 @@ export function eventRepository({ db, newId, now }: RepoContext) {
     },
 
     /**
+     * The first text message of a session (its oldest `run.input` with text), at most `max` characters of it: a chat's
+     * title (VM-2695). Walks the run's own events from the oldest, so it stops at the opening message.
+     */
+    openingText(runId: string, max: number): string | null {
+      const text = sql<string>`substr(trim(json_extract(${events.data}, '$.text'), char(9, 10, 13, 32)), 1, ${max})`;
+      return (
+        db
+          .select({ text })
+          .from(events)
+          .where(and(eq(events.run_id, runId), eq(events.type, 'run.input'), sql`${text} <> ''`))
+          .orderBy(asc(events.seq))
+          .limit(1)
+          .get()?.text ?? null
+      );
+    },
+
+    /**
      * Retention: removes events older than `ts`, at most `limit` (the oldest first; VM-1505 deletes in batches so no
-     * statement holds the write lock long); returns how many were removed.
+     * statement holds the write lock long); returns how many were removed. The messages of a session whose transcript is
+     * kept stay with it, and so does the message that opened a chat, its title (VM-2695).
      */
     deleteBefore(ts: string, limit?: number): number {
-      if (limit === undefined) return db.delete(events).where(lt(events.ts, ts)).run().changes;
+      const old = and(lt(events.ts, ts), sql`NOT ${keptMessage}`);
+      if (limit === undefined) return db.delete(events).where(old).run().changes;
       // The old rows sit at the head of the seq order: walking it stops after `limit` hits, no index on ts needed.
-      const batch = db
-        .select({ seq: events.seq })
-        .from(events)
-        .where(lt(events.ts, ts))
-        .orderBy(asc(events.seq))
-        .limit(limit);
+      const batch = db.select({ seq: events.seq }).from(events).where(old).orderBy(asc(events.seq)).limit(limit);
       return db.delete(events).where(inArray(events.seq, batch)).run().changes;
     },
   };
@@ -658,11 +702,11 @@ export function knownHostRepository({ db, now }: RepoContext) {
         .returning()
         .get();
     },
-    /** Records keys the remote offers that differ from the pinned ones. */
-    setPending(host: string, keys: string[]): KnownHostRow | undefined {
+    /** Records keys the remote offers that differ from the pinned ones; null = it offers the pinned ones again. */
+    setPending(host: string, keys: string[] | null): KnownHostRow | undefined {
       return db
         .update(knownHosts)
-        .set({ pending_keys: keys, changed_at: now() })
+        .set({ pending_keys: keys, changed_at: keys ? now() : null })
         .where(eq(knownHosts.host, host))
         .returning()
         .get();

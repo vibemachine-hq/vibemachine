@@ -50,12 +50,15 @@ export function itemRef(item: InboxItem): InboxItemRef {
   };
 }
 
-/** The items `text` names (not `self`), resolved against the lookup; unknown ids are left out. */
+/**
+ * The items `text` names (not `self`), resolved against the lookup; unknown ids are left out. `confined`: the reader is
+ * a run or a project controller, which gets items of its project only.
+ */
 export function resolveRefs(
   text: string,
   projectId: string | null,
   lookup: InboxRefLookup,
-  self: string | null = null,
+  { confined, self = null }: { confined: boolean; self?: string | null },
 ): { ref: InboxItemRef; at: number }[] {
   const out: { ref: InboxItemRef; at: number }[] = [];
   const seen = new Set<string>();
@@ -63,7 +66,7 @@ export function resolveRefs(
     const item = full ? lookup.get(ref) : lookup.byPrefix(ref, projectId);
     if (!item || item.id === self || seen.has(item.id)) continue;
     // Another project's item is not this one's business (and not this token's to read).
-    if (item.project_id !== null && projectId !== null && item.project_id !== projectId) continue;
+    if (item.project_id !== projectId && (confined || (item.project_id !== null && projectId !== null))) continue;
     seen.add(item.id);
     out.push({ ref: itemRef(item), at });
   }
@@ -86,8 +89,13 @@ const NEAR = 200;
  * the answer is in the error, so the asker can use it. Items that only mention an answered item pass (their card
  * shows its live status).
  */
-export function refuseAnsweredAsk(text: string, projectId: string | null, lookup: InboxRefLookup): void {
-  for (const { ref, at } of resolveRefs(text, projectId, lookup)) {
+export function refuseAnsweredAsk(
+  text: string,
+  projectId: string | null,
+  lookup: InboxRefLookup,
+  confined: boolean,
+): void {
+  for (const { ref, at } of resolveRefs(text, projectId, lookup, { confined })) {
     if (ref.status === 'open') continue;
     const around = text.slice(Math.max(0, at - NEAR), at + ref.id.length + NEAR);
     if (!ASKS_TO_ANSWER.test(around)) continue;

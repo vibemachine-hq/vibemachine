@@ -9,6 +9,7 @@ import type {
 } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { detail, line } from '../output.js';
+import { shellLine } from './nodes.js';
 
 function sessionLine(s: ProvisionSession): string {
   const steps = s.plan
@@ -35,7 +36,7 @@ function sessionLines(s: ProvisionSession): string[] {
     ]),
     ...(s.plan
       ? [
-          `plan${s.plan.approved_at ? ` (approved by ${s.plan.approved_by})` : ' (waiting for approval)'}: ${s.plan.summary}`,
+          `plan${s.plan.revision ? ` revision ${s.plan.revision}` : ''}${s.plan.approved_at ? ` (approved by ${s.plan.approved_by})` : ' (waiting for approval)'}: ${s.plan.summary}`,
           ...s.plan.steps.map(stepLine),
         ]
       : []),
@@ -180,11 +181,18 @@ export const provisionCommands: Command[] = [
         value: '<step-id>',
         description: 'a dangerous step to approve (repeatable)',
       },
+      revision: {
+        type: 'string',
+        value: '<n>',
+        description:
+          'the plan revision you read (`provision show` prints it); required, except for a run’s own test machine',
+      },
     },
     async run(ctx) {
+      const revision = ctx.int('revision', { min: 1 });
       const s = await ctx.call('approveProvision', {
         params: { id: ctx.arg('id')! },
-        body: { steps: ctx.strs('step') },
+        body: { steps: ctx.strs('step'), ...(revision !== undefined ? { plan_revision: revision } : {}) },
       });
       ctx.print(s, () => sessionLines(s));
     },
@@ -249,7 +257,7 @@ export const provisionCommands: Command[] = [
         throw new UsageError('give the script or --file, not both', ctx.command);
       if (file === undefined && words.length === 0)
         throw new UsageError('missing <script> (or --file <file>)', ctx.command);
-      const script = file !== undefined ? await ctx.io.readFile(file) : words.join(' ');
+      const script = file !== undefined ? await ctx.io.readFile(file) : shellLine(words);
       const report = ctx.flag('report');
       const note = ctx.str('note');
       if (report && !ctx.str('step')) throw new UsageError('--report needs --step', ctx.command);
@@ -268,13 +276,13 @@ export const provisionCommands: Command[] = [
       if (ctx.flag('json')) {
         ctx.print(r, () => []);
       } else {
-        if (r.stdout) ctx.out(r.stdout.replace(/\n$/, ''));
+        if (r.stdout) ctx.io.out(r.stdout.replace(/\n$/, ''));
         if (r.stderr) ctx.io.err(r.stderr.replace(/\n$/, ''));
-        if (r.error) ctx.io.err(`error: ${r.error}`);
-        if (r.timed_out) ctx.io.err('timed out');
-        if (r.truncated) ctx.io.err('(output truncated)');
+        if (r.error) ctx.err(`error: ${r.error}`);
+        if (r.timed_out) ctx.err('timed out');
+        if (r.truncated) ctx.err('(output truncated)');
         if (r.step_status)
-          ctx.io.err(`step ${ctx.str('step')!}: ${r.step_status}${r.step_note ? ` — ${r.step_note}` : ''}`);
+          ctx.err(`step ${ctx.str('step')!}: ${r.step_status}${r.step_note ? ` — ${r.step_note}` : ''}`);
       }
       return r.ok ? 0 : (r.exit_code ?? 1) || 1;
     },
@@ -315,10 +323,10 @@ export const provisionCommands: Command[] = [
       if (ctx.flag('json')) {
         ctx.print(r, () => []);
       } else {
-        if (r.result.stdout) ctx.out(r.result.stdout.replace(/\n$/, ''));
+        if (r.result.stdout) ctx.io.out(r.result.stdout.replace(/\n$/, ''));
         if (r.result.stderr) ctx.io.err(r.result.stderr.replace(/\n$/, ''));
-        if (r.result.error) ctx.io.err(`error: ${r.result.error}`);
-        if (r.result.timed_out) ctx.io.err('timed out');
+        if (r.result.error) ctx.err(`error: ${r.result.error}`);
+        if (r.result.timed_out) ctx.err('timed out');
         ctx.out(
           `node ${r.node_name}: ${r.connected ? 'connected' : r.node_id ? 'joined, not connected' : 'not joined'}; ` +
             `step ${step}: ${r.step_status}${r.step_note ? ` — ${r.step_note}` : ''}`,

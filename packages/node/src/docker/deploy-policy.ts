@@ -282,6 +282,8 @@ export function checkImageRemove(ref: string, t: DeployTarget): void {
 /** Whether `ref` (with or without tag/digest) is one of the project's registry images `<prefix>…` (task VM-208). */
 export function inRegistryPrefix(ref: string, prefix: string | undefined): boolean {
   if (!prefix) return false;
+  // The docker CLI names Docker Hub's images without the host (`team/web-api`, VM-2393).
+  if (prefix.startsWith('docker.io/')) return inRegistryPrefix(shortRepo(ref), shortRepo(prefix));
   const name = ref.toLowerCase();
   return name.startsWith(prefix) && /^[a-z0-9][a-z0-9._-]*([:@].+)?$/.test(name.slice(prefix.length));
 }

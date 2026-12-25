@@ -1,5 +1,5 @@
 import type { JsonObject } from '@vibem/shared';
-import { and, asc, desc, eq, gte, isNull, lt, lte, max, notInArray } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, isNull, lt, lte, max, notInArray, sql } from 'drizzle-orm';
 import { entityHistory } from '../schema.js';
 import type { RepoContext } from './context.js';
 
@@ -78,6 +78,16 @@ export function historyRepository({ db, now, actor }: RepoContext & { actor?: ()
         .get() as HistoryRecord | undefined;
     },
 
+    /** The newest record's `seq` (0 without records). */
+    lastSeq(): number {
+      return (
+        db
+          .select({ seq: max(entityHistory.seq) })
+          .from(entityHistory)
+          .get()?.seq ?? 0
+      );
+    },
+
     /** Records written by `actor` in [since, until], oldest first. */
     byActor(actorName: string, since: string, until?: string): HistoryRecord[] {
       return db
@@ -92,6 +102,23 @@ export function historyRepository({ db, now, actor }: RepoContext & { actor?: ()
         )
         .orderBy(asc(entityHistory.seq))
         .all() as HistoryRecord[];
+    },
+
+    /** Who wrote records in [since, until] (of one project), the latest writer first. */
+    actors(since: string, until?: string, projectId: string | null = null) {
+      return db
+        .select({ actor: entityHistory.actor, changes: count(), last_at: sql<string>`max(${entityHistory.at})` })
+        .from(entityHistory)
+        .where(
+          and(
+            gte(entityHistory.at, since),
+            until ? lte(entityHistory.at, until) : undefined,
+            projectId === null ? undefined : eq(entityHistory.project_id, projectId),
+          ),
+        )
+        .groupBy(entityHistory.actor)
+        .orderBy(desc(max(entityHistory.seq)))
+        .all();
     },
 
     /** Records of an entity after `seq` (to detect later changes by others), oldest first. */
@@ -121,14 +148,15 @@ export function historyRepository({ db, now, actor }: RepoContext & { actor?: ()
     },
 
     /**
-     * Retention: removes an entity type's records older than `before`, except each entity's newest one (VM-1289): it is
-     * the current version, which the next write's revert and undo-by-actor restore. Returns how many.
+     * Retention: removes an entity type's records older than `before`, except each entity's newest of them: its version
+     * at that time. It is the current one of an entity not written since, which the next write's revert and undo-by-actor
+     * restore (VM-1289), else what the first later version changed (VM-2468). Returns how many.
      */
     purge(entity: HistoryEntity, before: string): number {
       const newest = db
         .select({ seq: max(entityHistory.seq) })
         .from(entityHistory)
-        .where(eq(entityHistory.entity, entity))
+        .where(and(eq(entityHistory.entity, entity), lt(entityHistory.at, before)))
         .groupBy(entityHistory.entity_id);
       return db
         .delete(entityHistory)

@@ -37,7 +37,7 @@ function run(mode: RunMode, status: RunStatus, taskIds: string[] = [], project =
 
 function answered(over: Partial<InboxItem> = {}, by = 'owner'): InboxItem {
   const item = db.repos.inbox.create({
-    project_id: projectId,
+    project_id: over.project_id === undefined ? projectId : over.project_id,
     type: 'question',
     title: 'Which port?',
     options: [
@@ -120,6 +120,41 @@ describe('LiveAnswers (task VM-141)', () => {
     expect((await live({ global: internal }).onAnswered(answered({ created_by: 'controller:global' }))).told).toBe(
       g.id,
     );
+  });
+
+  it('a global item (vibem propose --global) reaches the global controller too (VM-2353)', async () => {
+    const internal = db.repos.projects.create({ slug: 'global-controller', name: 'G' }).id;
+    const g = run('controller', 'idle', [], internal);
+    const work = run('dev', 'running');
+    const item = answered({ created_by: 'controller:global', project_id: null, run_id: work.id });
+    expect(item.project_id).toBeNull();
+    expect(await live({ global: internal }).onAnswered(item)).toEqual({ steered: [], told: g.id });
+    expect(told[0]![1]).toContain('Port 3118');
+  });
+
+  it("goes to the global controller's main chat, not to a side chat with a newer session (VM-2353)", async () => {
+    const internal = db.repos.projects.create({ slug: 'global-controller', name: 'G' }).id;
+    const chat = db.repos.controllerChats.create({ project_id: internal, title: 'pi is slow', created_by: 'owner' });
+    const side = db.repos.runs.create({
+      project_id: internal,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      chat_id: chat.id,
+    });
+    db.repos.runs.update(side.id, { status: 'running', created_at: '2099-01-01T00:00:00.000Z' } as never);
+    const item = answered({ created_by: 'controller:global' });
+    // Only the side chat is open: nobody is told, nothing starts.
+    expect((await live({ global: internal }).onAnswered(item)).told).toBeNull();
+    const main = run('controller', 'idle', [], internal);
+    expect((await live({ global: internal }).onAnswered(item)).told).toBe(main.id);
+    expect(told.map(([id]) => id)).toEqual([main.id]);
+  });
+
+  it.each(['queued', 'starting'] as const)('a %s controller session counts as open (VM-2353)', (status) => {
+    const ctl = run('controller', status);
+    expect(live().targets(answered({ created_by: `controller:${projectId}` })).controller?.id).toBe(ctl.id);
   });
 
   it('only the owner: auto-resolved defaults, controller answers and gated approvals do not travel', async () => {

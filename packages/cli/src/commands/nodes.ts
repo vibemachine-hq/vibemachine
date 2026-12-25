@@ -29,9 +29,10 @@ import {
   parseNodeSettingText,
   reserveExplanation,
 } from '@vibem/shared/light';
-import { UsageError, type Command } from '../command.js';
+import { UsageError, numberOf, type Command } from '../command.js';
 import type { Context } from '../context.js';
-import { detail, line, oneLine } from '../output.js';
+import { outlast } from '../outlast.js';
+import { detail, json, line, oneLine } from '../output.js';
 import { execLines, parseStep } from './doctor.js';
 import { follow, followJob, nextPoll, WAIT_POLL_MS } from './ops.js';
 import { timeArg } from './tasks.js';
@@ -62,14 +63,14 @@ async function nodeLogs(ctx: Context): Promise<void> {
   };
   const stored = async () => {
     const r = (await ctx.call('getNodeLogs', { params: { id: node }, query: query as never })) as NodeLogs;
-    if (ctx.json) ctx.io.out(JSON.stringify(r, null, 2));
-    else for (const l of r.lines) ctx.io.out(formatNodeLogLine(l));
+    if (ctx.json) ctx.io.out(json(r));
+    else for (const l of r.lines) ctx.out(formatNodeLogLine(l));
     return r;
   };
   if (!ctx.flag('follow')) {
     const r = await stored();
     if (!ctx.json && r.lines.length === 0) {
-      ctx.io.err(r.received_at ? 'no lines of that level' : `no log lines from ${r.node_name} yet`);
+      ctx.err(r.received_at ? 'no lines of that level' : `no log lines from ${r.node_name} yet`);
     }
     return;
   }
@@ -82,7 +83,7 @@ async function nodeLogs(ctx: Context): Promise<void> {
     // Not connected or an older node: what it sent last, and why it is not live.
     if (!(err instanceof ApiError) || err.status !== 409) throw err;
     const r = await stored();
-    ctx.io.err(`not following: ${err.message}${r.received_at ? ` (last lines received ${r.received_at})` : ''}`);
+    ctx.err(`not following: ${err.message}${r.received_at ? ` (last lines received ${r.received_at})` : ''}`);
     return;
   }
   if (!res.body) return;
@@ -94,13 +95,13 @@ async function nodeLogs(ctx: Context): Promise<void> {
     for (const p of parts) {
       if (!p.trim()) continue;
       try {
-        ctx.io.out(formatNodeLogLine(JSON.parse(p) as NodeLogLine));
+        ctx.out(formatNodeLogLine(JSON.parse(p) as NodeLogLine));
       } catch {
-        ctx.io.out(p);
+        ctx.out(p);
       }
     }
   }
-  ctx.io.err('the follow ended (the node disconnected or the master restarted)');
+  ctx.err('the follow ended (the node disconnected or the master restarted)');
 }
 
 /** Prefixes of a node command's output lines in its job log (`NODE_EXEC_LOG_PREFIX`; the CLI keeps zod out). */
@@ -121,36 +122,39 @@ export async function streamExec(ctx: Context, jobId: string, timeoutS: number):
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + timeoutS * 1000;
+  const patient = outlast(ctx.io, deadline);
   let seq = 0;
   let interval = WAIT_POLL_MS;
   const drain = async () => {
     for (;;) {
-      const page = await ctx.call('listJobLogs', {
-        params: { id: jobId },
-        query: { limit: 500, filter: { seq: { gt: String(seq) } } } as never,
-      });
+      const page = await patient(() =>
+        ctx.call('listJobLogs', {
+          params: { id: jobId },
+          query: { limit: 500, filter: { seq: { gt: String(seq) } } } as never,
+        }),
+      );
       for (const l of page.items) {
         seq = Math.max(seq, l.seq);
         if (ctx.json) continue;
         if (l.line.startsWith(EXEC_PREFIX.stdout)) ctx.io.out(l.line.slice(EXEC_PREFIX.stdout.length));
         else if (l.line.startsWith(EXEC_PREFIX.stderr)) ctx.io.err(l.line.slice(EXEC_PREFIX.stderr.length));
         // Job bookkeeping ("attempt 1/1 started") is noise here; the command line and the outcome are not.
-        else if (!/^attempt \d+/.test(l.line)) ctx.io.err(`vibem: ${l.line}`);
+        else if (!/^attempt \d+/.test(l.line)) ctx.err(`vibem: ${l.line}`);
       }
       if (page.items.length === 0 || !page.next_cursor) return;
     }
   };
   for (;;) {
-    const job = await ctx.call('getJob', { params: { id: jobId } });
+    const job = await patient(() => ctx.call('getJob', { params: { id: jobId } }));
     await drain();
     if (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled') {
       if (ctx.json) ctx.print(job, () => []);
-      else if (job.status !== 'succeeded') ctx.io.err(`vibem: ${job.status}: ${oneLine(job.error ?? '', 300)}`);
+      else if (job.status !== 'succeeded') ctx.err(`vibem: ${job.status}: ${oneLine(job.error ?? '', 300)}`);
       const code = (job.result as { exit_code?: number | null } | null)?.exit_code;
       return job.status === 'succeeded' ? 0 : typeof code === 'number' && code > 0 ? Math.min(code, 255) : 1;
     }
     if (now() >= deadline) {
-      ctx.io.err(`vibem: job ${jobId} is still ${job.status} (vibem job logs ${jobId}; vibem job cancel ${jobId})`);
+      ctx.err(`vibem: job ${jobId} is still ${job.status} (vibem job logs ${jobId}; vibem job cancel ${jobId})`);
       return 1;
     }
     // From 1 s up to 5 s (VM-1562): each round is two requests, and a long command must not burn a run's guard.
@@ -205,10 +209,11 @@ async function followPackageJobs(ctx: Context, ids: string[], timeoutS: number, 
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + timeoutS * 1000;
+  const patient = outlast(ctx.io, deadline);
   const pending = new Set(ids);
   const done: Awaited<ReturnType<typeof getJob>>[] = [];
   async function getJob(id: string) {
-    return ctx.call('getJob', { params: { id } });
+    return patient(() => ctx.call('getJob', { params: { id } }));
   }
   while (pending.size) {
     for (const id of [...pending]) {
@@ -220,7 +225,7 @@ async function followPackageJobs(ctx: Context, ids: string[], timeoutS: number, 
     }
     if (!pending.size) break;
     if (now() >= deadline) {
-      ctx.io.err(`vibem: still running: ${[...pending].join(', ')} (vibem job show <id>)`);
+      ctx.err(`vibem: still running: ${[...pending].join(', ')} (vibem job show <id>)`);
       return 1;
     }
     await sleep(1000);
@@ -427,7 +432,7 @@ function resourceOpt(ctx: Context, name: string): Record<string, number | null> 
       throw new UsageError(`--${name}: expected key=value with keys ${keys.join(', ')}`, ctx.command);
     }
     if (v === 'default') out[k] = null;
-    else if (Number.isFinite(Number(v)) && Number(v) >= 0) out[k] = Number(v);
+    else if (numberOf(v) >= 0 && Number.isFinite(numberOf(v))) out[k] = numberOf(v);
     else throw new UsageError(`--${name}: ${k} must be a non-negative number or "default"`, ctx.command);
   }
   return out;
@@ -671,12 +676,13 @@ export const nodeCommands: Command[] = [
         ...(ctx.flag('finish') ? { query: { finish: true } } : {}),
       });
       const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-      // Counted in slept time (the master finishes a drain within its 10 s sweep).
-      for (let waited = 0; n.status === 'draining' && waited < wait * 1000;) {
-        const step = Math.min(5000, wait * 1000 - waited);
-        await sleep(step);
-        waited += step;
-        n = await ctx.call('getNode', { params: { id } });
+      const now = ctx.io.now ?? Date.now;
+      const deadline = now() + wait * 1000;
+      const patient = outlast(ctx.io, deadline);
+      // The master finishes a drain within its 10 s sweep.
+      while (n.status === 'draining' && now() < deadline) {
+        await sleep(Math.min(5000, deadline - now()));
+        n = await patient(() => ctx.call('getNode', { params: { id } }));
       }
       ctx.print(n, () => [state(n)]);
       return wait > 0 && n.status === 'draining' ? 1 : 0;
@@ -919,7 +925,7 @@ export const nodeCommands: Command[] = [
       ]),
     ),
     run(ctx) {
-      ctx.io.err(NODE_IMAGE_GONE);
+      ctx.err(NODE_IMAGE_GONE);
       return Promise.resolve(1);
     },
   },
@@ -1040,8 +1046,10 @@ export const nodeCommands: Command[] = [
       taint: {
         type: 'string',
         multiple: true,
-        value: '<taint>',
-        description: 'replace taints (repeatable; "none" clears)',
+        value: '<key[=value]:effect>',
+        description:
+          'replace taints (repeatable; "none" clears); effect: NoSchedule, PreferNoSchedule or NoExecute, e.g. ' +
+          'dedicated=ci:NoSchedule',
       },
     },
     async run(ctx) {
@@ -1126,7 +1134,7 @@ export const nodeCommands: Command[] = [
       { name: 'node', required: true },
       { name: 'source', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: {
       target: { type: 'string', value: '<path>', description: 'path inside runs (default: the host path)' },
       rw: { type: 'boolean', description: 'read-write (default read-only)' },
@@ -1167,7 +1175,7 @@ export const nodeCommands: Command[] = [
       { name: 'node', required: true },
       { name: 'mount', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const n = await ctx.call('removeNodeMount', {
         params: { id: ctx.arg('node') as string, mount: ctx.arg('mount') as string },
@@ -1191,7 +1199,7 @@ export const nodeCommands: Command[] = [
       { name: 'node', required: true },
       { name: 'var', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: {
       secret: {
         type: 'string',
@@ -1224,7 +1232,7 @@ export const nodeCommands: Command[] = [
       { name: 'node', required: true },
       { name: 'name', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const n = await ctx.call('unsetNodeEnv', {
         params: { id: ctx.arg('node') as string, name: ctx.arg('name') as string },
@@ -1300,6 +1308,7 @@ export const nodeCommands: Command[] = [
     path: ['node', 'token', 'rm'],
     summary: 'revoke a join token not used yet (only join tokens; see `vibem node token ls`)',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       const id = ctx.arg('id') as string;
       const page = await ctx.call('listTokens', { query: { filter: { scope: { eq: 'join' } }, limit: 500 } as never });

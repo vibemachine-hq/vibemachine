@@ -160,6 +160,52 @@ describe('registry cleanup (task VM-317)', () => {
     expect(result.deleted.some((d) => 'manifests' in d)).toBe(false);
   });
 
+  describe('one project named, another one with a longer slug (VM-2403)', () => {
+    const left = (repo: string) => [...fake.repos.get(repo)!.keys()].sort();
+    const cleanShop = () => service().runner()(ctxFor({ keep: 0, dry_run: false, project_id: shop.id }).ctx);
+    beforeEach(() => fake.add('team/shop-api-run', 'k3', 'sha256:b3', day(7)));
+
+    it('deletes only the images of the named one', async () => {
+      await cleanShop();
+      expect(left('team/shop-run')).toEqual([]);
+      expect(left('team/shop-web')).toEqual([]);
+      expect(left('team/shop-api-run')).toEqual(['k1', 'k2', 'k3']);
+    });
+
+    it('the preview to confirm names only its images', async () => {
+      const err = (await service()
+        .request({} as JobService, { project: 'shop', keep: 1 }, 'owner')
+        .catch((e: unknown) => e)) as HttpError;
+      const { preview } = err.details as { preview: { repository: string }[] };
+      expect([...new Set(preview.map((v) => v.repository))]).toEqual(['team/shop-run']);
+    });
+
+    it('the other one in the trash keeps its images, in a cleanup of all projects too', async () => {
+      db.repos.projects.update(shopApi.id, { deleted_at: day(8) });
+      await cleanShop();
+      await service().runner()(ctxFor({ keep: 0, dry_run: false, project_id: null }).ctx);
+      expect(left('team/shop-api-run')).toEqual(['k1', 'k2', 'k3']);
+    });
+
+    it('the other one with credentials of its own for the same namespace keeps its images', async () => {
+      const real = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault, catalog: fake });
+      const registry = {
+        locate: (p?: Project) => ({
+          ...real.locate(p),
+          ...(p?.id === shopApi.id ? { username: 'api', namespace: 'Team' } : {}),
+        }),
+        facet: (p?: Project) => real.facet(p),
+      };
+      const svc = new RegistryCleanup({ repos: db.repos, registry, vault });
+      expect((await svc.usage()).projects.map((p) => [p.slug, p.images])).toEqual([
+        ['shop', 2],
+        ['shop-api', 1],
+      ]);
+      await svc.runner()(ctxFor({ keep: 0, dry_run: false, project_id: shop.id }).ctx);
+      expect(left('team/shop-api-run')).toEqual(['k1', 'k2', 'k3']);
+    });
+  });
+
   it('a dry run deletes nothing; one project only; an unsupported registry deletes nothing and says so', async () => {
     const dry = ctxFor({ keep: 1, dry_run: true, project_id: shopApi.id });
     const r = (await service().runner()(dry.ctx)) as unknown as { deleted: { repository: string }[] };

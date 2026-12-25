@@ -4,7 +4,7 @@ import type { BackupList, ConfigDocument } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { BACKUP_KEYS, BACKUPS_KEY, scheduleLine, triggerLabel } from './BackupsSettings.js';
+import { BACKUP_KEYS, BACKUPS_KEY, restorePath, scheduleLine, triggerLabel } from './BackupsSettings.js';
 import { GLOBAL_CONFIG_KEY, GlobalSettings } from './GlobalSettings.js';
 
 const now = new Date().toISOString();
@@ -105,6 +105,12 @@ describe('Settings › Updates & backups (VM-579)', () => {
     expect(memory).not.toContain('Back up now');
     expect(memory).not.toContain('vibem-master restore');
     expect(render(undefined)).toContain('Loading…');
+  });
+
+  it('the restore commands name the newest backup with the database (VM-2384)', () => {
+    const tls = { path: '/b/tls', parts: ['tls' as const] };
+    expect(restorePath([tls, { path: '/b/full', parts: ['database', 'tls'] }])).toBe('/b/full');
+    expect(restorePath([tls])).toBeNull();
   });
 
   it('labels', () => {

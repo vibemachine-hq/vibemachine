@@ -14,12 +14,11 @@ import type {
   Job,
   Node,
 } from '@vibem/shared';
-import { Check, Copy } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMe } from '../../auth/AuthGate.js';
 import { api, errorMessage } from '../../lib/api.js';
-import { useCopied } from '../../ui/clipboard.js';
+import { CommandLine } from '../../ui/CommandLine.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { nodeReports, useNodesQuery } from '../../ui/nodeDown.js';
 import { ExpertOnly } from '../../ui/simple.js';
@@ -162,20 +161,6 @@ export function CheckActionView({
           <CommandLine command={action.command} />
         </ExpertOnly>
       ) : null}
-    </div>
-  );
-}
-
-function CommandLine({ command }: { command: string }) {
-  const [copied, copy] = useCopied();
-  return (
-    <div className="flex max-w-full min-w-0 items-center gap-1.5">
-      <code className="min-w-0 rounded-sm bg-s2 px-1.5 py-0.5 font-mono text-[12px] text-tx2 [overflow-wrap:anywhere]">
-        {command}
-      </code>
-      <Button square label={copied ? 'Copied' : `Copy ${command}`} onClick={() => copy(command)}>
-        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-      </Button>
     </div>
   );
 }

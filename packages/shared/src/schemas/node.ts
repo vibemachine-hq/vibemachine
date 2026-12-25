@@ -64,12 +64,18 @@ export const NodeUpdateState = named(
 );
 export type NodeUpdateState = z.infer<typeof NodeUpdateState>;
 
+/** Progress of a `node.update` job while it waits for the node's active runs (VM-2830): the UI lists them then. */
+export const NODE_UPDATE_WAITING_PERCENT = 20;
+
 /** `POST /nodes/:id/image-update` (task VM-448). */
 export const NodeUpdateRequest = named(
   'NodeUpdateRequest',
   z.strictObject({
-    /** Update even when nothing differs, and without waiting for running runs to end (they are lost). */
+    /** Update even when nothing differs, and without waiting for running runs to end (they are lost). While an
+     * update of the node already waits for its runs, that one starts at once (VM-2830). */
     force: z.boolean().optional(),
+    /** Update even when nothing differs, but wait for running runs as usual (VM-2570; implied by `force`). */
+    reinstall: z.boolean().optional(),
     /**
      * Drain with "Finish and stop" (VM-1713): the running task runs are asked to finish their current task, take no
      * new one and end; the update waits for them (ignored with `force`).
@@ -352,6 +358,11 @@ export const NodeHeartbeat = named(
      * until Docker is back (set by the master; task VM-606): when Docker went down, not the latest heartbeat.
      */
     docker_down_since: Timestamp.optional(),
+    /**
+     * Master receipt time of the last heartbeat with `docker_ok: true`, carried over while Docker is down (set by the
+     * master; task VM-2705). Absent = Docker never answered on this node, see `nodeDockerState`.
+     */
+    docker_last_ok_at: Timestamp.optional(),
     cpu: z.number().optional(),
     load: z.array(z.number()).optional(),
     /**
@@ -608,14 +619,20 @@ export function effectiveNodeResources(
     disk_gb: settings.allocatable?.disk_gb ?? minus(totals.disk_gb, reserve.disk_gb, 1),
     pids: settings.allocatable?.pids ?? NODE_PIDS_DEFAULT,
   };
+  // A stored value above what the machine has (it shrank) is reported and never handed to a run (VM-2471).
+  warnings.push(...perRunMaxProblems(settings, { allocatable, totals }).map((p) => p.message));
+  const perRunMax = (k: PerRunMaxKey) => {
+    const known = [settings.limits_per_run_max?.[k], allocatable[k], totals[k]].filter((v) => typeof v === 'number');
+    return known.length ? Math.min(...known) : null;
+  };
   return {
     totals,
     reserve,
     allocatable,
     limits_per_run_max: {
-      cpus: settings.limits_per_run_max?.cpus ?? allocatable.cpus,
-      memory_mb: settings.limits_per_run_max?.memory_mb ?? allocatable.memory_mb,
-      disk_gb: settings.limits_per_run_max?.disk_gb ?? allocatable.disk_gb,
+      cpus: perRunMax('cpus'),
+      memory_mb: perRunMax('memory_mb'),
+      disk_gb: perRunMax('disk_gb'),
     },
     warnings,
     disk: diskState(allocatable.disk_gb, heartbeat, nodeSettings),
@@ -685,6 +702,31 @@ export function nodeResourceProblems(
     const reserve = settings.reserve?.[k];
     if (reserve !== undefined && reserve >= total) {
       out.push(`reserve.${k} (${reserve}) is not below the node total (${total})`);
+    }
+  }
+  return out;
+}
+
+type PerRunMaxKey = 'cpus' | 'memory_mb' | 'disk_gb';
+
+/** Stored per-run maxima above the node's allocatable or its detected total (VM-2471); unknown amounts are not checked. */
+export function perRunMaxProblems(
+  settings: NodeResourceSettings,
+  node: {
+    allocatable: Readonly<Record<PerRunMaxKey, number | null>>;
+    totals: Readonly<Record<PerRunMaxKey, number | null>>;
+  },
+): { key: PerRunMaxKey; message: string }[] {
+  const out: { key: PerRunMaxKey; message: string }[] = [];
+  for (const key of ['cpus', 'memory_mb', 'disk_gb'] as const) {
+    const max = settings.limits_per_run_max?.[key];
+    if (max === undefined) continue;
+    const alloc = node.allocatable[key];
+    const total = node.totals[key];
+    if (alloc !== null && max > alloc) {
+      out.push({ key, message: `limits_per_run_max.${key} (${max}) exceeds allocatable.${key} (${alloc})` });
+    } else if (total !== null && max > total) {
+      out.push({ key, message: `limits_per_run_max.${key} (${max}) exceeds the node total (${total})` });
     }
   }
   return out;
@@ -943,7 +985,16 @@ export type NodeTool = z.infer<typeof NodeTool>;
 /** `GET /nodes/:id/tools` */
 export const NodeTools = named(
   'NodeTools',
-  z.object({ node_id: Ulid, node_name: z.string(), tools: z.array(NodeTool) }),
+  z.object({
+    node_id: Ulid,
+    node_name: z.string(),
+    tools: z.array(NodeTool),
+    /**
+     * Listed tools (`tools.preinstall`) the node lacks because its last install pass failed on them (VM-2709), with the
+     * reason. Absent when none failed, and while a pass is queued or running.
+     */
+    failures: z.array(z.object({ name: z.string(), error: z.string(), at: z.string().nullable() })).optional(),
+  }),
   'Provider CLIs and other tools in the node data dir (SPEC §17.30)',
 );
 export type NodeTools = z.infer<typeof NodeTools>;

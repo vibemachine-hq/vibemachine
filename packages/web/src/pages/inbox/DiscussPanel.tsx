@@ -10,10 +10,15 @@ import { ExternalLink, Loader2, MessageSquare, SendHorizontal, Sparkles, Star, X
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { afterSend } from '../../ui/drafts.js';
 import { ago, clock } from '../../ui/format.js';
+import { useDiscardGuard } from '../DiscardGuard.js';
 import { letterOf } from './answers.js';
 import { awaitingReply, isDiscussed, suggestionView, threadView, type SuggestionView } from './discuss.js';
 import { recommendedOf } from './answers.js';
+import { typeLabel } from './ItemCard.js';
+import { itemTitle } from './reasons.js';
+import { isImeKey } from '../../ui/ime.js';
 
 /** The controller's proposed answer on a card (design `SuggestionStrip`): Apply answers, Open discussion opens the panel. */
 export function SuggestionStrip({
@@ -101,7 +106,8 @@ export function DiscussPanel({
   });
   const say = useMutation({
     mutationFn: (text: string) => api.ops.addInboxMessage({ params: { id: itemId }, body: { text } }),
-    onSuccess: () => setText(''),
+    // What was typed while it was on its way stays (VM-2584).
+    onSuccess: (_r, said) => setText((now) => afterSend(now, said)),
     onSettled: refresh,
   });
   const ignore = useMutation({
@@ -118,18 +124,18 @@ export function DiscussPanel({
   }, [item, query.isPlaceholderData, discuss]);
   // Esc closes. Registered while the panel commits, not after paint (VM-1468): the panel opens through a navigation the
   // router renders in a transition, whose effects may run after the panel is on screen, and an Esc pressed in that
-  // gap was lost. The ref keeps one listener for the panel's life (onClose is a new function every render).
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  // gap was lost. One listener for the panel's life (`requestClose` is stable).
+  // An unsent message is asked about first (VM-2585).
+  const { requestClose, question } = useDiscardGuard({ dirty: !!text.trim(), what: 'the message', onClose });
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !(e.target as HTMLElement | null)?.closest?.('[role="dialog"][aria-modal="true"]')) {
-        closeRef.current();
+        requestClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [requestClose]);
   const end = useRef<HTMLDivElement>(null);
   const count = item?.thread.length ?? 0;
   // A block body: scrollIntoView() returns a Promise in current Chromium, and an effect must not return one (VM-1072).
@@ -147,118 +153,122 @@ export function DiscussPanel({
   const error = [discuss, say, ignore].find((m) => m.isError)?.error;
 
   return (
-    <aside
-      aria-labelledby={id}
-      data-testid="discuss-panel"
-      className="flex min-w-0 flex-col overflow-hidden border-bd bg-s1 md:sticky md:top-3 md:max-h-[calc(100dvh-24px)] md:rounded-lg md:border max-md:fixed max-md:inset-0 max-md:z-50"
-    >
-      <header className="flex shrink-0 items-center gap-2 border-b border-bd px-3 py-2.5">
-        <MessageSquare size={15} aria-hidden className="shrink-0 text-tx3" />
-        <h2 id={id} className="text-[14px] font-[650]">
-          Discuss
-        </h2>
-        <span className="inline-flex h-6 min-w-0 items-center truncate rounded-full border border-bd bg-s2 px-2 text-[12px] text-tx2">
-          {name}
-        </span>
-        <span className="ml-auto" />
-        <Link
-          to={controllerHref}
-          title={`Open the ${name} tab`}
-          aria-label={`Open the ${name} tab`}
-          className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
-        >
-          <ExternalLink size={15} aria-hidden />
-        </Link>
-        <button
-          type="button"
-          aria-label="Close the discussion"
-          onClick={onClose}
-          className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
-        >
-          <X size={16} aria-hidden />
-        </button>
-      </header>
-      <p className="shrink-0 border-b border-bd px-3 py-1.5 text-[11px] text-tx3">
-        About this card · the controller sees its context, options and thread
-      </p>
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-3">
-        {item ? <PinnedCard item={item} /> : null}
-        {entries.map((e, i) =>
-          e.kind === 'sent' || e.kind === 'note' ? (
-            <p key={i} className="text-center text-[11px] break-words text-tx3" data-testid="thread-note">
-              {`${e.text} · ${clock(e.at)}`}
-            </p>
-          ) : (
-            <div
-              key={i}
-              data-testid={e.kind === 'you' ? 'thread-you' : 'thread-controller'}
-              className={`flex max-w-[92%] min-w-0 flex-col gap-0.5 ${e.kind === 'you' ? 'self-end items-end' : 'self-start'}`}
-            >
-              <span className="text-[11px] text-tx3">{`${e.kind === 'you' ? 'you' : e.by} · ${clock(e.at)}`}</span>
-              <span
-                className={`rounded-lg px-3 py-2 text-[13px] break-words whitespace-pre-wrap ${
-                  e.kind === 'you' ? 'bg-s3 text-tx' : 'border border-bd bg-s2 text-tx'
-                }`}
-              >
-                {e.text}
-              </span>
-            </div>
-          ),
-        )}
-        {suggestion && item ? (
-          <SuggestedAnswer
-            s={suggestion}
-            busy={ignore.isPending}
-            onApply={() => onApply(item, suggestion)}
-            onIgnore={() => ignore.mutate()}
-          />
-        ) : null}
-        {waiting ? (
-          <p className="inline-flex items-center gap-1.5 text-[12px] text-tx3" data-testid="discuss-waiting">
-            <Loader2 size={12} aria-hidden className="animate-spin" />
-            {discuss.isPending ? `Sending the card to the ${name}…` : `Waiting for the ${name}…`}
-          </p>
-        ) : null}
-        {error ? (
-          <p role="alert" className="text-[12px] break-words text-red">
-            {errorMessage(error)}
-          </p>
-        ) : null}
-        <div ref={end} />
-      </div>
-      <div className="shrink-0 border-t border-bd px-3 py-2.5 max-md:pb-[max(10px,env(safe-area-inset-bottom))]">
-        <div className="flex min-w-0 items-end gap-2">
-          <label className="min-w-0 flex-1">
-            <span className="sr-only">Message to the controller</span>
-            <textarea
-              value={text}
-              rows={2}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  send();
-                }
-              }}
-              placeholder="Ask or tell the controller…"
-              className="max-h-40 w-full min-w-0 resize-none rounded-md border border-bd bg-s1 px-3 py-2 text-[13px] text-tx focus:border-ac max-md:text-[16px]"
-            />
-          </label>
+    <>
+      <aside
+        aria-labelledby={id}
+        data-testid="discuss-panel"
+        className="flex min-w-0 flex-col overflow-hidden border-bd bg-s1 md:sticky md:top-3 md:max-h-[calc(100dvh-24px)] md:rounded-lg md:border max-md:fixed max-md:inset-0 max-md:z-50"
+      >
+        <header className="flex shrink-0 items-center gap-2 border-b border-bd px-3 py-2.5">
+          <MessageSquare size={15} aria-hidden className="shrink-0 text-tx3" />
+          <h2 id={id} className="text-[14px] font-[650]">
+            Discuss
+          </h2>
+          <span className="inline-flex h-6 min-w-0 items-center truncate rounded-full border border-bd bg-s2 px-2 text-[12px] text-tx2">
+            {name}
+          </span>
+          <span className="ml-auto" />
+          <Link
+            to={controllerHref}
+            title={`Open the ${name} tab`}
+            aria-label={`Open the ${name} tab`}
+            className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
+          >
+            <ExternalLink size={15} aria-hidden />
+          </Link>
           <button
             type="button"
-            aria-label="Send"
-            disabled={!text.trim() || say.isPending}
-            onClick={send}
-            className="grid size-9 shrink-0 place-items-center rounded-md bg-ac text-ac-tx disabled:opacity-50 max-md:size-11"
+            aria-label="Close the discussion"
+            onClick={requestClose}
+            className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
           >
-            <SendHorizontal size={16} aria-hidden />
+            <X size={16} aria-hidden />
           </button>
-        </div>
-        <p className="mt-1 text-[11px] text-tx3">
-          The controller answers the card only when you say so (or Apply) · Enter sends
+        </header>
+        <p className="shrink-0 border-b border-bd px-3 py-1.5 text-[11px] text-tx3">
+          About this card · the controller sees its context, options and thread
         </p>
-      </div>
-    </aside>
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-3">
+          {item ? <PinnedCard item={item} /> : null}
+          {entries.map((e, i) =>
+            e.kind === 'sent' || e.kind === 'note' ? (
+              <p key={i} className="text-center text-[11px] break-words text-tx3" data-testid="thread-note">
+                {`${e.text} · ${clock(e.at)}`}
+              </p>
+            ) : (
+              <div
+                key={i}
+                data-testid={e.kind === 'you' ? 'thread-you' : 'thread-controller'}
+                className={`flex max-w-[92%] min-w-0 flex-col gap-0.5 ${e.kind === 'you' ? 'self-end items-end' : 'self-start'}`}
+              >
+                <span className="text-[11px] text-tx3">{`${e.kind === 'you' ? 'you' : e.by} · ${clock(e.at)}`}</span>
+                <span
+                  className={`rounded-lg px-3 py-2 text-[13px] break-words whitespace-pre-wrap ${
+                    e.kind === 'you' ? 'bg-s3 text-tx' : 'border border-bd bg-s2 text-tx'
+                  }`}
+                >
+                  {e.text}
+                </span>
+              </div>
+            ),
+          )}
+          {suggestion && item ? (
+            <SuggestedAnswer
+              s={suggestion}
+              busy={ignore.isPending}
+              onApply={() => onApply(item, suggestion)}
+              onIgnore={() => ignore.mutate()}
+            />
+          ) : null}
+          {waiting ? (
+            <p className="inline-flex items-center gap-1.5 text-[12px] text-tx3" data-testid="discuss-waiting">
+              <Loader2 size={12} aria-hidden className="animate-spin" />
+              {discuss.isPending ? `Sending the card to the ${name}…` : `Waiting for the ${name}…`}
+            </p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="text-[12px] break-words text-red">
+              {errorMessage(error)}
+            </p>
+          ) : null}
+          <div ref={end} />
+        </div>
+        <div className="shrink-0 border-t border-bd px-3 py-2.5 max-md:pb-[max(10px,env(safe-area-inset-bottom))]">
+          <div className="flex min-w-0 items-end gap-2">
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">Message to the controller</span>
+              <textarea
+                value={text}
+                rows={2}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !isImeKey(e)) {
+                    e.preventDefault();
+                    send();
+                  }
+                }}
+                placeholder="Ask or tell the controller…"
+                className="max-h-40 w-full min-w-0 resize-none rounded-md border border-bd bg-s1 px-3 py-2 text-[13px] text-tx focus:border-ac max-md:text-[16px]"
+              />
+            </label>
+            <button
+              type="button"
+              aria-label="Send"
+              disabled={!text.trim() || say.isPending}
+              onClick={send}
+              className="grid size-9 shrink-0 place-items-center rounded-md bg-ac text-ac-tx disabled:opacity-50 max-md:size-11"
+            >
+              <SendHorizontal size={16} aria-hidden />
+            </button>
+          </div>
+          <p className="mt-1 text-[11px] text-tx3">
+            The controller answers the card only when you say so (or Apply) · Enter sends
+          </p>
+        </div>
+      </aside>
+      {/* Beside the sticky panel: inside its layer the cards showed through the question. */}
+      {question}
+    </>
   );
 }
 
@@ -272,9 +282,9 @@ function PinnedCard({ item }: { item: InboxItem }) {
       data-testid="pinned-card"
     >
       <span className="text-[11px] text-tx3">
-        {`${item.type.replace(/_/g, ' ')}${task ? ` · ${task.key}` : ''} · ${ago(item.created_at)}`}
+        {`${typeLabel(item.type)}${task ? ` · ${task.key}` : ''} · ${ago(item.created_at)}`}
       </span>
-      <span className="text-[13px] font-semibold break-words">{item.title}</span>
+      <span className="text-[13px] font-semibold break-words">{itemTitle(item)}</span>
       {item.options.length ? (
         <ul className="flex flex-col gap-0.5 text-[12px] text-tx2">
           {item.options.map((o, i) => (

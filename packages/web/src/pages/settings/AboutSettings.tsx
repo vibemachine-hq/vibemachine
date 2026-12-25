@@ -1,22 +1,26 @@
 /**
- * Settings › About (task 371, mockup `About.dc.html`): the master's version, commit (dirty flag), build time (UTC and
- * local), image, node protocol and uptime from `GET /version`; the master's own memory history (task VM-723,
- * `MasterHistoryCard`) and the database statistics (task VM-1137, `DatabaseCard`); the nodes with their VibeMachine versions, protocol, runtimes and connection (task VM-26);
- * licence and third-party notices; "Copy diagnostics" puts all of it on the clipboard as plain text.
+ * Settings › About (task 371, mockup `About.dc.html`): product and update state; the master's version with its commit
+ * (dirty flag), build time (UTC and local), image, node protocol and uptime from `GET /version`; the nodes with their
+ * VibeMachine versions, protocol, runtimes and connection (task VM-26); licence and third-party notices; "Copy
+ * diagnostics" puts all of it on the clipboard as plain text. The master's memory and the database statistics are in
+ * Settings › Diagnostics (VM-2790).
  */
 import { useQuery } from '@tanstack/react-query';
-import type { AuthMe, MasterStorage, Node, VersionInfo } from '@vibem/shared';
+import { nodeOfferedRuntimes } from '@vibem/shared';
+import type { AuthMe, MasterStorage, MasterUpdateStatus, Node, VersionInfo } from '@vibem/shared';
 import { Copy, Download } from 'lucide-react';
+import { Link } from 'react-router';
 import { promptInstall, useInstallState, type InstallState } from '../../lib/pwa.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { useCopied } from '../../ui/clipboard.js';
-import { ago } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, NodeStatePill, Note, Pill } from '../../ui/kit.js';
+import { ago, clock } from '../../ui/format.js';
+import { type Tone, Card, CardHeader, ErrorLine, NodeStatePill, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { nodeState, useNodeList } from '../NodesPage.js';
-import { MasterHistoryCard } from './MasterHistoryCard.js';
-import { DatabaseCard } from './DatabaseCard.js';
+import { ExpertOnly } from '../../ui/simple.js';
+import { ServerSettingsCard } from './ServerSettingsCard.js';
+import { releaseLabel, useMasterUpdate } from './MasterUpdateCard.js';
 import { bytes } from '../containers/model.js';
 
 export const VERSION_KEY = ['system', 'version'] as const;
@@ -94,8 +98,7 @@ export function buildTime(iso: string | null): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const utc = `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`;
-  const local = d.toLocaleString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  return `${utc} · ${local} local`;
+  return `${utc} · ${clock(iso)} local`;
 }
 
 /**
@@ -111,9 +114,9 @@ export function nodeBuildState(n: Node, info: VersionInfo): 'current' | 'differs
   return strip(n.build) === strip(info.build) ? 'current' : 'differs';
 }
 
-/** Run runtimes a node offers (task 467); a node that never said = `docker` only. */
+/** Run runtimes a node offers (task 467); a node that never said = `docker` only, one without Docker = `host`. */
 export function nodeRuntimes(n: Node): string {
-  return (n.last_heartbeat?.runtimes ?? ['docker']).join(', ');
+  return nodeOfferedRuntimes(n).join(', ');
 }
 
 /** `3 d 4 h` since its connection was greeted; offline: when it was last seen (task VM-26). */
@@ -188,6 +191,43 @@ function AppCard() {
   );
 }
 
+/** Version, build and commit in one line (VM-2790): `0.5.4+d49ac00c · commit d49ac00cd82f · uncommitted changes`. */
+export function versionText(v: VersionInfo): string {
+  const commit = v.commit ? v.commit.slice(0, 12) : 'unknown';
+  return `${v.build ?? v.version} · commit ${commit}${v.dirty ? ' · uncommitted changes' : ''}`;
+}
+
+/** What its Copy button copies: the same with the full commit. */
+export function versionCopy(v: VersionInfo): string {
+  return `${v.build ?? v.version}${v.commit ? ` (${v.commit})` : ''}`;
+}
+
+/** The update state in two or three words; the Updates page has the rest. */
+export function updateState(s: Pick<MasterUpdateStatus, 'available' | 'latest' | 'skipped' | 'error' | 'checked_at'>): {
+  tone: Tone;
+  text: string;
+} {
+  if (s.available && s.latest) {
+    const label = `${releaseLabel(s.latest)} available`;
+    return s.skipped ? { tone: 'gray', text: `${label} (skipped)` } : { tone: 'blue', text: label };
+  }
+  if (s.error) return { tone: 'yellow', text: 'update check failed' };
+  if (!s.checked_at) return { tone: 'gray', text: 'updates not checked yet' };
+  return s.latest ? { tone: 'green', text: 'up to date' } : { tone: 'gray', text: 'no release found' };
+}
+
+/** Links to Updates; nothing while loading or for users who may not read the update status. */
+function UpdatePill() {
+  const { data } = useMasterUpdate();
+  if (!data) return null;
+  const { tone, text } = updateState(data);
+  return (
+    <Link to="/settings/updates" className="hover:underline" data-testid="about-update">
+      <Pill tone={tone}>{text}</Pill>
+    </Link>
+  );
+}
+
 export function AboutSettings() {
   const v = useVersion();
   const nodes = useNodeList();
@@ -195,7 +235,7 @@ export function AboutSettings() {
   const me = useMe();
   const firstRun = firstRunText(me.data?.first_run);
   const [copied, copy] = useCopied();
-  if (v.error) return <Note tone="red">{errorMessage(v.error)}</Note>;
+  if (v.error) return <QueryLoadError what="the version" q={v} />;
   if (!v.data) return <Note>Loading…</Note>;
   const info = v.data;
   const list = nodes.data ?? [];
@@ -206,7 +246,7 @@ export function AboutSettings() {
           <div className="min-w-0 flex-1">
             <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <span className="text-[18px] font-[650]">VibeMachine</span>
-              <span className="font-mono text-[14px] text-tx2">{info.build ?? info.version}</span>
+              <UpdatePill />
               {info.dirty ? <Pill tone="yellow">dirty build</Pill> : null}
             </p>
             <p className="text-[13px] text-tx3">Self-hosted autonomous development · MIT licence</p>
@@ -218,14 +258,10 @@ export function AboutSettings() {
         </div>
       </Card>
       <Card>
-        <CardHeader title="Version" />
+        <CardHeader title="Installation" />
         <dl className="py-1.5">
-          <Row label="Version">{info.version}</Row>
-          <Row label="Build" {...(info.build ? { copy: info.build } : {})}>
-            {info.build ?? info.version}
-          </Row>
-          <Row label="Commit" {...(info.commit ? { copy: info.commit } : {})}>
-            {info.commit ? `${info.commit.slice(0, 12)}${info.dirty ? ' · uncommitted changes' : ''}` : 'unknown'}
+          <Row label="Version" copy={versionCopy(info)}>
+            {versionText(info)}
           </Row>
           <Row label="Build time">{buildTime(info.built_at)}</Row>
           <Row label="Image" {...(info.image ? { copy: info.image } : {})}>
@@ -253,8 +289,9 @@ export function AboutSettings() {
           ) : null}
         </dl>
       </Card>
-      <MasterHistoryCard />
-      <DatabaseCard />
+      <ExpertOnly>
+        <ServerSettingsCard />
+      </ExpertOnly>
       <AppCard />
       <Card>
         <CardHeader title="Nodes" right={<span className="font-mono">{list.length || ''}</span>} />
@@ -264,7 +301,7 @@ export function AboutSettings() {
           <p className="px-4 py-3 text-[13px] text-tx3">{nodes.data ? 'No nodes.' : 'Loading…'}</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-start text-[13px]" aria-label="Node versions">
+            <table className="w-full text-[13px]" aria-label="Node versions">
               <thead className="text-[12px] text-tx3 max-md:hidden">
                 <tr className="border-b border-bd">
                   <th className="px-4 py-2 font-normal">Node</th>

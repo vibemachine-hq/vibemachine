@@ -10,12 +10,13 @@
  * 4. First task: one line, prefilled with the template's sample task (or "plan and build" for a description).
  * 5. Ready check (`ReadyCheck`): what the first run still needs, each with a fix, and **Start the first run** at once.
  * A session flag keeps the wizard open across a reload until it is finished or skipped; the dashboard checklist
- * mirrors the same steps afterwards. Desktop: a step row; phone: "1 / 5" with progress dashes and a pinned Continue.
+ * mirrors the same steps afterwards. Desktop: a step row; phone: "1 / 5" with progress dashes and
+ * the main button pinned at full width, Back and Skip on one line under it (VM-2805).
  */
 import { type Account, type AuthMe, type AuthSetupInfo, type Project, type Run, type Task } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { AddAccountDialog } from '../pages/AccountAdd.js';
 import { loginConfirmed } from '../pages/AccountLogins.js';
@@ -50,9 +51,36 @@ export function stepMark(i: number, step: number, skipped: ReadonlySet<number>):
   return skipped.has(i) ? 'skipped' : 'done';
 }
 
+/**
+ * What Skip does on a guided step (VM-2525): the step that follows and the marks it sets. A step whose thing exists (a
+ * confirmed login, the project, the task) is done, not skipped; without a project the task is skipped with it.
+ */
+export function skipStep(
+  step: number,
+  exists: { account: boolean; project: boolean; task: boolean },
+): { step: number; marks: [step: number, skipped: boolean][] } {
+  if (step === PROJECT_STEP && !exists.project) {
+    return {
+      step: READY_STEP,
+      marks: [
+        [PROJECT_STEP, true],
+        [TASK_STEP, true],
+      ],
+    };
+  }
+  const done = step === ACCOUNT_STEP ? exists.account : step === PROJECT_STEP ? exists.project : exists.task;
+  return { step: step + 1, marks: [[step, !done]] };
+}
+
+/** The first task before it is added: the title as shown, and the prefilled description it is created with. */
+export interface TaskDraft {
+  title: string;
+  description: string;
+}
+
 /** Session flag: setup is done, the guided steps are still open (VM-1657). */
 export const GUIDED_KEY = 'vm-guided-setup';
-/** Where the guided steps are (VM-1750): the step, the project and task created so far, the skipped steps. */
+/** Where the guided steps are (VM-1750): the step, the project and task created so far, the skipped steps, the first task. */
 export const GUIDED_STATE_KEY = 'vm-guided-state';
 
 export interface GuidedState {
@@ -60,6 +88,8 @@ export interface GuidedState {
   project: Pick<Project, 'id' | 'slug' | 'name'> | null;
   task: Pick<Task, 'id' | 'key' | 'title'> | null;
   skipped: number[];
+  /** Kept so a reload on the First task step loses neither the title nor the owner's description (VM-2524). */
+  taskDraft: TaskDraft;
 }
 
 function draftStorage(): Storage | null {
@@ -92,7 +122,8 @@ function setGuided(on: boolean, storage: Storage | null = draftStorage()): void 
 
 /** The guided state saved for this tab, or the start (the AI account step). */
 export function loadGuided(storage: Storage | null = draftStorage()): GuidedState {
-  const start: GuidedState = { step: ACCOUNT_STEP, project: null, task: null, skipped: [] };
+  const noDraft: TaskDraft = { title: '', description: '' };
+  const start: GuidedState = { step: ACCOUNT_STEP, project: null, task: null, skipped: [], taskDraft: noDraft };
   try {
     const raw = storage?.getItem(GUIDED_STATE_KEY);
     if (!raw) return start;
@@ -101,7 +132,12 @@ export function loadGuided(storage: Storage | null = draftStorage()): GuidedStat
     const project = g.project && typeof g.project.id === 'string' ? g.project : null;
     const task = project && g.task && typeof g.task.id === 'string' ? g.task : null;
     const skipped = Array.isArray(g.skipped) ? g.skipped.filter((n): n is number => typeof n === 'number') : [];
-    return { step, project, task, skipped };
+    const d = project ? g.taskDraft : null;
+    const taskDraft =
+      d && typeof d.title === 'string' && typeof d.description === 'string'
+        ? { title: d.title, description: d.description }
+        : noDraft;
+    return { step, project, task, skipped, taskDraft };
   } catch {
     return start;
   }
@@ -200,8 +236,8 @@ export function setupDefaultsBody(d: SetupDefaults): {
 /** The first task's title and description for a new project (step 4's prefill). */
 export function firstTaskPrefill(
   form: Pick<FirstProjectForm, 'source' | 'description' | 'name'>,
-  sample: { title: string; description: string } | null,
-): { title: string; description: string } {
+  sample: TaskDraft | null,
+): TaskDraft {
   if (form.source === 'description') {
     return {
       title: `Plan ${form.name.trim() || 'the project'} and build its first step`,
@@ -217,14 +253,26 @@ export function firstTaskPrefill(
   };
 }
 
+/** The body that adds the first task: ready to run; an empty description is left out. */
+export function firstTaskBody(draft: TaskDraft): { title: string; description?: string; status: 'ready' } {
+  return {
+    title: draft.title.trim(),
+    ...(draft.description ? { description: draft.description } : {}),
+    status: 'ready',
+  };
+}
+
 const PASSWORD_MIN = 8;
 
 const field =
   'h-9 w-full rounded-md border border-bd bg-s1 px-3 text-tx placeholder:text-tx3 max-md:h-12 max-md:text-[15px]';
 const primary =
-  'inline-flex h-9 items-center justify-center rounded-md bg-ac px-4 font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-60 max-md:h-[50px] max-md:w-full max-md:text-[15px]';
+  'inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-ac px-4 font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-60 max-md:order-first max-md:h-12 max-md:w-full max-md:text-[15px]';
 const secondary =
   'inline-flex h-9 items-center justify-center rounded-md border border-bd bg-s2 px-4 text-tx hover:bg-s3 disabled:opacity-60 max-md:h-[50px]';
+/** Back and Skip of the footer (VM-2805): buttons on desktop, small text buttons on one line under the main one on phones. */
+const footerSide =
+  'inline-flex h-9 items-center justify-center rounded-md border border-bd bg-s2 px-4 text-tx hover:bg-s3 disabled:opacity-60 max-md:h-11 max-md:border-transparent max-md:bg-transparent max-md:px-3 max-md:text-tx2';
 
 export function SetupWizard({
   resume = false,
@@ -262,9 +310,10 @@ export function SetupWizard({
     });
   const [project, setProject] = useState<GuidedState['project']>(guided?.project ?? null);
   const [task, setTask] = useState<GuidedState['task']>(guided?.task ?? null);
+  const [taskDraft, setTaskDraft] = useState<TaskDraft>(guided?.taskDraft ?? { title: '', description: '' });
   useEffect(() => {
-    if (step > SETUP_STEP) saveGuided({ step, project, task, skipped: [...skipped] });
-  }, [step, project, task, skipped]);
+    if (step > SETUP_STEP) saveGuided({ step, project, task, skipped: [...skipped], taskDraft });
+  }, [step, project, task, skipped, taskDraft]);
   const [form, setForm] = useState<FirstProjectForm>({
     source: 'new',
     name: '',
@@ -277,8 +326,6 @@ export function SetupWizard({
   const projectBody = firstProjectBody(form);
   // An existing repository is tested before the project is created (VM-2185).
   const remote = useRemoteCheck(remoteTestBody(form));
-  const [taskTitle, setTaskTitle] = useState('');
-  const [taskDescription, setTaskDescription] = useState('');
   /** Ends the guided steps; `to` = the address the app opens at (a run, a fix page), else where it was. */
   const finish = (to?: string) => {
     setGuided(false);
@@ -295,9 +342,7 @@ export function SetupWizard({
       void client.invalidateQueries({ queryKey: ['projects'] });
       setProject({ id: p.id, slug: p.slug, name: p.name });
       const sample = templates.data?.find((t) => t.name === form.template)?.sample_task ?? null;
-      const prefill = firstTaskPrefill(form, sample);
-      setTaskTitle(prefill.title);
-      setTaskDescription(prefill.description);
+      setTaskDraft(firstTaskPrefill(form, sample));
       markSkipped(PROJECT_STEP, false);
       setStep(TASK_STEP);
     },
@@ -306,11 +351,7 @@ export function SetupWizard({
     mutationFn: () =>
       api.ops.createTask({
         params: { id: project!.id },
-        body: {
-          title: taskTitle.trim(),
-          ...(taskDescription ? { description: taskDescription } : {}),
-          status: 'ready',
-        },
+        body: firstTaskBody(taskDraft),
       }) as Promise<Task>,
     onSuccess: (t) => {
       void client.invalidateQueries({ queryKey: ['tasks'] });
@@ -347,6 +388,8 @@ export function SetupWizard({
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
     enabled: step >= ACCOUNT_STEP,
   });
+  const hasAccount = (wizardAccounts.data ?? []).length > 0;
+  const [addingAccount, setAddingAccount] = useState(false);
   const accountsConfirmed = (wizardAccounts.data ?? []).some(loginConfirmed);
   const short = password !== '' && password.length < PASSWORD_MIN;
   const mismatch = repeat !== '' && repeat !== password;
@@ -358,9 +401,9 @@ export function SetupWizard({
         password.length >= PASSWORD_MIN &&
         repeat === password &&
         defaultsProblem === null,
-      true,
+      hasAccount,
       project !== null || !('problem' in projectBody),
-      project !== null && taskTitle.trim().length > 0,
+      project !== null && taskDraft.title.trim().length > 0,
       false,
     ][step]!;
   const next = (e: FormEvent) => {
@@ -377,13 +420,9 @@ export function SetupWizard({
   };
   const skip = () => {
     if (step === READY_STEP) return finish();
-    markSkipped(step, true);
-    // No project: no task either, the ready check names both.
-    if (step === PROJECT_STEP && !project) {
-      markSkipped(TASK_STEP, true);
-      return setStep(READY_STEP);
-    }
-    setStep(step + 1);
+    const to = skipStep(step, { account: accountsConfirmed, project: project !== null, task: task !== null });
+    for (const [i, on] of to.marks) markSkipped(i, on);
+    setStep(to.step);
   };
   const continueLabel =
     step === SETUP_STEP
@@ -403,7 +442,49 @@ export function SetupWizard({
             ? 'Adding…'
             : 'Add task'
           : `Continue — ${(STEPS[step + 1] ?? STEPS[READY_STEP]).toLowerCase()}`;
-  const error = setup.error ?? createProject.error ?? createTask.error;
+  // Only on the step it belongs to: a refused project is not a problem of the ready check (VM-2525).
+  const error =
+    setup.error ?? (step === PROJECT_STEP ? createProject.error : step === TASK_STEP ? createTask.error : null);
+
+  const body = (content: ReactNode) => (
+    <section aria-label={STEPS[step]} className="flex flex-1 flex-col gap-3 px-6 py-5 max-md:px-4">
+      {content}
+      {error && !(setup.error && isCodeError(setup.error)) ? (
+        <p role="alert" className="text-red">
+          {setup.error ? setupError(setup.error) : errorMessage(error)}
+        </p>
+      ) : null}
+    </section>
+  );
+  /** Phones: the main button at full width, Back and Skip on one line under it, about 110 px in all (VM-2805). */
+  const footer = (main: ReactNode, note?: ReactNode) => (
+    <footer
+      className={`sticky bottom-0 flex items-center gap-3 border-t border-bd bg-s1 px-6 py-3 max-md:flex-wrap max-md:justify-between max-md:gap-y-1 max-md:px-4 ${
+        step === SETUP_STEP
+          ? 'max-md:pb-[max(12px,env(safe-area-inset-bottom))]'
+          : 'max-md:pb-[max(4px,env(safe-area-inset-bottom))]'
+      }`}
+    >
+      {step > ACCOUNT_STEP ? (
+        <button
+          type="button"
+          className={footerSide}
+          onClick={() => setStep(step === READY_STEP && !project ? PROJECT_STEP : step - 1)}
+          disabled={busy}
+        >
+          Back
+        </button>
+      ) : null}
+      <p className="flex-1 text-[12px] text-tx3 max-md:hidden">{FOOTNOTES[step]}</p>
+      {note}
+      {step > SETUP_STEP ? (
+        <button type="button" className={`${footerSide} max-md:ml-auto`} disabled={busy} onClick={skip}>
+          {step === READY_STEP ? 'Finish later' : 'Skip'}
+        </button>
+      ) : null}
+      {main}
+    </footer>
+  );
 
   return (
     <main className="flex min-h-full flex-col items-center bg-bg px-4 py-7 max-md:px-0 max-md:py-0">
@@ -422,111 +503,117 @@ export function SetupWizard({
           <h1 className="text-[22px] font-[650]">Set up VibeMachine</h1>
           <Stepper step={step} skipped={skipped} />
         </header>
-        <section aria-label={STEPS[step]} className="flex flex-1 flex-col gap-3 px-6 py-5 max-md:px-4">
-          {step === SETUP_STEP ? (
-            <>
-              <CodeStep
-                code={code}
-                setCode={setCode}
-                error={setup.isError && isCodeError(setup.error)}
-                installKind={info.data?.install_kind ?? null}
-              />
-              <PasswordStep
-                password={password}
-                setPassword={setPassword}
-                repeat={repeat}
-                setRepeat={setRepeat}
-                short={short}
-                mismatch={mismatch}
-                restored={draft !== null && draft.code !== '' && password === ''}
-              />
-              <DefaultsFields
-                value={defaults}
-                scheduler={defaults.scheduler ?? info.data?.scheduler ?? 'on'}
-                onChange={setDefaults}
-                problem={defaultsProblem}
-              />
-              <p className="text-[12px] text-tx3" data-testid="setup-deferred">
-                Later, with defaults: the recommended tools install on every node in the background (Settings › Tools),
-                new projects keep their repositories on {gitLabel(info.data?.git.provider)} (Integrations adds GitHub,
-                Gitea and others), and notifications are offered after the first run.
-              </p>
-            </>
-          ) : step === ACCOUNT_STEP ? (
-            <AccountStep onMove={() => finish(IMPORT_SETTINGS_HREF)} />
-          ) : step === PROJECT_STEP ? (
-            project ? (
+        {step === READY_STEP ? (
+          <ReadyCheck
+            project={project}
+            task={task}
+            onStep={(s) => setStep(s === 'account' ? ACCOUNT_STEP : s === 'project' ? PROJECT_STEP : TASK_STEP)}
+            onLink={(href) => finish(href)}
+            onStarted={(run: Run, p) => finish(`/projects/${encodeURIComponent(p.slug)}/runs/${run.id}`)}
+            layout={({ checks, summary, start }) => (
               <>
-                <h2 className="text-[16px] font-[650]">First project</h2>
-                <p className="text-tx2">
-                  <b className="font-semibold">{project.name}</b> is created.
-                </p>
+                {body(
+                  <>
+                    <h2 className="text-[16px] font-[650]">Ready check</h2>
+                    <p className="text-tx2">
+                      What the first run needs. Fix what is missing here, or finish now: the dashboard keeps this
+                      checklist.
+                    </p>
+                    {checks}
+                  </>,
+                )}
+                {footer(
+                  <button type="button" className={primary} disabled={start.disabled} onClick={start.run}>
+                    {start.label}
+                  </button>,
+                  summary,
+                )}
               </>
-            ) : (
-              <FirstProjectFields
-                form={form}
-                setForm={setForm}
-                problem={'problem' in projectBody ? projectBody.problem : null}
-                showSample={false}
-                withDescription
-                remoteCheck={remote.view}
-              />
-            )
-          ) : step === TASK_STEP ? (
-            <TaskStep
-              project={project}
-              title={task ? task.title : taskTitle}
-              setTitle={setTaskTitle}
-              added={task !== null}
-            />
-          ) : (
-            <>
-              <h2 className="text-[16px] font-[650]">Ready check</h2>
-              <p className="text-tx2">
-                What the first run needs. Fix what is missing here, or finish now: the dashboard keeps this checklist.
-              </p>
-              <ReadyCheck
-                project={project}
-                task={task}
-                onStep={(s) => setStep(s === 'account' ? ACCOUNT_STEP : s === 'project' ? PROJECT_STEP : TASK_STEP)}
-                onLink={(href) => finish(href)}
-                onStarted={(run: Run, p) => finish(`/projects/${encodeURIComponent(p.slug)}/runs/${run.id}`)}
-              />
-            </>
-          )}
-          {error && !(setup.error && isCodeError(setup.error)) ? (
-            <p role="alert" className="text-red">
-              {setup.error ? setupError(setup.error) : errorMessage(error)}
-            </p>
-          ) : null}
-        </section>
-        {/* The ready step's main action is Start in the content: its footer (Back, Finish later) follows the content
-            instead of sticking over it on a phone, where the stacked buttons covered Start (VM-1918). */}
-        <footer
-          className={`${step === READY_STEP ? '' : 'sticky bottom-0 '}flex items-center gap-3 border-t border-bd bg-s1 px-6 py-3 max-md:flex-col-reverse max-md:items-stretch max-md:px-4 max-md:pb-[max(12px,env(safe-area-inset-bottom))]`}
-        >
-          {step > ACCOUNT_STEP ? (
-            <button
-              type="button"
-              className={secondary}
-              onClick={() => setStep(step === READY_STEP && !project ? PROJECT_STEP : step - 1)}
-              disabled={busy}
-            >
-              Back
-            </button>
-          ) : null}
-          <p className="flex-1 text-[12px] text-tx3 max-md:hidden">{FOOTNOTES[step]}</p>
-          {step > SETUP_STEP ? (
-            <button type="button" className={secondary} disabled={busy} onClick={skip}>
-              {step === READY_STEP ? 'Finish later' : 'Skip'}
-            </button>
-          ) : null}
-          {step === READY_STEP ? null : (
-            <button type="submit" className={primary} disabled={!canContinue}>
-              {continueLabel}
-            </button>
-          )}
-        </footer>
+            )}
+          />
+        ) : (
+          <>
+            {body(
+              step === SETUP_STEP ? (
+                <>
+                  <CodeStep
+                    code={code}
+                    setCode={setCode}
+                    error={setup.isError && isCodeError(setup.error)}
+                    installKind={info.data?.install_kind ?? null}
+                  />
+                  <PasswordStep
+                    password={password}
+                    setPassword={setPassword}
+                    repeat={repeat}
+                    setRepeat={setRepeat}
+                    short={short}
+                    mismatch={mismatch}
+                    restored={draft !== null && draft.code !== '' && password === ''}
+                  />
+                  <DefaultsFields
+                    value={defaults}
+                    scheduler={defaults.scheduler ?? info.data?.scheduler ?? 'on'}
+                    onChange={setDefaults}
+                    problem={defaultsProblem}
+                  />
+                  <p className="text-[12px] text-tx3" data-testid="setup-deferred">
+                    Later, with defaults: the recommended tools install on every node in the background (Settings ›
+                    Tools), new projects keep their repositories on {gitLabel(info.data?.git.provider)} (Integrations
+                    adds GitHub, Gitea and others), and notifications are offered after the first run.
+                  </p>
+                </>
+              ) : step === ACCOUNT_STEP ? (
+                <AccountStep
+                  adding={addingAccount}
+                  setAdding={setAddingAccount}
+                  onMove={() => finish(IMPORT_SETTINGS_HREF)}
+                />
+              ) : step === PROJECT_STEP ? (
+                project ? (
+                  <>
+                    <h2 className="text-[16px] font-[650]">First project</h2>
+                    <p className="text-tx2">
+                      <b className="font-semibold">{project.name}</b> is created.
+                    </p>
+                  </>
+                ) : (
+                  <FirstProjectFields
+                    form={form}
+                    setForm={setForm}
+                    problem={'problem' in projectBody ? projectBody.problem : null}
+                    showSample={false}
+                    withDescription
+                    remoteCheck={remote.view}
+                  />
+                )
+              ) : (
+                <TaskStep
+                  project={project}
+                  title={task ? task.title : taskDraft.title}
+                  setTitle={(title) => setTaskDraft((d) => ({ ...d, title }))}
+                  added={task !== null}
+                />
+              ),
+            )}
+            {footer(
+              step === ACCOUNT_STEP && !hasAccount ? (
+                <button
+                  type="button"
+                  className={primary}
+                  disabled={wizardAccounts.isPending}
+                  onClick={() => setAddingAccount(true)}
+                >
+                  Add an AI account
+                </button>
+              ) : (
+                <button type="submit" className={primary} disabled={!canContinue}>
+                  {continueLabel}
+                </button>
+              ),
+            )}
+          </>
+        )}
       </form>
     </main>
   );
@@ -534,7 +621,7 @@ export function SetupWizard({
 
 const FOOTNOTES = [
   'A new code is printed on every start until setup is done.',
-  'Optional: add more accounts later in Settings › Accounts.',
+  'Optional: add more accounts later in Integrations › AI.',
   'Optional: the built-in git server keeps a new project’s repositories.',
   'Optional: anything else goes on the board later.',
   'The dashboard keeps this checklist until the first run reaches review.',
@@ -825,9 +912,16 @@ function DefaultsFields({
  * Step 5 (VM-1657): the Accounts page's add dialog with its login flows; the accounts added so far. An owner who moves
  * from another master leaves the wizard for the settings import (VM-2823), which brings the accounts along.
  */
-function AccountStep({ onMove }: { onMove: () => void }) {
+function AccountStep({
+  adding,
+  setAdding,
+  onMove,
+}: {
+  adding: boolean;
+  setAdding: (on: boolean) => void;
+  onMove: () => void;
+}) {
   const client = useQueryClient();
-  const [adding, setAdding] = useState(false);
   const accounts = useQuery({
     queryKey: ACCOUNTS_KEYS.list,
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
@@ -849,11 +943,14 @@ function AccountStep({ onMove }: { onMove: () => void }) {
       ) : (
         <p className="text-[13px] text-tx3">{accounts.isPending ? 'Loading…' : 'No account yet.'}</p>
       )}
-      <div>
-        <button type="button" className={secondary} onClick={() => setAdding(true)}>
-          {list.length ? 'Add another account' : 'Add an AI account'}
-        </button>
-      </div>
+      {/* The first account is the step's main button, in the footer (VM-2805). */}
+      {list.length ? (
+        <div>
+          <button type="button" className={secondary} onClick={() => setAdding(true)}>
+            Add another account
+          </button>
+        </div>
+      ) : null}
       <p className="text-[13px] text-tx3">
         Moving from another master?{' '}
         <button type="button" className="text-blue hover:underline max-md:min-h-11" onClick={onMove}>

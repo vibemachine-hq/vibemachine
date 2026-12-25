@@ -26,6 +26,8 @@ export interface PhaseText {
   head: string;
   /** Why the next start waits, or what it does; the reason without its phase prefix. */
   reason: string;
+  /** `36 min of 4 h dev phase`, `merge phase`; null when idle (the project header's one status line, VM-2756). */
+  short: string | null;
 }
 
 /** `35 min`, `1 h`, `1 h 12 min`: a phase lasts hours, seconds would only flicker. */
@@ -42,11 +44,13 @@ export function phaseText(
 ): PhaseText | null {
   const p = view?.phase;
   if (!p) return null;
-  const since =
-    p.current === 'dev' && p.dev_since ? ` · ${minutes(now - Date.parse(p.dev_since))} of ${p.max_hours} h` : '';
+  const box =
+    p.current === 'dev' && p.dev_since ? `${minutes(now - Date.parse(p.dev_since))} of ${p.max_hours} h` : null;
+  const since = box ? ` · ${box}` : '';
   const head = p.current === 'idle' ? 'Idle' : `${p.current[0]!.toUpperCase()}${p.current.slice(1)} phase${since}`;
   const reason = view.reason.replace(/^(dev|merge|test) phase: /, '');
-  return { phase: p.current, head, reason };
+  const short = p.current === 'idle' ? null : `${box ? `${box} ` : ''}${p.current} phase`;
+  return { phase: p.current, head, reason, short };
 }
 
 /** "Dev phase · 1 h 12 min of 4 h: waiting for 1 dev run, then merge and test" — direct mode only. */

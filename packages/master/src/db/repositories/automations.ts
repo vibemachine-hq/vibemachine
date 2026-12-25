@@ -132,14 +132,42 @@ export function automationRepository({ db, newId, now }: RepoContext) {
       db.update(automationExecutions).set({ result }).where(eq(automationExecutions.id, id)).run();
     },
 
-    executions(automationId: string, limit = 500): AutomationExecution[] {
+    /** Every execution still `running`, oldest first. */
+    running(): AutomationExecution[] {
       return db
         .select()
         .from(automationExecutions)
-        .where(eq(automationExecutions.automation_id, automationId))
-        .orderBy(desc(automationExecutions.started_at), desc(automationExecutions.id))
-        .limit(limit)
+        .where(eq(automationExecutions.status, 'running'))
+        .orderBy(asc(automationExecutions.started_at), asc(automationExecutions.id))
         .all();
+    },
+
+    /** A rule's executions, newest first: all of them (the API filters and pages them), or the newest `limit`. */
+    executions(automationId: string, limit?: number): AutomationExecution[] {
+      const rows = db
+        .select()
+        .from(automationExecutions)
+        .where(eq(automationExecutions.automation_id, automationId))
+        .orderBy(desc(automationExecutions.started_at), desc(automationExecutions.id));
+      return limit === undefined ? rows.all() : rows.limit(limit).all();
+    },
+
+    /** Whether the rule's hourly limit skipped an event since `since`. */
+    skippedSince(automationId: string, since: string): boolean {
+      return (
+        db
+          .select({ id: automationExecutions.id })
+          .from(automationExecutions)
+          .where(
+            and(
+              eq(automationExecutions.automation_id, automationId),
+              gte(automationExecutions.started_at, since),
+              eq(automationExecutions.status, 'skipped'),
+            ),
+          )
+          .limit(1)
+          .get() !== undefined
+      );
     },
 
     /** Executions (not skipped) of a rule since `since` — the hourly loop guard. */

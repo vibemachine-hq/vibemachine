@@ -205,6 +205,11 @@ export class ProjectService {
        * provisioning failure.
        */
       history?: ReadonlyMap<string, (cloneUrl: string, git: GitProvider) => Promise<void>>;
+      /**
+       * Adds commits to the seeded workspace before its branch is protected (folder import, VM-2833). Needs a provider
+       * with repos (409 otherwise); a failure undoes the project like any provisioning failure.
+       */
+      fill?: (target: { project: Project; remote: string; branch: string }, git: GitProvider) => Promise<void>;
     } = {},
   ): Promise<Project> {
     const templates = this.opts.templates;
@@ -229,6 +234,9 @@ export class ProjectService {
       name: input.git_provider ?? this.opts.git.name,
       git: this.opts.git,
     };
+    if (opts.fill && !provider.git.capabilities.repos) {
+      throw HttpError.conflict(`the git provider ${provider.name} hosts no repos: there is nowhere to put the files`);
+    }
     for (const r of planned) {
       await refuseProviderRemote(r.remote, actor, provider.git, trusted);
       // Provider refs become the provider's clone URL before anything is saved (task VM-48).
@@ -266,6 +274,7 @@ export class ProjectService {
           project_id: p.id,
           provider_access: hosted.has(r.name),
           remote_trusted: trusted,
+          name_trusted: trusted,
         });
       }
       return p;
@@ -307,6 +316,7 @@ export class ProjectService {
                   .map((x) => ({ name: x.name, role: x.role, path: x.path ?? x.name })),
               }),
             });
+            await opts.fill?.({ project, remote: remote.cloneUrl, branch: r.default_branch ?? 'main' }, git);
           }
           // After seeding (the seed commit goes to the default branch): only the master may push it from now on.
           // A failure does not undo the project: the master retries on its next start (and logs it there).
@@ -419,7 +429,7 @@ export class ProjectService {
    * Switches a project to another git provider (owner, task VM-1355) once its repos were moved there by hand (mirror →
    * push → change remote, decision 59): the new provider must host every repo the old one still hosts (both asked
    * through their APIs), else 409 (`details.reason` `not_hosted`) naming them. Repos the new provider hosts get its
-   * access, the others (own credential, external remotes) keep none of it; the old provider's PR and issue links are
+   * access when the owner set their remote (`remote_trusted`, VM-2270), the others (own credential, external remotes) keep none of it; the old provider's PR and issue links are
    * dropped (the same numbers name other objects on the new one). Tasks, runs, history and the repos' rows stay.
    * `dryRun` reports without changing anything.
    */
@@ -467,11 +477,16 @@ export class ProjectService {
         remote: r.remote,
         hosted,
         provider_access_before: r.provider_access,
-        provider_access: hosted,
+        provider_access: hosted && r.remote_trusted === true,
+        remote_trusted: r.remote_trusted === true,
       });
     }
     if (same && report.every((r) => r.provider_access === r.provider_access_before)) {
-      throw HttpError.conflict(`${project.slug} is on the ${name} git provider already`);
+      const unset = report.filter((r) => r.hosted && !r.provider_access).map((r) => r.name);
+      throw HttpError.conflict(
+        `${project.slug} is on the ${name} git provider already` +
+          (unset.length ? `; to connect ${unset.join(', ')}, set the same remote again as the owner` : ''),
+      );
     }
     // The same provider's links name the same objects: they stay.
     const links = same ? 0 : (gitLinks?.list({ project_id: project.id }).length ?? 0);

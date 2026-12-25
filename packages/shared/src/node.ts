@@ -6,8 +6,10 @@
  * runtime). `node.test.ts` guards the runtime import graph; add a value here when node code needs it.
  */
 export { API_PREFIX, OOM_CHILD_NOTE, PLACEMENT_REFUSED_PREFIX, PROTOCOL_VERSION, VERSION } from './constants.js';
+export { envCredentialHelper, printGitCredential } from './git-credential.js';
 export { mergeHead } from './merge-head.js';
-export { REDACTED, Redactor } from './redact.js';
+export { bootId, pidReused, processIdentity } from './process-identity.js';
+export { REDACTED, Redactor, maskValues } from './redact.js';
 export { DEFAULT_GIT_IDENTITY, gitIdentityEnv } from './git-identity.js';
 export { GENERATED_RULES_FILES, RULES_MAX_BYTES, RULES_SOURCE, generatedRules, isGeneratedRules } from './rules.js';
 export {
@@ -18,6 +20,7 @@ export {
   projectNetworkName,
 } from './config/network.js';
 export {
+  COMMAND_LINE_MAX,
   DOCKER_LOGS_MAX_BYTES,
   MasterToNodeMessage,
   NODE_EXEC_MEMORY_DEFAULT_MB,
@@ -27,10 +30,15 @@ export {
   NODE_INVENTORY_INTERVAL_MS,
   NODE_UPDATE_LOG_TAIL,
   NODE_WS_CLOSE,
+  NodeRunExitMessage,
+  NodeRunSalvagedMessage,
   NodeUpdateOffer,
   RUN_EVENT_BATCH,
   RUN_SALVAGE_PROTOCOL,
   RUN_STEP_PROTOCOL,
+  isStrayBranch,
+  salvageBranch,
+  strayBranch,
   SCRIPT_OUTPUT_MAX_BYTES,
   SHARED_SCRIPT_WORKSPACE_IDLE_MS,
   TEST_MACHINES_PER_RUN,
@@ -49,7 +57,7 @@ export {
   ATTACHMENT_STREAM_PROTOCOL,
 } from './schemas/node-protocol.js';
 export { MasterToProbeMessage, PROBE_OUTPUT_MAX, PROBE_PROTOCOL, PROBE_WS_CLOSE } from './schemas/probe.js';
-export { INVENTORY_MAX_ITEMS, VIBEM_LABELS, managedLabels } from './schemas/inventory.js';
+export { INVENTORY_MAX_ITEMS, VIBEM_LABELS, clipInventory, managedLabels } from './schemas/inventory.js';
 export {
   PUBLISHED_IMAGE_REGISTRY,
   publishedImage,

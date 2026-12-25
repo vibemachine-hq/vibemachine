@@ -81,11 +81,41 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
     // VM-408: opened over loopback, the command uses an address the master picked, or says the loopback one cannot work.
     const url = /VIBEM_MASTER_URL=(\S+)/.exec(await cmd.innerText())![1]!;
     const loopback = /^https?:\/\/(localhost|127\.|\[::1\])/.test(url);
+    // The bootstrap line's note is still there, hidden with its method.
     if (new URL(base()).hostname === '127.0.0.1' || loopback)
-      await expect(dialog.getByText(/You reached the master over loopback|Only a loopback address/)).toBeVisible();
+      await expect(
+        dialog.getByText(/You reached the master over loopback|Only a loopback address/).filter({ visible: true }),
+      ).toBeVisible();
     await check(page, w, info, 'add-node-manual');
+    // The one-time command survives a look at the other method (VM-2569).
+    await dialog.getByRole('radio', { name: /^Autonomous/ }).click();
+    await expect(cmd).toBeHidden();
+    await dialog.getByRole('radio', { name: 'Manual' }).click();
+    await expect(cmd).toBeVisible();
     await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
     await expect(dialog).toHaveCount(0);
+  });
+  await step(page, 'add node: a join line that is valid for 1 hour, at 1280 and 390 px (VM-2830)', async () => {
+    const viewport = page.viewportSize()!;
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${base()}/nodes`);
+      await settle(page);
+      await page.getByRole('button', { name: 'Add node' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('radio', { name: 'Manual' }).click();
+      const valid = dialog.getByRole('radiogroup', { name: 'Valid for' });
+      await valid.getByRole('radio', { name: '7 days' }).click();
+      await valid.getByRole('radio', { name: '1 hour' }).click();
+      const created = page.waitForResponse((r) => r.url().endsWith('/api/v1/nodes/tokens'));
+      await dialog.getByRole('button', { name: 'Create join token' }).click();
+      expect((await created).request().postDataJSON()).toEqual({ expires_in_s: 3600 });
+      await expect(dialog.getByText(/Valid until .+ \(in (1 h|\d+ min)\)/)).toBeVisible();
+      await expect(dialog.getByLabel('join command', { exact: true })).toContainText('VIBEM_JOIN_TOKEN=');
+      await check(page, w, info, `add-node-valid-1h-${width}`);
+      await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+    }
+    await page.setViewportSize(viewport);
   });
   await step(
     page,
@@ -297,6 +327,12 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
         },
       });
       expect(reg.status()).toBe(201);
+      // The only machine on the list, the usual case: the answer stays when its removal empties the card (VM-2719).
+      await page.route('**/api/v1/probes?**', async (r) => {
+        const res = await r.fetch();
+        const body = (await res.json()) as { items: { name: string }[] };
+        await r.fulfill({ response: res, json: { ...body, items: body.items.filter((p) => p.name === name) } });
+      });
       await page.goto(`${base()}/nodes`);
       await settle(page);
       await page.getByRole('button', { name: `Remove ${name}` }).click();
@@ -309,9 +345,12 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
       await dialog.getByLabel('Machine name to confirm').fill(name);
       await check(page, w, info, 'remove-machine');
       await remove.click();
+      await expect(page.getByText('Machines being added', { exact: true })).toHaveCount(0);
       await expect(dialog.getByRole('status')).toContainText(`${name} removed: 0 provisioning sessions deleted.`);
       await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
       await expect(page.getByRole('button', { name: `Remove ${name}` })).toHaveCount(0);
+      // A poll still in the handler would be answered twice after a plain unroute.
+      await page.unrouteAll({ behavior: 'wait' });
       const probes = await api<{ items: { name: string }[] }>(page, '/probes');
       expect(probes.items.map((p) => p.name)).not.toContain(name);
     },
@@ -354,7 +393,8 @@ test('nodes: list, join tokens, problems, node update and packages', async ({ pa
       const slots = Number(m![2]);
       expect(Number(m![1])).toBe(Math.min(running, slots));
       if (running > slots) await expect(summary).toContainText(` · ${running - slots} over the limit`);
-      const pair = `${m![1]}/${m![2]}`;
+      // The Dashboard words it "N of M slots" (VM-2748).
+      const pair = `${m![1]} of ${m![2]} slots`;
       await check(page, w, info, 'nodes-run-summary');
 
       await page.goto(`${base()}/`);
@@ -362,7 +402,7 @@ test('nodes: list, join tokens, problems, node update and packages', async ({ pa
         .locator('section')
         .filter({ has: page.locator('div', { hasText: /^Runs$/ }) })
         .first();
-      await expect(kpi).toContainText(pair);
+      await expect(kpi).toContainText(pair.replace('/', ' of ')); // the tile's wording (VM-2748)
       await expect(kpi).toContainText(note);
       await check(page, w, info, 'dashboard-run-kpi');
     },
@@ -817,6 +857,12 @@ test('nodes: list, join tokens, problems, node update and packages', async ({ pa
   expect(w.problems).toEqual([]);
 });
 
+/** An action in the ⋮ menu of the node page's header (VM-2786). */
+async function nodeMenu(page: Page, item: 'Rename…' | 'Remove node…') {
+  await page.getByRole('button', { name: /^More for .*: rename, .*remove$/ }).click();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
 test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smoke' }, async ({ page }, info) => {
   test.setTimeout(150_000);
   const w = watch(page);
@@ -826,7 +872,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
     const renamed = `${node.name}-${info.project.name}`;
     await page.goto(`${base()}/nodes/${node.id}`);
     await settle(page);
-    await page.getByRole('button', { name: `Rename ${node.name}` }).click();
+    await nodeMenu(page, 'Rename…');
     const dialog = page.getByRole('dialog');
     const input = dialog.getByRole('textbox', { name: 'New name' });
     await input.fill(renamed);
@@ -838,7 +884,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
     const old = await api<{ id: string; name: string }>(page, `/nodes/${node.name}`);
     expect(old).toMatchObject({ id: node.id, name: renamed });
     // Back to the seeded name (other screens use it).
-    await page.getByRole('button', { name: `Rename ${renamed}` }).click();
+    await nodeMenu(page, 'Rename…');
     await page.getByRole('dialog').getByRole('textbox', { name: 'New name' }).fill(node.name);
     await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -898,7 +944,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
       // Drain (VM-5): a confirmation naming the node; with active runs it is draining (no new runs, they finish, then it
       // stays cordoned) — Drain is disabled meanwhile and Uncordon ends the drain. The real drain is sent; the page sees
       // the node with an active run (stubDraining above), so the test does not depend on the seeded runs still running.
-      await page.getByRole('button', { name: 'Drain', exact: true }).click();
+      await page.getByRole('button', { name: 'Drain…', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: `Drain ${node.name}?` });
       await expect(dialog).toContainText('Then it stays cordoned until you uncordon it.');
       await check(page, w, info, 'node-drain-dialog');
@@ -907,14 +953,14 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
       await expect(page.getByRole('status').filter({ hasText: 'Draining' })).toContainText(
         'Draining — no new runs; active runs finish, then it stays cordoned',
       );
-      await expect(page.getByRole('button', { name: 'Drain', exact: true })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Drain…', exact: true })).toBeDisabled();
       await check(page, w, info, 'node-draining');
       // The real node has the drain (draining, drained or held while offline).
       const drained = await api<{ status: string; cordon_reason: string | null }>(page, `/nodes/${node.id}`);
       expect(drained.status === 'draining' || drained.cordon_reason === 'drain').toBe(true);
       stubDraining = false;
       await page.getByRole('button', { name: 'Uncordon' }).first().click();
-      await expect(page.getByRole('button', { name: 'Drain', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Drain…', exact: true })).toBeEnabled();
       await expect(page.getByRole('status').filter({ hasText: 'Draining' })).toHaveCount(0);
       expect((await api<{ cordon_reason: string | null }>(page, `/nodes/${node.id}`)).cordon_reason).toBeNull();
     },
@@ -940,7 +986,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
     });
     await page.goto(`${base()}/nodes/${node.id}`);
     await settle(page);
-    await page.getByRole('button', { name: 'Remove node…' }).click();
+    await nodeMenu(page, 'Remove node…');
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('The machine keeps its data');
     const confirm = dialog.getByRole('button', { name: 'Remove node', exact: true });
@@ -980,7 +1026,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
       });
       await page.goto(`${base()}/nodes/${node.id}`);
       await settle(page);
-      await page.getByRole('button', { name: 'Remove node…' }).click();
+      await nodeMenu(page, 'Remove node…');
       const dialog = page.getByRole('dialog');
       const reason = dialog.getByRole('alert');
       await expect(reason).toContainText(`${node.name} has 2 runs active`);
@@ -1025,7 +1071,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
     });
     await page.goto(`${base()}/nodes/${node.id}`);
     await settle(page);
-    await page.getByRole('button', { name: 'Remove node…' }).click();
+    await nodeMenu(page, 'Remove node…');
     const dialog = page.getByRole('dialog');
     const choice = dialog.getByRole('radiogroup', { name: 'On the machine' });
     await expect(choice.getByRole('radio', { name: 'Keep data' })).toHaveAttribute('aria-checked', 'true');
@@ -1077,7 +1123,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
       });
       await page.goto(`${base()}/nodes/${node.id}`);
       await settle(page);
-      await page.getByRole('button', { name: 'Remove node…' }).click();
+      await nodeMenu(page, 'Remove node…');
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Node name to confirm').fill(node.name);
       await dialog.getByRole('button', { name: 'Remove node', exact: true }).click();
@@ -1228,14 +1274,15 @@ test('nodes: node detail tabs, resource history, devices and logs', { tag: '@smo
     await dialog.getByPlaceholder('FTDI FT232R USB UART').fill('esp32 board');
     await dialog.getByLabel('Expose — runs may use it', { exact: false }).check();
     // Task 521: no run gets it until a project is picked; pick the first one.
-    const picker = dialog.getByRole('group', { name: 'Projects' });
-    await expect(picker.getByText('No run gets it until you pick a project.')).toBeVisible();
-    await picker.getByRole('checkbox').nth(1).check();
-    await expect(picker.getByText('No run gets it until you pick a project.')).toHaveCount(0);
+    const picker = dialog.getByRole('group', { name: 'Projects whose runs may use it' });
+    await expect(picker.getByText('No project chosen: no run gets it.')).toBeVisible();
+    await picker.getByRole('combobox', { name: 'Add a project' }).click();
+    await picker.getByRole('option').first().click();
+    await expect(picker.getByText('No project chosen: no run gets it.')).toHaveCount(0);
     // Long (Cyrillic) project names stay inside the dialog.
     expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     const box = (await dialog.boundingBox())!;
-    for (const label of await picker.locator('label').all()) {
+    for (const label of await picker.getByRole('listitem').all()) {
       const b = (await label.boundingBox())!;
       expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 1);
     }
@@ -1375,39 +1422,21 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
   const w = watch(page);
   await step(
     page,
-    'node resources: allocatable edits round-trip; the GPU expose switch changes schedulability (VM-19)',
+    'node resources: the table links to Settings; the GPU expose switch changes schedulability (VM-19, VM-2799)',
     async () => {
       const nodes = await api<{ items: Item[] }>(page, '/nodes');
       const id = nodes.items[0]!.id;
       await page.goto(`${base()}/nodes/${id}/resources`);
       await settle(page);
-      const cpu = page.getByLabel('CPU allocatable (CPU)');
-      await cpu.fill('abc');
-      await expect(page.getByTestId('resources-save-bar')).toContainText('abc is not a number');
-      await expect(page.getByRole('button', { name: 'Save 1' })).toBeDisabled();
-      await check(page, w, info, 'node-resources-invalid');
-      await cpu.fill('1.5');
-      await page.getByLabel('Memory per-run max (MB)').fill('3072');
-      await expect(page.getByTestId('resources-save-bar')).toContainText('2 changes');
-      await check(page, w, info, 'node-resources-edited');
-      await page.getByRole('button', { name: 'Save 2' }).click();
-      await expect(page.getByTestId('resources-save-bar')).toHaveCount(0);
-      let after = await api<{
-        resources: { allocatable?: { cpus?: number }; limits_per_run_max?: { memory_mb?: number } };
-        effective_resources: { allocatable: { cpus: number } };
-      }>(page, `/nodes/${id}`);
-      expect(after.resources.allocatable?.cpus).toBe(1.5);
-      expect(after.resources.limits_per_run_max?.memory_mb).toBe(3072);
-      expect(after.effective_resources.allocatable.cpus).toBe(1.5);
-      await expect(cpu).toHaveValue('1.5');
-      // Empty = back to the detected default.
-      await cpu.fill('');
-      await page.getByLabel('Memory per-run max (MB)').fill('');
-      await page.getByRole('button', { name: 'Save 2' }).click();
-      await expect(page.getByTestId('resources-save-bar')).toHaveCount(0);
-      after = await api(page, `/nodes/${id}`);
-      expect(after.resources.allocatable?.cpus).toBeUndefined();
-      expect(after.resources.limits_per_run_max?.memory_mb).toBeUndefined();
+      // The numbers are text; they are changed on the Settings tab only (VM-2799).
+      const table = page.getByRole('table', { name: 'Resources' });
+      await expect(table).toContainText('7.9');
+      await expect(table.getByRole('textbox')).toHaveCount(0);
+      expect(await table.evaluate((e) => e.scrollWidth <= e.parentElement!.clientWidth + 1)).toBe(true);
+      await page.getByRole('link', { name: 'Edit in Settings' }).click();
+      await expect(page).toHaveURL(/\/settings\?section=capacity$/);
+      await expect(page.locator('[data-key="allocatable.cpus"]')).toBeVisible();
+      await page.goBack();
 
       // GPUs: the seeded GPU is not exposed; exposing it moves it on to the next blocker (no nvidia runtime here).
       const gpus = page.getByRole('list', { name: 'GPUs' });
@@ -1455,9 +1484,12 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
         'Mounts & env',
       ]) {
         await expect(index.getByRole('button', { name: s })).toBeVisible();
-        await expect(card.getByRole('region', { name: s })).toHaveCount(1);
       }
+      // One section at a time (VM-2787), the first one to start with.
+      await expect(card.getByRole('region')).toHaveCount(1);
+      await expect(card.getByRole('region', { name: 'Capacity & reserve' })).toBeVisible();
       await check(page, w, info, 'node-settings');
+      await index.getByRole('button', { name: 'Placement' }).click();
       // No roadmap jargon, and the Cordon / drain row names only actions that exist (UI audit VM-350).
       const text = await card.innerText();
       expect(text).not.toMatch(/VM-\d+/);
@@ -1466,9 +1498,10 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       if (/in the header/.test(await hint.innerText())) {
         await expect(page.getByRole('button', { name: /^(Cordon|Uncordon)$/ })).toBeVisible();
       }
-      // The index jumps to a section.
+      // The menu chooses the section.
       await index.getByRole('button', { name: 'Health & thermal' }).click();
-      await expect(card.getByRole('region', { name: 'Health & thermal' })).toBeInViewport();
+      await expect(card.getByRole('region', { name: 'Health & thermal' })).toBeVisible();
+      await expect(page).toHaveURL(/section=health/);
       // Search over label, key and description.
       const search = card.getByRole('searchbox', { name: 'Find a setting' });
       await search.fill('oom');
@@ -1480,17 +1513,21 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       await expect(card.getByText('No setting matches “no such knob at all”.')).toBeVisible();
       await search.fill('');
       // Staged edits: a wrong value is marked in the row and blocks Save; two good ones are named by the save bar.
+      await index.getByRole('button', { name: 'Per-run limits' }).click();
       const swap = card.locator('[data-key="runs.swap_mb"]');
       await swap.getByRole('textbox', { name: 'Swap per run' }).fill('-5');
       await expect(swap.getByText('runs.swap_mb must be at least 0')).toBeVisible();
       const bar = page.getByRole('region', { name: 'Unsaved changes' });
       await expect(bar.getByRole('button', { name: /^Save/ })).toBeDisabled();
       await swap.getByRole('textbox', { name: 'Swap per run' }).fill('512');
+      // A staged edit survives choosing another section.
+      await index.getByRole('button', { name: 'Health & thermal' }).click();
       await card
         .locator('[data-key="thermal_policy"]')
         .getByRole('combobox', { name: 'Thermal policy' })
         .selectOption('refuse');
       await expect(bar).toContainText('2 changes · Swap per run, Thermal policy');
+      await index.getByRole('button', { name: 'Per-run limits' }).click();
       await expect(swap).toHaveAttribute('data-changed', '');
       await expect(swap).toContainText('changed');
       await swap.scrollIntoViewIfNeeded();
@@ -1498,8 +1535,8 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       await bar.screenshot({ path: join(SHOTS, info.project.name, 'node-settings-savebar.png') });
       await bar.getByRole('button', { name: 'Save 2 changes' }).click();
       await expect(bar).toHaveCount(0);
-      await expect(swap.getByText('512 MB', { exact: true })).toBeVisible();
-      await expect(swap.getByText('node', { exact: true })).toBeVisible();
+      await expect(swap.getByRole('textbox', { name: 'Swap per run' })).toHaveValue('512');
+      await expect(swap.getByText('set here', { exact: true })).toBeVisible();
       let after = await api<{ settings: Record<string, unknown> }>(page, `/nodes/${id}`);
       expect(after.settings['runs.swap_mb']).toBe(512);
       expect(after.settings['thermal_policy']).toBe('refuse');
@@ -1507,14 +1544,11 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       await swap.getByRole('textbox', { name: 'Swap per run' }).fill('256');
       await bar.getByRole('button', { name: 'Discard' }).click();
       await expect(swap.getByRole('textbox', { name: 'Swap per run' })).toHaveValue('512');
-      // A knob dialog keeps its range check and its list controls.
-      await swap.getByRole('button', { name: 'Edit Swap per run' }).click();
+      // Range, key and description are behind the help button; lists keep their dialog.
+      await swap.getByRole('button', { name: 'Help: Swap per run' }).click();
+      await expect(swap).toContainText('runs.swap_mb');
       const dialog = page.getByRole('dialog');
-      await dialog.getByRole('textbox').fill('-5');
-      await dialog.getByRole('button', { name: 'Save' }).click();
-      await expect(dialog.getByText('runs.swap_mb must be at least 0')).toBeVisible();
-      await check(page, w, info, 'node-settings-dialog-error');
-      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await index.getByRole('button', { name: 'Runtime & isolation' }).click();
       await card
         .locator('[data-key="runtime.allowed_modes"]')
         .getByRole('button', { name: 'Edit Allowed modes' })
@@ -1526,13 +1560,15 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       await check(page, w, info, 'node-settings-dialog-modes');
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       // Reset section: names what returns to its default, then everything of the section is back to default.
+      await index.getByRole('button', { name: 'Per-run limits' }).click();
       const perRun = card.getByRole('region', { name: 'Per-run limits' });
       await perRun.getByRole('button', { name: 'Reset section' }).click();
       await expect(dialog).toContainText('Swap per run');
       await check(page, w, info, 'node-settings-reset-section');
       await dialog.getByRole('button', { name: 'Reset to defaults' }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(swap.getByText('0 MB', { exact: true })).toBeVisible();
+      await expect(swap.getByRole('textbox', { name: 'Swap per run' })).toHaveValue('');
+      await expect(swap.getByText('set here', { exact: true })).toHaveCount(0);
       after = await api<{ settings: Record<string, unknown> }>(page, `/nodes/${id}`);
       expect(after.settings['runs.swap_mb']).toBeUndefined();
       // The other section's change stays; put it back for the next tests.
@@ -1590,7 +1626,9 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       await dialog.getByPlaceholder('HF_HOME').fill('HF_TOKEN');
       await dialog.getByRole('radio', { name: 'Vault secret' }).click();
       await dialog.getByPlaceholder('HF_TOKEN').fill('HUB_TOKEN');
-      await dialog.getByPlaceholder('all').fill('demo');
+      await dialog.getByRole('radio', { name: 'Selected' }).click();
+      await dialog.getByRole('combobox', { name: 'Add a project' }).fill('shop');
+      await dialog.getByRole('option', { name: 'Shop', exact: true }).click();
       await dialog.getByRole('button', { name: 'Add' }).click();
       await expect(dialog).toHaveCount(0);
       await expect(panel.locator('[data-env="HF_TOKEN"]')).toContainText('secret HUB_TOKEN');
@@ -1648,7 +1686,7 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
         });
       });
       try {
-        await page.goto(`${base()}/nodes/${id}/settings`);
+        await page.goto(`${base()}/nodes/${id}/settings?section=runtime`);
         await settle(page);
         const card = page.getByTestId('node-settings');
         await card.locator(`[data-key="${key}"]`).getByRole('button', { name: 'Edit Allowed modes' }).click();

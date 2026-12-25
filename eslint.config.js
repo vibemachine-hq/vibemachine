@@ -49,6 +49,26 @@ export default tseslint.config(
             "JSXElement:has(> JSXOpeningElement:has(> JSXAttribute[name.name='role'][value.value='alert'])) JSXElement:matches([openingElement.name.name='ErrorLine'], :has(> JSXOpeningElement:has(> JSXAttribute[name.name='role'][value.value='alert'])))",
           message: 'No alert inside a role="alert": <ErrorLine> is one already, drop the outer role (VM-2114).',
         },
+        {
+          // VM-2601: a hook called only on one side of a condition changes the order of the hooks when the condition
+          // flips on an open page, and React replaces the page with an error.
+          selector:
+            ':matches(ConditionalExpression > .consequent, ConditionalExpression > .alternate, LogicalExpression > .right, IfStatement > .consequent, IfStatement > .alternate):matches(CallExpression[callee.name=/^use[A-Z]/], :has(CallExpression[callee.name=/^use[A-Z]/]))',
+          message: 'Call hooks unconditionally; put the condition on the result (VM-2601).',
+        },
+        {
+          // VM-2692: without a locale a date or number follows the browser's language inside the English UI.
+          selector:
+            "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/]:matches([arguments.length=0], [arguments.0.type='ArrayExpression'], [arguments.0.type='Identifier'][arguments.0.name='undefined'])",
+          message: "Name the locale: fullTime/clock/shortDay from ui/format, else 'en-GB' for dates (VM-2692).",
+        },
+        {
+          // VM-2796: orange is the main action and what waits for the owner; a text link (or a button that looks like
+          // one) is blue. Seen by its underline, in a plain string or a template.
+          selector:
+            ':matches(Literal[value=/(^| )text-ac( |$)/][value=/underline/], TemplateElement[value.raw=/(^| )text-ac( |$)/][value.raw=/underline/])',
+          message: 'Text links are blue: text-blue hover:underline, not text-ac (VM-2796).',
+        },
       ],
     },
   },

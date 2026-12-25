@@ -33,6 +33,13 @@ export const nodeFs: DoctorFs = {
       return [];
     }
   },
+  read(path) {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch {
+      return null;
+    }
+  },
 };
 
 /** `PRAGMA quick_check` and the migration counts of an open database. */

@@ -21,6 +21,7 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { awaitingDesignReview, dependencySatisfied, TEST_DEPENDENCY_MET } from './design-review.js';
+import { isVariantRun } from './design-variants.js';
 import { supersededMerge } from './test-scope.js';
 import { HttpError } from '../errors.js';
 
@@ -153,7 +154,7 @@ export function closedDevPhase(
   const config = cycleConfig(repos, project);
   if (!config || config.workflow.mode !== 'direct' || !repos.runs) return null;
   const since = devPhaseStart(
-    repos.runs.list({ project_id: project.id }).filter((r) => WORK.has(r.mode) && !r.pipeline_step),
+    repos.runs.list({ project_id: project.id }).filter((r) => WORK.has(r.mode) && !r.pipeline_step && !isVariantRun(r)),
   );
   if (!since) return null;
   const hours = (now - Date.parse(since)) / 3_600_000;

@@ -2,27 +2,34 @@
  * MCP edit drawer (task 138, DESIGN "edit drawer"): name, scope, providers, transport segmented stdio/http/sse (stdio:
  * install kind/package/version, command, args, env; http/sse: URL, headers), a `SecretPicker` that inserts
  * `{{secret:NAME}}` (plain secrets are refused by the master), tool allowlist, default modes, enable; Check per node
- * with tools and tokens, Install for node-installable servers, Delete for custom ones. Built-ins keep their command.
+ * with tools and tokens, Install for node-installable servers, Delete for custom ones. A built-in server
+ * shows its command, package and version as text over the fields that can be changed (VM-2801).
  */
 import { EntityLink } from '../../ui/EntityLink.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { McpCheck, McpCheckList, McpServer, Secret, SecretInput } from '@vibem/shared';
+import type { Job, JobAccepted, McpCheck, McpCheckList, McpServer, Secret } from '@vibem/shared';
 import { KeyRound, Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useModal } from '../../ui/useModal.js';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { isTopModal, useModal } from '../../ui/useModal.js';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { readSecrets } from '../../lib/secrets.js';
 import { ago } from '../../ui/format.js';
 import { ErrorLine, Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { useNodesQuery } from '../../ui/nodeDown.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
+import { useDiscardGuard } from '../DiscardGuard.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField } from '../../ui/SecretField.js';
+import { jobKey } from '../JobsPage.js';
+import { ActionNote } from '../tools/ActionNote.js';
 import { fromError, fromMcpChecks, type ConnectionResult } from '../../ui/connectionTest.js';
 import { ConnectionResultView, TestConnection, type ConnectionTestState } from '../../ui/TestConnection.js';
 import {
   createBody,
   formProblems,
+  hiddenInstall,
+  installFailures,
   INSTALL_KINDS,
   MCP_KEY,
   mcpChecksKey,
@@ -36,10 +43,16 @@ import {
   TRANSPORTS,
   WORK_MODES,
   type McpForm,
+  addPending,
+  draftProblem,
+  draftSecret,
   type PendingSecret,
+  type SecretDraft,
+  withDraft,
 } from './model.js';
+import { DrawerFrame } from '../../ui/frames.js';
 
-/** Disabled fields (built-in servers) get a muted surface and text: opacity alone looked editable in dark (VM-422). */
+/** Disabled fields get a muted surface and text: opacity alone looked editable in dark (VM-422). */
 /** Inputs sit on `--s1` like every dialog (the shared `INPUT`; on `--bg` placeholders read like values, VM-735). */
 const input = `${INPUT} disabled:cursor-not-allowed disabled:bg-s2 disabled:text-tx3`;
 const area =
@@ -70,35 +83,48 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
   const qc = useQueryClient();
   const creating = server === null;
   const [form, setForm] = useState<McpForm>(() => mcpForm(server ?? undefined));
+  const [draft, setDraft] = useState<SecretDraft | null>(null);
   const [removing, setRemoving] = useState(false);
   const set = <K extends keyof McpForm>(k: K, v: McpForm[K]) => setForm((f) => ({ ...f, [k]: v }));
   const projects = useProjects();
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    queryFn: readSecrets,
   });
   const checks = useQuery({
     queryKey: mcpChecksKey(server?.name ?? ''),
     queryFn: () => api.ops.getMcpChecks({ params: { name: server!.name } }) as Promise<McpCheckList>,
     enabled: !creating,
   });
-  const modalRoot = useRef<HTMLElement>(null);
-  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
-  useModal(modalRoot);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !removing && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, removing]);
-
-  const done = () => void qc.invalidateQueries({ queryKey: MCP_KEY });
-  const patch = server ? patchBody(form, server) : {};
-  // No node connected (VM-2098): the master would refuse the check (409), so the button says so up front instead.
-  const nodes = useNodesQuery();
-  const noNode = !!nodes.data && nodes.data.every((n) => n.connected_at === null);
   // The stored server is checked right after save (VM-2186, Test connection: test after save) instead of staying
   // "unchecked"; a failure stays in the drawer.
   const [afterSave, setAfterSave] = useState<{ name: string; result: ConnectionResult } | null>(null);
+  const modalRoot = useRef<HTMLElement>(null);
+  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
+  useModal(modalRoot, { onBack: () => requestClose() });
+  const done = () => void qc.invalidateQueries({ queryKey: MCP_KEY });
+  // The secret being typed counts too (VM-2587); one for the other transport's field is not on screen.
+  const shownDraft = draft?.field === (form.transport === 'stdio' ? 'env' : 'headers') ? draft : null;
+  const unfinished = draftProblem(shownDraft);
+  const full = withDraft(form, shownDraft);
+  const patch = server ? patchBody(full, server) : {};
+  // Saved, or saved with a failed check (`afterSave`): nothing is lost by closing (VM-2585).
+  const { requestClose, question } = useDiscardGuard({
+    dirty:
+      !afterSave &&
+      (unfinished !== null ||
+        (server ? Object.keys(patch).length > 0 : JSON.stringify(full) !== JSON.stringify(mcpForm()))),
+    what: server ? `changes to ${server.name}` : 'the new MCP server',
+    onClose,
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(modalRoot.current) && requestClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [requestClose]);
+  // No node connected (VM-2098): the master would refuse the check (409), so the button says so up front instead.
+  const nodes = useNodesQuery();
+  const noNode = !!nodes.data && nodes.data.every((n) => n.connected_at === null);
   const save = useMutation({
     mutationFn: async () => {
       const saved = (
@@ -107,7 +133,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
               { params: { name: server.name }, body: patch as never },
               { ifVersion: server.version },
             )
-          : await api.ops.createMcp({ body: createBody(form) as never })
+          : await api.ops.createMcp({ body: createBody(full) as never })
       ) as McpServer;
       if (noNode || !saved.enabled) return { name: saved.name, test: null };
       const test = await api.ops
@@ -147,8 +173,9 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
     show: () => undefined,
   };
   const install = useMutation({
-    mutationFn: () => api.ops.installMcp({ params: { name: server!.name }, body: {} }),
+    mutationFn: () => api.ops.installMcp({ params: { name: server!.name }, body: {} }) as Promise<JobAccepted>,
   });
+  const installable = !!server?.install && ['npx', 'uvx', 'pip', 'binary'].includes(server.install.kind);
   const [deleteSecrets, setDeleteSecrets] = useState(true);
   // Secrets auto-created for this server that nothing else uses (inline secrets, task VM-67): offered for deletion.
   const owned = server ? ownedSecrets(server.name, secrets.data) : [];
@@ -167,7 +194,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
       onClose();
     },
   });
-  const problems = formProblems(form, creating);
+  const problems = [...formProblems(form, creating), ...(unfinished ? [unfinished] : [])];
   const dirty = creating || Object.keys(patch).length > 0;
   const locked = !!server?.builtin;
   const stdio = form.transport === 'stdio';
@@ -195,28 +222,16 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
     : null;
 
   return (
-    <aside
+    <DrawerFrame
       ref={modalRoot}
       data-edit-scope
       role="dialog"
       aria-modal="true"
       aria-label={creating ? 'Add MCP server' : `MCP server ${server.name}`}
-      className="fixed inset-y-0 right-0 z-40 flex w-[420px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+      title={creating ? 'New MCP server' : server.name}
+      aside={server ? <Pill tone={mcpKind(server).tone}>{mcpKind(server).label}</Pill> : null}
+      onClose={requestClose}
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
-        <h2 className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">
-          {creating ? 'New MCP server' : server.name}
-        </h2>
-        {server ? <Pill tone={mcpKind(server).tone}>{mcpKind(server).label}</Pill> : null}
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={onClose}
-          className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
-      </header>
       <form
         className="flex min-h-0 flex-1 flex-col"
         onSubmit={(e) => {
@@ -243,46 +258,46 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
           <>
             <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
               {locked ? (
-                <Note>Built-in server: transport, command, args and install come with VibeMachine.</Note>
-              ) : null}
-              <Labeled
-                label="Name"
-                hint={
-                  creating
-                    ? 'Tools appear as mcp__<name>__<tool>.'
-                    : locked
-                      ? 'Built-in servers keep their name.'
-                      : form.name.trim() !== server.name
-                        ? `Renaming: projects and modes that enable ${server.name} follow; the old name keeps working in the CLI. Tools become mcp__${form.name.trim() || '<name>'}__<tool>.`
-                        : 'Tools appear as mcp__<name>__<tool>. Renaming updates the projects and modes that enable it.'
-                }
-              >
-                <input
-                  aria-label="Server name"
-                  value={form.name}
-                  disabled={locked}
-                  onChange={(e) => set('name', e.target.value)}
-                  placeholder="linear"
-                  className={`${input} font-mono`}
-                  autoFocus={creating}
-                />
-              </Labeled>
-              <Labeled label="Scope">
-                <select
-                  aria-label="Scope"
-                  value={form.project}
-                  disabled={!creating}
-                  onChange={(e) => set('project', e.target.value)}
-                  className={input}
-                >
-                  <option value="">All projects (global)</option>
-                  {(projects.data ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {`Only ${p.name}`}
-                    </option>
-                  ))}
-                </select>
-              </Labeled>
+                <BuiltinFacts server={server} />
+              ) : (
+                <>
+                  <Labeled
+                    label="Name"
+                    hint={
+                      creating
+                        ? 'Tools appear as mcp__<name>__<tool>.'
+                        : form.name.trim() !== server.name
+                          ? `Renaming: projects and modes that enable ${server.name} follow; the old name keeps working in the CLI. Tools become mcp__${form.name.trim() || '<name>'}__<tool>.`
+                          : 'Tools appear as mcp__<name>__<tool>. Renaming updates the projects and modes that enable it.'
+                    }
+                  >
+                    <input
+                      aria-label="Server name"
+                      value={form.name}
+                      onChange={(e) => set('name', e.target.value)}
+                      placeholder="linear"
+                      className={`${input} font-mono`}
+                      autoFocus={creating}
+                    />
+                  </Labeled>
+                  <Labeled label="Scope">
+                    <select
+                      aria-label="Scope"
+                      value={form.project}
+                      disabled={!creating}
+                      onChange={(e) => set('project', e.target.value)}
+                      className={input}
+                    >
+                      <option value="">All projects (global)</option>
+                      {(projects.data ?? []).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {`Only ${p.name}`}
+                        </option>
+                      ))}
+                    </select>
+                  </Labeled>
+                </>
+              )}
               <Labeled label="Description">
                 <input
                   aria-label="Description"
@@ -310,81 +325,97 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                   ))}
                 </div>
               </Labeled>
-              <Labeled label="Transport" group>
-                <Segmented
-                  label="Transport"
-                  value={form.transport}
-                  options={TRANSPORTS}
-                  disabled={locked}
-                  onChange={(v) => set('transport', v)}
-                />
-              </Labeled>
+              {locked ? null : (
+                <Labeled label="Transport" group>
+                  <Segmented
+                    label="Transport"
+                    value={form.transport}
+                    options={TRANSPORTS}
+                    onChange={(v) => set('transport', v)}
+                  />
+                </Labeled>
+              )}
               {stdio ? (
                 <>
-                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
-                    <Labeled label="Install">
-                      <select
-                        aria-label="Install kind"
-                        value={form.installKind}
-                        disabled={locked}
-                        onChange={(e) => set('installKind', e.target.value as McpForm['installKind'])}
-                        className={input}
-                      >
-                        <option value="">none</option>
-                        {INSTALL_KINDS.map((k) => (
-                          <option key={k} value={k}>
-                            {k}
-                          </option>
-                        ))}
-                      </select>
-                    </Labeled>
-                    <Labeled label="Version">
-                      <input
-                        aria-label="Install version"
-                        value={form.installVersion}
-                        disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
-                        onChange={(e) => set('installVersion', e.target.value)}
-                        placeholder="1.2.3"
-                        className={`${input} font-mono`}
-                      />
-                    </Labeled>
-                    <div className="col-span-full">
-                      <Labeled label="Package">
+                  {locked ? null : (
+                    <>
+                      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                        <Labeled label="Install">
+                          <select
+                            aria-label="Install kind"
+                            value={form.installKind}
+                            onChange={(e) => set('installKind', e.target.value as McpForm['installKind'])}
+                            className={input}
+                          >
+                            <option value="">none</option>
+                            {INSTALL_KINDS.map((k) => (
+                              <option key={k} value={k}>
+                                {k}
+                              </option>
+                            ))}
+                          </select>
+                        </Labeled>
+                        <Labeled label="Version">
+                          <input
+                            aria-label="Install version"
+                            value={form.installVersion}
+                            disabled={!form.installKind || form.installKind === 'preinstalled'}
+                            onChange={(e) => set('installVersion', e.target.value)}
+                            placeholder="1.2.3"
+                            className={`${input} font-mono`}
+                          />
+                        </Labeled>
+                        <div className="col-span-full">
+                          <Labeled label="Package">
+                            <input
+                              aria-label="Install package"
+                              value={form.installPackage}
+                              disabled={!form.installKind || form.installKind === 'preinstalled'}
+                              onChange={(e) => set('installPackage', e.target.value)}
+                              placeholder="@scope/server"
+                              title={form.installPackage || undefined}
+                              className={`${input} font-mono`}
+                            />
+                          </Labeled>
+                        </div>
+                      </div>
+                      {form.installStored?.kind === form.installKind &&
+                      Object.keys(hiddenInstall(form.installStored)).length ? (
+                        <p className="text-[11px] [overflow-wrap:anywhere] text-tx3">
+                          {`Kept as stored: ${Object.keys(hiddenInstall(form.installStored)).join(', ')}.`}
+                          {form.installStored.sha256 &&
+                          (form.installVersion.trim() !== (form.installStored.version ?? '') ||
+                            form.installPackage.trim() !== (form.installStored.package ?? ''))
+                            ? ' The sha256 is of the stored version: another version or package fails its check until the sha256 is changed too (PATCH /mcp in the API).'
+                            : null}
+                        </p>
+                      ) : null}
+                      <Labeled label="Command">
                         <input
-                          aria-label="Install package"
-                          value={form.installPackage}
-                          disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
-                          onChange={(e) => set('installPackage', e.target.value)}
-                          placeholder="@scope/server"
-                          title={form.installPackage || undefined}
+                          aria-label="Command"
+                          value={form.command}
+                          onChange={(e) => set('command', e.target.value)}
+                          placeholder="npx"
                           className={`${input} font-mono`}
                         />
                       </Labeled>
-                    </div>
-                  </div>
-                  <Labeled label="Command">
-                    <input
-                      aria-label="Command"
-                      value={form.command}
-                      disabled={locked}
-                      onChange={(e) => set('command', e.target.value)}
-                      placeholder="npx"
-                      className={`${input} font-mono`}
-                    />
-                  </Labeled>
-                  <Labeled label="Arguments" hint="One per line.">
-                    <textarea
-                      aria-label="Arguments"
-                      value={form.args}
-                      disabled={locked}
-                      rows={Math.min(6, Math.max(2, form.args.split('\n').length))}
-                      spellCheck={false}
-                      autoCorrect="off"
-                      autoCapitalize="off"
-                      onChange={(e) => set('args', e.target.value)}
-                      className={area}
-                    />
-                  </Labeled>
+                      <Labeled
+                        label="Arguments"
+                        hint={'One per line; with a line break or empty as a JSON string: "a\\nb", "".'}
+                      >
+                        <textarea
+                          aria-label="Arguments"
+                          value={form.args}
+                          rows={Math.min(6, Math.max(2, form.args.split('\n').length))}
+                          spellCheck={false}
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          onChange={(e) => set('args', e.target.value)}
+                          className={area}
+                        />
+                      </Labeled>
+                    </>
+                  )}
                   <PairsField
                     label="Environment"
                     hint="KEY=value per line; values: literal, ${RUN_ENV} or {{secret:NAME}} from the vault."
@@ -398,20 +429,23 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                     server={form.name || server?.name || ''}
                     pending={form.pending}
                     onChange={(p) => set('pending', p)}
+                    draft={shownDraft}
+                    onDraft={setDraft}
                   />
                 </>
               ) : (
                 <>
-                  <Labeled label="URL">
-                    <input
-                      aria-label="URL"
-                      value={form.url}
-                      disabled={locked}
-                      onChange={(e) => set('url', e.target.value)}
-                      placeholder="https://mcp.example.com/mcp"
-                      className={`${input} font-mono`}
-                    />
-                  </Labeled>
+                  {locked ? null : (
+                    <Labeled label="URL">
+                      <input
+                        aria-label="URL"
+                        value={form.url}
+                        onChange={(e) => set('url', e.target.value)}
+                        placeholder="https://mcp.example.com/mcp"
+                        className={`${input} font-mono`}
+                      />
+                    </Labeled>
+                  )}
                   <PairsField
                     label="Headers"
                     hint="Name: value per line; put tokens in the vault: Authorization: Bearer {{secret:NAME}}."
@@ -425,6 +459,8 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                     server={form.name || server?.name || ''}
                     pending={form.pending}
                     onChange={(p) => set('pending', p)}
+                    draft={shownDraft}
+                    onDraft={setDraft}
                   />
                 </>
               )}
@@ -469,12 +505,17 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                 <section aria-label="Checks" className="flex flex-col gap-2 rounded-md border border-bd p-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="flex-1 text-[13px] font-[650]">Check</span>
-                    {server.install && ['npx', 'uvx', 'pip', 'binary'].includes(server.install.kind) ? (
-                      <Button onClick={() => install.mutate()} disabled={install.isPending}>
-                        {install.isPending ? 'Queuing…' : install.isSuccess ? 'Install queued' : 'Install on nodes'}
+                    {installable ? (
+                      <Button
+                        onClick={() => install.mutate()}
+                        disabled={noNode || install.isPending}
+                        {...(noNode ? { title: 'No node is connected: an install runs on the connected nodes.' } : {})}
+                      >
+                        {install.isPending ? 'Queuing…' : 'Install on nodes'}
                       </Button>
                     ) : null}
                   </div>
+                  {install.data ? <McpInstallNote jobId={install.data.job_id} /> : null}
                   <TestConnection
                     state={checkState}
                     label="Check now"
@@ -482,7 +523,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                     pills={false}
                     hint="Starts the server on every connected node and lists its tools."
                     disabled={noNode}
-                    disabledReason="No node is connected: a check runs on a connected node."
+                    disabledReason={`No node is connected: ${installable ? 'installs and checks run' : 'a check runs'} on a connected node.`}
                   >
                     <McpCheckRows checks={checks.data?.checks ?? []} />
                   </TestConnection>
@@ -503,7 +544,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                   <span className="text-tx3">{problems[0]}</span>
                 ) : null}
               </span>
-              <Button onClick={onClose}>Cancel</Button>
+              <Button onClick={requestClose}>Cancel</Button>
               <Button type="submit" kind="primary" disabled={!dirty || problems.length > 0 || save.isPending}>
                 {save.isPending ? 'Saving…' : creating ? 'Add server' : 'Save'}
               </Button>
@@ -543,7 +584,60 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
           {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
-    </aside>
+      {question}
+    </DrawerFrame>
+  );
+}
+
+/** What comes with VibeMachine and cannot be changed, as text (VM-2801). */
+function BuiltinFacts({ server: s }: { server: McpServer }) {
+  const facts: [string, string | null | undefined][] = [
+    s.transport === 'stdio' ? ['Command', [s.command, ...s.args].filter(Boolean).join(' ')] : ['URL', s.url],
+    ['Package', s.install?.package],
+    ['Version', s.install?.version],
+  ];
+  return (
+    <section aria-label="Comes with VibeMachine" className="flex flex-col gap-1.5 text-[12px]">
+      <p className="text-tx3">Comes with VibeMachine. The fields below can be changed.</p>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+        {facts.map(([label, value]) =>
+          value ? (
+            <Fragment key={label}>
+              <dt className="text-tx3">{label}</dt>
+              <dd className="font-mono [overflow-wrap:anywhere] text-tx2">{value}</dd>
+            </Fragment>
+          ) : null,
+        )}
+      </dl>
+    </section>
+  );
+}
+
+/**
+ * What became of "Install on nodes" (VM-2726): the job followed to its end with a link to it, and the nodes that failed
+ * in an install that worked on others. The install checks the server on each node, so the checks are read again.
+ */
+export function McpInstallNote({ jobId }: { jobId: string }) {
+  const qc = useQueryClient();
+  // `ActionNote` polls the job; this reads the same entry.
+  const { data: job } = useQuery({
+    queryKey: jobKey(jobId),
+    queryFn: () => api.ops.getJob({ params: { id: jobId } }) as Promise<Job>,
+  });
+  const ended = !!job?.ended_at;
+  useEffect(() => {
+    if (ended) void qc.invalidateQueries({ queryKey: ['mcp'] });
+  }, [ended, qc]);
+  const failures = job ? installFailures(job) : [];
+  return (
+    <div className="flex flex-col gap-1">
+      <ActionNote result={{ what: 'Install', jobs: [jobId] }} />
+      {failures.map((f) => (
+        <ErrorLine key={f.node} className="text-[12px] [overflow-wrap:anywhere]">
+          {`${f.node}: ${f.error}`}
+        </ErrorLine>
+      ))}
+    </div>
   );
 }
 
@@ -647,31 +741,30 @@ export function ownedSecrets(name: string, secrets: readonly Secret[] | undefine
 /**
  * "Add a secret" for env vars / headers (inline secrets, task VM-67): a name plus the shared SecretField — paste the
  * value (stored in the vault as `MCP_<SERVER>_<KEY>` on save) or pick an existing secret. Pending entries are listed
- * until the drawer is saved; for a header, paste e.g. `Bearer <token>` (the scheme stays in the header).
+ * until the drawer is saved, and a complete draft is saved with them (VM-2587); for a header, paste e.g. `Bearer <token>` (the scheme stays in the header).
  */
 function PasteSecret({
   field,
   server,
   pending,
   onChange,
+  draft,
+  onDraft,
 }: {
   field: 'env' | 'headers';
   server: string;
   pending: readonly PendingSecret[];
   onChange: (p: PendingSecret[]) => void;
+  /** The secret being typed; null = closed. */
+  draft: SecretDraft | null;
+  onDraft: (d: SecretDraft | null) => void;
 }) {
-  const [key, setKey] = useState('');
-  const [value, setValue] = useState<SecretInput | null>(null);
-  const [open, setOpen] = useState(false);
   const mine = pending.filter((p) => p.field === field);
-  const validKey = field === 'env' ? /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key) : /^[A-Za-z0-9-]{1,128}$/.test(key);
+  const ready = draftSecret(draft);
   const add = () => {
-    if (!validKey || !value) return;
-    const input = typeof value === 'string' ? { secret: value } : value;
-    onChange([...pending.filter((p) => !(p.field === field && p.key === key)), { field, key, input }]);
-    setKey('');
-    setValue(null);
-    setOpen(false);
+    if (!ready) return;
+    onChange(addPending(pending, ready));
+    onDraft(null);
   };
   const label = field === 'env' ? 'environment variable' : 'header';
   const autoName = (k: string) =>
@@ -709,14 +802,14 @@ function PasteSecret({
           ))}
         </ul>
       ) : null}
-      {open ? (
+      {draft ? (
         <div className="flex min-w-0 flex-col gap-2 rounded-md border border-bd p-2">
           <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx3">
             {field === 'env' ? 'Variable name' : 'Header name'}
             <input
               aria-label={`Secret ${label} name`}
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
+              value={draft.key}
+              onChange={(e) => onDraft({ ...draft, key: e.target.value })}
               placeholder={field === 'env' ? 'API_KEY' : 'Authorization'}
               spellCheck={false}
               className={`${input} font-mono`}
@@ -724,20 +817,20 @@ function PasteSecret({
           </label>
           <SecretField
             label="Secret"
-            value={value}
-            onChange={setValue}
+            value={draft.value}
+            onChange={(value) => onDraft({ ...draft, value })}
             placeholder={field === 'env' ? 'Paste the value' : 'Paste e.g. Bearer <token>'}
           />
           <span className="flex justify-end gap-1.5">
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
-            <Button kind="primary" disabled={!validKey || !value} onClick={add}>
+            <Button onClick={() => onDraft(null)}>Cancel</Button>
+            <Button kind="primary" disabled={!ready} onClick={add}>
               {`Add ${label}`}
             </Button>
           </span>
         </div>
       ) : (
         <span>
-          <Button onClick={() => setOpen(true)}>
+          <Button onClick={() => onDraft({ field, key: '', value: null })}>
             <KeyRound size={13} aria-hidden="true" />
             {field === 'env' ? 'Add a secret variable' : 'Add a secret header'}
           </Button>

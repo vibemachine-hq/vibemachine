@@ -220,9 +220,11 @@ export function previewProxy(logins: LiveLogins) {
       if (tunnelSocket) tunnelSocket.send(Buffer.from(data), isBinary);
       else queued.push({ data: Buffer.from(data), binary: isBinary });
     });
-    socket.on('close', (code: number) =>
-      tunnelSocket?.close(code >= 1000 && code < 5000 && code !== 1005 && code !== 1006 ? code : 1000),
-    );
+    let closeCode = 1000;
+    socket.on('close', (code: number) => {
+      if (code >= 1000 && code < 5000 && code !== 1005 && code !== 1006) closeCode = code;
+      tunnelSocket?.close(closeCode);
+    });
     t.tunnel
       .ws({
         runId: t.runId,
@@ -238,7 +240,8 @@ export function previewProxy(logins: LiveLogins) {
             if (live()) socket.send(binary ? data : data.toString('utf8'));
           };
           ts.onClose = (code) => socket.close(code !== undefined && code !== 1005 && code !== 1006 ? code : 1000);
-          if (!live()) return ts.close(1000);
+          // The browser left (VM-2323) or its login ended while the tunnel opened.
+          if (!live()) return ts.close(closeCode);
           for (const q of queued.splice(0)) ts.send(q.data, q.binary);
         },
         (err: unknown) => socket.close(1011, (err as Error).message.slice(0, 120)),
@@ -309,6 +312,9 @@ export async function registerPreviewRoutes(
  * Preview origins (task 253): routes for `<run>-<port>.<suffix>` hosts on the root instance, and a guard that keeps
  * preview hosts away from every other route. Call at the root level (outside the `/api/v1` scope).
  */
+/** The host of a run's preview, whatever the suffix: `<run>-<port>.<something>`. */
+export const PREVIEW_HOST = /^[0-9a-zA-Z]{26}-\d{1,5}\..+$/i;
+
 export async function registerPreviewHosts(
   root: FastifyInstance,
   deps: PreviewDeps,
@@ -319,7 +325,7 @@ export async function registerPreviewHosts(
   const { targets, http, ws } = previewProxy(deps.logins);
   // Any `<run>-<port>.<something>` host reaches the preview routes; the suffix is checked per request (it can change
   // with config `preview.host`, task 271).
-  const hostRe = /^[0-9a-zA-Z]{26}-\d{1,5}\..+$/i;
+  const hostRe = PREVIEW_HOST;
   const parse = (host: string | undefined) => {
     const suffix = suffixOf();
     return suffix ? parsePreviewHost(host, suffix) : undefined;

@@ -2,6 +2,7 @@
  * Automations UI model (task 357): conditions as editable text, one-line summaries of actions and results, templates.
  */
 import type { Automation, AutomationAction, AutomationExecution, AutomationWhen } from '@vibem/shared';
+import { conditionValuesText, parseConditionValues, type ConditionValue } from '../../ui/conditionValues.js';
 
 export type ActionKind = AutomationAction['kind'];
 
@@ -12,23 +13,14 @@ export const ACTION_LABELS: Record<ActionKind, string> = {
   webhook: 'Call a webhook',
 };
 
-type Scalar = string | number | boolean | null;
+type Scalar = ConditionValue;
 type Conditions = NonNullable<AutomationWhen['if']>;
-
-function scalar(text: string): Scalar {
-  const t = text.trim();
-  if (t === 'null') return null;
-  if (t === 'true') return true;
-  if (t === 'false') return false;
-  if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
-  return t.replace(/^"(.*)"$/, '$1');
-}
 
 function show(v: Scalar): string {
   return v === null ? 'null' : String(v);
 }
 
-/** `path = value` or `path = a, b` per line → the `if` record; errors name the line. */
+/** `path = value` or `path = a, b` per line → the `if` record (texts may be quoted); errors name the line. */
 export function parseConditions(text: string): { value: Conditions | undefined; error: string | null } {
   const out: Conditions = {};
   const lines = text
@@ -42,11 +34,10 @@ export function parseConditions(text: string): { value: Conditions | undefined; 
     if (!/^(type|actor|project_id|run_id|task_id|node_id|data(\.[A-Za-z0-9_]+)*)$/.test(path)) {
       return { value: undefined, error: `Line ${i + 1}: ${path} is not an event path (type, actor, data.…)` };
     }
-    const raw = m[2]!.split(',').map((v) => v.trim());
-    if (raw.some((v) => v === '')) {
+    const values = parseConditionValues(m[2]!);
+    if (!values) {
       return { value: undefined, error: `Line ${i + 1}: ${path} needs a value (e.g. ${path} = dev)` };
     }
-    const values = raw.map(scalar);
     out[path] = values.length > 1 ? values : values[0]!;
   }
   return { value: lines.length ? out : undefined, error: null };
@@ -54,8 +45,67 @@ export function parseConditions(text: string): { value: Conditions | undefined; 
 
 export function formatConditions(cond: Conditions | undefined): string {
   return Object.entries(cond ?? {})
-    .map(([k, v]) => `${k} = ${Array.isArray(v) ? v.map(show).join(', ') : show(v)}`)
+    .map(([k, v]) => `${k} = ${conditionValuesText(v)}`)
     .join('\n');
+}
+
+const orList = (v: Scalar | Scalar[]) =>
+  (Array.isArray(v) ? v : [v]).map((x) => (x === null ? 'none' : show(x))).join(' or ');
+
+/** How a run ended, after "a dev run …". */
+const RUN_END: Record<string, string> = { lost: 'was lost', stopped: 'was stopped' };
+/** Events in words; the others show their type's words ("on repo pushed"). */
+const EVENT_WORDS: Record<string, string> = {
+  run: 'on any run event',
+  task: 'on any task event',
+  'task.created': 'when a task is created',
+  'task.updated': 'when a task changes',
+  'inbox.created': 'when an inbox item arrives',
+  'inbox.answered': 'when an inbox item is answered',
+};
+const RUN_EVENTS: Record<string, string> = {
+  'run.ended': 'ended',
+  'run.started': 'started',
+  'run.queued': 'was queued',
+};
+
+/**
+ * When a rule fires, in words (VM-2761): "after a dev run succeeded", "when a task becomes done · if task type is bug".
+ * Conditions the sentence does not cover follow as "if …", so nothing of the rule is left out.
+ */
+export function whenInWords(when: AutomationWhen): string {
+  const cond = { ...when.if };
+  const take = (path: string) => {
+    const v = cond[path];
+    // A missing value (null) does not fit the sentence: it stays a condition.
+    if (v === undefined || v === null || (Array.isArray(v) && v.includes(null))) return null;
+    delete cond[path];
+    return v;
+  };
+  const only = when.events.length === 1 ? when.events[0]! : null;
+  let text: string;
+  if (only && RUN_EVENTS[only]) {
+    const mode = take('data.run.mode');
+    const status = only === 'run.ended' ? take('data.run.status') : null;
+    const how =
+      status === null
+        ? RUN_EVENTS[only]
+        : (Array.isArray(status) ? status : [status]).map((s) => RUN_END[String(s)] ?? String(s)).join(' or ');
+    text = `after a ${mode === null ? '' : `${orList(mode)} `}run ${how}`;
+  } else if (only === 'task.updated' && cond['data.task.status'] !== undefined) {
+    const status = take('data.task.status');
+    text = status === null ? EVENT_WORDS[only]! : `when a task becomes ${orList(status).replace(/_/g, ' ')}`;
+  } else {
+    text = when.events
+      .map((e) =>
+        RUN_EVENTS[e] ? `after a run ${RUN_EVENTS[e]}` : (EVENT_WORDS[e] ?? `on ${e.replace(/[._]/g, ' ')}`),
+      )
+      .join(' or ');
+  }
+  const rest = Object.entries(cond).map(
+    ([k, v]) => `${k.replace(/^data\./, '').replace(/[._]/g, ' ')} is ${orList(v)}`,
+  );
+  return rest.length ? `${text} · if ${rest.join(' and ')}` : text;
 }
 
 /** "start a test run", "create task “Fix {{data.run.id}}”", "webhook https://…". */

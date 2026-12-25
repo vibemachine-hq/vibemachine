@@ -1,15 +1,17 @@
 /**
  * Phone bottom sheet (design VM-1598 `01-frame`, task VM-1625): a scrim and a panel that rises from the bottom edge
- * over the tab bar, 16 px top radius, a grab handle, a title row and 48 px rows. Escape, the scrim and a navigation
- * close it. Rendered into `document.body`, so no scroll container or sticky block of the page clips it.
+ * over the tab bar, 16 px top radius, a grab handle, a title row and 48 px rows. Escape, Back, the scrim and a
+ * navigation close it. Rendered into `document.body`, so no scroll container or sticky block of the page clips it.
  */
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { isTopModal, useModal } from './useModal.js';
 
+const ROW_BASE = 'flex min-h-12 w-full items-center gap-3 px-4 text-start text-[14px] hover:bg-s2 focus-visible:bg-s2';
 /** One 48 px row of a sheet (DESIGN §2 touch size): icon, label, a count or hint at the end. */
-export const SHEET_ROW =
-  'flex min-h-12 w-full items-center gap-3 px-4 text-start text-[14px] text-tx hover:bg-s2 focus-visible:bg-s2';
+export const SHEET_ROW = `${ROW_BASE} text-tx`;
+/** A row that cancels or deletes. `text-red` added to `SHEET_ROW` loses to its `text-tx` (VM-2931). */
+export const SHEET_ROW_DANGER = `${ROW_BASE} text-red`;
 /**
  * The current row: a filled background, a bold label (the artboard's `.opt.on`) and the accent bar of the active tab
  * at its start edge, so the current section reads at a glance in light and dark (VM-1776).
@@ -17,6 +19,8 @@ export const SHEET_ROW =
 export const SHEET_ROW_ON = 'bg-s3 font-semibold shadow-[inset_3px_0_0_var(--ac)] hover:bg-s3';
 /** A group label between rows ("Other projects"). */
 export const SHEET_LABEL = 'px-4 pt-2.5 pb-1 text-[11px] font-semibold tracking-[0.06em] text-tx3 uppercase';
+/** The name above a select or field in a sheet (Inbox and Search filters). */
+export const SHEET_FIELD = 'text-[11px] font-semibold tracking-[0.06em] text-tx3 uppercase';
 
 export function Sheet({
   title,
@@ -39,7 +43,7 @@ export function Sheet({
   const close = useRef(onClose);
   close.current = onClose;
   // Focus moves into the sheet, Tab stays inside, the page behind is inert, focus comes back on close (VM-2052).
-  useModal(root);
+  useModal(root, { onBack: onClose });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && close.current();
     window.addEventListener('keydown', onKey);

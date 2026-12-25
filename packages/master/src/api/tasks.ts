@@ -1,4 +1,5 @@
 import {
+  filtersOf,
   filterKinds,
   NEXT_NOTES_MAX,
   routes,
@@ -90,7 +91,7 @@ export function registerTaskRoutes(
   service: TaskService,
   inbox?: Pick<InboxService, 'recordAssumption'>,
   builds?: Pick<OwnerCheckBuilds, 'afterWaitOwner'>,
-  followups?: Pick<FollowupService, 'create'>,
+  followups?: Pick<FollowupService, 'create' | 'list'>,
 ): void {
   const now = deps.now ?? Date.now;
   const project = (ref: string) => {
@@ -278,6 +279,13 @@ export function registerTaskRoutes(
     service.request(project(params.id).id, body, who(principal)),
   );
   // Deferred follow-ups (task VM-887).
+  registerRoute(api, routes.listFollowups, deps, ({ params, query, principal }) => {
+    if (!followups) throw new HttpError(503, 'unavailable', 'follow-ups are not available');
+    return pageList(followups.list(project(params.id).id, query.status), query, principal, {
+      filters: filtersOf(routes.listFollowups),
+      sort: (f) => [f.created_at, f.id],
+    });
+  });
   registerRoute(api, routes.addFollowup, deps, ({ params, body, principal }) => {
     if (!followups) throw new HttpError(503, 'unavailable', 'follow-ups are not available');
     return followups.create(project(params.id).id, body, who(principal));
@@ -335,6 +343,12 @@ export function registerTaskRoutes(
       // Extra checks of the task (VM-1746): each one reported in the handoff or the note before it is verified.
       checkVerificationReported(deps.repos.runs.get(grant.run) ?? undefined, task, note);
       if (noBrowser && note) note = `${NO_BROWSER_PREFIX}${note.trim()}`;
+    } else if (name === 'verify' && (body as { no_browser?: boolean }).no_browser) {
+      // The owner and controllers pass no browser gate, but the history says why nobody looked (VM-2826).
+      if (!note?.trim()) {
+        throw HttpError.badRequest('no_browser needs a reason in note (-m/--message)', { field: 'note' });
+      }
+      note = `${NO_BROWSER_PREFIX}${note.trim()}`;
     }
     // Only `cancel` takes duplicate_of (task VM-243).
     const duplicateOf = (body as { duplicate_of?: string }).duplicate_of;
@@ -424,7 +438,8 @@ export function registerTaskRoutes(
       service.load(task.id),
       () => (read ? shellCommands(read, run.id) : []),
     );
-    return { ...reviewed, integration, ...(checks ? { required_checks: checks } : {}) };
+    // A document-only task may be done already, without a test run (VM-2736): answer it as it is now.
+    return { ...reviewed, ...service.load(task.id), integration, ...(checks ? { required_checks: checks } : {}) };
   });
   /**
    * The pre-merge gate's result on a gate hold task (task VM-1704): the owner, or a test run of the project. A

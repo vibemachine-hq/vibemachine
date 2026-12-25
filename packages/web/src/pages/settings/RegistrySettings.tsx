@@ -7,7 +7,14 @@
  * → pull of a tiny image through a node, with its result.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Integration, Node, RegistryTestResult, RegistryUsage } from '@vibem/shared';
+import {
+  registryNamespaceField,
+  settingField,
+  type Integration,
+  type Node,
+  type RegistryTestResult,
+  type RegistryUsage,
+} from '@vibem/shared';
 import { CircleCheck, CircleMinus, CircleX, LoaderCircle, PlugZap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -16,12 +23,14 @@ import type { ConfigRow } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Pill, type Tone } from '../../ui/kit.js';
+import { ChangedBadge, PROVENANCE_WORD, sourceTitle } from '../../ui/Provenance.js';
 import { Button } from '../controls.js';
-import { candidates, SOURCE_LABEL, stagesOverride } from '../integrations/ProjectRoles.js';
+import { candidates, stagesOverride } from '../integrations/ProjectRoles.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { providerLabel } from '../integrations/model.js';
 import { configValue } from './GeneralSettings.js';
 import { REGISTRY_USAGE_KEY } from './RegistryUsageCard.js';
+import { useHoldReload } from '../../lib/update.js';
 
 /** The role this card sets. */
 export const REGISTRY_ROLE = 'integrations.roles.registry';
@@ -33,6 +42,72 @@ export function registryKindOf(i: Pick<Integration, 'provider'> | null | undefin
   if (!i) return 'none';
   if (i.provider === 'vibemachine') return 'builtin';
   return i.provider === 'gitea' ? 'gitea' : 'external';
+}
+
+/** The host of a URL without `www.`, null for none or a broken one. */
+function hostOf(url: string | null): string | null {
+  try {
+    return url ? new URL(url).hostname.toLowerCase().replace(/^www\./, '') : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where the images of a row go, as the registry service maps it (`registry/of-row.ts`): GHCR and Docker Hub rows store
+ * no URL, a GitHub's or GitLab's is not its registry's (VM-2885). Null = no address known.
+ */
+export function registryUrlOf(i: Pick<Integration, 'provider' | 'url' | 'settings'>): string | null {
+  switch (i.provider) {
+    case 'ghcr':
+      return 'https://ghcr.io';
+    case 'github':
+      return !i.url || hostOf(i.url) === 'github.com' ? 'https://ghcr.io' : null;
+    case 'dockerhub':
+      return 'https://docker.io';
+    case 'gitlab': {
+      const own = i.settings.registry_url;
+      if (typeof own === 'string' && own.trim()) return own.trim();
+      return !i.url || hostOf(i.url) === 'gitlab.com' ? 'https://registry.gitlab.com' : null;
+    }
+    default:
+      return i.url;
+  }
+}
+
+/**
+ * Where the images of a row go under, by the registry service's rules (`registry/of-row.ts`, VM-2970). Null = nothing
+ * names it, and the master refuses the row; a git provider's Gitea has a default of its own.
+ */
+export function registryNamespaceOf(
+  i: Pick<Integration, 'provider' | 'settings' | 'auth' | 'migrated_from'>,
+): string | null {
+  const s = (key: string) => {
+    const v = i.settings[key];
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+  };
+  const path = (v: string | null) => v?.replace(/^\/+|\/+$/g, '').toLowerCase() || null;
+  const user = i.auth.username?.trim() || null;
+  switch (i.provider) {
+    case 'gitlab': {
+      const group = path(s('owner'));
+      return path(s('registry_namespace')) ?? (group ? `${group}/vibemachine-images` : null);
+    }
+    case 'ghcr':
+    case 'github':
+      return (s('owner') ?? s('namespace') ?? user)?.toLowerCase() ?? null;
+    case 'dockerhub':
+      return (s('namespace') ?? user)?.toLowerCase() ?? null;
+    case 'harbor':
+      return s('project') ?? s('namespace');
+    case 'gitea':
+    case 'forgejo': {
+      const own = i.provider === 'gitea' && (i.migrated_from?.table === 'git_providers' || s('git_provider'));
+      return s('registry_namespace') ?? s('namespace') ?? s('owner') ?? (own ? 'default' : null);
+    }
+    default:
+      return s('namespace');
+  }
 }
 
 const KIND_HINT: Record<RegistryKindOf, string> = {
@@ -124,7 +199,7 @@ export function RegistrySettings({
       editing.edit(REGISTRY_ROLE, { kind: 'set', value: next });
     else editing.undo(REGISTRY_ROLE);
   };
-  const httpHost = kind === 'external' ? httpRegistryHost(selected?.url) : null;
+  const httpHost = kind === 'external' ? httpRegistryHost(selected && registryUrlOf(selected)) : null;
   const source = pending ? null : (row?.source ?? 'default');
   return (
     <Card>
@@ -142,6 +217,7 @@ export function RegistrySettings({
           <select
             aria-label="Container registry"
             data-testid="registry-role"
+            title={source ? sourceTitle(source) : undefined}
             className="h-9 w-full max-w-sm min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx max-md:h-11"
             value={inherited ? '__default' : name === null ? '__none' : name}
             disabled={editing.saving}
@@ -161,11 +237,7 @@ export function RegistrySettings({
             <option value="__none">none: each node keeps its images</option>
           </select>
           <span className="flex flex-wrap items-center gap-1.5">
-            {source ? (
-              <Pill tone={source === 'project' ? 'ac' : 'tx3'}>
-                {SOURCE_LABEL[source as keyof typeof SOURCE_LABEL] ?? source}
-              </Pill>
-            ) : null}
+            {source ? <ChangedBadge source={source} /> : null}
             {pending ? <Pill tone="yellow">unsaved</Pill> : null}
           </span>
         </label>
@@ -208,11 +280,17 @@ function inheritedName(row: ConfigRow | undefined): string | null {
 
 /** Address, namespace and login of the picked row (read-only here; edited on its integration). */
 function RowSummary({ i }: { i: Integration }) {
-  const ns = i.settings.registry_namespace ?? i.settings.namespace ?? i.settings.owner ?? i.settings.project;
+  const url = registryUrlOf(i);
+  const ns = registryNamespaceOf(i);
   const parts: [string, string][] = [
-    ['URL', i.url ?? '—'],
-    ['Namespace', typeof ns === 'string' && ns ? ns : 'default'],
+    ['URL', url ?? '—'],
+    ['Namespace', ns ?? '—'],
     ['Login', i.auth.username ?? 'from the token'],
+  ];
+  // What the master refuses the row for, by the names of the dialog's fields (VM-2970).
+  const missing = [
+    ...(!url && i.provider === 'gitlab' ? [settingField(i.provider, 'registry_url', 'Registry URL').label] : []),
+    ...(ns ? [] : [registryNamespaceField(i.provider).label]),
   ];
   return (
     <div className="flex flex-col gap-1 text-[12px]" data-testid="registry-row">
@@ -224,6 +302,11 @@ function RowSummary({ i }: { i: Integration }) {
           </div>
         ))}
       </dl>
+      {missing.length ? (
+        <p className="max-w-[72ch] text-yellow" role="note" data-testid="registry-row-missing">
+          {`${i.name} cannot be the registry yet. Fill in ${missing.map((m) => `“${m}”`).join(' and ')} on its integration first.`}
+        </p>
+      ) : null}
       <Link to="/integrations/registry" className="text-blue hover:underline">
         {`Edit ${i.name} on Integrations › Registry`}
       </Link>
@@ -242,80 +325,150 @@ function BuiltinInfo({ row }: { row?: Integration | undefined }) {
     queryFn: () => api.ops.getRegistryUsage({ query: {} }) as Promise<RegistryUsage>,
   });
   const address = usage.data?.address ?? null;
+  /** The master knows no address of its own and none is set: said at the field that sets it (VM-2803). */
+  const missing = usage.data?.configured === false && usage.data.reason === 'incomplete';
   return (
     <div className="border-t border-bd px-4 py-2.5 text-[13px]" data-testid="registry-builtin">
-      <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
-        <span className="text-tx">Address</span>
-        {address ? (
-          <span className="font-mono text-[12px] break-all text-tx2">{address}</span>
-        ) : usage.data && !usage.data.configured ? (
-          <span className="text-[12px] text-red">{usage.data.message}</span>
-        ) : (
-          <span className="text-[12px] text-tx3">…</span>
-        )}
-      </div>
-      <p className="max-w-[72ch] text-[12px] text-tx3">
-        The master serves the registry itself (no extra container). Machines that join and the nodes put the master's CA
-        into <span className="font-mono">/etc/docker/certs.d/&lt;address&gt;/ca.crt</span> — no daemon.json change, no
-        Docker restart. Nodes get short-lived tokens from the master; there is no token to paste. It holds the images
-        projects build; VibeMachine's own images come from GHCR. Images do not move when you pick another registry.
-      </p>
-      {row ? <BuiltinEditor row={row} /> : null}
+      {missing && row ? null : (
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-tx">Address</span>
+          {address ? (
+            <span className="font-mono text-[12px] break-all text-tx2">{address}</span>
+          ) : missing ? (
+            <span className="text-[12px] text-red">
+              {'No address yet. The owner enters it on '}
+              <Link to="/integrations/registry" className="text-blue hover:underline">
+                Integrations › Registry
+              </Link>
+              .
+            </span>
+          ) : usage.data && !usage.data.configured ? (
+            <span className="text-[12px] text-red">{usage.data.message}</span>
+          ) : (
+            <span className="text-[12px] text-tx3">…</span>
+          )}
+        </div>
+      )}
+      {row ? <BuiltinEditor row={row} missing={missing} /> : null}
+      <details className="mt-2">
+        <summary className="cursor-pointer text-[12px] text-tx2 select-none max-md:min-h-11 max-md:content-center">
+          How it works
+        </summary>
+        <p className="mt-1 max-w-[72ch] text-[12px] text-tx3">
+          The master serves the registry itself (no extra container). Machines that join and the nodes put the master's
+          CA into <span className="font-mono">/etc/docker/certs.d/&lt;address&gt;/ca.crt</span> — no daemon.json change,
+          no Docker restart. Nodes get short-lived tokens from the master; there is no token to paste. It holds the
+          images projects build; VibeMachine's own images come from GHCR. Images do not move when you pick another
+          registry.
+        </p>
+      </details>
     </div>
   );
 }
 
+/** What is typed into a field and the stored value it was typed over; null = not edited, the field shows the stored one. */
+export type FieldEdit = { value: string; over: string } | null;
+
+/** The edit after typing `value`: it keeps the stored value it started from. */
+export const typed = (edit: FieldEdit, value: string, stored: string): FieldEdit => ({
+  value,
+  over: edit?.over ?? stored,
+});
+
+/** What a field shows, whether saving changes the entry, and whether the entry changed under the edit (VM-2646). */
+export function fieldState(edit: FieldEdit, stored: string): { value: string; changed: boolean; newer: boolean } {
+  const changed = edit !== null && edit.value.trim() !== stored;
+  return { value: edit?.value ?? stored, changed, newer: changed && edit.over !== stored };
+}
+
+/** The edit once `sent` is stored: gone, or what was typed since. */
+export const afterSave = (edit: FieldEdit, sent: string): FieldEdit =>
+  !edit || edit.value === sent ? null : { value: edit.value, over: sent.trim() };
+
+function NewerNote({ stored }: { stored: string }) {
+  return (
+    <span role="status" className="text-[12px] [overflow-wrap:anywhere] text-yellow">
+      {`Changed elsewhere to: ${stored || '(empty)'}`}
+    </span>
+  );
+}
+
 /** The built-in row's registry address (empty = the master URL nodes use) and namespace (empty = vibemachine). */
-function BuiltinEditor({ row }: { row: Integration }) {
+function BuiltinEditor({ row, missing }: { row: Integration; missing: boolean }) {
   const qc = useQueryClient();
   const ns = typeof row.settings.namespace === 'string' ? row.settings.namespace : '';
-  const [url, setUrl] = useState(row.url ?? '');
-  const [namespace, setNamespace] = useState(ns);
+  // Fields without an edit follow the entry: a save never puts back a value nobody touched here (VM-2646).
+  const [urlEdit, setUrlEdit] = useState<FieldEdit>(null);
+  const [nsEdit, setNsEdit] = useState<FieldEdit>(null);
+  const url = fieldState(urlEdit, row.url ?? '');
+  const namespace = fieldState(nsEdit, ns);
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (sent: { url: string; namespace: string }) =>
       api.ops.patchIntegration(
         {
           params: { ref: row.id },
-          body: { url: url.trim() || null, settings: namespace.trim() ? { namespace: namespace.trim() } : {} },
+          body: {
+            url: sent.url.trim() || null,
+            settings: sent.namespace.trim() ? { namespace: sent.namespace.trim() } : {},
+          },
         },
         { ifVersion: row.version },
       ),
-    onSettled: async () => {
+    // After a refusal too: the entry as it is now is loaded, so the fields show it and Save works again.
+    onSettled: async (_res, err, sent) => {
       await qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
       await qc.invalidateQueries({ queryKey: REGISTRY_USAGE_KEY });
+      if (err) return;
+      setUrlEdit((e) => afterSave(e, sent.url));
+      setNsEdit((e) => afterSave(e, sent.namespace));
     },
   });
-  const changed = url.trim() !== (row.url ?? '') || namespace.trim() !== ns;
+  const changed = url.changed || namespace.changed;
+  const conflict = save.error instanceof ApiError && save.error.code === 'version_conflict';
+  useHoldReload(changed);
   const field = 'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx max-md:h-11';
   return (
-    <div className="mt-2.5 flex max-w-[720px] flex-col gap-2" data-testid="registry-builtin-edit">
+    <div className="mt-2 flex max-w-[720px] flex-col gap-2" data-testid="registry-builtin-edit">
       <label className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-3">
         <span className="text-[12px] text-tx2 md:w-40 md:shrink-0">Address nodes use</span>
         <input
           className={field}
-          value={url}
-          placeholder="the master URL nodes use"
+          value={url.value}
+          placeholder={missing ? 'https://192.0.2.10:3100' : 'the master URL nodes use'}
+          aria-describedby={missing ? 'registry-no-address' : undefined}
           aria-label="Built-in registry address"
-          onChange={(e) => setUrl(e.target.value)}
+          onChange={(e) => setUrlEdit(typed(urlEdit, e.target.value, row.url ?? ''))}
         />
       </label>
+      {missing ? (
+        <p id="registry-no-address" className="text-[12px] text-red md:pl-[172px]">
+          No address yet. Enter the address your nodes use to reach this master.
+        </p>
+      ) : null}
+      {url.newer ? <NewerNote stored={row.url ?? ''} /> : null}
       <label className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-3">
         <span className="text-[12px] text-tx2 md:w-40 md:shrink-0">Namespace</span>
         <input
           className={field}
-          value={namespace}
+          value={namespace.value}
           placeholder="vibemachine"
           aria-label="Built-in registry namespace"
-          onChange={(e) => setNamespace(e.target.value)}
+          onChange={(e) => setNsEdit(typed(nsEdit, e.target.value, ns))}
         />
       </label>
+      {namespace.newer ? <NewerNote stored={ns} /> : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={!changed || save.isPending} onClick={() => save.mutate()}>
+        <Button
+          disabled={!changed || save.isPending}
+          onClick={() => save.mutate({ url: url.value, namespace: namespace.value })}
+        >
           {save.isPending ? 'Saving…' : 'Save address'}
         </Button>
         {save.error ? (
           <span className="text-[12px] text-red" role="alert">
-            {errorMessage(save.error)}
+            {conflict
+              ? 'Not saved: the registry was changed elsewhere. The fields show it as it is now; check them and save again.'
+              : errorMessage(save.error)}
           </span>
         ) : null}
       </div>
@@ -421,7 +574,7 @@ function RegistryTest({ project, dirty }: { project?: string | undefined; dirty:
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-tx3">
             <Pill tone={VERDICT[r.verdict].tone}>{VERDICT[r.verdict].label}</Pill>
             <span title={fullTime(r.at)}>
-              {`${secs(r.ms)} · ${ago(r.at)} · ${r.node_name} · ${r.source} setting · ${VERDICT[r.verdict].note}`}
+              {`${secs(r.ms)} · ${ago(r.at)} · ${r.node_name} · ${PROVENANCE_WORD[r.source]} setting · ${VERDICT[r.verdict].note}`}
             </span>
           </div>
         </>

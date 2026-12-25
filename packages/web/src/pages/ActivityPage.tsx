@@ -5,13 +5,26 @@
  */
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
-import type { ActivityEvent, Project } from '@vibem/shared';
-import { useMemo, useState } from 'react';
+import { activityEntityIds, type ActivityEntry, type ActivityEvent, type Project } from '@vibem/shared';
+import { useMemo } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { actorLabel, clock, dayLabel, fullTime, readableSummary, shortId, splitIds } from '../ui/format.js';
-import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
-import { useProjectMap, useProjects } from '../ui/projects.js';
+import {
+  Card,
+  CardHeader,
+  Chip,
+  EmptyState,
+  ErrorLine,
+  LoadError,
+  Note,
+  Pill,
+  QueryRefreshError,
+  toneVar,
+  type Tone,
+} from '../ui/kit.js';
+import { useGoneProjectName, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
 import { useNodeList } from './NodesPage.js';
@@ -47,6 +60,27 @@ const DOMAIN_OF_PREFIX: Record<string, ActivityDomain> = {
 export function activityDomain(type: string): ActivityDomain {
   return DOMAIN_OF_PREFIX[type.split('.')[0] ?? ''] ?? 'other';
 }
+
+const TYPE_WORD: Record<string, string> = {
+  tasks: 'task',
+  config: 'settings',
+  preferences: 'settings',
+  auth: 'sign-in',
+  doctor: 'self-test',
+  tools: 'tool',
+  packages: 'package',
+  git_provider: 'git',
+  chat_request: 'chat',
+};
+
+/** An event's type as a word (VM-2748): `preferences.changed` → settings; the raw type is its tooltip. */
+export function activityWord(type: string): string {
+  const prefix = type.split('.')[0] ?? type;
+  return TYPE_WORD[prefix] ?? prefix.replaceAll('_', ' ');
+}
+
+/** Whether a row names its actor (VM-2748): the owner and the system go without saying; the time's tooltip has them. */
+export const namesActor = (actor: string) => actor !== 'owner' && actor !== 'system';
 
 /** Type-filter chips: label and the type prefixes sent as `?type=` (a comma list of types or prefixes). */
 export const ACTIVITY_GROUPS = [
@@ -133,15 +167,17 @@ export function activityTone(ev: Pick<ActivityEvent, 'type' | 'summary' | 'data'
  * `/activity/jobs?job=<id>`; node events → `/nodes/<id>`; runs → `/projects/<slug>/runs/<run_id>`; tasks →
  * `/projects/<slug>/board?task=<task_id>`; milestones → `/projects/<slug>/milestones?m=<id>`; project events →
  * `/projects/<slug>`; pipeline events → their pipeline run; integration events → the integrations tab of their kind. Project-scoped links need the project slug.
+ * No link to what is gone (VM-2546): the entry's `gone` names a deleted task, run or milestone, `nodes` the known nodes.
  */
 export function activityLink(
-  ev: Pick<ActivityEvent, 'type' | 'data' | 'run_id' | 'task_id'> & {
+  ev: Pick<ActivityEntry, 'type' | 'data' | 'run_id' | 'task_id' | 'gone'> & {
     node_id?: string | null | undefined;
     project_id?: string | null | undefined;
   },
   slug?: string,
   /** The project is the master's internal one: its runs are the Controller's (task 419). */
   internal = false,
+  nodes?: ReadonlySet<string>,
 ): { href: string; label: string } | null {
   const domain = activityDomain(ev.type);
   const prefix = ev.type.split('.')[0];
@@ -187,25 +223,25 @@ export function activityLink(
   if (internal && ev.run_id) return { href: '/controller', label: 'controller' };
   if (prefix === 'node' && !ev.run_id) {
     const id = ev.node_id ?? str(ev.data['node_id']);
-    if (id && ev.type !== 'node.removed') return { href: `/nodes/${encodeURIComponent(id)}`, label: 'node' };
+    if (id && ev.type !== 'node.removed' && (!nodes || nodes.has(id)))
+      return { href: `/nodes/${encodeURIComponent(id)}`, label: 'node' };
   }
   if (!slug || internal) return null;
   const base = `/projects/${encodeURIComponent(slug)}`;
   if (ev.run_id) {
+    if (ev.gone?.includes('run')) return null;
     // Controller sessions and chats open where they are talked to (task 435); other runs on their run page.
     const mode = runMode(ev.data);
     if (mode === 'controller') return { href: `${base}/controller`, label: 'controller' };
     if (mode === 'chat') return { href: `${base}/chats/${encodeURIComponent(ev.run_id)}`, label: 'chat' };
     return { href: `${base}/runs/${encodeURIComponent(ev.run_id)}`, label: 'run' };
   }
-  const taskId = ev.task_id ?? (domain === 'task' ? str(ev.data['task_id']) : undefined);
+  const { task: taskId, milestone } = activityEntityIds(ev);
+  if (taskId && (ev.type === 'task.deleted' || ev.gone?.includes('task'))) return null;
   if (taskId) return { href: `${base}/board?task=${encodeURIComponent(taskId)}`, label: 'task' };
-  if (prefix === 'milestone' && ev.type !== 'milestone.deleted') {
-    const m = ev.data['milestone'];
-    const id =
-      str(ev.data['id']) ?? (m && typeof m === 'object' ? str((m as Record<string, unknown>)['id']) : undefined);
+  if (prefix === 'milestone' && ev.type !== 'milestone.deleted' && !ev.gone?.includes('milestone')) {
     return {
-      href: `${base}/board?view=milestones${id ? `&m=${encodeURIComponent(id)}` : ''}`,
+      href: `${base}/board?view=milestones${milestone ? `&m=${encodeURIComponent(milestone)}` : ''}`,
       label: 'milestone',
     };
   }
@@ -243,6 +279,10 @@ export interface ActivityFilter {
   projectId?: string | undefined;
   /** Type prefixes (`task`, `run`, …); empty = every type. */
   types?: readonly string[] | undefined;
+  /** Type prefixes left out. */
+  without?: readonly string[] | undefined;
+  /** Job kinds left out, except failed jobs. */
+  withoutJobs?: readonly string[] | undefined;
   /** Actor or actor kind (`owner`, `controller`, `run:<id>`, …; task 385). */
   actor?: string | undefined;
   /** Only events at or after this time (ISO). */
@@ -278,6 +318,27 @@ export function rangeSince(id: ActivityRangeId, now = Date.now()): string | unde
   return new Date(Math.floor((now - hours * 3_600_000) / 60_000) * 60_000).toISOString();
 }
 
+/** The page's filters; empty = any. They live in the address (VM-2545), so a reload and Back keep them. */
+export interface ActivityFilters {
+  type: ActivityGroupId;
+  /** Slug (or id) of a project. */
+  project: string;
+  actor: string;
+  range: ActivityRangeId;
+}
+
+/** The filters an address names: `?type=task&project=shop&actor=owner&range=7d`; values the page has not are any. */
+export function activityFilters(params: URLSearchParams): ActivityFilters {
+  const known = <T extends string>(list: readonly { id: T }[], name: string, any: T): T =>
+    list.find((x) => x.id === params.get(name))?.id ?? any;
+  return {
+    type: known(ACTIVITY_GROUPS, 'type', 'all'),
+    project: params.get('project') ?? '',
+    actor: known(ACTIVITY_ACTORS, 'actor', ''),
+    range: known(ACTIVITY_RANGES, 'range', ''),
+  };
+}
+
 /** Query key of a feed; every key starts with `'activity'` so live events refresh it. */
 export function activityKey(f: ActivityFilter) {
   return [
@@ -286,6 +347,8 @@ export function activityKey(f: ActivityFilter) {
     {
       project: f.projectId ?? null,
       type: f.types?.join(',') ?? '',
+      ...(f.without?.length ? { without: f.without.join(',') } : {}),
+      ...(f.withoutJobs?.length ? { without_jobs: f.withoutJobs.join(',') } : {}),
       actor: f.actor ?? '',
       since: f.since ?? '',
       limit: f.limit,
@@ -293,7 +356,7 @@ export function activityKey(f: ActivityFilter) {
   ] as const;
 }
 
-type ActivityPage = { items: ActivityEvent[]; next_cursor?: string | null };
+type ActivityPage = { items: ActivityEntry[]; next_cursor?: string | null };
 export type ActivityPages = InfiniteData<ActivityPage, string | undefined>;
 
 function useActivity(f: ActivityFilter, paged: boolean) {
@@ -304,6 +367,8 @@ function useActivity(f: ActivityFilter, paged: boolean) {
       const query: Record<string, string | number> = { limit: f.limit };
       if (f.projectId) query['project'] = f.projectId;
       if (f.types?.length) query['type'] = f.types.join(',');
+      if (f.without?.length) query['without'] = f.without.join(',');
+      if (f.withoutJobs?.length) query['without_jobs'] = f.withoutJobs.join(',');
       if (f.actor) query['actor'] = f.actor;
       if (f.since) query['since'] = f.since;
       if (pageParam) query['cursor'] = pageParam;
@@ -326,7 +391,7 @@ export type EventEntity = { to: EntityRef; exists: boolean };
  * Project-scoped ones need the project's slug; a run of the internal project is the Controller's.
  */
 export function eventEntities(
-  ev: Pick<ActivityEvent, 'type' | 'data' | 'project_id' | 'run_id' | 'task_id' | 'node_id'>,
+  ev: Pick<ActivityEntry, 'type' | 'data' | 'project_id' | 'run_id' | 'task_id' | 'node_id' | 'gone'>,
   project?: Pick<ProjectRef, 'slug' | 'internal'> | undefined,
   nodes?: ReadonlySet<string> | undefined,
 ): Map<string, EventEntity> {
@@ -345,13 +410,17 @@ export function eventEntities(
       project.internal
         ? { kind: 'project', slug: project.slug, internal: true }
         : { kind: 'run', project: project.slug, id: ev.run_id, mode: runMode(ev.data) },
+      !ev.gone?.includes('run'),
     );
   }
   for (const id of [ev.node_id, str(ev.data['node_id'])]) {
     if (id) put(id, { kind: 'node', id }, ev.type !== 'node.removed' && (!nodes || nodes.has(id)));
   }
   const taskId = ev.task_id ?? str(ev.data['task_id']);
-  if (slug && taskId) put(taskId, { kind: 'task', project: slug, key: taskId }, ev.type !== 'task.deleted');
+  if (slug && taskId) {
+    const exists = ev.type !== 'task.deleted' && !ev.gone?.includes('task');
+    put(taskId, { kind: 'task', project: slug, key: taskId }, exists);
+  }
   const jobId = (activityDomain(ev.type) === 'job' ? nested('job') : undefined) ?? str(ev.data['job_id']);
   if (jobId) put(jobId, { kind: 'job', id: jobId });
   const accountId = str(ev.data['account_id']);
@@ -401,15 +470,10 @@ export const SIMPLE_HIDDEN_DOMAINS = [
   'preferences',
 ] as const;
 
-/** Whether simple mode shows an event in Recent activity: not of a system domain. */
-export function shownInSimple(ev: Pick<ActivityEvent, 'type'>): boolean {
-  const domain = ev.type.split('.')[0] ?? '';
-  return !(SIMPLE_HIDDEN_DOMAINS as readonly string[]).includes(domain);
-}
-
 export function ActivityRow({
   ev,
   project,
+  goneProject,
   showProject = true,
   fresh = false,
   nodes,
@@ -417,8 +481,10 @@ export function ActivityRow({
 }: {
   /** Simple mode (VM-2204): no event type chip and no actor; the sentence says it. */
   simple?: boolean;
-  ev: ActivityEvent;
+  ev: ActivityEntry;
   project?: ProjectRef | undefined;
+  /** The name of the event's project when it is not listed: in the trash or deleted (VM-2546). */
+  goneProject?: string | undefined;
   showProject?: boolean;
   /** Arrived live: fades in (VM-691). */
   fresh?: boolean;
@@ -427,28 +493,39 @@ export function ActivityRow({
 }) {
   const tone = activityTone(ev);
   const danger = isDanger(ev);
-  const link = activityLink(ev, project?.slug, project?.internal === true);
+  const link = activityLink(ev, project?.slug, project?.internal === true, nodes);
   const entities = eventEntities(ev, project, nodes);
   const actor = actorEntity(ev.actor, project, ev.actor === `run:${ev.run_id}` ? runMode(ev.data) : undefined);
   const actorExists = actor?.kind !== 'node' || !nodes || nodes.has(actor.id);
-  // One-line row only from a 1024 px container (VM-383): narrower, the fixed columns left the text ~215 px and a
-  // wider screen made rows taller than the stacked layout; at 1024 px the text keeps ~480 px.
+  const actorShown = !simple && namesActor(ev.actor);
+  // One row from a 560 px container (VM-2748: the Dashboard's column has about 600 px). Below 768 px the type is only
+  // the square's tooltip there, so the text keeps the room; narrower than 560 px the parts stack.
   return (
     <li
       {...(link ? rowProps() : {})}
-      className={`${link ? ROW : ''} ${fresh ? 'vm-fade-in' : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @5xl:flex-row @5xl:items-center @5xl:gap-3`}
+      className={`${link ? ROW : ''} ${fresh ? 'vm-fade-in' : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @min-[560px]:flex-row @min-[560px]:items-baseline @min-[560px]:gap-3`}
       data-type={ev.type}
       data-danger={danger ? 'true' : undefined}
     >
-      <div className="flex min-w-0 items-center gap-2 @5xl:shrink-0">
-        <time dateTime={ev.ts} title={fullTime(ev.ts)} className="w-11 shrink-0 font-mono text-[12px] text-tx3">
+      <div className="flex min-w-0 items-center gap-2 @min-[560px]:shrink-0">
+        <time
+          dateTime={ev.ts}
+          title={simple ? fullTime(ev.ts) : `${fullTime(ev.ts)} · ${actorLabel(ev.actor)}`}
+          className="w-11 shrink-0 font-mono text-[12px] text-tx3"
+        >
           {clock(ev.ts)}
         </time>
-        <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: toneVar(tone) }} />
+        <span
+          role="img"
+          aria-label={activityWord(ev.type)}
+          title={simple ? activityWord(ev.type) : ev.type}
+          className="size-2.5 shrink-0 rounded-[3px]"
+          style={{ background: toneVar(tone) }}
+        />
         {simple ? null : (
-          <span className="flex shrink-0 @5xl:w-[136px]">
-            <Pill tone={danger ? 'red' : 'gray'} mono title={ev.type}>
-              <span className="max-w-[120px] truncate">{ev.type}</span>
+          <span className="flex shrink-0 @min-[560px]:hidden @3xl:flex @3xl:w-[92px]">
+            <Pill tone={danger ? 'red' : 'gray'} title={ev.type}>
+              {activityWord(ev.type)}
             </Pill>
           </span>
         )}
@@ -458,12 +535,21 @@ export function ActivityRow({
               to={{ kind: 'project', slug: project.slug, internal: project.internal }}
               quiet
               title={project.name}
-              className="min-w-0 truncate text-[12px] text-tx2 @5xl:w-36 @5xl:shrink-0"
+              className="min-w-0 truncate text-[12px] text-tx2 @min-[560px]:w-24 @min-[560px]:shrink-0 @3xl:w-36"
             >
               {project.name}
             </EntityLink>
+          ) : ev.project_id ? (
+            <span
+              title={goneProject}
+              className="min-w-0 truncate text-[12px] text-tx3 @min-[560px]:w-24 @min-[560px]:shrink-0 @3xl:w-36"
+            >
+              {goneProject}
+            </span>
           ) : (
-            <span className="text-[12px] text-tx3 @max-5xl:hidden @5xl:w-36 @5xl:shrink-0">global</span>
+            <span className="text-[12px] text-tx3 @max-[560px]:hidden @min-[560px]:w-24 @min-[560px]:shrink-0 @3xl:w-36">
+              global
+            </span>
           )
         ) : null}
       </div>
@@ -473,28 +559,38 @@ export function ActivityRow({
       >
         <SummaryText text={readableSummary(ev.summary)} entities={entities} />
       </p>
-      <div className="flex min-w-0 items-center gap-3 text-[12px] @5xl:w-[160px] @5xl:shrink-0 @5xl:justify-end">
-        {simple ? null : (
-          <EntityLink to={actor} exists={actorExists} className="truncate font-mono text-tx3" title={ev.actor}>
-            {actorLabel(ev.actor)}
-          </EntityLink>
-        )}
-        {link ? (
-          <RowLink to={link.href} className="shrink-0 font-semibold text-blue hover:underline">
-            {link.label} →
-          </RowLink>
-        ) : null}
-      </div>
+      {actorShown || link ? (
+        <div className="flex min-w-0 items-center gap-3 text-[12px] @min-[560px]:shrink-0 @min-[560px]:justify-end">
+          {actorShown ? (
+            <EntityLink
+              to={actor}
+              exists={actorExists}
+              className="truncate font-mono text-tx3 @min-[560px]:max-w-[110px]"
+              title={ev.actor}
+            >
+              {actorLabel(ev.actor)}
+            </EntityLink>
+          ) : null}
+          {link ? (
+            <RowLink to={link.href} className="shrink-0 font-semibold text-blue hover:underline">
+              {link.label} →
+            </RowLink>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   );
 }
 
 export interface ActivityFeedProps {
-  /** Restrict to one project (id); its name is then not repeated on every row. */
+  /** Restrict to one project (id or slug); its name is then not repeated on every row. */
   projectId?: string | undefined;
   /** Page size; the compact feed defaults to 8, the page to 100. */
   limit?: number | undefined;
-  /** Dashboard variant: no paging, a one-line empty note instead of the page empty state. */
+  /**
+   * Dashboard variant: no paging, a one-line empty note instead of the page empty state. A failed refresh keeps the
+   * rows without a line of its own: the page around it has many queries and says it once.
+   */
   compact?: boolean | undefined;
   /** Type prefixes to keep (`task`, `run`, …). */
   types?: readonly string[] | undefined;
@@ -503,10 +599,12 @@ export interface ActivityFeedProps {
   /** Set when a filter is active: an empty result then says so and offers this "Clear filters" action (task 401). */
   onClearFilters?: (() => void) | undefined;
   /**
-   * Simple mode's Dashboard feed (VM-2204): system-domain events left out ({@link shownInSimple}), rows without type
-   * chip and actor. It reads a longer page so the filtered feed still fills its `limit`.
+   * Simple mode's Dashboard feed (VM-2204): rows without type chip and actor, system-domain events left out
+   * ({@link SIMPLE_HIDDEN_DOMAINS}) by the master, so any number of them in a row never empties the feed (VM-2505).
    */
   simple?: boolean | undefined;
+  /** Job kinds the master leaves out, except failed jobs (VM-2817: no backups on the Dashboard). */
+  withoutJobs?: readonly string[] | undefined;
 }
 
 /** Day-grouped activity rows for a filter; "Load older" follows the cursor unless `compact`. */
@@ -519,11 +617,17 @@ export function ActivityFeed({
   since,
   onClearFilters,
   simple = false,
+  withoutJobs,
 }: ActivityFeedProps) {
   const shown = limit ?? (compact ? 8 : 100);
-  const filter: ActivityFilter = { projectId, types, actor, since, limit: simple ? Math.max(shown * 4, 40) : shown };
+  const without = simple ? SIMPLE_HIDDEN_DOMAINS : undefined;
+  const filter: ActivityFilter = { projectId, types, without, withoutJobs, actor, since, limit: shown };
   const q = useActivity(filter, !compact);
   const projects = useProjectMap();
+  const goneProject = useGoneProjectName(
+    projects,
+    q.data?.pages.flatMap((p) => p.items.map((ev) => ev.project_id)),
+  );
   const nodeList = useNodeList();
   const nodes = useMemo(() => (nodeList.data ? new Set(nodeList.data.map((n) => n.id)) : undefined), [nodeList.data]);
   // An event arriving while the pointer is over the feed waits behind "n new" and fades in (VM-691).
@@ -534,13 +638,18 @@ export function ActivityFeed({
   );
 
   if (q.isPending) return <Note>Loading activity…</Note>;
-  if (q.isError) return <Note tone="red">Could not load activity: {errorMessage(q.error)}</Note>;
-  const events = simple ? live.items.filter(shownInSimple).slice(0, compact ? shown : undefined) : live.items;
+  if (!q.data) {
+    return <LoadError what="activity" error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />;
+  }
+  // A failed refresh keeps the rows (VM-2914); a failed "Load older" says so at its button.
+  const failed = compact || q.isFetchNextPageError ? null : <QueryRefreshError what="the activity" q={q} />;
+  const events = live.items;
   if (events.length === 0) {
     return compact ? (
       <Note>No activity yet.</Note>
     ) : (
       <div className="px-4 pb-6">
+        {failed}
         {onClearFilters ? (
           <EmptyState title="No activity matches these filters">
             <button type="button" className="text-blue hover:underline" onClick={onClearFilters}>
@@ -557,6 +666,7 @@ export function ActivityFeed({
   }
   return (
     <div className="relative min-w-0" {...live.hoverProps}>
+      {failed}
       <HeldItems count={live.held} onShow={live.release} />
       {groupByDay(events).map((g) => (
         <section key={g.day} aria-label={g.day} className="min-w-0">
@@ -569,6 +679,7 @@ export function ActivityFeed({
                 key={ev.id}
                 ev={ev}
                 project={ev.project_id ? projects.get(ev.project_id) : undefined}
+                goneProject={ev.project_id ? goneProject(ev.project_id) : undefined}
                 showProject={!projectId}
                 fresh={live.fresh(ev.id)}
                 nodes={nodes}
@@ -579,14 +690,17 @@ export function ActivityFeed({
         </section>
       ))}
       {!compact && q.hasNextPage ? (
-        <div className="border-t border-bd px-4 py-3 text-center">
+        <div className="flex flex-col items-center gap-2 border-t border-bd px-4 py-3">
+          {q.isFetchNextPageError ? (
+            <ErrorLine>{`Could not load older activity: ${errorMessage(q.error)}`}</ErrorLine>
+          ) : null}
           <button
             type="button"
             onClick={() => void q.fetchNextPage()}
             disabled={q.isFetchingNextPage}
             className="h-9 rounded-md border border-bd px-4 text-[13px] text-tx2 hover:bg-s2 disabled:opacity-60"
           >
-            {q.isFetchingNextPage ? 'Loading…' : 'Load older'}
+            {q.isFetchingNextPage ? 'Loading…' : q.isFetchNextPageError ? 'Retry' : 'Load older'}
           </button>
         </div>
       ) : null}
@@ -595,20 +709,27 @@ export function ActivityFeed({
 }
 
 export function ActivityPage() {
-  const [group, setGroup] = useState<ActivityGroupId>('all');
-  const [projectId, setProjectId] = useState('');
-  const [actor, setActor] = useState('');
-  const [range, setRange] = useState<ActivityRangeId>('');
-  const projects = useProjects();
+  const [params, setParams] = useLiveSearchParams();
+  const { type: group, project, actor, range } = activityFilters(params);
+  // Replaced, not pushed: Back leaves the page, not one filter after the other (as on Jobs).
+  const set = (values: Partial<ActivityFilters>) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [k, v] of Object.entries(values)) {
+          if (v && v !== 'all') next.set(k, v);
+          else next.delete(k);
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  const projects = useProjects().data ?? [];
+  const picked = projects.find((p) => p.slug === project || p.id === project);
   const types = ACTIVITY_GROUPS.find((g) => g.id === group)?.types ?? [];
   const since = useMemo(() => rangeSince(range), [range]);
-  const filtered = Boolean(projectId || actor || range || group !== 'all');
-  const clearFilters = () => {
-    setGroup('all');
-    setProjectId('');
-    setActor('');
-    setRange('');
-  };
+  const filtered = Boolean(project || actor || range || group !== 'all');
+  const clearFilters = () => set({ type: 'all', project: '', actor: '', range: '' });
   const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11 max-md:flex-1';
 
   return (
@@ -616,7 +737,7 @@ export function ActivityPage() {
       <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-center">
         <div className="-mx-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto px-1 py-0.5" role="group" aria-label="Type">
           {ACTIVITY_GROUPS.map((g) => (
-            <Chip key={g.id} active={group === g.id} onClick={() => setGroup(g.id)}>
+            <Chip key={g.id} active={group === g.id} onClick={() => set({ type: g.id })}>
               {g.label}
             </Chip>
           ))}
@@ -625,18 +746,20 @@ export function ActivityPage() {
       <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Filters">
         <select
           aria-label="Project"
-          value={projectId}
-          onChange={(e) => setProjectId(e.target.value)}
+          value={picked?.slug ?? project}
+          onChange={(e) => set({ project: e.target.value })}
           className={`${select} max-md:basis-full md:max-w-[220px]`}
         >
           <option value="">All projects</option>
-          {(projects.data ?? []).map((p) => (
-            <option key={p.id} value={p.id}>
+          {/* The address names a project the list has not (yet): the select says which one filters. */}
+          {project && !picked ? <option value={project}>{project}</option> : null}
+          {projects.map((p) => (
+            <option key={p.id} value={p.slug}>
               {p.name}
             </option>
           ))}
         </select>
-        <select aria-label="Actor" value={actor} onChange={(e) => setActor(e.target.value)} className={select}>
+        <select aria-label="Actor" value={actor} onChange={(e) => set({ actor: e.target.value })} className={select}>
           {ACTIVITY_ACTORS.map((a) => (
             <option key={a.id} value={a.id}>
               {a.label}
@@ -646,7 +769,7 @@ export function ActivityPage() {
         <select
           aria-label="Time range"
           value={range}
-          onChange={(e) => setRange(e.target.value as ActivityRangeId)}
+          onChange={(e) => set({ range: e.target.value as ActivityRangeId })}
           className={select}
         >
           {ACTIVITY_RANGES.map((r) => (
@@ -665,8 +788,9 @@ export function ActivityPage() {
           </button>
         ) : null}
       </div>
-      {/* Phones: clip with a margin so the 44 px hit areas of the edge links stay whole (VM-367). */}
-      <Card className="overflow-hidden max-md:overflow-clip max-md:[overflow-clip-margin:22px]">
+      {/* Clip, not hidden: the refresh line sticks to the page (VM-2914). Phones: with a margin so the 44 px hit areas of
+          the edge links stay whole (VM-367). */}
+      <Card className="overflow-clip max-md:[overflow-clip-margin:22px]">
         <CardHeader
           title="Activity"
           right={
@@ -675,7 +799,7 @@ export function ActivityPage() {
           }
         />
         <ActivityFeed
-          projectId={projectId || undefined}
+          projectId={project || undefined}
           types={types}
           actor={actor || undefined}
           since={since}

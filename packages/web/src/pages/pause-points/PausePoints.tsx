@@ -6,15 +6,23 @@
  *
  * Pause after cycle (task VM-945): a pending `cycle` point means the project drains — {@link DrainingLine} under the
  * header says so with what it still waits for and a Cancel (resume) action; the pending-points list skips it.
+ *
+ * Expert mode (VM-2846): a point with focus takes tasks that may still run (`allow`), and Pause after cycle first asks
+ * what happens to fixes the tests ask for (`fixups`); both lines under the header say what may still run.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { PausePoint, PausePointCreate, Task } from '@vibem/shared';
+import type { CycleFixups, PausePoint, PausePointCreate, Task } from '@vibem/shared';
 import { Hourglass, PauseCircle, X } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
-import { Button, Dialog, Segmented } from '../controls.js';
+import { useMe } from '../../auth/AuthGate.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { ExpertOnly, useKitMode } from '../../ui/simple.js';
+import { Button, Dialog, INPUT, Segmented } from '../controls.js';
+import { NOT_ALLOWED } from '../settings/CheckAction.js';
+import { useSimple } from '../../ui/uiMode.js';
+import { boardKey, loadBoard, pauseAfterLabel } from '../board/model.js';
 
 export const pausePointsKey = (projectId: string) => ['pause_point', projectId] as const;
 
@@ -72,13 +80,172 @@ export function usePauseAfterCycle(projectId: string, onDone?: () => void) {
   const invalidate = useInvalidate(projectId);
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => api.ops.createPausePoint({ params: { id: projectId }, body: { after_cycle: true } }),
+    mutationFn: (fixups?: CycleFixups) =>
+      api.ops.createPausePoint({
+        params: { id: projectId },
+        body: { after_cycle: true, ...(fixups ? { fixups } : {}) },
+      }),
     onSuccess: () => {
       invalidate();
       void client.invalidateQueries({ queryKey: ['projects'] });
       onDone?.();
     },
   });
+}
+
+/** Expert mode's question before Pause after cycle (VM-2846): what happens to tasks a test run sends back. */
+export function PauseAfterCycleDialog({
+  pending,
+  error,
+  onPause,
+  onClose,
+}: {
+  pending: boolean;
+  error: unknown;
+  onPause: (fixups: CycleFixups) => void;
+  onClose: () => void;
+}) {
+  const refused = usePauseRefusal();
+  const [fixups, setFixups] = useState<CycleFixups>('leave');
+  const choice = (value: CycleFixups, label: string, hint: string) => (
+    <label className="flex items-start gap-2 max-md:min-h-11">
+      <input
+        type="radio"
+        name="cycle-fixups"
+        className="mt-1"
+        checked={fixups === value}
+        disabled={refused !== null}
+        onChange={() => setFixups(value)}
+      />
+      <span className="min-w-0">
+        <span className="block text-tx">{label}</span>
+        <span className="block text-[12px] text-tx3">{hint}</span>
+      </span>
+    </label>
+  );
+  return (
+    <Dialog
+      title="Pause after cycle"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={pending || refused !== null} onClick={() => onPause(fixups)}>
+            Pause after cycle
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p>No new tasks start. The project pauses when the work in flight is merged and tested.</p>
+        <fieldset className="flex min-w-0 flex-col gap-2">
+          <legend className="mb-1.5 text-[12px] text-tx3">When a test run sends a task back for fixes</legend>
+          {choice('leave', 'Leave it for after the pause', 'The task waits in ready; the pause comes sooner.')}
+          {choice('include', 'Fix it before the pause', 'Dev runs may still take the tasks of this cycle.')}
+        </fieldset>
+        {refused ? <p className="text-[12px] text-tx2">{refused}</p> : null}
+        {error ? <ErrorLine>{errorMessage(error)}</ErrorLine> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+/** Why the reader may not set a pause point; null when they may (the master has the last word). */
+function usePauseRefusal(): string | null {
+  const me = useMe().data;
+  return me && me.scope !== 'owner' ? NOT_ALLOWED : null;
+}
+
+/** The project's tasks (the board's query, one cache), for names of the tasks that may still run. */
+function useBoardTasks(projectId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: boardKey(projectId),
+    queryFn: ({ signal }) => loadBoard(projectId, undefined, signal),
+    enabled,
+  });
+}
+
+/** `PausePointCreate.allow` takes at most this many. */
+const ALLOW_MAX = 50;
+
+/** Tasks a focus may let through besides its own: open ones, not the target nor the milestone's, not chosen yet. */
+export function allowable(tasks: readonly Task[], target: PauseTarget, chosen: readonly string[]): Task[] {
+  return tasks.filter(
+    (t) =>
+      !['done', 'verified', 'cancelled'].includes(t.status) &&
+      !chosen.includes(t.key) &&
+      (target.kind === 'task' ? t.id !== target.id : t.milestone_id !== target.id),
+  );
+}
+
+/** "VM-1, VM-2 and 3 more": the tasks a point lets through, by key; ids of deleted or unknown tasks only count. */
+export function allowText(allow: readonly string[], tasks: readonly Pick<Task, 'id' | 'key'>[]): string {
+  const keys = allow.flatMap((id) => tasks.find((t) => t.id === id)?.key ?? []);
+  const shown = keys.slice(0, 6);
+  const rest = allow.length - shown.length;
+  if (shown.length === 0) return rest === 1 ? '1 other task' : `${rest} other tasks`;
+  return `${shown.join(', ')}${rest ? ` and ${rest} more` : ''}`;
+}
+
+export function AllowPicker({
+  projectId,
+  target,
+  value,
+  onChange,
+}: {
+  projectId: string;
+  target: PauseTarget;
+  value: string[];
+  onChange: (keys: string[]) => void;
+}) {
+  const id = useId();
+  const tasks = useBoardTasks(projectId, true);
+  const offered = allowable(tasks.data ?? [], target, value);
+  const full = value.length >= ALLOW_MAX;
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5 pl-6 max-md:pl-0">
+      <label htmlFor={id} className="text-[12px] text-tx3">
+        May also run
+      </label>
+      {value.length ? (
+        <ul aria-label="Tasks that may still run" className="flex min-w-0 flex-wrap gap-1.5">
+          {value.map((key) => (
+            <li key={key} className="max-w-full">
+              <Button label={`Remove ${key}`} onClick={() => onChange(value.filter((k) => k !== key))}>
+                <span className="font-mono">{key}</span>
+                <X size={12} aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <select
+        id={id}
+        className={INPUT}
+        value=""
+        disabled={full || offered.length === 0}
+        onChange={(e) => e.target.value && onChange([...value, e.target.value])}
+      >
+        <option value="">
+          {full
+            ? `At most ${ALLOW_MAX} tasks`
+            : offered.length
+              ? 'Add a task…'
+              : tasks.isPending
+                ? 'Loading tasks…'
+                : tasks.error
+                  ? 'The tasks could not be loaded'
+                  : 'No other open task'}
+        </option>
+        {offered.map((t) => (
+          <option key={t.id} value={t.key}>
+            {`${t.key} · ${t.title}`}
+          </option>
+        ))}
+      </select>
+      {tasks.error && !tasks.data ? <ErrorLine>{errorMessage(tasks.error)}</ErrorLine> : null}
+    </div>
+  );
 }
 
 export type PauseTarget =
@@ -155,6 +322,7 @@ export function PauseAfter({ projectId, target }: { projectId: string; target: P
   );
 }
 
+/** `target` = a task: simple mode repeats the words of its menu entry, Stop after this task (VM-2509). */
 export function PauseAfterDialog({
   projectId,
   target,
@@ -167,13 +335,16 @@ export function PauseAfterDialog({
   const invalidate = useInvalidate(projectId);
   const [on, setOn] = useState<'done' | 'review'>('done');
   const [focus, setFocus] = useState(false);
+  const [allow, setAllow] = useState<string[]>([]);
   const [recurring, setRecurring] = useState(false);
+  const expert = useKitMode() !== 'simple';
+  const refused = usePauseRefusal();
   const add = useMutation({
     mutationFn: () => {
+      // Without focus everything may run: chosen tasks are kept in the form, not sent.
+      const rest = { focus, recurring, ...(focus && allow.length ? { allow } : {}) };
       const body: PausePointCreate =
-        target.kind === 'task'
-          ? { after_tasks: [target.key], on, focus, recurring }
-          : { after_milestone: target.key, focus, recurring };
+        target.kind === 'task' ? { after_tasks: [target.key], on, ...rest } : { after_milestone: target.key, ...rest };
       return api.ops.createPausePoint({ params: { id: projectId }, body });
     },
     onSuccess: () => {
@@ -181,16 +352,17 @@ export function PauseAfterDialog({
       onClose();
     },
   });
+  const stop = useSimple() && target.kind === 'task';
   const what = target.kind === 'task' ? target.key : `milestone ${target.key}`;
   return (
     <Dialog
-      title={`Pause after ${what}`}
+      title={`${stop ? 'Stop' : 'Pause'} after ${what}`}
       onClose={onClose}
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={add.isPending} onClick={() => add.mutate()}>
-            Add pause point
+          <Button kind="primary" disabled={add.isPending || refused !== null} onClick={() => add.mutate()}>
+            {stop ? pauseAfterLabel('simple') : 'Add pause point'}
           </Button>
         </>
       }
@@ -200,7 +372,8 @@ export function PauseAfterDialog({
           {target.kind === 'task'
             ? `The project pauses when ${target.key} reaches ${on}.`
             : `The project pauses when every task of ${target.key} is done.`}{' '}
-          A running run finishes its own tasks but takes no new one, and the inbox asks you to check and resume.
+          A running run finishes its own tasks but takes no new one, and {expert ? 'the inbox' : 'Needs me'} asks you to
+          check and resume.
         </p>
         {target.kind === 'task' ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -217,6 +390,9 @@ export function PauseAfterDialog({
           />
           <span>Focus: until then runs get only {target.kind === 'task' ? 'this task' : "this milestone's tasks"}</span>
         </label>
+        {focus && expert ? (
+          <AllowPicker projectId={projectId} target={target} value={allow} onChange={setAllow} />
+        ) : null}
         <label className="flex items-start gap-2 max-md:min-h-11 max-md:items-center">
           <input
             type="checkbox"
@@ -226,6 +402,7 @@ export function PauseAfterDialog({
           />
           <span>Every time it happens, not just once</span>
         </label>
+        {refused ? <p className="text-[12px] text-tx2">{refused}</p> : null}
         {add.error ? <ErrorLine>{errorMessage(add.error)}</ErrorLine> : null}
       </div>
     </Dialog>
@@ -237,6 +414,9 @@ export function PendingPausePoints({ projectId }: { projectId: string }) {
   const q = usePausePoints(projectId);
   const remove = useRemovePoint(projectId);
   const pending = (q.data ?? []).filter((p) => isPending(p) && !isDraining(p));
+  const expert = useKitMode() !== 'simple';
+  const lets = (p: PausePoint) => expert && p.focus && p.allow.length > 0;
+  const tasks = useBoardTasks(projectId, pending.some(lets));
   if (pending.length === 0) return null;
   return (
     <div
@@ -253,6 +433,11 @@ export function PendingPausePoints({ projectId }: { projectId: string }) {
           >
             <span className="min-w-0 break-words">{p.label}</span>
             {p.focus ? <span className="shrink-0 text-[11px] font-semibold text-yellow">focus</span> : null}
+            {lets(p) ? (
+              <span className="min-w-0 text-[11px] break-words text-tx3">
+                {`may still run: ${allowText(p.allow, tasks.data ?? [])}`}
+              </span>
+            ) : null}
             {p.recurring ? <span className="shrink-0 text-[11px] text-tx3">every time</span> : null}
             <button
               type="button"
@@ -322,6 +507,16 @@ export function DrainingLine({ projectId }: { projectId: string }) {
       ) : (
         <span className="w-full text-tx3">Nothing left in flight: pausing.</span>
       )}
+      {point.trigger.kind === 'cycle' ? (
+        <ExpertOnly>
+          <span className="w-full min-w-0 break-words text-tx3">
+            <span className="font-semibold text-tx2">May still start: </span>
+            {point.trigger.fixups === 'include'
+              ? 'merges, tests and fixes of this cycle’s tasks'
+              : 'merges and tests; fixes wait until after the pause'}
+          </span>
+        </ExpertOnly>
+      ) : null}
       {cancel.error ? (
         <span role="alert" className="w-full text-red">
           {errorMessage(cancel.error)}

@@ -9,9 +9,9 @@ import { describe, expect, it } from 'vitest';
 import { INTEGRATIONS_KEY } from '../integrations/query.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
-import { rowsOf } from '../../ui/config.js';
-import { GLOBAL_CONFIG_KEY, GlobalSettings } from './GlobalSettings.js';
-import { NotificationTableCard } from './NotificationsSettings.js';
+import { rowsOf, type PendingEdit } from '../../ui/config.js';
+import { ConfigGroup, GLOBAL_CONFIG_KEY, GlobalSettings } from './GlobalSettings.js';
+import { NotificationsLine, NotificationTableCard, tablePlacement } from './NotificationsSettings.js';
 
 const noEditing: ConfigEditing = {
   pending: new Map(),
@@ -243,5 +243,57 @@ describe('NotificationTableCard in simple mode (VM-2206)', () => {
     expect(events(main(simple))).toContain('node_offline');
     expect(main(simple)).toContain('Approve from here');
     expect(events(simple.slice(simple.indexOf('More events')))).not.toContain('node_offline');
+  });
+
+  it('the lists keep their order while the page is edited; a save or the next visit sorts anew (VM-2729)', () => {
+    const tick = new Map<string, PendingEdit>([
+      ['notifications.routes.node_offline', { kind: 'set', value: ['webpush'] }],
+    ]);
+    const before = rowsOf(doc({}));
+    const opened = tablePlacement(null, before, new Map());
+    expect(tablePlacement(opened, before, tick)).toBe(opened);
+    // A refetch with the same values is no save.
+    expect(tablePlacement(opened, rowsOf(doc({})), tick)).toBe(opened);
+    const saved = tablePlacement(opened, rowsOf(doc({ node_offline: ['webpush'] })), new Map());
+    expect(saved).not.toBe(opened);
+    // The next visit with the tick still unsaved lists it as in use.
+    expect(tablePlacement(null, before, tick).pending).toBe(tick);
+    const { simple } = renderBothModes(
+      <NotificationTableCard rows={before} editing={{ ...noEditing, pending: tick }} />,
+      {
+        seed: (c) => c.setQueryData(INTEGRATIONS_KEY, []),
+      },
+    );
+    expect(events(main(simple))).toContain('node_offline');
+  });
+});
+
+describe('the Notifications line of Settings › General (VM-2804)', () => {
+  const line = (routes: Record<string, string[]>, integrations: Integration[]) => {
+    const { expert } = renderBothModes(<NotificationsLine rows={rowsOf(doc(routes))} editing={noEditing} />, {
+      seed: (c) => c.setQueryData(INTEGRATIONS_KEY, integrations),
+    });
+    expect(expert).toContain('href="/settings/notifications"');
+    return expert.replace(/<!-- -->/g, '').replace(/<[^>]+>/g, '');
+  };
+
+  it('names the channels an event is ticked for and that are set up', () => {
+    const ntfy = row('ntfy', { source: 'migrated' });
+    expect(line({ run_failed: ['webpush'], digest: ['ntfy'] }, [ntfy])).toContain('Notifications: web push and ntfy');
+    // Set up but ticked nowhere, or ticked but not set up: nothing is sent through it.
+    expect(line({ run_failed: ['webpush'] }, [ntfy])).toContain('Notifications: web pushChange');
+    expect(line({ run_failed: ['webpush', 'telegram'] }, [])).toContain('Notifications: web pushChange');
+    expect(line({}, [ntfy])).toContain('Notifications: nothing is sent');
+  });
+});
+
+describe('Reports and alerts (VM-2804)', () => {
+  it('no Explain card beside the settings', () => {
+    const { expert } = renderBothModes(
+      <ConfigGroup rows={rowsOf(doc({}))} editing={noEditing} keyName="notifications" title="Reports and alerts" />,
+    );
+    expect(expert).toContain('Reports and alerts');
+    expect(expert).not.toContain('Select a key to see');
+    expect(expert).not.toContain('Global overrides apply');
   });
 });

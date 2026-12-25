@@ -11,6 +11,7 @@ import { nextModeKey } from '../ui/phase.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { ProjectSchedulerLine, SCHEDULER_KEY, workingTaskId } from '../ui/scheduler.js';
 import { RUNS_OVERVIEW_KEY } from '../ui/slots.js';
+import { boardKey } from './board/model.js';
 import { pauseChoices } from './pause-points/PausePoints.js';
 import { projectKey, ProjectPage } from './ProjectPage.js';
 
@@ -67,24 +68,40 @@ function page(project: Project, seed: (c: QueryClient) => void = () => undefined
 }
 
 describe('project header (VM-2198)', () => {
-  it('simple mode leaves out the meta line, the active pill and the phase line; expert keeps them', () => {
-    const phase = {
-      phase: { current: 'dev', dev_since: new Date(Date.now() - 35 * 60_000).toISOString(), max_hours: 4 },
-      reason: 'dev phase: more dev work',
-    };
-    const { simple, expert } = page(shop, (c) => c.setQueryData(nextModeKey(shop.id), phase));
-    expect(expert).toContain('data-testid="project-meta"');
-    expect(text(expert)).toContain('shop · prio 0');
-    expect(expert).toContain('>active</span>');
-    expect(expert).toContain('data-testid="project-phase-line"');
+  const phase = {
+    phase: { current: 'dev', dev_since: new Date(Date.now() - 36 * 60_000).toISOString(), max_hours: 4 },
+    reason: 'dev phase: more dev work',
+  };
+  const headline = (html: string) => /<button[^>]*data-testid="project-headline"[^>]*>/.exec(html)?.[0] ?? '';
 
-    expect(simple).not.toContain('data-testid="project-meta"');
-    expect(text(simple)).not.toContain('prio 0');
-    expect(simple).not.toContain('>active</span>');
-    expect(simple).not.toContain('data-testid="project-phase-line"');
-    // The name and the actions stay.
-    expect(simple).toContain('>Shop</h2>');
-    expect(text(simple)).toContain('Run now');
+  it('is one row in both modes: no name, slug, priority or active pill, one status line (VM-2756)', () => {
+    const { simple, expert } = page(shop, (c) => {
+      c.setQueryData(nextModeKey(shop.id), phase);
+      c.setQueryData(SCHEDULER_KEY, scheduler('running', 'dev run'));
+      c.setQueryData(RUNS_OVERVIEW_KEY, [run]);
+      c.setQueryData(['tasks', 'by-id', 'T1'], task);
+    });
+    for (const html of [simple, expert]) {
+      expect(html).not.toContain('>Shop</h2>');
+      expect(text(html)).not.toContain('prio 0');
+      expect(html).not.toContain('>active</span>');
+      // The rest opens on a click.
+      expect(html.match(/data-testid="project-headline"/g)).toHaveLength(1);
+      expect(headline(html)).toContain('aria-expanded="false"');
+      expect(html).not.toContain('data-testid="project-scheduler-line"');
+      expect(html).not.toContain('data-testid="project-phase-line"');
+      expect(text(html)).toContain('Run now');
+    }
+    expect(text(expert)).toContain('Dev run on SH-1 · 36 min of 4 h dev phase');
+    expect(text(simple)).toContain('Working on SH-1 Checkout page');
+    expect(text(simple)).not.toContain('dev phase');
+  });
+
+  it('a project without an open task shows the blocker with its action as the line', () => {
+    const { expert } = page(shop, (c) => c.setQueryData(boardKey(shop.id), []));
+    expect(expert).toContain('data-testid="project-blocker-line"');
+    expect(expert).toContain('aria-label="Project status details"');
+    expect(expert).not.toContain('data-testid="project-headline"');
   });
 
   it('a paused project shows its state pill in both modes', () => {

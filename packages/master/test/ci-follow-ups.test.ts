@@ -1,6 +1,6 @@
 // `ci:<workflow>[@<branch>][#<project>]` follow-ups (task VM-1421): the parser, the request-time check (a project with
 // a GitHub repo), and firing once on the next completed run from the webhook and from polling.
-import type { ChatRequest, GitProvider, Project, Run, WorkflowRunInfo } from '@vibem/shared';
+import type { ChatRequest, GitProvider, Project, Run, WorkflowRunInfo, WorkflowRunsQuery } from '@vibem/shared';
 import { followUpConditionText, followUpWhenText, parseFollowUpWhen } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -16,7 +16,7 @@ let bare: Project;
 let clock: number;
 let delivered: string[];
 let hostRuns: WorkflowRunInfo[];
-let polls: { name: string; branch?: string | undefined; since?: string | undefined }[];
+let polls: { name: string; branch?: string | undefined; since?: string | undefined; run?: string }[];
 let ci: CiWorkflowRuns;
 let svc: ChatRequests;
 
@@ -24,7 +24,11 @@ let svc: ChatRequests;
 function github(): GitProvider {
   return {
     name: 'github',
-    async workflowRuns(name: string, opts: { branch?: string; since?: string } = {}) {
+    async workflowRuns(name: string, opts: WorkflowRunsQuery = {}) {
+      if (opts.run) {
+        polls.push({ name, run: opts.run });
+        return hostRuns.filter((r) => r.id === opts.run);
+      }
       polls.push({ name, branch: opts.branch, since: opts.since });
       return hostRuns.filter((r) => (!opts.branch || r.branch === opts.branch) && r.completed_at >= (opts.since ?? ''));
     },
@@ -316,9 +320,12 @@ describe('--when ci: (VM-1421)', () => {
     const late = followUp(session(), { on: 'ci_finished', workflow: 'Nightly', ci_run: '41' });
     expect((late.spec as { when: unknown }).when).toEqual({ on: 'ci_finished', workflow: 'Nightly', ci_run: '41' });
     const req = followUp(session(), { on: 'ci_finished', workflow: 'Nightly', branch: 'develop', ci_run: '42' });
-    // The poll of a pinned one looks a day further back.
+    // The poll reads a pinned one by its id (VM-2394).
     await ci.poll();
-    expect(polls.at(-1)?.since).toBe(new Date(Date.parse(late.created_at) - 86_400_000).toISOString());
+    expect(polls).toEqual([
+      { name: 'code', run: '41' },
+      { name: 'code', run: '42' },
+    ]);
     clock = Date.parse(at(10));
     await ci.fromWebhook(repo(), webhook(completed('43', { completed_at: at(10) })));
     await svc.sweepFollowUps();

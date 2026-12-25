@@ -20,7 +20,7 @@ import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { guideText, PREVIEW_SETTINGS_KEY, previewMode } from './PreviewDnsSettings.js';
 import { nodeToolsKey, sizeLabel, TOOL_CATALOG_KEY } from '../tools/model.js';
 import { AUTH_SESSIONS_KEY, deviceOf, passwordStrength } from './SecuritySettings.js';
-import { buildTime, uptime, VERSION_KEY } from './AboutSettings.js';
+import { buildTime, updateState, uptime, VERSION_KEY } from './AboutSettings.js';
 import { NODES_KEYS } from '../NodesPage.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -59,6 +59,13 @@ const doc = {
     // Records are explained per entry (VM-1866).
     { path: 'tools.policy.claude', value: 'auto', source: 'default', overridden: [] },
     { path: 'tools.pins.claude', value: '2.1.325', source: 'global', overridden: [] },
+    // Settings below one parent key (VM-2518).
+    ...['task', 'project', 'milestone', 'config'].map((entity) => ({
+      path: `history.retention_days.${entity}`,
+      value: entity === 'task' ? 90 : null,
+      source: 'default' as const,
+      overridden: [],
+    })),
     // A per-mode group, shown folded as `network.default.*` (VM-1682/VM-1923).
     ...['dev', 'test', 'merge'].flatMap((m) => [
       { path: `network.${m}.policy`, value: 'allowlist', source: 'default', overridden: [] },
@@ -70,6 +77,9 @@ const secrets = [
   { name: 'CLAUDE_SETUP_TOKEN', version: 1, project_ids: [], created_at: now, updated_at: now },
   { name: 'SHOP_STRIPE_KEY', version: 1, project_ids: [P], created_at: now, updated_at: now },
   { name: `VIBEM_DEPLOY_KEY_${P}`, version: 1, project_ids: [], created_at: now, updated_at: now },
+  { name: 'VIBEM_DEPLOY_KEY_GONE', version: 1, project_ids: [], created_at: now, updated_at: now },
+  { name: `VIBEM_WEBHOOK_${P}`, version: 1, project_ids: [], created_at: now, updated_at: now },
+  { name: 'VIBEM_WEBHOOK_GONE', version: 1, project_ids: [], created_at: now, updated_at: now },
   { name: 'VIBEM_VAPID_KEYS', version: 1, project_ids: [], created_at: now, updated_at: now },
 ] as unknown as Secret[];
 const tokens = [
@@ -385,7 +395,7 @@ describe('a failed read of the global config (VM-2088)', () => {
     '%s says the settings could not be loaded, with Retry, instead of showing defaults',
     (section) => {
       const html = render(`/settings?section=${section}`, undefined, [], new Error('Permission denied.'));
-      expect(html).toContain('data-testid="config-load-error"');
+      expect(html).toContain('data-testid="load-error"');
       expect(html).toContain('Could not load the settings: Permission denied.');
       expect(html).toContain('Retry');
       // The Prompt builder's defaults (Minimal · DEFAULT) are not shown as the saved values.
@@ -436,17 +446,17 @@ describe('global settings (task 326)', () => {
       expect(html).not.toContain(`data-setting="${key}"`);
     // Each group shown links to its full section; groups without a Basic control are left out, one line leads there.
     expect(html).toContain('href="/settings?advanced=1&amp;group=limits"');
-    expect(html).toContain('aria-label="All Notifications settings"');
+    expect(html).toContain('aria-label="All Limits, accounts and budget settings"');
     expect(html).toContain('data-testid="settings-more-groups"');
     expect(html).not.toContain('aria-label="Interface"');
-    // The notification table is the Notifications control (VM-1734).
-    expect(html).toContain('What notifies, where');
-    // Its row is the key's one element (no generic row beside it), so `?setting=` links land on it.
-    expect(html.split('data-setting="notifications.routes.run_failed"')).toHaveLength(2);
-    expect(html).toMatch(/<tr data-setting="notifications\.routes\.run_failed"/);
-    // The Schedule block (VM-1736): each time says its zone, the browser's zone is offered.
+    // The notifications are one line with a link; the table is in their own section only (VM-2804).
+    expect(html).not.toContain('What notifies, where');
+    expect(html).toContain('data-testid="notifications-line"');
+    expect(html).toContain('href="/settings/notifications"');
+    expect(html).not.toContain('data-setting="notifications.routes.run_failed"');
+    // The Schedule block (VM-1736): the timezone row says the zone of every time once (VM-2814).
     expect(html).toContain('Times of day');
-    expect(html).toContain('Times in Europe/Lisbon');
+    expect(html).not.toContain('Times in Europe/Lisbon');
     expect(html).toContain('Every time in this block is in Europe/Lisbon.');
     if (Intl.DateTimeFormat().resolvedOptions().timeZone !== 'Europe/Lisbon') expect(html).toContain('(this browser)');
     // Basic hides the advanced keys, with a count and a way in.
@@ -468,8 +478,9 @@ describe('global settings (task 326)', () => {
     expect(adv).toContain('change on Accounts →');
     expect(adv).not.toContain('aria-label="Move claude-main up"');
     expect(adv).not.toContain('limits.account_order');
-    expect(adv).toContain('What notifies, where');
-    expect(adv.split('data-setting="notifications.routes.run_failed"')).toHaveLength(2);
+    expect(adv).not.toContain('What notifies, where');
+    expect(adv).toContain('data-testid="notifications-line"');
+    expect(adv).not.toContain('data-setting="notifications.routes.run_failed"');
     expect(adv).not.toContain('All settings ›');
     expect(adv).toContain('stall.cooldown_minutes');
     expect(adv).toMatch(/role="radio" aria-checked="true"[^>]*>Advanced</);
@@ -477,16 +488,13 @@ describe('global settings (task 326)', () => {
 
   it('How agents work: models, then a Task types block for research and design, no research/design modes (VM-1841)', () => {
     const html = render('/settings?advanced=1');
-    // The models are the model table (VM-1676), under the group's card.
+    // The models are the model table (VM-1676), first in the group's card (VM-2780).
     expect(html).toContain('data-testid="model-table"');
     const at = html.indexOf('data-subgroup="task_types"');
     expect(at).toBeGreaterThan(0);
-    expect(html.indexOf('data-testid="model-table"')).toBeGreaterThan(at);
-    // Up to the next subgroup or the model table under the card, whichever comes first.
-    const ends = [html.indexOf('data-subgroup=', at + 1), html.indexOf('data-testid="model-table"')].filter(
-      (i) => i > at,
-    );
-    const block = html.slice(at, Math.min(...ends));
+    expect(html.split('data-testid="model-table"')).toHaveLength(2);
+    expect(html.indexOf('data-testid="model-table"')).toBeLessThan(at);
+    const block = html.slice(at, html.indexOf('data-subgroup=', at + 1));
     expect(block).toContain('>Task types<');
     expect(block).toContain('data-testid="subgroup-note-task_types"');
     expect(block).toContain('Research and design tasks are dev work');
@@ -511,6 +519,15 @@ describe('global settings (task 326)', () => {
     }
     expect(render('/settings?setting=network.default.nope')).toContain('There is no setting');
     expect(render('/settings?setting=no_such.key')).toContain('There is no setting');
+    // Half a key is not a parent key.
+    expect(render('/settings?setting=history.retention')).toContain('There is no setting');
+  });
+
+  it('a parent key opens the settings below it (VM-2518: the link of the About page)', () => {
+    const html = render('/settings?setting=history.retention_days');
+    expect(html).not.toContain('There is no setting');
+    for (const entity of ['task', 'project', 'milestone', 'config'])
+      expect(html).toContain(`data-setting="history.retention_days.${entity}"`);
   });
 
   it('a path deep link opens its section (/settings/secrets, task 416)', () => {
@@ -525,7 +542,7 @@ describe('global settings (task 326)', () => {
       const html = render(path);
       expect(html).toContain('schedule.timezone');
       expect(html).toContain('Europe/Lisbon');
-      expect(html).toContain('>global</span>');
+      expect(html).toContain('>platform</span>');
       expect(html).toContain('>Reset</button>');
       expect(html).toContain('notifications.digest');
     }
@@ -605,18 +622,29 @@ describe('global settings (task 326)', () => {
 
   it('secrets: names and scopes only, a write-only value field (table + dialog, task 386)', () => {
     const html = render('/settings?section=secrets');
-    expect(html).toContain('CLAUDE_SETUP_TOKEN');
-    expect(html).toContain('by name only'); // an unscoped secret is not run env (task 341)
+    // The whole name, with break points after its underscores; no scope and no masked value beside it (VM-2782).
+    expect(html.replaceAll('<wbr/>', '')).toContain('>CLAUDE_SETUP_TOKEN<');
+    expect(html).not.toContain('by name only');
+    expect(html).not.toContain('••••');
     expect(html).not.toContain('all projects');
     expect(html).toContain('>shop</span>');
-    // The value is entered in the Add secret dialog of the page header (task 386); the table only masks it.
+    // The value is entered in the Add secret dialog of the page header (task 386); the table never shows it.
     expect(html).toContain('Add secret');
-    expect(html).toContain('Vault: AES-256-GCM');
+    expect(html).toContain('Values are encrypted and never shown again.');
     expect(html).not.toContain('type="password"');
     // a project deploy key is a read-only system secret (task 345)
     expect(html).toContain('system · deploy key of shop');
     expect(html).toContain('aria-label="Delete SHOP_STRIPE_KEY"');
-    expect(html).not.toContain(`aria-label="Delete VIBEM_DEPLOY_KEY_`);
+    expect(html).not.toContain(`aria-label="Delete VIBEM_DEPLOY_KEY_${P}`);
+    // …unless its project is gone: then it can be deleted (VM-2458).
+    expect(html).toContain('system · deploy key of a deleted project');
+    expect(html).toContain('aria-label="Delete VIBEM_DEPLOY_KEY_GONE"');
+    // A project's webhook secret is one too: named after its project, only deletable (VM-2564).
+    expect(html).toContain('system · webhook secret of shop');
+    expect(html).toContain('webhooks of shop');
+    expect(html).toContain('system · webhook secret of a deleted project');
+    expect(html).toContain(`aria-label="Delete VIBEM_WEBHOOK_${P}"`);
+    for (const a of ['Rename', 'Replace']) expect(html).not.toContain(`aria-label="${a} VIBEM_WEBHOOK_${P}"`);
     // The master's generated keys (VM-1248): a system pill, what uses them, and Rotate as the only action.
     expect(html).toContain('system · Web Push keys');
     expect(html).toContain('Web Push notifications');
@@ -624,31 +652,27 @@ describe('global settings (task 326)', () => {
     for (const a of ['Rename', 'Replace', 'Delete']) expect(html).not.toContain(`aria-label="${a} VIBEM_VAPID_KEYS"`);
   });
 
-  it('git: provider with capability badges, remote test, pinned hosts with a pending key (task 324; Integrations › Git, VM-1038)', () => {
+  it('git: one list of providers, folded settings, pinned hosts with a pending key (task 324, VM-1038, VM-2789)', () => {
     const html = render('/integrations/git');
-    expect(html).toContain('Built-in git (hosted by the master)');
     // Providers (task 413): the default and env badges, actions only where they apply.
     expect(html).toContain('Git providers');
     expect(html).toContain('gitea-home');
     expect(html).toContain('http://gitea.lan:3000');
-    expect(html).toMatch(/builtin<\/span><span[^>]*>default</);
-    expect(html).toContain('aria-label="Test gitea-home"');
-    expect(html).toContain('aria-label="Make gitea-home the default"');
-    expect(html).not.toContain('aria-label="Make builtin the default"');
+    expect(html).toMatch(/builtin<\/span><\/button><span[^>]*>default</);
+    // A row opens its details; the default is changed in the ⋮ menu of the others.
+    expect(html).toMatch(/aria-expanded="false" aria-label="Details of gitea-home"/);
+    expect(html).not.toContain('data-testid="provider-details"');
+    expect(html).toContain('aria-label="More actions for gitea-home"');
+    expect(html).not.toContain('aria-label="More actions for builtin"');
+    expect(html).not.toContain('Default provider');
     expect(html).toContain('aria-label="Edit gitea-home"');
     expect(html).not.toContain('aria-label="Edit builtin"');
-    expect(html).not.toContain('aria-label="Test none"');
-    expect(html).toContain('aria-label="Capabilities"');
-    expect(html).toContain('Pull requests<span class="sr-only">(no)</span>');
-    expect(html).toContain('Scoped tokens<span class="sr-only">(yes)</span>');
-    expect(html).toContain('aria-label="Remote URL"');
-    expect(html).toContain('Test connection');
+    expect(html).toContain('Test a remote');
     expect(html).toContain('gitea.example.com:2222');
     expect(html).toContain('key changed');
     expect(html).toContain('Accept new key');
     expect(html).toContain('new: SHA256:new');
-    expect(html).toContain('Global overrides apply to every project'); // the config rows stay below
-    expect(html).not.toContain('Regular mode');
+    expect(html).not.toContain('>Explain<');
   });
 
   it('git providers: a provider limited to projects says which; all projects says nothing (VM-1358)', () => {
@@ -660,6 +684,7 @@ describe('global settings (task 326)', () => {
       provider: 'gitea',
       kinds: ['git'],
       enabled: true,
+      capabilities: { items: [], detected_at: null },
       url: 'http://gitea.lan:3000',
       auth: { method: 'token', secret: 'GITEA_TOKEN', username: null, extra: {} },
       settings: {},
@@ -677,42 +702,16 @@ describe('global settings (task 326)', () => {
     expect(mirrorOf(undefined, 'gitea-home')).toBeNull();
   });
 
-  it('Git: a Gitea regular (non-admin) token shows its mode and what is degraded (VM-64)', () => {
-    const html = render('/integrations/git', {
-      kind: 'gitea',
-      url: 'http://gitea.example.com',
-      owner: 'dev',
-      capabilities: {
-        repos: true,
-        scoped_tokens: false,
-        pull_requests: false,
-        branch_protection: true,
-        merge: true,
-        push_events: true,
-      },
-      mode: 'regular',
-      degraded: ['No per-run Gitea tokens: runs cannot clone or push repos of this provider.'],
-    });
-    expect(html).toContain('regular token');
-    expect(html).toContain('Regular mode: the token&#x27;s user is not a Gitea site admin');
-    expect(html).toContain('No per-run Gitea tokens: runs cannot clone or push repos of this provider.');
-    expect(html).toContain('Scoped tokens<span class="sr-only">(no)</span>');
-    const admin = render('/integrations/git', { kind: 'gitea', mode: 'admin', degraded: [] });
-    expect(admin).toContain('admin token');
-    expect(admin).not.toContain('Regular mode');
-  });
-
   it('MCP: server rows with kind, checks, tools, cost and the enable switch (task 138; Integrations › MCP, VM-1038)', () => {
     const html = render('/integrations/mcp');
     expect(html).toContain('aria-label="MCP servers"');
-    expect(html).toContain('>built-in</span>');
+    expect(html).not.toContain('>built-in</span>'); // only the others are marked (VM-2801)
     expect(html).toContain('>custom</span>');
     expect(html).toContain('2 tools');
     expect(html).toContain('~4.2k');
     expect(html).toContain('unchecked');
     expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Enable linear"/);
-    expect(html).toContain('Add server');
-    expect(html).toContain('Check all');
+    expect(html).toContain('Add MCP server');
     expect(html).not.toContain('coming soon');
   });
 
@@ -741,7 +740,10 @@ describe('global settings (task 326)', () => {
   it('about: version, commit with dirty flag, build time, image, uptime, node versions (task 371)', () => {
     const html = render('/settings?section=about');
     expect(html).toContain('0.4.0');
-    expect(html).toContain('0123456789ab · uncommitted changes');
+    expect(html).toContain('commit 0123456789ab · uncommitted changes');
+    // One line with one Copy; memory and database are in Diagnostics (VM-2790).
+    expect(html).toContain('aria-label="Copy version"');
+    expect(html).not.toMatch(/Copy (build|commit)"|Master memory|Database/);
     expect(html).toContain('2026-11-27 09:12 UTC');
     expect(html).toContain('vibemachine:deploy-0123456789ab');
     expect(html).toContain('3 d 4 h');
@@ -750,6 +752,17 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('Copy diagnostics');
     expect(uptime(45)).toBe('45 s');
     expect(buildTime(null)).toMatch(/not stamped/);
+  });
+
+  it('about: the update state in a few words (VM-2790)', () => {
+    const latest = { kind: 'stable', tag: 'v0.6.0', version: '0.6.0' } as never;
+    const s = { available: false, latest, skipped: false, error: null, checked_at: now };
+    expect(updateState(s).text).toBe('up to date');
+    expect(updateState({ ...s, available: true }).text).toBe('v0.6.0 available');
+    expect(updateState({ ...s, available: true, skipped: true }).text).toBe('v0.6.0 available (skipped)');
+    expect(updateState({ ...s, error: 'no network' }).text).toBe('update check failed');
+    expect(updateState({ ...s, latest: null }).text).toBe('no release found');
+    expect(updateState({ ...s, checked_at: null }).text).toBe('updates not checked yet');
   });
 
   it('password strength hint and device names', () => {
@@ -780,5 +793,23 @@ describe('providerUrlProblem (task 416)', () => {
     expect(providerUrlProblem('gitea.lan:3000')).toMatch(/http:\/\/ or https:\/\//);
     expect(providerUrlProblem('http://u:p@gitea.lan')).toMatch(/vault/);
     expect(providerUrlProblem('http://gitea.lan:3000')).toBeNull();
+  });
+});
+
+describe('phone layout (VM-2779)', () => {
+  const box = (html: string) =>
+    /<div class="([^"]*)"><label[^>]*>(?:(?!<\/label>).)*aria-label="Search settings"/.exec(html);
+
+  it('a card that is the whole section has no header there; the page heading stays for screen readers', () => {
+    for (const section of ['permissions', 'secrets', 'tokens']) {
+      const html = render(`/settings?section=${section}`);
+      expect(html).toMatch(/<header class="[^"]*max-md:hidden/);
+      expect(html).toMatch(/<div class="[^"]*max-md:sr-only[^"]*"><h2/);
+    }
+  });
+
+  it('the search is folded unless a project page handed over a query', () => {
+    expect(box(render('/settings'))?.[1]).toContain('max-md:hidden');
+    expect(box(render('/settings?q=telegram'))?.[1]).not.toContain('max-md:hidden');
   });
 });

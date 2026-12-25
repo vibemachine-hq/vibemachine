@@ -13,6 +13,13 @@ describe('glossary hints (VM-1753)', () => {
     expect(html).toContain('>lane</button>');
   });
 
+  it('the page lists the terms by the alphabet, each with a capital (VM-2772)', () => {
+    const terms = [...render(<GlossaryPage />).matchAll(/<dt[^>]*>([^<]*)<\/dt>/g)].map((m) => m[1]!);
+    expect(terms.length).toBeGreaterThan(5);
+    expect(terms).toEqual([...terms].sort((a, b) => a.localeCompare(b, 'en')));
+    expect(terms.filter((t) => !/^[A-Z]/.test(t))).toEqual([]);
+  });
+
   it('annotates glossary terms in ordinary copy and lists the shared definitions', () => {
     const text = render(<GlossaryText>Work cycle mode chooses how runs happen on nodes and accounts.</GlossaryText>);
     expect(text).toContain('Work cycle mode');

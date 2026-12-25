@@ -176,7 +176,7 @@ describe('integrations API (VM-817)', () => {
       needs_url: true,
       presets: [{ id: 'codeberg', label: 'Codeberg', url: 'https://codeberg.org', settings: {} }],
     });
-    expect(items.find((i) => i.provider === 'portainer')).toMatchObject({
+    expect(items.find((i) => i.provider === 'ssh')).toMatchObject({
       adapter: false,
       auth_methods: [],
       needs_url: null,
@@ -201,6 +201,7 @@ describe('integrations API (VM-817)', () => {
     expect(fields('bitbucket')).toEqual([
       expect.objectContaining({ key: 'owner', label: 'Workspace', required: true }),
     ]);
+    expect(fields('ntfy')).toEqual([expect.objectContaining({ key: 'topic', label: 'Topic', required: true })]);
     // GitHub App for per-run MCP tokens (VM-1210): its settings and its private key as an extra secret.
     expect(fields('github').map((f) => f.key)).toEqual(['owner', 'app_id', 'app_installation_id']);
     const extras = (p: string) =>
@@ -210,7 +211,11 @@ describe('integrations API (VM-817)', () => {
     expect(extras('github')).toEqual([expect.objectContaining({ key: 'app_private_key', multiline: true })]);
     // A Gitea's registry token and pull token (VM-1695); registry rows offer the pull token.
     expect(extras('gitea').map((f) => f.key)).toEqual(['registry', 'pull_secret']);
-    expect(extras('oci').map((f) => f.key)).toEqual(['pull_secret']);
+    for (const p of ['oci', 'harbor', 'gitlab'])
+      expect(
+        extras(p).map((f) => f.key),
+        p,
+      ).toEqual(['pull_secret']);
     // ntfy's adapter (VM-838) reads `topic`; the dialog offers it from the adapter schema.
     expect(fields('ntfy').map((f) => f.key)).toEqual(['topic']);
   });
@@ -285,13 +290,17 @@ describe('integrations API (VM-817)', () => {
     // A spec provider without an adapter here can be recorded (migration, later milestones).
     const chat = await api('POST', '/integrations', {
       name: 'chat',
-      provider: 'portainer',
-      url: 'https://portainer.example.com',
+      provider: 'ssh',
+      url: 'https://box.example.com',
     });
     expect(chat.statusCode, chat.body).toBe(201);
     expect(chat.json()).toMatchObject({ kinds: ['deploy'], adapter: false });
     const t = (await api('POST', '/integrations/chat/test')).json();
-    expect(t).toMatchObject({ ok: false, error: expect.stringMatching(/no adapter for provider portainer/) });
+    expect(t).toMatchObject({
+      ok: false,
+      not_tested: true,
+      error: expect.stringMatching(/no connection test for provider ssh/),
+    });
   });
 
   it('Test connection reports capabilities and missing scopes, stores them and never returns the credential', async () => {

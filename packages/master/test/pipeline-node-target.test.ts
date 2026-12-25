@@ -166,16 +166,15 @@ describe('NodeTarget', () => {
 
     // A later node step of the same run checks out the same commits.
     const deploy = stepContext(step({ node: 'pc', docker_target: 'web' }, 'exit 4', 'deploy'), {
-      run: { project_id: h.project.id },
+      run: { project_id: h.project.id, commits: ctx.run.commits },
     });
     expect(await h.target.run(deploy)).toEqual({ exit_code: 4 });
     expect(h.sent[1]).toMatchObject({
       nodeId: 'N2',
       script: { deploy_target: 'web', checkout: { commits: { app: '11111110' } } },
     });
-    // Another run starts fresh; cleanup forgets the run's commits.
-    await h.target.cleanup(ctx.run.id);
-    await h.target.run(deploy);
+    // Another run starts fresh.
+    await h.target.run(stepContext(deploy.step, { run: { project_id: h.project.id } }));
     expect(h.sent[2]!.script.checkout).toBeUndefined();
   });
 

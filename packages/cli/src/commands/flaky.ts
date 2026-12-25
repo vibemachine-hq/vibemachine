@@ -37,13 +37,18 @@ async function recordOf(ctx: Context, project: string, file: string, name: strin
     .trim()
     .replace(/\\/g, '/')
     .replace(/^(\.\/)+/, '');
-  const page = await ctx.call('listFlakyTests', {
-    params: { id: project },
-    query: { filter: { file: f, name }, limit: 2 } as never,
-  });
-  const t = page.items.find((i) => i.file === f && i.name === name);
-  if (!t) throw new UsageError(`no flaky test ${f} › ${name} in the registry (vibem test flakes lists them)`);
-  return t;
+  // `contains`: an equality filter splits its value at commas ("any of"), and test names have them (VM-2385).
+  let cursor: string | null = null;
+  do {
+    const page: { items: FlakyTest[]; next_cursor: string | null } = await ctx.call('listFlakyTests', {
+      params: { id: project },
+      query: { filter: { name: { contains: name } }, limit: 500, ...(cursor ? { cursor } : {}) } as never,
+    });
+    const t = page.items.find((i) => i.file === f && i.name === name);
+    if (t) return t;
+    cursor = page.next_cursor;
+  } while (cursor);
+  throw new UsageError(`no flaky test ${f} › ${name} in the registry (vibem test flakes lists them)`);
 }
 
 export const flakyCommands: readonly Command[] = [

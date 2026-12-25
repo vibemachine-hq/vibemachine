@@ -3,6 +3,7 @@ import { LINE_CONTROL_CHARS, NonEmptyString, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 import { IntegrationPermissionCheck } from './integration.js';
 import { SecretInput, SecretName } from './misc.js';
+import { agentBranchPatternProblem } from '../format/run-branch.js';
 
 /** SPEC §4.2 */
 export const REPO_ROLES = ['workspace', 'code', 'reference'] as const;
@@ -94,8 +95,9 @@ const RepoPath = NonEmptyString.max(255);
 const SecretRef = SecretName;
 const RemoteNames = z.array(NonEmptyString.max(100)).max(20);
 /** Branch pattern for run branches; must contain `{run}` so every run gets its own branch. */
-const AgentBranchPattern = NonEmptyString.max(200).refine((s) => s.includes('{run}'), {
-  message: 'must contain {run}',
+const AgentBranchPattern = NonEmptyString.max(200).superRefine((s, ctx) => {
+  const problem = agentBranchPatternProblem(s);
+  if (problem) ctx.addIssue({ code: 'custom', message: problem });
 });
 
 /**
@@ -181,17 +183,24 @@ export const Repo = named(
      */
     remote_trusted: z.boolean().optional(),
     /**
+     * Read-only (VM-2272). The owner set the repo's name; only then does the name pick an entry of an issue tracker's
+     * `projects` setting. False for a name a controller chose, until the owner sets it. Absent from an older master.
+     */
+    name_trusted: z.boolean().optional(),
+    /**
      * Only in the answer of an add or change (task VM-69): what the remote lacks — `remote_empty` (no branches yet:
      * the first run starts without history and its merge creates the branch) or `branch_missing` (the default or merge
      * branch does not exist there). Never stored. `credential_dropped` (VM-1380): the change moved the remote to
      * another host (scheme, host or port) and removed the old host's `credential` (a call that sets one keeps it).
+     * `links_dropped` (VM-2312): the remote is another repository now, so the pull request and issue links of the old
+     * one were removed and the tasks waiting for its pull requests went back to ready.
      * `ssh_key_missing` (VM-2176): an ssh remote without its own key: the project deploy key is used, which the remote
      * must know (for a controller the message says how to ask the owner for a key).
      */
     warnings: z
       .array(
         z.object({
-          code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped', 'ssh_key_missing']),
+          code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped', 'links_dropped', 'ssh_key_missing']),
           message: z.string(),
         }),
       )
@@ -304,6 +313,11 @@ export const GitLink = named(
     intake_reason: z.string().nullable(),
     /** Issues: the task status already reported on the issue (done/cancelled), so it is reported once. */
     reported: z.string().nullable(),
+    /**
+     * Issues of a tracker: the task status the issue's own status mapped to when both were last compared (VM-2426); the
+     * task follows the issue only once this changes. Null = not compared yet, and for git issues.
+     */
+    remote_status: z.string().nullable(),
     created_at: z.string(),
     updated_at: z.string(),
   }),
@@ -642,6 +656,13 @@ export type GitRemoteTestResult = z.infer<typeof GitRemoteTestResult>;
 
 /** `SHA256:<base64>` fingerprint of an SSH key, as `ssh-keygen -l` prints it. */
 const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/, 'expected SHA256:<base64> (ssh-keygen -l)');
+
+/** `POST /known-hosts/:host/accept`: the keys to pin, all of `pending_fingerprints`; 409 when others are pending. */
+export const KnownHostAccept = named(
+  'KnownHostAccept',
+  z.object({ fingerprints: z.array(SshFingerprint).min(1).max(20).optional() }),
+);
+export type KnownHostAccept = z.infer<typeof KnownHostAccept>;
 
 /** `POST /secrets/ssh-key` (VM-2176): a new ed25519 key pair; the private key goes to the vault under `name`. */
 export const SshKeyGenerate = named(

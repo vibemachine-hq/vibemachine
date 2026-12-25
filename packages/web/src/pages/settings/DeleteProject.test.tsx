@@ -4,7 +4,8 @@ import type { Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { confirmsDeletion, dbSummary, DeleteProjectCard, TrashList, trashKey } from './DeleteProject.js';
+import { confirmsDeletion, dbSummary, DeleteProjectCard, planRefetchMs, TrashList } from './DeleteProject.js';
+import { trashKey } from '../../ui/projects.js';
 
 const project = {
   id: 'P1',
@@ -22,6 +23,12 @@ describe('delete project UI (task 453)', () => {
     expect(confirmsDeletion(project, ' Shop ')).toBe(true);
     expect(confirmsDeletion(project, 'shopp')).toBe(false);
     expect(confirmsDeletion(project, '')).toBe(false);
+  });
+
+  it('asks for the plan again only while live runs block the deletion (VM-2710)', () => {
+    expect(planRefetchMs({ live_runs: 1 })).toBe(3_000);
+    expect(planRefetchMs({ live_runs: 0 })).toBe(false);
+    expect(planRefetchMs(undefined)).toBe(false);
   });
 
   it('summarises database rows without zero counts', () => {

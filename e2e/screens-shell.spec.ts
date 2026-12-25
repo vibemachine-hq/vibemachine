@@ -83,10 +83,63 @@ async function sweep(page: Page, w: Watch, info: TestInfo, which: Area): Promise
   }
 }
 
-test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info) => {
+/** The Dashboard as it is after the install's first run: until then the checklist leads and the empty Nodes and
+ *  accounts cards stay away (VM-2817). */
+async function afterFirstRun(page: Page) {
+  await page.route(/\/api\/v1\/auth\/me$/, async (r) => {
+    const res = await r.fetch();
+    const me = (await res.json()) as { first_run?: { run_at: string | null } };
+    if (me.first_run) me.first_run.run_at = new Date().toISOString();
+    await r.fulfill({ response: res, json: me });
+  });
+}
+
+test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page, browser }, info) => {
   test.setTimeout(180_000);
   const w = watch(page);
   await sweep(page, w, info, 'shell');
+
+  await test.step('signed out: the folded repair commands, light and dark (VM-2880)', async () => {
+    const { viewport, isMobile, hasTouch } = info.project.use;
+    for (const colorScheme of ['light', 'dark'] as const) {
+      const ctx = await browser.newContext({
+        storageState: { cookies: [], origins: [] },
+        serviceWorkers: 'block',
+        colorScheme,
+        ...(viewport ? { viewport } : {}),
+        ...(isMobile ? { isMobile } : {}),
+        ...(hasTouch ? { hasTouch } : {}),
+      });
+      try {
+        const out = await ctx.newPage();
+        const seen = watch(out);
+        await out.goto(`${base()}/`);
+        await expect(out.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+        const reset = out.getByLabel('Reset password (Docker)', { exact: true });
+        await expect(reset).toBeHidden();
+        await out.getByText('Forgot the password?').click();
+        await expect(reset).toHaveText('docker exec -it vibem-master-1 vibem-master reset-password');
+        await expect(out.getByLabel('Reset password (standalone)', { exact: true })).toHaveText(
+          'sudo -u vibemachine vibem-master reset-password',
+        );
+        await expect(out.getByLabel('Create token (Docker)', { exact: true })).toBeVisible();
+        await expect(out.getByLabel('Create token (standalone)', { exact: true })).toBeVisible();
+        await check(out, seen, info, `login-forgot-password-${colorScheme}`);
+        // The master does not answer: the log and doctor commands.
+        await out.route('**/api/v1/**', (r) => r.abort());
+        await out.goto(`${base()}/`);
+        await expect(out.getByRole('heading', { name: 'Cannot reach the master' })).toBeVisible({
+          timeout: loadMs(20_000),
+        });
+        await out.getByText("Repair it on the master's machine").click();
+        await expect(out.getByLabel('Master log (Docker)', { exact: true })).toBeVisible();
+        await expect(out.getByLabel('Doctor (standalone)', { exact: true })).toBeVisible();
+        await check(out, seen, info, `master-unreachable-${colorScheme}`);
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
 
   await step(
     page,
@@ -100,6 +153,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
         });
       const NODES = /\/api\/v1\/nodes(\?.*)?$/;
       const ACCOUNTS = /\/api\/v1\/accounts(\?.*)?$/;
+      await afterFirstRun(page);
       await empty(NODES);
       await empty(ACCOUNTS);
       await empty(/\/api\/v1\/runs\?filter(%5B|\[)status(%5D|\])=/);
@@ -136,6 +190,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
       await page.reload();
       await settle(page);
       await expect(card('Live runs')).toContainText('Nothing running: the scheduler is off.');
+      await page.unroute(/\/api\/v1\/auth\/me$/);
     },
   );
 
@@ -229,7 +284,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
 test('glossary term hints open on hover and tap, then link to their entry', async ({ page }) => {
   await page.setViewportSize(DESKTOP);
   await page.goto(`${base()}/settings?section=general`);
-  const term = page.getByRole('button', { name: 'cycle', exact: true });
+  const term = page.getByRole('button', { name: 'cycle', exact: true }).first();
   await term.hover();
   const hint = page.getByRole('tooltip');
   await expect(hint).toContainText('A cycle is one pass through development, merge and test work.');
@@ -237,7 +292,7 @@ test('glossary term hints open on hover and tap, then link to their entry', asyn
 
   await page.setViewportSize(PHONE);
   await page.goto(`${base()}/settings?section=general`);
-  const phoneTerm = page.getByRole('button', { name: 'cycle', exact: true });
+  const phoneTerm = page.getByRole('button', { name: 'cycle', exact: true }).first();
   await phoneTerm.click();
   await expect(page.getByRole('tooltip')).toBeVisible();
   await page.getByRole('tooltip').getByRole('link', { name: 'Read in glossary' }).click();
@@ -330,7 +385,7 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
         }
         await check(page, w, info, 'vm1625-project-menu');
         await menu.getByRole('button', { name: /^Run now/ }).click();
-        for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Choose task, node…']) {
+        for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Start a run…']) {
           await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) })).toBeVisible();
         }
         await menu.getByRole('button', { name: 'Run now' }).click();
@@ -556,7 +611,9 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
       const fields = drawer.locator('details[data-fold="All fields"]');
       await expect(fields).not.toHaveAttribute('open');
       await fields.locator('summary').click();
-      await expect(fields.getByText('Owner review')).toBeVisible();
+      // Default values are left out (VM-2755).
+      await expect(fields.getByText('Created')).toBeVisible();
+      await expect(fields.getByText('Owner review')).toHaveCount(0);
       // The bar: the run button and the status's primary action, ⋯ for the rest (Cancel and Delete in red).
       const bar = drawer.getByRole('group', { name: 'Task actions' });
       await expect(bar.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
@@ -828,9 +885,9 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
         await page.goto(`${base()}/`);
         await settle(page);
         const live = page.locator('section', { has: page.getByRole('heading', { name: 'Live runs', exact: true }) });
-        const note = live.getByRole('note', { name: 'node unreachable' }).first();
-        await expect(note).toBeVisible();
-        await expect(note).toContainText('Node pi5-master unreachable · last seen 7 min ago');
+        const mark = live.getByText('node offline', { exact: true }).first();
+        await expect(mark).toBeVisible();
+        await expect(mark).toHaveAttribute('title', 'node pi5-master unreachable · last seen 7 min ago');
         const bar = live.getByRole('progressbar').first();
         if (await bar.count()) await expect(bar.locator('span')).toHaveAttribute('style', /var\(--tx3\)/);
         const nodesCard = page.locator('section', { has: page.getByRole('heading', { name: 'Nodes', exact: true }) });
@@ -854,7 +911,7 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
             return c;
           }),
         );
-        await expect(live.getByRole('note', { name: 'node unreachable' })).toHaveCount(0);
+        await expect(live.getByText('node offline', { exact: true })).toHaveCount(0);
         await check(page, w, info, 'dashboard-node-docker');
       },
     );
@@ -916,13 +973,7 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
         const heading = (name: string) => main.getByRole('heading', { name, exact: true }).filter({ visible: true });
         // Card headings expert Usage has and simple Usage hides; the KPI tiles (Average run, Cache reads) are labels, not
         // headings, so they are checked by their text.
-        const USAGE_EXPERT = [
-          'Most expensive runs',
-          'Where the money goes',
-          'Top runs by cost in the range',
-          'Run ends',
-          'Nodes',
-        ];
+        const USAGE_EXPERT = ['Most expensive runs', 'Where the money goes', 'Run ends', 'Nodes'];
         const USAGE_TILES = ['Average run', 'Cache reads'];
         const accounts = await api<{ items: { nodes: string[]; node_states: Record<string, { state: string }> }[] }>(
           page,
@@ -943,8 +994,9 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
               await page.goto(`${base()}/usage`);
               await settle(page);
               await expect(page.getByTestId('usage-kpis')).toBeVisible();
-              await expect(heading('Breakdown')).toBeVisible();
-              await expect(heading('Most expensive tasks')).toBeVisible();
+              // Simple mode's two short lists; expert has one spending table for them (VM-2777).
+              for (const t of ['Breakdown', 'Most expensive tasks'])
+                await expect(heading(t)).toHaveCount(simple ? 1 : 0);
               await expect(heading('Accounts')).toBeVisible();
               if (simple) {
                 for (const t of USAGE_EXPERT) await expect(heading(t), `simple Usage: ${t}`).toHaveCount(0);
@@ -1053,11 +1105,16 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
       await page.getByRole('button', { name: /^View:/ }).click();
       await check(page, w, info, 'dialog-board-view', sw(2));
     } else {
-      await page.getByRole('button', { name: 'Board', exact: true }).click();
+      await page.getByRole('button', { name: 'View', exact: true }).click();
       await check(page, w, info, 'dialog-board-settings', sw(2));
     }
     await page.keyboard.press('Escape');
     await page.goto(`${base()}/projects/shop/board?new=1`);
+    // The Mode switcher sits under More fields (VM-2745).
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /^More fields/ })
+      .click();
     await check(page, w, info, 'dialog-new-task', sw(1));
     await page.goto(`${base()}/projects/shop/board`);
     await settle(page);
@@ -1071,7 +1128,8 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
         .getByRole('button', { name: 'Pause after this…' })
         .click();
     } else {
-      await drawer.getByRole('button', { name: 'Pause after this' }).click();
+      await drawer.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: 'Pause after this…' }).click();
     }
     await expect(page.getByRole('dialog')).toContainText('The project pauses when');
     await check(page, w, info, 'dialog-pause-point', sw(1));
@@ -1081,7 +1139,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     for (const [path, button, name] of [
       ['/projects/shop/chats', 'New chat', 'dialog-new-chat'],
       ['/projects/shop/repos', 'Add repo', 'dialog-add-repo'],
-      ['/settings?section=mcp', 'Add server', 'dialog-mcp-add-server'],
+      ['/settings?section=mcp', 'Add MCP server', 'dialog-mcp-add-server'],
       ['/projects/shop/memory', 'New', 'dialog-memory-new'],
     ] as const) {
       await page.goto(`${base()}${path}`);
@@ -1104,14 +1162,17 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
           .first()
           .click();
       }
-      await check(page, w, info, name, sw(1));
+      // The first step of Add MCP server asks which kind it is (VM-2784).
+      if (name === 'dialog-mcp-add-server') await page.getByRole('button', { name: /^Server in the run/ }).click();
+      // New chat picks its provider in a select (VM-2770): no radio group there.
+      await check(page, w, info, name, sw(name === 'dialog-new-chat' ? 0 : 1));
     }
   });
 
   await step(page, 'accounts: add account wizard (VM-249)', async () => {
     await page.goto(`${base()}/accounts`);
     await settle(page);
-    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('button', { name: 'Add AI account' }).click();
     await page.getByRole('dialog').getByRole('button').filter({ hasText: 'Paste a setup token' }).click();
     await check(page, w, info, 'dialog-account-add', sw(0));
   });
@@ -1125,7 +1186,8 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     await page.keyboard.press('Escape');
     await page.goto(`${base()}/nodes/${id}`);
     await settle(page);
-    await page.getByRole('button', { name: 'Remove node…' }).click();
+    await page.getByRole('button', { name: /^More for .*: rename, .*remove$/ }).click();
+    await page.getByRole('menuitem', { name: 'Remove node…' }).click();
     await check(page, w, info, 'dialog-remove-node', sw(0));
     await page.keyboard.press('Escape');
     await page.goto(`${base()}/nodes/${id}/system`);
@@ -1156,7 +1218,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
       await settle(page);
       // Phones (VM-1628): the View sheet is a modal bottom sheet over the tab bar, so only the screen bounds it.
       const name = phone ? 'View' : 'Board settings';
-      await page.getByRole('button', phone ? { name: /^View:/ } : { name: 'Board', exact: true }).click();
+      await page.getByRole('button', phone ? { name: /^View:/ } : { name: 'View', exact: true }).click();
       const dialog = page.getByRole('dialog', { name });
       await expect(dialog).toBeVisible();
       const fits = async (shot: string, whole = true) => {
@@ -1232,7 +1294,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
     await page.goto(`${base()}/projects`);
     await settle(page);
     await page.getByRole('button', { name: /^new/i }).first().click();
-    await page.getByRole('menuitem', { name: /product/i }).click();
+    await page.getByRole('menuitem', { name: /^project/i }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await check(page, w, info, 'new-project-dialog');
   });
@@ -1241,7 +1303,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
     await page.goto(`${base()}/projects`);
     await settle(page);
     await page.getByRole('button', { name: /^new/i }).first().click();
-    await page.getByRole('menuitem', { name: /workshop/i }).click();
+    await page.getByRole('menuitem', { name: /^workshop/i }).click();
     const dialog = page.getByRole('dialog');
     await dialog
       .getByRole('textbox')
@@ -1278,6 +1340,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
           .filter({ visible: true })
           .locator('xpath=ancestor::section[1]');
       const SYSTEM = ['probe', 'config', 'node', 'integration', 'doctor', 'auth', 'preferences'];
+      await afterFirstRun(page);
       try {
         for (const size of [DESKTOP, PHONE]) {
           const wide = size.width === DESKTOP.width;
@@ -1329,7 +1392,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
               } else expect(glance, 'expert phone glance: tokens').toMatch(/\btok\b/);
               await expect(page.getByTestId('live-run-meta').first()).toBeVisible();
               expect(types, 'expert Recent activity: the mode switch').toContain('preferences.changed');
-              await expect(activity.getByText('preferences.changed', { exact: true }).first()).toBeVisible();
+              await expect(activity.getByTitle('preferences.changed', { exact: true }).first()).toBeVisible();
               await expect(card('Nodes').locator('a[href="/nodes"]')).toBeVisible();
               const accounts = card('Accounts · 5 h window');
               await expect(accounts.getByText('claude', { exact: true }).first()).toBeVisible();
@@ -1345,12 +1408,12 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
             await expect(rows.first()).toBeVisible();
             const list = await shown();
             const taskCells = await rows.evaluateAll((els) =>
-              els.map((e) => (e.children[2] as HTMLElement | undefined)?.innerText ?? ''),
+              els.map((e) => (e.children[1] as HTMLElement | undefined)?.innerText ?? ''),
             );
             const chips = main.locator('button[aria-pressed]');
             const sortSelect = main.getByRole('combobox');
             const headers = wide
-              ? (await main.locator('div[role="row"] > span').allInnerTexts()).map((t) => t.trim())
+              ? (await main.locator('[data-testid="projects-head"] > span').allInnerTexts()).map((t) => t.trim())
               : [];
             if (simple) {
               expect(list, 'simple Projects: key · prio').not.toMatch(/\b[A-Z0-9]{1,8} · P\d\b/);
@@ -1359,18 +1422,8 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
               if (wide) {
                 expect(headers).not.toContain('TODAY');
                 // Milestone only when a project has one; then no "no milestone" filler either way.
-                expect(headers.filter((h) => h !== 'MILESTONE')).toEqual([
-                  'PROJECT',
-                  'STATUS',
-                  'CURRENT TASK',
-                  'LAST RUN',
-                ]);
+                expect(headers.filter((h) => h !== 'MILESTONE')).toEqual(['PROJECT', 'CURRENT TASK', 'LAST RUN', '']);
                 if (!headers.includes('MILESTONE')) expect(list).not.toContain('no milestone');
-              }
-              // Zero-count chips stay away (All and the chosen one excepted).
-              for (const c of await chips.allInnerTexts()) {
-                if (/^All/.test(c)) continue;
-                expect(Number(/(\d+)\s*$/.exec(c)?.[1] ?? '0'), `simple chip "${c}"`).toBeGreaterThan(0);
               }
               // Sort is one click away.
               await expect(sortSelect).toHaveCount(0);
@@ -1382,12 +1435,14 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
                 taskCells.some((t) => /^[A-Z][A-Z0-9]*-\d+\s/.test(t)),
                 'expert Projects: task key',
               ).toBe(true);
-              if (wide)
-                expect(headers).toEqual(['PROJECT', 'STATUS', 'CURRENT TASK', 'MILESTONE', 'LAST RUN', 'TODAY']);
+              if (wide) expect(headers).toEqual(['PROJECT', 'CURRENT TASK', 'MILESTONE', 'LAST RUN', 'TODAY', '']);
               else expect(list).toMatch(/tok today/);
-              for (const name of ['Paused', 'Done', 'Archived', 'Trash'])
-                await expect(chips.filter({ hasText: name })).toHaveCount(1);
               await expect(sortSelect).toBeVisible();
+            }
+            // Zero-count chips stay away in both modes (All and the chosen one excepted, VM-2753).
+            for (const c of await chips.allInnerTexts()) {
+              if (/^All/.test(c)) continue;
+              expect(Number(/(\d+)\s*$/.exec(c)?.[1] ?? '0'), `${mode} chip "${c}"`).toBeGreaterThan(0);
             }
             if (wide) {
               // The header and the rows share one grid: as many tracks as header cells, the cells in their columns.
@@ -1396,7 +1451,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
                   .locator(sel)
                   .first()
                   .evaluate((e) => ({ tracks: getComputedStyle(e).gridTemplateColumns, cells: e.children.length }));
-              const head = await grid('div[role="row"]');
+              const head = await grid('[data-testid="projects-head"]');
               const row = await grid('li[data-row]');
               expect(row).toEqual(head);
               expect(head.tracks.split(' ').length).toBe(head.cells);
@@ -1407,16 +1462,16 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
             // New menu.
             await main.getByRole('button', { name: /^new/i }).first().click();
             const menu = page.getByRole('menu');
-            await expect(menu.getByRole('menuitem', { name: /Workshop/ })).toBeVisible();
+            await expect(menu.getByRole('menuitem', { name: /^Workshop/ })).toBeVisible();
+            await expect(menu.getByRole('menuitem', { name: /^Import a folder/ })).toBeVisible();
+            await expect(menu).not.toContainText('vibem project import-folder');
             if (simple) {
-              await expect(menu).not.toContainText('vibem project import-folder');
               await expect(menu.getByRole('menuitem', { name: /Import an archive|Restore an exported/ })).toHaveCount(
                 0,
               );
               await menu.getByRole('menuitem', { name: /More options/ }).click();
               await expect(menu.getByRole('menuitem', { name: /Restore an exported project/ })).toBeVisible();
             } else {
-              await expect(menu).toContainText('vibem project import-folder <folder>');
               await expect(menu.getByRole('menuitem', { name: /Import an archive/ })).toBeVisible();
               await expect(menu.getByRole('menuitem', { name: /More options/ })).toHaveCount(0);
             }
@@ -1428,6 +1483,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
       } finally {
         await setMode('expert');
         await page.setViewportSize(DESKTOP);
+        await page.unroute(/\/api\/v1\/auth\/me$/);
       }
     },
   );
@@ -1455,7 +1511,6 @@ test('shell: command palette and search', { tag: '@smoke' }, async ({ page }, in
     await page.keyboard.type('history');
     const jump = palette.getByRole('group', { name: 'Jump to' });
     await expect(jump.getByRole('option').first()).toContainText('History');
-    await expect(jump.getByRole('option').first()).toContainText('page');
     await check(page, w, info, 'vm1244-palette-history');
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/activity\/history$/);
@@ -1542,6 +1597,11 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
     await page.getByLabel('Time range').selectOption('7d');
     await settle(page);
     await expect(page.getByRole('button', { name: 'Clear filters' })).toBeVisible();
+    // The filters are in the address: a reload keeps them (VM-2545).
+    await page.reload();
+    await settle(page);
+    await expect(page.getByLabel('Actor')).toHaveValue('owner');
+    await expect(page.getByLabel('Time range')).toHaveValue('7d');
     await check(page, w, info, 'activity-filtered');
   });
 
@@ -1724,15 +1784,23 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
     async () => {
       await page.goto(`${base()}/`);
       await settle(page);
-      // No separate Activity or Jobs entries; one entry below the main list, above About.
+      // No separate Activity or Jobs entries; one entry between Usage and Settings (VM-2740).
       await expect(nav.getByRole('link', { name: 'Jobs', exact: true })).toHaveCount(0);
       await expect(nav.getByRole('link', { name: 'Activity', exact: true })).toHaveCount(0);
       const entry = nav.getByRole('link', { name: 'Activity · Jobs · History' });
-      const about = nav.getByRole('link', { name: /About/ }).first();
-      expect((await entry.boundingBox())!.y).toBeLessThan((await about.boundingBox())!.y);
-      expect((await entry.boundingBox())!.y).toBeGreaterThan(
-        (await nav.getByRole('link', { name: 'Settings', exact: true }).boundingBox())!.y,
-      );
+      const top = async (name: string) => (await nav.getByRole('link', { name, exact: true }).boundingBox())!.y;
+      expect((await entry.boundingBox())!.y).toBeGreaterThan(await top('Usage'));
+      expect((await entry.boundingBox())!.y).toBeLessThan(await top('Settings'));
+      // What is rarely used sits in one menu at the bottom; Escape closes it and gives the focus back.
+      const menuButton = nav.getByTestId('sidebar-menu-button');
+      await menuButton.click();
+      const menu = nav.getByRole('menu', { name: 'VibeMachine' });
+      await expect(menu.getByRole('menuitem', { name: 'About' })).toBeFocused();
+      await expect(menu.getByRole('menuitemcheckbox', { name: 'Expert mode' })).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await expect(menuButton).toBeFocused();
       await entry.click();
       await expect(page).toHaveURL(/\/activity$/);
       await expect(hub.getByRole('link', { name: 'Activity' })).toHaveAttribute('aria-current', 'page');
@@ -1815,7 +1883,8 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
     for (const name of [short, long]) {
       const row = page.locator('tbody tr[data-status]').filter({ hasText: name });
       await expect(row).toHaveCount(1);
-      await expect(row).toContainText(shortId(runs[name]!.job_id!));
+      // The short id is in the name's hover title only (VM-2774).
+      await expect(row.getByTitle(`${name} · ${shortId(runs[name]!.job_id!)}`)).toBeVisible();
       await expect(row.getByRole('link', { name: `Open pipeline run of ${name}` })).toHaveAttribute(
         'href',
         runPath(name),
@@ -1855,7 +1924,8 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
           const card = page.locator('li[data-status]').filter({ hasText: name });
           await expect(card).toHaveCount(1);
           await expect(card).toContainText('pipeline_run');
-          await expect(card).toContainText(shortId(runs[name]!.job_id!));
+          // The short id is in the name's hover title only (VM-2774).
+          await expect(card.getByTitle(`${name} · ${shortId(runs[name]!.job_id!)}`)).toBeVisible();
           await expect(card.getByRole('link', { name: 'Pipeline run' })).toHaveAttribute('href', runPath(name));
         }
         // One small Sort row: all fields on a single 44 px line.
@@ -1905,6 +1975,14 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
       await expect(page.getByText(/^Preview · /)).toBeVisible();
       expect((await get()).data.schedule?.timezone ?? null).toBe('Asia/Tokyo');
       await check(page, w, info, 'history-undo-preview');
+      // A previewed setting changes before the undo: nothing is undone and the new plan is shown (VM-2543).
+      await patch('Asia/Seoul');
+      await page.getByRole('button', { name: /^Undo \d+ changes?$/ }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Undo' }).click();
+      await expect(page.getByText(/^The plan has changed since the preview/)).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      expect((await get()).data.schedule?.timezone ?? null).toBe('Asia/Seoul');
+      await check(page, w, info, 'history-undo-changed');
     } finally {
       await patch(tz);
     }
@@ -2015,10 +2093,10 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         await page.goto(`${base()}/projects/shop/board`);
         await settle(page);
         await expect.poll(() => pinnedNames(page)).toEqual(['Sync Music']);
-        // Header pin icon.
-        await page.locator('#main').getByRole('button', { name: 'Pin project' }).click();
+        // The pin beside the name in the top bar (VM-2756).
+        await page.getByRole('banner').getByRole('button', { name: 'Pin project' }).click();
         await expect.poll(() => pinnedNames(page)).toEqual(['Sync Music', 'Shop']);
-        await expect(page.locator('#main').getByRole('button', { name: 'Unpin project' })).toHaveAttribute(
+        await expect(page.getByRole('banner').getByRole('button', { name: 'Unpin project' })).toHaveAttribute(
           'aria-pressed',
           'true',
         );
@@ -2070,6 +2148,30 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         await page.keyboard.press('Alt+ArrowUp');
         await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Shop', 'Sync Music']);
         await expect(zone.getByRole('link', { name: /Shop/ })).toBeFocused();
+
+        // The item's menu from the keyboard (VM-2734): Escape, Tab and a choice give the focus back to the project.
+        const shopLink = page.locator('nav[aria-label="Main"] [data-sidebar-project="shop"] > a');
+        const menu = page.getByRole('menu', { name: 'Shop actions' });
+        await page.keyboard.press('Shift+F10');
+        await expect(menu.getByRole('menuitem').first()).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(menu).toHaveCount(0);
+        await expect(shopLink).toBeFocused();
+        await page.keyboard.press('Shift+F10');
+        await page.keyboard.press('Tab');
+        await expect(menu).toHaveCount(0);
+        await expect(shopLink).toBeFocused();
+        for (const names of [
+          [LONG, 'Sync Music'],
+          [LONG, 'Sync Music', 'Shop'],
+        ]) {
+          await page.keyboard.press('Shift+F10');
+          await page.keyboard.press('Enter');
+          await expect.poll(() => pinnedNames(page)).toEqual(names);
+          await expect(shopLink).toBeFocused();
+        }
+        await page.keyboard.press('Alt+ArrowUp');
+        await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Shop', 'Sync Music']);
 
         // Context menu of a sidebar item: Unpin.
         await zone.getByRole('link', { name: /Sync Music/ }).click({ button: 'right' });
@@ -2195,7 +2297,7 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
           await t.reload();
           await settle(t);
           const initial = t.locator('nav[aria-label="Main"] [data-pinned-rail]').first();
-          // At 768 px high the rail's nav list scrolls (VM-1943: the footer's Expert mode row pushed the pins below
+          // At 768 px high the rail's nav list scrolls (VM-1943: the pins may sit below
           // its fold): a touch at an off-screen initial's box lands on the footer, so bring it into view as a user would.
           await initial.scrollIntoViewIfNeeded();
           const ib = (await initial.boundingBox())!;
@@ -2333,9 +2435,15 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         const saved = page.waitForResponse(
           (r) => r.url().endsWith('/api/v1/preferences') && r.request().method() === 'PATCH',
         );
-        await main().getByRole('switch', { name: 'Expert mode' }).click();
+        // VM-2740: the switch is in the menu at the bottom of the sidebar.
+        const menuButton = main().getByTestId('sidebar-menu-button');
+        const expertItem = main().getByRole('menuitemcheckbox', { name: 'Expert mode' });
+        await menuButton.click();
+        await expertItem.click();
         expect((await saved).ok()).toBe(true);
-        await expect(main().getByRole('switch', { name: 'Expert mode' })).toHaveAttribute('aria-checked', 'false');
+        if (!(await expertItem.isVisible())) await menuButton.click();
+        await expect(expertItem).toHaveAttribute('aria-checked', 'false');
+        await page.keyboard.press('Escape');
         for (const hidden of ['Pipelines', 'Nodes', 'Integrations', 'Inbox', 'Activity · Jobs · History']) {
           await expect(main().getByRole('link', { name: hidden, exact: true })).toHaveCount(0);
         }
@@ -2422,7 +2530,7 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
 });
 
 test('shell: self-update reload', async ({ page }, info) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const w = watch(page);
   const banner = page.getByTestId('update-banner');
 
@@ -2480,7 +2588,7 @@ test('shell: self-update reload', async ({ page }, info) => {
 
       // 1. An unsaved dialog: ticked a checkbox in the node's Allowed modes dialog.
       const id = (await api<{ items: Item[] }>(page, '/nodes')).items[0]!.id;
-      await page.goto(`${base()}/nodes/${id}/settings`);
+      await page.goto(`${base()}/nodes/${id}/settings?section=runtime`);
       await settle(page);
       await page
         .getByTestId('node-settings')
@@ -2488,7 +2596,7 @@ test('shell: self-update reload', async ({ page }, info) => {
         .getByRole('button', { name: 'Edit Allowed modes' })
         .click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByRole('checkbox', { name: 'research', exact: true }).click();
+      await dialog.getByRole('checkbox', { name: 'chat', exact: true }).click(); // research left the node modes (VM-2471)
       served = 'fake-build-dialog';
       await askForUpdate(page);
       await expect(banner).toContainText('VibeMachine was updated');
@@ -2521,7 +2629,7 @@ test('shell: self-update reload', async ({ page }, info) => {
       expect(new URL(page.url()).pathname).toBe('/controller');
 
       // 3. A save, send or upload in flight (a held mutation): no reload until it finished.
-      await page.goto(`${base()}/nodes/${id}/settings`);
+      await page.goto(`${base()}/nodes/${id}/settings?section=runtime`);
       await settle(page);
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
@@ -2535,7 +2643,7 @@ test('shell: self-update reload', async ({ page }, info) => {
         .locator('[data-key="runtime.allowed_modes"]')
         .getByRole('button', { name: 'Edit Allowed modes' })
         .click();
-      await dialog.getByRole('checkbox', { name: 'research', exact: true }).click();
+      await dialog.getByRole('checkbox', { name: 'chat', exact: true }).click(); // research left the node modes (VM-2471)
       await dialog.getByRole('button', { name: 'Save' }).click();
       const held = loads.n;
       served = 'fake-build-upload';
@@ -2550,6 +2658,37 @@ test('shell: self-update reload', async ({ page }, info) => {
         page.waitForEvent('load'),
         dialog.getByRole('button', { name: 'Cancel' }).click({ timeout: loadMs(5_000) }),
       ]);
+    },
+  );
+  await step(
+    page,
+    'unsaved text in an editor on a page and in a task note holds the reload, also without the focus (VM-2682)',
+    async () => {
+      const real = (await api<{ web_build: string | null }>(page, '/health')).web_build!;
+      let served = real;
+      await fakeBuild(page, () => served);
+      const loads = countLoads(page);
+      const task = (await api<{ items: { key: string }[] }>(page, '/projects/shop/tasks?limit=1')).items[0]!;
+      const places = [
+        { path: '/pipelines/_new', field: page.getByRole('textbox', { name: 'Name', exact: true }) },
+        { path: `/projects/shop/tasks/${task.key}`, field: page.getByLabel('Add a note') },
+      ];
+      for (const [i, { path, field }] of places.entries()) {
+        served = real;
+        await page.goto(`${base()}${path}`);
+        await settle(page);
+        const before = loads.n;
+        await field.fill('half-typed');
+        await field.blur();
+        served = `fake-build-page-${i}`;
+        await askForUpdate(page);
+        await expect(banner).toContainText('reloads by itself when you finish this edit');
+        await page.waitForTimeout(2000);
+        expect(loads.n).toBe(before);
+        await expect(field).toHaveValue('half-typed');
+        await Promise.all([page.waitForEvent('load'), field.fill('')]);
+        await settle(page);
+      }
     },
   );
   // The aborted save logs its failure: expected.
@@ -2659,11 +2798,15 @@ test('shell: sortable tables and lists', async ({ page }, info) => {
       await settle(page);
       expect(await jobStatuses('tbody tr[data-status]')).toEqual(asc);
 
-      // Memory: a sort row above the entries; Title sorts A→Z, a second click Z→A; Created brings the default back.
+      // Memory: a sort row in the More menu (VM-2764); Title sorts A→Z, a second click Z→A; Created brings the default back.
       await page.goto(`${base()}/projects/shop/memory`);
       await settle(page);
       const entries = page.getByRole('region', { name: 'Entries' });
       const bar = entries.getByRole('group', { name: 'Sort by' });
+      const openSort = async () => {
+        if (!(await bar.isVisible())) await entries.getByRole('button', { name: 'More memory actions' }).click();
+      };
+      await openSort();
       await expect(bar.locator('[data-sort="desc"]', { hasText: 'Created' })).toBeVisible();
       const titles = async () =>
         (await entries.locator('li button span.flex-1.font-semibold').allInnerTexts())
@@ -2680,9 +2823,11 @@ test('shell: sortable tables and lists', async ({ page }, info) => {
         .toBe(true);
       const az = await titles();
       await check(page, w, info, 'vm1129-memory-by-title');
+      await openSort();
       await bar.getByRole('button', { name: /^Title/ }).click();
       await expect(page).toHaveURL(/[?&]sort=-title(&|$)/);
       await expect.poll(titles).toEqual([...az].reverse());
+      await openSort();
       await bar.getByRole('button', { name: 'Created', exact: true }).click();
       await expect(page).not.toHaveURL(/sort=/);
     },

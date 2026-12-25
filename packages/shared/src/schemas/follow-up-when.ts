@@ -33,6 +33,7 @@ export type FollowUpWhenInput =
   | {
       on: 'deployed';
       pipeline?: string | undefined;
+      pipeline_id?: string | undefined;
       project?: string | undefined;
       project_id?: string | null | undefined;
     }

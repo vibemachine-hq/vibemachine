@@ -41,6 +41,7 @@ describe('composer attachments (task 537)', () => {
   it('names pasted images by time, formats sizes, checks count and total, builds the API payload', () => {
     expect(pastedName('image/png', new Date(2026, 10, 29, 15, 30, 12))).toBe('pasted-2026-11-29-153012.png');
     expect(pastedName('image/jpeg', new Date(2026, 0, 2, 3, 4, 5))).toBe('pasted-2026-01-02-030405.jpg');
+    expect([0, 5, 1023, 1024].map(formatSize)).toEqual(['0 B', '5 B', '1023 B', '1 KB']);
     expect(formatSize(1536)).toBe('2 KB');
     expect(formatSize(5 * 1024 * 1024)).toBe('5.0 MB');
     const limits = { ...DEFAULT_ATTACHMENT_LIMITS, max_files: 2, total_max_mb: 1 };

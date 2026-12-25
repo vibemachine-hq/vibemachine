@@ -210,6 +210,8 @@ export const repos = sqliteTable(
      * calls and pipeline git steps act only on such repos.
      */
     remote_trusted: bool('remote_trusted').notNull().default(false),
+    /** The owner set the name (VM-2272): settings that name repos across projects count only for such repos. */
+    name_trusted: bool('name_trusted').notNull().default(false),
     /** `direct` or `pull_request` (SPEC §17.13, task VM-21). */
     integration: text('integration').$type<RepoIntegration>().notNull().default('direct'),
     /** Issues of the repo on the git provider become tasks (task VM-21). */
@@ -259,6 +261,8 @@ export const gitLinks = sqliteTable(
     intake_reason: text('intake_reason'),
     /** Issues: the task status already reported on the issue (task VM-1227: `close_on_done` off reports once). */
     reported: text('reported'),
+    /** Tracker issues: the mapped status the issue had when last compared with its task (VM-2426). */
+    remote_status: text('remote_status'),
     created_at: text('created_at').notNull(),
     updated_at: text('updated_at').notNull(),
   },
@@ -284,6 +288,8 @@ export const milestones = sqliteTable(
     status: text('status').$type<MilestoneStatus>().notNull().default('open'),
     /** Last test-run check of the acceptance (SPEC §4.4); null = not checked (or the check failed). */
     checked: json<{ at: string; by: string; note: string | null }>('checked'),
+    /** The last check when it failed (VM-2602); at most one of `checked` and `failed_check` is set. */
+    failed_check: json<{ at: string; by: string; note: string | null }>('failed_check'),
   },
   (t) => [uniqueIndex('milestones_project_key_uq').on(t.project_id, t.key)],
 );
@@ -353,6 +359,8 @@ export const tasks = sqliteTable(
     parent_id: text('parent_id').references((): AnySQLiteColumn => tasks.id, { onDelete: 'set null' }),
     /** The task a research task answers (VM-225): its findings flow back there when it goes to review. */
     for_task_id: text('for_task_id').references((): AnySQLiteColumn => tasks.id, { onDelete: 'set null' }),
+    /** The task this cancelled one doubles (VM-2826); null unless cancelled as a duplicate. */
+    duplicate_of: text('duplicate_of').references((): AnySQLiteColumn => tasks.id, { onDelete: 'set null' }),
     /** A side run working on this task may file ready follow-ups; without it they land in backlog (VM-225, VM-880). */
     allow_tasks: bool('allow_tasks').notNull().default(false),
     depends_on: json<string[]>('depends_on').notNull(),
@@ -381,6 +389,8 @@ export const tasks = sqliteTable(
     pre_gate: json<TaskPreGate>('pre_gate'),
     /** Extra checks on top of the standard verification (VM-1746): what runs must also do and report; null = none. */
     verification: text('verification'),
+    /** A test run for document-only work (VM-2736): false = none, true = always; null = by the task's type. */
+    test_verification: bool('test_verification'),
     /** The work cycle the task belongs to (task VM-1607): `cycles.seq` of its project; null = in none. */
     cycle_seq: integer('cycle_seq'),
     /** Repo-relative globs the task will change (VM-1643, its footprint for automatic parallelism); [] = not given. */
@@ -458,6 +468,8 @@ export const followups = sqliteTable(
     kind: text('kind').$type<FollowupKind>().notNull(),
     ref_id: text('ref_id').notNull(),
     env: text('env'),
+    /** The pipeline `env` named at creation (VM-2376); no foreign key: a deleted one must stay recognizable. */
+    pipeline_id: text('pipeline_id'),
     for: text('for').$type<FollowupFor>().notNull(),
     status: text('status').$type<FollowupStatus>().notNull(),
     when: text('when').notNull(),
@@ -604,6 +616,12 @@ export const runs = sqliteTable(
      * on idle and end. Internal: the runs repository keeps it out of the API shape.
      */
     stop_requested: text('stop_requested'),
+    /**
+     * The CPU limit the thermal policy gives back once the node cooled down (VM-2388): survives a master restart; null =
+     * not lowered. Not in `control`, which every control call replaces with the node's answer. Internal, like
+     * `stop_requested`.
+     */
+    thermal_cpus: real('thermal_cpus'),
     /**
      * The summary of a dev/test/merge/research/design run (`vibem summary` or the one VibeMachine generates after it,
      * VM-1925): kept on the run, not in memory. Internal: only `GET /runs/:id` carries it. Controller and chat
@@ -754,6 +772,8 @@ export const memories = sqliteTable(
     superseded_by: text('superseded_by').references((): AnySQLiteColumn => memories.id, {
       onDelete: 'set null',
     }),
+    /** VM-2387: since when `superseded_by` is set (the retention of a superseded entry counts from here). */
+    superseded_at: text('superseded_at'),
     /** VM-1595: stale (out of prompts, still searchable), why, never auto-stale, expiry and the lane it is about. */
     stale_at: text('stale_at'),
     stale_reason: text('stale_reason'),
@@ -1117,8 +1137,32 @@ export const controllerPending = sqliteTable(
     created_at: text('created_at').notNull(),
     /** The global controller chat the message goes to (VM-2120); null = the main chat. */
     chat_id: text('chat_id'),
+    /** The channel it came through (`telegram`), as in its `run.input` event (VM-2339); null = VibeMachine itself. */
+    via: text('via'),
   },
   (t) => [index('controller_pending_project_idx').on(t.project_id)],
+);
+
+/**
+ * What a controller session's turn got and has not finished yet (VM-2354): kept until the turn ends well, so a turn that
+ * fails on the usage limit gives its messages back to `controller_pending`, after a master restart too.
+ */
+export const controllerTurnInputs = sqliteTable(
+  'controller_turn_inputs',
+  {
+    id: text('id').primaryKey(),
+    run_id: text('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    /** The `run.input` it went in as; messages delivered as one text share it. */
+    input_id: text('input_id'),
+    text: text('text').notNull(),
+    actor: text('actor').notNull(),
+    inbox_item_id: text('inbox_item_id'),
+    via: text('via'),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [index('controller_turn_inputs_run_idx').on(t.run_id)],
 );
 
 /**
@@ -1593,6 +1637,8 @@ export const pipelineRuns = sqliteTable(
     project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
     trigger: json<PipelineRunTrigger>('trigger').notNull(),
     vars: json<Record<string, string>>('vars').notNull(),
+    /** Commits by repo the node steps check out (VM-2476); null in runs from before it. */
+    commits: json<Record<string, string>>('commits'),
     status: text('status').$type<PipelineRunStatus>().notNull(),
     steps: json<PipelineRunStep[]>('steps').notNull(),
     rerun_of: text('rerun_of'),
@@ -1621,7 +1667,10 @@ export const pipelineFires = sqliteTable(
       .notNull()
       .references(() => pipelines.id, { onDelete: 'cascade' }),
     key: text('key').notNull(),
-    /** `run` (a run was created), `conditions` (they did not hold), `throttled` (max_per_hour). */
+    /**
+     * `run` (a run was created), `conditions` (they did not hold), `throttled` (max_per_hour),
+     * `project_closed` (the project was archived, done or in the trash).
+     */
     outcome: text('outcome').notNull(),
     run_id: text('run_id'),
     at: text('at').notNull(),
@@ -1640,6 +1689,23 @@ export const pipelineRunLogs = sqliteTable(
     text: text('text').notNull(),
   },
   (t) => [primaryKey({ columns: [t.run_id, t.step] })],
+);
+
+/**
+ * What a pipeline run's deploy steps replaced, for its rollback steps (VM-2264, §17.45.2): per target (`scope`) the first
+ * version of each object; `value` is sealed with the vault's key. A row with an empty name marks the scope as recorded.
+ */
+export const pipelineRunReplaced = sqliteTable(
+  'pipeline_run_replaced',
+  {
+    run_id: text('run_id')
+      .notNull()
+      .references(() => pipelineRuns.id, { onDelete: 'cascade' }),
+    scope: text('scope').notNull(),
+    name: text('name').notNull(),
+    value: text('value').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.run_id, t.scope, t.name] })],
 );
 
 /** SPEC §17.3 outbox consumers: the last event `seq` each durable consumer has handled (survives restarts). */
@@ -2009,6 +2075,7 @@ export const projectTemplates = sqliteTable('project_templates', {
   title: text('title').notNull(),
   description: text('description').notNull().default(''),
   bundle: json<Record<string, unknown>>('bundle').notNull(),
+  version: ver(),
   created_by: text('created_by').notNull(),
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),

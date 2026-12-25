@@ -3,6 +3,7 @@
 import type { Artifact } from '@vibem/shared';
 import {
   ApiError,
+  attachmentPathName,
   UI_PREVIEW_ARTIFACT,
   UI_SHOT_PHASES,
   UI_SHOT_WIDTHS,
@@ -146,7 +147,7 @@ export const artifactCommands: Command[] = [
           const where = /task (\S+) is not in the run's project \([^)]*\) but in ([^\s:]+):/.exec(err.message);
           if (where) {
             const [, key, slug] = where;
-            ctx.io.err(
+            ctx.err(
               `hint: the task is in another project: vibem task attach ${key} ${file} -p ${slug} ` +
                 `(or add -p ${slug} to this command)`,
             );
@@ -277,8 +278,11 @@ export const artifactCommands: Command[] = [
     async run(ctx) {
       const ref = ctx.arg('key') as string;
       const task = await ctx.call('getTask', { params: { id: ref } });
-      const list = await ctx.call('listTaskAttachments', { params: { id: task.id }, query: { limit: 500 } });
-      // Oldest first (the API lists newest first): the order they were attached.
+      const list = await ctx.call('listTaskAttachments', {
+        params: { id: task.id },
+        query: { filter: { run_id: 'null' }, limit: 500 },
+      });
+      // Only its own (VM-2720), oldest first (the API lists newest first): the order they were attached.
       const own = list.items.filter((a) => a.run_id === null).reverse();
       if (!ctx.io.writeBytes) throw new UsageError('this CLI build cannot write binary files', ctx.command);
       const dir = (ctx.str('dir') ?? `attachments/task-${task.key}`).replace(/\/+$/, '');
@@ -286,14 +290,18 @@ export const artifactCommands: Command[] = [
       for (const a of own) {
         const res = await raw(ctx, 'GET', `/artifacts/${encodeURIComponent(a.id)}/content`);
         const data = new Uint8Array(await res.arrayBuffer());
-        const file = `${dir}/${a.name}`;
+        // The path the run's own copy has.
+        const file = `${dir}/${attachmentPathName(a.name)}`;
         // Saving again refreshes the copy (the agent may have edited or deleted it).
         await ctx.io.writeBytes(file, data, { overwrite: true });
         saved.push({ id: a.id, name: a.name, kind: a.kind, file, size: data.byteLength });
       }
       ctx.print({ task: task.key, dir, files: saved }, () =>
         saved.length
-          ? saved.map((f) => `saved ${f.file} (${f.kind}, ${bytes(f.size)})`)
+          ? saved.map(
+              (f) =>
+                `saved ${f.file} (${f.kind}, ${bytes(f.size)})${f.file.endsWith(`/${f.name}`) ? '' : ` — named "${f.name}"`}`,
+            )
           : [`no files attached to ${task.key}`],
       );
     },
@@ -302,6 +310,7 @@ export const artifactCommands: Command[] = [
     path: ['artifact', 'rm'],
     summary: 'remove an artifact',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       await ctx.call('deleteArtifact', { params: { id: ctx.arg('id') as string } });
       ctx.print({ ok: true }, () => [`removed ${ctx.arg('id') as string}`]);

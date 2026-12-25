@@ -209,6 +209,55 @@ describe('openDatabase', () => {
     }
   });
 
+  it('migration 0157 trusts existing repo names by the last add or rename on record (VM-2272)', () => {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.tag === '0157_repo_name_trusted');
+    expect(at).toBeGreaterThan(0);
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
+    const path = join(dir, 'vibemachine.db');
+    const old = openDatabase({ path, migrationsDir: migrations });
+    const mine = rawProject(old.sqlite, '01PROJECT0000000000000000A', 'alpha');
+    const theirs = rawProject(old.sqlite, '01PROJECT0000000000000000B', 'beta');
+    old.sqlite.prepare('UPDATE projects SET created_by = ? WHERE id = ?').run('{"kind":"owner","id":null}', mine.id);
+    old.sqlite
+      .prepare('UPDATE projects SET created_by = ? WHERE id = ?')
+      .run('{"kind":"controller","id":"global"}', theirs.id);
+    const insert = old.sqlite.prepare(
+      `INSERT INTO repos (id, project_id, name, role, remote, path, default_branch, push_allow, push_deny,
+         agent_branch_pattern, merge_to, remote_trusted)
+       VALUES (?, ?, ?, 'code', 'http://git/x.git', ?, 'main', '[]', '[]', 'vibem/run-{run}', 'main', ?)`,
+    );
+    const repo = (id: string, project = mine.id, trusted = 1) => insert.run(id, project, id, id, trusted);
+    for (const id of ['by-owner', 'provisioned', 'renamed-away', 'confirmed', 'silent']) repo(id);
+    repo('silent-remote', mine.id, 0);
+    repo('silent-theirs', theirs.id);
+    const event = old.sqlite.prepare(
+      "INSERT INTO events (id, ts, type, project_id, actor, data) VALUES (?, '2026-11-27T00:00:00Z', ?, ?, ?, ?)",
+    );
+    const ctl = `controller:${mine.id}`;
+    const add = (n: number, type: string, actor: string, data: object) =>
+      event.run(`E${n}`, type, mine.id, actor, JSON.stringify(data));
+    add(1, 'repo.created', 'owner', { repo: { id: 'by-owner' } });
+    add(2, 'repo.updated', ctl, { repo: { id: 'by-owner' }, fields: ['merge_to'] });
+    add(3, 'repo.created', ctl, { repo: { id: 'provisioned' } });
+    add(4, 'repo.created', 'owner', { repo: { id: 'renamed-away' } });
+    add(5, 'repo.updated', ctl, { repo: { id: 'renamed-away' }, fields: ['name'] });
+    add(6, 'repo.created', ctl, { repo: { id: 'confirmed' } });
+    add(7, 'repo.updated', 'owner', { repo: { id: 'confirmed' }, fields: ['name'] });
+    old.close();
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const fresh = createMasterDatabase({ path, migrationsDir: migrations });
+    try {
+      const trusted = fresh.repos.repos.listAll().filter((r) => r.name_trusted);
+      expect(trusted.map((r) => r.id).sort()).toEqual(['by-owner', 'confirmed', 'silent']);
+    } finally {
+      fresh.close();
+    }
+  });
+
   it('migration 0126 records who created existing projects from the activity log, else the owner (task VM-1423)', () => {
     const migrations = join(dir, 'migrations');
     cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
@@ -265,6 +314,39 @@ describe('openDatabase', () => {
     const fresh = createMasterDatabase({ path, migrationsDir: migrations });
     try {
       expect(ids.map((id) => fresh.repos.nodes.get(id)?.arch)).toEqual(['amd64', 'arm64', 'arm64', 'amd64', 'amd64']);
+    } finally {
+      fresh.close();
+    }
+  });
+
+  it('migration 0166 clears why a run waits on tasks that left ready before the fix (VM-2960)', () => {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.tag === '0166_clear_stale_run_wait');
+    expect(at).toBeGreaterThan(0);
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
+    const path = join(dir, 'vibemachine.db');
+    const old = openDatabase({ path, migrationsDir: migrations });
+    const project = rawProject(old.sqlite, '01PROJECT0000000000000000A', 'alpha');
+    const insert = old.sqlite.prepare(
+      `INSERT INTO tasks (id, key, seq, project_id, title, acceptance, type, status, source, priority, depends_on, labels,
+         mode, requirements, model_override, max_attempts, assumptions, created_by, created_at, updated_at, run_wait)
+       VALUES (?, ?, ?, ?, 'Export', '[]', 'feature', ?, 'owner', 2, '[]', '[]', 'any', '{}', '{}', 3, '[]', 'owner',
+         '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z', ?)`,
+    );
+    const wait = { reason: 'account big limited', since: '2026-12-20T00:00:00.000Z' };
+    const statuses = ['ready', 'in_progress', 'review', 'done', 'cancelled'];
+    statuses.forEach((status, i) =>
+      insert.run(`T-${status}`, `AL-${i + 1}`, i + 1, project.id, status, JSON.stringify(wait)),
+    );
+    old.close();
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const fresh = createMasterDatabase({ path, migrationsDir: migrations });
+    try {
+      const waits = statuses.map((s) => [s, fresh.repos.tasks.get(`T-${s}`)!.run_wait ?? null]);
+      expect(waits).toEqual(statuses.map((s) => [s, s === 'ready' ? wait : null]));
     } finally {
       fresh.close();
     }
@@ -553,7 +635,7 @@ describe('openDatabase', () => {
   it('committed migrations match the drizzle schema (run db:generate after schema changes)', () => {
     const { sqlite, close } = openDatabase({ path: ':memory:' });
     try {
-      expect(tables.length).toBe(75);
+      expect(tables.length).toBe(77);
       for (const table of tables) {
         const config = getTableConfig(table);
         const columns = (sqlite.pragma(`table_info(${config.name})`) as { name: string }[]).map((c) => c.name);

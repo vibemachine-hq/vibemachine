@@ -3,7 +3,7 @@
 import type { McpServer, Node } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../src/db/index.js';
-import { BUILTIN_MCP, McpService, nodeInstallable, seedMcpCatalog } from '../src/mcp/index.js';
+import { BUILTIN_MCP, mcpInstallRunner, McpService, nodeInstallable, seedMcpCatalog } from '../src/mcp/index.js';
 import { memoryDb } from './db.js';
 
 let db: MasterDatabase;
@@ -61,6 +61,16 @@ describe('MCP installs on nodes (task 257)', () => {
     expect(log.join('\n')).toMatch(/pi: installed mcp-context7 4.8.0/);
     // Remote servers have nothing to install (gitea is a binary node install since task 291).
     await expect(mcp.install('deepwiki', {})).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('the job that failed on every node names each node and its reason (VM-2726)', async () => {
+    seedMcpCatalog(db.repos);
+    const a = db.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
+    const mcp = new McpService({ repos: db.repos });
+    mcp.nodes = fakeNodes([a], [a.id]).nodes as never;
+    await expect(mcpInstallRunner(mcp)({ params: { name: 'context7' }, log: () => {} } as never)).rejects.toThrow(
+      'installing context7 failed on every node: pi: npm ERR! 404',
+    );
   });
 
   it('built-ins: every stdio server is a node install; an older catalog entry (preinstalled) moves to it', () => {

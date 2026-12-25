@@ -209,7 +209,9 @@ describe('shell (task 60)', () => {
 
   it('the glossary route lists the shared plain-language definitions', () => {
     const html = render('/glossary');
-    expect(html).toContain('VibeMachine glossary');
+    expect(html).toContain('Plain-language explanations of terms');
+    // One h1 (the top bar's) and one main region (VM-2693).
+    expect([html.match(/<h1/g)?.length, html.match(/<main/g)?.length]).toEqual([1, 1]);
     expect(html).toContain('A lane groups tasks that can be worked on in parallel.');
     expect(html).toContain('id="work-cycle-mode"');
   });
@@ -289,6 +291,8 @@ describe('shell (task 60)', () => {
     // Plenty of room: the default cap; tiny: at least one.
     expect(sidebarLimit(2000, 9, 10)).toBe(6);
     expect(sidebarLimit(300, 9, 10)).toBe(1);
+    // A 640 px window's lower rows (VM-2740): 11 entries, a pinned project, two more and the All projects link.
+    expect(sidebarLimit(531, 11 + 1, 10, 6, 2, { row: 30, heading: 31 })).toBe(2);
   });
 
   it('nav helpers: active section, default rail, badge text, titles', () => {
@@ -347,23 +351,33 @@ describe('auth screens (task 60, 225, 239)', () => {
 describe('live events (task 60, 179)', () => {
   it('back-off doubles from 1 s to 30 s; events invalidate their domain and activity; URL keeps the last seq', () => {
     expect([0, 1, 2, 5, 10].map(backoffMs)).toEqual([1000, 2000, 4000, 30000, 30000]);
-    expect(domainsOf('inbox.answered')).toEqual(['inbox', 'tasks', 'needs-me', 'activity']);
+    expect(domainsOf('inbox.answered')).toEqual(['inbox', 'tasks', 'config-sync', 'needs-me', 'activity']);
     // The 'Needs me' queue follows chat requests too, not every run event (VM-1752).
     expect(domainsOf('run.chat_request')).toEqual(['runs', 'tasks', 'needs-me', 'activity']);
     // A run's start and end move the header's Running line, phase and cycle chip (VM-2050); its end changes costs and
-    // usage (VM-2049); its transcript lines do neither.
-    expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'activity']);
+    // usage (VM-2049) and may count a known failure (VM-2828); its transcript lines do neither.
+    expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'lanes', 'activity']);
     expect(domainsOf('run.ended')).toEqual([
       'runs',
       'tasks',
       'usage',
       'accounts',
       'cycle',
+      'diagnoses',
       'scheduler',
       'next-mode',
+      'lanes',
       'activity',
     ]);
-    expect(domainsOf('run.released')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'activity']);
+    expect(domainsOf('run.released')).toEqual([
+      'runs',
+      'tasks',
+      'scheduler',
+      'next-mode',
+      'cycle',
+      'lanes',
+      'activity',
+    ]);
     // Transcript entries and log lines refetch nothing, also inside an activity envelope (VM-2234).
     for (const type of ['run.event', 'run.log']) {
       expect(domainsOf(type)).toEqual([]);
@@ -371,13 +385,27 @@ describe('live events (task 60, 179)', () => {
       expect(domainsOf(domainTypeOf({ type: 'activity', data: { type } }))).toEqual([]);
     }
     expect(domainsOf('node.heartbeat')).toEqual(['nodes']);
-    expect(domainsOf('config.changed')).toEqual(['config', 'scheduler', 'activity']);
+    expect(domainsOf('config.changed')).toEqual([
+      'config',
+      'scheduler',
+      'secrets',
+      'backups',
+      'config-sync',
+      'activity',
+    ]);
     expect(domainsOf('node.updated')).toEqual(['nodes', 'activity']);
     // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).
     expect(domainsOf('milestone.done')).toEqual(['milestones', 'tasks', 'activity']);
-    expect(domainsOf('task.updated')).toEqual(['tasks', 'milestones', 'activity']);
+    expect(domainsOf('task.updated')).toEqual(['tasks', 'milestones', 'lanes', 'activity']);
     // Project changes can drop a pinned project (task 539); pin changes of another device refetch the pins.
-    expect(domainsOf('project.updated')).toEqual(['projects', 'preferences', 'scheduler', 'next-mode', 'activity']);
+    expect(domainsOf('project.updated')).toEqual([
+      'projects',
+      'preferences',
+      'scheduler',
+      'next-mode',
+      'secrets',
+      'activity',
+    ]);
     expect(domainsOf('preferences.changed')).toEqual(['preferences', 'activity']);
     // Activity-only types (project.paused) arrive as `activity` envelopes carrying the row (task 502).
     expect(domainTypeOf({ type: 'activity', data: { type: 'project.paused', project_id: 'beta' } })).toBe(
@@ -388,12 +416,17 @@ describe('live events (task 60, 179)', () => {
       'preferences',
       'scheduler',
       'next-mode',
+      'secrets',
       'activity',
     ]);
     expect(domainTypeOf({ type: 'activity', data: null })).toBe('activity');
     expect(domainTypeOf({ type: 'run.started', data: { type: 'x' } })).toBe('run.started');
-    expect(eventsUrl({ protocol: 'https:', host: 'vm.lan' }, 42)).toBe('wss://vm.lan/api/v1/events?since_seq=42');
-    expect(eventsUrl({ protocol: 'http:', host: '10.0.1.140:3100' }, null)).toBe('ws://10.0.1.140:3100/api/v1/events');
+    expect(eventsUrl({ protocol: 'https:', host: 'vm.lan' }, 42)).toBe(
+      'wss://vm.lan/api/v1/events?alive=1&since_seq=42',
+    );
+    expect(eventsUrl({ protocol: 'http:', host: '10.0.1.140:3100' }, null)).toBe(
+      'ws://10.0.1.140:3100/api/v1/events?alive=1',
+    );
   });
 });
 

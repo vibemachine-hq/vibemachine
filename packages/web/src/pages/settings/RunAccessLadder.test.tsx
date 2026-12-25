@@ -131,7 +131,7 @@ describe('RunAccessLadder in simple mode (VM-2206)', () => {
     expect(steps(simple.slice(simple.indexOf('<details')))).toEqual(['test_machines', 'host', 'full']);
     expect(simple).not.toContain('Details: runtime per mode');
     expect(simple).not.toContain('Nodes decide too');
-    expect(simple).not.toContain('Needs the node setting');
+    expect(simple).not.toMatch(/Needs the (node|machine) setting/);
     // Expert: as before.
     expect(steps(expert)).toEqual(['container', 'docker', 'test_machines', 'host', 'full']);
     expect(expert).not.toContain('<details');
@@ -145,7 +145,10 @@ describe('RunAccessLadder in simple mode (VM-2206)', () => {
     const top = outsideFold(simple);
     expect(steps(top)).toEqual(['container', 'docker', 'host']);
     expect(top).toMatch(/aria-checked="true" data-step="host"/);
-    expect(top).toContain('Needs the node setting');
+    // In simple mode's words (VM-2975).
+    expect(top).toContain('Needs the machine setting');
+    expect(top).toContain('Check and Merge in runs in containers');
+    expect(simple).not.toMatch(/\bnodes?\b/);
     expect(steps(simple.slice(simple.indexOf('<details')))).toEqual(['test_machines', 'full']);
   });
 });

@@ -6,7 +6,7 @@
  * - The row gets `ROW` (pointer cursor, hover background, the same background while its primary target has keyboard focus)
  *   and `rowClick` as `onClick` + `onAuxClick`: a click on empty space or plain text forwards to the primary target —
  *   Ctrl/⌘/Shift-click and middle-click open a link in a new tab. Clicks on nested buttons, links, inputs, menus,
- *   labels or anything marked `data-row-stop` keep their own behaviour, and a click that ends a text selection does
+ *   labels, a dialog the row renders (VM-2660: its text and title too) or anything marked `data-row-stop` keep their own behaviour, and a click that ends a text selection does
  *   nothing, so text in the row stays selectable (an absolutely stretched overlay link would block that).
  * - `<tr>` rows use the same handler; the primary link sits in the first cell.
  */
@@ -20,7 +20,7 @@ import { Link, type LinkProps } from 'react-router';
 export const ROW = 'cursor-pointer hover:bg-s2 has-[[data-row-link]:focus-visible]:bg-s2';
 
 const INTERACTIVE =
-  'a,button,input,select,textarea,label,summary,[role="button"],[role="menuitem"],[role="menu"],[role="checkbox"],[role="switch"],[role="tab"],[contenteditable="true"],[data-row-stop]';
+  'a,button,input,select,textarea,label,summary,[role="button"],[role="menuitem"],[role="menu"],[role="checkbox"],[role="switch"],[role="tab"],[contenteditable="true"],[role="dialog"],[role="alertdialog"],[data-row-stop]';
 
 /** True when a pointer event should open a new tab (Ctrl/⌘/Shift or middle button). */
 function wantsNewTab(e: MouseEvent): boolean {
@@ -35,6 +35,8 @@ export function rowClick(e: MouseEvent<HTMLElement>): void {
   if (e.defaultPrevented || e.button > 1) return;
   const row = e.currentTarget;
   const target = e.target as Element | null;
+  // React hands a portal's clicks to the row that rendered it: what is not in the row's own markup is no click on it.
+  if (target && !row.contains(target)) return;
   const hit = target?.closest?.(INTERACTIVE);
   // A nested control (or the primary target itself) handles its own click.
   if (hit && row.contains(hit)) return;

@@ -135,6 +135,7 @@ describe('a merge the remote refuses (VM-2183)', () => {
     expect(items[0]!.context).toContain('allow the VibeMachine user');
     expect(items[0]!.context).toContain('pull-request mode');
     expect(items[0]!.context).toContain('another merge_to');
+    expect(items[0]!.context).toContain('vibem repo set workspace --project p --merge-to <branch>');
 
     // The run log's hint names the merge task that exists.
     const entry = mdb.repos.runLog.list(run.id).find((e) => e.step === 'merge')!;

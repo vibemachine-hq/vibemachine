@@ -3,7 +3,7 @@
  * panel and as a line under each changed field. A revert is an ordinary config PATCH of that one key (If-Match on the
  * document's version), so it keeps the rights of an edit: owner-only keys stay owner-only.
  */
-import { OnDemand, useKitMode } from './simple.js';
+import { OnDemand, plainSetting, useKitMode } from './simple.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   capability,
@@ -13,6 +13,7 @@ import {
   type ConfigDocument,
   type HistoryEntry,
   type PermissionRole,
+  type UiMode,
 } from '@vibem/shared';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -55,7 +56,7 @@ export function useConfigChanges(
   const qc = useQueryClient();
   const { entity, id } = historyRef(scope);
   const history = useQuery({
-    // The key of History & undo: both pages share the versions.
+    // Also the prefix of History & undo's versions (`versionsKey`): a save refreshes both.
     queryKey: ['history', entity, id],
     queryFn: async () => (await api.ops.listHistory({ query: { entity, id, limit: 100 } })).items as HistoryEntry[],
   });
@@ -88,7 +89,10 @@ export function ConfigChangesProvider({ value, children }: { value: ConfigChange
 }
 
 /** A key's label: its setting's label, else the words of its path. */
-const labelOf = (path: string) => settingMeta(path)?.label ?? keyLabel(path);
+function labelOf(path: string, mode: UiMode): string {
+  const meta = settingMeta(path);
+  return meta ? plainSetting(path, meta, mode).label : keyLabel(path);
+}
 
 /**
  * A value in history. One wording for a key without a value (VM-2075): missing from this layer and `null` both read
@@ -143,6 +147,7 @@ function RevertDialog({
   revert: ConfigChanges['revert'];
   onClose: () => void;
 }) {
+  const mode = useKitMode();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async () => {
@@ -159,7 +164,7 @@ function RevertDialog({
   };
   return (
     <Dialog
-      title={`Revert ${labelOf(change.path)}?`}
+      title={`Revert ${labelOf(change.path, mode)}?`}
       onClose={onClose}
       actions={
         <>
@@ -182,9 +187,14 @@ function RevertDialog({
   );
 }
 
-/** "Changed 2 h ago by owner · Revert" under a setting changed in this layer (nothing outside a provider). */
-export function FieldChangeLine({ path }: { path: string }) {
+/**
+ * "Changed 2 h ago by owner · Revert" under a setting changed in this layer (nothing outside a provider). Beside a
+ * row's Reset (`hasReset`) a revert that would only take the value out of the layer is left out: Reset does that
+ * (VM-2814).
+ */
+export function FieldChangeLine({ path, hasReset = false }: { path: string; hasReset?: boolean }) {
   const ctx = useContext(ChangesContext);
+  const mode = useKitMode();
   const [confirm, setConfirm] = useState(false);
   const change = ctx ? changeOf(ctx.changes, path) : undefined;
   if (!ctx || !change) return null;
@@ -193,11 +203,11 @@ export function FieldChangeLine({ path }: { path: string }) {
       <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-tx3" data-testid="field-change">
         <span title={fullTime(change.at)}>{`Changed ${ago(change.at)} by ${changedBy(change.actor)}`}</span>
         {change.reason ? <span>{change.reason}</span> : null}
-        {isLatest(ctx.changes, change) ? (
+        {isLatest(ctx.changes, change) && !(hasReset && change.before === undefined) ? (
           <button
             type="button"
             className="text-blue hover:underline max-md:min-h-11"
-            aria-label={`Revert ${labelOf(change.path)}`}
+            aria-label={`Revert ${labelOf(change.path, mode)}`}
             onClick={() => setConfirm(true)}
           >
             Revert
@@ -217,7 +227,8 @@ export function RecentChangesPanel() {
   const [shown, setShown] = useState(PAGE);
   const [confirm, setConfirm] = useState<ConfigChange | null>(null);
   // Simple mode (VM-2206): a change log is on demand, folded under its title.
-  const plain = useKitMode() === 'simple';
+  const mode = useKitMode();
+  const plain = mode === 'simple';
   if (!ctx) return null;
   const { changes } = ctx;
   const panel = (
@@ -245,7 +256,7 @@ export function RecentChangesPanel() {
             >
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex flex-wrap items-center gap-2 text-[13px] text-tx">
-                  {labelOf(c.path)}
+                  {labelOf(c.path, mode)}
                   {isOwnerOnly(c.path) ? <Pill tone="tx3">owner-only</Pill> : null}
                 </span>
                 <span className="font-mono text-[11px] break-all text-tx3">{c.path}</span>
@@ -259,7 +270,7 @@ export function RecentChangesPanel() {
               <div className="flex shrink-0 items-center gap-3 text-[12px] text-tx3">
                 <span title={fullTime(c.at)}>{`${changedBy(c.actor)} · ${ago(c.at)}`}</span>
                 {isLatest(changes, c) ? (
-                  <Button label={`Revert ${labelOf(c.path)}`} onClick={() => setConfirm(c)}>
+                  <Button label={`Revert ${labelOf(c.path, mode)}`} onClick={() => setConfirm(c)}>
                     Revert
                   </Button>
                 ) : (

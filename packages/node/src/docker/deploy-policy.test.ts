@@ -6,6 +6,7 @@ import {
   checkImageRemove,
   checkImageTag,
   imageTagAllowed,
+  inRegistryPrefix,
   checkNetworkCreate,
   checkVolumeCreate,
   classifyDeploy,
@@ -209,6 +210,18 @@ describe('deploy target Docker policy (VM-230)', () => {
     expect(() => checkImageTag(new URLSearchParams({ repo: 'vibemachine-run' }), dev)).toThrow(/latest/);
     expect(() => checkImageRemove('vibemachine:deploy-1', dev)).not.toThrow();
     expect(() => checkImageRemove('vibemachine:prod-1', dev)).toThrow(/prod-1/);
+  });
+
+  it("a Docker Hub project's images match with and without the host (VM-2393)", () => {
+    const hub = 'docker.io/team/web-';
+    // `docker push docker.io/team/web-api:1` reaches the daemon API as `team/web-api`.
+    for (const ref of ['team/web-api', 'docker.io/team/web-api:1']) expect(inRegistryPrefix(ref, hub)).toBe(true);
+    for (const ref of ['team/other-api', 'nginx', 'registry.example.com/team/web-api'])
+      expect(inRegistryPrefix(ref, hub)).toBe(false);
+    // Another registry's prefix never matches a Docker Hub name.
+    expect(inRegistryPrefix('docker.io/registry.example.com/team/web-api', 'registry.example.com/team/web-')).toBe(
+      false,
+    );
   });
 
   it('listings and events are filtered to the project label', () => {

@@ -43,9 +43,10 @@ export function FullAccessCard({ project, doc }: { project: Project; doc: Config
         { ifVersion: doc!.version },
       ),
     onSuccess: () => setConfirming(false),
+    // Awaited: the control stays locked until the new version is loaded, else the next click sends the old one (VM-2599).
     onSettled: () => {
       // The settings document and the project header's effective config (both under this key).
-      void qc.invalidateQueries({ queryKey: ['config', 'project', project.id] });
+      return qc.invalidateQueries({ queryKey: ['config', 'project', project.id] });
     },
   });
   const allowing = nodes.data ? allowingNodes(nodes.data) : null;
@@ -70,7 +71,8 @@ export function FullAccessCard({ project, doc }: { project: Project; doc: Config
           danger
           on={state.on}
           label="Full machine access"
-          disabled={save.isPending || !doc || (state.on && !state.own)}
+          disabled={!doc || (state.on && !state.own)}
+          saving={save.isPending}
           onChange={(on) => (on ? setConfirming(true) : save.mutate(false))}
         />
       </div>

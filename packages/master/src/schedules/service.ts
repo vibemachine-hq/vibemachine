@@ -82,9 +82,12 @@ const PROJECT_ACTIONS = new Set<ScheduleAction['kind']>(['create_task', 'start_r
 
 export class ScheduleService {
   private readonly now: () => number;
+  /** The timezone the stored next fires were computed in, as far as this process knows ({@link recompute}). */
+  private zone: string;
 
   constructor(private readonly deps: ScheduleServiceDeps) {
     this.now = deps.now ?? Date.now;
+    this.zone = this.timeZone();
   }
 
   private get repos() {
@@ -101,9 +104,9 @@ export class ScheduleService {
   }
 
   /** The next fire after `after` (ISO), null when the schedule is disabled or the expression never fires. */
-  private nextRun(cron: string, enabled: boolean, after = this.now()): string | null {
+  private nextRun(cron: string, enabled: boolean, after = this.now(), timeZone = this.timeZone()): string | null {
     if (!enabled) return null;
-    const next = nextCronTime(cron, after, this.timeZone());
+    const next = nextCronTime(cron, after, timeZone);
     return next === null ? null : new Date(next).toISOString();
   }
 
@@ -235,8 +238,8 @@ export class ScheduleService {
     }
   }
 
-  delete(id: string, caller: ScheduleCaller): { ok: true } {
-    const s = this.get(id, caller);
+  delete(id: string, caller: ScheduleCaller, ifMatch?: number[]): { ok: true } {
+    const s = checkVersion(this.get(id, caller), ifMatch);
     this.repos.schedules.delete(id);
     this.publish('schedule.deleted', s, caller.actor, `schedule ${s.name} removed`);
     return { ok: true };
@@ -249,13 +252,20 @@ export class ScheduleService {
     return this.get(id);
   }
 
-  /** Fires every due schedule once and moves it to its next time after now. Never throws. */
+  /**
+   * Fires every due schedule once and moves it to its next time after now. Never throws. Ticks may overlap: a later one
+   * fires what waits behind a slow action of an earlier one.
+   */
   async tick(): Promise<number> {
     const nowIso = new Date(this.now()).toISOString();
     let fired = 0;
-    for (const s of this.repos.schedules.due(nowIso)) {
+    for (const due of this.repos.schedules.due(nowIso)) {
+      // Read again (VM-2402): while an action before it was awaited, the next tick may have fired it, or the owner
+      // changed, switched off or deleted it.
+      const s = this.repos.schedules.get(due.id);
+      if (!s?.enabled || s.next_run_at !== due.next_run_at) continue;
       // Claim first: the next fire moves before the action runs, so a slow action is never fired twice.
-      this.repos.schedules.update(s.id, { next_run_at: this.nextRun(s.cron, true) });
+      this.repos.schedules.record(s.id, { next_run_at: this.nextRun(s.cron, true) });
       try {
         await this.fire(s, 'system');
         fired++;
@@ -267,16 +277,24 @@ export class ScheduleService {
   }
 
   /**
-   * Moves every next fire to the owner's current timezone (start, `config.changed`); schedules that lost their next fire
-   * get one again. A next fire that already passed is kept, so the following tick still makes the one catch-up fire
-   * for the time the master was down (task 459).
+   * Moves every next fire to the owner's current timezone (start, `config.changed`, an import); schedules without a
+   * next fire (lost, or just imported: VM-2414) get one. A next fire that already passed is kept, so the following
+   * tick still makes the one catch-up fire for the time the master was down (task 459). A next fire before the regular one is a question's "Ask again in
+   * 24 h" and is kept (VM-2298), unless it is only the regular time of the timezone before the change.
    */
   recompute(): void {
     const nowIso = new Date(this.now()).toISOString();
+    const before = this.zone;
+    this.zone = this.timeZone();
     for (const s of this.repos.schedules.list()) {
       if (s.enabled && s.next_run_at !== null && s.next_run_at <= nowIso) continue;
       const next = this.nextRun(s.cron, s.enabled);
-      if (next !== s.next_run_at) this.repos.schedules.update(s.id, { next_run_at: next });
+      if (s.enabled && s.next_run_at !== null && (next === null || s.next_run_at < next)) {
+        const at = Date.parse(s.next_run_at);
+        const regular = this.zone !== before && this.nextRun(s.cron, true, at - 1, before) === s.next_run_at;
+        if (!regular) continue;
+      }
+      if (next !== s.next_run_at) this.repos.schedules.record(s.id, { next_run_at: next });
     }
   }
 
@@ -286,7 +304,7 @@ export class ScheduleService {
     const project = s.project_id ? this.repos.projects.get(s.project_id) : null;
     // A closed project starts nothing (VM-2819: a done one too, not only an archived or trashed one).
     if (s.project_id && (!project || ['deleted', 'archived', 'done'].includes(project.status))) {
-      this.repos.schedules.update(s.id, {
+      this.repos.schedules.record(s.id, {
         last_run_at: at,
         last_status: 'skipped',
         last_error: `the project is ${project ? project.status : 'gone'}`,
@@ -295,7 +313,7 @@ export class ScheduleService {
     }
     try {
       const result = await withCorrelation({ actor }, () => this.act(s, actor));
-      this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
+      this.repos.schedules.record(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
       try {
         this.deps.actions.resolveFailure?.(actor);
       } catch {
@@ -307,7 +325,7 @@ export class ScheduleService {
       });
     } catch (err) {
       const message = (err instanceof Error ? err.message : String(err)).slice(0, 2000);
-      this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'failed', last_error: message });
+      this.repos.schedules.record(s.id, { last_run_at: at, last_status: 'failed', last_error: message });
       this.publish('schedule.failed', s, actor, `schedule ${s.name} failed: ${message.split('\n')[0]}`, {
         by,
         error: message,
@@ -439,7 +457,7 @@ export class ScheduleService {
           s.action.inputs ?? {},
           manual ? by : `schedule:${s.id}`,
         );
-        this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
+        this.repos.schedules.record(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
         this.publish('schedule.fired', s, `schedule:${s.id}`, `schedule ${s.name}: runbook started (asked ${by})`, {
           by,
           result: { run_id: run.id },
@@ -447,17 +465,17 @@ export class ScheduleService {
       } else if (option === 'snooze') {
         const next = new Date(this.now() + RUNBOOK_SNOOZE_MS).toISOString();
         const regular = this.nextRun(s.cron, s.enabled);
-        this.repos.schedules.update(s.id, {
+        this.repos.schedules.record(s.id, {
           next_run_at: s.enabled && regular && regular < next ? regular : s.enabled ? next : null,
         });
         this.publish('schedule.snoozed', s, by, `schedule ${s.name}: asks again at ${next.slice(0, 16)}`);
       } else {
-        this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'skipped', last_error: `skipped by ${by}` });
+        this.repos.schedules.record(s.id, { last_run_at: at, last_status: 'skipped', last_error: `skipped by ${by}` });
         this.publish('schedule.skipped', s, by, `schedule ${s.name}: skipped by ${by}`);
       }
     } catch (err) {
       const message = (err instanceof Error ? err.message : String(err)).slice(0, 2000);
-      this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'failed', last_error: message });
+      this.repos.schedules.record(s.id, { last_run_at: at, last_status: 'failed', last_error: message });
       this.publish('schedule.failed', s, `schedule:${s.id}`, `schedule ${s.name} failed: ${message.split('\n')[0]}`, {
         by,
         error: message,

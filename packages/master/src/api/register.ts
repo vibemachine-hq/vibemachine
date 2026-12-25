@@ -4,12 +4,14 @@ import {
   CONFIRM_HEADER,
   decodeCallContext,
   deprecationHeaders,
+  encodeCallContext,
   sentToInbox,
   type PermissionEntry,
   type RouteDef,
 } from '@vibem/shared';
 import { validationIssues } from './validation-issues.js';
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertOneProject, authorize, resolveTargets, scopeAllows, type AccessTarget } from '../auth/authorize.js';
@@ -19,6 +21,7 @@ import { withAskApproval } from '../auth/ask-context.js';
 import { routeCapability } from '../auth/permission-routes.js';
 import { AskRequired, permissionDenied } from '../auth/permissions.js';
 import type { Principal } from '../auth/routes.js';
+import { sessionRunId } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { CallFacts } from '../confirmations/service.js';
 import { isSecretMarker, SECRET_NOT_STORED } from '../db/repositories/idempotency.js';
@@ -32,7 +35,9 @@ export { checkVersion };
 type Out<S> = S extends z.ZodType ? z.output<S> : undefined;
 
 /** What a registry route handler receives: validated input and the authorised caller. */
-export interface RouteCall<R extends RouteDef> {
+export type RouteCall<R extends RouteDef> = BaseCall<R> & (R extends { ifMatch: true } ? VersionCheck : unknown);
+
+interface BaseCall<R extends RouteDef> {
   params: Out<R['params']>;
   query: Out<R['query']>;
   body: Out<R['body']>;
@@ -42,6 +47,10 @@ export interface RouteCall<R extends RouteDef> {
   target: AccessTarget;
   request: FastifyRequest;
   reply: FastifyReply;
+}
+
+/** Only for routes marked `ifMatch` in the registry: any other write refuses the header (VM-2948). */
+export interface VersionCheck {
   /**
    * Optimistic concurrency (SPEC §17.1): versions from `If-Match`, or undefined when the header is absent or `*`
    * (last writer wins).
@@ -60,8 +69,6 @@ export interface RegisterDeps {
     Partial<Pick<Repositories, 'idempotency' | 'jobs' | 'artifacts'>>;
 }
 
-/** POST routes where `Idempotency-Key` is ignored. `uploadArtifact`, `uploadAttachment`: the body is a stream (not fingerprinted). */
-const NOT_IDEMPOTENT = new Set<string>(['uploadArtifact', 'uploadAttachment']);
 /**
  * A VibeMachine token in a response (task VM-325): the backstop for a route not marked `returnsSecret` — such a
  * response is not stored either (`redact.ts` uses the same shape).
@@ -112,6 +119,31 @@ export function parseIfMatch(header: string | string[] | undefined): number[] | 
     throw new HttpError(400, 'bad_request', 'If-Match must be an entity version ETag, e.g. "3"');
   }
   return versions.map(Number);
+}
+
+/** `If-Match` as it is stored with a call the owner decides later (`"3"`, `"3", "4"`); undefined without a condition. */
+function ifMatchOf(request: FastifyRequest): string | undefined {
+  return parseIfMatch(request.headers['if-match'])?.map(etagOf).join(', ');
+}
+
+/**
+ * `If-Match` on a write that has no version to check (VM-2948): refused, or the caller would believe the write was
+ * protected. `*` asks for no check and passes.
+ */
+function unversionedWrite(route: RouteDef, ifMatch: unknown): HttpError | undefined {
+  if (ifMatch === undefined || route.ifMatch || route.method === 'GET') return undefined;
+  return new HttpError(
+    400,
+    'bad_request',
+    `${route.method} ${route.path} has no version to check: repeat the call without If-Match (--if-version)`,
+    { reason: 'if_match_unsupported', operation: route.operationId },
+  );
+}
+
+/** {@link unversionedWrite} for the sign-in writes, which are not registered with {@link registerRoute}. */
+export function refuseIfMatch(route: RouteDef, request: FastifyRequest): void {
+  const err = unversionedWrite(route, parseIfMatch(request.headers['if-match']));
+  if (err) throw err;
 }
 
 /** Strong entity tag of a versioned entity (`"3"`). */
@@ -241,6 +273,7 @@ export function registerRoute<R extends RouteDef>(
     try {
       request.server.guards?.check(request.principal, route.operationId, route.method, route.path, request.body, {
         replay: idemError !== undefined || idem?.replay !== undefined,
+        approved: request.server.confirmations?.isReplay(grant) ?? false,
       });
       if (idemError !== undefined) throw idemError;
       if (idem?.replay) {
@@ -262,6 +295,8 @@ export function registerRoute<R extends RouteDef>(
         }
       }
       const ifMatch = parseIfMatch(request.headers['if-match']);
+      const unversioned = unversionedWrite(route, ifMatch);
+      if (unversioned) throw unversioned;
       // Parsing runs inside the try: a validation error must release the idempotency slot (bug 187).
       const call = {
         params: parse(route.params, request.params, 'params'),
@@ -273,7 +308,7 @@ export function registerRoute<R extends RouteDef>(
         reply,
         ifMatch,
         expectVersion: <T extends { version: number }>(current: T) => checkVersion(current, ifMatch),
-      } as RouteCall<R>;
+      } as unknown as RouteCall<R>;
       fields = (call.query as { fields?: string[] } | undefined)?.fields;
       // A request the handler would refuse anyway must not ask the owner first (task VM-30).
       options.validate?.(call);
@@ -282,14 +317,16 @@ export function registerRoute<R extends RouteDef>(
       // VM-290/VM-1928; under danger mode with allow_approvals). A capability set to `ask` (VM-899) always does.
       const confirmations = request.server.confirmations;
       const confirmHeader = request.headers[CONFIRM_HEADER];
+      // The condition belongs to the call the owner approves (VM-2297).
+      const asked = { ...raw, if_match: ifMatchOf(request) };
       const confirmation =
-        confirmations?.check(grant, route, raw, confirmHeader, t.kind === 'project' ? t.id : null, {
+        confirmations?.check(grant, route, asked, confirmHeader, t.kind === 'project' ? t.id : null, {
           ask: askEntry,
           skipDestructive: skipsConfirmation(),
           facts: callFacts(request),
         }) ??
         // An approval a service-level `ask` asked for (the guard cannot know before the handler runs).
-        confirmations?.approved(grant, route, raw, confirmHeader);
+        confirmations?.approved(grant, route, asked, confirmHeader);
       // Danger mode (task VM-472): every write of the global controller and every owner-only call it makes is
       // audited with `danger: true`, failed ones too.
       const danger = grant && allowAll?.dangerMode(grant) && (route.method !== 'GET' || viaAllowAll) ? grant : null;
@@ -315,7 +352,7 @@ export function registerRoute<R extends RouteDef>(
             ? (confirmations?.askRequired(
                 grant,
                 route,
-                raw,
+                asked,
                 caught.entry,
                 t.kind === 'project' ? t.id : null,
                 callFacts(request),
@@ -372,13 +409,21 @@ function ownerOnlyCard(caught: unknown, route: RouteDef, request: FastifyRequest
   if (!(err instanceof HttpError) || err.statusCode !== 403) return err;
   const details = err.details as (RefusedCall & { reason?: unknown }) | undefined;
   if (details?.reason !== 'owner_only') return err;
-  const withActor = { ...details, actor: details.actor ?? actorOf(request.principal) };
+  const ifMatch = ifMatchOf(request);
+  // No card for a call the API would refuse again when the owner applies it (VM-2948).
+  const unversioned = unversionedWrite(route, ifMatch);
+  if (unversioned) return unversioned;
+  const withActor = {
+    ...details,
+    ...(ifMatch ? { if_match: ifMatch } : {}),
+    actor: details.actor ?? actorOf(request.principal),
+  };
   const card = request.server.ownerOnlyCards?.offer(
     request.principal,
     withActor,
     decodeCallContext(request.headers[CALL_CONTEXT_HEADER]),
   );
-  if (!card && details.actor) return err;
+  if (!card && details.actor && !ifMatch) return err;
   return new HttpError(
     403,
     err.code,
@@ -393,7 +438,14 @@ function ownerOnlyCard(caught: unknown, route: RouteDef, request: FastifyRequest
 /** The request a confirmation stores to execute it on approval (task VM-1035). */
 function callFacts(request: FastifyRequest): CallFacts {
   const p = request.principal;
-  return { method: request.method, url: request.url, tokenId: p?.via === 'token' ? p.token.id : null };
+  const context = encodeCallContext(decodeCallContext(request.headers[CALL_CONTEXT_HEADER]));
+  return {
+    method: request.method,
+    url: request.url,
+    tokenId: p?.via === 'token' ? p.token.id : null,
+    runId: sessionRunId(p),
+    ...(context ? { callContext: context } : {}),
+  };
 }
 
 function isList(value: unknown): value is { items: unknown[] } {
@@ -434,7 +486,7 @@ interface IdempotencyContext {
 /**
  * `Idempotency-Key` on writes (POST, PATCH, PUT, DELETE; SPEC §17.2): replays the stored response of the same principal + key, rejects the key
  * with another request (422 `idempotency_mismatch`) or while the first request still runs (409). Undefined when the
- * header is absent or not applicable (public routes, token creation).
+ * header is absent or not applicable (reads, public routes, streamed bodies).
  */
 function idempotencyContext(
   route: RouteDef,
@@ -446,7 +498,8 @@ function idempotencyContext(
   const repo = deps.repos.idempotency;
   // Every write (VM-2004: a PATCH, PUT or DELETE whose answer got lost is retried too), never a read.
   if (header === undefined || route.method === 'GET' || !repo || !request.principal) return undefined;
-  if (NOT_IDEMPOTENT.has(route.operationId)) return undefined;
+  // A streamed body (uploads, a copy into a test machine) can't be fingerprinted before the handler reads it (VM-2412).
+  if (raw.body instanceof Readable) return undefined;
   const key = Array.isArray(header) ? header.join(',') : header;
   if (!IDEMPOTENCY_KEY.test(key)) {
     throw new HttpError(400, 'bad_request', 'Idempotency-Key must be 1–255 visible ASCII characters');

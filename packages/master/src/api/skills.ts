@@ -22,8 +22,8 @@ export function registerSkillRoutes(api: FastifyInstance, deps: RegisterDeps, sk
   registerRoute(api, routes.patchSkill, deps, ({ params, body, ifMatch, principal }) =>
     skills.patch(params.id, body, ifMatch, principal?.grant ?? null, actorOf(principal)),
   );
-  registerRoute(api, routes.deleteSkill, deps, ({ params, principal }) =>
-    skills.delete(params.id, principal?.grant ?? null, actorOf(principal)),
+  registerRoute(api, routes.deleteSkill, deps, ({ params, ifMatch, principal }) =>
+    skills.delete(params.id, principal?.grant ?? null, actorOf(principal), ifMatch),
   );
   registerRoute(api, routes.listProjectSkills, deps, ({ params, query, principal }) =>
     pageList(skills.forProject(params.id), query, principal, {

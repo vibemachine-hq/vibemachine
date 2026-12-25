@@ -3,9 +3,11 @@
 // (also ones pushed after the token was issued), every project's for the global controller; other projects' repos,
 // pushes and revoked tokens fail.
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -373,6 +375,72 @@ describe('git read proxy (task VM-236)', () => {
       expect(secret.code).not.toBe(0);
       expect(secret.out).toMatch(/conf\/app\.env: looks like a secret \(rule github-token\)/);
       expect((await upstreamLog(BRANCH)).code).not.toBe(0); // nothing reached the upstream
+    });
+
+    it('takes a push git sends chunked (over http.postBuffer) and a gzip one; over the limit names it (VM-2867)', async () => {
+      const { dir, commit } = await session();
+      for (let i = 0; i < 3; i++) await commit(`noise-${i}.bin`, randomBytes(900_000), `noise ${i}`);
+      const large = await git(dir, 'push', '-q', 'origin', 'HEAD');
+      expect(large, large.out).toMatchObject({ code: 0 });
+      expect((await upstreamLog(BRANCH)).out).toBe('noise 2');
+      expect(pushes.at(-1)).toMatchObject({ result: 'ok' });
+      expect(pushes.at(-1)!.bytes).toBeGreaterThan(2_700_000);
+      // A gzip request: checked as the inflated one, by its inflated size.
+      const { token } = proxy.issue(OWN_RUN, 'project', { branch: BRANCH });
+      const line = `${'0'.repeat(40)} ${'1'.repeat(40)} refs/heads/main\0report-status\n`;
+      const send = (rest: Buffer) =>
+        front!.inject({
+          method: 'POST',
+          url: '/git-proxy/shop-code.git/git-receive-pack',
+          headers: {
+            authorization: `Basic ${Buffer.from(`x:${token}`).toString('base64')}`,
+            'content-type': 'application/x-git-receive-pack-request',
+            'content-encoding': 'gzip',
+          },
+          payload: gzipSync(
+            Buffer.concat([Buffer.from(`${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`), rest]),
+          ),
+        });
+      expect((await send(Buffer.alloc(0))).body).toMatch(/main changes only through the platform merge/);
+      const over = await send(Buffer.concat([Buffer.from('PACK'), Buffer.alloc(pushLimits.total)]));
+      expect(over.body).toMatch(/ng refs\/heads\/main .*over the limit of 8 MiB \(git\.push_max_mb\)/);
+    });
+
+    it('a push far over the limit ends at once: git shows the reason, or HTTP 413 where it is cut off (VM-2958)', async () => {
+      const { dir, commit } = await session();
+      for (let i = 0; i < 12; i++) await commit(`noise-${i}.bin`, randomBytes(900_000), `noise ${i}`);
+      pushLimits.total = 4 << 20;
+      const read = await git(dir, 'push', 'origin', 'HEAD');
+      expect(read.code).not.toBe(0);
+      expect(read.out).toMatch(/\[remote rejected\].*over the limit of 4 MiB \(git\.push_max_mb\)/);
+      pushLimits.total = 1 << 20; // more than four times the limit is left: not read to its end
+      const cut = await git(dir, 'push', 'origin', 'HEAD');
+      expect(cut.code).not.toBe(0);
+      expect(cut.out).toMatch(/RPC failed/);
+      const refused = pushes.filter((p) => p.result === 'refused');
+      expect(refused.map((p) => p.reason)).toEqual([
+        expect.stringContaining('over the limit of 4 MiB'),
+        expect.stringContaining('over the limit of 1 MiB'),
+      ]);
+      expect((await upstreamLog(BRANCH)).code).not.toBe(0);
+    });
+
+    it('with push.negotiate a push leaves out what the upstream has although its branch moved on (VM-2959)', async () => {
+      const seed = (n: number) =>
+        seeder.seedFiles({
+          repo: 'shop-code',
+          files: [{ path: 'large.txt', content: randomBytes(200_000).toString('hex') }],
+          message: `upstream ${n}`,
+        });
+      await seed(1);
+      const { dir, commit } = await session();
+      await seed(2); // the commit the session started from is no branch's tip any more
+      await commit('a.txt', 'a\n', 'small');
+      const push = await git(dir, '-c', 'push.negotiate=true', 'push', '-q', 'origin', 'HEAD');
+      expect(push).toEqual({ code: 0, out: '' });
+      expect((await upstreamLog(BRANCH)).out).toBe('small');
+      expect(pushes.at(-1)).toMatchObject({ result: 'ok' });
+      expect(pushes.at(-1)!.bytes).toBeLessThan(5000);
     });
 
     it('a key filled into a template the upstream has is refused: git sends full objects, no thin deltas (VM-1271)', async () => {

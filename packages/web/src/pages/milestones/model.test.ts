@@ -43,6 +43,7 @@ function ms(n: number, over: Partial<MilestoneView> = {}): MilestoneView {
     order: n,
     status: 'open',
     checked: null,
+    failed_check: null,
     progress: { total: 0, done: 0, cancelled: 0, open: 0 },
     ...over,
   };
@@ -238,7 +239,12 @@ function fakeMaster(tasks: Task[] = []) {
     const stale = (m: MilestoneView) => ifMatch !== undefined && ifMatch !== `"${m.version}"`;
     let r: RegExpExecArray | null;
     if (/^\/projects\/[^/]+\/milestones$/.test(path)) {
-      if (init.method === 'GET') return res(200, { items: sortMilestones(list.map(view)), next_cursor: null });
+      if (init.method === 'GET') {
+        const q = new URLSearchParams(url.split('?')[1]);
+        const [from, limit] = [Number(q.get('cursor') ?? 0), Number(q.get('limit'))];
+        const next = from + limit < list.length ? String(from + limit) : null;
+        return res(200, { items: sortMilestones(list.map(view)).slice(from, from + limit), next_cursor: next });
+      }
       const b = body as { key?: string; title: string; acceptance?: string[]; order?: number };
       const n = list.length ? Math.max(...list.map((m) => Number(m.key.slice(1)))) + 1 : 1;
       const key = b.key ?? `M${n}`;
@@ -281,6 +287,14 @@ function fakeMaster(tasks: Task[] = []) {
 }
 
 describe('milestone flows against a fake master (task 64)', () => {
+  it('loads every milestone, not only the first page (VM-2707)', async () => {
+    const { client, list } = fakeMaster([]);
+    for (let n = 1; n <= 1005; n++) list.push(ms(n, { order: n }));
+    const all = await loadMilestones(P, client);
+    expect(all).toHaveLength(1005);
+    expect(all.at(-1)!.key).toBe('M1005');
+  });
+
   it('creates, edits with If-Match, checks the acceptance (done when its tasks are done), reorders and deletes', async () => {
     const tasks: Task[] = [];
     const { client, calls } = fakeMaster(tasks);

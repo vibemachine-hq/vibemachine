@@ -23,7 +23,7 @@ export interface SecretWrite {
   value: string;
   /** Project ULIDs; kept on replace when undefined. */
   project_ids?: string[];
-  /** `<kind>:<id>` of the user a pasted value was stored for (set when the secret is created). */
+  /** `<kind>:<id>` of the user a pasted value was stored for; kept on replace when undefined. */
   created_for?: string;
 }
 
@@ -37,6 +37,7 @@ export class SecretVault {
   private readonly repos: SecretVaultOptions['repos'];
   private readonly cipher: ValueCipher;
   readonly runGit: RunGitCipher;
+  readonly pipelineReplaced: PipelineReplacedCipher;
   /** Plain values currently registered with the redactor, by secret name. */
   private readonly registered = new Map<string, string>();
   /** Resolver of external refs `<integration>:<mount>/<path>#<key>` (task VM-852), attached once integrations exist. */
@@ -48,6 +49,7 @@ export class SecretVault {
     const key = Buffer.from(opts.key);
     this.cipher = new ValueCipher(key);
     this.runGit = new RunGitCipher(key);
+    this.pipelineReplaced = new PipelineReplacedCipher(key);
     this.redactor = opts.redactor ?? new Redactor();
   }
 
@@ -210,6 +212,20 @@ export class RunGitCipher {
   }
   open(runId: string, stored: string): string | undefined {
     return this.cipher.decrypt(`run-git:\0${runId}`, stored);
+  }
+}
+
+/** Seals what a pipeline run's deploy steps replaced (VM-2264) with the vault key, in a context of its own. */
+export class PipelineReplacedCipher {
+  private readonly cipher: ValueCipher;
+  constructor(key: Buffer = randomBytes(MASTER_KEY_BYTES)) {
+    this.cipher = new ValueCipher(key);
+  }
+  seal(runId: string, value: string): string {
+    return this.cipher.encrypt(`pipeline-replaced:\0${runId}`, value);
+  }
+  open(runId: string, stored: string): string | undefined {
+    return this.cipher.decrypt(`pipeline-replaced:\0${runId}`, stored);
   }
 }
 

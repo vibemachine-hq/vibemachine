@@ -269,6 +269,11 @@ describe('vibem state', () => {
     ).toBe(0);
     const json = parse<{ body: string; updated_at: string }>((await vibem(['state', '--json'], P)).out);
     expect(json.body).toBe('Phase 2.');
+    const { version } = parse<{ version: number }>((await vibem(['state', '--json'], P)).out);
+    const guarded = ['state', '--set', '-', '--if-version', String(version)];
+    expect((await vibem(guarded, { ...P, stdin: 'Phase 3.' })).code).toBe(0);
+    expect((await vibem(guarded, { ...P, stdin: 'Phase 3 too.' })).code).not.toBe(0);
+    expect((await vibem(['state'], P)).out).toEqual(['Phase 3.']);
     expect((await vibem(['state', '--set', '-'], { ...P, stdin: '' })).code).toBe(2);
     expect((await vibem(['state', '--set', '/tmp/missing.md'], P)).code).toBe(1);
     expect((await vibem(['state'])).code).toBe(2);

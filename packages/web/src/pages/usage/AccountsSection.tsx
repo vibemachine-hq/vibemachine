@@ -5,7 +5,7 @@
  * range with the periods the account was at its limit.
  */
 import { EntityLink } from '../../ui/EntityLink.js';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   planLabel,
   type AccountUsage,
@@ -15,9 +15,10 @@ import {
   type AccountUsageWindow,
 } from '@vibem/shared';
 import { useState } from 'react';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { AccountDot } from '../../ui/accountColors.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
+import { movingWindow } from './period.js';
 import { CsvButton, csvName, type CsvCell } from '../../ui/csv.js';
 import { capacityLabel, resetLabel } from '../AccountsPage.js';
 import { OnDemand, useKitMode } from '../../ui/simple.js';
@@ -136,7 +137,7 @@ function WindowRow({ w, color, now }: { w: AccountUsageWindow; color: string; no
 /** Time label of a history bucket. */
 function atLabel(iso: string, stepS: number): string {
   const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   return stepS < 3600
     ? `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`
     : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${time}`;
@@ -434,10 +435,13 @@ function AccountBlock({ a, stepS, axis, now }: { a: AccountUsage; stepS: number;
 }
 
 export function AccountsSection({ query, slug = '' }: { query: AccountUsageQuery; slug?: string }) {
+  const client = useQueryClient();
   const q = useQuery({
     queryKey: accountUsageKey(query),
     queryFn: () => api.ops.getAccountUsage({ query }) as Promise<AccountUsageReport>,
     refetchInterval: query.until ? false : 60_000,
+    // Custom days up to today end now: the end moves with the clock, the days (`slug`) stay.
+    ...movingWindow<AccountUsageReport>(client, query.until && slug ? { id: slug } : {}, 'accounts'),
   });
   const now = Date.now();
   const simple = useKitMode() === 'simple';
@@ -457,8 +461,8 @@ export function AccountsSection({ query, slug = '' }: { query: AccountUsageQuery
         }
         wrap
       />
-      {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+      {q.error && !q.data ? (
+        <QueryLoadError what="the account history" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : q.data.accounts.length === 0 ? (

@@ -1,7 +1,7 @@
 // Node problems (task VM-469): what the master derives from a node's stored state, most serious first.
 import { PROTOCOL_VERSION, type Node } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { dockerDownSince, nodeProblems } from './problems.js';
+import { dockerDownSince, dockerLastOkAt, nodeProblems } from './problems.js';
 
 const NOW = Date.parse('2026-12-02T12:00:00.000Z');
 const DISK = {
@@ -56,6 +56,16 @@ describe('nodeProblems (task VM-469)', () => {
       since: '2026-12-02T09:00:00.000Z',
       fix: { action: 'uncordon', label: 'Uncordon' },
     });
+    expect(p!.message).toContain(': update the node.');
+  });
+
+  it('a refused node that follows the master says that its update comes by itself (VM-2320)', () => {
+    const auto_update = { channel: 'follow_master', update_available: true } as Node['auto_update'];
+    const found = nodeProblems(node({ status: 'cordoned', cordon_reason: 'protocol_mismatch', auto_update }), {
+      now: NOW,
+    });
+    expect(found.map((p) => p.code)).toEqual(['protocol_mismatch']);
+    expect(found[0]!.message).toContain('its automatic update reaches it when it connects again');
   });
 
   it('each cordon reason and draining have their own problem', () => {
@@ -184,5 +194,17 @@ describe('behind_master (VM-1333)', () => {
     // A failed automatic update leaves no update offered by itself: behind, with the reason.
     const [failed] = problems(follow({ update_available: false, reason: 'the automatic update to 0.5.0 failed' }));
     expect(failed?.message).toContain('does not update by itself: the automatic update to 0.5.0 failed');
+  });
+});
+
+describe('dockerLastOkAt (VM-2705)', () => {
+  it('stamps while Docker answers, carries it over, and takes the time of a heartbeat stored before the stamp', () => {
+    const [a, b] = ['2026-12-02T12:00:00.000Z', '2026-12-02T12:00:30.000Z'];
+    expect(dockerLastOkAt(null, true, a)).toBe(a);
+    expect(dockerLastOkAt({ at: a, docker_ok: false, docker_last_ok_at: a }, false, b)).toBe(a);
+    expect(dockerLastOkAt({ at: a, docker_ok: true }, false, b)).toBe(a);
+    expect(dockerLastOkAt({ at: a, docker_ok: true }, undefined, b)).toBe(a);
+    expect(dockerLastOkAt({ at: a, docker_ok: false }, false, b)).toBeUndefined();
+    expect(dockerLastOkAt(null, false, b)).toBeUndefined();
   });
 });

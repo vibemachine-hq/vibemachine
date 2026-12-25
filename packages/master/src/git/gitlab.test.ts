@@ -501,6 +501,33 @@ describe('GitLabProvider (VM-16)', () => {
     expect(await gl.getIssue('app', 9)).toBeNull();
   });
 
+  it('pages of closed merge requests skip the open ones; a comment goes to the merge request (VM-2839)', async () => {
+    const mr = (iid: number) => ({ iid, web_url: `m${iid}`, title: `T${iid}`, state: iid % 2 ? 'closed' : 'opened' });
+    const all = Array.from({ length: 250 }, (_, i) => mr(250 - i));
+    const s = scripted({
+      ...ns,
+      [`GET ${P}/merge_requests`]: (c) => {
+        const page = Number(/[?&]page=(\d+)/.exec(c.path)![1]);
+        return [200, all.slice((page - 1) * 100, page * 100)];
+      },
+      [`GET ${P}/merge_requests/3`]: () => [
+        200,
+        { ...mr(3), description: 'Why', sha: 'abc', author: { username: 'dev' } },
+      ],
+      [`GET ${P}/issues`]: () => [200, []],
+      [`POST ${P}/merge_requests/3/notes`]: () => [201, {}],
+    });
+    const gl = provider(s.fetchFn);
+    const page = await gl.listPullRequests('app', { state: 'closed', limit: 40, page: 2 });
+    expect([page.length, page[0]!.number, page.at(-1)!.number]).toEqual([40, 169, 91]);
+    expect(s.calls.filter((c) => c.path.includes('/merge_requests?'))).toHaveLength(2);
+    expect(await gl.getPullRequest('app', 3)).toMatchObject({ body: 'Why', headSha: 'abc', author: 'dev' });
+    await gl.listIssues('app', { state: 'open', max: 20 });
+    expect(s.calls.at(-1)!.path).toContain('/issues?state=opened');
+    await gl.commentPullRequest('app', 3, 'Hi');
+    expect(s.calls.at(-1)).toMatchObject({ method: 'POST', path: `${P}/merge_requests/3/notes`, body: { body: 'Hi' } });
+  });
+
   describe('tags and CI checks for pipeline git steps (VM-1367)', () => {
     const SHA = 'c'.repeat(40);
     const TAGGED = 't'.repeat(40);
@@ -588,6 +615,22 @@ describe('GitLabProvider (VM-16)', () => {
       ]);
       expect(s.calls.at(-1)!.path).toBe(`${P}/repository/commits/${TAGGED}/statuses?per_page=100&page=1`);
       expect(await provider(s.fetchFn).commitChecks('app', 'nope')).toBeNull();
+    });
+
+    it('commitChecks fails when more statuses exist than were read; exactly 1000 are all (VM-2904)', async () => {
+      const read = (n: number, opts?: { partial: boolean }) => {
+        const all = Array.from({ length: n }, (_, i) => ({ name: `ci/${i}`, status: i < 1000 ? 'success' : 'failed' }));
+        const s = repo({
+          [`GET ${P}/repository/commits/${TAGGED}/statuses`]: (c) => {
+            const page = Number(new URL(c.url).searchParams.get('page'));
+            return [200, all.slice((page - 1) * 100, page * 100)];
+          },
+        });
+        return provider(s.fetchFn).commitChecks('app', 'v1.0.0', opts);
+      };
+      await expect(read(1001)).rejects.toThrow('v1.0.0 has more than 1000 commit statuses on GitLab');
+      expect((await read(1000))?.checks).toHaveLength(1000);
+      expect((await read(1001, { partial: true }))?.sha).toBe(TAGGED);
     });
   });
 

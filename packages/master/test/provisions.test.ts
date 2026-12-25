@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defaultWebSocketFactory, ProbeClient, type ProbeRunFn } from '@vibem/node';
+import { ProbeClient, type ProbeRunFn } from '@vibem/node';
 import type { Probe, ProbeExecResult, ProvisionSession, ProvisionSessionDetail } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -17,6 +17,7 @@ import { loadEnv } from '../src/env.js';
 import { provisionAgentMessage } from '../src/nodes/provision-agent.js';
 import { provisionAgentState } from '../src/nodes/provision-sessions.js';
 import { NodeTls } from '../src/tls/node-tls.js';
+import { probeWebSocket } from './probe-ws.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
 
@@ -69,6 +70,12 @@ async function until(cond: () => boolean | Promise<boolean>, ms = 5000): Promise
   }
 }
 
+/** The owner reads the plan and approves that revision. */
+const approve = async (path: string, steps: string[] = []) => {
+  const { plan } = (await api('GET', path)).body as ProvisionSession;
+  return api('POST', `${path}/approve`, { steps, plan_revision: plan?.revision });
+};
+
 const probes = async () => ((await api('GET', '/probes')).body as { items: Probe[] }).items;
 
 function client(token: string, run: ProbeRunFn) {
@@ -88,7 +95,7 @@ function client(token: string, run: ProbeRunFn) {
       networkInterfaces: () => ({}),
       now: () => Date.now(),
     },
-    connect: defaultWebSocketFactory,
+    connect: probeWebSocket,
     // Plain HTTP here (the real probe pins the CA over HTTPS: bootstrap.it / task 504).
     register: async (master, body) => {
       const res = await fetch(`${master}/api/v1/probes/register`, {
@@ -223,7 +230,7 @@ describe('provisioning sessions (task 509)', () => {
     });
     await api('POST', `${path}/plan`, PLAN, agent.secret);
     // The owner approves the plan and the firewall step, not the disk step.
-    const approved = await api('POST', `${path}/approve`, { steps: ['s2'] });
+    const approved = await approve(path, ['s2']);
     expect(approved.body).toMatchObject({
       status: 'executing',
       rejection: null,
@@ -276,7 +283,7 @@ describe('provisioning sessions (task 509)', () => {
     expect(waiting.status).toBe(403);
     expect(JSON.stringify(waiting.body)).toMatch(/needs the owner's approval \(disk\)/);
     expect((await api('POST', `${path}/steps/s3`, { status: 'running' }, agent.secret)).status).toBe(409);
-    expect((await api('POST', `${path}/approve`, { steps: ['s3'] })).body).toMatchObject({ status: 'executing' });
+    expect((await approve(path, ['s3'])).body).toMatchObject({ status: 'executing' });
     expect(
       (await api('POST', `${path}/exec`, { step: 's3', command: { script: 'mkfs.ext4 /dev/sdb1' } }, agent.secret))
         .body,
@@ -457,7 +464,7 @@ describe('provisioning sessions (task 509)', () => {
     app.provisions!.attachRun(created.id, agent.id);
     const path = `/provisions/${created.id}`;
     await api('POST', `${path}/plan`, { summary: 'node service', steps: [PLAN.steps[0]] }, agent.secret);
-    await api('POST', `${path}/approve`, {});
+    await approve(path);
     expect(
       (
         await api(
@@ -545,7 +552,7 @@ describe('provisioning sessions (task 509)', () => {
     app.provisions!.attachRun(session.id, agent.id);
     const path = `/provisions/${session.id}`;
     await api('POST', `${path}/plan`, PLAN, agent.secret);
-    await api('POST', `${path}/approve`, { steps: [] });
+    await approve(path, []);
     // s1 starts the node service: the join script runs inside it.
     const join = (await api('POST', `${path}/join-token`, {}, agent.secret)).body as { script: string };
     const secret = /VIBEM_JOIN='([^']+)'/.exec(join.script)![1]!;
@@ -609,7 +616,7 @@ describe('provisioning sessions (task 509)', () => {
     app.provisions!.attachRun(session.id, agent.id);
     const path = `/provisions/${session.id}`;
     await api('POST', `${path}/plan`, PLAN, agent.secret);
-    await api('POST', `${path}/approve`, { steps: ['s2'] });
+    await approve(path, ['s2']);
     await api('POST', `${path}/steps/s1`, { status: 'done', note: 'docker 26' }, agent.secret);
     await api('POST', `${path}/steps/s2`, { status: 'running' }, agent.secret);
     // A running step is not retried.
@@ -662,9 +669,44 @@ describe('provisioning sessions (task 509)', () => {
     const item = mdb.repos.inbox.get((revised.body as ProvisionSession).inbox_id!);
     expect(item?.title).toBe('Approve the revised provisioning plan for "gpu box"');
     expect(item?.context).toContain('s1, s2 stay as they are');
-    const approved = (await api('POST', `${path}/approve`, {})).body as ProvisionSession;
+    const approved = (await approve(path)).body as ProvisionSession;
     expect(approved.status).toBe('executing');
     expect(approved.plan!.steps.map((st) => st.status)).toEqual(['done', 'done', 'approved', 'approved']);
+    probe.stop();
+  });
+
+  it('an approval holds for the plan revision it names, from the page and from the inbox (VM-2639)', async () => {
+    const { probe, id: probeId } = await connectedProbe([]);
+    const agent = runToken();
+    const s = (await api('POST', '/provisions', { probe_id: probeId, agent: false })).body as ProvisionSession;
+    app.provisions!.attachRun(s.id, agent.id);
+    const path = `/provisions/${s.id}`;
+    const first = (await api('POST', `${path}/plan`, PLAN, agent.secret)).body as ProvisionSession;
+    expect(first.plan!.revision).toBe(1);
+    const second = (await api('POST', `${path}/plan`, PLAN, agent.secret)).body as ProvisionSession;
+    expect(second.plan!.revision).toBe(2);
+
+    const stale = await api('POST', `${path}/approve`, { steps: ['s2'], plan_revision: 1 });
+    expect(stale.status).toBe(409);
+    expect(stale.body).toMatchObject({ error: { details: { reason: 'plan_changed', revision: 2 } } });
+    const unnamed = await api('POST', `${path}/approve`, { steps: ['s2'] });
+    expect(unnamed.status).toBe(400);
+    expect(unnamed.body).toMatchObject({ error: { details: { reason: 'revision_required' } } });
+    expect((await api('POST', `/inbox/${first.inbox_id}/answer`, { option: 'approve' })).status).toBe(409);
+    const untouched = (await api('GET', path)).body as ProvisionSession;
+    expect(untouched.status).toBe('awaiting_approval');
+    expect(untouched.plan!.steps.map((x) => x.status)).toEqual(['pending', 'pending', 'pending']);
+
+    // Progress of the steps is no new revision: a dangerous step is approved later for the same plan.
+    expect((await api('POST', `${path}/approve`, { plan_revision: 2 })).status).toBe(200);
+    await api('POST', `${path}/steps/s1`, { status: 'done' }, agent.secret);
+    expect((await api('POST', `${path}/approve`, { steps: ['s2'], plan_revision: 2 })).status).toBe(200);
+    // Revised while it executes: the ids go on, the old approval does not.
+    await api('POST', `${path}/steps/s2`, { status: 'done' }, agent.secret);
+    const third = (await api('POST', `${path}/plan`, PLAN, agent.secret)).body as ProvisionSession;
+    expect(third.plan!.revision).toBe(3);
+    expect((await api('POST', `${path}/approve`, { plan_revision: 2 })).status).toBe(409);
+    expect((await api('POST', `${path}/approve`, { plan_revision: 3 })).status).toBe(200);
     probe.stop();
   });
 
@@ -747,7 +789,7 @@ describe('provisioning sessions (task 509)', () => {
     expect(told[1]!.text).toContain('Dangerous steps not approved yet: s2, s3');
 
     // A dangerous step approved later (UI/CLI): told again.
-    expect((await api('POST', `${path}/approve`, { steps: ['s2'] })).status).toBe(200);
+    expect((await approve(path, ['s2'])).status).toBe(200);
     await until(() => told.length === 3);
     expect(told[2]!.text).toContain('dangerous step(s) s2');
 
@@ -756,7 +798,7 @@ describe('provisioning sessions (task 509)', () => {
     const restarted = runToken();
     const starts: unknown[][] = [];
     service.opts.startAgent = (...a) => (starts.push(a), Promise.resolve(restarted.id));
-    expect((await api('POST', `${path}/approve`, { steps: ['s3'] })).status).toBe(200);
+    expect((await approve(path, ['s3'])).status).toBe(200);
     await until(() => starts.length === 1);
     await service.pendingWake;
     expect(told).toHaveLength(3);
@@ -837,7 +879,7 @@ describe('provisioning sessions (task 509)', () => {
       ],
     };
     await api('POST', `/provisions/${s.id}/plan`, plan, agent.secret);
-    await api('POST', `/provisions/${s.id}/approve`, { steps: ['s2'] });
+    await approve(`/provisions/${s.id}`, ['s2']);
     for (const step of ['s1', 's2'])
       await api('POST', `/provisions/${s.id}/steps/${step}`, { status: 'done' }, agent.secret);
     // A connected probe is needed for undo; deleting an active session is refused (cancel first).
@@ -927,7 +969,7 @@ describe('provisioning sessions (task 509)', () => {
     app.provisions!.attachRun(s1.id, agent1.id);
     const p1 = `/provisions/${s1.id}`;
     expect((await api('POST', `${p1}/plan`, { summary: 'user, node service', steps }, agent1.secret)).status).toBe(200);
-    expect((await api('POST', `${p1}/approve`, {})).status).toBe(200);
+    expect((await approve(p1)).status).toBe(200);
     expect(
       (await api('POST', `${p1}/exec`, { step: 's1', command: { script: userScript } }, agent1.secret)).status,
     ).toBe(200);
@@ -986,7 +1028,7 @@ describe('provisioning sessions (task 509)', () => {
       agent2.secret,
     );
     expect(plan.status, JSON.stringify(plan.body)).toBe(200);
-    expect((await api('POST', `${p2}/approve`, {})).status).toBe(200);
+    expect((await approve(p2)).status).toBe(200);
     // The recipe's user step runs again as written.
     const r1 = await api('POST', `${p2}/exec`, { step: 's1', command: { script: parsed[0]!.script } }, agent2.secret);
     expect(r1.body).toMatchObject({ ok: true, exit_code: 0 });
@@ -1036,7 +1078,7 @@ describe('provisioning sessions (task 509)', () => {
     app.provisions!.attachRun(session.id, agent.id);
     const path = `/provisions/${session.id}`;
     await api('POST', `${path}/plan`, PLAN, agent.secret);
-    await api('POST', `${path}/approve`, { steps: ['s2'] });
+    await approve(path, ['s2']);
     const exec = (body: object) => api('POST', `${path}/exec`, body, agent.secret);
 
     // report needs a step; note needs report.
@@ -1098,7 +1140,7 @@ describe('provisioning sessions (task 509)', () => {
     // Before approval: refused.
     expect((await join({ step: 's1' })).status).toBe(409);
     await api('POST', `${path}/plan`, PLAN, agent.secret);
-    await api('POST', `${path}/approve`, { steps: [] });
+    await approve(path, []);
     // A step the owner has not approved: refused before a token is minted.
     expect((await join({ step: 's3' })).status).toBe(403);
     expect(mdb.repos.events.list({ type: 'provision.join_token' })).toEqual([]);

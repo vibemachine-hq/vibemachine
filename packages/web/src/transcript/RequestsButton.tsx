@@ -1,34 +1,33 @@
 // The chat header's requests button (task VM-1363): the session's armed follow-ups and the requests that wait for the
-// owner, without scrolling the chat for their cards. A count badge; a panel with each follow-up's condition in words,
-// instruction, created and expiry and a Cancel, the open requests with a jump to their card, and the follow-ups that
+// owner, without scrolling the chat for their cards. The badge counts what waits for the owner (grey: armed
+// follow-ups alone); a panel with a line for each open request and follow-up (its condition in words, instruction and
+// end, a Cancel) that leads to its card, and the follow-ups that
 // fired, expired or were cancelled in the last 7 days (collapsed). The list is the chat's own request query, which
 // every live run event refreshes (SSE), so the panel follows arming, firing and cancelling as they happen.
-import type { ChatRequest, ChatRequestFollowUpAnswer, ChatRequestFollowUpSpec, ChatRequestKind } from '@vibem/shared';
-import { AlarmClock, ArrowDownToLine, ListChecks } from 'lucide-react';
+import {
+  chatRequestNeedsMe,
+  needsMeKindLabel,
+  type ChatRequest,
+  type ChatRequestFollowUpAnswer,
+  type ChatRequestFollowUpSpec,
+  type ChatRequestKind,
+} from '@vibem/shared';
+import { AlarmClock, ListChecks, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { errorMessage } from '../lib/api.js';
-import { Button } from '../pages/controls.js';
-import { useNow } from '../ui/activity.js';
-import { fullTime, messageFullTime, messageTime } from '../ui/format.js';
+import { useNow } from '../lib/pageClock.js';
+import { clock, fullTime, messageFullTime, messageTime, plural, shortDay } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
 import { useChatRequests, useRequestActions } from './chatRequestParts.js';
 import { followUpWhenLabel } from './FollowUpRequestCard.js';
 import { revealRow } from './VirtualList.js';
+import { useBackCloses } from '../ui/backClose.js';
 
 /** How far back the panel's "recent" section reaches. */
 export const RECENT_DAYS = 7;
 
-/** Kinds that wait for the owner (progress, tables and charts need nothing from them). */
-const OPEN_KINDS: Partial<Record<ChatRequestKind, string>> = {
-  text: 'Question',
-  questions: 'Questions',
-  form: 'Form',
-  plan: 'Plan',
-  diff: 'Change',
-  owner_action: 'Action',
-  secret: 'Secret',
-  login: 'Sign-in',
-};
+/** A request kind's name, the same as on Needs me (VM-2762). */
+const kindLabel = (kind: ChatRequestKind) => needsMeKindLabel(`chat:${kind}`);
 
 export interface RequestsPanel {
   /** Armed follow-ups, the one firing soonest first (time-based) else the oldest. */
@@ -37,7 +36,7 @@ export interface RequestsPanel {
   open: ChatRequest[];
   /** Follow-ups that fired, expired or were cancelled in the last {@link RECENT_DAYS} days, newest first. */
   recent: ChatRequest[];
-  /** The badge: armed follow-ups and open requests. */
+  /** The orange badge: what waits for the owner. Armed follow-ups need nothing from them (VM-2762). */
   count: number;
 }
 
@@ -51,22 +50,19 @@ export function requestsPanel(items: readonly ChatRequest[], now = Date.now()): 
   const followUps = pending
     .filter((r) => r.kind === 'follow_up')
     .sort((a, b) => fireAt(a).localeCompare(fireAt(b)) || a.created_at.localeCompare(b.created_at));
-  const open = pending.filter((r) => OPEN_KINDS[r.kind] !== undefined);
+  const open = pending.filter(chatRequestNeedsMe);
   const since = now - RECENT_DAYS * 86_400_000;
   const recent = items
     .filter((r) => r.kind === 'follow_up' && r.state !== 'pending')
     .filter((r) => Date.parse(r.resolved_at ?? r.created_at) >= since)
     .sort((a, b) => (b.resolved_at ?? b.created_at).localeCompare(a.resolved_at ?? a.created_at));
-  return { followUps, open, recent, count: followUps.length + open.length };
+  return { followUps, open, recent, count: open.length };
 }
 
-/** `in 12 min`, `in 5 h`, `in 3 d`; `now` once it is due. */
-export function untilText(iso: string, now = Date.now()): string {
-  const m = Math.round((Date.parse(iso) - now) / 60_000);
-  if (m <= 0) return 'now';
-  if (m < 60) return `in ${m} min`;
-  if (m < 48 * 60) return `in ${Math.round(m / 60)} h`;
-  return `in ${Math.round(m / 1440)} d`;
+/** When a follow-up ends unfired: `until 19:00` today, `until 30 Dec` on another day, never the year: it ends within days (VM-2816). */
+export function endsText(iso: string, now = Date.now()): string {
+  const today = new Date(iso).toDateString() === new Date(now).toDateString();
+  return `until ${today ? clock(iso) : shortDay(iso, Date.parse(iso))}`;
 }
 
 /** The result line of a follow-up that no longer waits. */
@@ -91,7 +87,7 @@ const titleOf = (r: ChatRequest) => {
   const spec = r.spec as { title?: string };
   if (spec.title) return spec.title;
   if (r.kind === 'follow_up') return `Follow-up: ${followUpWhenLabel((r.spec as ChatRequestFollowUpSpec).when)}`;
-  return OPEN_KINDS[r.kind] ?? r.kind;
+  return kindLabel(r.kind);
 };
 
 /**
@@ -113,10 +109,20 @@ async function jumpTo(id: string): Promise<boolean> {
   return true;
 }
 
+/** The button's name and tooltip: what is armed and what waits, without the parts that are zero (VM-2926). */
+export function requestsLabel(armed: number, waiting: number): string {
+  const parts = [
+    armed ? `${plural(armed, 'follow-up')} armed` : null,
+    waiting ? `${plural(waiting, 'request')} waiting for you` : null,
+  ].filter(Boolean);
+  return ['Follow-ups and requests', parts.join(', ')].filter(Boolean).join(': ');
+}
+
 export function RequestsButton({ runId }: { runId: string }) {
   const requests = useChatRequests(runId);
   const now = useNow(30_000);
   const [open, setOpen] = useState(false);
+  useBackCloses(open, () => setOpen(false));
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -154,8 +160,10 @@ export function RequestsButton({ runId }: { runId: string }) {
   }, [open]);
   const panel = requestsPanel(requests.data ?? [], now);
   // Nothing armed, open or recent: no button (the bar stays as it was).
-  if (panel.count === 0 && panel.recent.length === 0) return null;
-  const label = `Follow-ups and requests: ${panel.followUps.length} follow-ups armed, ${panel.open.length} requests open`;
+  if (panel.count === 0 && panel.followUps.length === 0 && panel.recent.length === 0) return null;
+  // Nothing for the owner, only armed follow-ups: their number in grey, under their own icon.
+  const waits = panel.count === 0 && panel.followUps.length > 0;
+  const label = requestsLabel(panel.followUps.length, panel.open.length);
   return (
     <div ref={root} className="shrink-0">
       <button
@@ -169,10 +177,10 @@ export function RequestsButton({ runId }: { runId: string }) {
           panel.count ? 'border-ac/50 text-ac' : 'border-bd text-tx3'
         }`}
       >
-        <ListChecks size={14} aria-hidden="true" />
-        {panel.count ? (
+        {waits ? <AlarmClock size={14} aria-hidden="true" /> : <ListChecks size={14} aria-hidden="true" />}
+        {panel.count || waits ? (
           <span data-testid="chat-requests-count" className="font-mono">
-            {panel.count}
+            {panel.count || panel.followUps.length}
           </span>
         ) : null}
       </button>
@@ -183,20 +191,31 @@ export function RequestsButton({ runId }: { runId: string }) {
           data-testid="chat-requests-panel"
           ref={panelEl}
           style={maxHeight ? { maxHeight } : undefined}
-          className="absolute top-full right-2 z-30 mt-1 flex max-h-[min(70vh,32rem)] w-[26rem] max-w-[calc(100%-1rem)] flex-col gap-3 overflow-y-auto rounded-lg border border-bd bg-s1 p-3 text-[12px] shadow-xl"
+          className="absolute top-full right-2 z-30 mt-1 flex max-h-[min(70vh,32rem)] w-[26rem] max-w-[calc(100%-1rem)] flex-col overflow-hidden rounded-lg border border-bd bg-s1 text-[12px] shadow-xl"
         >
-          <RequestsPanelBody
-            panel={panel}
-            now={now}
-            onJump={(id) => void jumpTo(id).then((ok) => ok && setOpen(false))}
-          />
+          {/* The fade says that the list goes on below; on this inner box, so the panel keeps its edge and shadow. */}
+          <div className="vm-scroll-fade-y flex min-h-0 flex-col gap-3 overflow-y-auto p-3">
+            <RequestsPanelBody
+              panel={panel}
+              now={now}
+              onJump={(id) =>
+                jumpTo(id).then((ok) => {
+                  if (ok) setOpen(false);
+                  return ok;
+                })
+              }
+            />
+          </div>
         </div>
       ) : null}
     </div>
   );
 }
 
-/** The panel's lists (VM-1363): armed follow-ups with Cancel, open requests with Show, recent ones collapsed. */
+/**
+ * The panel's lists (VM-1363): open requests and armed follow-ups, a line each that leads to its card (VM-2816), the
+ * follow-ups with Cancel; recent ones collapsed.
+ */
 export function RequestsPanelBody({
   panel,
   now,
@@ -204,26 +223,27 @@ export function RequestsPanelBody({
 }: {
   panel: RequestsPanel;
   now: number;
-  onJump: (id: string) => void;
+  /** Shows the request's card; false when it is not in this chat (an earlier session's). */
+  onJump: (id: string) => Promise<boolean>;
 }) {
   return (
     <>
-      <section aria-label="Armed follow-ups" className="flex min-w-0 flex-col gap-2">
+      {panel.open.length ? (
+        <section aria-label="Open requests" className="flex min-w-0 flex-col gap-0.5">
+          <h3 className="text-[11px] tracking-wide text-tx3 uppercase">{`Open requests (${panel.open.length})`}</h3>
+          {panel.open.map((r) => (
+            <OpenRow key={r.id} request={r} onJump={() => void onJump(r.id)} />
+          ))}
+        </section>
+      ) : null}
+      <section aria-label="Armed follow-ups" className="flex min-w-0 flex-col gap-0.5">
         <h3 className="text-[11px] tracking-wide text-tx3 uppercase">{`Follow-ups (${panel.followUps.length})`}</h3>
         {panel.followUps.length ? (
-          panel.followUps.map((r) => <FollowUpRow key={r.id} request={r} now={now} />)
+          panel.followUps.map((r) => <FollowUpRow key={r.id} request={r} now={now} onJump={() => onJump(r.id)} />)
         ) : (
           <p className="text-tx3">None armed.</p>
         )}
       </section>
-      {panel.open.length ? (
-        <section aria-label="Open requests" className="flex min-w-0 flex-col gap-1.5">
-          <h3 className="text-[11px] tracking-wide text-tx3 uppercase">{`Open requests (${panel.open.length})`}</h3>
-          {panel.open.map((r) => (
-            <OpenRow key={r.id} request={r} onJump={() => onJump(r.id)} />
-          ))}
-        </section>
-      ) : null}
       {panel.recent.length ? (
         <details className="min-w-0" data-testid="chat-requests-recent">
           <summary className="cursor-pointer text-[11px] tracking-wide text-tx3 uppercase">
@@ -240,46 +260,53 @@ export function RequestsPanelBody({
   );
 }
 
-function FollowUpRow({ request, now }: { request: ChatRequest; now: number }) {
+/** A line of the panel that is a button as a whole: past the text on both sides, 44 px high on phones. */
+const ROW = '-mx-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-start hover:bg-s2 max-md:min-h-11';
+
+function FollowUpRow({ request, now, onJump }: { request: ChatRequest; now: number; onJump: () => Promise<boolean> }) {
   const spec = request.spec as ChatRequestFollowUpSpec;
   const { dismiss, busy, error } = useRequestActions(request);
+  // An earlier session's follow-up has no card here: the line opens to its whole text instead.
+  const [whole, setWhole] = useState(false);
+  const when = followUpWhenLabel(spec.when);
+  const instruction = plain(spec.instruction);
+  const times = `Set ${fullTime(request.created_at)}, waits until ${fullTime(request.expires_at)}`;
   return (
-    <article
-      data-testid="chat-requests-follow-up"
-      className="flex min-w-0 flex-col gap-1 rounded-md border border-bd bg-s2/40 px-2 py-1.5"
-    >
-      <p className="flex min-w-0 items-start gap-1.5">
-        <AlarmClock size={13} className="mt-0.5 shrink-0 text-ac" aria-hidden="true" />
-        <span className="min-w-0 font-semibold [overflow-wrap:anywhere] text-tx">{followUpWhenLabel(spec.when)}</span>
-      </p>
-      <p
-        className="line-clamp-3 min-w-0 [overflow-wrap:anywhere] whitespace-pre-line text-tx2"
-        title={plain(spec.instruction)}
-      >
-        {plain(spec.instruction)}
-      </p>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-tx3">
-        <span>
-          {'armed '}
-          <time dateTime={request.created_at} title={messageFullTime(request.created_at)}>
-            {messageTime(request.created_at)}
+    <article data-testid="chat-requests-follow-up" className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={() => (whole ? setWhole(false) : void onJump().then((ok) => setWhole(!ok)))}
+          title={`${when}\n${instruction}\n${times}`}
+          className={`${ROW} flex-1`}
+        >
+          <AlarmClock size={13} className="shrink-0 text-tx3" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate text-tx2">
+            <span className="font-semibold text-tx">{when}</span>
+            {` ${instruction}`}
+          </span>
+          <time dateTime={request.expires_at} className="shrink-0 text-[11px] text-tx3">
+            {endsText(request.expires_at, now)}
           </time>
-        </span>
-        <span>
-          {'· stops waiting '}
-          <time dateTime={request.expires_at} title={fullTime(request.expires_at)}>
-            {untilText(request.expires_at, now)}
-          </time>
-        </span>
-        <Button
+        </button>
+        <button
+          type="button"
           disabled={busy}
           onClick={() => dismiss.mutate()}
+          aria-label={`Cancel the follow-up: ${when}`}
           title="Cancel the follow-up: the session is told it will not fire"
-          className="ml-auto"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-tx3 hover:bg-s2 hover:text-red disabled:opacity-50 max-md:size-11"
         >
-          Cancel
-        </Button>
+          <X size={13} aria-hidden="true" />
+        </button>
       </div>
+      {whole ? (
+        <div className="flex min-w-0 flex-col gap-0.5 pb-1 pl-[21px] [overflow-wrap:anywhere] text-tx2">
+          <p className="font-semibold text-tx">{when}</p>
+          <p className="whitespace-pre-line">{instruction}</p>
+          <p className="text-[11px] text-tx3">{times}</p>
+        </div>
+      ) : null}
       {error ? (
         <p role="alert" className="min-w-0 text-red [overflow-wrap:anywhere]">
           {errorMessage(error)}
@@ -290,22 +317,18 @@ function FollowUpRow({ request, now }: { request: ChatRequest; now: number }) {
 }
 
 function OpenRow({ request, onJump }: { request: ChatRequest; onJump: () => void }) {
+  const title = titleOf(request);
   return (
-    <div data-testid="chat-requests-open" className="flex min-w-0 items-center gap-2">
-      <Pill tone="blue">{OPEN_KINDS[request.kind] ?? request.kind}</Pill>
-      <span className="min-w-0 flex-1 truncate text-tx" title={titleOf(request)}>
-        {titleOf(request)}
-      </span>
-      <button
-        type="button"
-        onClick={onJump}
-        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-ac hover:bg-s2 max-md:py-1.5"
-        title="Show its card in the chat"
-      >
-        <ArrowDownToLine size={12} aria-hidden="true" />
-        Show
-      </button>
-    </div>
+    <button
+      type="button"
+      data-testid="chat-requests-open"
+      onClick={onJump}
+      title={`${title}\nShow its card in the chat`}
+      className={ROW}
+    >
+      <Pill tone="blue">{kindLabel(request.kind)}</Pill>
+      <span className="min-w-0 flex-1 truncate text-tx">{title}</span>
+    </button>
   );
 }
 

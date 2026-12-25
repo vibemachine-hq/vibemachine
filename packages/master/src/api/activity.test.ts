@@ -1,4 +1,4 @@
-import type { ActivityEvent } from '@vibem/shared';
+import type { ActivityEntry, ActivityEvent } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -66,6 +66,33 @@ describe('GET /activity (task 27)', () => {
     }
   }
 
+  it('names the task, run and milestone of an entry that no longer exist (VM-2546)', async () => {
+    const p = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const task = mdb.repos.tasks.create({ project_id: p.id, title: 'T' } as never);
+    const m = mdb.repos.milestones.create({ project_id: p.id, key: 'M1', title: 'M' } as never);
+    const of = { project_id: p.id, actor: 'owner', summary: 's' };
+    bus.publish({ ...of, type: 'task.created', task_id: task.id });
+    bus.publish({ ...of, type: 'milestone.updated', data: { id: m.id } });
+    bus.publish({ ...of, type: 'milestone.created', data: { milestone: { id: m.id } } });
+    bus.publish({ ...of, type: 'run.ended', run_id: '01J00000000000000000000RVN' });
+    const gone = async () =>
+      ((await get('')).items as ActivityEntry[]).filter((e) => e.project_id === p.id).map((e) => [e.type, e.gone]);
+    expect(await gone()).toEqual([
+      ['run.ended', ['run']],
+      ['milestone.created', undefined],
+      ['milestone.updated', undefined],
+      ['task.created', undefined],
+    ]);
+    mdb.repos.tasks.delete(task.id);
+    mdb.repos.milestones.delete(m.id);
+    expect(await gone()).toEqual([
+      ['run.ended', ['run']],
+      ['milestone.created', ['milestone']],
+      ['milestone.updated', ['milestone']],
+      ['task.created', ['task']],
+    ]);
+  });
+
   it('leaves job progress ticks out: one job is queued, started, succeeded (VM-383)', async () => {
     const job = { id: 'J1', kind: 'backup' };
     for (const change of ['queued', 'started', 'progress', 'progress', undefined]) {
@@ -83,6 +110,28 @@ describe('GET /activity (task 27)', () => {
       'job backup started',
       'job backup queued',
     ]);
+  });
+
+  it('without_jobs leaves a job kind out, a failed one stays; other jobs and events stay (VM-2817)', async () => {
+    const publish = (type: string, kind: string, status: string) =>
+      bus.publish({ type, actor: 'system', summary: `${kind} ${status}`, data: { job: { id: 'J1', kind, status } } });
+    for (const kind of ['backup', 'prune']) {
+      publish('job.created', kind, 'queued');
+      publish('job.finished', kind, 'succeeded');
+    }
+    publish('job.finished', 'backup', 'failed');
+    bus.publish({ type: 'job.updated', actor: 'system', summary: 'job without data' });
+    bus.publish({ type: 'config.changed', actor: 'owner', summary: 'config' });
+    const list = async (q: string) => (await get(q)).items.map((e) => e.summary);
+    expect(await list('?without_jobs=backup')).toEqual([
+      'config',
+      'job without data',
+      'backup failed',
+      'prune succeeded',
+      'prune queued',
+    ]);
+    expect(await list('?without_jobs=backup,prune&limit=2')).toEqual(['config', 'job without data']);
+    expect(await list('')).toHaveLength(7);
   });
 
   it('lists newest first and filters by project (slug or id), type prefix and since', async () => {
@@ -113,6 +162,20 @@ describe('GET /activity (task 27)', () => {
       actor: 'controller:x',
       summary: 'M1 done',
     });
+  });
+
+  it('leaves types and prefixes out before it counts the page (VM-2505)', async () => {
+    seed();
+    for (let i = 0; i < 50; i++) bus.publish({ type: 'config.changed', actor: 'owner', summary: `setting ${i}` });
+    expect(types((await get('?without=config,node&limit=3')).items)).toEqual([
+      'tasks.imported',
+      'run.failed',
+      'milestone.done',
+    ]);
+    // `task` is task.* and not tasks.*; it combines with the other filters.
+    expect(types((await get('?without=config,task')).items)).toContain('tasks.imported');
+    expect(types((await get('?project=alpha&without=task')).items)).toEqual(['milestone.done']);
+    expect((await get('?without=Config')).status).toBe(400);
   });
 
   it('pages with limit and before_seq', async () => {

@@ -8,13 +8,13 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task } from '@vibem/shared';
-import { Check, EllipsisVertical, GitFork, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, EllipsisVertical, GitFork, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../../lib/api.js';
-import { EmptyState, ErrorLine, faultProps, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
+import { EmptyState, Note, QueryLoadError, ErrorLine, Pill, StatusPill, toneVar, faultProps } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
-import { PauseAfter } from '../pause-points/PausePoints.js';
+import { isPending, PauseAfter, usePausePoints } from '../pause-points/PausePoints.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { useBoardTasks, useMilestones } from '../board/BoardPage.js';
 import { etaText, forecastMilestone, paceText, type MilestoneForecast } from './forecast.js';
@@ -47,6 +47,9 @@ import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Sheet, SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
+import { CRITERIA_HINT } from '../../ui/criteria.js';
+import { AREA, INPUT } from '../../ui/fields.js';
+import { DrawerFrame, FRAME_BUTTON } from '../../ui/frames.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
@@ -94,7 +97,7 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
     const f = forecasts.get(m.id);
     return {
       breakdown: breakdown ? (breakdown.get(m.id) ?? emptyBreakdown()) : undefined,
-      eta: m.status === 'done' ? '—' : f ? etaText(f) : undefined,
+      eta: m.status === 'done' ? '—' : f ? etaText(f, now) : undefined,
       pace: f && f.source === 'milestone' && f.pace.done > 0 && f.remaining > 0 ? paceText(f.pace) : undefined,
     };
   };
@@ -222,18 +225,20 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
         </div>
       ) : null}
       {milestones.error ? (
-        <Note tone="red">{errorMessage(milestones.error)}</Note>
+        <QueryLoadError what="the milestones" q={milestones} />
       ) : milestones.isPending ? (
         <Note>Loading milestones…</Note>
       ) : ms.length === 0 ? (
-        <EmptyState title="No milestones yet">
-          Milestones group tasks into steps with acceptance criteria a test run checks. Add one with{' '}
-          <span className="font-semibold">+ Milestone</span>, or ask the project controller to plan them.
-          <div className="mt-4 flex justify-center">
+        <EmptyState
+          title="No milestones yet"
+          action={
             <Button kind="primary" onClick={() => setForm({ milestone: null })}>
               <Plus size={14} aria-hidden="true" /> Milestone
             </Button>
-          </div>
+          }
+        >
+          Milestones group tasks into steps with acceptance criteria a test run checks. Add the first one, or ask the
+          project controller to plan them.
         </EmptyState>
       ) : graph ? (
         <MilestoneGraph project={project} tasks={tasks.data} milestones={ms} />
@@ -354,39 +359,28 @@ function MilestoneDrawer({
   onEdit: (m: MilestoneView) => void;
 }) {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // Escape closes the dialog or menu on top first, not the drawer under it as well (VM-2535). In the capture phase:
+    // the dialog's own listener may run first in the bubble phase and have it gone from the page already.
+    const onKey = (e: KeyboardEvent) =>
+      e.key === 'Escape' && !document.querySelector('[role="dialog"], [role="menu"]') && onClose();
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
   return (
-    <aside
+    <DrawerFrame
       aria-label="Milestone details"
-      className="fixed inset-y-0 right-0 z-40 flex w-[380px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
-    >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
-        <span className="font-mono text-[12px] text-tx2">{m?.key ?? refKey}</span>
-        {m ? <StatusPill status={m.status} /> : null}
-        <div className="ml-auto flex items-center gap-1">
-          {m ? (
-            <button
-              type="button"
-              aria-label="Edit milestone"
-              onClick={() => onEdit(m)}
-              className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-            >
-              <Pencil size={14} aria-hidden="true" />
-            </button>
-          ) : null}
-          <button
-            type="button"
-            aria-label="Close milestone"
-            onClick={onClose}
-            className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-          >
-            <X size={16} aria-hidden="true" />
+      title={m?.key ?? refKey}
+      aside={m ? <StatusPill status={m.status} /> : null}
+      buttons={
+        m ? (
+          <button type="button" aria-label="Edit milestone" onClick={() => onEdit(m)} className={FRAME_BUTTON}>
+            <Pencil size={14} aria-hidden="true" />
           </button>
-        </div>
-      </header>
+        ) : null
+      }
+      onClose={onClose}
+      closeLabel="Close milestone"
+    >
       <div className="min-h-0 flex-1 overflow-y-auto">
         {m ? (
           <DrawerBody project={project} m={m} tasks={tasks} breakdown={breakdown} onClose={onClose} />
@@ -396,7 +390,7 @@ function MilestoneDrawer({
           <Note tone="red">{`Milestone ${refKey} not found.`}</Note>
         )}
       </div>
-    </aside>
+    </DrawerFrame>
   );
 }
 
@@ -417,6 +411,7 @@ function DrawerBody({
   const list = tasks ? tasksOf(tasks, m.id) : [];
   const [check, setCheck] = useState(false);
   const b = breakdown;
+  const note = (m.checked ?? m.failed_check)?.note;
   return (
     <>
       <div className="px-4 py-3">
@@ -468,7 +463,7 @@ function DrawerBody({
                 >
                   {m.checked ? <Check size={11} /> : null}
                 </span>
-                <span className="min-w-0">{a}</span>
+                <span className="min-w-0 whitespace-pre-wrap">{a}</span>
               </li>
             ))}
           </ul>
@@ -477,7 +472,7 @@ function DrawerBody({
         )}
         <div className="mt-2 text-[12px]">
           <CheckedMeta project={project} m={m} />
-          {m.checked?.note ? <p className="mt-1 text-[12px] break-words text-tx2">{m.checked.note}</p> : null}
+          {note ? <p className="mt-1 text-[12px] break-words whitespace-pre-line text-tx2">{note}</p> : null}
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           <Button onClick={() => setCheck(true)}>
@@ -533,6 +528,9 @@ function DrawerBody({
 function DeleteMilestone({ m, onDeleted }: { m: MilestoneView; onDeleted: () => void }) {
   const client = useQueryClient();
   const [confirm, setConfirm] = useState(false);
+  const points = (usePausePoints(m.project_id).data ?? []).filter(
+    (p) => p.trigger.kind === 'milestone' && p.trigger.milestone_id === m.id && isPending(p),
+  ).length;
   const del = useMutation({
     mutationFn: () => deleteMilestone(m),
     onSuccess: () => {
@@ -563,6 +561,11 @@ function DeleteMilestone({ m, onDeleted }: { m: MilestoneView; onDeleted: () => 
           }
         >
           {`Its ${m.progress.total} task${m.progress.total === 1 ? '' : 's'} keep existing without a milestone.`}
+          {points === 0
+            ? null
+            : points === 1
+              ? ' The pause point that waits for it is removed.'
+              : ` The ${points} pause points that wait for it are removed.`}
           {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
@@ -576,8 +579,7 @@ function nextKey(all: readonly MilestoneView[]): string {
   return `M${nums.length ? Math.max(...nums) + 1 : 0}`;
 }
 
-const input =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+const input = INPUT;
 
 export function MilestoneFormDialog({
   project,
@@ -626,6 +628,8 @@ export function MilestoneFormDialog({
     save.reset();
   };
   const submit = () => {
+    // Enter in a field submits too: not again while a save is on its way (VM-2725).
+    if (save.isPending) return;
     const err = validateMilestoneForm(form, base.m ? [] : all.map((m) => m.key));
     setInvalid(err);
     if (!err) save.mutate(form);
@@ -633,6 +637,7 @@ export function MilestoneFormDialog({
   const f = (name: string) => `${id}-${name}`;
   return (
     <Dialog
+      size="form"
       title={base.m ? `Edit ${base.m.key}` : 'New milestone'}
       onClose={onClose}
       actions={
@@ -692,12 +697,12 @@ export function MilestoneFormDialog({
             value={form.acceptance}
             rows={4}
             onChange={(e) => setForm((x) => ({ ...x, acceptance: e.target.value }))}
-            className="min-h-24 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3"
+            className={AREA}
           />
           <p className="text-[11px] text-tx3">
-            {base.m?.checked
-              ? 'One criterion per line. Changing them clears the last check.'
-              : 'One criterion per line; a test run checks them.'}
+            {base.m?.checked || base.m?.failed_check
+              ? `${CRITERIA_HINT} Changing them clears the last check.`
+              : `${CRITERIA_HINT} A test run checks them.`}
           </p>
         </div>
         {!base.m && all.length ? (

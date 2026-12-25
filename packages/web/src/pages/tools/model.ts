@@ -47,6 +47,13 @@ const CATEGORIES: [string, string][] = [
   ['custom', 'Custom'],
 ];
 
+/** The categories an own tool can go into: the ones of `tools` too, never those of agents and MCP servers (VM-2844). */
+export function ownCategories(tools: readonly Pick<CatalogTool, 'category'>[]): string[] {
+  const known = CATEGORIES.map(([k]) => k).filter((k) => k !== 'agent' && k !== 'mcp');
+  const others = tools.map((t) => t.category).filter((c) => !CATEGORIES.some(([k]) => k === c));
+  return [...known, ...[...new Set(others)].sort()];
+}
+
 export const categoryLabel = (c: string) =>
   CATEGORIES.find(([k]) => k === c)?.[1] ?? c.charAt(0).toUpperCase() + c.slice(1);
 
@@ -99,7 +106,7 @@ export interface NodeCell {
   /** Older versions kept for rollback (tool entries). */
   versions: string[];
   error: string | null;
-  /** The last lines of the failure's output (a failed Nix entry with a node profile, VM-1267). */
+  /** The output of the failure (a failed Nix entry with a node profile, VM-1267; a failed check, VM-2844). */
   log?: string | null;
 }
 
@@ -109,12 +116,29 @@ export interface NodeRef {
 }
 
 /**
+ * An installed cell whose node ran the entry's check and it failed (VM-2844): failed, with the version it has and the
+ * check's output. A failure of another command (the check was edited since) does not count.
+ */
+export function withCheck(
+  cell: NodeCell,
+  tool: Pick<CatalogTool, 'package'> & Partial<Pick<CatalogTool, 'smoke'>>,
+  packages: PackagesOverview | undefined,
+): NodeCell {
+  if (cell.state !== 'installed' || !tool.smoke) return cell;
+  const failure = packages?.nodes
+    .find((n) => n.node_id === cell.node_id)
+    ?.failed_checks?.find((f) => f.attr === tool.package && f.command === tool.smoke);
+  if (!failure) return cell;
+  return { ...cell, state: 'failed', error: `Check failed: ${failure.command}`, log: failure.output || 'No output.' };
+}
+
+/**
  * The state of `tool` on every node: `tool`/`mcp` entries from the node's tool dir (`GET /nodes/:id/tools`; `null` =
  * unreachable or failed), `nix` entries from the shared Nix profile (`GET /packages`). `wanted` = on the every-node
  * list: a node that lacks it is installing (or failed), not just "not on that node".
  */
 export function nodeCells(
-  tool: Pick<CatalogTool, 'name' | 'source' | 'package'>,
+  tool: Pick<CatalogTool, 'name' | 'source' | 'package'> & Partial<Pick<CatalogTool, 'smoke'>>,
   nodes: readonly NodeRef[],
   nodeTools: ReadonlyMap<string, NodeTools | null>,
   packages: PackagesOverview | undefined,
@@ -129,7 +153,7 @@ export function nodeCells(
       const p = packages?.nodes.find((x) => x.node_id === n.id);
       if (!p || p.state === 'offline' || p.state === 'outdated') return { ...base, state: 'unknown' };
       const hit = p.installed.find((i) => i.attr === tool.package);
-      if (hit) return { ...base, state: 'installed', version: hit.version };
+      if (hit) return withCheck({ ...base, state: 'installed', version: hit.version }, tool, packages);
       // The node's error belongs to the packages it misses, not to everything it has not installed yet.
       if (p.missing.includes(tool.package))
         return p.error ? { ...base, state: 'failed', error: p.error } : { ...base, state: 'installing' };
@@ -141,6 +165,9 @@ export function nodeCells(
     const names = tool.source === 'mcp' ? [tool.name, `mcp-${tool.name}`, tool.package] : [tool.name];
     const hit = t.tools.find((x) => names.includes(x.name));
     if (hit?.current) return { ...base, state: 'installed', version: hit.current, versions: hit.versions };
+    // The node's last install pass failed on it (VM-2709): nothing is installing it until the next pass.
+    const failure = wanted ? t.failures?.find((f) => f.name === tool.name) : undefined;
+    if (failure) return { ...base, state: 'failed', error: failure.error };
     return { ...base, state: wanted ? 'installing' : 'missing' };
   });
 }
@@ -151,7 +178,7 @@ export interface VersionSummary {
   tone: Tone | null;
 }
 
-/** `2.1.325` · `2 versions` (yellow) · `failed on pi4` (red) · `on demand` · `—`. */
+/** `2.1.325` · `2 versions` (yellow) · `failed on pi4` (red) · `—`; empty for a tool that is not installed and need not be. */
 export function versionSummary(cells: readonly NodeCell[], wanted: boolean, source: string): VersionSummary {
   const failed = cells.find((c) => c.state === 'failed');
   if (failed) return { text: `failed on ${failed.node}`, tone: 'red' };
@@ -161,7 +188,7 @@ export function versionSummary(cells: readonly NodeCell[], wanted: boolean, sour
   const installing = cells.some((c) => c.state === 'installing');
   if (versions.length === 1) return { text: installing ? `${versions[0]} + installing` : versions[0]!, tone: null };
   if (installing) return { text: 'installing', tone: 'blue' };
-  if (!wanted) return { text: 'on demand', tone: 'tx3' };
+  if (!wanted) return { text: '', tone: null };
   return { text: '—', tone: 'tx3' };
 }
 

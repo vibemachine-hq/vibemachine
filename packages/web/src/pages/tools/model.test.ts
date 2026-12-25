@@ -77,6 +77,26 @@ describe('tools model (VM-875)', () => {
     expect(nodeCells(tool({ name: 'claude' }), nodes, tools, undefined, {}, false)[2]!.state).toBe('missing');
   });
 
+  it('a tool or MCP server whose install failed is failed with the reason, not installing (VM-2709)', () => {
+    const failures = [
+      { name: 'claude', error: 'no Docker', at: null },
+      { name: 'mcp-gitea', error: 'checksum mismatch', at: null },
+    ];
+    const tools = new Map([['N1', { ...nt('N1', []), failures }]]);
+    const on = [nodes[0]!];
+    const claude = nodeCells(tool({ name: 'claude' }), on, tools, undefined, {}, true);
+    expect(claude).toMatchObject([{ state: 'failed', error: 'no Docker' }]);
+    expect(versionSummary(claude, true, 'tool')).toEqual({ text: 'failed on pi5', tone: 'red' });
+    const mcp = tool({ name: 'mcp-gitea', source: 'mcp', package: 'gitea' });
+    expect(nodeCells(mcp, on, tools, undefined, {}, true)[0]!.state).toBe('failed');
+    // Another tool is still on its way; one off the list is just not there; one there by now is installed.
+    expect(nodeCells(tool({ name: 'codex' }), on, tools, undefined, {}, true)[0]!.state).toBe('installing');
+    expect(nodeCells(tool({ name: 'claude' }), on, tools, undefined, {}, false)[0]!.state).toBe('missing');
+    const there = nt('N1', [{ name: 'claude', package: null, current: '2.1.3', versions: ['2.1.3'] }]);
+    const later = new Map([['N1', { ...there, failures }]]);
+    expect(nodeCells(tool({ name: 'claude' }), on, later, undefined, {}, true)[0]!.state).toBe('installed');
+  });
+
   it('nix entries: the shared profile per node, failures with the error, offline unknown', () => {
     const o = overview([
       pkgNode({ installed: [{ attr: 'ripgrep', version: '14.1', revision: null }] }),
@@ -99,7 +119,7 @@ describe('tools model (VM-875)', () => {
     expect(other.map((c) => c.state)).toEqual(['installing', 'installing', 'unknown']);
   });
 
-  it('summary: one version, mixed versions, installing, on demand, run image', () => {
+  it('summary: one version, mixed versions, installing, not installed, run image', () => {
     const c = (state: 'installed' | 'installing' | 'missing', version: string | null = null) => ({
       node_id: Math.random().toString(),
       node: 'n',
@@ -114,7 +134,7 @@ describe('tools model (VM-875)', () => {
     });
     expect(versionSummary([c('installed', '1.0'), c('installed', '1.1')], true, 'tool').text).toBe('2 versions');
     expect(versionSummary([c('installed', '1.0'), c('installing')], true, 'tool').text).toBe('1.0 + installing');
-    expect(versionSummary([c('missing')], false, 'tool').text).toBe('on demand');
+    expect(versionSummary([c('missing')], false, 'tool').text).toBe('');
     expect(versionSummary([], true, 'image').text).toBe('in the run image');
   });
 
@@ -220,5 +240,33 @@ describe('catalog group collapse (VM-1268)', () => {
     expect(collapseGroup(items.slice(0, 4), () => false)).toEqual({ visible: ['a', 'b', 'c', 'd'], hidden: 0 });
     expect(collapseGroup(items, (t) => t !== 'a')).toEqual({ visible: items, hidden: 0 });
     expect(collapseGroup([], () => false)).toEqual({ visible: [], hidden: 0 });
+  });
+});
+
+describe('check of an own tool (VM-2844)', () => {
+  const own = tool({ name: 'gm', source: 'nix', package: 'graphicsmagick', smoke: 'gm version', custom: true });
+  const packages = (command: string) =>
+    ({
+      nodes: [
+        pkgNode({
+          installed: [{ attr: 'graphicsmagick', version: '1.3', revision: null }],
+          failed_checks: [{ attr: 'graphicsmagick', command, output: 'gm: not found', at: '2026-12-25T00:00:00Z' }],
+        }),
+      ],
+    }) as unknown as PackagesOverview;
+  const cell = (command: string) => nodeCells(own, [nodes[0]!], new Map(), packages(command), {}, true)[0]!;
+
+  it('a failed check fails the installed cell and keeps its version and output', () => {
+    expect(cell('gm version')).toMatchObject({
+      state: 'failed',
+      version: '1.3',
+      error: 'Check failed: gm version',
+      log: 'gm: not found',
+    });
+    expect(versionSummary([cell('gm version')], true, 'nix')).toEqual({ text: 'failed on pi5', tone: 'red' });
+  });
+
+  it('a failure of the command before an edit does not count', () => {
+    expect(cell('gm --old')).toMatchObject({ state: 'installed', version: '1.3', error: null });
   });
 });

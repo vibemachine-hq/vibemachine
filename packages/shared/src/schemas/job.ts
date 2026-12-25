@@ -158,6 +158,36 @@ export const PackagesUpdateResult = named(
 );
 export type PackagesUpdateResult = z.infer<typeof PackagesUpdateResult>;
 
+/** `GET /jobs/stats` (VM-2537): the project of `GET /jobs`, and since when failures are counted. */
+export const JobStatsQuery = named(
+  'JobStatsQuery',
+  z.object({
+    project: z.string().optional(),
+    /** `failed_since` counts the jobs that failed at or after this time; absent = every failed job. */
+    since: z.iso.datetime().optional(),
+  }),
+);
+export type JobStatsQuery = z.infer<typeof JobStatsQuery>;
+
+/** Counts of all jobs the caller may list, whatever the page size of a list (VM-2537). */
+export const JobStats = named(
+  'JobStats',
+  z.object({
+    total: z.int(),
+    by_status: z.object({
+      queued: z.int(),
+      running: z.int(),
+      succeeded: z.int(),
+      failed: z.int(),
+      cancelled: z.int(),
+    }),
+    /** Every kind with a job, by name. */
+    kinds: z.array(z.object({ kind: JobKind, total: z.int() })),
+    failed_since: z.int(),
+  }),
+);
+export type JobStats = z.infer<typeof JobStats>;
+
 export const JobListQuery = listQuery(
   {
     kind: 'string',
@@ -178,6 +208,9 @@ export const JobListQuery = listQuery(
     status: JobStatus.optional(),
     kind: JobKind.optional(),
     project: z.string().optional(),
+    /** Jobs about one repo (its id, `params.repo_id`) and, of its `mirror_push` jobs, one mirror's (VM-2696). */
+    repo: z.string().max(100).optional(),
+    mirror: z.string().max(200).optional(),
   },
 );
 

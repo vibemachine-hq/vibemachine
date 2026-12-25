@@ -10,6 +10,7 @@ import { gitLinksKey } from './Reviews.js';
 import { boardKey } from '../board/model.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
 import { ME_KEY } from '../../auth/AuthGate.js';
+import { projectRolesKey } from '../integrations/model.js';
 import { projectConfigKey } from '../settings/ProjectSettings.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -87,7 +88,10 @@ describe('repos tab (task 339)', () => {
   });
 
   it('the note after a save names a dropped credential, else the remote that is not ready (VM-1380)', () => {
-    const w = (code: 'remote_empty' | 'branch_missing' | 'credential_dropped') => ({ code, message: code });
+    const w = (code: 'remote_empty' | 'branch_missing' | 'credential_dropped' | 'links_dropped') => ({
+      code,
+      message: code,
+    });
     expect(savedWarningTitle({ name: 'api', warnings: [w('credential_dropped')] })).toBe(
       'api is saved; its credential was removed',
     );
@@ -96,6 +100,12 @@ describe('repos tab (task 339)', () => {
     );
     expect(savedWarningTitle({ name: 'api', warnings: [w('branch_missing')] })).toBe(
       'api is saved; its remote is not ready yet',
+    );
+    expect(savedWarningTitle({ name: 'api', warnings: [w('links_dropped')] })).toBe(
+      'api is saved; its old pull request and issue links were removed',
+    );
+    expect(savedWarningTitle({ name: 'api', warnings: [w('credential_dropped'), w('links_dropped')] })).toBe(
+      'api is saved; its credential and old pull request and issue links were removed',
     );
   });
 
@@ -141,6 +151,27 @@ describe('Settings › Repos & Git (VM-1446)', () => {
     expect(one).toContain('Mirrors of api');
     expect(one).toContain('>Run branches<');
     expect(one).not.toContain('Mirrors of workspace');
+  });
+
+  it('a row says only what is new: one branch when both are equal, no path equal to the name, generic when open (VM-2793)', () => {
+    const own = {
+      ...repos[2]!,
+      name: 'web',
+      path: 'web',
+      merge_to: 'main',
+      remote: 'https://git.example.com/a/web.git',
+    };
+    const page = (query = '') =>
+      render(`/projects/shop/settings?section=repos${query}`, (c) => c.setQueryData(reposKey(P), [own]));
+    const closed = page();
+    expect(closed).toContain('>main</span>');
+    expect(closed).not.toContain('main → main');
+    expect(closed).not.toContain('path web');
+    expect(closed).not.toContain('>generic<');
+    const opened = page('&repo=web');
+    expect(opened).toContain('>generic<');
+    expect(opened).toContain('Generic remote:');
+    expect(render('/projects/shop/settings?section=repos')).toContain('main · path repos/theme');
   });
 
   it('the commit identity sits under the repos; the old Git section opens here', () => {
@@ -245,6 +276,42 @@ describe('pull requests and issue sync (VM-775)', () => {
     expect(html).not.toContain('aria-label="Integration of theme"');
     expect(html).toContain('Sync issues ⇄ tasks');
     expect(html).toContain('Runs open a pull request into develop');
+  });
+
+  it('an open pull request behind 100 newer entries is listed; none is claimed before all open ones are read (VM-2696)', () => {
+    const newer = Array.from({ length: 100 }, (_, n) => ({
+      ...link,
+      id: `merged-${n}`,
+      number: 200 + n,
+      state: 'merged',
+    }));
+    const page = (open?: unknown[]) =>
+      render('/projects/shop/settings?section=repos', (c) => {
+        setup(true, newer)(c);
+        if (open) c.setQueryData([...gitLinksKey(P), 'open'], open);
+      });
+    const html = page([{ ...link, title: 'Waits for a merge', state: 'open' }]);
+    expect(html).toContain('Open pull requests · 1');
+    expect(html).toContain('Waits for a merge');
+    expect(page()).not.toContain('No open pull request');
+    expect(page([])).toContain('No open pull request');
+  });
+
+  it('with an issue tracker only the pull request switch is blocked (VM-2319)', () => {
+    const sync = (tracker: object | null) => {
+      const html = render('/projects/shop/settings?section=repos&repo=api', (c) => {
+        setup(false, [])(c);
+        c.setQueryData(reposKey(P), [{ ...code, integration: 'direct', issue_sync: false }]);
+        c.setQueryData(projectRolesKey(P), { project_id: P, roles: [], issue_tracker: tracker });
+      });
+      const at = html.slice(html.indexOf('data-testid="repo-integration"'));
+      return { box: /<input type="checkbox"[^>]*>/.exec(at)![0], html: at };
+    };
+    expect(sync(null).box).toContain('disabled');
+    const jira = sync({ id: 'I1', name: 'jira', provider: 'jira' });
+    expect(jira.box).not.toContain('disabled');
+    expect(jira.html).toContain('Issues come from jira.');
+    expect(jira.html).toContain('has no pull requests');
   });
 
   it('an owner on a Gitea project gets Install webhooks (VM-2195); others do not', () => {

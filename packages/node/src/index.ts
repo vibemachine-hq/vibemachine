@@ -21,6 +21,7 @@ export {
   type NodeCapabilitiesInput,
   type NodeCapabilityOptions,
 } from './capabilities.js';
+export { nodeCore, type NodeCore, type NodeCoreInput } from './node-core.js';
 export { TranscriptSpool } from './spool.js';
 export {
   AccountBusyError,
@@ -90,6 +91,7 @@ export {
 export {
   credentialHelperScript,
   GitError,
+  gitFailure,
   hostGit,
   remoteProtocol,
   WorkspaceManager,

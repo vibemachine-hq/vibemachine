@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { REDACTED, Redactor } from './redact.js';
+import { REDACTED, Redactor, maskValues } from './redact.js';
 
 describe('Redactor: registered values', () => {
   it('finds registered values as JSON text holds them, once or twice escaped (VM-2280)', () => {
@@ -27,5 +27,28 @@ describe('Redactor: registered values', () => {
     r.addSecret('hunter22'); // secret-scan: allow (fake)
     r.addSecret('prefix-hunter22-suffix'); // secret-scan: allow (fake)
     expect(r.redactString('x prefix-hunter22-suffix y hunter22')).toBe(`x ${REDACTED} y ${REDACTED}`);
+  });
+});
+
+describe('overlapping values (VM-2452)', () => {
+  const long = 'prefix-hunter22-suffix'; // secret-scan: allow (fake)
+  const short = 'hunter22'; // secret-scan: allow (fake)
+
+  it('maskValues replaces the longest value first and skips short and missing ones', () => {
+    expect(maskValues(`x ${long} y ${short} abc`, [short, null, undefined, '', 'abc', long])).toBe(
+      `x ${REDACTED} y ${REDACTED} abc`,
+    );
+    expect(maskValues(`${short} ${long}`, [short, long], { mask: '***', minLength: 9 })).toBe(`${short} ***`);
+  });
+
+  it("redactString takes the caller's values in one pass with the registered ones, whichever is longer", () => {
+    const r = new Redactor();
+    r.addSecret(long);
+    expect(r.redactString(`${long} ${short}`, [short], '***')).toBe(`${REDACTED} ***`);
+    expect(r.redactString(short)).toBe(short);
+    const s = new Redactor();
+    s.addSecret(short);
+    expect(s.redactString(`${long} ${short}`, [long], '***')).toBe(`*** ${REDACTED}`);
+    expect(s.redactString(short, [short], '***')).toBe('***');
   });
 });

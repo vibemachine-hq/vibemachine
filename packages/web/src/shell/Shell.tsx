@@ -1,5 +1,5 @@
 /**
- * App shell (DESIGN §3): 232 px sidebar (logo, nav, theme, sign out) that collapses to a 56 px icon rail when the user
+ * App shell (DESIGN §3): 232 px sidebar (logo, nav, projects, one menu row) that collapses to a 56 px icon rail when the user
  * toggles it (one remembered state for every page — no per-page switching, which made the layout jump, task 369;
  * default: rail below 1100 px); below 768 px a bottom tab bar (Dashboard, Inbox · N, Projects,
  * Nodes, More) with 52 px targets. Top bar 58 px: page title, global search, live state. A dropped event socket shows
@@ -10,6 +10,7 @@ import type { DangerSwitch } from '@vibem/shared';
 import {
   ArrowLeft,
   ChevronDown,
+  ChevronsUpDown,
   Download,
   HeartPulse,
   Info,
@@ -32,13 +33,15 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
-import { ME_KEY, noteSignOut } from '../auth/AuthGate.js';
+import { SignOutFailedBanner, useSignOut } from '../auth/signOut.js';
 import { api, errorMessage } from '../lib/api.js';
 import { listInboxAll } from '../lib/inbox.js';
 import { useNeedsMeCount } from '../pages/needs-me/query.js';
@@ -46,7 +49,6 @@ import { useLiveState, type LiveState } from '../lib/events.js';
 import { listenForWorkerNavigation, promptInstall, useInstallState } from '../lib/pwa.js';
 import { useBuildWatch, type UpdateState } from '../lib/update.js';
 import { nextTheme, saveTheme, THEME_LABELS, useTheme } from '../lib/theme.js';
-import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner, useSchedulerStatus, useSetScheduler } from '../ui/scheduler.js';
 import { StatusRegistry, StatusStrip, useStatusRegistry, type PageStatus } from '../ui/StatusStrip.js';
 import { DEGRADED_DETAIL, OFFLINE_TEXT, browserOffline, globalStatusItems } from '../ui/status.js';
@@ -55,14 +57,29 @@ import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
 import { useMoreBelow } from './moreBelow.js';
-import { NAV, NAV_LOW, PHONE_TABS, isActive, navFor, titleOf, type NavCounts, type NavItem } from './nav.js';
+import {
+  NAV,
+  NAV_LOW,
+  PHONE_TABS,
+  SIDEBAR_NAV,
+  isActive,
+  navFor,
+  titleOf,
+  type NavCounts,
+  type NavItem,
+} from './nav.js';
 import { UiModeProvider } from '../ui/simple.js';
 import { useSetUiMode, useUiMode } from '../ui/uiMode.js';
-import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
+import { PHONE_BAR_ROW, PhoneBarSlot, TitleSlot } from './phoneBar.js';
+import { useBackCloses } from '../ui/backClose.js';
+import { useBackScroll } from '../ui/backScroll.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
 import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
+import { shortcutKey } from '../ui/shortcutKey.js';
 import { ErrorBoundary } from '../ui/ErrorBoundary.js';
+import { PreferenceError } from '../ui/PreferenceError.js';
+import { projectSlugOf } from './projectSlug.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
 export { sidebarLimit, sidebarMetaLabel, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
@@ -72,17 +89,6 @@ const RAIL_KEY = 'vm-rail';
 const NAV_ICON = 18;
 
 /** Open inbox items (the orange counter); live events invalidate `['inbox', …]`. */
-/** The `:slug` of a project page path (`/projects/<slug>/…`), decoded; null for anything else (VM-707). */
-export function projectSlugOf(pathname: string): string | null {
-  const m = /^\/projects\/([^/]+)/.exec(pathname);
-  if (!m) return null;
-  try {
-    return decodeURIComponent(m[1]!);
-  } catch {
-    return m[1]!;
-  }
-}
-
 /** `undefined` while loading, `null` when the read failed without an earlier answer (VM-2086: not "nothing open"). */
 export function useOpenInboxCount(enabled = true): number | null | undefined {
   const q = useQuery({
@@ -139,7 +145,8 @@ const PageTitleContext = createContext<((title: string | null) => void) | null>(
 /** Sets the document title (`<title> · VibeMachine`) while the calling page is mounted. */
 export function useDocumentTitle(title: string | null): void {
   const set = useContext(PageTitleContext);
-  useEffect(() => {
+  // Before the paint: the top bar shows the project's name at once, not "Projects" first (VM-2815).
+  useLayoutEffect(() => {
     set?.(title);
     return () => set?.(null);
   }, [set, title]);
@@ -147,6 +154,7 @@ export function useDocumentTitle(title: string | null): void {
 
 export function Shell({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
+  useBackScroll();
   // Read synchronously in the initializer, so the stored state is there on the first paint (task 369).
   const [railPref, setRailPref] = useState<boolean | null>(readRail);
   const rail = railPref ?? defaultRail();
@@ -172,7 +180,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [searchText, setSearchText] = useState('');
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && shortcutKey(e) === 'k') {
         e.preventDefault();
         setPalette(true);
       }
@@ -189,6 +197,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const frame = usePhoneFrame();
   const projectBar = frame && projectSlugOf(pathname) !== null;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
+  const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null);
   const keyboard = useKeyboardUp();
   const [statusRegistry, pageStatus] = useStatusRegistry();
   const [chromeRef, chromeHeight] = useHeight<HTMLDivElement>();
@@ -217,6 +226,7 @@ export function Shell({ children }: { children: ReactNode }) {
       frame={frame}
       q={searchText}
       setQ={setSearchText}
+      titleSlot={setTitleSlot}
       back={
         inboxOf
           ? {
@@ -253,6 +263,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 <PhoneStatus pathname={pathname} live={live} update={update} pages={pageStatus} />
               </div>
               <DangerBanner />
+              <SignOutFailedBanner />
             </>
           ) : (
             <>
@@ -262,6 +273,7 @@ export function Shell({ children }: { children: ReactNode }) {
               ) : null}
               {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
               <DangerBanner />
+              <SignOutFailedBanner />
               {/* Task 530: where runs would start — the Dashboard and project pages. */}
               {pathname === '/' ? (
                 <SchedulerBanner />
@@ -280,19 +292,22 @@ export function Shell({ children }: { children: ReactNode }) {
             className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] outline-none px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))] max-md:scroll-pb-[calc(64px+env(safe-area-inset-bottom))]"
           >
             <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
-              <StatusRegistry.Provider value={frame ? statusRegistry : null}>
-                <PageTitleContext.Provider value={setPageTitle}>
-                  {/* A render error stays in the page body; the shell keeps working (VM-2095). */}
-                  <ErrorBoundary scope="page" resetKey={pathname}>
-                    {children}
-                  </ErrorBoundary>
-                </PageTitleContext.Provider>
-              </StatusRegistry.Provider>
+              <TitleSlot.Provider value={titleSlot}>
+                <StatusRegistry.Provider value={frame ? statusRegistry : null}>
+                  <PageTitleContext.Provider value={setPageTitle}>
+                    {/* A render error stays in the page body; the shell keeps working (VM-2095). */}
+                    <ErrorBoundary scope="page" resetKey={pathname}>
+                      {children}
+                    </ErrorBoundary>
+                  </PageTitleContext.Provider>
+                </StatusRegistry.Provider>
+              </TitleSlot.Provider>
             </PhoneBarSlot.Provider>
           </main>
         </div>
         <BottomTabs counts={counts} pathname={pathname} hidden={keyboard} />
         <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={searchText} />
+        <PreferenceError />
       </div>
     </UiModeProvider>
   );
@@ -338,7 +353,7 @@ function Sidebar({
     [heightRef, below.ref],
   );
   const simple = useUiMode() === 'simple';
-  const nav = navFor(NAV, simple);
+  const nav = navFor(SIDEBAR_NAV, simple);
   return (
     <nav
       aria-label="Main"
@@ -376,31 +391,7 @@ function Sidebar({
           </div>
         ) : null}
       </div>
-      <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
-        {/* Activity, Jobs and History: one entry at the bottom (VM-1006). */}
-        {simple ? null : (
-          <NavEntry item={NAV_LOW} rail={rail} active={isActive(NAV_LOW.to, pathname)} counts={counts} />
-        )}
-        <AboutLink rail={rail} />
-        <InstallButton rail={rail} />
-        <UiModeButton rail={rail} />
-        <ThemeButton rail={rail} />
-        <SignOutButton rail={rail} />
-        <button
-          type="button"
-          onClick={onToggle}
-          className={navClass(false, rail)}
-          aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={rail ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {rail ? (
-            <PanelLeftOpen size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
-          ) : (
-            <PanelLeftClose size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
-          )}
-          {!rail && <span>Collapse</span>}
-        </button>
-      </div>
+      <SidebarFooter rail={rail} onToggle={onToggle} />
     </nav>
   );
 }
@@ -462,47 +453,128 @@ function NavEntry({
   );
 }
 
-/** Footer link to Settings › About with the running version (task 371). */
-function AboutLink({ rail }: { rail: boolean }) {
-  const v = useQuery({
+/** Row look of the sidebar menu's items. */
+const MENU_ROW =
+  'flex h-9 w-full items-center gap-2.5 px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none pointer-coarse:h-11';
+
+/**
+ * The sidebar's one bottom row (VM-2740): a menu button with the running version and the collapse toggle, stacked in
+ * the rail. The menu holds what is rarely used, so the room goes to the entries and the projects.
+ */
+export function SidebarFooter({ rail, onToggle }: { rail: boolean; onToggle: () => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const version = useQuery({
     queryKey: ['system', 'version'],
     queryFn: () => api.ops.getVersion({}) as Promise<{ version: string }>,
     staleTime: 60_000,
-  });
-  const label = `About VibeMachine${v.data ? ` ${v.data.version}` : ''}`;
+  }).data?.version;
+  useBackCloses(open, () => setOpen(false));
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+    const outside = (e: PointerEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [open]);
+  const onKey = (e: ReactKeyboardEvent) => {
+    if (!open) return;
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+    } else if (e.key === 'Tab') setOpen(false);
+    else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault();
+      const els = [...(box.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+      const at = els.indexOf(document.activeElement as HTMLElement);
+      const to =
+        e.key === 'Home' ? 0 : e.key === 'End' ? els.length - 1 : e.key === 'ArrowDown' ? at + 1 : Math.max(at, 0) - 1;
+      els[(to + els.length) % els.length]?.focus();
+    }
+  };
+  const name = `VibeMachine${version ? ` ${version}` : ''}`;
+  const Toggle = rail ? PanelLeftOpen : PanelLeftClose;
+  const toggleLabel = rail ? 'Expand sidebar' : 'Collapse sidebar';
   return (
-    <Link
-      to="/settings?section=about"
-      className={navClass(false, rail)}
-      aria-label={rail ? label : undefined}
-      title={rail ? label : undefined}
+    <div
+      ref={box}
+      onKeyDown={onKey}
+      className={`relative flex shrink-0 gap-0.5 self-stretch border-t border-bd py-2 ${rail ? 'flex-col px-2' : 'items-center px-2.5'}`}
     >
-      <Info size={NAV_ICON} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
-      {!rail && (
-        <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span>About</span>
-          {/* Fixed slot: the version arriving later never moves anything (task 369). */}
-          <span className="truncate font-mono text-[11px] text-tx3">{v.data?.version ?? ''}</span>
-        </span>
-      )}
-    </Link>
+      {open ? (
+        <div
+          role="menu"
+          aria-label="VibeMachine"
+          className="absolute bottom-full left-2 z-40 mb-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
+        >
+          <Link to="/settings?section=about" role="menuitem" className={MENU_ROW} onClick={() => setOpen(false)}>
+            <Info size={16} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" />
+            <span>About</span>
+          </Link>
+          <InstallButton />
+          <UiModeButton />
+          <ThemeButton />
+          <SignOutButton />
+        </div>
+      ) : null}
+      <button
+        ref={button}
+        type="button"
+        data-testid="sidebar-menu-button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`${name} menu`}
+        title={rail ? `${name}: about, expert mode, theme, sign out` : 'About, expert mode, theme, sign out'}
+        onClick={() => setOpen((o) => !o)}
+        className={`${navClass(false, rail)} ${rail ? '' : 'min-w-0 flex-1'}`}
+      >
+        {rail ? (
+          <MoreHorizontal size={NAV_ICON} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+        ) : (
+          <>
+            {/* The version arrives later and moves nothing: it has the rest of the row (task 369). */}
+            <span className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span>VibeMachine</span>
+              <span className="truncate font-mono text-[11px] text-tx3">{version ?? ''}</span>
+            </span>
+            <ChevronsUpDown size={14} strokeWidth={1.8} className="shrink-0 text-tx3" aria-hidden="true" />
+          </>
+        )}
+      </button>
+      <button
+        type="button"
+        onClick={onToggle}
+        className={
+          rail
+            ? navClass(false, true)
+            : 'flex size-[34px] shrink-0 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx short:size-7'
+        }
+        aria-label={toggleLabel}
+        title={toggleLabel}
+      >
+        <Toggle size={NAV_ICON} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+      </button>
+    </div>
   );
 }
 
 /** "Install app" (task 85): only while the browser offers installing; the About page explains the other cases. */
-export function InstallButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
+export function InstallButton({ row = false }: { row?: boolean }) {
   const state = useInstallState();
   if (state !== 'available') return null;
   return (
     <button
       type="button"
-      className={row ? MORE_ROW : navClass(false, rail)}
+      role={row ? undefined : 'menuitem'}
+      className={row ? MORE_ROW : MENU_ROW}
       onClick={() => void promptInstall()}
       aria-label="Install VibeMachine as an app"
       title="Install VibeMachine as an app"
     >
-      <Download size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
-      {!rail && <span>Install app</span>}
+      <Download size={row ? 18 : 16} strokeWidth={1.8} className="shrink-0 text-tx2" />
+      <span>Install app</span>
     </button>
   );
 }
@@ -514,7 +586,7 @@ export const MORE_ROW = 'flex h-12 w-full items-center gap-3 px-4 text-start tex
  * The theme control (VM-2082): System (follows the OS, live), Light and Dark in turn; the label names the setting in
  * use, the tooltip what a click picks.
  */
-export function ThemeButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
+export function ThemeButton({ row = false }: { row?: boolean }) {
   const { setting, shown } = useTheme();
   const next = nextTheme(setting);
   const Icon = setting === 'system' ? Monitor : setting === 'light' ? Sun : Moon;
@@ -523,75 +595,66 @@ export function ThemeButton({ rail = false, row = false }: { rail?: boolean; row
   return (
     <button
       type="button"
-      className={row ? MORE_ROW : navClass(false, rail)}
+      role={row ? undefined : 'menuitem'}
+      className={row ? MORE_ROW : MENU_ROW}
       onClick={() => saveTheme(next)}
       aria-label={hint}
       title={hint}
     >
-      <Icon size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
-      {!rail && <span>{THEME_LABELS[setting]}</span>}
+      <Icon size={row ? 18 : 16} strokeWidth={1.8} className="shrink-0 text-tx2" />
+      <span>{THEME_LABELS[setting]}</span>
     </button>
   );
 }
 
 /**
- * The owner's simple/expert switch (VM-1779), next to the theme in the sidebar footer, the phone menu and More: simple
+ * The owner's simple/expert switch (VM-1779), next to the theme in the sidebar's menu, the phone menu and More: simple
  * mode hides the expert concepts, expert mode shows everything. Stored on the master for every device.
  */
-export function UiModeButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
+export function UiModeButton({ row = false }: { row?: boolean }) {
   const mode = useUiMode();
   const set = useSetUiMode();
   const expert = mode === 'expert';
-  const label = expert ? 'Expert mode: on' : 'Expert mode: off';
   const hint = expert
     ? 'Switch to simple mode: hide lanes, pipelines, nodes, history and advanced settings'
     : 'Switch to expert mode: show lanes, pipelines, nodes, history and advanced settings';
   return (
     <button
       type="button"
-      role="switch"
+      role={row ? 'switch' : 'menuitemcheckbox'}
       aria-checked={expert}
-      className={row ? MORE_ROW : navClass(false, rail)}
+      className={row ? MORE_ROW : MENU_ROW}
       onClick={() => set.mutate(expert ? 'simple' : 'expert')}
-      aria-label={rail ? label : 'Expert mode'}
+      aria-label="Expert mode"
       title={hint}
       data-testid="ui-mode-switch"
     >
       <SlidersHorizontal
-        size={row ? 18 : NAV_ICON}
+        size={row ? 18 : 16}
         strokeWidth={1.8}
-        className={`shrink-0 ${row ? 'text-tx2' : ''} ${expert ? 'text-ac' : ''}`}
+        className={`shrink-0 ${expert ? 'text-ac' : 'text-tx2'}`}
       />
-      {!rail && (
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span>Expert mode</span>
-          <span className="ml-auto font-mono text-[11px] text-tx3">{expert ? 'on' : 'off'}</span>
-        </span>
-      )}
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <span>Expert mode</span>
+        <span className="ml-auto font-mono text-[11px] text-tx3">{expert ? 'on' : 'off'}</span>
+      </span>
     </button>
   );
 }
 
-export function SignOutButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
-  const client = useQueryClient();
-  const logout = useMutation({
-    mutationFn: () => api.ops.authLogout(),
-    onSettled: () => {
-      noteSignOut();
-      clearDrafts(); // drafts stay on this machine only while signed in (task VM-83)
-      void client.invalidateQueries({ queryKey: ME_KEY });
-    },
-  });
+export function SignOutButton({ row = false }: { row?: boolean }) {
+  const signOut = useSignOut();
   return (
     <button
       type="button"
-      className={row ? MORE_ROW : navClass(false, rail)}
-      onClick={() => logout.mutate()}
+      role={row ? undefined : 'menuitem'}
+      className={row ? MORE_ROW : MENU_ROW}
+      onClick={() => signOut.mutate()}
       aria-label="Sign out"
       title="Sign out"
     >
-      <LogOut size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
-      {!rail && <span>Sign out</span>}
+      <LogOut size={row ? 18 : 16} strokeWidth={1.8} className="shrink-0 text-tx2" />
+      <span>Sign out</span>
     </button>
   );
 }
@@ -602,6 +665,7 @@ function TopBar({
   frame,
   q,
   setQ,
+  titleSlot,
   back = null,
   detail = '',
 }: {
@@ -613,6 +677,8 @@ function TopBar({
   /** The desktop search field's text; Ctrl+K opens the palette with it (the palette lives in the Shell). */
   q: string;
   setQ: (q: string) => void;
+  /** Desktop: takes the element beside the title (a project's pencil and pin, VM-2756). */
+  titleSlot: (el: HTMLElement | null) => void;
   /** Phones: a project page's sub-view on a global page (its inbox, VM-1631) — back to the project, its name above. */
   back?: { to: string; label: string; name: string } | null;
 }) {
@@ -664,38 +730,55 @@ function TopBar({
     <header className="shrink-0 border-b border-bd bg-bg">
       {/* Title and controls sit in the page column, so their edges match the page's on wide screens (VM-1264). */}
       <div className={COLUMN_GUTTER}>
-        <div className={`${COLUMN} flex h-[58px] items-center gap-4 max-md:h-[52px]`}>
-          <span className="md:hidden">
-            <Logo compact />
-          </span>
-          <h1 className="min-w-0 flex-1 truncate text-[16px] font-[650] md:text-[18px]">
-            {title}
-            {detail ? <span className="sr-only">{` · ${detail}`}</span> : null}
-          </h1>
-          <form role="search" onSubmit={submit} className="relative max-md:hidden">
-            <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" />
-            <input
-              id="global-search"
-              type="search"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search…"
+        <div className={`${COLUMN} @container/bar`}>
+          <div className="flex min-h-[58px] items-center gap-4 max-md:min-h-[52px]">
+            <span className="md:hidden">
+              <Logo compact />
+            </span>
+            {/* The title keeps 232 px (a project's name 160 px beside its pencil and pin): the search field gives way,
+              then becomes an icon (VM-2756). While the slot holds the rename form it stands in for the name. */}
+            <div className="group/title flex min-w-[232px] flex-1 has-[form]:min-w-[340px] items-center gap-1.5">
+              <h1
+                title={title}
+                className="min-w-0 truncate text-[16px] font-[650] group-has-[form]/title:sr-only md:text-[18px]"
+              >
+                {title}
+                {detail ? <span className="sr-only">{` · ${detail}`}</span> : null}
+              </h1>
+              <span
+                ref={titleSlot}
+                className="flex shrink-0 items-center gap-0.5 empty:hidden has-[form]:min-w-0 has-[form]:flex-1"
+              />
+            </div>
+            <form
+              role="search"
+              onSubmit={submit}
+              className="relative min-w-0 shrink basis-[280px] max-md:hidden @max-[620px]/bar:hidden"
+            >
+              <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" />
+              <input
+                id="global-search"
+                type="search"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search…"
+                aria-label="Search"
+                className="h-8 w-full rounded-md border border-bd bg-s1 pr-14 pl-8 text-tx placeholder:text-tx3"
+              />
+              <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-bd px-1 font-mono text-[10px] text-tx3">
+                Ctrl K
+              </kbd>
+            </form>
+            <Link
+              to="/search"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-tx2 @min-[620px]/bar:md:hidden"
               aria-label="Search"
-              className="h-8 w-[280px] rounded-md border border-bd bg-s1 pr-14 pl-8 text-tx placeholder:text-tx3"
-            />
-            <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-bd px-1 font-mono text-[10px] text-tx3">
-              Ctrl K
-            </kbd>
-          </form>
-          <Link
-            to="/search"
-            className="flex h-11 w-11 items-center justify-center rounded-md text-tx2 md:hidden"
-            aria-label="Search"
-          >
-            <Search size={18} strokeWidth={1.8} />
-          </Link>
-          <HealthBadge />
-          <LivePill state={live} />
+            >
+              <Search size={18} strokeWidth={1.8} />
+            </Link>
+            <HealthBadge />
+            <LivePill state={live} />
+          </div>
         </div>
       </div>
     </header>

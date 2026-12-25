@@ -1,23 +1,37 @@
 /**
  * Runs list of a project (task 66, DESIGN `ProjectTabs` · Runs): read-only, newest first, status-group and mode
  * filters in the URL, cursor paging ("Load more"). Desktop: a table (status, mode, run, node, account, model,
- * started, duration, tokens, cost); phones: cards. Live through the `runs` event domain.
+ * started, duration, tokens, cost); below 1024 px: cards. Live through the `runs` event domain.
  */
-import { CycleMetricsCard } from './CycleMetrics.js';
-import { FlakyTestsCard } from './FlakyTests.js';
-import { ModelScorecardCard } from './ModelScorecard.js';
-import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
-import type { Account, LaneView, Node, Project, Run, Task } from '@vibem/shared';
-import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
-import { useState } from 'react';
-import { Link } from 'react-router';
+import { CycleMetricsCard, cycleStatsKey } from './CycleMetrics.js';
+import { FailuresCard } from './Failures.js';
+import { FlakyTestsCard, flakyKey } from './FlakyTests.js';
+import { ModelScorecardCard, scorecardKey } from './ModelScorecard.js';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
+import { ChevronDown, ChevronRight, Play, SlidersHorizontal } from 'lucide-react';
+import { useLayoutEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SortTh, statusRank, useTableSort, type SortColumns } from '../../ui/sort.js';
 import { HeldItems, useLiveList } from '../../ui/liveList.js';
-import { Card, EmptyState, ModePill, Note, Pill, RunPlacePills, RunStatusPill, StatusPill } from '../../ui/kit.js';
+import {
+  Card,
+  EmptyState,
+  ErrorLine,
+  Pill,
+  RunPlacePills,
+  RunStatusPill,
+  StatusPill,
+  QueryLoadError,
+} from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
+import { ProjectBlockerButton, useProjectBlocker } from '../ProjectBlocker.js';
+import { useSecretNeeds } from '../ProjectSecretNeeds.js';
+import { useBoardTasks } from '../board/BoardPage.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
 import { OomRetryPills } from './OomRetry.js';
@@ -35,6 +49,7 @@ import {
   runsListKey,
   shortRun,
   STATUS_GROUPS,
+  statusGroupLabels,
   type RunFilter,
   type StatusGroup,
   isFailedLike,
@@ -50,15 +65,17 @@ import {
   type RunListParts,
   LIVE_STATUSES,
 } from './model.js';
-import { boardKey, loadBoard } from '../board/model.js';
+import { useProjectTaskNames } from './taskNames.js';
 import { useSimple } from '../../ui/uiMode.js';
-import { useKitMode } from '../../ui/simple.js';
+import { refusalText } from '../../ui/runRefusal.js';
+import { plainTerm, useKitMode, usePlain } from '../../ui/simple.js';
 import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
-import { LaneBadge, useLanesById } from '../board/Lanes.js';
+import { useLanesById } from '../board/Lanes.js';
 import { AccountDot } from '../../ui/accountColors.js';
 import { EntityLink, type EntityRef } from '../../ui/EntityLink.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { PageRefreshError } from '../../ui/PageRefreshError.js';
 import { Sheet, SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
 
 type RunsPageData = { items: Run[]; next_cursor?: string | null };
@@ -127,9 +144,15 @@ export function useRunNames(): RunNames {
 // 44 px on phones (VM-1237, DESIGN §6): a select gets no `hit` area of its own.
 const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11';
 
-/** Sortable columns of the runs table (VM-1015): the loaded runs sort in the page; default newest first. */
-export function runColumns(names: Pick<RunNames, 'node' | 'account'>): SortColumns<Run> {
-  return {
+/**
+ * Sortable columns of the runs table (VM-1015): the loaded runs sort in the page; default newest first. Only `shown`
+ * columns sort: a `?sort=` by one the interface mode hides falls back to the default (VM-2604).
+ */
+export function runColumns(
+  names: Pick<RunNames, 'node' | 'account'>,
+  shown: readonly RunListColumn[] = runListColumns('expert'),
+): SortColumns<Run> {
+  const all: Record<RunListColumn, SortColumns<Run>[string]> = {
     run: { value: (r) => `${r.mode} ${r.id}` },
     status: { value: (r) => statusRank(r.status) },
     node: { value: (r) => `${names.node(r.node_id)} ${names.account(r.account_id)}` },
@@ -144,24 +167,11 @@ export function runColumns(names: Pick<RunNames, 'node' | 'account'>): SortColum
     tokens: { value: (r) => (noUsage(r) ? null : r.usage.input + r.usage.output), first: 'desc' },
     cost: { value: (r) => (r.usage.cost_usd > 0 ? r.usage.cost_usd : null), first: 'desc' },
   };
+  return Object.fromEntries(shown.map((k) => [k, all[k]]));
 }
 
 /** A run's first task in a cell or card (VM-2200): key and title, as a link to the task, and "+N more". */
 type TaskRef = ReturnType<typeof runTaskRef>;
-
-/**
- * The project's tasks by id (key and title) for the runs list (VM-2200): the board's own query (same key, one list
- * request, shared with the board), only once a listed run has tasks.
- */
-function useProjectTaskNames(projectId: string, enabled: boolean): ReadonlyMap<string, Pick<Task, 'key' | 'title'>> {
-  const q = useQuery({
-    queryKey: boardKey(projectId),
-    queryFn: ({ signal }) => loadBoard(projectId, undefined, signal),
-    enabled,
-    staleTime: 60_000,
-  });
-  return new Map((q.data ?? []).map((t) => [t.id, t]));
-}
 
 export function RunsPage({ project }: { project: Project }) {
   const [params, setParams] = useLiveSearchParams();
@@ -171,7 +181,7 @@ export function RunsPage({ project }: { project: Project }) {
   // Simple mode (VM-2200): no analytics panels, no mode filter (unless a link set one), four columns.
   const mode = useSimple() ? 'simple' : 'expert';
   const parts = runListParts(mode);
-  const columns = runListColumns(mode);
+  const allColumns = runListColumns(mode);
   const modeFilter = parts.modeFilter || filter.mode !== null;
   const set = (key: string, value: string | null) => {
     setParams(
@@ -190,9 +200,11 @@ export function RunsPage({ project }: { project: Project }) {
     (r) => r.id,
     `${filter.group}|${filter.mode ?? ''}`,
   );
-  const table = useTableSort(runColumns(names));
+  const table = useTableSort(runColumns(names, allColumns));
   const runs = table.sorted(live.items);
   const sortProps = { sort: table.sort, onSort: table.toggle };
+  const fit = useTableFit(`${q.dataUpdatedAt}|${live.held}|${mode}`);
+  const columns = fit.narrow ? narrowColumns(allColumns, table.sort.key) : allColumns;
   const retries = oomRetries(runs);
   const base = `/projects/${encodeURIComponent(project.slug)}/runs`;
   const filtered = filter.group !== 'all' || filter.mode !== null;
@@ -214,19 +226,12 @@ export function RunsPage({ project }: { project: Project }) {
   const countText = q.data
     ? `${runs.length}${q.hasNextPage ? '+' : ''} run${runs.length === 1 && !q.hasNextPage ? '' : 's'}`
     : '';
+  // No run yet (VM-2742): nothing to filter, count or measure; the message and its button are the page.
+  const blank = q.data !== undefined && runs.length === 0 && live.held === 0 && !filtered;
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {/* Work cycle measures (VM-1649); a workshop has no work cycle. Phones show it below the list (VM-1652): the
-          first run stays high on the screen; CSS order, so the card keeps its state across the breakpoint. */}
-      {project.kind === 'workshop' ? null : (
-        <div className="flex min-w-0 flex-col gap-3 empty:hidden max-md:order-last">
-          {parts.cycle ? <CycleMetricsCard projectId={project.id} /> : null}
-          {parts.models ? <ModelScorecardCard projectId={project.id} /> : null}
-          {parts.flaky ? <FlakyTestsCard projectId={project.id} /> : null}
-        </div>
-      )}
-      {phone ? (
+      {phone && !blank ? (
         <RunsPhoneBar
           group={filter.group}
           mode={filter.mode}
@@ -251,7 +256,7 @@ export function RunsPage({ project }: { project: Project }) {
               onClick={() => set('status', g.key)}
               className={`${SHEET_ROW} ${filter.group === g.key ? SHEET_ROW_ON : ''}`}
             >
-              {g.label}
+              {statusGroupLabels(mode)[g.key]}
             </button>
           ))}
           {modeFilter ? <p className={SHEET_LABEL}>Mode</p> : null}
@@ -263,78 +268,69 @@ export function RunsPage({ project }: { project: Project }) {
               onClick={() => set('mode', m)}
               className={`${SHEET_ROW} ${filter.mode === m ? SHEET_ROW_ON : ''}`}
             >
-              {m ?? 'All modes'}
+              {m ? plainTerm(m, mode) : 'All modes'}
             </button>
           ))}
         </Sheet>
       ) : null}
-      <div className="flex flex-wrap items-center gap-2 max-md:hidden">
-        <div className="max-w-full overflow-x-auto max-md:w-full">
-          <Segmented<StatusGroup>
-            fill
-            label="Status"
-            value={filter.group}
-            options={STATUS_GROUPS.map((s) => s.key)}
-            labels={Object.fromEntries(STATUS_GROUPS.map((s) => [s.key, s.label]))}
-            onChange={(v) => set('status', v)}
-          />
+      {blank ? null : (
+        <div className="flex flex-wrap items-center gap-2 max-md:hidden">
+          <div className="max-w-full overflow-x-auto max-md:w-full">
+            <Segmented<StatusGroup>
+              fill
+              label="Status"
+              value={filter.group}
+              options={STATUS_GROUPS.map((s) => s.key)}
+              labels={statusGroupLabels(mode)}
+              onChange={(v) => set('status', v)}
+            />
+          </div>
+          {modeFilter ? (
+            <select
+              aria-label="Mode"
+              value={filter.mode ?? ''}
+              onChange={(e) => set('mode', e.target.value)}
+              className={select}
+            >
+              <option value="">All modes</option>
+              {listModeOptions(filter.mode).map((m) => (
+                <option key={m} value={m}>
+                  {plainTerm(m, mode)}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <span className="ml-auto font-mono text-[12px] text-tx3">{countText}</span>
         </div>
-        {modeFilter ? (
-          <select
-            aria-label="Mode"
-            value={filter.mode ?? ''}
-            onChange={(e) => set('mode', e.target.value)}
-            className={select}
-          >
-            <option value="">All modes</option>
-            {listModeOptions(filter.mode).map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        <span className="ml-auto font-mono text-[12px] text-tx3">{countText}</span>
-      </div>
+      )}
 
       {tests > 1 && !(filter.group === 'active' && filter.mode === 'test') ? (
         <p className="mb-3 text-[13px] text-tx2" data-testid="test-sessions">
           {tests} test sessions are verifying the review queue in parallel.{' '}
-          <Link to={`${base}?status=active&mode=test`} className="text-ac hover:underline">
+          <Link to={`${base}?status=active&mode=test`} className="text-blue hover:underline">
             Show them
           </Link>
         </p>
       ) : null}
 
-      {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+      {/* Once for the list and the cards below it (VM-2910). */}
+      <PageRefreshError
+        keys={[['runs', 'list', project.id], cycleStatsKey(project.id), scorecardKey(project.id), flakyKey(project.id)]}
+      />
+      {q.error && !q.data ? (
+        <QueryLoadError what="the runs" q={q} />
       ) : q.isPending ? (
-        <Note>Loading…</Note>
-      ) : runs.length === 0 ? (
-        <EmptyState title={filtered ? 'No runs match' : 'No runs yet'}>
-          {filtered ? (
-            'Try another status or mode.'
-          ) : project.kind === 'workshop' ? (
-            // A workshop has no scheduler and no Run now (DESIGN §5 Workshop: chat + runbooks, VM-394).
-            <>
-              Chat sessions and runbook runs of this workshop appear here.{' '}
-              <Link
-                to={`/projects/${encodeURIComponent(project.slug)}/chats`}
-                className="whitespace-nowrap text-ac hover:underline"
-              >
-                Open the chat
-              </Link>
-            </>
-          ) : (
-            'Runs appear here when the scheduler or “Run now” starts one for this project.'
-          )}
-        </EmptyState>
+        <Skeleton cards={[6]} />
+      ) : blank ? (
+        <NoRunsYet project={project} />
+      ) : runs.length === 0 && live.held === 0 ? (
+        <EmptyState title="No runs match">Try another status or mode.</EmptyState>
       ) : (
         <div className="relative flex min-w-0 flex-col gap-3" {...live.hoverProps}>
           <HeldItems count={live.held} onShow={live.release} noun={live.held === 1 ? 'new run' : 'new runs'} />
-          <Card className="max-md:hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-start text-[13px]">
+          <Card className="max-lg:hidden">
+            <div ref={fit.ref} className="overflow-x-auto">
+              <table className="w-full text-[13px]">
                 <thead className="text-[12px] text-tx3">
                   <tr className="border-b border-bd">
                     {columns.map((k) => (
@@ -362,7 +358,7 @@ export function RunsPage({ project }: { project: Project }) {
               </table>
             </div>
           </Card>
-          <ul className="flex flex-col gap-2 md:hidden">
+          <ul className="flex flex-col gap-2 lg:hidden">
             {runs.map((r) => (
               <RunCard
                 key={r.id}
@@ -387,8 +383,135 @@ export function RunsPage({ project }: { project: Project }) {
           ) : null}
         </div>
       )}
+      {/* Work cycle, models, flaky tests (VM-1649) and failures (VM-2828) stand below the list at every width (VM-2757): the runs come
+          first. A workshop has no work cycle. */}
+      {project.kind === 'workshop' || blank ? null : (
+        <div className="flex min-w-0 flex-col gap-3 empty:hidden">
+          {parts.cycle ? <CycleMetricsCard projectId={project.id} /> : null}
+          {parts.models ? <ModelScorecardCard projectId={project.id} /> : null}
+          {parts.flaky ? <FlakyTestsCard projectId={project.id} /> : null}
+          {parts.failures ? <FailuresCard project={project} /> : null}
+        </div>
+      )}
     </div>
   );
+}
+
+/**
+ * A project without runs (VM-2742): Run now, or — while nothing can start (VM-416) — the first thing it needs. The
+ * desktop header has its own orange Run now, so this one is grey there; a phone has it in the menu only.
+ */
+function NoRunsYet({ project }: { project: Project }) {
+  const mode = useKitMode();
+  const workshop = project.kind === 'workshop';
+  const base = `/projects/${encodeURIComponent(project.slug)}`;
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const phone = useMediaQuery(PHONE_QUERY);
+  const tasks = useBoardTasks(project.id);
+  const openTasks = tasks.data
+    ? tasks.data.filter((t) => t.status !== 'done' && t.status !== 'cancelled').length
+    : null;
+  const blocker = useProjectBlocker(openTasks, !workshop && project.status === 'active');
+  const held = useSecretNeeds(project.id, !workshop).data?.hold ?? null;
+  const run = useMutation({
+    mutationFn: () => api.ops.startRun({ params: { id: project.id }, body: {} }),
+    onSuccess: (r) => {
+      void client.invalidateQueries({ queryKey: ['runs'] });
+      void navigate(`${base}/runs/${r.id}`);
+    },
+  });
+  if (workshop) {
+    // A workshop has no scheduler and no Run now (DESIGN §5 Workshop: chat + runbooks, VM-394).
+    return (
+      <EmptyState
+        title="No runs yet"
+        action={
+          <Button kind="primary" onClick={() => void navigate(`${base}/chats`)}>
+            Open the chat
+          </Button>
+        }
+      >
+        Chat sessions and runbook runs of this workshop appear here.
+      </EmptyState>
+    );
+  }
+  // Paused stops only automatic starts (VM-939); a finished, archived or deleted project starts nothing.
+  const startable = project.status === 'active' || project.status === 'paused';
+  return (
+    <EmptyState
+      title="No runs yet"
+      action={
+        blocker ? (
+          <ProjectBlockerButton project={project} blocker={blocker} />
+        ) : startable ? (
+          <Button
+            kind={phone ? 'primary' : 'secondary'}
+            disabled={run.isPending || held !== null}
+            {...(held ? { title: held } : {})}
+            onClick={() => run.mutate()}
+          >
+            <Play size={14} aria-hidden="true" /> {run.isPending ? 'Starting…' : 'Run now'}
+          </Button>
+        ) : null
+      }
+    >
+      {blocker
+        ? `Nothing can start yet: ${blocker.reason}`
+        : startable
+          ? 'Runs appear here when the scheduler or “Run now” starts one for this project.'
+          : 'This project has had no runs.'}
+      {run.error ? (
+        <ErrorLine className="mt-2 text-[13px]">{refusalText(errorMessage(run.error), mode)}</ErrorLine>
+      ) : null}
+    </EmptyState>
+  );
+}
+
+/** Model, Tasks and Tokens leave the table before it gets wider than its card (VM-2757); the run page has them. */
+const WIDE_ONLY: ReadonlySet<RunListColumn> = new Set(['model', 'tasks', 'tokens']);
+
+/** The columns of a table too narrow for all: the one it is sorted by stays, its header says so (VM-2987). */
+export const narrowColumns = (all: readonly RunListColumn[], sortedBy: string): RunListColumn[] =>
+  all.filter((c) => !WIDE_ONLY.has(c) || c === sortedBy);
+
+/** Room beyond the need before the columns come back: a page scrollbar that comes and goes must not toggle them. */
+const FIT_SLACK = 20;
+
+/**
+ * One look at the table: `need` is the width the full table (all columns) last asked for when it did not fit. Too wide
+ * → narrow; narrow → full again only once the card has that width and some slack.
+ */
+export function tableFit(
+  prev: { narrow: boolean; need: number },
+  card: number,
+  table: number,
+): { narrow: boolean; need: number } {
+  if (prev.narrow) return card >= prev.need + FIT_SLACK ? { narrow: false, need: 0 } : prev;
+  return table > card ? { narrow: true, need: table } : prev;
+}
+
+/**
+ * Whether the table must leave out the WIDE_ONLY columns. Measured, not a fixed breakpoint: a run's pills (waiting,
+ * retried after OOM), long names and large numbers change what the table needs. New data (`version`) is measured
+ * afresh; layout effects do it before the browser paints.
+ */
+function useTableFit(version: unknown): { ref: (el: HTMLDivElement | null) => void; narrow: boolean } {
+  const [el, ref] = useState<HTMLDivElement | null>(null);
+  const [fit, setFit] = useState({ narrow: false, need: 0 });
+  useLayoutEffect(() => setFit({ narrow: false, need: 0 }), [version]);
+  useLayoutEffect(() => {
+    if (!el) return;
+    const measure = () => setFit((f) => (f === fit ? tableFit(f, el.clientWidth, el.scrollWidth) : f));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    // The table grows by itself when a chip loads (RunWaiting).
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [el, fit]);
+  return { ref, narrow: fit.narrow };
 }
 
 /** The header cell of each runs table column (VM-2200: the columns come from `runListColumns(mode)`). */
@@ -426,16 +549,64 @@ function RunTaskLine({
 }) {
   if (!task) return null;
   return (
-    <span className={`flex min-w-0 items-baseline gap-1.5 text-[12px] ${className}`} data-testid="run-task">
+    <span className={`flex min-w-0 items-baseline gap-1.5 text-[13px] text-tx ${className}`} data-testid="run-task">
       <EntityLink
         to={{ kind: 'task', project: slug, key: task.key }}
-        className={wrap ? 'line-clamp-2 min-w-0 [overflow-wrap:anywhere]' : 'min-w-0 truncate'}
+        className={wrap ? 'min-w-0' : 'min-w-0 truncate'}
         title={task.title}
       >
-        <span className="font-mono text-[11px] text-tx3">{task.key}</span> {task.title}
+        {/* Clamped inside the link: a clamp on the link itself cuts its 44 px hit area (VM-2708). */}
+        <span className={wrap ? 'line-clamp-2 [overflow-wrap:anywhere]' : undefined}>
+          <span className="font-mono text-[11px] text-tx3">{task.key}</span> {task.title}
+        </span>
       </EntityLink>
       {task.more > 0 ? <span className="shrink-0 text-[11px] text-tx3">{`+${task.more} more`}</span> : null}
     </span>
+  );
+}
+
+/**
+ * What a run is, in grey under its task's title (VM-2757): mode, lane and run id as the link to the run; the first line
+ * of a run without a task.
+ */
+function RunIdLink({
+  run,
+  href,
+  lane,
+  title,
+  commits = false,
+}: {
+  run: Run;
+  href: string;
+  lane: LaneView | undefined;
+  title: string;
+  /** Adds the commit count ("3c"). */
+  commits?: boolean;
+}) {
+  const plain = usePlain();
+  const dot = <span aria-hidden="true">·</span>;
+  return (
+    <RowLink
+      to={href}
+      className="flex min-w-0 items-center gap-1 text-[12px] whitespace-nowrap text-tx3 hover:underline"
+      title={title}
+    >
+      <span>{plain(run.mode)}</span>
+      {dot}
+      {lane ? (
+        <>
+          <span>{`lane ${lane.key}`}</span>
+          {dot}
+        </>
+      ) : null}
+      <span className="font-mono">{shortRun(run.id)}</span>
+      {commits && run.commits.length ? (
+        <>
+          {dot}
+          <span className="font-mono text-[11px]">{`${run.commits.length}c`}</span>
+        </>
+      ) : null}
+    </RowLink>
   );
 }
 
@@ -470,10 +641,7 @@ function RunsPhoneBar({
           label="Status"
           value={group}
           options={options}
-          labels={{
-            ...Object.fromEntries(STATUS_GROUPS.map((s) => [s.key, s.label])),
-            active: 'Live',
-          }}
+          labels={statusGroupLabels(useKitMode())}
           onChange={(v) => set('status', v)}
         />
       </div>
@@ -521,21 +689,15 @@ function RunRow({
 }) {
   const [why, setWhy] = useState(false);
   const has = (c: RunListColumn) => columns.includes(c);
+  const start = startFact(run);
   // Without the Node · account and Cost columns (simple mode) the run link's tooltip says where it ran and the cost.
   const linkTitle = has('node') ? run.id : runHoverText(run, names.node(run.node_id), names.account(run.account_id));
   return (
     <>
       <tr {...rowProps()} className={`${ROW} ${fresh ? 'vm-fade-in' : ''}`} data-run-id={run.id}>
         <td className="px-4 py-2">
-          <RowLink to={href} className="flex items-center gap-2 hover:underline" title={linkTitle}>
-            <ModePill mode={run.mode} />
-            {lane ? <LaneBadge lane={lane} /> : null}
-            <span className="font-mono text-[12px] whitespace-nowrap">{shortRun(run.id)}</span>
-            {parts.commits && run.commits.length ? (
-              <span className="font-mono text-[11px] text-tx3">{`${run.commits.length}c`}</span>
-            ) : null}
-          </RowLink>
-          <RunTaskLine task={task} slug={slug} className="mt-0.5 max-w-[420px]" wrap />
+          <RunTaskLine task={task} slug={slug} className="mb-0.5 max-w-[420px]" wrap />
+          <RunIdLink run={run} href={href} lane={lane} title={linkTitle} commits={parts.commits} />
         </td>
         <td className="px-2 py-2">
           {/* The waiting chip (VM-242) goes under the status when the table is tight, never over the next column. */}
@@ -562,7 +724,7 @@ function RunRow({
             <FinishingPill run={run} />
             <RunPlacePills run={run} />
             <OomRetryPills run={run} retry={retry} />
-            <RunWaiting run={run} />
+            <RunWaiting run={run} short />
           </span>
         </td>
         {/* Node over account and model over effort, each cut with a tooltip: every column fits 1280 px (VM-330). */}
@@ -590,8 +752,10 @@ function RunRow({
             <span className="block truncate text-[11px] text-tx3">{run.effort}</span>
           </td>
         ) : null}
-        <td className="px-2 py-2 whitespace-nowrap text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
-          {startText(run)}
+        <td className="px-2 py-2 text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
+          {/* "created" and "queued" may stand over the time; the time itself never breaks. */}
+          {start.k === 'started' ? null : `${start.k} `}
+          <span className="whitespace-nowrap">{ago(start.at)}</span>
         </td>
         {has('tasks') ? (
           <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={taskCountLabel(run)}>
@@ -631,8 +795,8 @@ export function NodeDownPill({ node }: { node: Node | null }) {
   if (!node) return null;
   return (
     <span data-testid="run-node-down" className="inline-flex">
-      <Pill tone="red" title={nodeDownText(node)}>
-        {simple ? 'machine offline' : 'node offline'}
+      <Pill tone="red" title={nodeDownText(node, simple ? 'simple' : 'expert')}>
+        {plainTerm('node offline', simple ? 'simple' : 'expert')}
       </Pill>
     </span>
   );
@@ -664,9 +828,9 @@ function taskCountLabel(run: Run): string {
 }
 
 /** A live run waiting for its wake-up or a background task (task VM-242): "wakes 18:05", the reason as tooltip. */
-function RunWaiting({ run }: { run: Run }) {
+function RunWaiting({ run, short = false }: { run: Run; short?: boolean }) {
   const activity = useRunActivity(run.id, run.status).data;
-  return <WaitingChip activity={activity} />;
+  return <WaitingChip activity={activity} short={short} />;
 }
 
 function RunCard({
@@ -693,31 +857,47 @@ function RunCard({
   slug?: string;
 }) {
   const dur = runDuration(run);
+  const idLink = (
+    <RunIdLink
+      run={run}
+      href={href}
+      lane={lane}
+      title={parts.machineLine ? run.id : runHoverText(run, names.node(run.node_id), names.account(run.account_id))}
+    />
+  );
+  const pills = (
+    <>
+      <RunStatusPill status={run.status} />
+      <NodeDownPill node={names.nodeDown(run)} />
+      <FinishingPill run={run} />
+      <RunPlacePills run={run} />
+      <OomRetryPills run={run} retry={retry} />
+      <RunWaiting run={run} />
+    </>
+  );
+  const started = <span className="ml-auto shrink-0 text-[12px] text-tx3">{startText(run)}</span>;
   return (
     <li className={`overflow-hidden rounded-lg border border-bd bg-s1 ${fresh ? 'vm-fade-in' : ''}`}>
       {/* The whole card opens the run (task 534's row pattern), so the node and account inside can be links (VM-2156). */}
-      <div {...rowProps()} className={`${ROW} flex flex-col gap-1 px-3 py-2`}>
-        <span className="flex flex-wrap items-center gap-2">
-          <RowLink
-            to={href}
-            className="flex items-center gap-2"
-            title={
-              parts.machineLine ? run.id : runHoverText(run, names.node(run.node_id), names.account(run.account_id))
-            }
-          >
-            <ModePill mode={run.mode} />
-            {lane ? <LaneBadge lane={lane} /> : null}
-            <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
-          </RowLink>
-          <RunStatusPill status={run.status} />
-          <NodeDownPill node={names.nodeDown(run)} />
-          <FinishingPill run={run} />
-          <RunPlacePills run={run} />
-          <OomRetryPills run={run} retry={retry} />
-          <RunWaiting run={run} />
-          <span className="ml-auto text-[12px] text-tx3">{startText(run)}</span>
-        </span>
-        <RunTaskLine task={task} slug={slug} />
+      <div {...rowProps()} className={`${ROW} flex flex-col gap-1 px-3 py-2 max-md:py-[13px]`}>
+        {task ? (
+          <>
+            <span className="flex min-w-0 items-baseline gap-2">
+              <RunTaskLine task={task} slug={slug} className="flex-1" wrap />
+              {started}
+            </span>
+            <span className="flex flex-wrap items-center gap-2">
+              {idLink}
+              {pills}
+            </span>
+          </>
+        ) : (
+          <span className="flex flex-wrap items-center gap-2">
+            {idLink}
+            {pills}
+            {started}
+          </span>
+        )}
         {parts.machineLine ? (
           <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-tx3">
             <span className="min-w-0 shrink truncate">

@@ -17,7 +17,13 @@ import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import { prepareStdinDir } from './stdin-relay.js';
 import type { SheddableRun } from './shedding.js';
-import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
+import {
+  HOST_SETUP_LIMIT_MS,
+  readRepoSetup,
+  REPO_SETUP_FILE,
+  type HostSetupKind,
+  type HostSetups,
+} from './host/setup.js';
 import { harnessOf, renderMcpConfig, type McpFormat, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import type {
   RunLogState,
@@ -49,6 +55,7 @@ import type {
 } from '@vibem/shared';
 import {
   PLACEMENT_REFUSED_PREFIX,
+  salvageBranch,
   managedLabels,
   planRunNetwork,
   SCRIPT_OUTPUT_MAX_BYTES,
@@ -62,6 +69,7 @@ import {
   publishedImage,
   registryRunImageRef,
   OOM_CHILD_NOTE,
+  maskValues,
 } from '@vibem/shared/node';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
 import { dockerArch } from './arch.js';
@@ -96,6 +104,7 @@ import type {
   PreparedWorkspace,
   PrepareInput,
   SshCredentials,
+  StrayCommits,
   WorkspaceRepo,
 } from './workspace.js';
 
@@ -252,6 +261,15 @@ export interface RunExecutorOptions {
       branch: string,
       base: string,
     ): Promise<{ sha: string; message: string }[]>;
+    /** Commits outside the run branch (VM-2422): those that continue it are taken as the run branch, the rest returned. */
+    strayCommits?(
+      slug: string,
+      sessionId: string,
+      repo: WorkspaceRepo,
+      branch: string,
+      base: string,
+      since: number,
+    ): Promise<StrayCommits[]>;
     /** Paths changed by the run, excluding merged upstream changes (VM-2002). */
     changedPaths?(
       slug: string,
@@ -269,11 +287,12 @@ export interface RunExecutorOptions {
       credentials?: GitCredentials,
       ssh?: SshCredentials,
       /** Push on demand (task VM-154): the branch is already in the staging repo; `timeoutMs` bounds the push. */
-      opts?: { imported?: boolean; timeoutMs?: number },
+      /** `to`: the remote branch when it is not `branch` (a rewritten branch, VM-2283). */
+      opts?: { imported?: boolean; timeoutMs?: number; to?: string },
     ): Promise<void>;
     release?(slug: string, sessionId: string, repos: readonly WorkspaceRepo[]): Promise<void>;
     /** Removes session dirs of sessions not in `active` (node start, task 274). */
-    reapSessions?(active: ReadonlySet<string>): Promise<string[]>;
+    reapSessions?(active: ReadonlySet<string>, failed?: (id: string, err: Error) => void): Promise<string[]>;
     /** Removes the old shared repo mirrors no session borrows from any more (node start, VM-955). */
     removeLegacyMirrors?(): Promise<string[]>;
   };
@@ -383,8 +402,10 @@ export interface RunExecutorOptions {
   adoptRetryMs?: number;
   /** Delays between push attempts of a salvaged terminal while the master is unreachable (tests; default 5 s … 5 min). */
   salvageRetryMs?: readonly number[];
-  /** When a kept terminal is tried again: after its first failure, then after each later one (default 1 min, 1 h). */
+  /** When a kept terminal or run is tried again: after its first failure, then after each later one (default 1 min, 1 h). */
   keptTerminalRetryMs?: readonly [number, number];
+  /** How often and how many times the clean-up at start asks a runtime that does not answer (VM-2494; tests). */
+  cleanUpRetry?: { every: number; tries: number };
   /** How long a run waits for its node-login account (default 60 s). */
   accountWaitMs?: number;
   /** How often a running Codex session's rollout is read for usage and account windows (VM-1984; default 30 s). */
@@ -440,6 +461,8 @@ interface ActiveRun {
   /** A started host run's user and workspace (terminals into it, task 482). */
   hostShell?: { user: string; cwd: string };
   stopReason?: string;
+  /** That stop was a kill: a session taken over only after it (VM-2284) gets no grace either. */
+  stopKill?: boolean;
   /**
    * The background-job hold gave up (VM-596): the node stopped the session and the background processes it left; the
    * run still ends `succeeded` when the agent's last result was ok.
@@ -455,6 +478,8 @@ interface ActiveRun {
   abort: AbortController;
   /** When the session's container started (the time limit counts from here). */
   startedAt?: number;
+  /** The master had given the run up when it stopped it (VM-2283): no post-run git, its work is salvaged. */
+  salvage?: boolean;
   /** The time-limit timer (re-armed by `control` time_limit, task 184). */
   timer?: NodeJS.Timeout;
   /** The time-left warning (task VM-169): minutes before the limit, its timer and whether it was sent. */
@@ -595,11 +620,14 @@ interface SharedScriptWorkspace {
 
 export interface Tally {
   result?: boolean;
+  /** The usage limit the last turn failed on; a later ok result clears it (VM-2332): the session worked again. */
   limit?: string;
   error?: string;
   auth?: boolean;
   /** The last turn ended mid tool use (VM-1774): the session was ended while it worked; a later ok result clears it. */
   interrupted?: boolean;
+  /** The agent went on after its last result (a steer, a wake-up; VM-2285): that result was not its final one. */
+  working?: boolean;
 }
 
 export class RunExecutor {
@@ -623,6 +651,18 @@ export class RunExecutor {
   private readonly salvaging = new Set<string>();
   /** Salvages of lost runs in progress: a resume of the run stops its salvage and waits for it (VM-2220). */
   private readonly runSalvages = new Map<string, { resumed: AbortController; done: Promise<void> }>();
+  /** The next try of runs whose work is not saved yet (VM-2283). */
+  private readonly salvageTimers = new Map<string, NodeJS.Timeout>();
+  /**
+   * Sessions this process works on. Live, not a snapshot (VM-1299): the clean-up at start takes a while and the node is
+   * already connected, so a run the master dispatches meanwhile is active — still cloning, no container yet — and its
+   * session dir must stay.
+   */
+  private readonly live = new LiveIds(() => [...this.active.keys(), ...this.scripts, ...this.sharedScripts.keys()]);
+  /** Runtimes that did not answer {@link adoptRuns} (VM-2494): asked again before their orphans are removed. */
+  private readonly unlisted = new Set<Runtime>();
+  /** The next pass of the clean-up after the previous node process (VM-2494). */
+  private cleanUpTimer: NodeJS.Timeout | undefined;
   /** Gets what a salvaged terminal pushed (the terminal manager reports it to the master, task 498). */
   private terminalEnded: ((end: SalvagedTerminal) => void) | undefined;
   private readonly now: () => number;
@@ -839,83 +879,170 @@ export class RunExecutor {
   }
 
   /**
-   * Removes managed run containers without a live session here (after a node restart nothing is live, so every
-   * leftover `vibem-run-*` goes; task 269), then leftover session dirs (task 274). Runtimes without the capability
-   * keep their containers. Returns the run ids of the removed containers.
+   * Cleans up after the previous node process: removes managed run containers and host units without a live session
+   * here (after a node restart nothing is live, so every leftover `vibem-run-*` goes; task 269), keeps its idle
+   * sessions, salvages its lost runs and terminals, then removes leftover session dirs (task 274). Runtimes without
+   * the capability keep their containers. A runtime that does not answer (VM-2494: Docker starts after the node, or
+   * there is none) holds up only its own part, which is tried again in the background for a while. Returns the run ids
+   * of the containers and units removed by the first pass.
    */
   async reapOrphans(): Promise<string[]> {
-    type Reaping = Runtime & {
-      reapOrphans?: (active: ReadonlySet<string>, nodeId?: string) => Promise<{ runId: string | null }[]>;
+    clearTimeout(this.cleanUpTimer);
+    const since = Date.now();
+    // What the previous process left is read before anything else: what this process adds later is not a leftover.
+    const terminals = (await this.loadTerminalStates()).filter(
+      (t) => !this.live.has(t.spec.id) && !this.salvaging.has(t.spec.id),
+    );
+    const runs = new Set((await this.loadRunStates()).map((s) => s.run.id).filter((id) => this.leftBehind(id)));
+    const host = this.opts.hostRuntime;
+    const work: StartCleanUp = {
+      since,
+      tries: 0,
+      parts: [
+        { runtime: this.opts.runtime, host: false, done: false, running: null },
+        ...(host ? [{ runtime: host, host: true, done: false, running: null }] : []),
+      ],
+      terminals,
+      runs,
+      early: new Set(),
     };
-    const runtime = this.opts.runtime as Reaping;
-    const host = this.opts.hostRuntime as Reaping | undefined;
-    // Live, not a snapshot (VM-1299): the reaping takes a while (containers removed one by one, states read) and the
-    // node is already connected, so a run the master dispatches meanwhile is active — still cloning, no container yet
-    // — and its session dir must stay.
-    const active = new LiveIds(() => [...this.active.keys(), ...this.scripts, ...this.sharedScripts.keys()]);
-    // Workspace terminals the previous node process left open (task 498): their checkouts stay until their work is
-    // committed and pushed; their old containers go with the other orphans.
-    const leftovers = (await this.loadTerminalStates()).filter(
-      (t) => !active.has(t.spec.id) && !this.salvaging.has(t.spec.id),
-    );
-    const reaped = runtime.reapOrphans ? await runtime.reapOrphans(active, this.opts.nodeId) : [];
-    if (host?.reapOrphans) {
-      const units = await host.reapOrphans(active, this.opts.nodeId).catch((err: Error) => {
-        this.opts.log?.(`reaping host run units failed: ${err.message}`);
-        return [];
-      });
-      reaped.push(...units);
+    // Idle sessions need no runtime. One with run state too waits: its run may have died during a resumed turn.
+    await this.keepIdleSessions((id) => !runs.has(id));
+    return this.cleanUp(work);
+  }
+
+  /** One pass of {@link reapOrphans}: the parts whose runtime has not answered yet, then what they held up. */
+  private async cleanUp(work: StartCleanUp): Promise<string[]> {
+    const { every, tries } = this.opts.cleanUpRetry ?? CLEAN_UP_RETRY;
+    const reaped = (await Promise.all(work.parts.filter((p) => !p.done).map((p) => this.reapRuntime(p, work)))).flat();
+    for (const id of reaped) this.opts.log?.(`removed orphan run container of ${id}`);
+    if (this.closing.signal.aborted) return reaped;
+    const waiting = work.parts.filter((p) => !p.done);
+    const last = waiting.length === 0 || work.tries >= tries;
+    if (!last) {
+      if (work.tries === 0)
+        for (const p of waiting)
+          this.opts.log?.(`clean-up after the previous node process: ${p.error}; trying again for a while`);
+      work.tries++;
+      this.cleanUpTimer = setTimeout(() => {
+        void this.cleanUp(work).catch((err: Error) => this.opts.log?.(`orphan reaping failed: ${err.message}`));
+      }, every);
+      this.cleanUpTimer.unref?.();
+    } else {
+      for (const p of waiting)
+        this.opts.log?.(`clean-up after the previous node process: ${p.error}; going on without it`);
     }
-    for (const r of reaped) this.opts.log?.(`removed orphan run container of ${r.runId ?? '?'}`);
-    // Then the workspaces of runs that died with the previous node process (task 274). A session whose run still has a
-    // running container (another node process sharing this data dir and daemon) is kept.
-    const running = await Promise.all([runtime.list(), host ? host.list() : Promise.resolve([])]).then(
-      ([a, b]) => [...a, ...b].filter((c) => c.state === 'running' && c.runId).map((c) => c.runId!),
-      () => null,
+    const settled = (host: boolean) => last || work.parts.every((p) => p.host !== host || p.done);
+    const running = work.parts.flatMap((p) => p.running ?? []);
+    // Runs that died with the previous node process (task VM-155): their work is salvaged before the dir goes. A
+    // session whose run still has a running container (another node process sharing this data dir and daemon) is kept.
+    const states = await this.loadRunStates();
+    const lost = states.filter(
+      ({ run }) =>
+        work.runs.has(run.id) &&
+        this.leftBehind(run.id) &&
+        !running.includes(run.id) &&
+        // State files of older nodes do not say where the run ran: every runtime has to answer.
+        (run.host === undefined ? settled(false) && settled(true) : settled(run.host)),
     );
-    // Runs that died with the previous node process (task VM-155): their work is salvaged before the dir goes.
-    const lostRuns = running
-      ? (await this.loadRunStates()).filter(
-          (s) => !active.has(s.run.id) && !running.includes(s.run.id) && !this.salvaging.has(s.run.id),
+    for (const s of lost) {
+      work.runs.delete(s.run.id);
+      if (!settled(false)) work.early.add(s.run.id);
+    }
+    const terminals = settled(false) ? work.terminals.splice(0) : [];
+    // Host runs salvaged before Docker was there: the container for their uncommitted work can start now.
+    const again = settled(false)
+      ? states.filter(({ run: { id } }) => work.early.has(id) && this.salvageTimers.has(id) && !this.salvaging.has(id))
+      : [];
+    if (last) {
+      const left = new Set(work.runs);
+      for (const s of lost) left.delete(s.run.id);
+      await this.keepIdleSessions((id) => left.has(id) && this.leftBehind(id));
+    }
+    // Only when every runtime told what still runs: a dir may be the checkout of a session nobody could see.
+    if (last && work.parts.every((p) => p.running)) {
+      const keptTerminals = (await this.loadTerminalStates()).map((t) => t.spec.id);
+      const sessions = await this.opts.workspace
+        .reapSessions?.(
+          new LiveIds(() => [
+            ...this.live,
+            ...running,
+            ...terminals.map((t) => t.spec.id),
+            ...keptTerminals,
+            ...lost.map((s) => s.run.id),
+            ...this.kept.keys(),
+            ...this.salvaging,
+            ...this.salvageTimers.keys(),
+          ]),
+          (id, err) => this.opts.log?.(`removing leftover session dir ${id} failed: ${err.message}`),
         )
-      : [];
-    // Idle sessions of the previous node process (task VM-288): kept, so their next message resumes the same worktree
-    // and CLI conversation. A run with run state too died during a resumed turn: its salvage decides.
-    const lost = new Set(lostRuns.map((s) => s.run.id));
-    for (const k of await this.loadKeptStates()) {
-      if (active.has(k.id) || lost.has(k.id) || this.kept.has(k.id)) continue;
-      this.kept.set(k.id, k.kept);
-      this.opts.log?.(`run ${k.id}: idle session kept from the previous node process`);
-    }
-    const sessions = running
-      ? await this.opts.workspace
-          .reapSessions?.(
-            new LiveIds(() => [
-              ...active,
-              ...running,
-              ...leftovers.map((t) => t.spec.id),
-              ...lost,
-              ...this.kept.keys(),
-              ...this.salvaging,
-            ]),
-          )
-          .catch((err: Error) => {
-            this.opts.log?.(`removing leftover session dirs failed: ${err.message}`);
-            return [];
-          })
-      : [];
-    if (sessions?.length) this.opts.log?.(`removed ${sessions.length} leftover session dir(s): ${sessions.join(', ')}`);
-    // Old shared repo mirrors (before VM-955): gone once no kept session borrows from them.
-    if (running) {
+        .catch((err: Error) => {
+          this.opts.log?.(`removing leftover session dirs failed: ${err.message}`);
+          return [];
+        });
+      if (sessions?.length)
+        this.opts.log?.(`removed ${sessions.length} leftover session dir(s): ${sessions.join(', ')}`);
+      // Old shared repo mirrors (before VM-955): gone once no kept session borrows from them.
       const mirrors = await this.opts.workspace.removeLegacyMirrors?.().catch((err: Error) => {
         this.opts.log?.(`removing old repo mirrors failed: ${err.message}`);
         return [];
       });
       if (mirrors?.length) this.opts.log?.(`removed ${mirrors.length} old repo mirror dir(s): ${mirrors.join(', ')}`);
     }
-    for (const t of leftovers) void this.salvageTerminal(t);
-    for (const s of lostRuns) void this.salvageRun(s);
-    return reaped.map((r) => r.runId ?? '?');
+    for (const t of terminals) void this.salvageTerminal(t);
+    for (const s of [...lost, ...again]) void this.salvageRun(s);
+    return reaped;
+  }
+
+  /** The part of one runtime: its orphans go, then it tells which sessions still run. Not done when it fails. */
+  private async reapRuntime(part: CleanUpPart, work: StartCleanUp): Promise<string[]> {
+    const runtime = part.runtime as Runtime & {
+      reapOrphans?: (
+        active: ReadonlySet<string>,
+        nodeId?: string,
+        before?: number,
+      ) => Promise<{ runId: string | null }[]>;
+    };
+    try {
+      // It did not answer when its runs were to be re-adopted: that comes first, or they would go as orphans.
+      if (this.unlisted.has(runtime)) {
+        await runtime.list();
+        await this.adoptRuns(runtime);
+      }
+      // A later pass leaves alone what this process started meanwhile.
+      const reaped =
+        (await runtime.reapOrphans?.(this.live, this.opts.nodeId, ...(work.tries > 0 ? [work.since] : []))) ?? [];
+      part.running = await this.runningIn(runtime);
+      part.done = true;
+      return reaped.map((r) => r.runId ?? '?');
+    } catch (err) {
+      part.error = `${runtime.name}: ${(err as Error).message}`;
+      part.running = await this.runningIn(runtime).catch(() => null);
+      return [];
+    }
+  }
+
+  private async runningIn(runtime: Runtime): Promise<string[]> {
+    return (await runtime.list()).filter((c) => c.state === 'running' && c.runId).map((c) => c.runId!);
+  }
+
+  /** Whether nothing in this process deals with a run that the previous one left. */
+  private leftBehind(id: string): boolean {
+    return !this.live.has(id) && !this.salvaging.has(id) && !this.salvageTimers.has(id);
+  }
+
+  /**
+   * Idle sessions of the previous node process (task VM-288): kept, so their next message resumes the same worktree
+   * and CLI conversation.
+   */
+  private async keepIdleSessions(which: (id: string) => boolean): Promise<void> {
+    for (const k of await this.loadKeptStates()) {
+      if (this.live.has(k.id) || this.kept.has(k.id) || !which(k.id)) continue;
+      this.kept.set(k.id, k.kept);
+      this.opts.log?.(`run ${k.id}: idle session kept from the previous node process`);
+      // The master may have ended the run while this node was away (VM-2869): its answer says whether to push now.
+      if (k.kept.unsaved) void this.salvageRun(k.kept.unsaved);
+    }
   }
 
   /**
@@ -923,14 +1050,20 @@ export class RunExecutor {
    * says it could be adopted and whose labelled container of this node is still there (running, or exited while no
    * node watched it) becomes active again before the agent connects — `hello` lists it, so the master keeps it — and
    * goes on once the master hands its env ({@link adoptRun}). Everything else stays for {@link reapOrphans}: reaped and
-   * salvaged as before. Returns the adopted run ids.
+   * salvaged as before. Returns the adopted run ids. `only`: the runs of this runtime, which did not answer before
+   * (VM-2494).
    */
-  async adoptRuns(): Promise<string[]> {
+  async adoptRuns(only?: Runtime): Promise<string[]> {
     const channel = this.channel;
     if (!channel) return [];
     const states = (await this.loadRunStates()).filter(
-      (s) => s.adopt && !this.active.has(s.run.id) && typeof this.adoptRuntime(s.adopt)?.adopt === 'function',
+      (s) =>
+        s.adopt &&
+        this.leftBehind(s.run.id) &&
+        typeof this.adoptRuntime(s.adopt)?.adopt === 'function' &&
+        (!only || this.adoptRuntime(s.adopt) === only),
     );
+    if (only) this.unlisted.delete(only);
     if (states.length === 0) return [];
     const listed = new Map<Runtime, RuntimeInstance[] | null>();
     const adopted: string[] = [];
@@ -943,6 +1076,7 @@ export class RunExecutor {
           runtime,
           await runtime.list().catch((err: Error) => {
             this.opts.log?.(`listing ${runtime.name} runs for re-adoption failed: ${err.message}`);
+            this.unlisted.add(runtime);
             return null;
           }),
         );
@@ -959,15 +1093,28 @@ export class RunExecutor {
         this.opts.log?.(`run ${id}: no ${a.run.provider} adapter on this node any more; not re-adopted`);
         continue;
       }
+      // Cut off with its machine or Docker (VM-2285): nothing to take over. The master ends the run as lost (an
+      // interactive one goes idle) and the salvage saves its work.
+      if (c.state !== 'running' && !a.stop) {
+        const end = await runtime.exitOf?.(c.id).catch(() => undefined);
+        if (end && cutOff(end, a.tally, !!a.run.interactive)) {
+          this.opts.log?.(
+            `run ${id}: its session was cut off (exit code ${end.exitCode ?? 'unknown'}); not re-adopted`,
+          );
+          continue;
+        }
+      }
       const entry: ActiveRun = {
         abort: new AbortController(),
-        control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null },
+        control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null, ...a.control },
         cpus: a.run.resources.cpus,
+        ...(a.shed ? { shed: a.shed } : {}),
         ...(a.run.resources.max_load_per_core !== undefined
           ? { maxLoadPerCore: a.run.resources.max_load_per_core }
           : {}),
         adopted: true,
         ...(a.host ? { host: true, hostShell: a.host } : {}),
+        ...(a.stop ? { stopReason: a.stop.reason, keepSession: a.stop.keep === true } : {}),
       };
       this.active.set(id, entry);
       channel.adoptTranscript?.(id);
@@ -986,30 +1133,46 @@ export class RunExecutor {
    * on this node, and without a new run token — then the session goes on in {@link execute}. A master that ended the
    * run meanwhile (lost after the grace, stopped) refuses: the container is stopped and its work salvaged like a lost
    * run's (task VM-155). A master too old to keep the token gets the run stopped and finished normally (post-run git).
+   * Neither a stop of the node nor one of the run is a refusal (VM-2284): the first leaves the session and its record
+   * to the next node process, the second still takes the session over and stops it then ({@link readopt}), so its
+   * commits are pushed and its exit is reported.
    */
   private async adoptRun(state: RunState, entry: ActiveRun, channel: RunChannel): Promise<void> {
     const a = state.adopt!;
     const id = a.run.id;
-    const signal = AbortSignal.any([entry.abort.signal, this.closing.signal]);
+    const closing = this.closing.signal;
     let secrets: Record<string, string> | null = null;
     let refused: string;
     try {
-      secrets = await this.adoptSecrets(id, channel, signal);
+      secrets = await this.adoptSecrets(id, channel, entry.abort.signal);
     } catch (err) {
       refused = err instanceof Error ? err.message : String(err);
-      if ((err as { code?: string }).code === 'unsupported' && !signal.aborted) {
+      if ((err as { code?: string }).code === 'unsupported' && !closing.aborted) {
         secrets = await channel.requestSecrets(id).catch(() => null);
         entry.stopReason ??= `the node agent restarted and the master cannot re-adopt the session (${refused})`;
       }
     }
     if (!secrets) {
-      this.opts.log?.(`run ${id}: not re-adopted (${refused!}); its container is stopped and its work salvaged`);
+      if (closing.aborted && !entry.stopReason) {
+        this.opts.log?.(`run ${id}: the node stops before the master answered; its session goes on without it`);
+        return; // the next node process adopts or salvages it
+      }
+      this.opts.log?.(
+        `run ${id}: not re-adopted (${refused!}); its container is stopped` +
+          (closing.aborted ? '' : ' and its work salvaged'),
+      );
       const handle = await this.adoptRuntime(a)!.adopt!(a.container, a.cursor ? { cursor: a.cursor } : {}).catch(
         () => undefined,
       );
-      await handle?.stop(this.closing.signal.aborted ? 0 : (this.opts.stopGraceMs ?? 10_000)).catch(() => undefined);
+      await handle?.stop(closing.aborted ? 0 : (this.opts.stopGraceMs ?? 10_000)).catch(() => undefined);
+      if (closing.aborted) {
+        // Stopped while its node stops too: the next node process adopts the ended container and reports the stop.
+        const stop = { reason: entry.stopReason!, ...(entry.keepSession ? { keep: true } : {}) };
+        await this.saveRunState(a.run, state.ws, { ...a, stop }).catch(() => undefined);
+        this.active.delete(id);
+        return;
+      }
       this.active.delete(id);
-      if (this.closing.signal.aborted) return; // the next node process adopts or salvages it
       await this.saveRunState(a.run, state.ws).catch(() => undefined);
       if (!this.salvaging.has(id)) await this.salvageRun({ run: state.run, ws: state.ws });
       return;
@@ -1017,17 +1180,23 @@ export class RunExecutor {
     await this.execute(a.run, entry, channel, { state: a, ws: state.ws, secrets });
   }
 
-  /** The env of a re-adopted run (VM-1661), retried while the node is not connected yet; throws the master's refusal. */
-  private async adoptSecrets(id: string, channel: RunChannel, signal: AbortSignal): Promise<Record<string, string>> {
+  /**
+   * The env of a re-adopted run (VM-1661), retried while the node is not connected yet; throws the master's refusal.
+   * Only a stop of the node ends the wait: a stop of the run (`stopped`, VM-2284) asks again at once, since the master
+   * that sent it is there.
+   */
+  private async adoptSecrets(id: string, channel: RunChannel, stopped: AbortSignal): Promise<Record<string, string>> {
+    const closing = this.closing.signal;
     for (;;) {
-      if (signal.aborted) throw new Error('stopped before the master answered');
+      if (closing.aborted) throw new Error('the node stopped before the master answered');
+      const wake = stopped.aborted ? closing : AbortSignal.any([stopped, closing]);
       try {
         return await channel.requestSecrets(id, { adopt: true });
       } catch (err) {
         const code = (err as { code?: string }).code;
         if (code !== 'disconnected' && code !== 'timeout') throw err;
       }
-      await abortableDelay(this.opts.adoptRetryMs ?? 2_000, signal);
+      await abortableDelay(this.opts.adoptRetryMs ?? 2_000, wake);
     }
   }
 
@@ -1046,6 +1215,10 @@ export class RunExecutor {
     });
     // A session without live input whose prompt the previous process may not have ended (VM-1673): ended now.
     if (!state.stdinOpen) handle.endInput?.();
+    if (run.interactive) {
+      entry.session = run;
+      entry.ws = adoption.ws;
+    }
     entry.handle = handle;
     entry.adopted = true;
     // Docker-in-run: a new proxy on the same socket path; the session sees it through its mounted directory.
@@ -1075,8 +1248,8 @@ export class RunExecutor {
             : 'Its stdin is closed: no steer or live input for this session.'),
     });
     this.opts.log?.(`run ${run.id}: re-adopted after line ${state.lines}`);
-    // A stop that came while the env was fetched.
-    if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+    // A stop that came while the env was fetched (VM-2284: also one that waited for the node to come back).
+    if (entry.stopReason) this.stopSession(entry, handle, entry.stopKill === true);
     return handle;
   }
 
@@ -1139,7 +1312,13 @@ export class RunExecutor {
     track.dirty = false;
     const st = track.state;
     st.results = entry.input?.results ?? st.results;
-    if (entry.input) st.written = entry.input.written;
+    if (entry.input) {
+      st.written = entry.input.written;
+      st.waits = adoptWaits(entry.input, entry);
+    }
+    const { paused_at, cpus, memory_mb } = entry.control;
+    st.control = { paused_at, cpus, memory_mb };
+    st.shed = entry.shed;
     if (typeof entry.control.max_run_minutes === 'number') st.maxRunMinutes = entry.control.max_run_minutes;
     if (entry.warn?.sent) st.warnSent = true;
     if (st.docker && entry.dockerProxy) st.docker = { ...st.docker, tags: [...entry.dockerProxy.createdTags] };
@@ -1185,10 +1364,11 @@ export class RunExecutor {
 
   /** Records a live run's checkout (task VM-155): what a later node process needs to salvage its work. */
   private async saveRunState(run: RunStart, ws: PreparedWorkspace, adopt?: AdoptState): Promise<void> {
-    const file = this.runStateFile(run.id);
-    if (!file) return;
-    const state: RunState = {
-      ...(adopt ? { adopt } : {}),
+    await this.writeRunState({ ...this.runState(run, ws), ...(adopt ? { adopt } : {}) });
+  }
+
+  private runState(run: RunStart, ws: PreparedWorkspace): RunState {
+    return {
       run: {
         id: run.id,
         project_id: run.project_id,
@@ -1198,10 +1378,16 @@ export class RunExecutor {
         memory_mb: run.resources.mem_limit_mb,
         provider: run.provider,
         network: run.network,
+        host: run.runtime === 'host',
         ...(run.git_identity ? { git_identity: run.git_identity } : {}),
       },
       ws,
     };
+  }
+
+  private async writeRunState(state: RunState): Promise<void> {
+    const file = this.runStateFile(state.run.id);
+    if (!file) return;
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
     await writeFile(`${file}.tmp`, JSON.stringify(state), { mode: 0o600 });
     await rename(`${file}.tmp`, file);
@@ -1218,10 +1404,10 @@ export class RunExecutor {
   }
 
   /** Records an idle run's kept session (task VM-288): a later node process keeps its dir and session shells work. */
-  private async saveKeptState(id: string, kept: KeptSession): Promise<void> {
+  private async saveKeptState(id: string, kept: KeptSession, at = this.now()): Promise<void> {
     const file = this.keptStateFile(id);
     if (!file) return;
-    const state: KeptState = { id, at: new Date(this.now()).toISOString(), kept };
+    const state: KeptState = { id, at: new Date(at).toISOString(), kept };
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
     await writeFile(`${file}.tmp`, JSON.stringify(state), { mode: 0o600 });
     await rename(`${file}.tmp`, file);
@@ -1232,7 +1418,10 @@ export class RunExecutor {
     if (file) await rm(file, { force: true }).catch(() => undefined);
   }
 
-  /** Kept sessions of idle runs a previous node process left; unreadable and expired ones are dropped. */
+  /**
+   * Kept sessions of idle runs a previous node process left; unreadable and expired ones are dropped. One with work that
+   * is not pushed does not expire (VM-2869): {@link keepIdleSessions} asks the master what becomes of it.
+   */
   private async loadKeptStates(): Promise<KeptState[]> {
     const dir = this.opts.runStateDir && join(this.opts.runStateDir, 'kept');
     if (!dir) return [];
@@ -1255,7 +1444,7 @@ export class RunExecutor {
           !Array.isArray(k.mounts)
         )
           throw new Error('incomplete');
-        if (this.now() - at <= ttl) {
+        if (this.now() - at <= ttl || k.unsaved) {
           out.push(state);
           continue;
         }
@@ -1303,16 +1492,21 @@ export class RunExecutor {
    * work becomes a `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on
    * the kept checkout, hooks off, never on the node — and the run branch of every writable repo with commits is pushed
    * (never forced). Only after the WIP commit and every push worked is the session dir removed and `run.salvaged`
-   * reported; a failed push keeps the dir and the bookkeeping for the next start. So does a failed WIP commit
+   * reported; a failed push keeps the dir and the bookkeeping for another try ({@link salvageAgain}). So does a failed WIP commit
    * (VM-2256): the dir holds the only copy of the uncommitted work. What was committed is pushed all the same, and
    * `run.salvaged` with `kept` reports the error. An interactive session the master keeps `idle` (or resumes
    * already) is not lost: its dir stays for the resume (VM-2220). Any other refusal (the run ended, or too old) ends
    * the salvage: the dir is removed. A {@link start} of the same run takes over: the salvage stops and removes nothing.
+   *
+   * Also for a run that ended here with work that is not pushed (VM-2283, `state.ended`): only the repos whose push
+   * failed, and a WIP commit only when the end did not go its normal way. A branch the agent rewrote after it was
+   * pushed goes to {@link salvageBranch}, since pushes are never forced.
    */
   private salvageRun(state: RunState): Promise<void> {
     const id = state.run.id;
     // Resumed while the reaping ran: the session dir is in use.
     if (this.active.has(id)) return Promise.resolve();
+    clearTimeout(this.salvageTimers.get(id));
     const resumed = new AbortController();
     const salvage = { resumed, done: Promise.resolve() };
     this.runSalvages.set(id, salvage);
@@ -1322,8 +1516,55 @@ export class RunExecutor {
     return salvage.done;
   }
 
+  /** Plans the next try of a run whose work is not saved yet (VM-2283); the master ends the tries after 7 days. */
+  private salvageAgain(state: RunState): void {
+    const id = state.run.id;
+    const [first, later] = this.opts.keptTerminalRetryMs ?? KEPT_TERMINAL_RETRY_MS;
+    const timer = setTimeout(
+      () => {
+        if (!this.closing.signal.aborted && !this.salvaging.has(id)) void this.salvageRun(state);
+      },
+      this.salvageTimers.has(id) ? later : first,
+    );
+    timer.unref?.();
+    this.salvageTimers.set(id, timer);
+  }
+
+  /**
+   * Commits what a dead session left uncommitted as `WIP from lost run <id>` per writable repo, in a fresh network-less
+   * run-image container on its checkout, never on the node. Throws when anything could not be committed.
+   */
+  private async commitLostWork(run: RunState['run'], ws: PreparedWorkspace): Promise<void> {
+    const id = run.id;
+    let handle: RuntimeHandle | undefined;
+    try {
+      handle = await this.opts.runtime.start({
+        runId: id,
+        image: this.opts.image,
+        argv: ['sleep', 'infinity'],
+        env: { ...ws.env, VIBEM_RUN_ID: id },
+        cwd: ws.dir,
+        mounts: ws.mounts,
+        limits: { memoryMb: Math.min(run.memory_mb, 512), cpus: 1, pids: 256 },
+        labels: managedLabels({
+          kind: 'run',
+          createdBy: 'system',
+          project: run.project_id,
+          run: id,
+          ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
+        }),
+        user: ws.user,
+        network: 'none',
+      });
+      const log = (msg: string) => this.opts.log?.(`run ${id}: ${msg}`);
+      await this.commitWorktree(ws, handle, `${LOST_RUN_WIP_SUBJECT} ${id}`, log, run.git_identity, true);
+    } finally {
+      await handle?.stop(0).catch(() => undefined);
+    }
+  }
+
   private async salvageLostRun(state: RunState, resumed: AbortSignal): Promise<void> {
-    const { run, ws } = state;
+    const { run, ws, ended } = state;
     const id = run.id;
     const log = (msg: string) => this.opts.log?.(`run ${id}: ${msg}`);
     this.salvaging.add(id);
@@ -1335,7 +1576,7 @@ export class RunExecutor {
       let secrets: Record<string, string> | undefined;
       for (let attempt = 0; secrets === undefined; attempt++) {
         if (attempt > delays.length * 3) {
-          log('the master gave no credentials to save its work; trying again on the next start');
+          log('the master gave no credentials to save its work; trying again later');
           return;
         }
         const delay = attempt === 0 ? 0 : delays[Math.min(attempt - 1, delays.length - 1)]!;
@@ -1363,37 +1604,20 @@ export class RunExecutor {
       if (stop.aborted) return;
       // The run's whole env instead of a salvage's git credentials: the master is resuming the session right now.
       if (secrets.VIBEM_TOKEN) {
+        // A run that ended here is not resumed: the master has not taken its exit yet.
+        if (ended) return;
         await this.keepLostSession(state);
         settled = true;
         return;
       }
-      let handle: RuntimeHandle | undefined;
-      try {
-        handle = await this.opts.runtime.start({
-          runId: id,
-          image: this.opts.image,
-          argv: ['sleep', 'infinity'],
-          env: { ...ws.env, VIBEM_RUN_ID: id },
-          cwd: ws.dir,
-          mounts: ws.mounts,
-          limits: { memoryMb: Math.min(run.memory_mb, 512), cpus: 1, pids: 256 },
-          labels: managedLabels({
-            kind: 'run',
-            createdBy: 'system',
-            project: run.project_id,
-            run: id,
-            ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
-          }),
-          user: ws.user,
-          network: 'none',
-        });
-        await this.commitWorktree(ws, handle, `${LOST_RUN_WIP_SUBJECT} ${id}`, log, run.git_identity, true);
-      } catch (err) {
-        // Stopped meanwhile: the next node process salvages the run, or its resume has the dir.
-        if (stop.aborted) return;
-        errors.push(`WIP commit after a node restart: ${(err as Error).message}`.slice(0, 2000));
-      } finally {
-        if (handle) await handle.stop(0).catch(() => undefined);
+      if (!ended || ended.wip) {
+        try {
+          await this.commitLostWork(run, ws);
+        } catch (err) {
+          // Stopped meanwhile: the next node process salvages the run, or its resume has the dir.
+          if (stop.aborted) return;
+          errors.push(`WIP commit${ended ? '' : ' after a node restart'}: ${(err as Error).message}`.slice(0, 2000));
+        }
       }
       const credentials = gitCredentials(secrets);
       const remoteCreds = remoteCredentials(secrets, log);
@@ -1404,30 +1628,54 @@ export class RunExecutor {
       for (const p of ws.repos) {
         const repo = run.repos.find((r) => r.name === p.name);
         if (!repo || !p.branch || p.readonly || repo.role === 'reference' || !list || !push) continue;
-        try {
-          const found = await list.call(this.opts.workspace, run.project_slug, id, repo, p.branch, p.base);
-          if (found.length === 0) continue;
-          await push.call(
+        if (ended?.repos && !ended.repos.includes(repo.name)) continue;
+        const own = p.branch;
+        const pushTo = (to?: string) =>
+          push.call(
             this.opts.workspace,
             run.project_slug,
             id,
             repo,
-            p.branch,
+            own,
             remoteCreds[repo.name] ?? credentials,
             ssh,
+            ...(to ? [{ to }] : []),
           );
-          pushed.push({
-            repo: repo.name,
-            branch: p.branch,
-            commits: found.map((c) => ({ sha: c.sha, message: c.message.slice(0, 1000) })),
-          });
-          log(`pushed ${p.branch} of ${repo.name} (${found.length} commits) after a node restart`);
+        try {
+          const strays = await this.strayCommits(run, repo, own, p.base);
+          const found = await list.call(this.opts.workspace, run.project_slug, id, repo, own, p.base);
+          if (found.length > 0) {
+            let branch = own;
+            try {
+              await pushTo();
+            } catch (err) {
+              if (!NON_FAST_FORWARD.test((err as Error).message)) throw err;
+              branch = salvageBranch(own);
+              await pushTo(branch);
+            }
+            pushed.push({
+              repo: repo.name,
+              branch,
+              commits: found.map((c) => ({ sha: c.sha, message: c.message.slice(0, 1000) })),
+            });
+            log(`pushed ${branch} of ${repo.name} (${found.length} commits)${ended ? '' : ' after a node restart'}`);
+          }
+          for (const s of strays) {
+            const access = remoteCreds[repo.name] ?? credentials;
+            await push.call(this.opts.workspace, run.project_slug, id, repo, s.branch, access, ssh, { imported: true });
+            pushed.push({
+              repo: repo.name,
+              branch: s.branch,
+              commits: s.commits.map((c) => ({ sha: c.sha, message: c.message.slice(0, 1000) })),
+            });
+            log(`pushed ${s.branch} of ${repo.name} (${s.commits.length} commits on ${s.from})`);
+          }
         } catch (err) {
           failed.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
         }
       }
-      for (const f of failed) log(`salvage push failed: ${f}; the session dir is kept for the next start`);
-      for (const e of errors) log(`${e}; the session dir is kept for the next start`);
+      for (const f of failed) log(`salvage push failed: ${f}; the session dir is kept for another try`);
+      for (const e of errors) log(`${e}; the session dir is kept for another try`);
       if (resumed.aborted) return;
       if (errors.length) {
         // The uncommitted work is only in the session dir (VM-2256): kept, and the owner hears why.
@@ -1444,30 +1692,42 @@ export class RunExecutor {
       if (failed.length) return;
       await this.releaseLostRun(state);
       settled = true;
-      if (pushed.length) {
-        this.channel?.reportRun({
-          type: 'run.salvaged',
-          run_id: id,
-          at: new Date(this.now()).toISOString(),
-          pushed,
-          errors,
-        });
-      } else log('nothing to salvage; session dir removed');
+      // Also with nothing to push: the master no longer waits for its work. Whether it does is not known here for a
+      // session cut off by the restart (VM-2961: its owner may have ended it before this node asked).
+      this.channel?.reportRun({
+        type: 'run.salvaged',
+        run_id: id,
+        at: new Date(this.now()).toISOString(),
+        pushed,
+        errors,
+      });
+      if (!pushed.length) log('nothing to salvage; session dir removed');
     } catch (err) {
       log(`salvaging failed: ${(err as Error).message}`);
     } finally {
-      if (!settled) this.salvaging.delete(id);
+      if (settled) this.salvageTimers.delete(id);
+      else {
+        this.salvaging.delete(id);
+        if (!stop.aborted) this.salvageAgain(state);
+      }
     }
   }
 
   /**
    * A session that died with the previous node process but goes on (VM-2220): the master keeps it idle or is resuming
-   * it. It becomes a kept session like one that went idle by itself.
+   * it. It becomes a kept session like one that went idle by itself. So does one that was idle already and has work to
+   * push (VM-2869, `state.ended`): it stays as it was. No post-run git ran for the turn that was cut off, so what it
+   * committed and left uncommitted is only in the session dir (VM-2961): saved when the session ends before its next turn.
    */
   private async keepLostSession(state: RunState): Promise<void> {
     const { run, ws } = state;
     // State files of older nodes lack provider and network; the kept state of its last idle time may have them.
-    const before = (await this.loadKeptStates()).find((k) => k.id === run.id)?.kept;
+    const stored = (await this.loadKeptStates()).find((k) => k.id === run.id);
+    const before = stored?.kept;
+    const writable = ws.repos.some((r) => !r.readonly && r.role !== 'reference' && r.branch);
+    const cutOff: RunState | undefined =
+      this.opts.workspace.push && writable ? { run, ws, ended: { wip: true } } : before?.unsaved;
+    const unsaved = state.ended ? state : cutOff;
     const kept: KeptSession = {
       projectId: run.project_id,
       projectSlug: run.project_slug,
@@ -1479,15 +1739,22 @@ export class RunExecutor {
       mounts: ws.mounts,
       env: ws.env,
       repos: run.repos,
+      ...(unsaved ? { unsaved } : {}),
     };
     this.kept.set(run.id, kept);
-    await this.saveKeptState(run.id, kept);
+    await this.saveKeptState(run.id, kept, state.ended && stored ? Date.parse(stored.at) : undefined);
     await this.dropRunState(run.id);
     this.salvaging.delete(run.id);
-    this.opts.log?.(`run ${run.id}: its session ended with the previous node process; kept for its next message`);
+    this.opts.log?.(
+      state.ended
+        ? `run ${run.id}: idle on the master; its session is kept with the work that is not pushed`
+        : `run ${run.id}: its session ended with the previous node process; kept for its next message`,
+    );
   }
 
   private async releaseLostRun(state: RunState): Promise<void> {
+    this.kept.delete(state.run.id);
+    await this.closeSessionShells(state.run.id);
     await this.opts.workspace
       .release?.(state.run.project_slug, state.run.id, state.run.repos)
       .catch((err: Error) => this.opts.log?.(`run ${state.run.id}: releasing the workspace failed: ${err.message}`));
@@ -1546,7 +1813,8 @@ export class RunExecutor {
    * work becomes the usual WIP commit — in a fresh network-less container on the kept checkout, never on the node —
    * then, once the master answers with fresh git credentials for it, its branch is pushed like on a close, the checkout
    * removed and the end reported (`terminal.closed`, merge per `terminal.merge`). While the master is unreachable the
-   * push is retried; a node stopped meanwhile tries again on its next start. When the commit or a push fails (VM-2274)
+   * push is retried, every hour in the end (VM-2482), and that time is no failure; a node stopped meanwhile tries again
+   * on its next start. When the commit or a push fails (VM-2274) or the master refuses the credentials (VM-2482)
    * the checkout stays too, for {@link SALVAGE_KEEP_MS} after the first failure, and is tried again every hour and on
    * the next node start: the terminal is reported as `kept`, not as ended, so the master still answers the next try. A
    * close whose commit or push failed comes here the same way (VM-2300).
@@ -1556,6 +1824,15 @@ export class RunExecutor {
     this.salvaging.add(spec.id);
     const errors: string[] = [];
     let finished = false;
+    /** The try is over: the checkout stays for another one when something failed, else it goes. */
+    const settle = async (pushed: WorkspaceShellEnd['pushed']) => {
+      if (errors.length && (await this.keepTerminal(state, errors))) {
+        this.terminalEnded?.({ id: spec.id, project_id: spec.project_id, pushed, errors, kept: true });
+        return;
+      }
+      finished = true;
+      await this.finishSalvage(spec, pushed, errors);
+    };
     try {
       let handle: RuntimeHandle | undefined;
       try {
@@ -1587,9 +1864,8 @@ export class RunExecutor {
       for (let attempt = 0; ; attempt++) {
         const delay = attempt === 0 ? 0 : delays[Math.min(attempt - 1, delays.length - 1)]!;
         if (attempt > 0 && attempt > delays.length * 3) {
-          this.opts.log?.(
-            `terminal ${spec.id}: the master gave no credentials to push; trying again on the next start`,
-          );
+          this.opts.log?.(`terminal ${spec.id}: the master gave no credentials to push; trying again later`);
+          this.retryTerminal(state, true);
           return;
         }
         if (delay > 0 && !(await abortableDelay(delay, this.closing.signal))) return;
@@ -1601,27 +1877,26 @@ export class RunExecutor {
         } catch (err) {
           const code = (err as { code?: string }).code;
           if (code === 'disconnected' || code === 'timeout') continue;
-          // The master no longer knows the terminal as open (or delivers no secrets): nothing can be pushed.
+          // The master does not know the terminal as open (or delivers no secrets): nothing can be pushed now.
           errors.push(`push: ${(err as Error).message}`.slice(0, 2000));
-          break;
+          await settle([]);
+          return;
         }
         const credentials = gitCredentials(secrets);
         const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`terminal ${spec.id}: ${msg}`));
         const ssh = await this.sshProxy(secrets);
         const end = await this.pushTerminal(spec, ws, credentials, remoteCreds, ssh);
         errors.push(...end.errors);
-        if (errors.length && (await this.keepTerminal(state, errors))) {
-          this.terminalEnded?.({ id: spec.id, project_id: spec.project_id, pushed: end.pushed, errors, kept: true });
-          return;
-        }
-        await this.finishSalvage(spec, end.pushed, errors);
-        finished = true;
+        await settle(end.pushed);
         return;
       }
-      await this.finishSalvage(spec, [], errors);
-      finished = true;
     } catch (err) {
-      this.opts.log?.(`terminal ${spec.id}: salvaging failed: ${(err as Error).message}`);
+      const why = `salvaging failed: ${(err as Error).message}`.slice(0, 2000);
+      this.opts.log?.(`terminal ${spec.id}: ${why}`);
+      if (!finished && !this.closing.signal.aborted) {
+        errors.push(why);
+        await settle([]);
+      }
     } finally {
       if (!finished) this.salvaging.delete(spec.id);
     }
@@ -1639,15 +1914,21 @@ export class RunExecutor {
     if (!state.salvage_failed_at)
       await this.saveTerminalState(next).catch((err: Error) => this.opts.log?.(`terminal ${spec.id}: ${err.message}`));
     for (const e of errors) this.opts.log?.(`terminal ${spec.id}: ${e}; its checkout is kept for another try`);
-    const [first, later] = this.opts.keptTerminalRetryMs ?? KEPT_TERMINAL_RETRY_MS;
+    this.retryTerminal(next, state.salvage_failed_at !== undefined);
+    return true;
+  }
+
+  /** Plans the next try of a terminal whose work is not saved yet: in a minute, or `later` in an hour. */
+  private retryTerminal(state: TerminalState, later: boolean): void {
+    const { id } = state.spec;
+    const delays = this.opts.keptTerminalRetryMs ?? KEPT_TERMINAL_RETRY_MS;
     const timer = setTimeout(
       () => {
-        if (!this.closing.signal.aborted && !this.salvaging.has(spec.id)) void this.salvageTerminal(next);
+        if (!this.closing.signal.aborted && !this.salvaging.has(id)) void this.salvageTerminal(state);
       },
-      state.salvage_failed_at ? later : first,
+      delays[later ? 1 : 0],
     );
     timer.unref?.();
-    return true;
   }
 
   private async finishSalvage(spec: WorkspaceShellSpec, pushed: WorkspaceShellEnd['pushed'], errors: string[]) {
@@ -1661,7 +1942,10 @@ export class RunExecutor {
     this.terminalEnded?.({ id: spec.id, project_id: spec.project_id, pushed, errors });
   }
 
-  /** Pushes the terminal branch of every writable repo that got commits (close and salvage, tasks 481/498). */
+  /**
+   * Pushes the terminal branch of every writable repo that got commits (close and salvage, tasks 481/498), and beside it
+   * what the owner committed outside it (VM-2891, {@link strayCommits}).
+   */
   private async pushTerminal(
     spec: WorkspaceShellSpec,
     prepared: PreparedWorkspace,
@@ -1670,25 +1954,37 @@ export class RunExecutor {
     ssh: SshCredentials | undefined,
   ): Promise<WorkspaceShellEnd> {
     const end: WorkspaceShellEnd = { pushed: [], errors: [] };
-    const { commits, push } = this.opts.workspace;
+    const { workspace } = this.opts;
+    const { commits, push } = workspace;
     for (const p of prepared.repos) {
       const repo = spec.repos.find((r) => r.name === p.name);
       if (!repo || !p.branch || p.readonly || repo.role === 'reference' || !commits || !push) continue;
-      try {
-        const found = await commits.call(this.opts.workspace, spec.project_slug, spec.id, repo, p.branch, p.base);
-        if (found.length === 0) continue;
-        await push.call(
-          this.opts.workspace,
-          spec.project_slug,
-          spec.id,
-          repo,
-          p.branch,
-          remoteCreds[repo.name] ?? credentials,
-          ssh,
-        );
-        end.pushed.push({ repo: repo.name, branch: p.branch, commits: found.length });
-      } catch (err) {
-        end.errors.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
+      const own = p.branch;
+      const access = remoteCreds[repo.name] ?? credentials;
+      // One failure does not hold back the rest; any error keeps the checkout for another try.
+      const attempt = async (work: () => Promise<void>) => {
+        try {
+          await work();
+        } catch (err) {
+          end.errors.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
+        }
+      };
+      let strays: StrayCommits[] = [];
+      // First: commits that continue the terminal branch elsewhere become the terminal branch.
+      await attempt(async () => {
+        strays = await this.strayCommits(spec, repo, own, p.base);
+      });
+      await attempt(async () => {
+        const found = await commits.call(workspace, spec.project_slug, spec.id, repo, own, p.base);
+        if (found.length === 0) return;
+        await push.call(workspace, spec.project_slug, spec.id, repo, own, access, ssh);
+        end.pushed.push({ repo: repo.name, branch: own, commits: found.length });
+      });
+      for (const s of strays) {
+        await attempt(async () => {
+          await push.call(workspace, spec.project_slug, spec.id, repo, s.branch, access, ssh, { imported: true });
+          end.pushed.push({ repo: repo.name, branch: s.branch, commits: s.commits.length });
+        });
       }
     }
     return end;
@@ -1790,9 +2086,9 @@ export class RunExecutor {
   private async versionStamps(
     provider: string,
     /** The data-dir version on the session's PATH (current or a project pin). */
-    sessionTool?: string,
-    /** The run's image when the node's settings override it (task VM-134). */
-    image: string = this.opts.image,
+    sessionTool: string | undefined,
+    /** The run's image; null = a host run: it has none, and Docker is not asked (VM-2459). */
+    image: string | null,
   ): Promise<{
     image_digest: string | null;
     cli_version: string | null;
@@ -1802,7 +2098,7 @@ export class RunExecutor {
       sessionTool !== undefined
         ? Promise.resolve(sessionTool)
         : this.opts.dataDir.currentTool?.(provider).catch(() => undefined),
-      this.opts.imageInfo?.(image).catch(() => undefined),
+      image === null ? undefined : this.opts.imageInfo?.(image).catch(() => undefined),
     ]);
     const fromImage = info ? imageCliVersion(info.labels, provider) : null;
     return {
@@ -2369,8 +2665,8 @@ export class RunExecutor {
 
   /**
    * Commits what is uncommitted in every writable repo of a checkout as `<subject> <n>`, inside `handle`'s container
-   * (hooks off, the workshop auto-commit script); the workspace repo excludes the nested repos. Throws the collected
-   * errors after trying every repo.
+   * (hooks off, the workshop auto-commit script); the workspace repo excludes the nested repos. Returns the repos that
+   * got a commit; throws the collected errors after trying every repo.
    */
   private async commitWorktree(
     ws: PreparedWorkspace,
@@ -2381,9 +2677,10 @@ export class RunExecutor {
     identity?: GitIdentity,
     /** The checkout's session is dead: git locks it left are stale and removed first (VM-2256). */
     staleLocks = false,
-  ): Promise<void> {
-    if (!handle.exec) return;
+  ): Promise<string[]> {
+    if (!handle.exec) return [];
     const errors: string[] = [];
+    const committed: string[] = [];
     for (const p of ws.repos) {
       if (p.readonly || !p.branch) continue;
       const excludes =
@@ -2400,7 +2697,10 @@ export class RunExecutor {
         const marker = /^VIBEM_AUTOCOMMIT (\S+)(.*)$/m.exec(out);
         if (!marker) throw new Error(out.trim().slice(-500) || 'no output');
         if (marker[1] === 'error') throw new Error((marker[2] ?? '').trim().slice(0, 500));
-        if (marker[1] !== 'none') log(`committed leftovers in ${p.name} as ${marker[1]}`);
+        if (marker[1] !== 'none') {
+          committed.push(p.name);
+          log(`committed leftovers in ${p.name} as ${marker[1]}`);
+        }
       } catch (err) {
         errors.push(`${p.name}: ${err instanceof Error ? err.message : String(err)}`);
       } finally {
@@ -2408,6 +2708,7 @@ export class RunExecutor {
       }
     }
     if (errors.length) throw new Error(errors.join('; '));
+    return committed;
   }
 
   /**
@@ -2425,17 +2726,21 @@ export class RunExecutor {
       `WIP from chat ${run.id.slice(-8).toLowerCase()}`,
       (msg) => this.opts.log?.(`run ${run.id}: ${msg}`),
       run.git_identity,
-    ).catch((err: Error) => this.opts.log?.(`run ${run.id}: committing leftovers failed: ${err.message}`)));
+    ).then(
+      () => undefined,
+      (err: Error) => this.opts.log?.(`run ${run.id}: committing leftovers failed: ${err.message}`),
+    ));
   }
 
   /**
    * After an answered turn of a session without live input (Codex exec; task 523) the agent's container has exited:
    * a short-lived, network-less run-image container on the same worktree commits what the turn left — as the
    * workshop's per-turn auto-commit (`Workshop chat turn <n>`, task 439) or else as `WIP from chat <id> <n>`
-   * (task 501). Failures are logged; the session still goes idle.
+   * (task 501). Also after a turn that ended the session with an error (VM-2499; `ended`: git locks it left are stale).
+   * Returns the repos that got a commit, or null after a failure, which is logged; the session still goes idle.
    */
-  private async commitAfterExit(run: RunStart, ws: PreparedWorkspace): Promise<void> {
-    if (!ws.repos.some((r) => !r.readonly && r.branch)) return;
+  private async commitAfterExit(run: RunStart, ws: PreparedWorkspace, ended = false): Promise<string[] | null> {
+    if (!ws.repos.some((r) => !r.readonly && r.branch)) return [];
     const log = (msg: string) => this.opts.log?.(`run ${run.id}: ${msg}`);
     let handle: RuntimeHandle | undefined;
     try {
@@ -2461,9 +2766,10 @@ export class RunExecutor {
         network: 'none',
       });
       const subject = run.autocommit ? WORKSHOP_TURN_SUBJECT : `WIP from chat ${run.id.slice(-8).toLowerCase()}`;
-      await this.commitWorktree(ws, handle, subject, log, run.git_identity);
+      return await this.commitWorktree(ws, handle, subject, log, run.git_identity, ended);
     } catch (err) {
       log(`committing the turn failed: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
     } finally {
       await handle?.stop(0).catch(() => undefined);
     }
@@ -2545,10 +2851,35 @@ export class RunExecutor {
     return shell;
   }
 
-  /** Drops the kept session of an idle run that ended (task 493): its session shells, then its worktree. */
+  /**
+   * Drops the kept session of an idle run that ended (task 493): its session shells, then its worktree. When the last
+   * push of its work failed, the worktree goes only once the salvage pushed it (VM-2869).
+   */
   private async releaseKept(runId: string): Promise<void> {
-    const kept = this.kept.get(runId);
+    let kept = this.kept.get(runId);
     if (!kept || this.active.has(runId)) return;
+    if (kept.unsaved) {
+      // One that still asks what becomes of the idle session (node start) may get the answer from before the end.
+      const asking = this.runSalvages.get(runId);
+      asking?.resumed.abort();
+      await asking?.done;
+      // Pushed and released meanwhile, or kept once more by that answer.
+      kept = this.kept.get(runId);
+      if (!kept?.unsaved) return;
+      await this.closeSessionShells(runId);
+      // On a full disk the kept state stays: the next node process asks the master with it.
+      await this.writeRunState(kept.unsaved).then(
+        () => this.dropKeptState(runId),
+        (err: Error) => this.opts.log?.(`run ${runId}: ${err.message}`),
+      );
+      if (this.kept.get(runId) !== kept) return; // another stop was faster
+      this.kept.delete(runId);
+      this.opts.log?.(
+        `run ${runId}: ended while idle with work that is not pushed; its session dir goes after the push`,
+      );
+      void this.salvageRun(kept.unsaved);
+      return;
+    }
     this.kept.delete(runId);
     await this.dropKeptState(runId);
     await this.closeSessionShells(runId);
@@ -2595,6 +2926,8 @@ export class RunExecutor {
     this.active.set(run.id, entry);
     const channel = this.channel;
     // A salvage of this run's previous session must not touch the session dir any more (VM-2220).
+    clearTimeout(this.salvageTimers.get(run.id));
+    this.salvageTimers.delete(run.id);
     const salvage = this.runSalvages.get(run.id);
     salvage?.resumed.abort();
     const done: Promise<void> = (
@@ -2613,6 +2946,7 @@ export class RunExecutor {
    * still wait for their account lease are abandoned, so none takes a lock after the node stopped (task 471).
    */
   async drain(timeoutMs = 5000): Promise<void> {
+    clearTimeout(this.cleanUpTimer);
     // Where each session's output stands (VM-1661): the next node process re-adopts it from exactly there.
     await Promise.all([...this.active.values()].map((e) => this.saveAdopt(e)));
     this.closing.abort();
@@ -2630,9 +2964,10 @@ export class RunExecutor {
 
   /**
    * Stops a run's session: before its container started the run is abandoned, else SIGINT then kill after the grace
-   * period — or at once with `kill` (task 184). A paused run is resumed first so it can react.
+   * period — or at once with `kill` (task 184). A paused run is resumed first so it can react. `salvage` (VM-2283): the
+   * master gave the run up and withdrew its git tokens, so its work is saved like a lost run's after it stopped.
    */
-  async stop(runId: string, reason: string, kill = false, keep = false): Promise<boolean> {
+  async stop(runId: string, reason: string, kill = false, keep = false, salvage = false): Promise<boolean> {
     const entry = this.active.get(runId);
     if (!entry) {
       // An idle run the master ended (task 493): its kept worktree and session shells go now, not at the next restart.
@@ -2641,7 +2976,9 @@ export class RunExecutor {
       return false;
     }
     if (keep && !entry.stopReason) entry.keepSession = true;
+    if (salvage) entry.salvage = true;
     entry.stopReason ??= reason;
+    if (kill) entry.stopKill = true;
     entry.abort.abort();
     // A push on demand importing the branch keeps the container frozen for a moment (task VM-154).
     await entry.frozen;
@@ -2666,16 +3003,20 @@ export class RunExecutor {
       }
       input.wrapUp = undefined;
     }
-    if (handle) {
-      // A stopped chat keeps its work (task 501): leftovers become a WIP commit before the interrupt; a kill or a
-      // takeover (which resumes the same worktree) skip it.
-      const leftovers =
-        entry.session && !kill && !entry.keepSession
-          ? this.commitSessionLeftovers(entry.session, entry)
-          : Promise.resolve();
-      void leftovers.finally(() => handle.stop(kill ? 0 : (this.opts.stopGraceMs ?? 10_000))).catch(() => undefined);
-    }
+    if (handle) this.stopSession(entry, handle, kill);
     return true;
+  }
+
+  /**
+   * Interrupts a session, killed after the grace or at once with `kill`. A stopped chat keeps its work (task 501):
+   * leftovers become a WIP commit before the interrupt; a kill or a takeover (which resumes the same worktree) skip it.
+   */
+  private stopSession(entry: ActiveRun, handle: RuntimeHandle, kill: boolean): void {
+    const leftovers =
+      entry.session && !kill && !entry.keepSession
+        ? this.commitSessionLeftovers(entry.session, entry)
+        : Promise.resolve();
+    void leftovers.finally(() => handle.stop(kill ? 0 : (this.opts.stopGraceMs ?? 10_000))).catch(() => undefined);
   }
 
   /**
@@ -2704,7 +3045,8 @@ export class RunExecutor {
         }
         break;
       case 'resume':
-        if (state.paused_at) {
+        // A run taken over from an older node may be paused without a record of it (VM-2287); no-op when it is not.
+        if (state.paused_at || entry.adopted) {
           await ctl!.resume(runId);
           state.paused_at = null;
         }
@@ -2748,6 +3090,8 @@ export class RunExecutor {
         break;
       }
     }
+    // At once, not with the next output (VM-2287): a paused run prints nothing, and the next node process must know.
+    await this.saveAdopt(entry);
     await this.ownerEvent(runId, { action: action.action, text: describeControl(action) });
     return { ...state };
   }
@@ -2863,6 +3207,7 @@ export class RunExecutor {
     const from = entry.shed?.from ?? entry.control.cpus ?? entry.cpus!;
     await this.opts.control!.update(runId, { cpus });
     entry.shed = { from, to: cpus };
+    await this.saveAdopt(entry);
     this.opts.log?.(`run ${runId}: ${text}`);
     await this.ownerEvent(runId, { action: 'limits', text, by: 'node' });
   }
@@ -2875,6 +3220,7 @@ export class RunExecutor {
     await entry.frozen;
     await this.opts.control!.update(runId, { cpus: shed.from });
     entry.shed = undefined;
+    await this.saveAdopt(entry);
     this.opts.log?.(`run ${runId}: ${text}`);
     await this.ownerEvent(runId, { action: 'limits', text, by: 'node' });
   }
@@ -2967,7 +3313,7 @@ export class RunExecutor {
   }
 
   /** After a result of a live-input session: close stdin when every message was answered (task 316). */
-  private settleInput(entry: ActiveRun): void {
+  private settleInput(entry: ActiveRun, now = this.now()): void {
     const input = entry.input;
     if (!input?.open) return;
     if (input.quiet) clearTimeout(input.quiet);
@@ -2977,7 +3323,7 @@ export class RunExecutor {
       if (interactive.idle) clearTimeout(interactive.idle);
       interactive.idle = undefined;
       if (input.results < input.written) return;
-      interactive.idleSince = this.now();
+      interactive.idleSince = now;
       if (interactive.sleep && input.jobs.size === 0) {
         this.letGo(entry);
         return;
@@ -2995,7 +3341,6 @@ export class RunExecutor {
       // VM-213: a wake-up or a still-running background job is pending — the session is alive and starts another turn
       // by itself, so stdin stays open for steer and a graceful stop until then (bounded). VM-338: only jobs that did
       // not complete yet count, at most `holdMs` after the result, and not after the run summary.
-      const now = this.now();
       const until = input.summarized ? 0 : holdUntil(input, now);
       if (until > now) {
         const job = [...input.jobs].at(-1);
@@ -3128,6 +3473,7 @@ export class RunExecutor {
     notice.unref?.();
     stop.unref?.();
     entry.leftover = { until, notice, stop, commands: [] };
+    if (entry.track) entry.track.dirty = true;
   }
 
   /**
@@ -3361,8 +3707,18 @@ export class RunExecutor {
     let secretValues: string[] = [];
     /** The session stays on this node for a resume after its usage limit (VM-1677). */
     let limitKept = false;
+    /** A resume that ended before its agent started (VM-2477): the session stays asleep as it was. */
+    let stillAsleep = false;
+    /** Repos whose post-run git failed, and whether it ran at all (VM-2283). */
+    const unpushed: string[] = [];
+    let postRunDone = false;
+    /** The uncommitted work of a session that was cut off could not be committed (VM-2285). */
+    let wipLeft = false;
+    /** This node stops and the session was cut off with it (VM-2285): all of it is the next node process's. */
+    let left = false;
+    let clone: CloneStepTracker | undefined;
     const mask = (text: string) =>
-      secretValues.reduce((t, v) => (v.length >= 6 ? t.split(v).join('***') : t), text).slice(-RUN_LOG_OUTPUT_MAX);
+      maskValues(text, secretValues, { mask: '***', minLength: 6 }).slice(-RUN_LOG_OUTPUT_MAX);
     let open: { step: RunLogStep; at: number } | null = null;
     const report = (
       step: RunLogStep,
@@ -3439,11 +3795,18 @@ export class RunExecutor {
         // Adoptable again by the next node process, from where this one stands.
         await this.trackAdoption(entry, ws, { ...adoption.state, tally });
         if (adoption.state.leaseKey) {
-          lease = await this.opts.locks.acquire(adoption.state.leaseKey, run.id, {
-            timeoutMs: this.opts.accountWaitMs ?? 60_000,
-            signal: AbortSignal.any([entry.abort.signal, this.closing.signal]),
-            mode: 'session',
-          });
+          // A stop must not end the run here (VM-2284): the stopped one still needs its post-run git and exit, and the
+          // session of a node that stops goes on. Both do without the lease.
+          lease = await this.opts.locks
+            .acquire(adoption.state.leaseKey, run.id, {
+              timeoutMs: entry.stopReason ? 0 : (this.opts.accountWaitMs ?? 60_000),
+              signal: this.closing.signal,
+              mode: 'session',
+            })
+            .catch((err: unknown) => {
+              if (entry.stopReason || this.closing.signal.aborted) return undefined;
+              throw err;
+            });
         }
       } else {
         // A resumed interactive run (task 360): its transcript continues after what the master stores.
@@ -3732,6 +4095,7 @@ export class RunExecutor {
           projectId: run.project_id,
           ...(Object.keys(pins).length ? { pins } : {}),
           ...(toolSet.platform && toolSet.platform !== 'linux' ? { toolPlatform: toolSet.platform } : {}),
+          ...(entry.host ? { host: true } : {}),
         });
         entry.tools = session.tools;
         if (toolSet.platform && toolSet.platform !== 'linux') entry.toolPlatform = toolSet.platform;
@@ -3821,7 +4185,7 @@ export class RunExecutor {
         if (entry.host && gpus.length) {
           throw new Error('the host runtime has no GPU passthrough: run GPU work with runtime docker');
         }
-        const stamps = this.versionStamps(cli, session.tools[cli], image);
+        const stamps = this.versionStamps(cli, session.tools[cli], entry.host ? null : image);
         const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
         // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
         const dockerMounts: PreparedWorkspace['mounts'] = [];
@@ -3968,12 +4332,22 @@ export class RunExecutor {
             if (!script) continue;
             const as = kind === 'root' || run.as_root ? 'as root' : 'as the run user';
             begin('tools', `${label} ${script.sha256.slice(0, 12)} (${as})`);
-            const setup = await setups.ensure(run.project_id, script, runtime, spec, kind);
+            const setup = await setups.ensure(run.project_id, script, runtime, spec, kind, {
+              signal: entry.abort.signal,
+              // The run's own limit starts with its session; a short one still leaves an install its hour.
+              limitMs: Math.max((run.max_run_minutes ?? 0) * 60_000, HOST_SETUP_LIMIT_MS),
+              graceMs: () => (entry.stopKill ? 0 : (this.opts.stopGraceMs ?? 10_000)),
+            });
             // The root setup is audited by the master whenever it actually ran (task VM-35).
             const audit =
               kind === 'root' && setup.ran
                 ? { root_setup: { sha256: script.sha256, ok: setup.ok, exit_code: setup.exitCode ?? null } }
                 : {};
+            if (setup.stopped) {
+              done('warn', { detail: 'stopped', ...(setup.tail ? { output: setup.tail } : {}), ...audit });
+              exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
+              return;
+            }
             if (!setup.ok) {
               done('failed', {
                 detail: `exit ${setup.exitCode ?? '?'}`,
@@ -4069,13 +4443,27 @@ export class RunExecutor {
             : (this.opts.leftoverGraceMs ?? DEFAULT_LEFTOVER_GRACE_MS),
         logHold: (detail) => report('session', 'info', { detail }),
       });
+      // What a re-adopted session waits for (VM-2287), known before its input is looked at.
+      const waits = adoption?.state.waits;
+      // One look at the clock: a wake-up due now is still ahead when its hold is set below (VM-2898).
+      const takenOver = this.now();
       if (launched?.stdinOpen && handle.write) entry.input = liveInput(1);
       // A re-adopted session with a stdin relay takes input again (VM-1673): where its messages and results stood.
       else if (adoption?.state.stdinOpen && handle.write)
-        entry.input = { ...liveInput(adoption.state.written ?? 1), results: adoption.state.results };
+        entry.input = {
+          ...liveInput(adoption.state.written ?? 1),
+          results: adoption.state.results,
+          ...restoredWaits(waits, takenOver),
+          open: !!run.interactive || !waits?.closed,
+        };
       // Without one its stdin is closed (VM-1661): it finishes its turn; its result arms the exit timer.
       else if (adoption?.state.stdinOpen)
-        entry.input = { ...liveInput(1), open: false, results: adoption.state.results };
+        entry.input = {
+          ...liveInput(1),
+          results: adoption.state.results,
+          ...restoredWaits(waits, takenOver),
+          open: false,
+        };
       if (run.interactive && entry.input) {
         entry.interactive = {
           idleMs: this.opts.interactiveIdleMs ?? run.interactive.idle_minutes * 60_000,
@@ -4094,8 +4482,12 @@ export class RunExecutor {
         entry.control.max_run_minutes = adoption.state.maxRunMinutes;
       }
       this.arm(entry, adoption?.state.maxRunMinutes !== undefined ? adoption.state.maxRunMinutes : run.max_run_minutes);
-      // A re-adopted session that had answered everything (VM-1673): its idle or end timers again, as after a result.
-      if (adoption && entry.input?.open && entry.input.results >= entry.input.written) this.settleInput(entry);
+      // A re-adopted session that had answered everything (VM-1673): its hold, idle or end timers again, as after a
+      // result — unless it was in a turn it started itself (VM-2287), whose own result sets them.
+      if (adoption && handle.write && entry.input && entry.input.results >= entry.input.written && !waits?.turn) {
+        if (entry.input.open) this.settleInput(entry, takenOver);
+        else this.armLeftover(entry);
+      }
       // A resumed session keeps its id even before the CLI reports it again (VM-1677: kept again on a limit).
       // A re-adopted session (VM-1661) keeps the id it reported before the node restarted (VM-1984: its rollout).
       let threadId: string | undefined = run.resume_session ?? adoption?.state.threadId ?? undefined;
@@ -4118,6 +4510,8 @@ export class RunExecutor {
       let ended: RuntimeExit;
       let continuations = 0;
       let interruptResumes = 0;
+      // Whether this CLI process reported its session (VM-2329); a re-adopted one did so to the node process before.
+      let sessionReported = !!adoption;
       // The session goes on in a new process of the same spec, `stdin` as its first input and live input open again.
       const resumeSession = async (
         { runtime, spec, commandSpec }: NonNullable<typeof launched>,
@@ -4132,10 +4526,13 @@ export class RunExecutor {
         });
         // The ended process's relay dir still says that its input is over: the new one gets a fresh dir (VM-2251).
         if (spec.stdinRelay) await prepareStdinDir(spec.stdinRelay.dir);
-        return runtime.start({ ...spec, argv, stdin, stdinOpen: true });
+        const started = await runtime.start({ ...spec, argv, stdin, stdinOpen: true });
+        sessionReported = false;
+        return started;
       };
       // The container's own clone step (VM-951): its markers become the run's workspace step, not transcript lines.
       const cloneStep = new CloneStepTracker((state, extra) => report('workspace', state, extra));
+      clone = cloneStep;
       for (;;) {
         for await (const line of handle.output()) {
           if (cloneStep.feed(line)) {
@@ -4143,6 +4540,14 @@ export class RunExecutor {
             continue;
           }
           const events = adapter.parse(line);
+          if (!sessionReported) {
+            const at = events.findIndex((e) => e.kind === 'session');
+            const ev = events[at];
+            if (ev?.kind === 'session') {
+              events[at] = { ...ev, newProcess: true };
+              sessionReported = true;
+            }
+          }
           // The turn's exact usage replaces its live figures (VM-1984): the rollout up to here counts no more.
           if (rollout && events.some((e) => e.kind === 'usage')) await rollout.tail.settle();
           await channel.runEvent(run.id, line, events);
@@ -4353,16 +4758,62 @@ export class RunExecutor {
       // Taken over (task 81): the interrupted session stays resumable in its worktree.
       if (entry.keepSession && exit.outcome === 'stopped')
         exit = { ...exit, outcome: 'idle', reason: entry.stopReason! };
+      // Killed from outside before the agent's result (VM-2285): its uncommitted work is saved like a lost run's.
+      const cut = !entry.stopReason && !entry.jobsAbandoned && !cloneStep.failure && !ended.killed;
+      if (cut && cutOff(ended, tally, !!run.interactive)) {
+        if (this.closing.signal.aborted) {
+          left = true;
+          return;
+        }
+        const how = `the session was cut off (exit code ${ended.exitCode ?? 'unknown'})`;
+        // The master resumes an interactive one in its kept worktree on the next message, as after a node restart.
+        if (run.interactive && threadId && !entry.host) {
+          exit = { ...exit, outcome: 'idle', reason: `${how}; the next message resumes it` };
+        }
+      }
+      const died = diedWithoutResult(ended, tally) || cutOff(ended, tally, !!run.interactive);
+      if (cut && died && exit.outcome === 'failed' && ws) {
+        await this.commitLostWork(this.runState(run, ws).run, ws).catch((err: Error) => {
+          wipLeft = true;
+          this.opts.log?.(`run ${run.id}: WIP commit of the cut-off session failed: ${err.message}; tried again`);
+        });
+      } else if (
+        // A chat or controller that ends by itself, with an error or on a usage limit, loses nothing either (VM-2499).
+        // One that was let go or stopped committed before; a kill gives the work up.
+        run.interactive &&
+        ws &&
+        !entry.host &&
+        !entry.stopReason &&
+        !entry.leftovers &&
+        !entry.salvage &&
+        !cloneStep.failure &&
+        exit.outcome !== 'idle'
+      ) {
+        const saved = await this.commitAfterExit(run, ws, true);
+        if (!saved) wipLeft = true;
+        // The branch of a failed chat is pushed but not merged: its end says where the files are.
+        else if (saved.length && exit.outcome === 'failed') {
+          const where = `; the files it left uncommitted are on ${run.branch} (${saved.join(', ')})`;
+          exit = { ...exit, reason: `${(exit.reason ?? '').slice(0, 2000 - where.length)}${where}` };
+        }
+      }
       // Post-run git only after the container is gone (task 220: nothing of the run can still write the repos).
       begin('push');
-      git = await this.postRun(run, ws, credentials, remoteCreds ?? {}, ssh);
+      if (!entry.salvage) git = await this.postRun(run, ws, credentials, remoteCreds ?? {}, ssh, unpushed);
+      postRunDone = true;
       const pushed = Object.entries(git.branches ?? {});
       done(git.git_errors?.length ? 'warn' : 'ok', {
-        detail: pushed.length ? pushed.map(([repo, b]) => `${repo} → ${b}`).join(', ') : 'nothing to push',
+        detail: entry.salvage
+          ? 'the master had given the run up: its work is pushed with fresh credentials'
+          : pushed.length
+            ? pushed.map(([repo, b]) => `${repo} → ${b}`).join(', ')
+            : 'nothing to push',
         ...(git.git_errors?.length ? { output: git.git_errors.join('\n') } : {}),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      // Docker went away under a node that stops too (VM-2285): the next node process finds out how the session ended.
+      left = this.closing.signal.aborted && entry.startedAt !== undefined && !exited && !entry.stopReason;
       limitKept = false;
       const { session_kept: _kept, ...before } = exit;
       exit = entry.stopReason
@@ -4373,87 +4824,147 @@ export class RunExecutor {
       clearInterval(rolloutTimer);
       // A step left open ended the run: a failure (with its error) or a stop (task VM-54).
       if (open) done(exit.outcome === 'failed' ? 'failed' : 'warn', { output: exit.reason });
+      // A wake-up that never started the agent ends nothing (VM-2477): Docker restarting, a folder not mounted, an
+      // account being logged in. Only a stop (without `keep`) or the end of the session gives the session dir up.
+      if (run.resume_session && !adoption && !left && (!entry.handle || clone?.failure)) {
+        if (exit.outcome === 'failed') {
+          stillAsleep = true;
+          limitKept = !run.interactive;
+          exit = {
+            ...exit,
+            ...(run.interactive ? { outcome: 'idle' } : { outcome: 'limited', session_kept: true }),
+            resume_failed: true,
+          };
+        } else if (exit.outcome === 'stopped' && entry.keepSession) {
+          stillAsleep = true;
+          exit = { ...exit, outcome: 'idle' };
+        }
+      }
       if (entry.timer) clearTimeout(entry.timer);
       if (entry.warn?.timer) clearTimeout(entry.warn.timer);
       this.dropInputTimers(entry.input);
       if (entry.interactive?.idle) clearTimeout(entry.interactive.idle);
       // A failed output stream or wait must not leave the container running on a released workspace (task 403).
-      if (entry.handle && !exited) {
+      if (entry.handle && !exited && !left) {
         await entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       }
       await lease?.release().catch(() => undefined);
       browser?.release();
-      // The run's test stack goes with it (task 97): containers, networks, volumes, images and tags it created through
-      // the proxy (images labelled vibem.keep=true stay for runtime.run_image_ttl_hours, VM-884).
-      if (entry.dockerProxy) {
-        const proxy = entry.dockerProxy;
-        entry.dockerProxy = undefined;
-        await proxy.close().catch(() => undefined);
-        const removed = await proxy.cleanup();
-        const { containers, networks, volumes, images, tags, kept, errors } = removed;
-        if (containers || networks || volumes || images || tags || kept || errors.length) {
-          this.opts.log?.(
-            `run ${run.id}: removed its test stack (${containers} containers, ${networks} networks, ` +
-              `${volumes} volumes, ${images} images, ${tags} tags${kept ? `; kept ${kept} images labelled vibem.keep` : ''})` +
-              `${errors.length ? `; ${errors.join('; ')}` : ''}`,
-          );
-        }
-      }
-      // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
-      // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
-      if ((exit.outcome === 'idle' || limitKept) && ws && !entry.host) {
-        const kept: KeptSession = {
-          projectId: run.project_id,
-          projectSlug: run.project_slug,
-          provider: run.provider,
-          network: run.network,
-          memoryMb: Math.min(run.resources.mem_limit_mb, 2048),
-          dir: ws.dir,
-          user: ws.user,
-          mounts: ws.mounts,
-          env: ws.env,
-          repos: run.repos,
-        };
-        this.kept.set(run.id, kept);
-        // On disk too (task VM-288): a node restart would otherwise reap the dir, and with it the CLI's conversation.
-        await this.saveKeptState(run.id, kept).catch((err: Error) =>
-          this.opts.log?.(`run ${run.id}: recording the kept session failed: ${err.message}`),
-        );
+      if (left) {
+        this.opts.log?.(`run ${run.id}: cut off while the node stops; the next node process saves its work`);
+        clearInterval(entry.track?.timer);
+        await entry.dockerProxy?.close().catch(() => undefined);
+        this.active.delete(run.id);
       } else {
-        this.kept.delete(run.id);
-        await this.dropKeptState(run.id);
-        await this.closeSessionShells(run.id);
+        // The run's test stack goes with it (task 97): containers, networks, volumes, images and tags it created through
+        // the proxy (images labelled vibem.keep=true stay for runtime.run_image_ttl_hours, VM-884).
+        if (entry.dockerProxy) {
+          const proxy = entry.dockerProxy;
+          entry.dockerProxy = undefined;
+          await proxy.close().catch(() => undefined);
+          const removed = await proxy.cleanup();
+          const { containers, networks, volumes, images, tags, kept, errors } = removed;
+          if (containers || networks || volumes || images || tags || kept || errors.length) {
+            this.opts.log?.(
+              `run ${run.id}: removed its test stack (${containers} containers, ${networks} networks, ` +
+                `${volumes} volumes, ${images} images, ${tags} tags${kept ? `; kept ${kept} images labelled vibem.keep` : ''})` +
+                `${errors.length ? `; ${errors.join('; ')}` : ''}`,
+            );
+          }
+        }
+        const push = this.opts.workspace.push;
+        // What the session had not pushed when it went to sleep (VM-2869): still so unless post-run git ran now. From
+        // the disk while a restarted node has not taken its kept sessions over yet.
+        const asleep =
+          postRunDone || !run.resume_session || !push
+            ? undefined
+            : (this.kept.get(run.id) ?? (await this.loadKeptStates()).find((k) => k.id === run.id)?.kept)?.unsaved;
+        let idleUnsaved = asleep;
+        // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
+        // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
+        if (stillAsleep && (this.kept.has(run.id) || !ws)) {
+          // Kept since it went to sleep, and only that long (its expiry counts from there); its shells stay open.
+        } else if ((exit.outcome === 'idle' || limitKept) && ws && !entry.host) {
+          if (unpushed.length && push)
+            idleUnsaved = { ...this.runState(run, ws), ended: { wip: false, repos: unpushed } };
+          const kept: KeptSession = {
+            projectId: run.project_id,
+            projectSlug: run.project_slug,
+            provider: run.provider,
+            network: run.network,
+            memoryMb: Math.min(run.resources.mem_limit_mb, 2048),
+            dir: ws.dir,
+            user: ws.user,
+            mounts: ws.mounts,
+            env: ws.env,
+            repos: run.repos,
+            ...(idleUnsaved ? { unsaved: idleUnsaved } : {}),
+          };
+          this.kept.set(run.id, kept);
+          // On disk too (task VM-288): a node restart would otherwise reap the dir, and with it the CLI's conversation.
+          await this.saveKeptState(run.id, kept).catch((err: Error) =>
+            this.opts.log?.(`run ${run.id}: recording the kept session failed: ${err.message}`),
+          );
+        } else {
+          this.kept.delete(run.id);
+          await this.dropKeptState(run.id);
+          await this.closeSessionShells(run.id);
+        }
+        // The session dir has the only copy of what was not pushed (VM-2283): it stays, and the salvage tries again.
+        const began = entry.startedAt !== undefined || !!adoption;
+        const sleeps = exit.outcome === 'idle' || limitKept;
+        const unsaved: RunState | undefined =
+          ws &&
+          began &&
+          !sleeps &&
+          !clone?.failure &&
+          (!postRunDone || entry.salvage || wipLeft || unpushed.length > 0) &&
+          push &&
+          ws.repos.some((r) => !r.readonly && r.role !== 'reference' && r.branch)
+            ? {
+                ...this.runState(run, ws),
+                ended: !postRunDone || entry.salvage || wipLeft ? { wip: true } : { wip: false, repos: unpushed },
+              }
+            : sleeps
+              ? undefined
+              : asleep;
+        if (this.opts.workspace.release && !sleeps && !unsaved) {
+          await this.opts.workspace
+            .release(run.project_slug, run.id, run.repos)
+            .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
+        }
+        await this.untrack(entry, false);
+        await channel.closeRun(run.id).catch(() => undefined);
+        if (unsaved) {
+          // On a full disk the state written at the start stays: a later node process salvages the run from it.
+          await this.writeRunState(unsaved).catch((err: Error) => this.opts.log?.(`run ${run.id}: ${err.message}`));
+        } else await this.dropRunState(run.id);
+        // What it used (task VM-441): the peak the run stats saw (at least the limit for an OOM kill) and the limit.
+        const limitMb = run.resources.mem_limit_mb ?? null;
+        const peak = exitPeak(this.opts.runPeaks?.take(run.id) ?? null, limitMb, exit.oom);
+        // Processes/threads (VM-758): the entrypoint's cgroup report, else the highest sample of the run stats.
+        const sampledPids = this.opts.runPeaks?.takePids(run.id) ?? null;
+        const pidsPeak =
+          endedPids?.peak !== null && endedPids?.peak !== undefined
+            ? Math.max(endedPids.peak, sampledPids ?? 0)
+            : sampledPids;
+        // Active until its exit is queued (VM-2286): a hello in between must still list it.
+        this.active.delete(run.id);
+        channel.reportRun({
+          type: 'run.exit',
+          run_id: run.id,
+          at: new Date(this.now()).toISOString(),
+          ...exit,
+          ...git,
+          peak_memory_mb: peak,
+          limit_mb: limitMb,
+          pids_peak: pidsPeak,
+          pids_limit: endedPids?.limit ?? run.resources.pids ?? null,
+          ...(endedPids ? { pids_refused: endedPids.refused } : {}),
+          ...(unsaved || (sleeps && idleUnsaved) ? { work_kept: true } : {}),
+        });
+        if (unsaved) void this.salvageRun(unsaved);
       }
-      if (this.opts.workspace.release && exit.outcome !== 'idle' && !limitKept) {
-        await this.opts.workspace
-          .release(run.project_slug, run.id, run.repos)
-          .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
-      }
-      this.active.delete(run.id);
-      await this.untrack(entry, false);
-      await this.dropRunState(run.id);
-      await channel.closeRun(run.id).catch(() => undefined);
-      // What it used (task VM-441): the peak the run stats saw (at least the limit for an OOM kill) and the limit.
-      const limitMb = run.resources.mem_limit_mb ?? null;
-      const peak = exitPeak(this.opts.runPeaks?.take(run.id) ?? null, limitMb, exit.oom);
-      // Processes/threads (VM-758): the entrypoint's cgroup report, else the highest sample of the run stats.
-      const sampledPids = this.opts.runPeaks?.takePids(run.id) ?? null;
-      const pidsPeak =
-        endedPids?.peak !== null && endedPids?.peak !== undefined
-          ? Math.max(endedPids.peak, sampledPids ?? 0)
-          : sampledPids;
-      channel.reportRun({
-        type: 'run.exit',
-        run_id: run.id,
-        at: new Date(this.now()).toISOString(),
-        ...exit,
-        ...git,
-        peak_memory_mb: peak,
-        limit_mb: limitMb,
-        pids_peak: pidsPeak,
-        pids_limit: endedPids?.limit ?? run.resources.pids ?? null,
-        ...(endedPids ? { pids_refused: endedPids.refused } : {}),
-      });
     }
   }
 
@@ -4716,8 +5227,31 @@ export class RunExecutor {
   }
 
   /**
+   * Commits a run or workspace terminal (VM-2891) made outside its branch (VM-2422): it starts no earlier than its ULID
+   * was made (by the master's clock, which may be ahead of this node's).
+   */
+  private async strayCommits(
+    run: { id: string; project_slug: string },
+    repo: WorkspaceRepo,
+    branch: string,
+    base: string,
+  ): Promise<StrayCommits[]> {
+    const { workspace } = this.opts;
+    return (
+      (await workspace.strayCommits?.(
+        run.project_slug,
+        run.id,
+        repo,
+        branch,
+        base,
+        ulidTime(run.id) - CLOCK_SKEW_MS,
+      )) ?? []
+    );
+  }
+
+  /**
    * Commits per repo since the session base and a push of the run branch for repos with new commits (not reference or
-   * read-only repos). Failures are reported, never thrown: the run's outcome stays the agent's.
+   * read-only repos). Commits outside the run branch are pushed beside it and named in the errors (VM-2422). Failures are reported, never thrown: the run's outcome stays the agent's.
    */
   private async postRun(
     run: RunStart,
@@ -4725,6 +5259,8 @@ export class RunExecutor {
     credentials: GitCredentials | undefined,
     remoteCreds: Readonly<Record<string, GitCredentials>> = {},
     ssh?: SshCredentials,
+    /** Gets the repos whose commits could not be listed or pushed (VM-2283). */
+    unpushed: string[] = [],
   ): Promise<Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors' | 'changed_paths'>> {
     const { commits: list, push, changedPaths } = this.opts.workspace;
     if (!ws || !list) return {};
@@ -4736,7 +5272,20 @@ export class RunExecutor {
       const repo = run.repos.find((r) => r.name === prepared.name);
       if (!repo || prepared.readonly || repo.role === 'reference' || !prepared.branch) continue;
       let hasChanges = false;
+      const failed = (err: unknown) => {
+        const text = `${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000);
+        errors.push(text);
+        if (!unpushed.includes(repo.name)) unpushed.push(repo.name);
+        this.opts.log?.(`run ${run.id}: post-run git: ${text}`);
+      };
+      const access = remoteCreds[repo.name] ?? credentials;
+      let strays: StrayCommits[] = [];
+      let unread: unknown;
       try {
+        strays = await this.strayCommits(run, repo, prepared.branch, prepared.base).catch((err: unknown) => {
+          unread = err; // the run branch goes out anyway
+          return [];
+        });
         const found = await list.call(
           this.opts.workspace,
           run.project_slug,
@@ -4746,24 +5295,26 @@ export class RunExecutor {
           prepared.base,
         );
         for (const c of found) commits.push({ repo: repo.name, sha: c.sha, message: c.message.slice(0, 1000) });
-        if (found.length === 0) continue;
-        hasChanges = true;
-        if (push) {
-          await push.call(
-            this.opts.workspace,
-            run.project_slug,
-            run.id,
-            repo,
-            prepared.branch,
-            remoteCreds[repo.name] ?? credentials,
-            ssh,
-          );
+        hasChanges = found.length > 0;
+        if (hasChanges && push) {
+          await push.call(this.opts.workspace, run.project_slug, run.id, repo, prepared.branch, access, ssh);
           branches[repo.name] = prepared.branch;
         }
+        if (unread) failed(unread);
       } catch (err) {
-        const text = `${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000);
-        errors.push(text);
-        this.opts.log?.(`run ${run.id}: post-run git: ${text}`);
+        failed(err);
+      }
+      for (const s of push ? strays : []) {
+        try {
+          await push!.call(this.opts.workspace, run.project_slug, run.id, repo, s.branch, access, ssh, {
+            imported: true,
+          });
+          const text = strayText(repo.name, s);
+          errors.push(text);
+          this.opts.log?.(`run ${run.id}: post-run git: ${text}`);
+        } catch (err) {
+          failed(err);
+        }
       }
       if (hasChanges && changedPaths) {
         try {
@@ -4786,9 +5337,29 @@ export class RunExecutor {
       branches,
       commits,
       ...(Object.keys(changed).length ? { changed_paths: changed } : {}),
-      ...(errors.length ? { git_errors: errors } : {}),
+      ...(errors.length ? { git_errors: errors.slice(0, 50) } : {}),
     };
   }
+}
+
+/** How far the clocks of the master and a node may be apart when commits are told from older ones (VM-2422). */
+const CLOCK_SKEW_MS = 10 * 60_000;
+
+/** The time a ULID was made (ms). */
+function ulidTime(id: string): number {
+  let ms = 0;
+  for (const c of id.slice(0, 10)) ms = ms * 32 + '0123456789ABCDEFGHJKMNPQRSTVWXYZ'.indexOf(c);
+  return ms;
+}
+
+/** The `git_errors` line about commits outside the run branch that are saved beside it (VM-2422). */
+function strayText(repo: string, s: StrayCommits): string {
+  const n = s.commits.length;
+  const named = s.commits.slice(0, 5).map((c) => `${c.sha.slice(0, 12)} ${c.message.slice(0, 100)}`);
+  return (
+    `${repo}: ${n} commit${n === 1 ? '' : 's'} on ${s.from.slice(0, 200)} ${n === 1 ? 'is' : 'are'} not on the run ` +
+    `branch and not merged; saved on ${s.branch} (${named.join(', ')}${n > 5 ? `, … ${n - 5} more` : ''})`
+  );
 }
 
 /** A run's clone step (task VM-952): what {@link RunExecutorOptions.cloneStep} gets. */
@@ -4882,6 +5453,8 @@ interface KeptSession {
   env: Record<string, string>;
   /** The run's repos (releasing the session dir, task 493). */
   repos: RunStart['repos'];
+  /** Its last push failed for `ended.repos` (VM-2869): what a salvage needs once the run ends while idle. */
+  unsaved?: RunState;
 }
 
 /** An idle run's kept session on disk (task VM-288): `<runStateDir>/kept/<id>.json`, never secrets. */
@@ -4895,6 +5468,7 @@ interface KeptState {
 const KEPT_SESSION_TTL_MS = 14 * 24 * 3600_000;
 
 export interface WorkspaceShellEnd {
+  /** The terminal branch, and a `strayBranch` for commits made outside it (VM-2891; the master does not merge those). */
   pushed: { repo: string; branch: string; commits: number }[];
   errors: string[];
   /** Not over: the commit or a push failed, the checkout is kept for another try (VM-2274, VM-2300). */
@@ -4928,10 +5502,17 @@ interface TerminalState {
 interface RunState {
   run: Pick<RunStart, 'id' | 'project_id' | 'project_slug' | 'branch' | 'repos' | 'git_identity'> & {
     memory_mb: number;
+    /** Whether it is a host run (VM-2494); state files of older nodes do not say. */
+    host?: boolean;
   } & Partial<Pick<RunStart, 'provider' | 'network'>>;
   ws: PreparedWorkspace;
   /** Set while the run's Docker container runs and could be re-adopted by a later node process (VM-1661). */
   adopt?: AdoptState;
+  /**
+   * The run ended here, or went idle (VM-2869), with work that is not pushed (VM-2283). `wip`: uncommitted changes are
+   * saved too (the end did not go its normal way); `repos`: only these are left to push.
+   */
+  ended?: { wip: boolean; repos?: string[] };
 }
 
 /**
@@ -4967,9 +5548,29 @@ export interface AdoptState {
   /** A time limit changed by `run.control` (task 184); undefined = the run's own. */
   maxRunMinutes?: number | null;
   warnSent?: boolean;
+  /** What the session waits for between its turns (VM-2287); absent in a record of an older node. */
+  waits?: AdoptWaits;
+  /** The owner's pause and changed limits (`run.control`, VM-2287) and those of the load shedder (VM-1048). */
+  control?: Pick<RunControlState, 'paused_at' | 'cpus' | 'memory_mb'>;
+  shed?: { from: number; to: number };
   /** Docker-in-run: the proxy a re-adopting process starts again on the same socket path. */
   docker?: AdoptDocker;
+  /** The run was stopped while the node process that was taking it over stopped too (VM-2284); `keep`: a takeover. */
+  stop?: { reason: string; keep?: boolean };
   savedAt: string;
+}
+
+/** The part of a session's live input a later node process cannot learn from its further output (VM-2287). */
+interface AdoptWaits {
+  /** Background jobs still running by their starting call's id, the planned wake-up (ms) and what bounds the hold. */
+  jobs: [id: string, job: { taskId?: string; command?: string; agent?: boolean }][];
+  wakeAt?: number;
+  agentEndedAt?: number;
+  summarized?: boolean;
+  /** Its stdin was closed after a result. */
+  closed?: boolean;
+  /** Every message was answered, but it was in a turn it started itself (a wake-up, a job's notification). */
+  turn?: boolean;
 }
 
 /** A run's Docker socket proxy settings (task 97), kept for re-adoption (VM-1661). */
@@ -5012,10 +5613,40 @@ export interface SalvagedTerminal extends WorkspaceShellEnd {
   project_id: string;
 }
 
+/** A runtime that does not answer at the node's start (VM-2494) is asked every 5 s for 10 min: Docker Desktop is slow. */
+const CLEAN_UP_RETRY = { every: 5_000, tries: 120 };
+
+/** One runtime's part of the clean-up at start (VM-2494). */
+interface CleanUpPart {
+  runtime: Runtime;
+  host: boolean;
+  /** It answered: its orphans are gone and `running` is known. */
+  done: boolean;
+  /** Runs with a running session there; null when it could not be listed. */
+  running: string[] | null;
+  error?: string;
+}
+
+/** What the previous node process left (VM-2494), until every runtime answered or the tries ended. */
+interface StartCleanUp {
+  /** When it began (ms): sessions started later belong to this process. */
+  since: number;
+  tries: number;
+  parts: CleanUpPart[];
+  /** Its open workspace terminals (task 498): their work is committed and pushed. */
+  terminals: TerminalState[];
+  /** Runs with a state file nobody has looked at yet. */
+  runs: Set<string>;
+  /** Host runs salvaged while Docker did not answer. */
+  early: Set<string>;
+}
+
 /** How long a terminal whose salvage fails is kept (VM-2274), as long as the master lets a lost run be salvaged. */
 const SALVAGE_KEEP_MS = 7 * 24 * 60 * 60_000;
 /** When a kept terminal is tried again: soon after its first failure (its container may have died), then hourly. */
 const KEPT_TERMINAL_RETRY_MS = [60_000, 3600_000] as const;
+/** git's or the git proxy's refusal of a push that would drop commits the remote branch has. */
+const NON_FAST_FORWARD = /non-fast-forward|\(fetch first\)/;
 const TERMINAL_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 /** Push attempts of a salvaged terminal while the master is unreachable. */
 const SALVAGE_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
@@ -5108,8 +5739,13 @@ export function autoCommitArgv(
 function tallyEvent(t: Tally, ev: AgentEvent): void {
   if (ev.kind === 'result') {
     t.result = ev.ok;
-    if (ev.ok) t.interrupted = false;
-  } else if (ev.kind === 'limit') t.limit = ev.message;
+    t.working = false;
+    if (ev.ok) {
+      t.interrupted = false;
+      delete t.limit;
+    }
+  } else if (ev.kind === 'text' || ev.kind === 'tool') t.working = true;
+  else if (ev.kind === 'limit') t.limit = ev.message;
   else if (ev.kind === 'error') {
     t.error = ev.message;
     if (ev.reason === 'auth') t.auth = true;
@@ -5144,6 +5780,27 @@ export function stderrForReason(tail: string | undefined): string {
   return text.length > 600 ? `…${text.slice(-599)}` : text;
 }
 
+/** The session died on a signal, or nobody knows how, before the agent gave its final result (VM-2285). */
+function diedWithoutResult(exit: Pick<RuntimeExit, 'exitCode'>, t: Tally): boolean {
+  return (exit.exitCode === null || exit.exitCode > 128) && (t.result === undefined || t.working === true) && !t.limit;
+}
+
+/** Exit codes of a session killed from outside: SIGKILL, SIGTERM and Docker's 255 for a container a power cut ended. */
+const OUTSIDE_EXITS: ReadonlySet<number | null> = new Set([null, 137, 143, 255]);
+
+/**
+ * Whether a session that nobody stopped was cut off (VM-2285): its machine or Docker went down, or it was killed from
+ * outside. A work run only before its agent's final result; an interactive one has a result per turn and never ends.
+ */
+export function cutOff(
+  exit: Pick<RuntimeExit, 'exitCode' | 'oom'> & Partial<Pick<RuntimeExit, 'pids'>>,
+  t: Tally,
+  interactive: boolean,
+): boolean {
+  if (!OUTSIDE_EXITS.has(exit.exitCode) || exit.oom || exit.pids?.refused || t.limit || t.auth) return false;
+  return interactive || diedWithoutResult(exit, t);
+}
+
 /** The run's outcome from the container exit and what the adapter saw. */
 export function outcomeOf(
   exit: Pick<RuntimeExit, 'exitCode' | 'killed' | 'oom' | 'pids' | 'stderrTail'>,
@@ -5167,7 +5824,9 @@ export function outcomeOf(
     t.error ??
     (t.result === false
       ? 'the agent reported a failed result'
-      : `exit code ${exit.exitCode}${signal ? ` (${signal})` : ''}`);
+      : exit.exitCode === null
+        ? 'the session was cut off: it left no exit code'
+        : `exit code ${exit.exitCode}${signal ? ` (${signal})` : ''}`);
   // The pids limit refused a process or thread (VM-758): Node and other runtimes abort when they cannot start a
   // thread, so the limit is the likely cause, named with its config key.
   const pids = exit.pids && exit.pids.refused > 0 ? exit.pids : undefined;
@@ -5571,6 +6230,35 @@ function holdUntil(input: NonNullable<ActiveRun['input']>, now: number): number 
     input.wakeAt !== undefined && input.wakeAt > now ? input.wakeAt + WAKE_SLACK_MS : 0,
     input.jobs.size > 0 && input.holdMs > 0 ? now + input.holdMs : 0,
   );
+}
+
+/** What the next node process must know about a session's input (VM-2287). */
+function adoptWaits(input: NonNullable<ActiveRun['input']>, entry: ActiveRun): AdoptWaits {
+  const answered = input.results > 0 && input.results >= input.written;
+  // After a result a work session holds or its stdin is closed with the exit timer armed; neither = it works again.
+  const turn = !entry.interactive && answered && !(input.open ? input.holding : entry.leftover);
+  return {
+    jobs: [...input.jobs].map(([id, job]) => [id, { ...job }]),
+    ...(input.wakeAt !== undefined ? { wakeAt: input.wakeAt } : {}),
+    ...(input.agentEndedAt !== undefined ? { agentEndedAt: input.agentEndedAt } : {}),
+    ...(input.summarized ? { summarized: true } : {}),
+    ...(input.open ? {} : { closed: true }),
+    ...(turn ? { turn: true } : {}),
+  };
+}
+
+/**
+ * The saved waits as live input again (VM-2287). A wake-up that came while no node process ran counts as due now: the
+ * turn it started follows in the output still to be read.
+ */
+function restoredWaits(waits: AdoptWaits | undefined, now: number): Partial<NonNullable<ActiveRun['input']>> {
+  if (!waits) return {};
+  return {
+    jobs: new Map(waits.jobs),
+    ...(waits.wakeAt !== undefined ? { wakeAt: Math.max(waits.wakeAt, now + 1) } : {}),
+    ...(waits.agentEndedAt !== undefined ? { agentEndedAt: waits.agentEndedAt } : {}),
+    ...(waits.summarized ? { summarized: true } : {}),
+  };
 }
 
 /** The message a graceful stop sends to a waiting session (VM-213). */

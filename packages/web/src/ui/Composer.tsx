@@ -9,6 +9,8 @@
 import { Loader2, Plus, Send, Square } from 'lucide-react';
 import { PHONE_QUERY, useMediaQuery } from './media.js';
 import {
+  createContext,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -17,11 +19,13 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { AttachButtons, AttachmentTray, DropOverlay, type ComposerAttachments } from './Attachments.js';
 import { useComposerKeys } from './composerKeys.js';
 import { filterSlash, pickAction, slashQuery, type SlashCommand } from './slash.js';
 import { ErrorLine } from './kit.js';
+import { isImeKey } from './ime.js';
 
 export interface ComposerProps {
   value: string;
@@ -35,10 +39,16 @@ export interface ComposerProps {
   label?: string;
   /** Accessible name of the send button. */
   sendLabel?: string;
+  /** What sending does, in the send button's tooltip instead of its key. */
+  sendTitle?: string | undefined;
+  /** The textarea, for a button elsewhere on the page that puts the caret into it. */
+  areaRef?: RefObject<HTMLTextAreaElement | null> | undefined;
   maxLength?: number;
   rows?: number;
   /** Ended (a closed chat): no input, no pickers, no hint. */
   closed?: boolean;
+  /** The message goes into a session that runs now: an archived or done project still takes it (VM-2716). */
+  running?: boolean;
   /** Sending or the session is starting: the message waits, the pickers too. */
   busy?: boolean;
   /** Accent border also without focus (steer and takeover, DESIGN `SteerInput`). */
@@ -52,8 +62,8 @@ export interface ComposerProps {
   /** The send-keys and paste/drop hint (default on); simple mode's chat leaves it out (VM-2203), the note stays. */
   keysHint?: boolean;
   /**
-   * From `lg` the hint line stays on one line (VM-1235): the key hint is cut (the full text in its title), the note
-   * keeps its words. A full-height tool (the run page) gives that row to its transcript.
+   * From `lg` the hint line stays on one line (VM-1235) and holds the note or, without one, the key hint, never both
+   * (VM-2743; the title has the full text). A full-height tool (the run page) gives that row to its transcript.
    */
   oneLineHint?: boolean;
   /**
@@ -129,26 +139,40 @@ export function sendOnce(holdMs = 1500, now: () => number = Date.now) {
   };
 }
 
+/** Whether a press lands on a button (or its icon); fields and selects need the press's own default. */
+export function tapsButton(target: unknown): boolean {
+  return Boolean((target as Partial<Element> | null)?.closest?.('button'));
+}
+
 /** The composer's hint line: an optional note, the send keys and — with attachments — paste/drop. */
 export function composerHint(keysHint: string, attachments: boolean): string {
   return attachments ? `${keysHint} · paste or drop images and files` : keysHint;
 }
+
+/**
+ * Why nothing can be written in the composers below (a project in the trash, VM-2600; archived or done, VM-2716): closed,
+ * with this text in them. `exceptRunning`: a session that still runs goes on taking messages.
+ */
+export const ComposersClosed = createContext<{ text: string; exceptRunning: boolean } | null>(null);
 
 export function Composer({
   value,
   onChange,
   onSend,
   att,
-  placeholder,
+  placeholder: ownPlaceholder,
   label = 'Message',
   sendLabel = 'Send',
+  sendTitle,
+  areaRef,
   maxLength = 20_000,
   rows = 2,
-  closed = false,
+  closed: ownClosed = false,
+  running = false,
   busy = false,
   accent = false,
   left,
-  right,
+  right: ownRight,
   note,
   keysHint = true,
   oneLineHint = false,
@@ -160,7 +184,13 @@ export function Composer({
   commands,
   onCommand,
 }: ComposerProps) {
-  const area = useRef<HTMLTextAreaElement>(null);
+  const closedHere = useContext(ComposersClosed);
+  const closedFor = closedHere && !(running && closedHere.exceptRunning) ? closedHere.text : null;
+  const closed = ownClosed || closedFor !== null;
+  const placeholder = closedFor ?? ownPlaceholder;
+  const right = closedFor === null ? ownRight : null;
+  const ownArea = useRef<HTMLTextAreaElement>(null);
+  const area = areaRef ?? ownArea;
   const ready = composerReady({ text: value, att, busy, closed });
   // One send per message (task VM-299): Enter + click or a double click arrive before the parent re-renders with
   // `busy` or a cleared text, so `ready` is stale for the second one. The lock clears when the text or `busy` changes
@@ -189,7 +219,7 @@ export function Composer({
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (menuOpen) {
-      const action = slashKey({ ...e, isComposing: e.nativeEvent.isComposing }, matches.length, active);
+      const action = slashKey({ ...e, isComposing: isImeKey(e) }, matches.length, active);
       if (action) {
         e.preventDefault();
         if (action === 'pick') pick(matches[Math.min(active, matches.length - 1)]!);
@@ -212,12 +242,22 @@ export function Composer({
     }
   };
   const pickers = att && !closed;
+  // Safari focuses no button that is tapped but takes the focus from the text, which folds a phone's empty box and
+  // removes the button before its click (VM-2712): the text keeps the focus instead, as with the + button.
+  const keepText = (e: MouseEvent) => {
+    focusText(e);
+    if (phone && tapsButton(e.target) && document.activeElement === area.current) e.preventDefault();
+  };
   // Phones (VM-1632, design VM-1598 §5): one 56 px line (+ · text · send) until the composer is used; then the full
   // box with attach, image and the toolbar's chips. No hint line on phones.
   const phone = useMediaQuery(PHONE_QUERY);
   const [focused, setFocused] = useState(false);
   const compact =
-    phone && !focused && !value.trim() && !menuOpen && !(att && (att.drafts.length > 0 || att.busy || att.problem));
+    phone &&
+    !focused &&
+    !value.trim() &&
+    !menuOpen &&
+    !(att && (att.drafts.length > 0 || att.busy || att.problem || att.error));
   return (
     <form
       className={`relative flex flex-col gap-1.5 ${className}`}
@@ -278,7 +318,7 @@ export function Composer({
         />
         <div
           className={`flex shrink-0 items-center gap-1 ${compact ? 'pr-1.5' : 'min-w-0 px-1.5 pb-1.5'}`}
-          onMouseDown={focusText}
+          onMouseDown={keepText}
         >
           {pickers && !compact ? <AttachButtons att={att} disabled={busy} bare /> : null}
           {/* Phones: the pickers, the model chip and send fill the bar; context info stays desktop-only. */}
@@ -305,7 +345,9 @@ export function Composer({
           <button
             type="submit"
             aria-label={sendLabel}
-            title={closed ? undefined : `${sendLabel} (${keys.mode === 'enter' ? 'Enter' : 'Ctrl+Enter'})`}
+            title={
+              closed ? undefined : (sendTitle ?? `${sendLabel} (${keys.mode === 'enter' ? 'Enter' : 'Ctrl+Enter'})`)
+            }
             disabled={!ready}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2 disabled:cursor-not-allowed disabled:opacity-40 max-md:h-11 max-md:w-11"
           >
@@ -326,14 +368,7 @@ export function Composer({
           title={`${typeof note === 'string' ? `${note} · ` : ''}${composerHint(keys.hint, Boolean(pickers))}`}
           className="px-1 text-center text-[11px] text-tx3 max-md:hidden lg:flex lg:min-w-0 lg:justify-center lg:whitespace-nowrap"
         >
-          {note ? (
-            <span className="lg:max-w-full lg:shrink-0 lg:whitespace-normal">
-              {note}
-              {/* No-break spaces: a flex item drops its trailing space. */}
-              {'\u00a0·\u00a0'}
-            </span>
-          ) : null}
-          <span className="lg:min-w-0 lg:truncate">{composerHint(keys.hint, Boolean(pickers))}</span>
+          <span className="lg:min-w-0 lg:truncate">{note ?? composerHint(keys.hint, Boolean(pickers))}</span>
         </p>
       ) : (
         <p className="px-1 text-center text-[11px] text-tx3 max-md:hidden">

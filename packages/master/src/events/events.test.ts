@@ -1,5 +1,6 @@
 import type { EventEnvelope } from '@vibem/shared';
-import type { FastifyInstance } from 'fastify';
+import websocket from '@fastify/websocket';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
@@ -12,7 +13,7 @@ import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { loadEnv } from '../env.js';
 import { EventBus, matches } from './bus.js';
-import { WS_CLOSE } from './ws.js';
+import { registerEventsWs, WS_CLOSE } from './ws.js';
 
 let mdb: MasterDatabase;
 let bus: EventBus;
@@ -227,6 +228,32 @@ describe('WebSocket /events', () => {
     const seqs = resumed.map((e) => e.seq);
     expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
     expect(seqs[0]).toBeGreaterThan(lastSeq);
+  });
+
+  it('says it is alive at the start and with every ping, only when asked (VM-2728)', async () => {
+    const pinged = Fastify();
+    await pinged.register(websocket);
+    pinged.addHook('onRequest', async (request) => {
+      request.principal = { grant: { kind: 'owner' } } as never;
+    });
+    registerEventsWs(pinged, {
+      bus,
+      repos: mdb.repos,
+      logins: { watch: () => () => true } as never,
+      pingIntervalMs: 20,
+    });
+    const port = await listenOnTestPort((p) => pinged.listen({ port: p, host: '127.0.0.1' }));
+    base = `ws://127.0.0.1:${port}/events`;
+    try {
+      const asked = await connect('?alive=1&topics=task', '');
+      const plain = await connect('?topics=task', '');
+      expect((await asked.until(3)).slice(0, 3)).toEqual([{ type: 'alive' }, { type: 'alive' }, { type: 'alive' }]);
+      bus.publish({ type: 'task.created', actor: 'owner' });
+      expect((await plain.until(1)).map((e) => e.type)).toEqual(['task.created']);
+    } finally {
+      for (const ws of open.splice(0)) ws.terminate();
+      await pinged.close();
+    }
   });
 
   it('confines run and project-controller tokens to their project', async () => {

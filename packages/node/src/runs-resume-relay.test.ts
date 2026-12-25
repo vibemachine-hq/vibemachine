@@ -9,6 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { PassThrough } from 'node:stream';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type {
   NodeRunExitMessage,
@@ -56,12 +57,15 @@ const run = (): RunStart => ({
 
 function recorder() {
   const lines: string[] = [];
+  /** Per session event: whether the node marked it as a new CLI process (VM-2329). */
+  const newProcess: boolean[] = [];
   const steps: NodeRunStepMessage[] = [];
   const exits: NodeRunExitMessage[] = [];
   const channel: RunChannel = {
     requestSecrets: () => Promise.resolve({}),
-    runEvent: (_id, line) => {
+    runEvent: (_id, line, events) => {
       lines.push(line);
+      for (const e of events) if (e.kind === 'session') newProcess.push(e.newProcess === true);
       return Promise.resolve();
     },
     closeRun: () => Promise.resolve(),
@@ -70,7 +74,7 @@ function recorder() {
       else if (msg.type === 'run.exit') exits.push(msg);
     },
   };
-  return { channel, lines, steps, exits };
+  return { channel, lines, newProcess, steps, exits };
 }
 
 let tmp: string;
@@ -144,13 +148,14 @@ class LocalDocker implements Runtime {
     const relay = spec.stdinRelay;
     const [cmd, ...args] = relay ? relayArgv(relay.dir, cli) : cli;
     const child = spawn(cmd!, args, { stdio: ['pipe', 'pipe', 'ignore'] });
-    const lines = createInterface({ input: child.stdout });
+    // Kept until somebody reads: readline drops lines nobody iterates over yet, and Node the rest at the child's exit.
+    const out = child.stdout.pipe(new PassThrough());
     const exit = new Promise<RuntimeExit>((r) =>
       child.on('close', (code) => r({ exitCode: code ?? 137, killed: code === null })),
     );
     const handle: RuntimeHandle = {
       id: `c${this.started.length}`,
-      output: () => lines,
+      output: () => createInterface({ input: out }),
       wait: () => exit,
       stop: () => {
         child.kill('SIGKILL');
@@ -222,7 +227,7 @@ async function interruptedAfterInputClosed(stdinRelay: boolean) {
       'read -r prompt',
       print(init(), result('started')),
       'cat >/dev/null',
-      print(text('a job ended'), cut),
+      print(init(), text('a job ended'), cut),
       'exit 1',
     ].join('\n'),
     [
@@ -281,6 +286,8 @@ describe('VM-2251 a session resumed inside its run with the stdin relay', () => 
   it('control: without the relay an interrupted session reads the note it is resumed with', async () => {
     const { stdin, rec } = await interruptedAfterInputClosed(false);
     expect(stdin).toContain('interrupted in the middle of a tool call');
+    // Two turns of the first process, then the resumed one: only the first session line of each is a new process.
+    expect(rec.newProcess).toEqual([true, false, true]);
     expect(rec.exits[0]).toMatchObject({ outcome: 'succeeded' });
   });
 

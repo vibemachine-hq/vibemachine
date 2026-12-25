@@ -51,6 +51,8 @@ export interface TaskInput {
   paths?: string[];
   /** Extra checks on top of the standard verification (VM-1746). */
   verification?: string | null;
+  /** A test run for document-only work (VM-2736); null = by its type. */
+  test_verification?: boolean | null;
   /** Default: the source. */
   created_by?: string;
 }
@@ -163,6 +165,7 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             done_at: null,
             paths: input.paths ?? [],
             verification: input.verification ?? null,
+            test_verification: input.test_verification ?? null,
           })
           .returning()
           .get();
@@ -304,6 +307,10 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
     update(id: string, patch: TaskUpdate): Task | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
+      // Only a cancelled task doubles another (VM-2826): any other status drops the link in the same version.
+      if (values.status !== undefined && values.status !== 'cancelled') values.duplicate_of = null;
+      // Whoever took it or ended it: a run profile keeps only a ready task from starting (VM-2497).
+      if (values.status !== undefined && values.status !== 'ready') values.run_wait = null;
       const row = db
         .update(tasks)
         .set({ ...values, ...bump(), updated_at: now() })
@@ -376,6 +383,11 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
     /** Tasks filed for `id` (VM-225: research tasks answering it). */
     filedFor(id: string): Task[] {
       return db.select().from(tasks).where(eq(tasks.for_task_id, id)).all().map(toTask);
+    },
+
+    /** Tasks cancelled as a duplicate of `id` (VM-2826). */
+    duplicatesOf(id: string): Task[] {
+      return db.select().from(tasks).where(eq(tasks.duplicate_of, id)).all().map(toTask);
     },
 
     /** Subtasks keep existing with `parent_id = null`. The key number is not reused. */

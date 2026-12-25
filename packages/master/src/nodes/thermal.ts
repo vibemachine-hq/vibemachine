@@ -3,8 +3,9 @@
  * `capacity.max_temp_c` or Pi "throttled now") and lowers the CPU quota of its running containers. On every heartbeat
  * the monitor checks the node; when it turns hot, each running docker run on it gets half its CPU limit (at least
  * {@link THERMAL_MIN_CPUS}) through the normal run control (`run.control`, actor `thermal`); once the node is
- * {@link THERMAL_HYSTERESIS_C} °C below its limit and not throttled, the runs get their limits back. Each episode is
- * one `node.thermal` event. Host runs have no live limits and are left alone.
+ * {@link THERMAL_HYSTERESIS_C} °C below its limit and not throttled, the runs get their limits back. The limit to give
+ * back is stored on the run (`runs.thermal_cpus`, VM-2388), so an episode goes on after a master restart. Each episode
+ * is one `node.thermal` event. Host runs have no live limits and are left alone.
  */
 import {
   nodeSetting,
@@ -54,6 +55,8 @@ export function thermalState(
 export class NodeThermalMonitor {
   /** Hot nodes → the runs throttled in this episode with the CPU limit to restore. */
   private readonly hot = new Map<string, Map<string, number>>();
+  /** Nodes whose episode from before this process started was looked up. */
+  private readonly resumed = new Set<string>();
 
   constructor(private readonly opts: ThermalMonitorOptions) {}
 
@@ -64,10 +67,22 @@ export class NodeThermalMonitor {
 
   /** Called with every heartbeat; resolves when the control messages went out (tests await it). */
   async onHeartbeat(node: Node, hb: NodeHeartbeat): Promise<void> {
+    this.resume(node.id);
     const episode = this.hot.get(node.id);
     const state = thermalState(node, hb, episode !== undefined);
     if (state === 'hot') await this.cool(node, hb, episode);
     else if (state === 'cool' && episode) await this.restore(node, hb, episode);
+  }
+
+  /** Once per node and process: runs still lowered by the previous process mean its episode is not over (VM-2388). */
+  private resume(nodeId: string): void {
+    if (this.resumed.has(nodeId)) return;
+    this.resumed.add(nodeId);
+    const limits = this.opts.repos.runs.thermalLimits(nodeId);
+    if (limits.size === 0) return;
+    // Without a live limit the lowering never reached the run: it counts as not throttled yet.
+    for (const run of this.running(nodeId)) if (run.control?.cpus == null) limits.delete(run.id);
+    if (limits.size > 0) this.hot.set(nodeId, limits);
   }
 
   private running(nodeId: string): Run[] {
@@ -82,17 +97,26 @@ export class NodeThermalMonitor {
     const throttled = episode ?? new Map<string, number>();
     this.hot.set(node.id, throttled);
     const lowered: string[] = [];
+    const stored = this.opts.repos.runs.thermalLimits(node.id);
     for (const run of this.running(node.id)) {
       if (throttled.has(run.id)) continue;
       const cpus = run.control?.cpus ?? run.resources?.limits.cpus;
       if (!cpus) continue;
+      const before = stored.get(run.id);
+      if (before !== undefined && cpus === thermalCpus(before)) {
+        // Still lowered: giving its limit back failed after the last episode. Never halve it twice.
+        throttled.set(run.id, before);
+        continue;
+      }
       const target = thermalCpus(cpus);
       throttled.set(run.id, cpus);
       if (target >= cpus) continue;
+      this.opts.repos.runs.setThermalLimit(run.id, cpus);
       try {
         await this.opts.control(run, { action: 'limits', cpus: target }, 'thermal');
         lowered.push(`${run.id} ${cpus}→${target} CPUs`);
       } catch (err) {
+        this.opts.repos.runs.setThermalLimit(run.id, null);
         this.opts.onError?.(err);
       }
     }
@@ -115,9 +139,13 @@ export class NodeThermalMonitor {
     for (const [runId, cpus] of episode) {
       const run = running.get(runId);
       // Ended runs need nothing; one whose limit the owner changed meanwhile keeps the owner's value.
-      if (!run || run.control?.cpus !== thermalCpus(cpus)) continue;
+      if (!run || run.control?.cpus !== thermalCpus(cpus)) {
+        this.opts.repos.runs.setThermalLimit(runId, null);
+        continue;
+      }
       try {
         await this.opts.control(run, { action: 'limits', cpus }, 'thermal');
+        this.opts.repos.runs.setThermalLimit(runId, null);
         restored.push(`${run.id} ${cpus} CPUs`);
       } catch (err) {
         this.opts.onError?.(err);

@@ -11,16 +11,25 @@ import {
   cleanStep,
   conditionsText,
   defaultRerunStep,
+  draftAfterSave,
   draftFromDoc,
+  draftJson,
   draftOf,
   headersText,
   isActiveRun,
   kvText,
+  lineProblems,
+  linesProblem,
+  bodyHelp,
+  bodyText,
+  parseBody,
+  linesText,
   moveItem,
   newStep,
   runTriggerTask,
   targetEntity,
   parseConditions,
+  parseDraftJson,
   parseHeaders,
   parseKv,
   pathLabel,
@@ -33,12 +42,19 @@ import {
   saveBody,
   stepSummary,
   targetKind,
+  mergeNewer,
+  newTrigger,
+  openClashes,
+  rebaseDraft,
   triggerText,
   viewOf,
   withTargetKind,
   yamlDoc,
   yamlErrorParts,
   type Draft,
+  changedCount,
+  rulesText,
+  varsText,
 } from './model.js';
 
 const pipeline: Pipeline = {
@@ -128,6 +144,30 @@ describe('pipelines page model (VM-990)', () => {
     });
   });
 
+  it('keeps empty values the user wrote: env, headers, JSON body, workflow inputs, conditions (VM-2582)', () => {
+    const steps = [
+      { name: 'a', target: { node: {} }, run: 'x', env: { DEBUG: '', MODE: 'fast' } },
+      { name: 'b', target: { node: {} }, run: 'x', env: parseKv('ONLY=') },
+      {
+        name: 'c',
+        target: {
+          http: { method: 'POST', url: 'https://x.example.com', headers: { 'X-A': '' }, body: { note: '', tags: [] } },
+        },
+      },
+      { name: 'd', target: { http: { url: 'https://x.example.com', body: {} } } },
+      { name: 'e', target: { git: { action: 'run_ci', workflow: 'ci.yml', ref: 'main', inputs: { tag: '' } } } },
+    ] as PipelineStep[];
+    const rules = { if: { 'data.label': '', 'data.to': ['', 'done'] } };
+    const d = { ...draftOf(pipeline), steps, rollback_steps: [steps[0]!], rules };
+    const body = saveBody(d);
+    expect(body.steps).toEqual(steps);
+    expect(body.rollback_steps).toEqual([steps[0]]);
+    expect(body.rules).toEqual(rules);
+    // The YAML view keeps them too, and adding or removing an empty variable is an edit.
+    expect(sameDraft(draftFromDoc(JSON.parse(JSON.stringify(yamlDoc(d))), false), d)).toBe(true);
+    expect(sameDraft({ ...d, steps: [{ ...steps[0]!, env: { MODE: 'fast' } }, ...steps.slice(1)] }, d)).toBe(false);
+  });
+
   it('switches a step’s target, keeping the command between command targets', () => {
     const s: PipelineStep = { name: 'a', target: { node: {} }, run: 'make' };
     expect(withTargetKind(s, 'ssh')).toEqual({ name: 'a', target: { ssh: { host: '' } }, run: 'make' });
@@ -174,7 +214,85 @@ describe('pipelines page model (VM-990)', () => {
     expect(conditionsText(c)).toBe('data.to = verified, done\ndata.n = 3\ndata.ok = true\ndata.x = null');
   });
 
+  it('a variable with several lines survives an edit of another one (VM-2617)', () => {
+    const env = { CERT: '-----BEGIN-----\nabc="x"\\y\n-----END-----\n', B: '2' };
+    const text = kvText(env);
+    expect(text.split('\n')).toHaveLength(2);
+    expect(parseKv(text)).toEqual(env);
+    expect(parseKv(`${text}1\nC=3`)).toEqual({ ...env, B: '21', C: '3' });
+    // Every value reads back as it was, also one that looks quoted; ordinary quotes stay part of the value.
+    for (const v of ['"a"', '"a\\nb"', ' "a\\nb"', '"\\"a\\\\nb\\""', '"', '', 'a\r\nb', '\n', '{"a":"\\n"}'])
+      expect(parseKv(kvText({ A: v }))).toEqual({ A: v });
+    expect(kvText({ A: '"a"' })).toBe('A="a"');
+  });
+
+  it('an edit of one condition keeps the texts of the others (VM-2616)', () => {
+    const cond = { 'data.title': 'done, but slow', 'data.key': '42', 'data.error': '' };
+    expect(parseConditions(`${conditionsText(cond)}\ndata.n = 3`)).toEqual({ ...cond, 'data.n': 3 });
+  });
+
+  it('keeps a condition value as typed when a number would change it (VM-2617)', () => {
+    expect(parseConditions('data.v = 2.05\ndata.w = 2.10\ndata.n = 0042\ndata.sha = 0042ab, 7')).toEqual({
+      'data.v': 2.05,
+      'data.w': '2.10',
+      'data.n': '0042',
+      'data.sha': ['0042ab', 7],
+    });
+    let text = '';
+    for (const c of 'data.version = 2.05') text = linesText(parseConditions(text + c), conditionsText);
+    expect(text).toBe('data.version = 2.05');
+  });
+
+  it('a JSON object body stays JSON as it is typed, other bodies are text and say so (VM-2686)', () => {
+    const typedText = `${bodyText({ text: 'deployed' })} `;
+    const body = parseBody(typedText);
+    expect(body).toEqual({ text: 'deployed' });
+    expect(bodyText(body)).toBe(typedText);
+    expect(JSON.stringify(body)).toBe('{"text":"deployed"}');
+    expect(bodyHelp(body, {})).toBe('Sent as application/json.');
+    expect(bodyHelp(body, { 'Content-Type': 'application/vnd.x+json' })).toContain('your Content-Type');
+    for (const t of ['', 'hello', '{"a":', '[1]', '"a"', 'null', '{"n": {{vars.N}}}', '{"id": 12345678901234567890}'])
+      expect(parseBody(t)).toBe(t);
+    expect(bodyHelp('hello', undefined)).toContain('Sent as text, not as application/json');
+    expect(bodyHelp('a=1', { 'content-type': 'application/x-www-form-urlencoded' })).toContain('your Content-Type');
+  });
+
+  it('names the first line it cannot read and keeps the typed text (VM-2580)', () => {
+    expect(linesProblem(parseConditions('data.branch: main'))).toMatch(/^Line 1: write path = value/);
+    expect(linesProblem(parseConditions('data.to = done\n\ndata.n ='))).toMatch(/^Line 3: data.n needs a value/);
+    expect(linesProblem(parseConditions('data.to = a,'))).toMatch(/needs a value/);
+    expect(linesProblem(parseKv('A=1\nREGION eu-west-1'))).toBe('Line 2: write KEY=value');
+    expect(linesProblem(parseKv('=v'))).toBe('Line 1: write KEY=value');
+    expect(linesProblem(parseHeaders('Accept json'))).toBe('Line 1: write Name: value');
+    expect(linesProblem(parseKv('A=1\n\nB=\n'))).toBeNull();
+    expect(linesProblem({ A: '1' })).toBeNull();
+    expect(linesProblem(undefined)).toBeNull();
+    expect(linesText(parseKv('A=1\nREGION eu'), kvText)).toBe('A=1\nREGION eu');
+    expect(linesText({ A: '1' }, kvText)).toBe('A=1');
+  });
+
+  it('a draft lists its unreadable lines, also of steps, and counts as edited (VM-2580)', () => {
+    const d = draftOf(pipeline);
+    expect(lineProblems(d)).toEqual([]);
+    const bad = {
+      ...d,
+      vars: parseKv(`${kvText(d.vars)}\nREGION eu`),
+      rules: { ...d.rules, if: parseConditions('data.branch: main') as never },
+      steps: d.steps.map((s, i) => (i === 0 ? { ...s, env: parseKv('nope') } : s)),
+    };
+    expect(sameDraft(bad, d)).toBe(false);
+    expect(lineProblems(bad)).toEqual([
+      'Conditions, line 1: write path = value (e.g. data.branch = main)',
+      expect.stringMatching(/^Variables, line \d+: write KEY=value$/),
+      `Step ${d.steps[0]!.name}: Env, line 1: write KEY=value`,
+    ]);
+    // The problem moves with its step.
+    expect(lineProblems({ ...bad, steps: moveItem(bad.steps, 0, 1) })).toHaveLength(3);
+  });
+
   it('summarises triggers and steps in one line', () => {
+    // A new task trigger fires for every finished task, not only those with owner review (VM-2603).
+    expect(newTrigger('task')).toEqual({ type: 'task', to: 'done' });
     expect(triggerText({ type: 'merge', repo: 'web' })).toBe('merge into web');
     expect(triggerText({ type: 'task', to: 'verified', labels: ['deploy'] })).toBe('task verified [deploy]');
     expect(triggerText({ type: 'tag', pattern: 'v*' })).toBe('tag v*');
@@ -419,5 +537,84 @@ describe('entity values of a run and its steps (VM-2162)', () => {
       null,
     );
     expect(targetEntity(undefined, nodes, integrations)).toBeNull();
+  });
+});
+
+it('a kept draft comes back with its lines as typed, unreadable ones too (VM-2685)', () => {
+  const draft: Draft = {
+    ...draftOf(pipeline),
+    vars: parseKv('A=1\n\nbroken line'),
+    rules: { if: parseConditions('data.branch = main') as Draft['rules']['if'] },
+  };
+  const { draft: back } = parseDraftJson(draftJson({ draft })) as { draft: Draft };
+  expect(back.vars).toEqual({ A: '1' });
+  expect(linesText(back.vars, kvText)).toBe('A=1\n\nbroken line');
+  expect(lineProblems(back)).toEqual(lineProblems(draft));
+  expect(lineProblems(back)).toHaveLength(1);
+  expect(saveBody(back)).toEqual(saveBody(draft));
+  const clean = draftOf(pipeline);
+  expect(sameDraft(parseDraftJson(draftJson(clean)) as Draft, clean)).toBe(true);
+});
+
+describe('what changed, and the folded sections in one line (VM-2783)', () => {
+  it('counts the changed fields; an unreadable line is a change too', () => {
+    const saved = blankDraft(false);
+    expect(changedCount({ ...saved }, saved)).toBe(0);
+    expect(changedCount({ ...saved, name: 'x', approval: true }, saved)).toBe(2);
+    expect(changedCount({ ...saved, vars: parseKv('REGION eu-west-1') }, saved)).toBe(1);
+  });
+
+  it('rules and variables read as one line', () => {
+    expect(rulesText({})).toBe('queue, at most 10 per hour');
+    expect(rulesText({ concurrency: 'replace', max_per_hour: 3, if: { 'data.branch': 'main' } })).toBe(
+      'replace, at most 3 per hour, 1 condition',
+    );
+    expect(varsText({ vars: {}, secrets: [] })).toBe('none');
+    expect(varsText({ vars: { A: '1', B: '2' }, secrets: [{ env: 'K', secret: 'k' }] })).toBe('2 variables, 1 secret');
+  });
+});
+
+describe('the pipeline changed elsewhere while it is edited (VM-2596)', () => {
+  const was: Draft = { ...blankDraft(true), name: 'deploy', description: 'first' };
+  const steps = [{ ...was.steps[0]!, run: 'echo two' }];
+
+  it('a field without an edit takes the stored value, an edited one stays', () => {
+    const r = rebaseDraft({ ...was, description: 'mine' }, was, { ...was, steps });
+    expect(r.draft).toEqual({ ...was, description: 'mine', steps });
+    expect(r.newer).toEqual({ taken: ['steps'], clash: [] });
+  });
+
+  it('a field changed on both sides keeps the edit and is named, until it is the stored value', () => {
+    const is = { ...was, description: 'theirs', steps };
+    const r = rebaseDraft({ ...was, description: 'mine' }, was, is);
+    expect(r.draft.description).toBe('mine');
+    expect(r.newer).toEqual({ taken: ['steps'], clash: ['description'] });
+    expect(openClashes(r.newer, r.draft, is)).toEqual(['description']);
+    expect(openClashes(r.newer, { ...r.draft, description: 'theirs' }, is)).toEqual([]);
+    expect(rebaseDraft({ ...was, description: 'theirs' }, was, is).newer.clash).toEqual([]);
+  });
+
+  it('a line that cannot be read is an edit and stays', () => {
+    const vars = parseKv('broken line');
+    const r = rebaseDraft({ ...was, vars }, was, { ...was, vars: { A: '1' } });
+    expect(r.draft.vars).toBe(vars);
+    expect(r.newer.clash).toEqual(['vars']);
+  });
+
+  it('after a save, what was edited while it ran stays; the rest is what is stored (VM-2597)', () => {
+    const sent = { ...was, name: ' deploy ', description: 'mine' };
+    const stored = { ...was, description: 'mine' };
+    expect(draftAfterSave(sent, sent, stored)).toBe(stored);
+    expect(draftAfterSave({ ...sent, steps }, sent, stored)).toMatchObject({ description: 'mine', steps });
+    // Typed on in the field that was sent, or changed back.
+    expect(draftAfterSave({ ...sent, description: 'mine too' }, sent, stored).description).toBe('mine too');
+    expect(draftAfterSave({ ...sent, description: 'first' }, sent, stored).description).toBe('first');
+  });
+
+  it('two changes elsewhere add up', () => {
+    expect(mergeNewer({ taken: ['steps'], clash: [] }, { taken: ['vars'], clash: ['steps'] })).toEqual({
+      taken: ['vars'],
+      clash: ['steps'],
+    });
   });
 });

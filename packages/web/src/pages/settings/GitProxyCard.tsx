@@ -6,9 +6,9 @@
 import { EntityLink } from '../../ui/EntityLink.js';
 import { useQuery } from '@tanstack/react-query';
 import type { GitProxyStats } from '@vibem/shared';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 
 export const GIT_PROXY_KEY = ['system', 'git-proxy'] as const;
 
@@ -57,7 +57,7 @@ export function GitProxyCard() {
         }
       />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the git proxy" q={q} />
       ) : !s ? (
         <Note>Loading…</Note>
       ) : (

@@ -9,7 +9,7 @@ import {
   type RunStatus,
   type Usage,
 } from '@vibem/shared';
-import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { runs } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -21,6 +21,7 @@ export const EMPTY_USAGE: Usage = { input: 0, output: 0, cache_read: 0, cache_wr
 type RunRow = Omit<RunRecord, 'stamps' | 'summary'> & {
   stamps: Partial<RunStamps>;
   stop_requested?: string | null;
+  thermal_cpus?: number | null;
   summary?: string | null;
 };
 
@@ -37,11 +38,11 @@ function legacyPermissions(stamps: RunStamps): RunStamps {
 
 /**
  * Runs stored before version stamping (task 156) have `{}`: every stamp unknown. The internal `stop_requested`
- * (VM-1456) and the run's `summary` (VM-1925, read by {@link summary}) are not part of the list shape.
+ * (VM-1456) and `thermal_cpus` (VM-2388) and the run's `summary` (VM-1925, read by {@link summary}) are not part of the list shape.
  */
 const withStamps = <T extends RunRow | undefined>(row: T): T extends RunRow ? RunRecord : undefined => {
   if (!row) return undefined as never;
-  const { stop_requested: _internal, summary: _summary, ...run } = row;
+  const { stop_requested: _stop, thermal_cpus: _thermal, summary: _summary, ...run } = row;
   return { ...run, stamps: legacyPermissions({ ...EMPTY_RUN_STAMPS, ...row.stamps }) } as never;
 };
 
@@ -89,6 +90,8 @@ export interface RunListFilter {
   until?: string;
   /** Ended at or after this timestamp (VM-2012). */
   ended_since?: string;
+  /** Only runs that worked on this task (`task_ids`, VM-2736). */
+  task_id?: string;
   /** Only runs with a pending run merge (`stamps.merge_pending`, VM-2012). */
   merge_pending?: boolean;
   limit?: number;
@@ -169,6 +172,9 @@ export function runRepository({ db, newId, now }: RepoContext) {
             filter.since ? gte(runs.created_at, filter.since) : undefined,
             filter.until ? lt(runs.created_at, filter.until) : undefined,
             filter.ended_since ? gte(runs.ended_at, filter.ended_since) : undefined,
+            filter.task_id
+              ? sql`exists (select 1 from json_each(${runs.task_ids}) where json_each.value = ${filter.task_id})`
+              : undefined,
             filter.merge_pending ? sql`json_extract(${runs.stamps}, '$.merge_pending') is not null` : undefined,
           ),
         )
@@ -255,6 +261,21 @@ export function runRepository({ db, newId, now }: RepoContext) {
 
     setStopRequest(id: string, reason: string | null): void {
       db.update(runs).set({ stop_requested: reason }).where(eq(runs.id, id)).run();
+    },
+
+    /** Running runs of a node the thermal policy lowered → the CPU limit to give back (VM-2388). */
+    thermalLimits(nodeId: string): Map<string, number> {
+      const rows = db
+        .select({ id: runs.id, cpus: runs.thermal_cpus })
+        .from(runs)
+        .where(and(eq(runs.node_id, nodeId), eq(runs.status, 'running'), isNotNull(runs.thermal_cpus)))
+        .all();
+      return new Map(rows.map((r) => [r.id, r.cpus!]));
+    },
+
+    /** Set and cleared (null) without a version bump. */
+    setThermalLimit(id: string, cpus: number | null): void {
+      db.update(runs).set({ thermal_cpus: cpus }).where(eq(runs.id, id)).run();
     },
 
     /**

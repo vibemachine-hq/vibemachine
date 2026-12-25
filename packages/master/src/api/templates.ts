@@ -6,7 +6,7 @@ import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
-/** `/templates`, `/templates/:name`, `POST /projects/:id/template` (SPEC §17.14, task VM-777). */
+/** `/templates`, `/templates/:name` (PATCH: VM-2843), `POST /projects/:id/template` (SPEC §17.14, task VM-777). */
 export function registerTemplateRoutes(api: FastifyInstance, deps: RegisterDeps, templates: TemplateService): void {
   registerRoute(api, routes.listTemplates, deps, ({ query, principal }) =>
     pageList(templates.list(), query, principal, {
@@ -16,6 +16,9 @@ export function registerTemplateRoutes(api: FastifyInstance, deps: RegisterDeps,
   );
   registerRoute(api, routes.getTemplate, deps, ({ params }) => templates.get(params.name));
   registerRoute(api, routes.createTemplate, deps, ({ body, principal }) => templates.create(body, actorOf(principal)));
+  registerRoute(api, routes.updateTemplate, deps, ({ params, body, principal, ifMatch }) =>
+    templates.update(params.name, body, actorOf(principal), ifMatch),
+  );
   registerRoute(api, routes.deleteTemplate, deps, ({ params, principal }) =>
     templates.delete(params.name, actorOf(principal)),
   );

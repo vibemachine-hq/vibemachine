@@ -41,6 +41,12 @@ export interface ConfigIssue {
 
 export type ConfigValidation<T> = { ok: true; value: T } | { ok: false; errors: ConfigIssue[] };
 
+/**
+ * Records with free keys that get an explain entry of their own while they are empty (VM-2824), so a client can show the
+ * setting with its default `{}`; with entries only their leaves are listed.
+ */
+const EMPTY_RECORD_ENTRIES: ReadonlySet<string> = new Set(['gate_hooks']);
+
 /** Provenance of one leaf of the effective config (`vibem config get --effective --explain`). */
 export interface ConfigExplainEntry {
   path: string;
@@ -872,7 +878,7 @@ export const ACCOUNT_CHOICE_KEYS = ['account_order', 'account_strategy', 'accoun
 
 const ACCOUNT_WHY: Record<(typeof ACCOUNT_CHOICE_KEYS)[number], string> = {
   account_order:
-    "an account's priority (Settings › Accounts) picks among the accounts of a provider (VM-1728); set the " +
+    "an account's priority (Integrations › AI) picks among the accounts of a provider (VM-1728); set the " +
     'priorities to keep this order',
   account_strategy:
     'a run takes the usable account of the best priority, of several the one with the most headroom (VM-1728)',
@@ -1808,6 +1814,10 @@ export function resolveConfig(layers: ConfigLayers = {}): EffectiveConfig {
 
   const explain: ConfigExplainEntry[] = [];
   const walk = (node: unknown, path: string): void => {
+    if (EMPTY_RECORD_ENTRIES.has(path) && isPlainObject(node) && Object.keys(node).length === 0) {
+      explain.push({ path, value: node, source: 'default', overridden: [] });
+      return;
+    }
     if (path !== '' && !isMergeable(path, node)) {
       const hist = sources.get(path) ?? [];
       const last = hist[hist.length - 1];
@@ -1880,4 +1890,4 @@ export function pruneEmptyObjects(doc: unknown, path = ''): unknown {
   return out;
 }
 
-export { overrideAtPath, EXPLICIT_NULL, isExplicitNull, storedAsPatch } from './path.js';
+export { configPathKeys, overrideAtPath, EXPLICIT_NULL, isExplicitNull, storedAsPatch } from './path.js';

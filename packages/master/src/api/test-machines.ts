@@ -1,6 +1,7 @@
 /**
  * Test machine routes (task VM-534, SPEC §17.43): `/runs/:id/test-machines` — create, list, exec (a job), follow a
- * script and remove. Owner and run tokens; a run token only for its own run.
+ * script and remove. Owner and run tokens; a run token only for its own run. `/nodes/:id/test-machines` lists a node's
+ * machines of every run (owner and global controller, VM-2829).
  */
 import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
@@ -8,6 +9,7 @@ import type { Principal } from '../auth/routes.js';
 import { HttpError } from '../errors.js';
 import type { TestMachines } from '../runs/test-machines.js';
 import { actorOf } from './actor.js';
+import { requestAddress } from '../nodes/bootstrap-url.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /** 403 for a run token of another run (project confinement alone would let it reach its siblings' machines). */
@@ -22,6 +24,7 @@ export function registerTestMachineRoutes(api: FastifyInstance, deps: RegisterDe
     ownRun(principal, params.id);
     return tms.list(tms.run(params.id));
   });
+  registerRoute(api, routes.getNodeTestMachines, deps, ({ params }) => tms.listOnNode(params.id));
   registerRoute(api, routes.createTestMachine, deps, ({ params, body, principal }) => {
     ownRun(principal, params.id);
     return tms.create(tms.run(params.id), body, actorOf(principal));
@@ -51,7 +54,7 @@ export function registerTestMachineRoutes(api: FastifyInstance, deps: RegisterDe
   });
   registerRoute(api, routes.bootstrapTestMachine, deps, ({ params, principal, request }) => {
     ownRun(principal, params.id);
-    return tms.bootstrap(tms.run(params.id), params.tm, actorOf(principal), request.headers.host);
+    return tms.bootstrap(tms.run(params.id), params.tm, actorOf(principal), requestAddress(request));
   });
   registerRoute(api, routes.removeTestMachine, deps, ({ params, principal }) => {
     ownRun(principal, params.id);

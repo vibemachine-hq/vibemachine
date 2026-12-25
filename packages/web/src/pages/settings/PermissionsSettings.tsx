@@ -3,7 +3,8 @@
  * do, as a matrix of roles × capabilities with allow / deny / ask. One page for the global layer (`/settings/permissions`)
  * and a project's layer (`?section=permissions` in a project's settings): each cell shows the effective value and the
  * layer that decided it (shipped default, global, this project), marks values that differ from the shipped default
- * and dangerous capabilities. "Changed" lists the diff from the defaults. Edits are pending until Save, which sends one
+ * and dangerous capabilities. "Changed" lists the diff from the defaults, and the page opens on it when there is one
+ * (VM-2881). An unchanged cell is plain text that becomes a select on a click or Enter; a changed one is a select. Edits are pending until Save, which sends one
  * merge patch with If-Match; a dangerous grant answers 409 `dangerous_grant` and asks for the owner's confirmation
  * (with an optional expiry, `permissions_until`). Presets replace a role's document of this layer. The web UI is the
  * owner's session; the master refuses `permissions.*` writes from anyone else.
@@ -14,6 +15,7 @@ import {
   CAPABILITY_GROUPS,
   PERMISSION_PRESETS,
   PERMISSION_ROLES,
+  PERMISSION_VALUES,
   PRESET_LABELS,
   presetDoc,
   replaceRoleDocPatch,
@@ -25,14 +27,19 @@ import {
 } from '@vibem/shared/light';
 import type { ConfigDocument, PermissionsView, Project } from '@vibem/shared';
 import { AlertTriangle } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
+import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { fullTime, until as untilText } from '../../ui/format.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
-import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill, QueryLoadError } from '../../ui/kit.js';
+import { PROVENANCE_WORD } from '../../ui/Provenance.js';
+import { ScrollX } from '../../ui/ScrollX.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 
 type Layer = 'global' | 'project';
+type Mode = 'matrix' | 'sources' | 'changed';
 type Entry = PermissionsView['roles'][number]['entries'][number];
 /** A pending cell: a value, or null = remove this layer's exact key (inherit). */
 type Pending = Map<string, PermissionValue | null>;
@@ -84,6 +91,36 @@ interface DangerGrant {
   from: PermissionValue;
 }
 
+/** The draft scope of a layer's pending cells (VM-2588): they outlive the section, like the other settings edits. */
+export const permissionsDraftScope = (projectId: string | null) =>
+  `permissions:${projectId ? `project:${projectId}` : 'global'}`;
+
+/** Pending cells as a draft, null when there are none. */
+export const pendingToDraft = (pending: Pending): string | null => (pending.size ? JSON.stringify([...pending]) : null);
+
+/** A draft back as pending cells; whatever is no cell of the matrix (a broken draft, a capability gone) is dropped. */
+export function pendingFromDraft(text: string | null): Pending {
+  const out: Pending = new Map();
+  try {
+    const pairs: unknown = JSON.parse(text ?? '[]');
+    for (const pair of Array.isArray(pairs) ? (pairs as unknown[]) : []) {
+      if (!Array.isArray(pair)) continue;
+      const [k, value] = pair as [unknown, PermissionValue | null];
+      const [role, cap] = String(k).split(' ');
+      const known = PERMISSION_ROLES.some((r) => r === role) && CAPABILITIES.some((c) => c.id === cap);
+      if (known && (value === null || PERMISSION_VALUES.includes(value))) out.set(String(k), value);
+    }
+  } catch {
+    // A broken draft is no draft.
+  }
+  return out;
+}
+
+/** The cells still pending after a save of `sent` (VM-2597): those added or changed while it ran. */
+export function pendingAfterSave(pending: Pending, sent: Pending): Pending {
+  return new Map([...pending].filter(([k, value]) => !sent.has(k) || sent.get(k) !== value));
+}
+
 /** The merge patch of pending cells (setting a value without an expiry drops an old one; inherit drops both). */
 export function pendingPatch(
   pending: Pending,
@@ -105,12 +142,19 @@ function isDangerousGrant(err: unknown): err is ApiError {
   return err instanceof ApiError && (err.details as { reason?: string } | undefined)?.reason === 'dangerous_grant';
 }
 
+/**
+ * What the page opens on (VM-2881): the diff when a permission differs from its shipped default, else every row; also
+ * every row with kept unsaved edits, which the diff would not all show.
+ */
+export function openingMode(view: Pick<PermissionsView, 'roles'>, unsaved: number): Mode {
+  return unsaved === 0 && view.roles.some((r) => r.changed > 0) ? 'changed' : 'matrix';
+}
+
 /** Whether a cell is set by this layer's exact key (it can be reset to inherit). */
 const ownExact = (e: Entry, layer: Layer) => e.source === layer && e.key === e.capability;
 
 function sourceText(e: Entry): string {
-  if (e.source === 'default') return 'shipped default';
-  return `${e.source === 'global' ? 'global' : 'project'} · ${e.key}`;
+  return e.source === 'default' ? PROVENANCE_WORD.default : `${PROVENANCE_WORD[e.source]} · ${e.key}`;
 }
 
 /** Danger switches by name, as Settings › Danger zone calls them (VM-1927). */
@@ -157,15 +201,29 @@ export function PermissionsSettings({
     queryFn: () => api.ops.getPermissions({ query: {} } as never) as Promise<PermissionsView>,
     enabled: !!project,
   });
-  const [mode, setMode] = useState<'matrix' | 'sources' | 'changed'>('matrix');
-  const [roleFilter, setRoleFilter] = useState<PermissionRole | 'all'>('all');
+  const draftScope = permissionsDraftScope(project?.id ?? null);
+  // Chosen once, with the first answer: a save that changes the diff does not switch the view under the owner.
+  // `?role=dev` (a search result, VM-2595) opens every permission of that role.
+  const [params] = useSearchParams();
+  const askedRole = PERMISSION_ROLES.find((r) => r === params.get('role'));
+  const [mode, setMode] = useState<Mode | undefined>(askedRole ? 'matrix' : undefined);
+  const [roleFilter, setRoleFilter] = useState<PermissionRole | 'all'>(askedRole ?? 'all');
+  useEffect(() => {
+    if (!askedRole) return;
+    setMode('matrix');
+    setRoleFilter(askedRole);
+  }, [askedRole]);
   const [search, setSearch] = useState('');
-  const [pending, setPending] = useState<Pending>(new Map());
+  const [pending, setPending] = useState<Pending>(() => pendingFromDraft(readTabDraft(draftScope)));
+  useTabDraft(draftScope, pendingToDraft(pending));
   const [danger, setDanger] = useState<DangerGrant[] | null>(null);
   const [presetOpen, setPresetOpen] = useState(false);
 
-  // Phones show one role at a time.
-  const role: PermissionRole | 'all' = phone && roleFilter === 'all' ? 'dev' : roleFilter;
+  if (mode === undefined && view.data) setMode(openingMode(view.data, pending.size));
+
+  // Phones show one role at a time; the diff is short enough for all of them.
+  const oneRole = phone && mode !== 'changed';
+  const role: PermissionRole | 'all' = oneRole && roleFilter === 'all' ? 'dev' : roleFilter;
   const roles = role === 'all' ? PERMISSION_ROLES : [role];
 
   const entries = useMemo(() => {
@@ -182,25 +240,26 @@ export function PermissionsSettings({
   const caps = CAPABILITIES.filter((c) => !q || c.id.toLowerCase().includes(q) || c.label.toLowerCase().includes(q));
 
   const save = useMutation({
-    mutationFn: ({ confirm, until }: { confirm: boolean; until: Map<string, string> }) => {
-      const body = pendingPatch(pending, until) as never;
+    mutationFn: ({ cells, confirm, until }: { cells: Pending; confirm: boolean; until: Map<string, string> }) => {
+      const body = pendingPatch(cells, until) as never;
       const query = confirm ? { query: { confirm_danger: true } as never } : {};
       const options = { ifVersion: doc!.version };
       return project
         ? api.ops.patchProjectConfig({ params: { id: project.id }, body, ...query }, options)
         : api.ops.patchConfig({ body, ...query }, options);
     },
-    onSuccess: () => {
-      setPending(new Map());
+    onSuccess: (_doc, { cells }) => {
+      // Also when the owner has left the section meanwhile.
+      writeTabDraft(draftScope, pendingToDraft(pendingAfterSave(pendingFromDraft(readTabDraft(draftScope)), cells)));
+      setPending((p) => pendingAfterSave(p, cells));
       setDanger(null);
     },
     onError: (err) => {
       if (isDangerousGrant(err)) setDanger((err.details as { grants?: DangerGrant[] }).grants ?? []);
     },
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ['permissions'] });
-      void qc.invalidateQueries({ queryKey: configKey });
-    },
+    // Awaited: Save waits for the new version, so saving what was added meanwhile never sends the old one.
+    onSettled: () =>
+      Promise.all([qc.invalidateQueries({ queryKey: ['permissions'] }), qc.invalidateQueries({ queryKey: configKey })]),
   });
   const blockingError = save.error && !danger ? save.error : null;
 
@@ -209,9 +268,9 @@ export function PermissionsSettings({
     const value = next === 'inherit' ? null : (next as PermissionValue);
     setPending((p) => {
       const out = new Map(p);
-      // Back to what is saved: nothing pending.
+      // Back to what is saved: nothing pending. While a save runs that is about to change, so the choice is kept.
       const same = value === null ? !ownExact(e, layer) : ownExact(e, layer) && e.value === value;
-      if (same) out.delete(k);
+      if (same && !save.isPending) out.delete(k);
       else out.set(k, value);
       return out;
     });
@@ -228,11 +287,12 @@ export function PermissionsSettings({
           title={project ? 'Permissions of this project' : 'Permissions'}
           right={<Pill tone="tx3">owner-only</Pill>}
           wrap
+          phone={project ? undefined : 'hidden'}
         />
         <div className="flex flex-col gap-2 px-4 py-3 text-[13px] text-tx2 [&>p]:max-w-[72ch]">
           <p>
             What each run type and controller may do. A value set here wins over{' '}
-            {project ? 'the global settings and ' : ''}the shipped defaults; ask means the owner approves each call.
+            {project ? 'the platform settings and ' : ''}the built-in values; ask means the owner approves each call.
             Only you can change permissions — agents never can, not even under a danger switch.
           </p>
           <p className="flex max-w-[72ch] items-start gap-1.5 text-[12px] text-red">
@@ -255,7 +315,7 @@ export function PermissionsSettings({
             value={role}
             onChange={(e) => setRoleFilter(e.target.value as PermissionRole | 'all')}
           >
-            {phone ? null : <option value="all">All roles</option>}
+            {oneRole ? null : <option value="all">All roles</option>}
             {PERMISSION_ROLES.map((r) => (
               <option key={r} value={r}>
                 {`${ROLE_LABELS[r]}${changedByRole.get(r) ? ` (${changedByRole.get(r)} changed)` : ''}`}
@@ -278,11 +338,20 @@ export function PermissionsSettings({
       </Card>
 
       {view.error ? (
-        <Note tone="red">{errorMessage(view.error)}</Note>
+        <QueryLoadError what="the permissions" q={view} />
       ) : !view.data ? (
         <Note>Loading…</Note>
       ) : mode === 'changed' ? (
-        <ChangedList view={view.data} roles={roles} caps={caps.map((c) => c.id)} />
+        <ChangedList
+          view={view.data}
+          roles={roles}
+          caps={caps.map((c) => c.id)}
+          filtered={q !== '' || role !== 'all'}
+          pending={pending}
+          layer={layer}
+          inherited={inheritedValue}
+          onChange={setCell}
+        />
       ) : mode === 'sources' ? (
         <SourcesTable caps={caps} roles={roles} entries={entries} />
       ) : phone || roles.length === 1 ? (
@@ -322,7 +391,7 @@ export function PermissionsSettings({
           </Button>
           <Button
             kind="primary"
-            onClick={() => save.mutate({ confirm: false, until: new Map() })}
+            onClick={() => save.mutate({ cells: pending, confirm: false, until: new Map() })}
             disabled={save.isPending || !doc}
           >
             Save
@@ -349,7 +418,7 @@ export function PermissionsSettings({
                 if (pending.get(k) === 'allow') until.set(k, at);
               }
             }
-            save.mutate({ confirm: true, until });
+            save.mutate({ cells: pending, confirm: true, until });
           }}
         />
       ) : null}
@@ -376,18 +445,19 @@ function Legend({ project }: { project: boolean }) {
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-tx3">
       <li>
-        <span className="text-green">allow</span> · <span className="text-yellow">ask</span> · deny
+        <span className="text-green">allow</span> · <span className="text-yellow">ask</span> · deny: click a value to
+        change it
       </li>
       <li>
-        <span className="font-semibold text-blue">●</span> set {project ? 'in this project' : 'here (global)'}
+        <span className="font-semibold text-blue">●</span> {PROVENANCE_WORD[project ? 'project' : 'global']}
       </li>
       {project ? (
         <li>
-          <span className="font-semibold text-tx2">○</span> set globally
+          <span className="font-semibold text-tx2">○</span> {PROVENANCE_WORD.global}
         </li>
       ) : null}
       <li>
-        <span className="rounded border border-yellow px-1">changed</span> differs from the shipped default
+        <span className="rounded border border-yellow px-1">changed</span> differs from the built-in value
       </li>
       <li>
         <AlertTriangle size={12} className="inline text-red" aria-label="dangerous" /> dangerous
@@ -413,7 +483,10 @@ interface CellProps {
   compact?: boolean;
 }
 
-/** One cell: a select of allow / deny / ask (and inherit when this layer sets it), the source mark, the diff ring. */
+/**
+ * One cell: a select of allow / deny / ask (and inherit when this layer sets it), the source mark, the diff ring. A cell
+ * that changes nothing is plain text until a click or Enter opens its select (VM-2881); left unchanged, it is text again.
+ */
 function Cell({ role, entry, pending, layer, inherited, onChange, label, compact = false }: CellProps) {
   const k = cellKey(role, entry.capability);
   const p = pending.get(k);
@@ -421,22 +494,41 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
   const inh = inherited(role, entry.capability);
   const value: PermissionValue = isPending ? (p ?? inh ?? entry.default) : entry.value;
   const changed = value !== entry.default;
+  const [open, setOpen] = useState(false);
+  const select = useRef<HTMLSelectElement>(null);
+  const text = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (open) {
+      select.current?.focus();
+      try {
+        select.current?.showPicker?.();
+      } catch {
+        // No picker from code here: the focused select opens like any other.
+      }
+    } else if (refocus.current) {
+      refocus.current = false;
+      text.current?.focus();
+    }
+  }, [open]);
   const selectValue = isPending && p === null ? 'inherit' : value;
   const setHere = isPending ? p !== null : entry.source === layer;
+  // Also a value of this layer that equals the shipped default but not what it would inherit: the owner's change too.
+  const plain = !open && !isPending && !changed && !(setHere && inh !== undefined && inh !== value);
   const setGlobal = !isPending && layer === 'project' && entry.source === 'global';
   const mark = setHere ? (
-    <span className="font-semibold text-blue" title={`Set ${layer === 'project' ? 'in this project' : 'globally'}`}>
+    <span className="font-semibold text-blue" title={`Value from: ${PROVENANCE_WORD[layer]}`}>
       ●
     </span>
   ) : setGlobal ? (
-    <span className="font-semibold text-tx2" title="Set globally">
+    <span className="font-semibold text-tx2" title={`Value from: ${PROVENANCE_WORD.global}`}>
       ○
     </span>
   ) : null;
   const title = [
     `${ROLE_LABELS[role]} · ${entry.capability}`,
     isPending ? 'unsaved' : `from ${sourceText(entry)}`,
-    `shipped default: ${entry.default}`,
+    `built-in: ${entry.default}`,
     entry.until ? `expires ${fullTime(entry.until)}` : '',
     !isPending ? widenedText(entry) : '',
     entry.danger ? 'dangerous' : '',
@@ -453,26 +545,48 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
       ) : (
         (mark ?? <span className="invisible">●</span>)
       )}
-      <select
-        aria-label={label}
-        value={selectValue}
-        disabled={entry.owner_only === true}
-        onChange={(e) => onChange(role, entry, e.target.value)}
-        className={`rounded border bg-s1 max-md:h-11 ${
-          compact ? 'h-7 w-[46px] appearance-none px-0 text-center text-[11px]' : 'h-7 w-28 px-1 text-[12px]'
-        } ${VALUE_COLOR[value]} ${
-          isPending ? 'border-ac' : changed ? 'border-yellow' : 'border-bd'
-        } ${entry.danger && value === 'allow' ? 'font-semibold' : ''}`}
-      >
-        {(['allow', 'ask', 'deny'] as const).map((v) => (
-          <option key={v} value={v}>
-            {v}
-          </option>
-        ))}
-        {ownExact(entry, layer) || (isPending && p === null) ? (
-          <option value="inherit">{`inherit (${inh ?? entry.default})`}</option>
-        ) : null}
-      </select>
+      {plain ? (
+        <button
+          ref={text}
+          type="button"
+          aria-label={`${label}: ${value}`}
+          disabled={entry.owner_only === true}
+          onClick={() => setOpen(true)}
+          className={`rounded border border-transparent enabled:cursor-pointer enabled:hover:border-bd enabled:hover:bg-s1 max-md:h-11 ${
+            compact ? 'h-7 w-[46px] px-0 text-center text-[11px]' : 'h-7 w-28 px-2 text-start text-[12px]'
+          } ${VALUE_COLOR[value]}`}
+        >
+          {value}
+        </button>
+      ) : (
+        <select
+          ref={select}
+          aria-label={label}
+          value={selectValue}
+          disabled={entry.owner_only === true}
+          onChange={(e) => onChange(role, entry, e.target.value)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || !open) return;
+            refocus.current = true;
+            setOpen(false);
+          }}
+          className={`rounded border bg-s1 max-md:h-11 ${
+            compact ? 'h-7 w-[46px] appearance-none px-0 text-center text-[11px]' : 'h-7 w-28 px-1 text-[12px]'
+          } ${VALUE_COLOR[value]} ${
+            isPending ? 'border-ac font-semibold' : changed ? 'border-yellow font-semibold' : 'border-bd'
+          }`}
+        >
+          {(['allow', 'ask', 'deny'] as const).map((v) => (
+            <option key={v} value={v}>
+              {v}
+            </option>
+          ))}
+          {ownExact(entry, layer) || (isPending && p === null) ? (
+            <option value="inherit">{`inherit (${inh ?? entry.default})`}</option>
+          ) : null}
+        </select>
+      )}
       {entry.widened_by && !isPending ? (
         <span
           className={`text-[10px] text-red ${compact ? 'pointer-events-none absolute -top-1.5 -right-1' : ''}`}
@@ -510,6 +624,17 @@ function CapLabel({ cap }: { cap: (typeof CAPABILITIES)[number] }) {
   );
 }
 
+/** A matrix table: with columns cut off (a tablet), a fade at the right and a line above say that more roles follow. */
+function RoleTable({ children }: { children: ReactNode }) {
+  return (
+    <Card>
+      <ScrollX hint="Scroll the table sideways for more roles" cue="top">
+        {children}
+      </ScrollX>
+    </Card>
+  );
+}
+
 function Matrix({
   caps,
   entries,
@@ -526,8 +651,8 @@ function Matrix({
 }) {
   if (caps.length === 0) return <Note>No capability matches the filter.</Note>;
   return (
-    <Card className="overflow-x-auto">
-      <table className="w-full border-collapse text-start">
+    <RoleTable>
+      <table className="w-full border-collapse">
         <thead className="sticky top-0 z-[1] bg-s1">
           <tr className="border-b border-bd">
             <th scope="col" className="min-w-[200px] px-3 py-2 text-[12px] font-semibold text-tx2">
@@ -583,7 +708,7 @@ function Matrix({
           );
         })}
       </table>
-    </Card>
+    </RoleTable>
   );
 }
 
@@ -638,8 +763,7 @@ function RoleList({
 /** A cell's source in the Sources table: the switch that opens it, else its layer (VM-1927). */
 function sourceShort(e: Entry): string {
   if (e.widened_by) return SWITCH_LABEL[e.widened_by.switch];
-  if (e.source === 'default') return 'default';
-  return e.key === e.capability ? e.source : `${e.source} · ${e.key}`;
+  return e.source === 'default' || e.key === e.capability ? PROVENANCE_WORD[e.source] : sourceText(e);
 }
 
 /**
@@ -658,8 +782,8 @@ export function SourcesTable({
 }) {
   if (caps.length === 0) return <Note>No capability matches the filter.</Note>;
   return (
-    <Card className="overflow-x-auto">
-      <table className="w-full border-collapse text-start">
+    <RoleTable>
+      <table className="w-full border-collapse">
         <caption className="px-3 py-2 text-start text-[12px] text-tx3">
           The value in effect now, where it comes from and when that expires. Danger switches and danger mode open some
           capabilities to controllers beyond what is set here.
@@ -674,7 +798,7 @@ export function SourcesTable({
                 key={r}
                 scope="col"
                 title={ROLE_LABELS[r]}
-                className="min-w-[76px] px-1 py-2 text-start align-bottom text-[11px] font-semibold text-tx2"
+                className="min-w-[76px] px-1 py-2 align-bottom text-[11px] font-semibold text-tx2"
               >
                 {roles.length === 1 ? ROLE_LABELS[r] : ROLE_SHORT[r]}
               </th>
@@ -746,19 +870,27 @@ export function SourcesTable({
           );
         })}
       </table>
-    </Card>
+    </RoleTable>
   );
 }
 
-/** The diff from the shipped defaults: default → value and where it is set. */
+/** The diff from the shipped defaults: default → value (its cell, so it is edited here too) and where it is set. */
 function ChangedList({
   view,
   roles,
   caps,
+  filtered,
+  ...cell
 }: {
   view: PermissionsView;
   roles: readonly PermissionRole[];
   caps: readonly string[];
+  /** A role or a text narrows the list: an empty one does not mean that nothing is changed. */
+  filtered: boolean;
+  pending: Pending;
+  layer: Layer;
+  inherited: CellProps['inherited'];
+  onChange: CellProps['onChange'];
 }) {
   const shown = new Set(caps);
   const groups = view.roles
@@ -768,7 +900,11 @@ function ChangedList({
   if (groups.length === 0) {
     return (
       <Card>
-        <Note>Every role shown has the shipped defaults.</Note>
+        <Note>
+          {filtered && view.roles.some((r) => r.changed > 0)
+            ? 'No changed permission matches the filter.'
+            : 'Every role has the shipped defaults.'}
+        </Note>
       </Card>
     );
   }
@@ -786,12 +922,12 @@ function ChangedList({
                 <span className="min-w-0 flex-1 basis-60">
                   <CapLabel cap={CAPABILITIES.find((c) => c.id === e.capability)!} />
                 </span>
-                <span className="font-mono text-[12px] whitespace-nowrap">
+                <span className="inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap">
                   <span className={VALUE_COLOR[e.default]}>{e.default}</span>
-                  {' → '}
-                  <span className={`font-semibold ${VALUE_COLOR[e.value]}`}>{e.value}</span>
+                  <span className="text-tx3">→</span>
+                  <Cell role={r.role} entry={e} label={`${ROLE_LABELS[r.role]}: ${e.capability}`} {...cell} />
                 </span>
-                <span className="text-[11px] text-tx3">
+                <span className="text-[11px] break-words text-tx3 md:w-48">
                   {sourceText(e)}
                   {e.until ? ` · until ${fullTime(e.until)}` : ''}
                 </span>

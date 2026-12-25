@@ -27,10 +27,15 @@ import {
 
 const GIT_BASE = ['-c', 'safe.directory=*', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 /** Every diff: only git's own output, never a helper program; submodules by their commit, without looking inside. */
-const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=dirty'];
+/** Names as they are, not `"b/\320\264…"` (VM-2810); only quotes, backslashes and control characters stay escaped. */
+const RAW_NAMES = ['-c', 'core.quotePath=false'];
+const DIFF = [...RAW_NAMES, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=dirty'];
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
-/** Runs git and returns stdout as bytes; `okCodes` are exit codes that are not errors (git grep: 1 = no match). */
+/**
+ * Runs git and returns stdout as bytes; `okCodes` are exit codes that are not errors (git grep: 1 = no match). A git
+ * without an exit code (killed, or never started) is a {@link GitInterrupted}: what it printed is no answer (VM-2484).
+ */
 export type GitBytes = (
   args: readonly string[],
   cwd: string,
@@ -52,8 +57,11 @@ export const hostGitBytes: GitBytes = (args, cwd, okCodes = [0], env = {}) =>
         env: gitEnv({ GIT_TERMINAL_PROMPT: '0', ...env }),
       },
       (err, stdout, stderr) => {
-        const code = err && typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 0;
-        if (err && !okCodes.includes(code)) {
+        const code = (err as { code?: unknown } | null)?.code;
+        // Over GIT_MAX_BUFFER the output is cut; the callers cap far below that and say `truncated`.
+        if (!err || code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') resolve(stdout);
+        else if (typeof code !== 'number') reject(new GitInterrupted(interruption(err)));
+        else if (!okCodes.includes(code)) {
           reject(
             new FilesError(
               'git_failed',
@@ -75,6 +83,27 @@ export class FilesError extends Error {
     super(message);
   }
 }
+
+/** Git was killed or did not start: it answered nothing, neither yes nor no. */
+export class GitInterrupted extends FilesError {
+  constructor(message: string) {
+    super('git_failed', message);
+  }
+}
+
+function interruption(err: { message: string; killed?: boolean; signal?: string | null }): string {
+  if (err.killed) return 'git took too long on the node and was stopped; try again';
+  if (err.signal) return `git was killed on the node (${err.signal}), which may be short of memory; try again`;
+  return `git could not start on the node: ${err.message}`;
+}
+
+/** For a git whose failure is an answer (an unknown ref): `value` instead, but an interrupted git stays an error. */
+const ifRefused =
+  <T>(value: T) =>
+  (err: unknown): T => {
+    if (err instanceof GitInterrupted) throw err;
+    return value;
+  };
 
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MIME: Record<string, string> = {
@@ -197,21 +226,24 @@ export class FileBrowser {
     }
     const session = req.source.session;
     if (!SAFE_NAME.test(session)) throw new FilesError('invalid', 'invalid session id');
-    const rel = repo.path.split('/').filter((x) => x && x !== '.');
-    if (rel.includes('..')) throw new FilesError('invalid', 'invalid repo path');
     const sessionDir = join(project, 'sessions', session);
+    const state = await readFile(join(sessionDir, 'state.json'), 'utf8')
+      .then((s) => JSON.parse(s) as { repos?: { name: string; base: string; path?: string }[] })
+      .catch(() => null);
+    const kept = state?.repos?.find((r) => r.name === repo.name);
+    // Where the session cloned it, also after the repo's folder changed in the project (VM-2474).
+    const path = kept?.path ?? repo.path;
+    const rel = path.split('/').filter((x) => x && x !== '.');
+    if (rel.includes('..')) throw new FilesError('invalid', 'invalid repo path');
     const dir = join(sessionDir, 'ws', ...rel);
     if (!(await stat(join(dir, '.git')).catch(() => null))) {
       throw new FilesError('not_found', 'the session worktree is gone (the run ended and its workspace was released)');
     }
     // The run owns everything below ws: a repo path it turned into a symlink would lead elsewhere on the node.
     if ((await realpath(dir)) !== join(await realpath(join(sessionDir, 'ws')), ...rel)) {
-      throw new FilesError('forbidden', `${repo.path} points outside the session workspace`);
+      throw new FilesError('forbidden', `${path} points outside the session workspace`);
     }
-    const state = await readFile(join(sessionDir, 'state.json'), 'utf8')
-      .then((s) => JSON.parse(s) as { repos?: { name: string; base: string }[] })
-      .catch(() => null);
-    return { dir, commit: null, sessionBase: state?.repos?.find((r) => r.name === repo.name)?.base ?? null };
+    return { dir, commit: null, sessionBase: kept?.base ?? null };
   }
 
   /**
@@ -223,7 +255,7 @@ export class FileBrowser {
     const candidates = name.startsWith('refs/') ? [name] : [`refs/remotes/origin/${name}`, `refs/heads/${name}`, name];
     for (const c of candidates) {
       const out = await this.git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${c}^{commit}`], dir).catch(
-        () => null,
+        ifRefused(null),
       );
       if (out && out.toString().trim()) return out.toString().trim();
     }
@@ -248,7 +280,7 @@ export class FileBrowser {
       }
       return { commit: at.commit, ...cap(entries, FILES_TREE_MAX) };
     }
-    const head = (await this.run(at, ['rev-parse', 'HEAD']).catch(() => Buffer.from(''))).toString().trim();
+    const head = (await this.run(at, ['rev-parse', 'HEAD']).catch(ifRefused(Buffer.from('')))).toString().trim();
     const tracked = nulSplit(await this.run(at, ['ls-files', '-z']));
     const untracked = nulSplit(await this.run(at, ['ls-files', '-z', '--others', '--exclude-standard']));
     const status = new Map<string, 'A' | 'M' | 'D' | 'R' | '?'>();
@@ -347,7 +379,7 @@ export class FileBrowser {
     let head: () => Promise<Buffer | null> = async () => null;
     if (at.commit) {
       const spec = `${at.commit}:${path}`;
-      const type = (await this.run(at, ['cat-file', '-t', spec]).catch(() => Buffer.from(''))).toString().trim();
+      const type = (await this.run(at, ['cat-file', '-t', spec]).catch(ifRefused(Buffer.from('')))).toString().trim();
       if (type !== 'blob') throw new FilesError('not_found', `no file ${path}`);
       size = Number((await this.run(at, ['cat-file', '-s', spec])).toString().trim());
       load = () => this.run(at, ['cat-file', 'blob', spec]);
@@ -382,7 +414,8 @@ export class FileBrowser {
     const names = tree.entries
       .filter((e) => e.type === 'file' && e.path.toLowerCase().split('/').pop()!.includes(q))
       .map((e) => e.path);
-    const args = ['grep', '-n', '-I', '-i', '-F', '--no-color', '--full-name', '-e', query];
+    // -z: names as they are, also with quotes, tabs, colons or line breaks.
+    const args = ['grep', '-n', '-z', '-I', '-i', '-F', '--no-color', '--full-name', '-e', query];
     if (at.commit) args.push(at.commit);
     else args.push('--untracked');
     args.push('--');
@@ -391,18 +424,20 @@ export class FileBrowser {
     const matches: FilesSearch['matches'] = [];
     const lead = at.commit ? `${at.commit}:` : '';
     let truncated = names.length > FILES_SEARCH_MAX;
-    for (const raw of out.split('\n')) {
-      if (!raw) continue;
-      const line = lead && raw.startsWith(lead) ? raw.slice(lead.length) : raw;
-      const m = /^(.+?):(\d+):(.*)$/.exec(line);
-      if (!m) continue;
+    // `<path> NUL <line> NUL <text> LF`; a colon after the line number is read as well.
+    const hit = /([^\0]+)\0(\d+)[\0:]([^\n]*)\n/y;
+    let read = 0;
+    for (let m = hit.exec(out); m; m = hit.exec(out)) {
+      read = hit.lastIndex;
       if (matches.length >= FILES_SEARCH_MAX) {
         truncated = true;
         break;
       }
       const text = m[3]!.trim();
-      matches.push({ path: m[1]!, line: Number(m[2]), text: text.length > 300 ? `${text.slice(0, 300)}…` : text });
+      const file = lead && m[1]!.startsWith(lead) ? m[1]!.slice(lead.length) : m[1]!;
+      matches.push({ path: file, line: Number(m[2]), text: text.length > 300 ? `${text.slice(0, 300)}…` : text });
     }
+    if (read < out.length) truncated = true; // the output was cut
     return { names: names.slice(0, FILES_SEARCH_MAX), matches, truncated };
   }
 
@@ -414,7 +449,8 @@ export class FileBrowser {
       const ref = baseRef ?? 'HEAD';
       const baseCommit = await this.resolveCopyRef(at.dir, ref);
       if (!baseCommit) throw new FilesError('not_found', `unknown base ${ref}`);
-      const b = await this.run(at, ['merge-base', '--end-of-options', baseCommit, at.commit]).catch(() => {
+      const b = await this.run(at, ['merge-base', '--end-of-options', baseCommit, at.commit]).catch((err: unknown) => {
+        if (err instanceof GitInterrupted) throw err;
         throw new FilesError('not_found', `no common history between ${ref} and the browsed ref`);
       });
       base = b.toString().trim();
@@ -422,7 +458,9 @@ export class FileBrowser {
       range = [base, at.commit];
     } else {
       const resolved = baseRef
-        ? await this.run(at, ['rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`]).catch(() => null)
+        ? await this.run(at, ['rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`]).catch(
+            ifRefused(null),
+          )
         : null;
       base =
         resolved?.toString().trim() ?? at.sessionBase ?? (await this.run(at, ['rev-parse', 'HEAD'])).toString().trim();

@@ -9,10 +9,13 @@ import type { PermissionService } from '../auth/permissions.js';
 import type { Grant } from '../auth/tokens.js';
 import { readsOtherRuns } from '../runs/read-scope.js';
 import { matches, REPLAY_LIMIT, type EventBus, type EventFilter } from './bus.js';
+import { entryOf, entryReadFilter, type ReadableEntry } from './read-rights.js';
 
 /** Close codes (4000–4999 are application-defined). */
 export const WS_CLOSE = {
   unauthorized: WS_UNAUTHORIZED,
+  /** The caller's `activity.read` was denied while the stream was open: a new connection answers 403. */
+  forbidden: 4403,
   /** The client is too far behind (`since_seq` older than the replay window or the oldest kept event): reload state, reconnect without it. */
   resyncRequired: 4410,
   /** Send buffer overflow: reconnect with `since_seq` of the last event received. */
@@ -30,8 +33,8 @@ export interface EventsWsOptions {
   bus: EventBus;
   /** Ends a stream with its login (VM-2011, VM-2089). */
   logins: LiveLogins;
-  repos: Pick<Repositories, 'projects' | 'runs'>;
-  /** `runs.read` overrides (VM-898); without it run tokens read every run of their project, like the REST reads. */
+  repos: Pick<Repositories, 'projects' | 'runs' | 'inbox'>;
+  /** The caller's permissions (VM-898): `activity.read`, `runs.read`, `inbox.read_project`, like the REST reads. */
   permissions?: PermissionService | undefined;
   pingIntervalMs?: number;
 }
@@ -41,7 +44,16 @@ interface Subscription {
   sinceSeq: number | undefined;
   /** Drops transcript and system-log events of runs the caller may not read; undefined = no run restriction. */
   readsRun: ((runId: string) => boolean) | undefined;
+  /** Drops log entries whose content the caller may not read (VM-2404); undefined = none. */
+  readsEntry: ((entry: ReadableEntry) => boolean) | undefined;
+  /** Throws the 403 of `GET /activity` while a config layer denies the caller `activity.read`. */
+  assertReads: () => void;
+  /** `alive=1`: a message with every ping, for browsers, which cannot see ping frames (VM-2728). */
+  alive: boolean;
 }
+
+/** Says only that the connection works: no event, no `seq`. */
+const ALIVE_MESSAGE = JSON.stringify({ type: 'alive' });
 
 /** Events that carry another run's transcript or system log: subject to `runs.read` (VM-1284). */
 const RUN_CONTENT_EVENTS: ReadonlySet<string> = new Set(['run.event', 'run.log']);
@@ -63,7 +75,8 @@ function runReadFilter(
 
 function allowed(event: EventEnvelope, sub: Subscription): boolean {
   if (!matches(event, sub.filter)) return false;
-  if (!sub.readsRun || !RUN_CONTENT_EVENTS.has(event.type)) return true;
+  if (!RUN_CONTENT_EVENTS.has(event.type)) return !sub.readsEntry || sub.readsEntry(entryOf(event));
+  if (!sub.readsRun) return true;
   // The envelope carries the run only in its payload (`{ run_id, entries | entry }`); none = not readable.
   const runId = (event.data as { run_id?: unknown } | undefined)?.run_id;
   return typeof runId === 'string' && sub.readsRun(runId);
@@ -90,6 +103,9 @@ function subscriptionFor(
   if (grant.kind === 'node' || grant.kind === 'join') {
     throw new HttpError(403, 'forbidden', `this endpoint is not available to ${grant.kind} tokens`);
   }
+  // The stream is the activity log, replayed and live: the capability of `GET /activity`.
+  const assertReads = () => void permissions?.overrideFor(permissions.subjectOf(grant), 'activity.read');
+  assertReads();
   const query = (request.query ?? {}) as Record<string, unknown>;
   const topics = (first(query.topics) ?? '')
     .split(',')
@@ -116,13 +132,19 @@ function subscriptionFor(
     filter: { ...(topics.length ? { topics } : {}), ...(projects ? { projects } : {}) },
     sinceSeq: since === undefined ? undefined : Number(since),
     readsRun: runReadFilter(permissions, grant),
+    readsEntry: entryReadFilter({ repos, permissions }, grant),
+    assertReads,
+    alive: first(query.alive) === '1',
   };
 }
 
 /**
  * `GET /api/v1/events` WebSocket (API.md "WebSocket events"): owner, controllers and run tokens; project-confined
- * tokens only see their project's events, and run tokens only the transcripts and system logs of runs they may read. With `since_seq`, durable events after it are replayed first, then live
- * events follow; ephemeral events (`run.event`, `node.heartbeat`) are live only and repeat the last durable seq.
+ * tokens only see their project's events, and run tokens only the transcripts, system logs and inbox items they may
+ * read (`read-rights.ts`). A denied `activity.read` refuses the stream, and ends an open one. With `since_seq`,
+ * durable events after it are replayed first, then live events follow; ephemeral events (`run.event`,
+ * `node.heartbeat`) are live only and repeat the last durable seq. With `alive=1` the caller also gets `{type: 'alive'}`
+ * when the stream starts and with every ping, so it can tell a quiet stream from a dead connection.
  * Requires `@fastify/websocket` on the root instance (see `buildApp`).
  */
 export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): void {
@@ -141,7 +163,18 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
     },
     (socket: WebSocket, request) => {
       const sub = subs.get(request) as Subscription;
-      const authenticated = logins.watch(socket, request.principal);
+      const signedIn = logins.watch(socket, request.principal);
+      // Controllers' permissions are live: checked with the login, before each frame and at every ping.
+      const authenticated = (): boolean => {
+        if (!signedIn()) return false;
+        try {
+          sub.assertReads();
+          return true;
+        } catch {
+          socket.close(WS_CLOSE.forbidden, 'activity.read is denied');
+          return false;
+        }
+      };
       const send = (event: EventEnvelope): void => {
         if (socket.readyState !== socket.OPEN) return;
         if (socket.bufferedAmount > MAX_BUFFERED_BYTES) {
@@ -166,6 +199,11 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
         if (allowed(event, sub) && authenticated()) send(event);
       });
 
+      const sayAlive = (): void => {
+        if (sub.alive && socket.readyState === socket.OPEN) socket.send(ALIVE_MESSAGE);
+      };
+      sayAlive();
+
       let alive = true;
       socket.on('pong', () => {
         alive = true;
@@ -178,6 +216,7 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
         if (!authenticated()) return;
         alive = false;
         socket.ping();
+        sayAlive();
       }, pingMs);
       ping.unref();
 

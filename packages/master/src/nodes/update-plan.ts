@@ -10,7 +10,9 @@
  * session of its own; afterwards the probe uninstalls itself and its record is deleted (its secret no longer
  * authenticates), so nothing on the machine accepts root commands from the master until the owner runs a bootstrap
  * line again. While the plan runs the node is cordoned (no new runs); with runs active it is cordoned first and the
- * call waits up to `drain_wait_s` for them to end (else 409 `runs_active`); its status is restored afterwards. Every
+ * call waits up to `drain_wait_s` for them to end (else 409 `runs_active`); its status is restored afterwards. The
+ * session that made the call is not waited for (VM-2890): it waits for the plan itself. The plan runs in the master, so
+ * a step that ends that session (a Docker restart) does not end the plan; the result is on the confirmation. Every
  * command, its exit and the end of its output go into the node's activity (`node.update.step`, `node.update.finished`
  * events with `node_id`; the event bus redacts secrets).
  */
@@ -30,7 +32,7 @@ import {
   type Run,
 } from '@vibem/shared';
 import { parseUpdateOutput, UPDATE_SCRIPT } from '@vibem/node';
-import { checkPlanSteps, probeOfNode } from '../doctor/diagnostics.js';
+import { checkPlanSteps, probeOfNode, skippedNote } from '../doctor/diagnostics.js';
 import { HttpError } from '../errors.js';
 import { describeCommand } from './probes.js';
 import { PROBE_REMOVE_SCRIPT } from './provision-agent.js';
@@ -52,11 +54,12 @@ export interface UpdatePlanProbes {
 export interface NodeUpdatePlansOptions {
   probes: UpdatePlanProbes;
   nodes: {
+    list(): Node[];
     get(id: string): Node | undefined;
     getByName(name: string): Node | undefined;
     setState(id: string, patch: { status?: NodeStatus; cordon_reason?: NodeCordonReason | null }): Node | undefined;
   };
-  /** Runs holding the node (queued, starting, running, idle). */
+  /** Runs at work on the node (queued, starting, running); `idle` ones have no container there (VM-2358). */
   activeRuns: (nodeId: string) => Run[];
   publish?: (event: { type: string; actor: string; node_id: string; summary: string; data: JsonObject }) => void;
   now?: () => number;
@@ -88,18 +91,24 @@ export class NodeUpdatePlans {
     return node;
   }
 
-  async apply(nodeRef: string, input: NodeUpdatePlanRequest, actor: string): Promise<NodeUpdatePlanResult> {
+  /** `callerRun`: the session run that made the call; it is at work itself and not waited for (VM-2890). */
+  async apply(
+    nodeRef: string,
+    input: NodeUpdatePlanRequest,
+    actor: string,
+    callerRun?: string,
+  ): Promise<NodeUpdatePlanResult> {
     const req = NodeUpdatePlanRequest.parse(input);
     const dangers = checkPlanSteps(req.steps);
     const node = this.node(nodeRef);
-    const probe = probeOfNode(this.opts.probes.list(), node);
+    const { probe, skipped } = probeOfNode(this.opts.probes.list(), node, this.opts.nodes.list());
     if (!probe) {
       throw new HttpError(
         409,
         'conflict',
         `no connected probe on ${node.name}'s machine: ask the owner to run the bootstrap line there (Nodes → Add ` +
-          `machine, named like the node); it gives root for this plan only and is removed afterwards — then repeat the call`,
-        { reason: 'no_probe', node: node.name },
+          `machine, named like the node); it gives root for this plan only and is removed afterwards — then repeat the call${skippedNote(skipped)}`,
+        { reason: 'no_probe', node: node.name, ...(skipped.length ? { skipped_probes: skipped } : {}) },
       );
     }
     if (this.running.has(node.id)) {
@@ -115,7 +124,7 @@ export class NodeUpdatePlans {
         cordoned = true;
         this.publish(actor, node, 'node.update.cordoned', `${node.name} cordoned for an update plan`, {});
       }
-      await this.drain(node, req.drain_wait_s);
+      await this.drain(node, req.drain_wait_s, callerRun);
       let steps: FixStepResult[];
       let updatesAfter: NodeOsUpdates | null = null;
       let removed = false;
@@ -167,13 +176,13 @@ export class NodeUpdatePlans {
     }
   }
 
-  /** Waits up to `waitS` for the node's runs to end; 409 `runs_active` when some are left. */
-  private async drain(node: Node, waitS: number): Promise<void> {
+  /** Waits up to `waitS` for the node's runs except the caller's own to end; 409 `runs_active` when some are left. */
+  private async drain(node: Node, waitS: number, callerRun?: string): Promise<void> {
     const now = this.opts.now ?? Date.now;
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const end = now() + waitS * 1000;
     for (;;) {
-      const active = this.opts.activeRuns(node.id);
+      const active = this.opts.activeRuns(node.id).filter((r) => r.id !== callerRun);
       if (active.length === 0) return;
       if (now() >= end) {
         throw new HttpError(

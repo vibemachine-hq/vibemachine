@@ -7,6 +7,22 @@
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 /**
+ * `fetch` that follows one redirect within the same origin (VM-2312: the API's answer for a renamed repo). A redirect
+ * to another origin is refused, so the token never leaves the provider.
+ */
+export function followSameOrigin(fetchFn: FetchLike): FetchLike {
+  return async (url, init) => {
+    const res = await fetchFn(url, { ...init, redirect: 'manual' });
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+    if (!location) return res;
+    await res.body?.cancel().catch(() => undefined);
+    const next = new URL(location, url);
+    if (next.origin !== new URL(url).origin) throw new TypeError('redirect to another origin refused');
+    return fetchFn(next.href, { ...init, redirect: 'error' });
+  };
+}
+
+/**
  * Readable cause of a failed fetch (task 415): undici throws `TypeError: fetch failed` with the socket error as
  * `cause`, a timeout is a `TimeoutError`. Never the URL or the raw message (they may carry secrets).
  */

@@ -194,6 +194,8 @@ export const Task = named(
      * added to that task's handoff. Same project.
      */
     for_task_id: Ulid.nullable(),
+    /** The task this cancelled one doubles (VM-2826); null (or absent) unless it was cancelled as a duplicate. */
+    duplicate_of: Ulid.nullable().optional(),
     /** A side run working on this task may file implementation tasks, always as `backlog` (VM-225). */
     allow_tasks: z.boolean(),
     /** Task ids, may be cross-project. */
@@ -209,8 +211,8 @@ export const Task = named(
     run_profile: RunProfile.nullable(),
     /**
      * Why the task's run profile keeps it from starting (VM-1911): its pinned account or provider cannot take a run
-     * and the profile allows no fallback. Set when a start for it is refused, cleared when a run starts for it or the
-     * profile changes; null (or absent) = nothing holds it.
+     * and the profile allows no fallback. Set when a start for it is refused, cleared when a run starts for it, the
+     * profile changes or the task leaves `ready` (another run took it, it was cancelled …; VM-2497); null (or absent) = nothing holds it.
      */
     run_wait: TaskRunWait.nullable().optional(),
     owner_review: z.boolean(),
@@ -239,6 +241,12 @@ export const Task = named(
      * phone`. Dev and test runs see it in their task block and report each check in the handoff; null = none.
      */
     verification: z.string().nullable().optional(),
+    /**
+     * Whether the task needs a test run when its runs changed only documents (VM-2736): false = it closes at review
+     * without one, true = always a test run, null = by its type (`task_types.research.test_verification`; other types
+     * always). A change outside `task_types.research.write_paths` gets a test run whatever it says.
+     */
+    test_verification: z.boolean().nullable().optional(),
     /** The work cycle the task belongs to (task VM-1607): set when a dev run starts it; null = in none. */
     cycle_seq: z.int().nullable().optional(),
     /**
@@ -368,6 +376,8 @@ export const TaskCreate = named(
     paths: TaskPaths.optional(),
     /** Extra checks on top of the standard verification (VM-1746); empty = none. */
     verification: TaskVerification.optional(),
+    /** false = no test run when its runs changed only documents (VM-2736); null = by its type. */
+    test_verification: z.boolean().nullable().optional(),
     /**
      * Create it even though open tasks look like it (task VM-1021: owner and controllers, after a
      * `possible_duplicate` warning). Runs cannot: a duplicate from a run is always refused with `duplicate_task`.
@@ -448,6 +458,8 @@ export const TaskPatch = named(
       paths: TaskPaths,
       /** Extra checks on top of the standard verification (VM-1746); null or empty clears them. */
       verification: TaskVerification.nullable(),
+      /** false = no test run when its runs changed only documents (VM-2736); null = by its type. */
+      test_verification: z.boolean().nullable(),
     })
     .partial(),
 );
@@ -461,7 +473,10 @@ export type TaskAction = z.infer<typeof TaskAction>;
 /** Body of a status action (`vibem task <action> <key> -m note`). */
 export const TaskActionBody = named('TaskActionBody', z.object({ note: BodyText.optional() }));
 
-/** Body of `cancel` (task VM-243): runs also name the task this one duplicates (key or id) and say why in `note`. */
+/**
+ * Body of `cancel` (tasks VM-243, VM-2826): `duplicate_of` names the task this one duplicates (key or id), kept on the
+ * cancelled task; runs must give it and say why in `note`.
+ */
 export const TaskCancelBody = named(
   'TaskCancelBody',
   TaskActionBody.extend({ duplicate_of: z.string().min(1).max(64).optional() }),
@@ -469,7 +484,7 @@ export const TaskCancelBody = named(
 export type TaskCancelBody = z.input<typeof TaskCancelBody>;
 
 /**
- * Body of `verify` (task VM-161): a test run verifying a UI task without a browser check says so with `no_browser`
+ * Body of `verify` (task VM-161): who verifies a UI task without a browser check says so with `no_browser`
  * and gives the reason in `note` (recorded in the task history as "no browser check: <reason>").
  */
 export const TaskVerifyBody = named('TaskVerifyBody', TaskActionBody.extend({ no_browser: z.boolean().optional() }));

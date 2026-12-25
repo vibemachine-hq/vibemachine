@@ -7,9 +7,10 @@ import { useQuery } from '@tanstack/react-query';
 import type { Account, Node, Project } from '@vibem/shared';
 import { CalendarClock, Plus } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { api } from '../lib/api.js';
 import { AddAccountDialog } from './AccountAdd.js';
+import { Button } from './controls.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 
 export type BlockerKind = 'no_task' | 'no_node' | 'no_account';
@@ -49,19 +50,63 @@ export function useProjectBlocker(openTasks: number | null, enabled: boolean): P
   return enabled ? projectBlocker(openTasks, nodes.data, accounts.data) : null;
 }
 
+const ACTION_LABEL: Record<BlockerKind, string> = { no_task: 'Task', no_node: 'Add node', no_account: 'Add account' };
+
+/** The blocker's next action as the button of an empty page (VM-2742: Runs without runs, where Run now is off). */
+export function ProjectBlockerButton({
+  project,
+  blocker,
+}: {
+  project: Pick<Project, 'slug'>;
+  blocker: ProjectBlocker;
+}) {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        kind="primary"
+        onClick={() =>
+          blocker.kind === 'no_task'
+            ? void navigate(`/projects/${encodeURIComponent(project.slug)}/board?new=1`)
+            : setOpen(true)
+        }
+      >
+        <Plus size={14} aria-hidden="true" /> {ACTION_LABEL[blocker.kind]}
+      </Button>
+      <BlockerDialog kind={open ? blocker.kind : null} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+function BlockerDialog({ kind, onClose }: { kind: BlockerKind | null; onClose: () => void }) {
+  if (kind === 'no_node') return <AddNodeDialog onClose={onClose} />;
+  if (kind === 'no_account') return <AddAccountDialog onClose={onClose} />;
+  return null;
+}
+
 const ACTION_CLASS = 'inline-flex items-center gap-1 font-semibold text-blue hover:underline';
 
 /** "Waiting: no node has joined yet — runs need one. + Add node" under the project header. */
-export function ProjectBlockerLine({ project, blocker }: { project: Pick<Project, 'slug'>; blocker: ProjectBlocker }) {
+export function ProjectBlockerLine({
+  project,
+  blocker,
+  oneLine = false,
+}: {
+  project: Pick<Project, 'slug'>;
+  blocker: ProjectBlocker;
+  /** The desktop header's status line (VM-2756): cut to one line, the whole reason in its title. */
+  oneLine?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <p
-      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-tx3"
+      className={`flex min-w-0 items-center gap-x-1.5 gap-y-0.5 text-tx3 ${oneLine ? 'text-[13px] whitespace-nowrap' : 'flex-wrap text-[12px]'}`}
       data-testid="project-blocker-line"
       data-kind={blocker.kind}
     >
       <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
-      <span className="min-w-0 break-words">
+      <span className={`min-w-0 ${oneLine ? 'truncate' : 'break-words'}`} title={oneLine ? blocker.reason : undefined}>
         <span className="font-semibold text-tx2">Waiting:</span> {blocker.reason}
       </span>
       {blocker.kind === 'no_task' ? (
@@ -70,11 +115,10 @@ export function ProjectBlockerLine({ project, blocker }: { project: Pick<Project
         </Link>
       ) : (
         <button type="button" onClick={() => setOpen(true)} className={ACTION_CLASS}>
-          <Plus size={12} aria-hidden="true" /> {blocker.kind === 'no_node' ? 'Add node' : 'Add account'}
+          <Plus size={12} aria-hidden="true" /> {ACTION_LABEL[blocker.kind]}
         </button>
       )}
-      {open && blocker.kind === 'no_node' ? <AddNodeDialog onClose={() => setOpen(false)} /> : null}
-      {open && blocker.kind === 'no_account' ? <AddAccountDialog onClose={() => setOpen(false)} /> : null}
+      <BlockerDialog kind={open ? blocker.kind : null} onClose={() => setOpen(false)} />
     </p>
   );
 }

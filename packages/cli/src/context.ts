@@ -13,17 +13,22 @@ import {
   encodeCallContext,
   deprecationNotice,
   ROUTE_MANIFEST,
+  type RouteMeta,
   suggestNames,
   type RequestOptions,
   type VibemClient,
 } from '@vibem/shared/light';
-import { isShow, UsageError, type Command } from './command.js';
+import { isShow, numberOf, UsageError, type Command } from './command.js';
 import type { CliIO } from './io.js';
+import { outlast } from './outlast.js';
 import { clean, json, oneLine } from './output.js';
 import type { Settings } from './settings.js';
 
 type Values = Record<string, string | boolean | string[] | undefined>;
 type UntypedRequest = (operationId: string, input: unknown, options: RequestOptions) => Promise<unknown>;
+
+/** `helper`: a write beside the entity `--if-version` names (a key generated for a repo): it neither gets nor refuses it. */
+type CallOptions = RequestOptions & { helper?: true };
 
 /** `X-Vibem-Confirm` (task 147) when a confirmation id is given. */
 function confirmHeader(id: string | undefined): Record<string, string> {
@@ -63,6 +68,8 @@ export interface OwnerOnlyDetails {
   method: string;
   path: string;
   body?: unknown;
+  /** The call's `If-Match` (VM-2297): the owner's Apply keeps the condition. */
+  if_match?: string;
   owner_action: boolean;
   why?: string;
   owner_page?: string;
@@ -91,6 +98,8 @@ export class Context {
   private calls = 0;
   /** Deprecated routes already warned about in this invocation (task VM-862). */
   private readonly warned = new Set<string>();
+  /** `--if-version` went to a write that checks it (VM-2948). */
+  private versionSent = false;
 
   constructor(
     readonly io: CliIO,
@@ -200,7 +209,7 @@ export class Context {
   int(name: string, opts: { min?: number; max?: number } = {}): number | undefined {
     const raw = this.str(name);
     if (raw === undefined) return undefined;
-    const n = Number(raw);
+    const n = numberOf(raw);
     if (!Number.isInteger(n) || (opts.min !== undefined && n < opts.min) || (opts.max !== undefined && n > opts.max)) {
       const range =
         opts.min !== undefined && opts.max !== undefined
@@ -226,8 +235,14 @@ export class Context {
     return p;
   }
 
+  /** A line on stdout, as plain text ({@link clean}); `io.out` is for output handed through as it is. */
   out(line: string): void {
-    this.io.out(line);
+    this.io.out(clean(line));
+  }
+
+  /** A line on stderr, as plain text like {@link out}. */
+  err(line: string): void {
+    this.io.err(clean(line));
   }
 
   /**
@@ -236,7 +251,7 @@ export class Context {
    */
   renamedHint(kind: string, ref: string, name: string | undefined): void {
     if (!name || ref === name || /^[0-9A-HJKMNP-TV-Z]{26}$/i.test(ref)) return;
-    this.io.err(`note: ${kind} ${ref} was renamed to ${name}; use the new name (the old one may stop working)`);
+    this.err(`note: ${kind} ${ref} was renamed to ${name}; use the new name (the old one may stop working)`);
   }
 
   /**
@@ -267,7 +282,7 @@ export class Context {
       }
     }
     if (this.json) this.io.out(json(value));
-    else for (const l of lines()) this.io.out(l);
+    else for (const l of lines()) this.out(l);
   }
 
   /**
@@ -280,27 +295,27 @@ export class Context {
   }
 
   /**
-   * Calls an operation: `--if-version` becomes If-Match on writes, writes (POST, PATCH, PUT, DELETE; VM-2004) carry an
+   * Calls an operation: `--if-version` becomes If-Match on writes that check a version, writes (POST, PATCH, PUT, DELETE; VM-2004) carry an
    * Idempotency-Key unique per call of this invocation and reused for the retries (network failures, 502–504), so a
    * retry never runs twice.
    */
   call<K extends OperationId>(
     operationId: K,
     input?: CallInput<Routes[K]>,
-    options?: RequestOptions,
+    options?: CallOptions,
   ): Promise<RouteOutput<Routes[K]>>;
   // The implementation is untyped; the overload above gives callers the per-operation types.
-  async call(operationId: OperationId, input?: unknown, options: RequestOptions = {}): Promise<unknown> {
+  async call(operationId: OperationId, input?: unknown, { helper, ...options }: CallOptions = {}): Promise<unknown> {
     const meta = ROUTE_MANIFEST[operationId];
     // A deprecated command already warned (one line); its own routes do not warn again (VM-819 aliases).
     if (meta.deprecated && !this.command.deprecated && !this.warned.has(operationId)) {
       this.warned.add(operationId);
-      this.io.err(`warning: ${deprecationNotice(`${meta.method} ${meta.path}`, meta.deprecated)}`);
+      this.err(`warning: ${deprecationNotice(`${meta.method} ${meta.path}`, meta.deprecated)}`);
     }
-    const ifVersion = this.command.write ? this.int('if-version', { min: 1 }) : undefined;
+    const ifVersion = options.ifVersion === undefined && !helper ? this.versionFor(meta) : undefined;
     const req: RequestOptions = {
       ...options,
-      ...(ifVersion !== undefined && options.ifVersion === undefined ? { ifVersion } : {}),
+      ...(ifVersion !== undefined ? { ifVersion } : {}),
       idempotencyKey: options.idempotencyKey ?? `${this.invocation}-${++this.calls}`,
     };
     for (let attempt = 0; ; attempt++) {
@@ -314,6 +329,24 @@ export class Context {
         if (!(err instanceof ApiError) || !RETRY_STATUSES.has(err.status) || attempt >= RETRIES) throw err;
       }
     }
+  }
+
+  /**
+   * `--if-version` for one call: only a write that checks a version gets it (VM-2948). Another write is refused while no
+   * call has checked the version yet, before it changes anything; after one it is a follow-up of the checked write.
+   */
+  private versionFor(meta: RouteMeta): number | undefined {
+    const version = this.command.write === true ? this.int('if-version', { min: 1 }) : undefined;
+    if (version === undefined || meta.method === 'GET') return undefined;
+    if (meta.ifMatch) {
+      this.versionSent = true;
+      return version;
+    }
+    if (this.versionSent) return undefined;
+    throw new UsageError(
+      `--if-version: ${meta.method} ${meta.path} has no version to check; nothing was changed, repeat without it`,
+      this.command,
+    );
   }
 
   /** Seconds to wait for an approval: --approval-wait, $VIBEM_APPROVAL_WAIT, else 120 for controllers (VM-1035). */
@@ -340,26 +373,34 @@ export class Context {
     const id = typeof d.inbox_item_id === 'string' ? d.inbox_item_id : undefined;
     const waitS = id && d.executes_on_approval === true ? this.approvalWait(String(d.actor ?? '')) : 0;
     if (!id || waitS <= 0) throw err;
-    this.io.err(
-      `vibem: waiting up to ${waitS}s for the owner's approval of inbox item ${id} (the master runs the call)`,
-    );
+    this.err(`vibem: waiting up to ${waitS}s for the owner's approval of inbox item ${id} (the master runs the call)`);
     // The server does the waiting (`?wait=`, it answers early once the call ran): the budget counts what was asked.
+    // The clock counts too: a master that is away (VM-2381) uses the budget up without having waited.
+    const now = this.io.now ?? Date.now;
+    const deadline = now() + waitS * 1000;
+    const patient = outlast(this.io, deadline);
     let left = waitS;
     for (;;) {
-      const wait = Math.max(0, Math.min(APPROVAL_POLL_S, left));
-      left -= wait;
-      const c = await this.call('getConfirmation', { params: { id }, query: { wait } });
+      const c = await patient(async () => {
+        left = Math.max(0, Math.min(left, Math.ceil((deadline - now()) / 1000)));
+        const wait = Math.min(APPROVAL_POLL_S, left);
+        const answer = await this.call('getConfirmation', { params: { id }, query: { wait } });
+        left -= wait;
+        return answer;
+      });
       if (c.state === 'done' || c.state === 'failed') {
         const r = c.result;
         if (r && r.status >= 200 && r.status < 300) {
-          this.io.err(`vibem: approved; executed (inbox item ${id})`);
+          this.err(`vibem: approved; executed (inbox item ${id})`);
           return r.body;
         }
         const e = (r?.body as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+        // No answer (a master restart cut the call off) or a stale version: repeating the approved call cannot help.
+        const usable = r && e?.code !== 'version_conflict';
         throw new ApiError(
           r?.status ?? 500,
           e?.code ?? 'internal',
-          `approved, but the call failed: ${e?.message ?? 'no answer'} (inbox item ${id}; the approval stays usable: repeat with --confirm ${id})`,
+          `approved, but the call failed: ${e?.message ?? c.reason ?? 'no answer'} (inbox item ${id}${usable ? `; the approval stays usable: repeat with --confirm ${id}` : ''})`,
           e?.details,
         );
       }
@@ -429,6 +470,7 @@ export class Context {
               method: d.method,
               path: d.path,
               ...(d.body !== undefined ? { body: d.body } : {}),
+              ...(d.if_match ? { if_match: d.if_match } : {}),
               what: `\`${line.slice(0, 2000)}\` (${d.operation}, owner only)`,
               why: this.str('why') ?? `My session's token may not make this owner-only call (${d.operation}).`,
             },
@@ -438,15 +480,16 @@ export class Context {
         // Not a session with chat requests (a dev run) or the master refused the card: the original refusal stands.
         throw err;
       }
-    this.io.err(`vibem: ${d.method} ${d.path} is owner only; asked the owner in the chat (owner_action ${req.id})`);
+    this.err(`vibem: ${d.method} ${d.path} is owner only; asked the owner in the chat (owner_action ${req.id})`);
     const waitS = this.approvalWait(d.actor);
     const sleep = this.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const now = this.io.now ?? Date.now;
     const deadline = now() + waitS * 1000;
-    if (waitS > 0) this.io.err(`vibem: waiting up to ${waitS}s for the owner to apply or reject it`);
+    const patient = outlast(this.io, deadline);
+    if (waitS > 0) this.err(`vibem: waiting up to ${waitS}s for the owner to apply or reject it`);
     for (;;) {
       if (waitS > 0) {
-        const c = await this.call('getChatRequest', { params: { id: req.id } });
+        const c = await patient(() => this.call('getChatRequest', { params: { id: req.id } }));
         if (c.state === 'answered') {
           const a = (c.answer ?? {}) as {
             decision?: string;
@@ -456,7 +499,7 @@ export class Context {
             reason?: string;
           };
           if (a.decision === 'applied') {
-            this.io.err(`vibem: applied by the owner (${req.id})`);
+            this.err(`vibem: applied by the owner (${req.id})`);
             return this.appliedResult(a.result, operationId, input, req.id);
           }
           if (a.decision === 'rejected') {
@@ -549,7 +592,7 @@ export class Context {
           RATE_LIMIT_MAX_WAIT_S,
           Math.max(Number.isFinite(after) && after > 0 ? Math.ceil(after) : 0, 2 ** attempt),
         );
-        this.io.err(
+        this.err(
           `vibem: rate limited after ${done} item${done === 1 ? '' : 's'}; waiting ${waitS}s (try ${attempt + 1} of ${RATE_LIMIT_RETRIES})`,
         );
         await sleep(waitS * 1000);
@@ -564,7 +607,15 @@ export class Context {
       const m = /^([A-Za-z_][\w.]*)(?:\[(\w+)\])?=(.*)$/s.exec(raw);
       if (!m) throw new UsageError(`--filter ${raw}: expected field=value or field[op]=value`, this.command);
       const [, field, op, value] = m as unknown as [string, string, string | undefined, string];
-      (filter[field] ??= {})[op ?? 'eq'] = value;
+      const ops = (filter[field] ??= {});
+      const key = op ?? 'eq';
+      // Never the last one silently (VM-854, VM-2293); two comparisons of one field (a range) are fine.
+      if (ops[key] !== undefined && ops[key] !== value) {
+        const name = `${field}${op ? `[${op}]` : ''}`;
+        const hint = key === 'eq' || key === 'ne' ? `; several values: --filter ${name}=${ops[key]},${value}` : '';
+        throw new UsageError(`--filter ${name} is given twice${hint}`, this.command);
+      }
+      ops[key] = value;
     }
     const limit = this.int('limit', { min: 1, max: 500 });
     return {
@@ -602,10 +653,10 @@ export class Context {
         .map((f) => f.trim())
         .filter((f) => f !== '');
       const print = fields && fields.length > 0 ? (item: T) => fieldsLine(item, fields) : format;
-      for (const item of items) this.io.out(print(item));
+      for (const item of items) this.out(print(item));
       // On stderr, and loud (task VM-854): a script grepping stdout sees this page only — say how to get the rest.
       if (next) {
-        this.io.err(
+        this.err(
           `more: --cursor ${next}  (only ${items.length} item${items.length === 1 ? '' : 's'} shown, more exist: use --all for every page)`,
         );
       }

@@ -19,7 +19,7 @@ import { api, ApiError, errorMessage } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
-import { Card, CardHeader, Pill, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, Pill, StatusPill, QueryLoadError } from '../../ui/kit.js';
 import { bytes } from '../containers/model.js';
 import { Button, Dialog } from '../controls.js';
 import { MoveMasterCard } from './MoveMasterCard.js';
@@ -137,10 +137,12 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
             ) : null
           }
         />
-        {list.error ? (
+        {forbidden ? (
           <p role="alert" className="px-4 py-3 text-[13px] text-red">
-            {forbidden ? 'Only the owner sees and takes backups.' : errorMessage(list.error)}
+            Only the owner sees and takes backups.
           </p>
+        ) : list.error ? (
+          <QueryLoadError what="the backups" q={list} />
         ) : !data ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : !data.dir ? (
@@ -152,7 +154,8 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
             <p className="border-b border-bd px-4 py-2 text-[12px] break-words text-tx2">
               <span className="block max-w-[72ch]">
                 {scheduleLine(data)} A backup holds the database, the vault key, the internal CA, the built-in git
-                repos, artifacts and transcripts; Back up now lets you pick the parts.
+                repos, artifacts and transcripts; Back up now lets you pick the parts. Backups of chosen parts are
+                counted apart: they do not delay a scheduled one or push out older full ones.
               </span>
             </p>
             <JobLine jobId={jobId} job={job.data ?? null} error={start.error ?? job.error} />
@@ -191,7 +194,7 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
           />
         </Card>
       ) : null}
-      {!forbidden && data?.dir ? <RestoreCard path={data.items[0]?.path ?? null} dir={data.dir} /> : null}
+      {!forbidden && data?.dir ? <RestoreCard path={restorePath(data.items)} dir={data.dir} /> : null}
       <MoveMasterCard refused={forbidden ? 'Only the owner exports and imports the settings.' : null} />
       {choosing ? (
         <BackUpDialog
@@ -262,6 +265,11 @@ function BackupRow({ backup: b }: { backup: Backup }) {
       void qc.invalidateQueries({ queryKey: BACKUPS_KEY });
     },
   });
+  // Opens clean: the error of an earlier try is not one of this dialog (VM-2679).
+  const confirm = () => {
+    if (!remove.isPending) remove.reset();
+    setConfirming(true);
+  };
   return (
     <li className="flex min-w-0 flex-col gap-1 px-4 py-2.5 text-[13px]" data-testid="backup-row">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -293,7 +301,7 @@ function BackupRow({ backup: b }: { backup: Backup }) {
           >
             <Download size={14} aria-hidden="true" />
           </a>
-          <Button square label={`Delete ${b.name}`} title="Delete this backup" onClick={() => setConfirming(true)}>
+          <Button square label={`Delete ${b.name}`} title="Delete this backup" onClick={confirm}>
             <Trash2 size={14} aria-hidden="true" />
           </Button>
         </span>
@@ -325,10 +333,7 @@ function BackupRow({ backup: b }: { backup: Backup }) {
       {confirming ? (
         <Dialog
           title="Delete backup"
-          onClose={() => {
-            setConfirming(false);
-            remove.reset();
-          }}
+          onClose={() => setConfirming(false)}
           actions={
             <>
               <Button onClick={() => setConfirming(false)}>Cancel</Button>
@@ -497,6 +502,11 @@ const Cmd = ({ children }: { children: string }) => (
   </pre>
 );
 
+/** The newest backup with the database: a copy of chosen parts without it does not bring the master back (VM-2384). */
+export function restorePath(items: readonly Pick<Backup, 'path' | 'parts'>[]): string | null {
+  return items.find((b) => b.parts.includes('database'))?.path ?? null;
+}
+
 /** How to restore: `vibem-master restore` on the stopped master (README "Backups"). */
 function RestoreCard({ path, dir }: { path: string | null; dir: string }) {
   const target = path ?? `${dir}/vibem-backup-<time>`;
@@ -509,7 +519,7 @@ function RestoreCard({ path, dir }: { path: string | null; dir: string }) {
           command, start it again. It checks the backup before changing anything; <code className={CODE}>--force</code>{' '}
           moves the current state aside (<code className={CODE}>pre-restore-&lt;time&gt;</code> in the data dir).
           Pending migrations run at the next start.
-          {path ? ' The commands use the newest backup.' : null}
+          {path ? ' The commands use the newest backup with the database.' : null}
         </p>
         <p className="text-tx">Docker Compose</p>
         <Cmd>{`docker compose --profile master stop master

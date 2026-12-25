@@ -7,6 +7,7 @@ import { StaticRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { api, ApiError } from '../../lib/api.js';
+import { renderBothModes } from '../../ui/renderModes.js';
 import { BoardPage } from './BoardPage.js';
 import { boardKey, taskKey } from './model.js';
 import {
@@ -166,17 +167,17 @@ describe('Start run on a task (task VM-499)', () => {
     expect(r.status).toBe('queued');
   });
 
-  it('the drawer row: Run this task now… for a ready task, the holding run as a link, offered in a paused project too', () => {
+  it('the drawer row: Start a run… for a ready task, the holding run as a link, offered in a paused project too', () => {
     const ready = render(<StartRunAction task={task(1)} project={project} runs={[]} />);
-    expect(ready).toContain('Run this task now…');
+    expect(ready).toContain('Start a run…');
     const held = render(<StartRunAction task={task(1, { status: 'in_progress' })} project={project} runs={[run()]} />);
-    expect(held).not.toContain('Run this task now…');
+    expect(held).not.toContain('Start a run…');
     expect(held).toContain('href="/projects/shop/runs/01JRUN00000000000000000001"');
     expect(held).toContain('Run on it');
     const paused = render(<StartRunAction task={task(1)} project={{ ...project, status: 'paused' }} runs={[]} />);
     // VM-939: paused stops only automatic starts; a start by hand stays offered.
-    expect(paused).not.toMatch(/<button[^>]*disabled=""[^>]*>.*Run this task now…/);
-    expect(paused).toContain('Run this task now…');
+    expect(paused).not.toMatch(/<button[^>]*disabled=""[^>]*>.*Start a run…/);
+    expect(paused).toContain('Start a run…');
     expect(render(<StartRunAction task={task(1, { status: 'done' })} project={project} runs={[]} />)).toBe('');
   });
 
@@ -193,7 +194,7 @@ describe('Start run on a task (task VM-499)', () => {
         '/projects/shop/board?task=SH-1',
       );
     expect(drawer([])).toContain('data-testid="task-start-run"');
-    expect(drawer([])).toContain('Run this task now…');
+    expect(drawer([])).toContain('Start a run…');
     const held = drawer([run()]);
     expect(held).toContain('Run on it');
   });
@@ -221,6 +222,28 @@ describe('Start run on a task (task VM-499)', () => {
     );
     expect(lane).toContain('Nodes and resources');
     expect(lane).toContain('lane B model');
+  });
+
+  it('in simple mode it is a plain confirmation: no mode, model, node, lane or overcommit (VM-2510)', () => {
+    const dialog = (t: Task, mode: RunPreview['mode']) =>
+      renderBothModes(<StartRunDialog project={project} task={t} onClose={() => {}} onStarted={() => {}} />, {
+        seed: (c) => {
+          c.setQueryData(ME_KEY, { authenticated: true, scope: 'owner' });
+          c.setQueryData(runPreviewKey(P, { task: t.key }, t.version), { ...preview, mode });
+        },
+      });
+    const { simple, expert } = dialog(task(3), 'dev');
+    expect(simple).toContain('Start a run on SH-3');
+    expect(simple).toContain('An agent starts working on this task now.');
+    // The usual run of the preview can be started.
+    expect(simple).not.toMatch(/<button[^>]*disabled=""/);
+    for (const part of ['<select', '<dl', 'claude-sonnet', 'start-run-lane', 'start-run-nodes', 'overcommit']) {
+      expect(simple, part).not.toContain(part);
+    }
+    expect(expert).toContain('id="start-run-mode-select"');
+    expect(expert).toContain('data-testid="start-run-model"');
+    expect(expert).not.toContain('An agent starts');
+    expect(dialog(task(4, { status: 'review' }), 'test').simple).toContain('An agent starts checking this task now.');
   });
 
   it('a refusal shows its message in place and Start anyway only for the owner when forceable', () => {
@@ -292,7 +315,7 @@ describe('Start run on a task (task VM-499)', () => {
     expect(nodeOption({ name: 'pi' } as never, 'merge')).toBe('pi');
   });
 
-  it('the header dialog: mode select, task picker for the mode, nodes with modes and memory, owner overcommit (VM-956)', () => {
+  it('the header dialog: mode select, task picker for the mode, nodes with modes and memory (VM-956)', () => {
     const nodes = [
       {
         id: 'N1',
@@ -324,19 +347,47 @@ describe('Start run on a task (task VM-499)', () => {
     expect(html).not.toContain('SH-2 · Inbox mockups');
     expect(html).toContain('steamdeck · 6.0 GB free of 8.0 GB');
     expect(html).toContain('RAM 12 GB / 16 GB used');
-    expect(html).toContain('data-testid="start-run-force"');
-    expect(html).toContain('(overcommit)');
-    const c = new QueryClient();
-    c.setQueryData(ME_KEY, { authenticated: true, scope: 'controller' });
-    seed(c);
-    const notOwner = renderToString(
-      <QueryClientProvider client={c}>
-        <StaticRouter location="/projects/shop">
-          <StartRunDialog project={project} onClose={() => {}} onStarted={() => {}} />
-        </StaticRouter>
-      </QueryClientProvider>,
-    );
-    expect(notOwner).not.toContain('start-run-force');
+  });
+
+  it('Model and Lane wait for the preview; overcommit is offered only to the owner when room is short (VM-2758)', async () => {
+    const short = {
+      reason: 'no_placement',
+      forceable: true,
+      force_node: 'pi',
+      overcommit: 'not enough allocatable resources (memory: 2048 MB requested by 3 runs + 2048 MB > 4000 MB)',
+    };
+    const dialog = async (scope: string, details?: object) => {
+      const c = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+      if (details)
+        await c.prefetchQuery({
+          queryKey: runPreviewKey(P, {}),
+          queryFn: () => Promise.reject(new ApiError(409, 'conflict', 'no node can take the run: pi: full', details)),
+          retry: false,
+        });
+      c.setQueryData(ME_KEY, { authenticated: true, scope });
+      return renderToString(
+        <QueryClientProvider client={c}>
+          <StaticRouter location="/projects/shop">
+            <StartRunDialog project={project} onClose={() => {}} onStarted={() => {}} />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    const waiting = await dialog('owner');
+    expect(waiting).toContain('Checking…');
+    const unreachable = await dialog('owner', { reason: 'no_placement' });
+    expect(unreachable).toContain('No node can take the run');
+    const full = await dialog('owner', short);
+    for (const html of [waiting, unreachable, full]) {
+      for (const part of ['start-run-model', 'start-run-lane', '>—<']) expect(html, part).not.toContain(part);
+    }
+    for (const html of [waiting, unreachable, await dialog('controller', short)]) {
+      expect(html).not.toContain('start-run-force');
+    }
+    expect(full).toContain('Start anyway (overcommit)');
+    expect(full).toContain('Starting anyway overcommits pi by 96 MB');
+    // The tick stands for the Start anyway button.
+    expect(full).not.toContain('data-testid="start-anyway"');
   });
 
   it('on a task the mode is preselected from it; a design task is dev work (VM-956, VM-1841)', () => {

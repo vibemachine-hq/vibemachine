@@ -151,6 +151,16 @@ export async function collectInventory(host: ProbeHost): Promise<ProbeInventory>
     '-x',
     'efivarfs',
   ]);
+  // One broken mount (a stale network folder, a dead FUSE helper, a failing disk) makes df exit 1 after it printed all
+  // the others (VM-2435). A df that was stopped may leave half a line: only whole ones count.
+  const filesystems = parseDf(df.stdout.slice(0, df.stdout.lastIndexOf('\n') + 1));
+  if (df.code !== 0) {
+    notes.push(
+      filesystems.length
+        ? 'df failed on a mount: the filesystem list may be incomplete'
+        : 'df failed or is not available: no filesystem list',
+    );
+  }
   const lsblk = await host.run('lsblk', ['-J', '-b', '-o', 'NAME,TYPE,SIZE,MOUNTPOINT,MODEL']);
   if (lsblk.code !== 0) notes.push('lsblk is not available: no block device list');
   const lspci = await host.run('lspci', ['-mm']);
@@ -180,7 +190,7 @@ export async function collectInventory(host: ProbeHost): Promise<ProbeInventory>
     cpu: { count: cpus.length, model: clip(cpus[0]?.model?.trim() ?? '') },
     memory_mb: Math.round(kb('MemTotal') / 1024),
     swap_mb: Math.round(kb('SwapTotal') / 1024),
-    filesystems: df.code === 0 ? parseDf(df.stdout) : [],
+    filesystems,
     block_devices: lsblk.code === 0 ? parseLsblk(lsblk.stdout) : [],
     gpus: lspci.code === 0 ? parseLspci(lspci.stdout) : [],
     nvidia_driver: /Kernel Module\s+([\d.]+)/.exec(nvidia)?.[1] ?? null,

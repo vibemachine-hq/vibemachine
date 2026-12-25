@@ -3,10 +3,14 @@
  * buttons, a confirm `Dialog` and a list editor for `key=value` strings (labels, taints, work windows).
  */
 import { X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { isTopModal, useModal } from '../ui/useModal.js';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { DialogFrame, type DialogSize } from '../ui/frames.js';
+import { useTypedText } from '../ui/typedText.js';
 import { rovingTabIndexes } from '../ui/ariaKeys.js';
+import { errorMessage } from '../lib/api.js';
 import { ErrorLine } from '../ui/kit.js';
+
+export { AREA, INPUT } from '../ui/fields.js';
 
 /** Mono 11 px on s3 — labels; taints in orange text. Optional remove button. */
 export function Tag({
@@ -42,12 +46,24 @@ export function Tag({
 }
 
 /**
+ * The pick to send when a save ended: the last one made during it, unless it is the one just sent (saved, or refused:
+ * never retried) or already the value.
+ */
+export function nextPick<T extends string>(picked: T | null, sent: T | null, value: T | undefined): T | null {
+  return picked === null || picked === sent || picked === value ? null : picked;
+}
+
+/**
  * Segmented control (radio group semantics). `labels` overrides the shown text of options (default: the value).
  * As wide as its options, never wider (VM-249, DESIGN §4): `w-fit` keeps a flex column or grid parent from stretching
  * it with empty space after the last option, `max-w-full` lets long labels wrap inside their segment instead of
  * pushing the page sideways. `fill` spans the full width on phones with equal segments — only for options that split
  * it evenly (DESIGN §4, VM-623: run tabs, the runs status filter). Both states use the same weight, so switching never
  * changes a segment's width (VM-623).
+ *
+ * A choice that saves at once passes `saving`, not `disabled`, while its save runs (VM-2531): a browser drops the focus
+ * of a disabled button, so the next arrow key did nothing. The options stay usable: the pick shows at once, and one
+ * made during the save goes out when it ended (`nextPick`). The save should end only once `value` is fresh.
  */
 export function Segmented<T extends string>({
   value,
@@ -55,6 +71,7 @@ export function Segmented<T extends string>({
   onChange,
   label,
   disabled = false,
+  saving = false,
   labels,
   nowrap = false,
   fill = false,
@@ -65,6 +82,8 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void;
   label: string;
   disabled?: boolean;
+  /** The last pick is being saved. */
+  saving?: boolean;
   /** Options shown but not choosable right now, with the reason (their title; VM-1251). */
   unavailable?: Partial<Record<T, string>>;
   labels?: Partial<Record<T, ReactNode>>;
@@ -73,15 +92,39 @@ export function Segmented<T extends string>({
   /** Full width with equal segments on phones. */
   fill?: boolean;
 }) {
+  const [picked, setPicked] = useState<T | null>(null);
+  const sent = useRef<T | null>(null);
+  const shown = saving && picked !== null ? picked : value;
+  const send = (o: T) => {
+    sent.current = o;
+    onChange(o);
+  };
+  const saveEnded = useEffectEvent(() => {
+    const next = nextPick(picked, sent.current, value);
+    sent.current = null;
+    setPicked(next);
+    if (next !== null) send(next);
+  });
+  const wasSaving = useRef(false);
+  useEffect(() => {
+    if (wasSaving.current && !saving) saveEnded();
+    wasSaving.current = saving;
+  }, [saving]);
+  const choose = (o: T) => {
+    if (o === shown) return;
+    setPicked(o);
+    if (!saving) send(o);
+  };
   // One Tab stop; the arrow keys move between the options (ui/ariaKeys.ts, VM-2053).
   const stops = rovingTabIndexes(
-    options.map((o) => o === value),
+    options.map((o) => o === shown),
     options.map((o) => !disabled && unavailable?.[o] === undefined),
   );
   return (
     <div
       role="radiogroup"
       aria-label={label}
+      aria-busy={saving || undefined}
       className={`inline-flex w-fit max-w-full rounded-md border border-bd bg-s2 p-0.5 max-md:p-px ${fill ? 'max-md:flex max-md:w-full' : ''}`}
     >
       {options.map((o, i) => (
@@ -89,14 +132,14 @@ export function Segmented<T extends string>({
           key={o}
           type="button"
           role="radio"
-          aria-checked={o === value}
+          aria-checked={o === shown}
           tabIndex={stops[i]}
           disabled={disabled || unavailable?.[o] !== undefined}
           title={unavailable?.[o]}
-          onClick={() => o !== value && onChange(o)}
+          onClick={() => choose(o)}
           className={`min-h-[26px] min-w-16 rounded px-3 py-0.5 text-[12px] leading-4 font-medium ${nowrap ? 'whitespace-nowrap' : ''} disabled:opacity-60 max-md:min-h-11 ${
             fill ? 'max-md:min-w-0 max-md:flex-1 max-md:px-1' : ''
-          } ${o === value ? 'bg-s3 text-tx' : 'text-tx2 hover:text-tx'}`}
+          } ${o === shown ? 'bg-s3 text-tx' : 'text-tx2 hover:text-tx'}`}
         >
           {labels?.[o] ?? o}
         </button>
@@ -126,18 +169,25 @@ export function Switch({ on, label }: { on: boolean; label: string }) {
   );
 }
 
-/** Interactive 34×20 switch (DESIGN `Switch`: MCP per mode, enable). */
+/**
+ * Interactive 34×20 switch (DESIGN `Switch`: MCP per mode, enable). One that saves at once passes `saving`, not
+ * `disabled`, while its save runs (VM-2978): a browser drops the focus of a disabled button. It looks and acts disabled
+ * meanwhile (a press is ignored: the next save needs the fresh version) but keeps the focus.
+ */
 export function Toggle({
   on,
   label,
   onChange,
   disabled = false,
+  saving = false,
   danger = false,
 }: {
   on: boolean;
   label: string;
   onChange: (on: boolean) => void;
   disabled?: boolean;
+  /** The last change is being saved. */
+  saving?: boolean;
   /** Red when on (Danger zone switches, task 386). */
   danger?: boolean;
 }) {
@@ -148,8 +198,14 @@ export function Toggle({
       aria-checked={on}
       aria-label={label}
       disabled={disabled}
-      onClick={() => onChange(!on)}
-      className="relative inline-flex h-8 w-[34px] shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11"
+      aria-disabled={saving || undefined}
+      aria-busy={saving || undefined}
+      onClick={(e) => {
+        // Not to a label around it either: that would press the switch again.
+        if (saving) e.preventDefault();
+        else onChange(!on);
+      }}
+      className="relative inline-flex h-8 w-[34px] shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 max-md:h-11"
     >
       <span
         className="vm-switch-track relative block h-5 w-[34px] rounded-full"
@@ -170,20 +226,16 @@ export function Toggle({
   );
 }
 
-/**
- * The one dialog/form input look (VM-426, DESIGN §2: inputs on `--s1`): 36 px (44 on phones), muted placeholder,
- * hover border. `AREA` is the same for textareas.
- */
-export const INPUT =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
-export const AREA =
-  'min-h-[56px] w-full min-w-0 resize-y rounded-md border border-bd bg-s1 px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60';
-
 const BTN = {
   primary: 'bg-ac text-ac-tx font-semibold hover:opacity-90',
   secondary: 'border border-bd bg-s2 text-tx hover:bg-s3',
   danger: 'border border-red text-red hover:bg-[color-mix(in_srgb,var(--red)_10%,transparent)]',
 } as const;
+
+/** The look of a {@link Button} for a link: the next step may be a page instead of an action (VM-2817). */
+export function buttonLook(kind: keyof typeof BTN = 'secondary'): string {
+  return `inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-3 text-[12px] max-md:h-11 ${BTN[kind]}`;
+}
 
 export function Button({
   kind = 'secondary',
@@ -194,6 +246,7 @@ export function Button({
   type = 'button',
   label,
   square = false,
+  pressed,
   className = '',
 }: {
   kind?: keyof typeof BTN;
@@ -205,6 +258,8 @@ export function Button({
   label?: string;
   /** Icon-only: a 32 px square on desktop (tables with several row actions, task 396); 44 px tall on phones. */
   square?: boolean;
+  /** A switch (`aria-pressed`): grey with a frame while on, like a chosen chip (VM-2810). */
+  pressed?: boolean;
   /** Extra classes (e.g. `max-w-full` for a button with a long label in a wrapping row, VM-1083). */
   className?: string;
 }) {
@@ -215,80 +270,132 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={label}
-      className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-[12px] disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 ${square ? 'w-8 px-0 max-md:w-11' : 'px-3'} ${BTN[kind]} ${className}`}
+      aria-pressed={pressed}
+      className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-[12px] disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 ${square ? 'w-8 px-0 max-md:w-11' : 'px-3'} ${pressed ? 'border border-tx3 bg-s3 font-semibold text-tx' : BTN[kind]} ${className}`}
     >
       {children}
     </button>
   );
 }
 
-/** Centered card on the scrim; Escape or the scrim closes it. */
+/**
+ * A dialog in the shared frame ({@link DialogFrame}: sizes, phones); Escape, Back, the scrim or ✕ closes it, after a
+ * question when that would lose typed text (VM-2585). A button of `actions` (Cancel) closes without one.
+ */
 export function Dialog({
   title,
   children,
   onClose,
   actions,
-  wide = false,
+  error,
+  size = 'question',
   anchor = 'center',
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   actions: ReactNode;
-  /** Logs, previews and lists: up to 860 px instead of 420 px. */
-  wide?: boolean;
-  /**
-   * `top`: the dialog's top edge stays put while its body changes height (tabs/methods inside the dialog), instead of
-   * re-centring and jumping (VM-703, Add node's Autonomous ↔ Manual).
-   */
+  /** Between the body and the buttons, in view however long the body is. */
+  error?: ReactNode;
+  /** `question`: up to two fields; `form`: more; `wide`: logs, previews and lists. */
+  size?: DialogSize;
+  /** `top`: the top edge stays put while the body changes height, instead of re-centring and jumping (VM-703). */
   anchor?: 'center' | 'top';
 }) {
-  const id = useId();
-  const root = useRef<HTMLDivElement>(null);
-  // Focus in, Tab kept inside, the page behind inert, focus back to the opener on close (VM-2052).
-  useModal(root);
-  useEffect(() => {
-    // Only the modal on top closes (a confirmation over a dialog, VM-2052).
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const box = useRef<HTMLDivElement>(null);
+  const typed = useTypedText(box);
+  const [asking, setAsking] = useState(false);
+  const requestClose = () => {
+    if (typed.unsaved()) setAsking(true);
+    else onClose();
+  };
   return (
-    <div
-      ref={root}
-      className={`fixed inset-0 z-50 flex justify-center p-4 ${anchor === 'top' ? 'items-start md:pt-[8vh]' : 'items-center'}`}
-      style={{ background: 'var(--scrim)' }}
-    >
-      {/* The scrim: a mouse target only (the header's Close is the keyboard's), out of the Tab order (VM-2052). */}
-      <button
-        type="button"
-        aria-hidden="true"
-        tabIndex={-1}
-        className="absolute inset-0 cursor-default"
-        onClick={onClose}
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={id}
-        tabIndex={-1}
-        // Its own text colour: a dialog opened from a muted banner must not inherit it (task 499).
-        // Never taller than the screen: the body scrolls between the fixed header and actions (VM-201: a long Add
-        // node dialog pushed its buttons off a phone screen).
-        className={`relative flex max-h-full w-full flex-col ${wide ? 'max-w-[860px]' : 'max-w-[420px]'} rounded-lg border border-bd bg-s1 text-tx shadow-lg outline-none`}
-      >
-        <header className="flex shrink-0 items-center justify-between border-b border-bd px-4 py-2.5">
-          <h2 id={id} className="text-[14px] font-[650] text-tx">
-            {title}
-          </h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="text-tx3 hover:text-tx">
-            <X size={16} aria-hidden="true" />
-          </button>
-        </header>
-        <div className="min-h-0 overflow-y-auto px-4 py-3 text-[13px] text-tx2">{children}</div>
-        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 pb-3">{actions}</footer>
+    <>
+      {/* `contents`: the element whose typed text is watched, without a box of its own. */}
+      <div ref={box} className="contents">
+        <DialogFrame title={title} size={size} anchor={anchor} onClose={requestClose} error={error} actions={actions}>
+          {children}
+        </DialogFrame>
       </div>
-    </div>
+      {asking ? (
+        <DiscardQuestion
+          what="what you typed"
+          onKeep={() => setAsking(false)}
+          onDiscard={() => {
+            setAsking(false);
+            onClose();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * The question before a delete that nothing brings back (DESIGN §6, VM-2649): `children` name the object and what is
+ * lost, `action` is the red button. A failure shows in the dialog, which stays open.
+ */
+export function ConfirmDialog({
+  title,
+  action,
+  pending,
+  error,
+  onConfirm,
+  onClose,
+  children,
+}: {
+  title: string;
+  action: string;
+  pending: boolean;
+  error: unknown;
+  onConfirm: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog
+      title={title}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="danger" disabled={pending} onClick={onConfirm}>
+            {action}
+          </Button>
+        </>
+      }
+    >
+      <div className="[overflow-wrap:anywhere]">{children}</div>
+      {error ? <ErrorLine className="mt-2 text-[12px]">{errorMessage(error)}</ErrorLine> : null}
+    </Dialog>
+  );
+}
+
+/** The question itself; Escape, ✕ and a click beside it keep the input. */
+export function DiscardQuestion({
+  what,
+  onKeep,
+  onDiscard,
+}: {
+  what: string;
+  onKeep: () => void;
+  onDiscard: () => void;
+}) {
+  return (
+    <Dialog
+      title={`Discard ${what}?`}
+      onClose={onKeep}
+      actions={
+        <>
+          <Button onClick={onKeep}>Keep editing</Button>
+          <Button kind="danger" onClick={onDiscard}>
+            Discard
+          </Button>
+        </>
+      }
+    >
+      <p>What you entered is not saved and will be lost.</p>
+    </Dialog>
   );
 }
 

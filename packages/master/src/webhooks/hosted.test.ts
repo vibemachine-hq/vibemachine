@@ -307,6 +307,9 @@ describe('GitLab webhooks (task VM-781)', () => {
         action: 'sync',
       });
     }
+    // VibeMachine's own comment asks for no pass (VM-2427).
+    const own = { object_kind: 'note', project: proj, object_attributes: { note: '<!-- vibemachine -->\nDone.' } };
+    expect((await gitlab('Note Hook', own, secret)).body).toEqual({ accepted: false, reason: 'own comment' });
     const other = { object_kind: 'issue', project: { path_with_namespace: 'acme/other' } };
     expect((await gitlab('Issue Hook', other, secret)).body).toMatchObject({ accepted: false });
     expect((await gitlab('Push Hook', { object_kind: 'push', project: proj }, secret)).body).toMatchObject({
@@ -388,6 +391,8 @@ describe('Bitbucket webhooks (task VM-1162)', () => {
     for (const event of ['pullrequest:created', 'pullrequest:comment_created', 'pullrequest:changes_request_created']) {
       expect((await bitbucket(event, payload, secret)).body).toMatchObject({ action: 'sync' });
     }
+    const own = { ...payload, comment: { content: { raw: '<!-- vibemachine -->\nDone.' } } };
+    expect((await bitbucket('issue:comment_created', own, secret)).body).toMatchObject({ reason: 'own comment' });
     expect((await bitbucket('repo:fork', payload, secret)).body).toMatchObject({
       accepted: false,
       reason: 'event repo:fork ignored',

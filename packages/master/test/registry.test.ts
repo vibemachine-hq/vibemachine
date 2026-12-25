@@ -280,6 +280,16 @@ describe('registry access of a project for its images (task VM-208)', () => {
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'not_configured' });
   });
 
+  it('a role naming an integration that is gone says so, for the log of a deploy script (VM-2454)', () => {
+    db.repos.config.put({ integrations: { roles: { registry: 'gone' } } } as never);
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    expect(service().imageAccess(project)).toEqual({
+      access: null,
+      reason: 'not_configured',
+      problem: expect.stringContaining('names the integration gone, which does not exist'),
+    });
+  });
+
   it('names <registry>/<namespace>/<project>-… in lower case, the base pinned to the version, the write token', () => {
     vault.put({ name: 'REG', value: 'reg-pass' });
     setRegistry(db, {
@@ -311,7 +321,7 @@ describe('registry access of a project for its images (task VM-208)', () => {
     } as RegistryInput);
     const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'credentials_missing' });
-    setRegistry(db, { kind: 'external', url: 'https://ghcr.io' } as RegistryInput);
+    setRegistry(db, { kind: 'external', url: 'https://registry.example.com' } as RegistryInput);
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'incomplete' });
   });
 });
@@ -350,7 +360,7 @@ describe('built-in registry kind (task VM-292)', () => {
     setRegistry(db, { kind: 'builtin', url: 'https://vm.example.com:3100', namespace: 'home' } as RegistryInput);
     expect(service(null).locate()).toMatchObject({ registry: 'vm.example.com:3100', namespace: 'home' });
     setRegistry(db, { kind: 'builtin' } as RegistryInput);
-    expect(() => service(null).locate()).toThrow(/URL of its integration/);
+    expect(() => service(null).locate()).toThrow(/enter the address nodes use/);
     const none = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] } });
     expect(none.imageAccess(db.repos.projects.create({ slug: 'p', name: 'P' }))).toEqual({
       access: null,

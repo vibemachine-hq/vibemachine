@@ -13,18 +13,20 @@ import {
   type NotifyEvent,
   type PushSendResult,
   type PushSubscription,
+  type UiMode,
 } from '@vibem/shared';
 import { BellRing, Send, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
-import { Button } from '../controls.js';
+import { Button, ConfirmDialog } from '../controls.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { configValue, stageValue, TextKey } from './GeneralSettings.js';
+import { flash, holdInView } from '../../ui/scroll.js';
 import { ScrollX } from '../../ui/ScrollX.js';
 import { ExpertOnly, OnDemand, useKitMode } from '../../ui/simple.js';
 import { addedNotify } from '../integrations/model.js';
@@ -36,13 +38,8 @@ export const PUSH_KEY = ['push', 'subscriptions'] as const;
 export const HTTPS_DOCS_URL =
   'https://github.com/vibemachine-hq/vibemachine/blob/main/docs/INSTALL.md#7-https-optional';
 
-/** "a Telegram", "an Email": the indefinite article by the label's first letter (VM-1862). */
-export function withArticle(label: string): string {
-  return `${/^[aeiou]/i.test(label) ? 'an' : 'a'} ${label}`;
-}
-
 /**
- * The `notifications.*` keys the cards of this page edit (prefixes): "Other notification keys" leaves them out, so each
+ * The `notifications.*` keys the cards of this page edit (prefixes): "Reports and alerts" leaves them out, so each
  * setting is edited in one place with one label and one look (task VM-360). A new card key belongs here too.
  */
 export const NOTIFICATION_CARD_KEYS = [
@@ -63,6 +60,18 @@ export const NOTIFY_LABELS: Record<NotifyEvent, { label: string; hint: string }>
   health: { label: 'System health', hint: 'a check failed or something became unavailable (not low urgency)' },
   digest: { label: 'Morning digest', hint: 'what happened since the previous digest, once a day' },
 };
+
+/** Simple mode's texts of the events whose own name run modes or nodes (VM-2975). */
+const PLAIN_NOTIFY: Partial<Record<NotifyEvent, Partial<{ label: string; hint: string }>>> = {
+  run_failed: { hint: 'a Build, Check or Merge in run ended failed' },
+  account_limit: { hint: 'an account must log in again on a machine' },
+  node_offline: { label: 'Machine offline', hint: 'a machine stopped sending heartbeats' },
+};
+
+/** An event's name and hint as `mode` shows them. */
+export function notifyLabel(e: NotifyEvent, mode: UiMode): { label: string; hint: string } {
+  return mode === 'simple' ? { ...NOTIFY_LABELS[e], ...PLAIN_NOTIFY[e] } : NOTIFY_LABELS[e];
+}
 
 /** `applicationServerKey` from the base64url VAPID key. */
 export function keyBytes(b64u: string): Uint8Array<ArrayBuffer> {
@@ -136,7 +145,7 @@ function usePushSubscriptions() {
   });
 }
 
-function WebPushCard() {
+export function WebPushCard() {
   const qc = useQueryClient();
   const support = pushSupport();
   const denied = pushDenied();
@@ -173,11 +182,15 @@ function WebPushCard() {
         setHere(null);
       }
     },
-    onSuccess: refresh,
+    onSuccess: () => {
+      setRemoving(null);
+      refresh();
+    },
   });
+  const [removing, setRemoving] = useState<PushSubscription | null>(null);
   const items = list.data ?? [];
   const enabledHere = here !== null && items.some((s) => s.endpoint === here);
-  const error = enable.error ?? test.error ?? remove.error;
+  const error = enable.error ?? test.error;
   return (
     <Card>
       <CardHeader
@@ -262,7 +275,14 @@ function WebPushCard() {
                 <Button onClick={() => test.mutate(s.id)} disabled={test.isPending} label={`Send a test to ${s.label}`}>
                   <Send size={13} aria-hidden="true" /> Test
                 </Button>
-                <Button square onClick={() => remove.mutate(s)} label={`Remove ${s.label}`}>
+                <Button
+                  square
+                  onClick={() => {
+                    remove.reset();
+                    setRemoving(s);
+                  }}
+                  label={`Remove ${s.label}`}
+                >
                   <Trash2 size={13} aria-hidden="true" />
                 </Button>
               </span>
@@ -270,6 +290,21 @@ function WebPushCard() {
           ))}
         </ul>
       )}
+      {removing ? (
+        <ConfirmDialog
+          title="Remove push device?"
+          action="Remove"
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate(removing)}
+          onClose={() => setRemoving(null)}
+        >
+          <b className="text-tx">{removing.label || 'Browser'}</b>
+          {removing.endpoint === here
+            ? ' (this device) gets no more notifications until you enable them here again.'
+            : ' gets no more notifications. It can be added again only from that device.'}
+        </ConfirmDialog>
+      ) : null}
     </Card>
   );
 }
@@ -444,16 +479,16 @@ export const APPROVALS_WARNING =
  * (`notifications.approvals.<channel>`). Per-event cards on phones.
  */
 /**
- * The keys the notification table edits (VM-1758: the settings groups leave their rows out, so the table is the one
- * editor of them there too): a row per event and the "approve from here" flags.
+ * The keys the notification table edits (VM-1758: the settings groups leave their rows out, so the table is their one
+ * editor): a row per event and the "approve from here" flags.
  */
 export function notificationTableKeys(rows: readonly ConfigRow[]): string[] {
   return rows.map((r) => r.path).filter((p) => p.startsWith('notifications.routes.') || p.startsWith(`${APPROVALS}.`));
 }
 
 /**
- * The event x channel table (VM-1734); also the Notifications control of Settings › General (VM-1758). An event's row
- * and a flag's cell carry its key (`data-setting`), so search results and `?setting=` links land on them.
+ * The event x channel table (VM-1734). An event's row and a flag's cell carry its key (`data-setting`), so search
+ * results and `?setting=` links land on them. Settings › General has one line instead (`NotificationsLine`).
  */
 /** The events simple mode always lists (VM-2206); the rest are on demand unless ticked. */
 export const PLAIN_EVENTS: readonly NotifyEvent[] = [
@@ -465,8 +500,29 @@ export const PLAIN_EVENTS: readonly NotifyEvent[] = [
   'digest',
 ];
 
+/** What simple mode's two lists are sorted by: the edits staged when the saved values were last seen to change. */
+export interface TablePlacement {
+  saved: string;
+  pending: ConfigEditing['pending'];
+}
+
+/**
+ * The placement to sort by now (VM-2729): a row stays where it is while the page is edited, so a tick does not move it
+ * from under the finger. A save (the saved values change) or the next visit sorts anew, unsaved ticks included.
+ */
+export function tablePlacement(
+  last: TablePlacement | null,
+  rows: readonly ConfigRow[],
+  pending: ConfigEditing['pending'],
+): TablePlacement {
+  const keys = new Set(notificationTableKeys(rows));
+  const saved = JSON.stringify(rows.filter((r) => keys.has(r.path)).map((r) => [r.path, r.value]));
+  return last?.saved === saved ? last : { saved, pending };
+}
+
 export function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const phone = useMediaQuery(PHONE_QUERY);
+  const mode = useKitMode();
   const lookup = useIntegrations();
   // A failed lookup leaves only what the rows name: the table says so and can retry (VM-1991).
   const integrations = lookup.data;
@@ -474,6 +530,11 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
     (configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? [];
   const routed = new Set(NOTIFY_EVENTS.flatMap((e) => routeOf(e)));
   const shown = notifyColumns(integrations, routed);
+  const [last, setLast] = useState<TablePlacement | null>(null);
+  const placement = tablePlacement(last, rows, editing.pending);
+  if (placement !== last) setLast(placement);
+  /** A key's value the lists are sorted by. */
+  const placed = (path: string) => configValue(rows, { ...editing, pending: placement.pending }, path);
   const toggle = (e: NotifyEvent, col: NotifyColumn, on: boolean) => {
     const value = routeOf(e);
     stageValue(
@@ -505,7 +566,7 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
         type="checkbox"
         className="size-4 accent-[var(--ac)]"
         checked={on}
-        aria-label={`${NOTIFY_LABELS[e].label}: ${col.name}`}
+        aria-label={`${notifyLabel(e, mode).label}: ${col.name}`}
         onChange={() => toggle(e, col, on)}
       />
     );
@@ -540,11 +601,13 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
       />
     );
   // Simple mode (VM-2206): the six events most owners route; the others and "Approve from here" on demand, unless
-  // one is ticked (in use rows always show).
-  const plain = useKitMode() === 'simple';
-  const events = plain ? NOTIFY_EVENTS.filter((e) => PLAIN_EVENTS.includes(e) || routeOf(e).length > 0) : NOTIFY_EVENTS;
+  // one was ticked when the lists were sorted (in use rows always show).
+  const plain = mode === 'simple';
+  const inUse = (e: NotifyEvent) => ((placed(`notifications.routes.${e}`) as string[] | undefined) ?? []).length > 0;
+  const events = plain ? NOTIFY_EVENTS.filter((e) => PLAIN_EVENTS.includes(e) || inUse(e)) : NOTIFY_EVENTS;
   const more = plain ? NOTIFY_EVENTS.filter((e) => !events.includes(e)) : [];
-  const approvalsShown = !plain || allowed.length > 0;
+  const approvalsShown =
+    !plain || shown.some((c) => c.answers !== null && c.off === null && placed(`${APPROVALS}.${c.answers}`) === true);
   const phoneEvent = (e: NotifyEvent) => (
     <li
       key={e}
@@ -553,8 +616,8 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
       data-setting={`notifications.routes.${e}`}
     >
       <span>
-        <span className="block font-[600]">{NOTIFY_LABELS[e].label}</span>
-        <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+        <span className="block font-[600]">{notifyLabel(e, mode).label}</span>
+        <span className="block text-[12px] text-tx3">{notifyLabel(e, mode).hint}</span>
       </span>
       <span className="flex min-w-0 flex-wrap gap-x-4">
         {shown.map((col) => (
@@ -593,7 +656,7 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
     </li>
   );
   const routingTable = (label: string, list: readonly NotifyEvent[], approve: boolean, last: boolean) => (
-    <table className="w-full text-start text-[13px]" aria-label={label}>
+    <table className="w-full text-[13px]" aria-label={label}>
       <thead className="text-[12px] text-tx3">
         <tr className="border-b border-bd">
           <th className="px-4 py-2 font-normal">Event</th>
@@ -617,8 +680,8 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
         {list.map((e) => (
           <tr key={e} data-setting={`notifications.routes.${e}`}>
             <td className="px-4 py-2">
-              <span className="block">{NOTIFY_LABELS[e].label}</span>
-              <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+              <span className="block">{notifyLabel(e, mode).label}</span>
+              <span className="block text-[12px] text-tx3">{notifyLabel(e, mode).hint}</span>
             </td>
             {shown.map((col) => (
               <td key={col.key} className="px-2 py-2 text-center">
@@ -632,7 +695,7 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
         <tfoot className="border-t-2 border-bd">
           {approve ? (
             <tr>
-              <th scope="row" className="px-4 py-2 text-start font-normal">
+              <th scope="row" className="px-4 py-2 font-normal">
                 <span className="block">Approve from here</span>
                 <span className="block text-[12px] text-tx3">
                   approval items get Approve/Reject buttons in this channel · owner only
@@ -651,7 +714,7 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
           ) : null}
           {last ? (
             <tr className="border-t border-bd">
-              <th scope="row" className="px-4 py-2 text-start font-normal">
+              <th scope="row" className="px-4 py-2 font-normal">
                 <span className="block">Last delivery</span>
                 <span className="block text-[12px] text-tx3">the newest notification sent through the channel</span>
               </th>
@@ -771,6 +834,41 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
   );
 }
 
+/**
+ * Settings › General (VM-2804): one line with the channels that notify now — ticked for an event and set up — and the
+ * way to the table that decides it.
+ */
+export function NotificationsLine({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const routed = new Set(
+    NOTIFY_EVENTS.flatMap(
+      (e) => (configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? [],
+    ),
+  );
+  const names = notifyColumns(useIntegrations().data, routed)
+    .filter((c) => routed.has(c.key) && c.off === null)
+    .map((c) => c.name);
+  return (
+    <Card>
+      <p
+        className="flex min-h-11 min-w-0 items-center justify-between gap-3 px-4 text-[13px]"
+        data-testid="notifications-line"
+      >
+        <span className="min-w-0 break-words">
+          <span className="font-semibold">Notifications:</span>{' '}
+          {names.length ? new Intl.ListFormat('en-GB').format(names) : 'nothing is sent'}
+        </span>
+        <Link
+          to="/settings/notifications"
+          aria-label="Change notifications"
+          className="text-[12px] whitespace-nowrap text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+        >
+          Change ›
+        </Link>
+      </p>
+    </Card>
+  );
+}
+
 /** The address Telegram and ntfy link to and ntfy answer buttons call (`notifications.ui_url`). */
 function LinksCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const uiUrl = configValue(rows, editing, 'notifications.ui_url') as string | null | undefined;
@@ -825,119 +923,22 @@ export function channelIntegration<I extends Pick<Integration, 'name' | 'provide
 }
 
 /**
- * The built-in channels (VM-1693): whether each one's integration is set up (server, credentials and destination live
- * on the integration below; Add creates it), how many events the notification table sends to it (VM-1734: a channel is
- * on where the table ticks it) and a test message.
- */
-function BuiltinChannelsCard({
-  rows,
-  editing,
-  onAdd,
-}: {
-  rows: readonly ConfigRow[];
-  editing: ConfigEditing;
-  onAdd?: (() => void) | undefined;
-}) {
-  const integrations = useIntegrations();
-  const events = (name: string) =>
-    NOTIFY_EVENTS.filter((e) =>
-      ((configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? []).includes(name),
-    ).length;
-  const pending = [...editing.pending.keys()].some((k) => k.startsWith('notifications.routes'));
-  return (
-    <Card>
-      <CardHeader title="Channels" />
-      <p className="max-w-[72ch] px-4 pt-3 text-[12px] text-tx3">
-        Each channel sends through its integration (server, credentials and where it posts are edited on its card
-        below). Which events it gets is ticked in{' '}
-        <Link to="/settings/notifications" className="text-blue hover:underline">
-          Settings › Notifications
-        </Link>
-        .
-      </p>
-      <ul className="flex flex-col divide-y divide-bd px-4 py-1" aria-label="Built-in channels">
-        {BUILTIN_CHANNELS.map((c) => (
-          <BuiltinChannelRow
-            key={c.name}
-            channel={c}
-            events={events(c.name)}
-            integration={integrations.data ? (channelIntegration(integrations.data, c.name) ?? null) : undefined}
-            pending={pending}
-            onAdd={onAdd}
-          />
-        ))}
-      </ul>
-    </Card>
-  );
-}
-
-function BuiltinChannelRow({
-  channel,
-  events,
-  integration,
-  pending,
-  onAdd,
-}: {
-  channel: (typeof BUILTIN_CHANNELS)[number];
-  /** How many events the notification table sends to it. */
-  events: number;
-  /** The channel's integration; null = none yet; undefined = still loading. */
-  integration: Pick<Integration, 'id' | 'name'> | null | undefined;
-  pending: boolean;
-  onAdd?: (() => void) | undefined;
-}) {
-  const run = useMutation({
-    mutationFn: () => channel.test() as Promise<{ ok: boolean; error: string | null }>,
-  });
-  return (
-    <li className="flex min-w-0 flex-col gap-1 py-2.5" data-channel={channel.name}>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="flex min-w-0 items-center gap-2 text-[13px] text-tx max-md:min-h-11">
-          <span className="font-[600]">{channel.label}</span>
-          <span className="text-[12px] text-tx3">
-            {events ? `${events} event${events === 1 ? '' : 's'}` : 'no events ticked'}
-          </span>
-        </span>
-        {integration === undefined ? null : integration ? (
-          <a href={`#integration-${integration.id}`} className="text-[12px] text-blue hover:underline">
-            {`via ${integration.name}`}
-          </a>
-        ) : (
-          <span className="flex items-center gap-2 text-[12px] text-tx3">
-            <Pill tone="yellow">not set up</Pill>
-            {onAdd ? (
-              <button type="button" className="text-blue hover:underline" onClick={onAdd}>
-                {`Add ${withArticle(channel.label)} integration`}
-              </button>
-            ) : null}
-          </span>
-        )}
-        <span className="ml-auto">
-          <Button
-            onClick={() => run.mutate()}
-            disabled={run.isPending || pending}
-            title={pending ? 'Save first' : undefined}
-          >
-            <Send size={14} aria-hidden="true" /> Send test
-          </Button>
-        </span>
-      </div>
-      {run.data ? (
-        <p role="status" className={`text-[12px] ${run.data.ok ? 'text-green' : 'text-red'}`}>
-          {run.data.ok ? 'Test notification sent.' : run.data.error}
-        </p>
-      ) : run.error ? (
-        <ErrorLine className="text-[12px]">{errorMessage(run.error)}</ErrorLine>
-      ) : null}
-    </li>
-  );
-}
-
-/**
  * Settings › Notifications (task VM-1038, VM-1734): global behaviour only — the notification table (routing and
  * approvals per channel) and the link target. The channels themselves (web push devices, Telegram, ntfy, Discord) are under Integrations › Notifications.
  */
 export function NotificationsSettings({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  // `?setting=` (a search result, VM-2595): the key's cell, or the table while its channel has no column.
+  const asked = useSearchParams()[0].get('setting');
+  const loaded = !useIntegrations().isPending;
+  const table = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!asked || !loaded) return;
+    const el = document.querySelector(`[data-setting="${CSS.escape(asked)}"]`) ?? table.current;
+    if (!el) return;
+    const release = holdInView(el, { block: el === table.current ? 'start' : 'center' });
+    flash(el);
+    return release;
+  }, [asked, loaded]);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <Card>
@@ -950,29 +951,10 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
           notifications open.
         </p>
       </Card>
-      <NotificationTableCard rows={rows} editing={editing} />
+      <div ref={table} className="min-w-0 rounded-lg">
+        <NotificationTableCard rows={rows} editing={editing} />
+      </div>
       <LinksCard rows={rows} editing={editing} />
-    </div>
-  );
-}
-
-/**
- * Integrations › Notifications (task VM-1038): web push devices and the built-in channels' switches and tests; each
- * channel's own settings are its integration card below the panel (VM-1693).
- */
-export function NotificationChannels({
-  rows,
-  editing,
-  onAdd,
-}: {
-  rows: readonly ConfigRow[];
-  editing: ConfigEditing;
-  onAdd?: (() => void) | undefined;
-}) {
-  return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <WebPushCard />
-      <BuiltinChannelsCard rows={rows} editing={editing} onAdd={onAdd} />
     </div>
   );
 }

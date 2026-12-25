@@ -13,6 +13,8 @@ import {
   isTestNode,
   NIX_ATTR,
   NIXPKGS_REVISION,
+  packageRequestAttrs,
+  packageRequestMarker,
   pinsOfKind,
   resolveConfig,
   type Config,
@@ -162,7 +164,15 @@ export function desiredPackages(
   const g = globalPackages(repos);
   const gPins = globalPins(repos);
   const shared = sharedWanted(repos, node);
-  const profiles: NodePackageProfileSpec[] = [{ scope: 'shared', attrs: withPins(shared, gPins, g.nixpkgs) }];
+  // The checks of the owner's own catalog entries: the node runs them on what it installed (VM-2844).
+  const checks = Object.values(globalCustom(repos)).flatMap((c) => (c.smoke ? [[c.attr, c.smoke] as const] : []));
+  const smokeOf = (attrs: readonly string[]) => {
+    const own = checks.filter(([attr]) => attrs.includes(attr));
+    return own.length ? { smoke: Object.fromEntries(own) } : {};
+  };
+  const profiles: NodePackageProfileSpec[] = [
+    { scope: 'shared', attrs: withPins(shared, gPins, g.nixpkgs), ...smokeOf(shared) },
+  ];
   for (const project of repos.projects.list()) {
     if (project.status === 'archived') continue;
     const attrs = projectWanted(repos, project);
@@ -171,6 +181,7 @@ export function desiredPackages(
         scope: 'project',
         project_id: project.id,
         attrs: withPins(attrs, projectPins(repos, project), g.nixpkgs),
+        ...smokeOf(attrs),
       });
     }
   }
@@ -202,6 +213,8 @@ interface NodeProfile {
   /** Since VM-1267; older nodes send neither. */
   generation?: number | null;
   failed?: { attr: string; error: string; log?: string; at?: string }[];
+  /** Since VM-2844; absent when no check failed. */
+  failed_checks?: { attr: string; command: string; output: string; at: string }[];
 }
 
 export interface PackageJobDeps {
@@ -256,6 +269,7 @@ export function packageSyncRunner(deps: PackageJobDeps): JobRunner {
         log(`${where}: ${f.attr} failed: ${f.error}`);
         failed(deps, node, p, f.attr, f.error);
       }
+      for (const c of p.failed_checks ?? []) log(`${where}: check of ${c.attr} (${c.command}) failed: ${c.output}`);
     }
     progress(100, 'done');
     return {
@@ -411,8 +425,6 @@ export function nixpkgsPreviewRunner(deps: {
 
 /** Gate of approval items for packages agents asked for (task 305). */
 export const PACKAGE_GATE = 'package_install';
-/** Machine-readable part of a package approval's context (an HTML comment, hidden in rendered Markdown). */
-const REQUEST_MARKER = /<!-- vibem:packages ([A-Za-z0-9_.+ -]+) -->/;
 
 /** Who asks for packages (the API's token grant, reduced to what matters here). */
 export type PackageRequester =
@@ -487,13 +499,18 @@ export class PackageService {
         }));
         const have = new Set(installed.map((p) => p.attr));
         const missing = wanted.filter((a) => !have.has(a));
+        // A sync that failed as a whole (e.g. the Nix bootstrap) names no package: its error says why (VM-3023).
+        const last = missing.length
+          ? this.opts.repos.jobs?.list({ kind: PACKAGE_SYNC_JOB, node_id: node.id, limit: 1 })[0]
+          : undefined;
         nodes.push({
           ...base,
           state: missing.length ? 'pending' : 'ok',
           bootstrapped: listed.bootstrapped ?? null,
           installed,
           missing,
-          error: null,
+          error: last?.status === 'failed' ? (last.error ?? 'the last package sync failed').slice(0, 500) : null,
+          ...(profile?.failed_checks?.length ? { failed_checks: profile.failed_checks } : {}),
         });
       } catch (err) {
         nodes.push({
@@ -742,7 +759,10 @@ export class PackageService {
     const inbox = this.opts.repos.inbox;
     if (approvalId && inbox) {
       const item = inbox.get(approvalId);
-      if (!item || item.gate !== PACKAGE_GATE) throw HttpError.notFound('package request not found');
+      const own = who.kind === 'owner' ? null : who.project;
+      if (!item || item.gate !== PACKAGE_GATE || (own && item.project_id !== own)) {
+        throw HttpError.notFound('package request not found');
+      }
       if (item.status === 'open') return { state: 'pending_approval', missing: [...attrs], error: null };
       if (item.answer?.option !== 'approve') {
         return { state: 'rejected', missing: [...attrs], error: item.answer?.text ?? null };
@@ -794,10 +814,10 @@ export class PackageService {
     if (item.gate !== PACKAGE_GATE || item.answer?.option !== 'approve' || typeof item.project_id !== 'string') return;
     // Only the owner approves (task 306; the inbox refuses other answerers, this is the second line of defence).
     if (item.answer.by !== 'owner') return;
-    const attrs = REQUEST_MARKER.exec(typeof item.context === 'string' ? item.context : '')?.[1]
-      ?.split(' ')
-      .filter((a) => NIX_ATTR.test(a));
-    if (!attrs?.length) return;
+    const attrs = packageRequestAttrs(typeof item.context === 'string' ? item.context : '').filter((a) =>
+      NIX_ATTR.test(a),
+    );
+    if (!attrs.length) return;
     const project = this.opts.repos.projects.get(item.project_id);
     if (!project || project.status === 'archived') return;
     this.addToProjectTools(project, attrs, 'owner');
@@ -868,7 +888,8 @@ export class PackageService {
         `(policy \`tools.agent_policy\`):\n\n${lines.join('\n')}\n\n` +
         (reason ? `Reason: ${reason.slice(0, 1000)}\n\n` : '') +
         `Approve adds them to the project tools (\`tools.project\`) of ${project.slug}; every node installs them. ` +
-        `<!-- vibem:packages ${attrs.join(' ')} -->`,
+        // Last, after every text of the requester: only the marker that ends the context is read back.
+        packageRequestMarker(attrs),
       options: [
         { key: 'approve', label: 'Approve (install)' },
         { key: 'reject', label: 'Reject' },

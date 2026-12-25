@@ -11,7 +11,7 @@ import { Download } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note } from '../../ui/kit.js';
+import { Card, CardHeader, LoadError, Note, QueryRefreshError } from '../../ui/kit.js';
 import { LIVE_STATUSES, shortRun } from './model.js';
 import { Link } from 'react-router';
 import { CodeText, splitInlineCode } from '../../ui/CodeText.js';
@@ -20,7 +20,7 @@ export const runLogKey = (runId: string) => ['runs', runId, 'log'] as const;
 
 /** `14:05:09` in the browser's zone (steps take seconds). */
 export function clockSeconds(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], {
+  return new Date(iso).toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
@@ -220,8 +220,9 @@ export function RunLogView({ run }: { run: Run }) {
           ) : null
         }
       />
-      {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+      <QueryRefreshError what="the log" q={q} />
+      {q.error && !q.data ? (
+        <LoadError what="the log" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (
@@ -304,7 +305,7 @@ export function errorLines(output: string): string {
  */
 export function FailedStep({ run, href }: { run: Pick<Run, 'id' | 'reason'>; href: string }) {
   const q = useRunLog(run.id);
-  if (q.error)
+  if (q.error && !q.data)
     return (
       <span role="alert" className="text-[12px] text-red">
         {errorMessage(q.error)}

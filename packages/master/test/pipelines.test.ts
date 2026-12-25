@@ -324,6 +324,27 @@ describe('pipelines API (VM-987)', () => {
         `${w}\n${p.join('\n')}`,
       ).toBe(true);
     }
+    // Every field that is filled at run time is checked at save (VM-2318).
+    const later = '{{steps.later.outputs.v}}';
+    const fields = await call('POST', '/pipelines', owner, {
+      project: 'shop',
+      name: 'fields',
+      steps: [
+        { action: 'merge', from: 'develop', into: 'main', expect: later },
+        { action: 'set_version', ref: 'develop', version: later, files: ['package.json'] },
+        { action: 'wait_ci', workflow: 'ci.yml', ref: 'main', run_id: later },
+        { action: 'wait_ci', workflow: 'ci.yml', ref: 'main', sha: later },
+        { action: 'check_ci', ref: 'main', check: later },
+        { action: 'run_ci', workflow: 'ci.yml', ref: 'main', inputs: { ok: 'true', v: later, e: '{{vars.NOPE}}' } },
+      ].map((git, i) => ({ name: `s${i}`, target: { git } })),
+    });
+    expect(fields.status).toBe(400);
+    expect(problems(fields.body)).toEqual([
+      ...['expect', 'version', 'run_id', 'sha', 'check', 'inputs.v'].map(
+        (f, i) => `steps[${i}].target.git.${f}: ${later} names no earlier step`,
+      ),
+      'steps[5].target.git.inputs.e: {{vars.NOPE}} names no var',
+    ]);
     const global = await call('POST', '/pipelines', owner, {
       name: 'g-release',
       steps: [{ name: 'ci', target: { git: { action: 'check_ci', ref: 'main' } } }],

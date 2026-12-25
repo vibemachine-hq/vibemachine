@@ -4,6 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import { errorField, errorMessage } from '../lib/api.js';
+import type { UiMode } from '@vibem/shared';
 import { plainTerm, useKitMode } from './simple.js';
 
 export type Tone = 'gray' | 'tx2' | 'tx3' | 'blue' | 'yellow' | 'teal' | 'green' | 'red' | 'ac';
@@ -165,11 +166,14 @@ export function StatusPill({ status }: { status: string }) {
  */
 export function RunStatusPill({ status }: { status: string }) {
   const mode = useKitMode();
-  if (status === 'idle') return <Pill tone="gray">{plainTerm('sleeping', mode)}</Pill>;
-  if (status === 'stopped' && mode === 'simple') {
-    return <Pill tone={statusTone(status)}>{plainTerm('stopped', mode)}</Pill>;
-  }
-  return <StatusPill status={status} />;
+  return <Pill tone={status === 'idle' ? 'gray' : statusTone(status)}>{runStatusWord(status, mode)}</Pill>;
+}
+
+/** The word {@link RunStatusPill} shows, for places that take text only (an `<option>`). */
+export function runStatusWord(status: string, mode: UiMode): string {
+  if (status === 'idle') return plainTerm('sleeping', mode);
+  if (status === 'stopped') return plainTerm('stopped', mode);
+  return status.replace(/_/g, ' ');
 }
 
 /** Node state (task 383): `ready` is green here — a task's `ready` stays neutral in `StatusPill`. */
@@ -199,23 +203,57 @@ export function Card({ children, className = '', id }: { children: ReactNode; cl
   );
 }
 
+/**
+ * One line of a card of occasional actions (VM-2778): what it does and its button; `children` hold the open dialog.
+ */
+export function ActionRow({
+  title,
+  text,
+  action,
+  children,
+}: {
+  title: string;
+  text: ReactNode;
+  action: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-[13px]">
+      <div className="min-w-0 flex-1 basis-[220px]">
+        <p className="font-[600] text-tx">{title}</p>
+        <p className="text-tx2">{text}</p>
+      </div>
+      {action}
+      {children}
+    </div>
+  );
+}
+
 /** Card header: title, optional right side (links, counters). */
 export function CardHeader({
   title,
   right,
   wrap = false,
+  phone,
 }: {
   title: ReactNode;
   right?: ReactNode;
+  /**
+   * A card that is the whole section of a page whose phone layout names the section already (VM-2779): on phones
+   * `untitled` leaves the title out and keeps the right part, `hidden` leaves the whole header out.
+   */
+  phone?: 'untitled' | 'hidden' | undefined;
   /** The right part wraps below the title when both do not fit, instead of cutting the title (VM-763). */
   wrap?: boolean;
 }) {
   return (
     <header
-      className={`flex min-h-11 items-center justify-between gap-3 border-b border-bd px-4 py-2 ${wrap ? 'flex-wrap gap-y-2' : ''}`}
+      className={`flex min-h-11 items-center justify-between gap-3 border-b border-bd px-4 py-2 ${wrap ? 'flex-wrap gap-y-2' : ''} ${phone === 'hidden' ? 'max-md:hidden' : ''}`}
     >
       {/* overflow: clip with a margin keeps the ellipsis but not the phone touch area of a glossary term (VM-1879). */}
-      <h2 className="truncate text-[13px] font-[650] max-md:[overflow:clip] max-md:[overflow-clip-margin:13px]">
+      <h2
+        className={`truncate text-[13px] font-[650] max-md:[overflow:clip] max-md:[overflow-clip-margin:13px] ${phone === 'untitled' ? 'max-md:hidden' : ''}`}
+      >
         {title}
       </h2>
       {right ? (
@@ -316,6 +354,12 @@ export const METER_GROUP =
   'grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 [&>*]:col-span-3 [&>*]:grid-cols-subgrid';
 
 /**
+ * Old values of a node that stopped reporting: grey, but readable (VM-2786: at 45 % opacity their contrast was 2.2 to 1);
+ * only the bars are faint.
+ */
+export const STALE_VALUES = 'grayscale [&_*]:text-tx3! [&_[aria-hidden=true]]:opacity-60';
+
+/**
  * Meters of a node that stopped reporting (task 327): greyed, with "last seen … ago" so old values do not read as
  * live ones.
  */
@@ -331,7 +375,7 @@ export function StaleMeters({
   if (!stale) return <div className={METER_GROUP}>{children}</div>;
   return (
     <div className="flex flex-col gap-1.5">
-      <div className={`${METER_GROUP} opacity-45 grayscale`} aria-describedby={undefined}>
+      <div className={`${METER_GROUP} ${STALE_VALUES}`} aria-describedby={undefined}>
         {children}
       </div>
       <span className="text-[11px] text-tx3">{lastSeen ? `last seen ${agoShort(lastSeen)}` : 'no heartbeat yet'}</span>
@@ -423,7 +467,7 @@ export function LoadError({
       {`Could not load ${what}: ${errorMessage(error)}`}{' '}
       <button
         type="button"
-        className="font-semibold text-ac hover:underline disabled:opacity-50"
+        className="font-semibold text-blue hover:underline disabled:opacity-50"
         disabled={retrying}
         onClick={onRetry}
       >
@@ -433,23 +477,98 @@ export function LoadError({
   );
 }
 
-/** Centered empty state of a whole page. */
+/** {@link LoadError} of a query: Retry asks it again (VM-2738). The caller decides when it has nothing to show. */
+export function QueryLoadError({
+  what,
+  q,
+}: {
+  what: string;
+  q: { error: unknown; isFetching: boolean; refetch: () => unknown };
+}) {
+  return <LoadError what={what} error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />;
+}
+
+/**
+ * A background refresh failed while the last loaded data is still there (VM-2568): the line above that data, which
+ * stays, with its open dialogs and unsaved edits. A query keeps `data` when a refetch fails, so a view returns its
+ * error state only without data and shows this otherwise. Sticky: the edits are often far down the page. Nothing while `error` is null.
+ */
+export function RefreshError({
+  what,
+  error,
+  onRetry,
+  retrying = false,
+}: {
+  what: string;
+  error: unknown;
+  onRetry: () => void;
+  retrying?: boolean;
+}) {
+  if (!error) return null;
+  return (
+    <p
+      className="sticky top-0 z-[15] rounded-md border border-bd bg-s1 shadow-sm px-4 py-2.5 text-[13px] [overflow-wrap:anywhere] text-tx2"
+      role="status"
+      data-testid="refresh-error"
+    >
+      <span className="text-red">{`Could not refresh ${what}: ${errorMessage(error)}`}</span>{' '}
+      {'This is the last loaded state.'}{' '}
+      <button
+        type="button"
+        className="font-semibold text-blue hover:underline disabled:opacity-50"
+        disabled={retrying}
+        onClick={onRetry}
+      >
+        {retrying ? 'Retrying…' : 'Retry'}
+      </button>
+    </p>
+  );
+}
+
+/** {@link RefreshError} of a query: only while it still has the data of an earlier load to show (VM-2575). */
+export function QueryRefreshError({
+  what,
+  q,
+}: {
+  what: string;
+  q: { data: unknown; error: unknown; isFetching: boolean; refetch: () => unknown };
+}) {
+  if (!q.error || q.data === undefined) return null;
+  return <RefreshError what={what} error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />;
+}
+
+/**
+ * A query's error only while it has no data (VM-2910): a failed background refresh keeps `data` beside the error, and
+ * the view then keeps its content under a {@link QueryRefreshError} or the page's one `PageRefreshError`.
+ */
+export function errorWithoutData(q: { data: unknown; error: unknown }): unknown {
+  return q.data === undefined ? q.error : null;
+}
+
+/**
+ * The empty state of a whole page or tab: what will appear here and, in `action`, the button that adds the first item
+ * (VM-2742: the toolbar then has neither that button nor search, filters and counters). An empty section inside a page
+ * is one grey {@link Note} in the section's card instead.
+ */
 export function EmptyState({
   title,
   children,
+  action,
   wide = false,
 }: {
   title: string;
   children?: ReactNode;
+  action?: ReactNode;
   /** Full width of the page column, between full-width cards (VM-703: the empty Nodes page). */
   wide?: boolean;
 }) {
   return (
     <section
-      className={`rounded-lg border border-dashed border-bd bg-s1 p-6 text-center ${wide ? 'w-full' : 'mx-auto mt-10 max-w-[520px] max-md:mt-4'}`}
+      className={`rounded-lg border border-dashed border-bd bg-s1 p-6 text-center ${wide ? 'w-full' : 'mx-auto mt-10 w-full max-w-[520px] max-md:mt-4'}`}
     >
       <h2 className="mb-1.5 text-[16px] font-[650]">{title}</h2>
       {children ? <div className="text-tx2">{children}</div> : null}
+      {action ? <div className="mt-4 flex flex-wrap justify-center gap-2">{action}</div> : null}
     </section>
   );
 }

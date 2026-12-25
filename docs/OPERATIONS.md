@@ -11,7 +11,8 @@ VibeMachine is pre-1.0: the database, the API and the configuration may change b
 each version and apply when the new master starts, but take a backup first.
 
 The short way for an install.sh install: `curl -fsSL …/install.sh | sh -s -- --update` (backup, pinned image, health
-check, automatic rollback; [`INSTALL.md`](INSTALL.md#updating)).
+check, automatic rollback; [`INSTALL.md`](INSTALL.md#updating)). On a nightly or release candidate add
+`--channel prerelease`: without it the newest stable release is the target, and an older one is never installed.
 
 By hand with the released images (`docker-compose.release.yml`, [`INSTALL.md`](INSTALL.md) §1), set the new tag and pull:
 
@@ -42,7 +43,7 @@ version that built it. Nodes in containers are upgraded the same way on their ma
 (`docker compose -p vibem-node --profile node up -d --build`), or from the master: the node's page › Update node (on a master that runs published images the node pulls the
 same images and swaps its container; a master on a local build updates its nodes with the deploy scripts only). A master
 accepts nodes one protocol version older; a node too old is cordoned with a "protocol mismatch" problem until it is
-updated.
+updated, which it does by itself when it follows the master (below).
 
 Nodes follow a master on published images by themselves (node setting `maintenance.auto_update: follow_master`, the
 default): after the master's version changes, each node is cordoned (no new runs), waits for its active runs, pulls the
@@ -82,7 +83,9 @@ than that day's first and older than the next day's, so `--update --version 0.5.
 
 ## Backups
 
-The master backs itself up every 24 h into `/data/backups` inside its data volume and keeps the newest 7. Change that in
+The master backs itself up every 24 h into `/data/backups` inside its data volume and keeps the newest 7. Backups of
+chosen parts (`vibem backup --only …`) are counted apart: they neither delay a scheduled backup nor push out older full
+ones. Change that in
 Settings › General › Storage and retention (`backups.interval_hours`, `backups.keep`, `backups.path`; [`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md)).
 A copy on the same volume does not survive the loss of the disk: mount another disk at the path you set in
 `backups.path`, or copy the directories off the machine regularly.
@@ -161,6 +164,19 @@ fix, so they follow this procedure (task VM-858):
 Old tables and settings are not dropped in the release that migrates them, so the previous version also works on the
 restored backup.
 
+## Terminals
+
+A project's Workbench opens shells in the browser. They keep running on their node when you leave the page.
+
+- **Workspace**: a fresh checkout on a branch of its own, in the project's run image with its tools and secrets. When
+  it ends, leftover changes are committed and the branch is merged; with the project setting `terminal.merge: manual`
+  it is only pushed.
+- **Run**: the container of a live run, read-only until you take the run over.
+- **Container**: a running container of the project.
+- **Node shell**: a shell on the node's host.
+
+Opening and closing a terminal is recorded in Activity.
+
 ## Troubleshooting
 
 Start with the self-test: `docker exec vibem-master-1 vibem doctor` (Settings › Diagnostics in the UI). Each failing
@@ -168,12 +184,15 @@ check says what to fix, and "Diagnose with controller" lets the global controlle
 plan. The master's own log is on the same page (Master log: level filter, live, download) and in `vibem system logs`; it
 starts anew with the master, older lines are in `docker logs vibem-master-1`. When the master does not start at all, `docker compose -p vibem --profile master run --rm --no-deps master
 vibem-master doctor` checks the data volume (disk, permissions, database, TLS) without a running master;
-`--fix` repairs the data directory's permissions.
+`--fix` repairs the data directory's permissions. A standalone install: `sudo -u vibemachine vibem-master doctor [--fix]`
+(as the service user, else it reports the owner of the data as wrong) and `sudo journalctl -u vibemachine-master -n 100`.
+install.sh prints these commands at its end, and the web UI's "Cannot reach the master" page and the sign-in card's
+"Forgot the password?" show the ones for both kinds of install.
 
 | Symptom | Cause and fix |
 | --- | --- |
 | No setup code in the log | The code is printed only while no owner password exists. Lost it: `docker compose -p vibem restart master` prints a new one, or set `VIBEM_SETUP_CODE` (12+ characters). |
-| Owner password forgotten | `docker exec -i vibem-master-1 vibem-master reset-password` and type the new password (signs out every browser session). |
+| Owner password forgotten | `docker exec -it vibem-master-1 vibem-master reset-password` (standalone: `sudo -u vibemachine vibem-master reset-password`), type the new password and press Enter (signs out every browser session). `vibem-master token create`, run the same way, prints an owner token for the CLI and the API. |
 | The container restarts, log says `EACCES` / permission denied on `/data` | The data volume belongs to another user: `vibem-master doctor --fix` (see above), or chown it to `VIBEM_UID:VIBEM_GID` as in [`INSTALL.md`](INSTALL.md). |
 | Runs fail at start: image not found | The run image is missing on that node: build `vibemachine-run:latest` there ([`INSTALL.md`](INSTALL.md) step 3) or set `VIBEM_RUN_IMAGE`. The node page shows the run image state. |
 | Node `master` shows "Docker unavailable" | The container cannot use the Docker socket: `VIBEM_DOCKER_GID` must be the socket's group (`stat -c %g /var/run/docker.sock`); recreate with `up -d`. |
@@ -181,7 +200,7 @@ vibem-master doctor` checks the data volume (disk, permissions, database, TLS) w
 | A node is `unreachable` | No heartbeat for 60 s. Check the node container (`docker logs vibem-node-node-1` on the node), its network path to the master and its clock; it reconnects on its own. Its runs end as `lost` after 10 minutes offline and their tasks go back to the queue. |
 | "Node agent memory high" / heap warnings | The master or node container is near its memory limit: raise `VIBEM_MEM_LIMIT` (master) or `VIBEM_NODE_MEM_LIMIT` (node) and recreate the container when no runs are active. A live heap that keeps rising over hours on the node page is a leak: file a bug with the log. |
 | Runs wait and never start | The scheduler is off (Settings), every node is cordoned or full, or the project is paused. The project page's state line says why. |
-| Disk filling up | Settings › General › Storage and retention (how long the activity log, history, transcripts and deleted projects are kept; backups); the node page's Disk card (Resources tab) shows what uses the node's disk, and **Free disk space…** there lists what can go before it deletes anything (CLI: `vibem node gc <node>`); old images: `docker image prune`. |
+| Disk filling up | Settings › General › Storage and retention (how long the activity log, history, transcripts and deleted projects are kept; backups; Clean up now applies lower limits at once); the node page's Disk card (Resources tab) shows what uses the node's disk, and **Free disk space…** there lists what can go before it deletes anything (CLI: `vibem node gc <node>`); this also removes the images of earlier VibeMachine releases, the previous one only when nothing else but workspaces is left to free. `docker image prune` does not: it removes only images without a tag. |
 
 Logs: `docker compose -p vibem logs -f master` (the master and the in-process node), a run's transcript on its run
 page, node agent logs on the node page (Node log) or `vibem node logs <node> -f`.

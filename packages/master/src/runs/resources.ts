@@ -292,7 +292,8 @@ export function resourceShortfall(
       const detail = used.measured
         ? `reserved ${Math.round(reserved)} / used ${Math.round(used.mb)} MB`
         : `reserved ${Math.round(reserved)} MB`;
-      const fallback = live.counting?.fallback ? `; reserved mode: ${live.counting.fallback}` : '';
+      // No `; ` in here: it separates the nodes of a placement refusal (VM-2485).
+      const fallback = live.counting?.fallback ? `, reserved mode: ${live.counting.fallback}` : '';
       return `memory: ${fmt(k, held[k])} held by ${runs} (${detail}${fallback}) + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;
     }
     return `${LABEL[k]}: ${fmt(k, held[k])} requested by ${runs} + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;

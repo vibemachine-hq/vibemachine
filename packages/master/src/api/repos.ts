@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { controllerPermitted, ownerOrPermitted } from '../auth/allow-all.js';
 import { HttpError } from '../errors.js';
 import type { Repositories } from '../db/index.js';
-import { enqueueMirrorPush, knownHostView, type DeployKeys, type KnownHosts } from '../git/index.js';
+import { enqueueMirrorPush, knownHostView, lineFingerprint, type DeployKeys, type KnownHosts } from '../git/index.js';
 import { testRepoAccess, type RepoAccessDeps } from '../git/repo-access.js';
 import { sshRemote } from '../git/ssh.js';
 import type { JobService } from '../jobs/index.js';
@@ -56,10 +56,10 @@ export function registerRepoRoutes(
     const name = repoSshKeyName(slug, repo.name);
     const message = owner
       ? `no SSH key set: runs and merges use the project deploy key (vibem git key show), and fail to clone until it ` +
-        `is added on the remote; or set a key of its own: vibem repo set ${repo.name} --generate-key`
+        `is added on the remote; or set a key of its own: vibem repo set ${repo.name} --project ${slug} --generate-key`
       : `no SSH key set: runs and merges use the project deploy key and fail to clone until the remote knows it. Ask ` +
         `the owner for a key: vibem chat request secret '{"name":"${name}","type":"ssh_private_key","scope":"global",` +
-        `"public_key_hint":"deploy key (write access) of ${repo.remote}"}', then vibem repo set ${repo.name} ` +
+        `"public_key_hint":"deploy key (write access) of ${repo.remote}"}', then vibem repo set ${repo.name} --project ${slug} ` +
         `--credential ${name} (owner only: offered to the owner in the chat)`;
     return { ...repo, warnings: [...(repo.warnings ?? []), { code: 'ssh_key_missing', message }] };
   };
@@ -162,11 +162,17 @@ export function registerRepoRoutes(
       sort: (h) => [h.host],
     }),
   );
-  registerRoute(api, routes.acceptKnownHost, deps, ({ params }) => {
+  registerRoute(api, routes.acceptKnownHost, deps, ({ params, body }) => {
     const row = ssh?.repos.knownHosts.get(params.host);
     if (!row) throw HttpError.notFound(`host ${params.host} is not pinned`);
-    const accepted = ssh?.knownHosts?.accept(params.host);
+    const accepted = ssh?.knownHosts?.accept(params.host, body?.fingerprints);
     if (!accepted) throw HttpError.conflict(`host ${params.host} has no pending key change`);
+    if (accepted === 'mismatch') {
+      throw HttpError.conflict(`the pending key of ${params.host} has another fingerprint; check it again`, {
+        reason: 'fingerprint_mismatch',
+        pending_fingerprints: row.pending_keys?.map(lineFingerprint) ?? [],
+      });
+    }
     return knownHostView(accepted);
   });
   registerRoute(api, routes.deleteKnownHost, deps, ({ params }) => {

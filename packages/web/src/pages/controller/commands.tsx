@@ -13,9 +13,11 @@ import {
   type CatalogModel,
   type Node,
   type Run,
+  type UiMode,
 } from '@vibem/shared';
 import { api } from '../../lib/api.js';
 import { tokens, usd } from '../../ui/format.js';
+import { plainTerm } from '../../ui/simple.js';
 import type { SlashCommand } from '../../ui/slash.js';
 
 export interface BuiltinState {
@@ -34,6 +36,8 @@ export interface BuiltinState {
   configProject: string | null;
   /** The composer takes files. */
   attach: boolean;
+  /** Simple mode says machine for node (VM-2980); default expert. */
+  mode?: UiMode;
 }
 
 /** The base set (task VM-80) with what makes each unavailable here and now. */
@@ -48,7 +52,10 @@ export function builtinCommands(s: BuiltinState): SlashCommand[] {
   });
   return [
     b('help', 'List the commands'),
-    b('status', 'Session info: state, provider, model, effort, context, cost, node'),
+    b(
+      'status',
+      `Session info: state, provider, model, effort, context, cost, ${plainTerm('node', s.mode ?? 'expert')}`,
+    ),
     b(
       'fresh',
       'Fresh context: end the session after a summary; the next message starts a fresh one',
@@ -164,6 +171,7 @@ export function statusText(
   run: Run | null,
   m: { used: number; window: number | null; threshold: number | null; compacted: number },
   names: { node?: string | null; account?: string | null } = {},
+  mode: UiMode = 'expert',
 ): string[] {
   if (!run) return ['No session yet — your next message starts one.'];
   const cost = run.usage ? `${usd(run.usage.cost_usd)}${run.usage.cost_estimated ? ' (estimated)' : ''}` : 'n/a';
@@ -173,7 +181,7 @@ export function statusText(
     `Model: ${run.model} · effort ${run.effort || 'default'}`,
     `Context: ${tokens(m.used)}${m.window ? ` / ${tokens(m.window)}` : ''}${m.threshold ? ` · refresh at ${tokens(m.threshold)}` : ''}${m.compacted ? ` · compacted ${m.compacted}×` : ''}`,
     `Cost: ${cost}`,
-    `Node: ${run.node_id ? (names.node ?? run.node_id) : 'not placed yet'}`,
+    `${mode === 'simple' ? 'Machine' : 'Node'}: ${run.node_id ? (names.node ?? run.node_id) : 'not placed yet'}`,
   ];
 }
 
@@ -181,6 +189,7 @@ export function statusText(
 export async function statusLines(
   run: Run | null,
   m: { used: number; window: number | null; threshold: number | null; compacted: number },
+  mode: UiMode = 'expert',
 ): Promise<string[]> {
   if (!run) return statusText(run, m);
   const [node, account] = await Promise.all([
@@ -193,7 +202,7 @@ export async function statusLines(
           .catch(() => null)
       : null,
   ]);
-  return statusText(run, m, { node, account });
+  return statusText(run, m, { node, account }, mode);
 }
 
 export interface SystemLine {

@@ -32,6 +32,7 @@ import {
 /** gitleaks stand-in (task VM-869): flags `leak.txt` in any commit of the range. */
 const fakeGitleaks: GitleaksRunner = {
   version: async () => 'gitleaks v8.30.1',
+  scanDir: async () => '[]',
   scan: async (dir, range) => {
     const log = execFileSync('git', ['-C', dir, 'log', '--format=%H', '--name-only', ...range.split(' ')], {
       encoding: 'utf8',
@@ -160,7 +161,12 @@ describe('mirror_push job (task 335)', () => {
       exec,
     });
     const ctx = (repoId: string) =>
-      ({ job: { id: 'J1' }, params: { repo_id: repoId, mirror: 'gh' }, log: () => {} }) as never;
+      ({
+        job: { id: 'J1' },
+        params: { repo_id: repoId, mirror: 'gh' },
+        log: () => {},
+        signal: new AbortController().signal,
+      }) as never;
     const fetchEnv = () => calls.find((c) => c.args.includes('fetch'))?.env;
     const mirrors = [{ name: 'gh', url: 'https://mirror.example.com/m.git', credential: null }];
     // An owner-bound remote on another host: fetched anonymously.
@@ -504,6 +510,81 @@ describe('MirrorTriggers (task 335)', () => {
     expect(refLabel('main')).toBe('main');
   });
 
+  describe('only the cards the master made count (VM-2348)', () => {
+    const PUSH = 'Push code main to mirror gh';
+    const file = (title: string, gate: string) =>
+      mdb.repos.inbox.create({
+        project_id: projectId,
+        type: 'approval',
+        title,
+        gate,
+        context: 'x',
+        created_by: 'run:01MAAAAAAAAAAAAAAAAAAAAAAA',
+      } as never);
+    const finished = (triggers: MirrorTriggers, repoId: string, status: string, result: object) =>
+      triggers.onEvent({
+        type: 'job.finished',
+        data: {
+          job: {
+            id: '01JOBAAAAAAAAAAAAAAAAAAAAA',
+            kind: MIRROR_PUSH_JOB,
+            status,
+            params: { repo_id: repoId, mirror: 'gh', branch: 'main' },
+            result: { sha: 'a'.repeat(40), ...result },
+          },
+        },
+      } as never);
+
+    it.each(['publish', 'push_public'])('an open %s approval of a run stops neither the push nor its card', (gate) => {
+      const { queued, asked, triggers, repo, merged } = setup();
+      file(PUSH, gate);
+      merged();
+      expect(queued).toHaveLength(1);
+      finished(triggers, repo.id, 'succeeded', { status: 'awaiting_approval' });
+      expect(asked.map((a) => a.title)).toEqual([PUSH]);
+      merged(); // the master's own card is open now
+      expect(queued).toHaveLength(1);
+    });
+
+    it('the cards of blocked and diverged pushes are opened next to those of a run', () => {
+      const cards: string[] = [];
+      const card = (gate: string) => (i: { project_id: string; title: string; context: string }) => {
+        cards.push(i.title);
+        mdb.repos.inbox.create({ ...i, type: 'approval', gate, created_by: 'system' } as never);
+      };
+      const { repo } = setup();
+      const triggers = new MirrorTriggers({
+        repos: mdb.repos,
+        jobs: { enqueue: () => ({ job: { id: 'J' } as never, created: true }) },
+        ask: () => undefined,
+        block: card(MIRROR_SCAN_GATE),
+        askReset: card(MIRROR_RESET_GATE),
+      });
+      const titles = ['Mirror push blocked: code main to gh', 'Mirror diverged: code main on gh'];
+      for (const t of titles) file(t, 'publish');
+      const scan = { status: 'findings', commits: 1, gitleaks: 'v8', findings: [], duration_ms: 1 };
+      for (let i = 0; i < 2; i++) {
+        finished(triggers, repo.id, 'failed', { status: 'blocked', scan });
+        finished(triggers, repo.id, 'failed', { status: 'diverged', mirror_sha: 'c'.repeat(40) });
+      }
+      expect(cards).toEqual(titles); // once each
+    });
+
+    it('approving an item of a run pushes nothing', () => {
+      const { queued, triggers } = setup();
+      const item = file(PUSH, 'push_public');
+      const approve = (data: object) =>
+        triggers.onEvent({
+          type: 'inbox.answered',
+          data: { ...data, answer: { option: 'approve', by: 'owner', text: null, at: '2026-12-09T10:00:00Z' } },
+        } as never);
+      approve(item);
+      expect(queued).toEqual([]);
+      approve({ ...item, created_by: 'system' });
+      expect(queued).toHaveLength(1);
+    });
+  });
+
   it('without the gate: auto mirrors are pushed after every merge', () => {
     mdb.repos.config.put({ gates: ['deploy'] });
     const { queued, asked, repo, merged } = setup();
@@ -663,6 +744,85 @@ describe('diverged mirrors (task VM-1561)', () => {
     answer('owner', 'reset');
     expect(queued).toEqual([{ repo_id: repo.id, mirror: 'gitea', branch: 'main', reset_from: mirrorSha }]);
     expect(MIRROR_RESET_OPTIONS.map((o) => o.key)).toEqual(['reset', 'leave']);
+  });
+
+  describe('the item follows pushes made without it (VM-2933)', () => {
+    const [headA, headB] = ['c'.repeat(40), 'e'.repeat(40)];
+    function divergedSetup() {
+      const resolved: string[] = [];
+      const off = events.subscribe((e) => {
+        if (e.type === 'inbox.resolved') resolved.push((e.data as InboxItem).id);
+      });
+      const card = (input: object, by = 'system') =>
+        mdb.repos.inbox.create({ ...input, type: 'approval', gate: MIRROR_RESET_GATE, created_by: by } as never);
+      const triggers = new MirrorTriggers({
+        repos: mdb.repos,
+        jobs: { enqueue: () => ({ job: { id: 'J' } as never, created: true }) },
+        ask: () => undefined,
+        askReset: (input) => void card(input),
+        events,
+      });
+      const repo = mdb.repos.repos.create({
+        project_id: projectId,
+        name: 'code',
+        remote: 'https://h/o/code.git',
+        mirrors: [{ name: 'gh', url: 'https://github.com/o/code.git' }],
+      });
+      const diverged = (mirror_sha: string, branch = 'main') =>
+        triggers.onEvent({
+          type: 'job.finished',
+          data: {
+            job: {
+              id: '01JOBAAAAAAAAAAAAAAAAAAAAA',
+              kind: MIRROR_PUSH_JOB,
+              status: 'failed',
+              params: { repo_id: repo.id, mirror: 'gh', branch },
+              result: { status: 'diverged', sha: 'a'.repeat(40), mirror_sha, dropped_count: 0, dropped: [] },
+            },
+          },
+        } as never);
+      const mirrored = (branch: string) =>
+        triggers.onEvent({
+          type: 'activity',
+          data: {
+            type: 'repo.mirrored',
+            project_id: projectId,
+            data: { repo_id: repo.id, mirror: 'gh', branch, sha: 'b'.repeat(40) },
+          },
+        } as never);
+      const open = () => mdb.repos.inbox.list({ status: 'open', type: 'approval' });
+      return { card, diverged, mirrored, open, resolved, off };
+    }
+
+    it('a push of the branch closes its item with a note, no other', () => {
+      const { card, diverged, mirrored, open, resolved, off } = divergedSetup();
+      diverged(headA);
+      const item = open()[0]!;
+      diverged(headA, 'next');
+      card({ project_id: projectId, title: item.title, context: 'x' }, 'run:01MAAAAAAAAAAAAAAAAAAAAAAA');
+      mirrored('main');
+      off();
+      expect(resolved).toEqual([item.id]);
+      expect(mdb.repos.inbox.get(item.id)).toMatchObject({ status: 'resolved', answer: null });
+      expect(mdb.repos.inbox.get(item.id)!.context).toMatch(
+        /No longer needed: `main` was pushed to the mirror \(`bbbbbbbbbbbb`\)\.$/,
+      );
+      expect(open()).toHaveLength(2);
+    });
+
+    it('a mirror that moved again replaces the item, so an answer never drops commits it did not show', () => {
+      const { diverged, open, resolved, off } = divergedSetup();
+      diverged(headA);
+      const old = open()[0]!;
+      diverged(headA); // the same head: nothing new to show
+      expect(open().map((i) => i.id)).toEqual([old.id]);
+      diverged(headB);
+      off();
+      expect(resolved).toEqual([old.id]);
+      expect(mdb.repos.inbox.get(old.id)!.context).toContain('the mirror moved to `eeeeeeeeeeee`');
+      expect(open()).toHaveLength(1);
+      expect(open()[0]!.context).toContain(`Mirror head: \`${headB}\``);
+    });
   });
 });
 

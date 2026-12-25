@@ -1,27 +1,33 @@
 /**
  * Usage page › where the money goes (task VM-1009, SPEC §17.8.1): the range's cost split between worker runs and
- * controller/chat sessions, grouped by project, mode, lane or milestone as a bar table, and the most expensive tasks
- * and runs of the range with links to the task, run, lane and account — all from `GET /usage/breakdown`, which counts
- * the cost spent inside the range (a run's earlier usage is not). Group and kind live in the URL (`spend`, `kind`).
+ * controller/chat sessions, grouped by project, model, account, task, mode, lane or milestone as the page's one spending
+ * table (VM-2777), and the most expensive runs with links to the run, task, lane and account — all from
+ * `GET /usage/breakdown`, which counts the cost spent inside the range (a run's earlier usage is not). Group and kind
+ * live in the URL (`by`, `kind`; `spend` in older links).
  */
-import { EntityLink } from '../../ui/EntityLink.js';
-import { useQuery } from '@tanstack/react-query';
+import { EntityLink, entityHref } from '../../ui/EntityLink.js';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { UsageBreakdown, UsageGroup } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { tokens, usd } from '../../ui/format.js';
 import { CsvButton, csvName } from '../../ui/csv.js';
-import { Card, CardHeader, Chip, ModePill, Note, SCROLL_FADE, StatusPill } from '../../ui/kit.js';
+import { ModePill, Card, CardHeader, Chip, Note, SCROLL_FADE, StatusPill, QueryLoadError } from '../../ui/kit.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
-import { Delta, windowQuery, type UsageWindow } from './period.js';
+import { AccountDot } from '../../ui/accountColors.js';
+import { useUsageAccounts } from '../../ui/usageAccounts.js';
+import { Delta, movingWindow, useComparable, windowQuery, type UsageWindow } from './period.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { useKitMode } from '../../ui/simple.js';
 
-export const SPEND_GROUPS = ['project', 'mode', 'lane', 'milestone'] as const;
+export const SPEND_GROUPS = ['project', 'model', 'account', 'task', 'mode', 'lane', 'milestone'] as const;
 export type SpendGroup = (typeof SPEND_GROUPS)[number];
 const SPEND_LABEL: Record<SpendGroup, string> = {
   project: 'Projects',
+  model: 'Models',
+  account: 'Accounts',
+  task: 'Tasks',
   mode: 'Modes',
   lane: 'Lanes',
   milestone: 'Milestones',
@@ -41,12 +47,14 @@ export const spendKey = (group: UsageGroup, kind: SpendKind, win: UsageWindow, p
   ['usage', 'breakdown', group, kind, win.since, win.until, project, limit] as const;
 
 function useSpend(group: UsageGroup, kind: SpendKind, win: UsageWindow, project: string | null, limit: number) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: spendKey(group, kind, win, project, limit),
     queryFn: () =>
       api.ops.getUsageBreakdown({
         query: { group_by: group, kind, ...windowQuery(win), limit, ...(project ? { project } : {}) },
       }) as Promise<UsageBreakdown>,
+    ...movingWindow<UsageBreakdown>(client, win, group, kind, project, limit),
   });
 }
 
@@ -89,7 +97,7 @@ export function splitParts(b: Pick<UsageBreakdown, 'work' | 'sessions'>): {
   };
 }
 
-/** Where a group's name links to: the project, the lane on the board, the milestone's tasks, the task, the run. */
+/** Where a group's name links to: the project, the account, the lane on the board, the milestone's tasks, the task, the run. */
 export function groupHref(group: UsageGroup, row: Pick<Row, 'key' | 'label' | 'context'>, projects: ProjectMap) {
   if (row.key === null) return null;
   if (group === 'project') {
@@ -97,6 +105,7 @@ export function groupHref(group: UsageGroup, row: Pick<Row, 'key' | 'label' | 'c
     if (!p) return null;
     return p.internal ? '/controller' : `/projects/${encodeURIComponent(p.slug)}`;
   }
+  if (group === 'account') return entityHref({ kind: 'account', id: row.key });
   const pid = row.context?.project_id;
   const p = pid ? projects.get(pid) : undefined;
   if (!p) return null;
@@ -118,29 +127,25 @@ export function groupHref(group: UsageGroup, row: Pick<Row, 'key' | 'label' | 'c
 /** Readable name of a group: the project's name, the mode, `(none)` as what it means. */
 function groupName(group: SpendGroup, row: Row, projects: ProjectMap): ReactNode {
   if (row.key === null)
-    return (
-      <span className="text-tx3">
-        {group === 'project' ? 'No project' : group === 'mode' ? 'Unknown' : `No ${group}`}
-      </span>
-    );
+    return <span className="text-tx3">{group === 'mode' || group === 'model' ? 'Unknown' : `No ${group}`}</span>;
   if (group === 'mode') return <ModePill mode={row.key} />;
   if (group === 'project') {
     const p = projects.get(row.key);
     return p ? (p.internal ? 'Controller' : p.name) : row.label;
   }
+  if (group === 'account') return row.label;
+  if (group === 'task') return row.context?.title ?? row.label;
   return <span className="font-mono text-[12px]">{row.label}</span>;
 }
 
 /**
- * Simple mode (VM-2205) keeps only the most expensive tasks: the cost table repeats the page's Breakdown by project and
- * the top runs repeat its run list.
+ * Simple mode (VM-2205) keeps only the most expensive tasks: the page has its own short cost table by project there.
  */
 export function SpendSection(props: PeriodProps) {
   const [params, setParams] = useLiveSearchParams();
   const simple = useKitMode() === 'simple';
-  const group = (SPEND_GROUPS as readonly string[]).includes(params.get('spend') ?? '')
-    ? (params.get('spend') as SpendGroup)
-    : 'project';
+  const by = params.get('by') ?? params.get('spend') ?? '';
+  const group = (SPEND_GROUPS as readonly string[]).includes(by) ? (by as SpendGroup) : 'project';
   const kind = (SPEND_KINDS as readonly string[]).includes(params.get('kind') ?? '')
     ? (params.get('kind') as SpendKind)
     : 'all';
@@ -148,6 +153,7 @@ export function SpendSection(props: PeriodProps) {
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
+        if (k === 'by') next.delete('spend');
         if (v === null) next.delete(k);
         else next.set(k, v);
         return next;
@@ -162,13 +168,10 @@ export function SpendSection(props: PeriodProps) {
         {...props}
         group={group}
         kind={kind}
-        onGroup={(g) => set('spend', g === 'project' ? null : g)}
+        onGroup={(g) => set('by', g === 'project' ? null : g)}
         onKind={(k) => set('kind', k === 'all' ? null : k)}
       />
-      <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
-        <TopTasks {...props} />
-        <TopRuns {...props} />
-      </div>
+      <TopRuns {...props} />
     </>
   );
 }
@@ -193,6 +196,8 @@ function SpendCard({
   // The previous period's groups (all of them, to compare each shown one) and split (VM-1012).
   const p = useSpend(group, kind, prev, project, 500);
   const projects = useProjectMap();
+  const accounts = useUsageAccounts().data ?? [];
+  const comparable = useComparable();
   const b = q.data;
   const prevCost = p.data ? new Map(p.data.groups.map((g) => [g.key ?? '', g.cost_usd])) : null;
   const max = b ? Math.max(0, ...b.groups.map((g) => g.cost_usd), b.rest?.cost_usd ?? 0) : 0;
@@ -213,7 +218,7 @@ function SpendCard({
                   ? () => [
                       [group, 'id', 'runs', 'tokens', 'cost_usd', 'share', 'previous_cost_usd'],
                       ...all.data.groups.map((g) => [
-                        g.label,
+                        g.context?.title ? `${g.label} ${g.context.title}` : g.label,
                         g.key,
                         g.runs,
                         allTokens(g),
@@ -230,24 +235,25 @@ function SpendCard({
         wrap
       />
       {b ? <Split b={b} prev={p.data} vs={vs} /> : null}
-      <div
-        className={`flex min-w-0 items-center gap-1.5 overflow-x-auto px-4 pt-3 ${SCROLL_FADE}`}
-        aria-label="Group by"
-      >
-        {SPEND_GROUPS.map((g) => (
-          <Chip key={g} active={group === g} onClick={() => onGroup(g)}>
-            {SPEND_LABEL[g]}
-          </Chip>
-        ))}
-        <span className="mx-1 h-4 w-px shrink-0 bg-bd" aria-hidden="true" />
-        {SPEND_KINDS.map((k) => (
-          <Chip key={k} active={kind === k} onClick={() => onKind(k)}>
-            {KIND_LABEL[k]}
-          </Chip>
-        ))}
+      {/* One row on a desktop; phones scroll each group of chips in a row of its own. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-1.5 px-4 pt-3">
+        <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto ${SCROLL_FADE}`} aria-label="Group by">
+          {SPEND_GROUPS.map((g) => (
+            <Chip key={g} active={group === g} onClick={() => onGroup(g)}>
+              {SPEND_LABEL[g]}
+            </Chip>
+          ))}
+        </div>
+        <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto ${SCROLL_FADE}`} aria-label="Count">
+          {SPEND_KINDS.map((k) => (
+            <Chip key={k} active={kind === k} onClick={() => onKind(k)}>
+              {KIND_LABEL[k]}
+            </Chip>
+          ))}
+        </div>
       </div>
-      {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+      {q.error && !q.data ? (
+        <QueryLoadError what="the spending" q={q} />
       ) : !b ? (
         <Note>Loading…</Note>
       ) : b.groups.length === 0 ? (
@@ -261,7 +267,9 @@ function SpendCard({
           >
             <thead>
               <tr className="border-b border-bd">
-                <th className={`${TH} w-[34%] max-md:w-[46%]`}>{SPEND_LABEL[group].slice(0, -1)}</th>
+                <th className={`${TH} w-[34%] ${comparable ? 'max-md:w-[46%]' : 'max-md:w-auto'}`}>
+                  {SPEND_LABEL[group].slice(0, -1)}
+                </th>
                 <th className={`${TH} w-auto max-md:hidden`}>
                   <span className="sr-only">Share of the cost</span>
                 </th>
@@ -269,27 +277,39 @@ function SpendCard({
                 <th className={`${TH} w-[76px] text-right max-md:hidden`}>Tokens</th>
                 <th className={`${TH} w-[80px] text-right`}>Cost</th>
                 <th className={`${TH} w-[52px] text-right`}>Share</th>
-                <th className={`${TH} w-[68px] text-right`} title={`Cost vs ${vs}`}>
-                  Change
-                </th>
+                {comparable ? (
+                  <th className={`${TH} w-[68px] text-right`} title={`Cost vs ${vs}`}>
+                    Change
+                  </th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
               {b.groups.map((g) => {
                 const href = groupHref(group, g, projects);
                 const name = groupName(group, g, projects);
+                const task = group === 'task' && g.key !== null;
+                const pid = g.context?.project_id;
+                const of = task && !project && pid ? projects.get(pid)?.name : null;
+                const color = group === 'account' ? accounts.find((a) => a.id === g.key)?.color : undefined;
                 return (
                   <tr key={g.key ?? '(none)'} className="border-b border-bd last:border-b-0" data-spend-group="">
                     <td className={`${TD} min-w-0`}>
-                      <div className="flex min-w-0 items-center gap-1.5" title={g.label}>
+                      <div
+                        className="flex min-w-0 items-center gap-1.5 max-md:flex-wrap max-md:gap-y-0"
+                        title={task ? `${g.label} ${g.context?.title ?? ''}`.trim() : g.label}
+                      >
+                        {color !== undefined ? <AccountDot color={color} /> : null}
+                        {task ? <span className="shrink-0 font-mono text-[12px] text-tx2">{g.label}</span> : null}
                         {href ? (
-                          <Link to={href} className="min-w-0 truncate hover:underline">
+                          <Link to={href} className={`min-w-0 hover:underline ${NAME}`}>
                             {name}
                           </Link>
                         ) : (
-                          <span className="min-w-0 truncate">{name}</span>
+                          <span className={`min-w-0 ${NAME}`}>{name}</span>
                         )}
                       </div>
+                      {of ? <div className="truncate text-[12px] text-tx3">{of}</div> : null}
                     </td>
                     <td className={`${TD} max-md:hidden`}>
                       <Bar value={g.cost_usd} max={max} />
@@ -298,15 +318,17 @@ function SpendCard({
                     <td className={`${TD} ${NUM} max-md:hidden`}>{tokens(allTokens(g))}</td>
                     <td className={`${TD} ${NUM}`}>{usd(g.cost_usd)}</td>
                     <td className={`${TD} ${NUM} text-tx2`}>{shareLabel(g.share)}</td>
-                    <td className={`${TD} ${NUM}`}>
-                      <Delta
-                        cur={g.cost_usd}
-                        prev={prevCost ? (prevCost.get(g.key ?? '') ?? 0) : null}
-                        format={usd}
-                        good="down"
-                        vs={vs}
-                      />
-                    </td>
+                    {comparable ? (
+                      <td className={`${TD} ${NUM}`}>
+                        <Delta
+                          cur={g.cost_usd}
+                          prev={prevCost ? (prevCost.get(g.key ?? '') ?? 0) : null}
+                          format={usd}
+                          good="down"
+                          vs={vs}
+                        />
+                      </td>
+                    ) : null}
                   </tr>
                 );
               })}
@@ -324,7 +346,7 @@ function SpendCard({
                   <td className={`${TD} ${NUM} text-tx2`}>
                     {shareLabel(b.totals.cost_usd > 0 ? b.rest.cost_usd / b.totals.cost_usd : 0)}
                   </td>
-                  <td className={`${TD} ${NUM}`} />
+                  {comparable ? <td className={`${TD} ${NUM}`} /> : null}
                 </tr>
               ) : null}
             </tbody>
@@ -405,45 +427,20 @@ function Bar({ value, max, muted = false }: { value: number; max: number; muted?
   );
 }
 
-/** The tasks the range's cost went to, a run on several tasks split equally among them. */
-function TopTasks({ win, slug, project }: PeriodProps) {
+/** Simple mode: the tasks the range's cost went to, a run on several tasks split equally among them. */
+function TopTasks({ win, project }: PeriodProps) {
   const q = useSpend('task', 'work', win, project, TOP_ROWS + 1);
   const projects = useProjectMap();
   const rows = (q.data?.groups ?? []).filter((g) => g.key !== null).slice(0, TOP_ROWS);
-  // Simple mode: the cost alone (tokens sit in the page's Details, VM-2205).
-  const simple = useKitMode() === 'simple';
   return (
     <Card>
       <CardHeader
         title="Most expensive tasks"
-        right={
-          <>
-            <span className="text-tx3 max-md:hidden">worker runs in the range</span>
-            <CsvButton
-              what="the most expensive tasks"
-              name={csvName('usage', 'top-tasks', slug)}
-              rows={
-                q.data
-                  ? () => [
-                      ['task', 'title', 'project', 'runs', 'tokens', 'cost_usd'],
-                      ...rows.map((g) => [
-                        g.label,
-                        g.context?.title ?? null,
-                        (g.context?.project_id && projects.get(g.context.project_id)?.name) ?? null,
-                        g.runs,
-                        allTokens(g),
-                        r6(g.cost_usd),
-                      ]),
-                    ]
-                  : null
-              }
-            />
-          </>
-        }
+        right={<span className="text-tx3 max-md:hidden">worker runs in the range</span>}
         wrap
       />
-      {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+      {q.error && !q.data ? (
+        <QueryLoadError what="the most expensive tasks" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (
@@ -473,9 +470,6 @@ function TopTasks({ win, slug, project }: PeriodProps) {
                   </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-3 font-mono text-[12px] tabular-nums">
-                  {simple ? null : (
-                    <span className="w-[52px] text-right text-tx2 max-md:hidden">{tokens(allTokens(g))}</span>
-                  )}
                   <span className="w-[64px] text-right">{usd(g.cost_usd)}</span>
                 </span>
               </li>
@@ -495,13 +489,13 @@ function TopRuns({ win, slug, project }: PeriodProps) {
   return (
     <Card>
       <CardHeader
-        title="Top runs by cost in the range"
+        title="Most expensive runs"
         right={
           <>
-            <span className="text-tx3 max-md:hidden">sessions too</span>
+            <span className="text-tx3 max-md:hidden">cost spent in the range, sessions too</span>
             <CsvButton
-              what="the top runs by cost"
-              name={csvName('usage', 'top-runs', slug)}
+              what="the most expensive runs"
+              name={csvName('usage', 'most-expensive-runs', slug)}
               rows={
                 q.data
                   ? () => [
@@ -529,8 +523,8 @@ function TopRuns({ win, slug, project }: PeriodProps) {
         }
         wrap
       />
-      {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+      {q.error && !q.data ? (
+        <QueryLoadError what="the most expensive runs" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (
@@ -550,8 +544,8 @@ function TopRuns({ win, slug, project }: PeriodProps) {
               >
                 {/* Phones: each line is 44 px tall, so the run link and the task, lane and account links under it keep
                     their whole hit areas instead of covering each other (VM-1872). */}
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5 max-md:gap-0">
-                  <span className="flex min-w-0 items-center gap-2 max-md:min-h-11">
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5 max-md:gap-0 min-[1100px]:flex-row min-[1100px]:items-center min-[1100px]:gap-3">
+                  <span className="flex min-w-0 items-center gap-2 max-md:min-h-11 min-[1100px]:w-[45%] min-[1100px]:shrink-0">
                     {c?.mode ? <ModePill mode={c.mode} /> : null}
                     {href ? (
                       <Link to={href} className="min-w-0 truncate hover:underline">
@@ -605,9 +599,11 @@ function TopRuns({ win, slug, project }: PeriodProps) {
   );
 }
 
-const TH = 'px-3 py-2 text-start text-[12px] font-medium text-tx3';
+const TH = 'px-3 py-2 text-[12px] font-medium text-tx3';
 // Phones: 44 px rows, so each row's link keeps its whole VM-367 hit area (VM-1872).
 const TD = 'px-3 py-2 align-middle max-md:py-3.5';
 const NUM = 'text-right font-mono tabular-nums';
+/** A name: one line with a hover title on desktop, wrapped whole on phones (no hover, VM-2063). */
+const NAME = 'truncate max-md:whitespace-normal max-md:[overflow-wrap:anywhere]';
 /** The task, lane and account links under a top run: a whole 44 px line each on phones, also once the line wraps. */
 const META_LINK = 'hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center';

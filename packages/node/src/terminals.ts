@@ -12,6 +12,7 @@
  */
 import type { NodeTerminal, NodeTerminalOpenMessage } from '@vibem/shared';
 import { TERMINAL_SCROLLBACK_BYTES, VIBEM_LABELS } from '@vibem/shared/node';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DockerApiError, type DockerEngine } from './docker/engine.js';
@@ -57,9 +58,9 @@ export interface TerminalManagerOptions {
   reapEveryMs?: number;
   scrollbackBytes?: number;
   /**
-   * Where workspace terminals that ended without the master's close are kept until the master listed them (task 498):
-   * a node shutdown closes them, and a restarted node (or master) still learns what they pushed. Without it they are
-   * kept in memory only.
+   * Where the ends of workspace terminals are kept until the master confirmed them (task 498, VM-2479): a node
+   * shutdown closes them, and a restarted node (or master) still learns what they pushed. Without it they are kept in
+   * memory only.
    */
   endedFile?: string;
   /** Checkout + container of a workspace terminal (task 481); without it kind `workspace` is `unsupported`. */
@@ -102,22 +103,35 @@ interface Session {
   ended: boolean;
   /** A workspace terminal's checkout + container, closed when the terminal ends. */
   shell?: WorkspaceShell;
-  /** Ended through {@link TerminalManager.close}: its caller gets the push result, nothing to report later. */
+  /** Being closed: its socket's errors are no failures. */
   closing?: boolean;
+  /** The master asked for the close and waits for the result. */
+  asked?: boolean;
+  /** Commit, push and clean-up after the end of a terminal with a {@link shell}. */
+  finishing?: Promise<TerminalEnd>;
   /** Container (id) and user of a Docker terminal's shell: where its history file is read (task 497). */
   exec?: { container: string; user?: string };
 }
 
-/** What a workspace terminal pushed when it ended on its own (reported once with `terminal.list`, task 495). */
+type TerminalEnd = WorkspaceShellEnd & { report?: string };
+
+/** What a workspace terminal pushed when it ended (reported with `terminal.list` until confirmed, task 495, VM-2479). */
 export interface EndedTerminal {
   id: string;
+  /** Id of this report: the master confirms it with `ack` of a later `terminal.list`. */
+  report?: string;
   /** The terminal's project (task 498: a restarted master no longer knows the terminal). */
   project_id?: string | null;
   pushed: WorkspaceShellEnd['pushed'];
   errors: string[];
   /** Not ended: its commit or a push failed, the checkout is kept for another try (VM-2274, VM-2300). */
   kept?: boolean;
+  /** The master asked for this close: a master that cannot confirm reports is not told twice. */
+  asked?: boolean;
 }
+
+/** Unconfirmed reports kept at most. */
+const MAX_REPORTS = 100;
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
@@ -150,10 +164,10 @@ const HISTORY_LINES = 500;
 
 export class TerminalManager {
   private readonly sessions = new Map<string, Session>();
-  /** Workspace terminals that ended on their own since the last {@link drainEnded}. */
-  private readonly endedOnOwn: EndedTerminal[] = [];
-  /** Failed salvages since the last {@link drainKept}; not on disk: the next node process tries and reports again. */
-  private readonly keptBack: EndedTerminal[] = [];
+  /** Ended terminals whose commit and push still run: a close that comes now waits for them. */
+  private readonly finishing = new Map<string, Session>();
+  /** Ends the master has not confirmed. `kept` ones are not on disk: the next node process tries and reports again. */
+  private reports: (EndedTerminal & { report: string })[] = [];
   private readonly timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly opts: TerminalManagerOptions) {
@@ -163,7 +177,8 @@ export class TerminalManager {
         if (Array.isArray(saved)) {
           for (const e of saved as EndedTerminal[]) {
             if (typeof e?.id === 'string' && Array.isArray(e.pushed) && Array.isArray(e.errors))
-              this.endedOnOwn.push(e);
+              // One saved by an older node has no report id yet.
+              this.reports.push({ ...e, report: e.report ?? randomUUID() });
           }
         }
       } catch {
@@ -190,44 +205,45 @@ export class TerminalManager {
   }
 
   /**
-   * Workspace terminals that ended on their own (shell exit, idle reap) since the last call, with what they pushed —
-   * the master merges those branches (task 495). Cleared by the call; at most the last 100 are kept.
+   * The ends of workspace terminals for the answer to `terminal.list`; the master merges the branches of the `ended`
+   * ones (task 495). `kept` ones (VM-2274) are apart: a master that does not know the field must not close them.
+   * `ack` names the reports the master has handled; the others are answered again, so a lost answer loses nothing
+   * (VM-2479). An older master sends no `ack`: it gets each report once, without the closes it asked for itself.
    */
-  drainEnded(): EndedTerminal[] {
-    const out = this.endedOnOwn.splice(0);
-    if (out.length) this.saveEnded();
-    return out;
-  }
-
-  /**
-   * Terminals whose salvage failed since the last call (VM-2274). Apart from the ended ones: a master that does not
-   * know the field must not close them.
-   */
-  drainKept(): EndedTerminal[] {
-    return this.keptBack.splice(0);
-  }
-
-  /** A workspace terminal ended without the master's close (shell exit, idle, node stop, salvage after a restart). */
-  reportEnded(end: EndedTerminal): void {
-    if (end.kept) {
-      this.keptBack.push(end);
-      return;
+  takeReports(ack?: readonly string[]): { ended: EndedTerminal[]; kept: EndedTerminal[] } {
+    const before = this.reports;
+    let out: EndedTerminal[];
+    if (ack) {
+      this.reports = before.filter((r) => !ack.includes(r.report));
+      out = this.reports;
+    } else {
+      this.reports = [];
+      out = before.filter((r) => !r.asked);
     }
-    this.endedOnOwn.push(end);
-    if (this.endedOnOwn.length > 100) this.endedOnOwn.shift();
+    if (this.reports.length !== before.length) this.saveEnded();
+    const view = out.map(({ asked: _asked, ...r }) => r);
+    return { ended: view.filter((r) => !r.kept), kept: view.filter((r) => r.kept) };
+  }
+
+  /** A workspace terminal ended or was salvaged after a restart; replaces an earlier report of it (`kept`). */
+  reportEnded(end: EndedTerminal): string {
+    const report = randomUUID();
+    this.reports = [...this.reports.filter((r) => r.id !== end.id), { ...end, report }].slice(-MAX_REPORTS);
     this.saveEnded();
+    return report;
   }
 
   private saveEnded(): void {
     const file = this.opts.endedFile;
     if (!file) return;
     try {
-      if (this.endedOnOwn.length === 0) {
+      const ended = this.reports.filter((r) => !r.kept);
+      if (ended.length === 0) {
         rmSync(file, { force: true });
         return;
       }
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-      writeFileSync(`${file}.tmp`, JSON.stringify(this.endedOnOwn), { mode: 0o600 });
+      writeFileSync(`${file}.tmp`, JSON.stringify(ended), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
     } catch (err) {
       this.opts.log?.(`ended terminals could not be saved: ${(err as Error).message}`);
@@ -504,16 +520,23 @@ export class TerminalManager {
     };
   }
 
-  /** Ends a terminal; a workspace terminal also pushes its branch where it got commits (`pushed`, `errors`). */
-  async close(id: string): Promise<{ closed: boolean } & Partial<WorkspaceShellEnd>> {
-    const s = this.sessions.get(id);
+  /**
+   * Ends a terminal for the master; a workspace terminal also pushes its branch where it got commits (`pushed`,
+   * `errors`). The result is a report as well (`report`): the master may not hear this answer.
+   */
+  close(id: string): Promise<{ closed: boolean } & Partial<TerminalEnd>> {
+    return this.end(id, true);
+  }
+
+  private async end(id: string, asked: boolean): Promise<{ closed: boolean } & Partial<TerminalEnd>> {
+    // Also one that already ended and still pushes: its result is the answer.
+    const s = this.sessions.get(id) ?? this.finishing.get(id);
     if (!s) return { closed: false };
+    if (asked) s.asked = true;
     s.closing = true;
     await this.hangUp(s);
     this.ended(s);
-    if (!s.shell) return { closed: true };
-    const end = await s.shell.close();
-    return { closed: true, ...end };
+    return { closed: true, ...(await s.finishing) };
   }
 
   /** Closes terminals nobody used for their idle time; returns their ids. */
@@ -522,43 +545,20 @@ export class TerminalManager {
     const idle = [...this.sessions.values()].filter(
       (s) => s.clients.size === 0 && now - s.lastUsed >= s.info.idle_minutes * 60_000,
     );
-    for (const s of idle) {
-      const end = await this.close(s.info.id);
-      // Reaped for idleness: nobody closed it, so the master learns what it pushed with the next list (task 495).
-      if (s.info.kind === 'workspace' && end.closed) {
-        this.reportEnded({
-          id: s.info.id,
-          project_id: s.info.project_id,
-          pushed: end.pushed ?? [],
-          errors: end.errors ?? [],
-          ...(end.kept ? { kept: true } : {}),
-        });
-      }
-    }
+    for (const s of idle) await this.end(s.info.id, false).catch(() => undefined); // logged by ended()
     return idle.map((s) => s.info.id);
   }
 
   /**
    * Ends every terminal (node shutdown): workspace terminals commit what was left and push their branch like on a
-   * close (task 498), and are reported to the master with the next list — also by the next node process.
+   * close (task 498), and are reported to the master with the next list — also by the next node process. Waits for
+   * those that were ending already.
    */
   async closeAll(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
-    for (const s of [...this.sessions.values()]) {
-      const end = await this.close(s.info.id).catch((err: Error): { closed: boolean } & WorkspaceShellEnd => ({
-        closed: true,
-        pushed: [],
-        errors: [`closing on node stop: ${err.message}`],
-      }));
-      if (s.info.kind === 'workspace' && end.closed) {
-        this.reportEnded({
-          id: s.info.id,
-          project_id: s.info.project_id,
-          pushed: end.pushed ?? [],
-          errors: end.errors ?? [],
-          ...(end.kept ? { kept: true } : {}),
-        });
-      }
+    // A failure is logged by ended(); the next node process salvages the checkout.
+    for (const id of [...this.finishing.keys(), ...this.sessions.keys()]) {
+      await this.end(id, false).catch(() => undefined);
     }
   }
 
@@ -611,16 +611,25 @@ export class TerminalManager {
     for (const c of s.clients) c.sink.end();
     s.clients.clear();
     // The shell exited on its own (or was closed): push the branch, stop the container, remove the checkout.
-    void s.shell?.close().then(
-      (end) => {
-        for (const p of end.pushed) this.opts.log?.(`terminal ${s.info.id}: pushed ${p.branch} of ${p.repo}`);
-        for (const e of end.errors) this.opts.log?.(`terminal ${s.info.id}: ${e}`);
-        if (!s.closing && s.info.kind === 'workspace') {
-          this.reportEnded({ id: s.info.id, project_id: s.info.project_id, ...end });
-        }
-      },
-      (err: Error) => this.opts.log?.(`terminal ${s.info.id}: closing the workspace failed: ${err.message}`),
-    );
+    if (!s.shell) return;
+    this.finishing.set(s.info.id, s);
+    s.finishing = this.finish(s, s.shell);
+    s.finishing
+      .catch((err: Error) => this.opts.log?.(`terminal ${s.info.id}: closing the workspace failed: ${err.message}`))
+      .finally(() => this.finishing.delete(s.info.id));
+  }
+
+  /**
+   * A workspace terminal's end becomes a report, whoever ended it. One whose clean-up failed is not reported: the
+   * master would take it for closed and refuse the salvage its credentials.
+   */
+  private async finish(s: Session, shell: WorkspaceShell): Promise<TerminalEnd> {
+    const { id, kind, project_id } = s.info;
+    const end = await shell.close();
+    for (const p of end.pushed) this.opts.log?.(`terminal ${id}: pushed ${p.branch} of ${p.repo}`);
+    for (const e of end.errors) this.opts.log?.(`terminal ${id}: ${e}`);
+    if (kind !== 'workspace') return end;
+    return { ...end, report: this.reportEnded({ id, project_id, ...end, ...(s.asked ? { asked: true } : {}) }) };
   }
 }
 

@@ -7,18 +7,21 @@
 import { useMutation } from '@tanstack/react-query';
 import type { PackagesOverview } from '@vibem/shared';
 import { pinsOfKind } from '@vibem/shared';
-import { Search } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, Chip, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE, QueryLoadError } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { useProjects } from '../../ui/projects.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, INPUT, Segmented, Tag, Toggle } from '../controls.js';
-import { configValue, recordValue, stageRecord, stageValue } from '../settings/GeneralSettings.js';
+import { configValue, recordValue, stageList, stageRecord } from '../settings/GeneralSettings.js';
+import { ExpertOnly } from '../../ui/simple.js';
 import { AdvancedNix } from './AdvancedNix.js';
+import { CustomToolDialog } from './CustomTool.js';
 import { HeldUpdates, useHeldUpdates } from './HeldUpdates.js';
 import {
   byCategory,
@@ -36,6 +39,7 @@ import {
   type ToolsView,
 } from './model.js';
 import {
+  CellLog,
   cellsOf,
   DotsLegend,
   NixSearch,
@@ -170,17 +174,14 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
   return (
     <>
       <ToolRequests project={null} />
-      <HeldUpdates items={held.data ?? []} policy={cfg.policy} />
+      <HeldUpdates items={held.data ?? []} />
       {catalog.error ? (
         <Card>
           <CardHeader title="Catalog" />
-          <ErrorLine className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px]">
-            {`The catalog did not load: ${errorMessage(catalog.error)}`}
-            <Button onClick={() => void catalog.refetch()}>Retry</Button>
-          </ErrorLine>
+          <QueryLoadError what="the catalog" q={catalog} />
         </Card>
       ) : !catalog.data ? (
-        <CatalogSkeleton />
+        <Skeleton title="Catalog" control />
       ) : (
         <CatalogCard
           rows={rows}
@@ -206,6 +207,7 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
       {openTool ? (
         <ToolDrawer
           tool={openTool}
+          tools={tools}
           rows={rows}
           editing={editing}
           states={states}
@@ -214,23 +216,6 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
         />
       ) : null}
     </>
-  );
-}
-
-function CatalogSkeleton() {
-  return (
-    <Card>
-      <CardHeader title="Catalog" right={<span>Loading…</span>} />
-      <ul aria-label="Loading the catalog" className="divide-y divide-bd">
-        {[0, 1, 2, 3, 4].map((i) => (
-          <li key={i} className="flex items-center gap-3 px-4 py-3">
-            <span className="h-3 w-28 animate-pulse rounded bg-s3" />
-            <span className="h-3 flex-1 animate-pulse rounded bg-s2" />
-            <span className="h-5 w-9 animate-pulse rounded-full bg-s3" />
-          </li>
-        ))}
-      </ul>
-    </Card>
   );
 }
 
@@ -262,6 +247,7 @@ function CatalogCard({
   const [filter, setFilter] = useState<CatalogFilter>('all');
   const [source, setSource] = useState('any');
   const [text, setText] = useState('');
+  const [adding, setAdding] = useState(false);
   const [layout, setLayout] = useState<'list' | 'node'>('list');
   const [checked, setChecked] = useState<string | null>(null);
   // Categories the owner opened with 'Show n more' (VM-1268); groups collapse only in the unfiltered list.
@@ -286,7 +272,7 @@ function CatalogCard({
   const every = tools.filter((t) => wanted(t.name));
   const total = every.reduce((sum, t) => sum + t.size_mb, 0);
   const toggle = (name: string, next: boolean) =>
-    stageValue(
+    stageList(
       rows,
       editing,
       'tools.preinstall',
@@ -340,6 +326,12 @@ function CatalogCard({
         >
           Check for updates
         </Button>
+        <ExpertOnly>
+          <Button onClick={() => setAdding(true)}>
+            <Plus size={14} aria-hidden="true" />
+            Add own tool
+          </Button>
+        </ExpertOnly>
       </div>
       <div
         role="group"
@@ -381,7 +373,11 @@ function CatalogCard({
         <Note>The catalog is empty.</Note>
       ) : shown.length === 0 ? (
         <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px] text-tx3">
-          {text.trim() ? `Nothing in the catalog matches “${text.trim()}”.` : 'No tools match this filter.'}
+          {text.trim()
+            ? `Nothing in the catalog matches “${text.trim()}”.`
+            : filter === 'custom' && source === 'any'
+              ? 'No tool of your own yet. Any Nix package can become one, with a check of its own.'
+              : 'No tools match this filter.'}
           {text.trim() ? (
             <Button onClick={() => onSearchNix(text.trim())}>{`Search nixpkgs for “${text.trim()}”`}</Button>
           ) : null}
@@ -434,7 +430,9 @@ function CatalogCard({
                     <span className="font-normal normal-case">
                       {items.every((t) => t.source === 'image')
                         ? 'built in'
-                        : `${items.filter((t) => wanted(t.name)).length} of ${items.length} on every node`}
+                        : items.some((t) => wanted(t.name))
+                          ? `${items.filter((t) => wanted(t.name)).length} of ${items.length} on every node`
+                          : null}
                     </span>
                   </li>,
                   ...visible.map((t) => (
@@ -453,7 +451,7 @@ function CatalogCard({
                           <span className="text-[11px] whitespace-nowrap text-tx3">in the run image</span>
                         ) : (
                           <span className="flex items-center gap-2">
-                            <span className="text-[11px] whitespace-nowrap text-tx3 @max-[660px]:hidden">
+                            <span className="text-[11px] whitespace-nowrap text-tx3">
                               {wanted(t.name) ? 'every node' : 'on demand'}
                             </span>
                             <Toggle
@@ -486,6 +484,16 @@ function CatalogCard({
           <DotsLegend nodes={states.refs} />
         </>
       )}
+      {adding ? (
+        <CustomToolDialog
+          tools={tools}
+          onClose={() => setAdding(false)}
+          onSaved={(name) => {
+            setAdding(false);
+            onOpen(name);
+          }}
+        />
+      ) : null}
     </Card>
   );
 }
@@ -505,6 +513,7 @@ export function ToolRow({
   onOpen,
   control,
   extra,
+  showLog = false,
 }: {
   tool: Pick<
     CatalogTool,
@@ -518,6 +527,8 @@ export function ToolRow({
   onOpen?: () => void;
   control: React.ReactNode;
   extra?: React.ReactNode;
+  /** The output of failed cells under the row, for lists without a drawer (VM-2844). */
+  showLog?: boolean;
 }) {
   return (
     <li
@@ -579,6 +590,18 @@ export function ToolRow({
         <NodeVersions cells={cells} wanted={wanted} source={t.source} />
         <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{sizeLabel(t.size_mb)}</span>
       </span>
+      {showLog
+        ? cells.flatMap((c) =>
+            c.state === 'failed' && c.log
+              ? [
+                  <div key={c.node_id} className="col-span-full flex min-w-0 flex-col gap-1 text-[12px]">
+                    <span className="[overflow-wrap:anywhere] text-red">{`${c.node}: ${c.error ?? 'failed'}`}</span>
+                    <CellLog label={`Output of ${t.name} on ${c.node}`} log={c.log} />
+                  </div>,
+                ]
+              : [],
+          )
+        : null}
     </li>
   );
 }
@@ -624,7 +647,7 @@ function VersionMatrix({
     <div className="overflow-x-auto">
       <table className="w-full min-w-[560px] text-[13px]" aria-label="Versions by node">
         <thead>
-          <tr className="border-b border-bd text-start text-[11px] tracking-[.04em] text-tx3 uppercase">
+          <tr className="border-b border-bd text-[11px] tracking-[.04em] text-tx3 uppercase">
             <th className="px-4 py-2 font-semibold">Tool</th>
             {states.refs.map((n) => (
               <th key={n.id} className="px-2 py-2 font-mono font-semibold normal-case">

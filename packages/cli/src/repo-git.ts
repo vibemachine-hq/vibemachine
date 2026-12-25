@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { printGitCredential } from '@vibem/shared/light';
 
 /** The user name the proxy expects (any is accepted; the token decides). */
 const PROXY_USER = 'vibem-run';
@@ -54,7 +55,7 @@ export function proxyRepoUrl(access: ProxyAccess, project: string, repo: string)
 /** The inline helper: answers `get` with the token from the env at call time (nothing on disk or argv). */
 export const ENV_CREDENTIAL_HELPER =
   '!f() { test "$1" = get || exit 0; t="${VIBEM_GIT_READ_TOKEN:-$VIBEM_GIT_TOKEN}"; test -n "$t" || exit 0; ' +
-  `echo "username=${PROXY_USER}"; echo "password=$t"; }; f`;
+  `${printGitCredential(PROXY_USER, '$t')}; }; f`;
 
 /**
  * git config for the proxy URL: the env credential helper (only for URLs under the proxy) and, for the fallback URL,

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { ComposerAttachments } from './Attachments.js';
-import { Composer, ComposerChip, composerHint, composerReady, sendOnce, slashKey } from './Composer.js';
+import { Composer, ComposerChip, composerHint, composerReady, sendOnce, slashKey, tapsButton } from './Composer.js';
 import type { SlashCommand } from './slash.js';
 
 const att = (over: Partial<ComposerAttachments> = {}): ComposerAttachments =>
@@ -17,6 +17,7 @@ const att = (over: Partial<ComposerAttachments> = {}): ComposerAttachments =>
     add: async () => {},
     remove: () => {},
     clear: () => {},
+    ids: () => [],
     payload: () => [],
     onPaste: () => {},
     dragging: false,
@@ -38,6 +39,13 @@ describe('Composer (task VM-70)', () => {
     expect(composerReady({ text: 'hi', att: att({ problem: 'Too many files' }) })).toBe(false);
     expect(composerReady({ text: 'hi', busy: true })).toBe(false);
     expect(composerReady({ text: 'hi', closed: true })).toBe(false);
+  });
+
+  it('keeps the focus in the text for a press on a button or its icon, not for other targets (VM-2712)', () => {
+    const inside = (tag: string) => ({ closest: (s: string) => (s === tag ? {} : null) });
+    expect(tapsButton(inside('button'))).toBe(true);
+    expect(tapsButton(inside('select'))).toBe(false);
+    expect(tapsButton(null)).toBe(false);
   });
 
   it('hint names paste/drop only where attachments are taken', () => {
@@ -195,12 +203,12 @@ describe('Composer marks a pending edit (VM-343)', () => {
 describe('one-line hint (VM-1235)', () => {
   const props = { value: '', onChange: () => {}, onSend: () => {}, note: 'Delivered at the next turn' };
 
-  it('from lg the key hint is cut on one line, the note keeps its words, the title has the full line', () => {
+  it('from lg one line holds the note, or the key hint without one; the title has both (VM-2743)', () => {
     const out = html(<Composer {...props} oneLineHint />);
     const hint = out.slice(out.indexOf('data-testid="composer-hint"'));
     expect(hint).toMatch(/^data-testid="composer-hint" title="Delivered at the next turn · Enter sends · Shift\+Enter/);
-    expect(hint).toMatch(/<span class="lg:max-w-full lg:shrink-0 lg:whitespace-normal">Delivered at the next turn/);
-    expect(hint).toMatch(/<span class="lg:min-w-0 lg:truncate">/);
+    expect(hint).toContain('<span class="lg:min-w-0 lg:truncate">Delivered at the next turn</span>');
+    expect(html(<Composer {...props} note={undefined} oneLineHint />)).toContain('lg:truncate">Enter sends');
   });
 
   it('without it the hint wraps as before', () => {

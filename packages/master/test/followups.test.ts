@@ -1,7 +1,7 @@
 // Deferred follow-ups (task VM-887, VM-803 T-followups, SPEC §4.3 "Follow-ups"): `vibem followup --when
 // merged:|deployed:|answered:` files a backlog task nobody is asked about before its trigger; then it becomes ready,
 // or a message to the project controller with --for controller. Event followup.fired.
-import type { ActivityEvent, FollowupCreated, Project, Repo, RunMode, Task } from '@vibem/shared';
+import type { ActivityEvent, FollowupCreated, FollowupView, Project, Repo, RunMode, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -151,6 +151,69 @@ describe('follow-ups through the API', () => {
     expect(notes.some((t) => t.includes('eu: closest to users'))).toBe(true);
   });
 
+  it('lists what waits by name; refuse_held answers 409 for an event that happened or never can (VM-2827)', async () => {
+    const mk = (title: string, status: Task['status']) =>
+      mdb.repos.tasks.create({ project_id: project.id, title, created_by: 'owner', status });
+    const base = mk('Schema change', 'review');
+    const url = `/projects/${project.id}/followups`;
+    const fu = await call('POST', url, {
+      title: 'Drop the old column',
+      when: `merged:${base.key}`,
+      for: 'controller',
+      refuse_held: true,
+      type: 'chore',
+      priority: 1,
+      acceptance: ['The column is gone'],
+      labels: ['db'],
+    });
+    expect(fu.status, JSON.stringify(fu.body)).toBe(201);
+    expect(fu.body.task).toMatchObject({
+      status: 'backlog',
+      type: 'chore',
+      priority: 1,
+      acceptance: ['The column is gone'],
+      labels: ['followup', 'db'],
+    });
+    // A run names title and description only: the type gate of side runs does not apply to follow-ups.
+    const run = runToken('dev');
+    const refused = await call('POST', url, { title: 'x', when: `merged:${base.key}`, allow_tasks: true }, run.token);
+    expect(refused.status).toBe(403);
+
+    type List = { items: FollowupView[] };
+    const waiting = await call<List>('GET', `${url}?status=waiting`, undefined, run.token);
+    expect(waiting.body.items).toMatchObject([
+      { task_id: fu.body.task.id, kind: 'merged', for: 'controller', ref: { key: base.key, title: 'Schema change' } },
+    ]);
+
+    // The event happened: nothing is created, the caller files a normal task instead.
+    expect((await call<Task>('POST', `/tasks/${base.key}/done`, {})).body.status).toBe('done');
+    const count = mdb.repos.tasks.list(project.id).length;
+    const held = await call<{ error: { details: { reason: string } } }>('POST', url, {
+      title: 'Too late',
+      when: `merged:${base.key}`,
+      refuse_held: true,
+    });
+    expect(held.status).toBe(409);
+    expect(held.body.error).toMatchObject({ code: 'conflict', details: { reason: 'already_happened' } });
+    const q = await call<{ id: string }>('POST', '/inbox', {
+      type: 'question',
+      project_id: project.id,
+      title: 'Which region?',
+      options: [{ key: 'eu', label: 'EU' }],
+    });
+    mdb.repos.inbox.update(q.body.id, { status: 'resolved' });
+    const never = await call<{ error: { details: { reason: string } } }>('POST', url, {
+      title: 'Never',
+      when: `answered:${q.body.id}`,
+      refuse_held: true,
+    });
+    expect(never.status).toBe(409);
+    expect(never.body.error.details.reason).toBe('cannot_happen');
+    expect(mdb.repos.tasks.list(project.id)).toHaveLength(count);
+    expect((await call<List>('GET', `${url}?status=waiting`)).body.items).toEqual([]);
+    expect((await call<List>('GET', url)).body.items).toHaveLength(1);
+  });
+
   it('every role may file one; a config layer can deny followup.create', async () => {
     const base = mdb.repos.tasks.create({ project_id: project.id, title: 'B', created_by: 'owner', status: 'ready' });
     const research = runToken('research');
@@ -292,6 +355,82 @@ describe('FollowupService triggers', () => {
       /no pipeline nope/,
     );
     expect(probed).toEqual([]);
+  });
+
+  describe('deployed:<KEY>@<pipeline> when the pipeline changes meanwhile (VM-2376)', () => {
+    const waiting = () => {
+      const base = doneTask('2026-12-07T10:00:00.000Z');
+      const prod = pipeline('prod');
+      const when = `deployed:${base.key}@prod`;
+      const { followup } = service.create(projectId, { title: 'Announce it', when }, who);
+      expect(followup).toMatchObject({ status: 'waiting', env: 'prod', pipeline_id: prod.id });
+      return { prod, followup };
+    };
+    const summaries = () => mdb.repos.events.list({ type: 'followup.cancelled' }).map((e) => e.summary);
+
+    it('renamed: it still fires, and another pipeline that took the name does not count', () => {
+      const { prod, followup } = waiting();
+      mdb.repos.pipelines.update(prod.id, { name: 'release-prod' });
+      run(pipeline('prod'), '2026-12-07T11:00:00.000Z');
+      expect(service.check(projectId)).toEqual([]);
+      expect(statusOf(followup.id)).toBe('waiting');
+      run({ id: prod.id, name: 'release-prod' }, '2026-12-07T12:00:00.000Z');
+      expect(service.check(projectId).map((f) => f.id)).toEqual([followup.id]);
+    });
+
+    it('renamed: a waiting one names it by the new name, a fired one keeps what it fired on (VM-2950)', () => {
+      const { prod, followup } = waiting();
+      const key = followup.when.slice('deployed:'.length, -'@prod'.length);
+      const other = pipeline('stage');
+      const untouched = service.create(projectId, { title: 'Other', when: `deployed:${key}@stage` }, who).followup;
+      mdb.repos.pipelines.update(prod.id, { name: 'release-prod' });
+      pipeline('prod');
+      const listed = () => service.list(projectId).find((f) => f.id === followup.id);
+      expect(listed()).toMatchObject({ env: 'release-prod', when: `deployed:${key}@release-prod`, status: 'waiting' });
+      expect(mdb.repos.followups.get(untouched.id)).toMatchObject({ env: 'stage', pipeline_id: other.id });
+      run({ id: prod.id, name: 'release-prod' }, '2026-12-07T12:00:00.000Z');
+      service.check(projectId);
+      mdb.repos.pipelines.update(prod.id, { name: 'later' });
+      expect(listed()).toMatchObject({ when: `deployed:${key}@release-prod`, status: 'fired' });
+    });
+
+    it('deleted: it is cancelled with a note on its task, which stays in the backlog', () => {
+      const { prod, followup } = waiting();
+      mdb.repos.pipelines.delete(prod.id);
+      service.check(projectId);
+      expect(statusOf(followup.id)).toBe('cancelled');
+      const task = mdb.repos.tasks.get(followup.task_id)!;
+      expect(task.status).toBe('backlog');
+      expect(summaries()).toEqual([`follow-up ${task.key} cancelled: pipeline prod is gone`]);
+      expect(JSON.stringify(mdb.repos.taskNotes.list(task.id))).toContain('Follow-up cancelled: pipeline prod is gone');
+    });
+
+    it('deleted after it deployed the task: it fires', () => {
+      const { prod, followup } = waiting();
+      run(prod, '2026-12-07T12:00:00.000Z');
+      mdb.repos.pipelines.delete(prod.id);
+      service.check(projectId);
+      expect(statusOf(followup.id)).toBe('fired');
+    });
+
+    it('one without a stored pipeline goes by the name; @master keeps meaning the master build', () => {
+      const base = doneTask('2026-12-07T10:00:00.000Z');
+      const old = (env: string) =>
+        mdb.repos.followups.create({
+          project_id: projectId,
+          task_id: mdb.repos.tasks.create({ project_id: projectId, title: env, created_by: 'owner' }).id,
+          kind: 'deployed',
+          ref_id: base.id,
+          env,
+          for: 'dev',
+          when: `deployed:${base.key}@${env}`,
+          created_by: 'owner',
+        });
+      const [stage, gone, master] = [old('stage'), old('nowhere'), old('master')];
+      run(pipeline('stage'), '2026-12-07T12:00:00.000Z');
+      service.check(projectId);
+      expect([stage, gone, master].map((f) => statusOf(f.id))).toEqual(['fired', 'cancelled', 'waiting']);
+    });
   });
 
   it('deployed:<KEY> waits for a master build that contains the task, not for a pipeline (VM-1954)', async () => {

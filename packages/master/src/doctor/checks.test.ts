@@ -12,6 +12,7 @@ function fakeFs(over: Partial<DoctorFs> = {}): DoctorFs {
     statfs: () => ({ total_bytes: 100 * GB, free_bytes: 50 * GB }),
     stat: () => ({ mode: 0o40700, uid: 1000 }),
     list: () => [{ name: 'master-2026-11-28.db', mtime_ms: NOW - DAY }],
+    read: () => JSON.stringify({ db: { file: 'vibemachine.db' } }),
     ...over,
   };
 }
@@ -131,6 +132,18 @@ describe('runChecks', () => {
     expect(off.find((c) => c.id === 'node.clock')).toBeUndefined();
     const cordoned = await byId(deps({ nodes: () => [node({ status: 'cordoned' })] }));
     expect(cordoned.get('node.connection')?.status).toBe('warn');
+  });
+
+  it('container runtime of a node without Docker that takes host runs is ok (VM-2705); Docker that went away is not', async () => {
+    const hb = { at: '2026-11-30T10:00:00.000Z', docker_ok: false, runtimes: ['docker', 'host'] };
+    const check = async (over: object) =>
+      (await byId(deps({ nodes: () => [node({ last_heartbeat: { ...hb, ...over } as never })] }))).get('node.runtime');
+    const none = await check({});
+    expect(none?.status).toBe('ok');
+    expect(none?.detail).toMatch(/has no Docker: its runs use the host runtime$/);
+    const lost = await check({ docker_last_ok_at: hb.at });
+    expect(lost?.status).toBe('fail');
+    expect(lost?.detail).toMatch(/is not running \(container runs cannot start there\)$/);
   });
 
   it('container runtime (VM-30): docker_ok false → fail with a restart hint, true → ok, offline or unknown → no check', async () => {
@@ -332,6 +345,30 @@ describe('runChecks', () => {
     expect(r.get('backups')).toMatchObject({
       status: 'ok',
       detail: expect.stringContaining('vibem-backup-20261203T100000000Z, 24 h old (1 in total)'),
+    });
+  });
+
+  it('backups: one of chosen parts without the database is no backup to restore from (VM-2384)', async () => {
+    const at = (names: Record<string, number>) =>
+      byId(
+        deps({
+          fs: fakeFs({
+            list: () => Object.entries(names).map(([name, age]) => ({ name, mtime_ms: NOW - age })),
+            read: (p) => (p.includes('T10') ? '{"db":{}}' : p.includes('T11') ? '{"db":null}' : null),
+          }),
+        }),
+      ).then((r) => r.get('backups'));
+    const full = 'vibem-backup-20261203T100000000Z';
+    const part = 'vibem-backup-20261203T110000000Z';
+    const unreadable = 'vibem-backup-20261203T120000000Z';
+    expect(await at({ [part]: 0, [unreadable]: 0 })).toMatchObject({
+      status: 'warn',
+      detail: expect.stringMatching(/^no backup with the database in .* yet \(2 without it\)$/),
+    });
+    expect(await at({ [full]: 9 * DAY, [part]: 0 })).toMatchObject({ status: 'warn' });
+    expect(await at({ [full]: DAY, [part]: 0 })).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining(`${full}, 24 h old (1 in total, 1 more without the database)`),
     });
   });
 

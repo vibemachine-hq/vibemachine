@@ -5,17 +5,25 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 import type {
+  CrossProjectRequestResult,
+  FollowupCreate,
+  FollowupCreated,
+  FollowupView,
+  GpuRequest,
   InboxItem,
   LaneView,
   Task,
   TaskAction,
   TaskCreate,
   TaskPatch,
+  TaskRequirements,
+  TaskRoute,
   TaskSize,
   TaskStatus,
   TaskType,
   UiMode,
 } from '@vibem/shared';
+import { hasRequirements } from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 import {
   EMPTY_PROFILE,
@@ -24,6 +32,8 @@ import {
   sameProfile,
   type RunProfileForm,
 } from '../../ui/runProfileModel.js';
+import { plainTerm } from '../../ui/simple.js';
+import { criteriaText, parseCriteria, sameCriteria } from '../../ui/criteria.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
 
@@ -78,6 +88,11 @@ export const ACTION_LABEL: Record<TaskAction, string> = {
   cancel: 'Cancel task',
   release: 'Release',
 };
+
+/** Whether an action opens a dialog first: a note, what a cancelled task duplicates, the browser check (VM-2826). */
+export function asksFirst(a: TaskAction, mode: UiMode): boolean {
+  return NOTE_ACTIONS.has(a) || a === 'cancel' || (a === 'verify' && mode === 'expert');
+}
 
 /** Actions whose note matters: block (the inbox item's context) and reject (becomes the handoff). */
 export const NOTE_ACTIONS: ReadonlySet<TaskAction> = new Set(['block', 'reject']);
@@ -348,9 +363,9 @@ export function parsePrefs(raw: string | null | undefined): BoardPrefs {
   };
 }
 
-export function toggleCollapsed(prefs: BoardPrefs, id: string): BoardPrefs {
-  const collapsed = prefs.collapsed.includes(id) ? prefs.collapsed.filter((c) => c !== id) : [...prefs.collapsed, id];
-  return { ...prefs, collapsed };
+/** The collapsed columns with `id` added, or removed when it is there. */
+export function toggleCollapsed(collapsed: readonly string[], id: string): string[] {
+  return collapsed.includes(id) ? collapsed.filter((c) => c !== id) : [...collapsed, id];
 }
 
 /** Number of a task key (`SM-12` → 12) for stable ordering. */
@@ -391,17 +406,17 @@ export interface Flag {
   tone: FlagTone;
 }
 
-/** `merged 1a2b3c4` (the newest repo merge; `+N` more repos) or `not merged yet` (VM-1647). */
-export function mergedFlag(t: Pick<Task, 'merged'>): Flag {
+/** `merged 1a2b3c4` (the newest repo merge; `+N` more repos, VM-1647); null before the merge, normal in Review (VM-2751). */
+export function mergedFlag(t: Pick<Task, 'merged'>): Flag | null {
   const merges = Object.values(t.merged ?? {}).sort((a, b) => (a.at < b.at ? 1 : -1));
-  if (!merges.length) return { label: 'not merged yet', tone: 'tx2' };
+  if (!merges.length) return null;
   const more = merges.length > 1 ? ` +${merges.length - 1}` : '';
   return { label: `merged ${merges[0]!.sha.slice(0, 7)}${more}`, tone: 'green' };
 }
 
 /**
- * Card flags (DESIGN TaskCard): blocked, waiting, verified, rejected (attempts > 0 while open), owner review, merged /
- * not merged yet on review cards.
+ * Card flags (DESIGN TaskCard): blocked, waiting, verified, rejected (attempts > 0 while open), owner review, merged on
+ * review cards.
  */
 export function taskFlags(t: Task): Flag[] {
   const flags: Flag[] = [];
@@ -414,8 +429,9 @@ export function taskFlags(t: Task): Flag[] {
   if (t.owner_review && t.status !== 'done' && t.status !== 'cancelled') {
     flags.push({ label: 'owner review', tone: 'yellow' });
   }
-  // Workflow v2 per-task merge (VM-1647): a review card says whether its work is on the merge branch yet.
-  if (t.status === 'review') flags.push(mergedFlag(t));
+  // Workflow v2 per-task merge (VM-1647): a review card says when its work is on the merge branch.
+  const merged = t.status === 'review' ? mergedFlag(t) : null;
+  if (merged) flags.push(merged);
   // Untrusted external content (VM-844): until approved it never becomes work for a run.
   if (t.untrusted) flags.push({ label: 'untrusted', tone: t.trust_approved_by ? 'yellow' : 'red' });
   return flags;
@@ -650,7 +666,7 @@ export function allLabels(tasks: Task[]): string[] {
 export interface TaskForm {
   title: string;
   description: string;
-  /** One criterion per line. */
+  /** One criterion per line, its further lines indented (`criteriaText`). */
   acceptance: string;
   type: TaskType;
   priority: number;
@@ -659,10 +675,12 @@ export interface TaskForm {
   milestone_id: string;
   /** Comma-separated. */
   labels: string;
-  /** Repo paths the task will change (VM-1643), one glob per line. */
+  /** Repo paths the task will change (VM-1643): globs, one per line or comma-separated ({@link pathList}). */
   paths: string;
   /** Extra checks on top of the standard verification (VM-1746). */
   verification: string;
+  /** Test run of document-only work (VM-2736); '' = by the task's type. */
+  test_run: '' | 'always' | 'if-needed';
   mode: 'dev' | 'test' | 'any';
   owner_review: boolean;
   /** Comma- or space-separated task keys. */
@@ -671,10 +689,61 @@ export interface TaskForm {
   parent: string;
   max_attempts: number;
   /** Create only. */
-  status: 'ready' | 'backlog';
+  status: 'ready' | 'backlog' | 'later';
+  /** Create only, `status` later (VM-2827): what it waits for and who gets it then. */
+  later: LaterForm;
+  /** Create only (VM-2827): the id of another project that gets it as a request; '' = this one. */
+  to_project: string;
+  /** With `to_project`: the key of the task that waits for the request, or empty. */
+  ref_task: string;
   /** Account, model and effort of the task's dev runs (VM-1913). */
   run_profile: RunProfileForm;
+  /** What the node of its runs must have (VM-2826). */
+  requirements: RequirementsForm;
+  /** Its research or design run may file ready tasks (VM-2826). */
+  allow_tasks: boolean;
+  /** Key of the task its findings go to (VM-2849, `for_task_id`), or empty. */
+  for_task: string;
 }
+
+/** A follow-up's trigger as the inputs hold it (VM-2827). */
+export interface LaterForm {
+  event: FollowupView['kind'];
+  /** Task key (merged, deployed). */
+  task: string;
+  /** Pipeline name (deployed); '' = any deploy. */
+  pipeline: string;
+  /** Inbox item id (answered). */
+  item: string;
+  for: FollowupView['for'];
+}
+
+const EMPTY_LATER: LaterForm = { event: 'merged', task: '', pipeline: '', item: '', for: 'dev' };
+
+/** `requirements` as the inputs hold them. */
+export interface RequirementsForm {
+  /** Comma-separated `key=value`. */
+  labels: string;
+  /** Comma-separated device labels. */
+  devices: string;
+  /** GPU count; '' = none needed. */
+  gpus: string;
+  gpu_vendor: '' | GpuVendor;
+  /** Least VRAM per GPU in MB; '' = any. */
+  gpu_vram: string;
+  /** The run's own VRAM limit: no input, kept as stored. */
+  gpu_limit: number | null;
+}
+
+export const EMPTY_REQUIREMENTS: RequirementsForm = {
+  labels: '',
+  devices: '',
+  gpus: '',
+  gpu_vendor: '',
+  gpu_vram: '',
+  gpu_limit: null,
+};
+type GpuVendor = NonNullable<GpuRequest['vendor']>;
 
 export const EMPTY_FORM: TaskForm = {
   title: '',
@@ -687,20 +756,46 @@ export const EMPTY_FORM: TaskForm = {
   labels: '',
   paths: '',
   verification: '',
+  test_run: '',
   mode: 'any',
   owner_review: false,
   depends_on: '',
   parent: '',
   max_attempts: 3,
   status: 'ready',
+  later: EMPTY_LATER,
+  to_project: '',
+  ref_task: '',
   run_profile: EMPTY_PROFILE,
+  requirements: EMPTY_REQUIREMENTS,
+  allow_tasks: false,
+  for_task: '',
 };
+
+/** Whether the form differs from what it opened with; text of only spaces and line breaks is no input (VM-2529). */
+export function formDirty(before: TaskForm, now: TaskForm): boolean {
+  const flat = (f: TaskForm) => JSON.stringify(f, (_, v: unknown) => (typeof v === 'string' ? v.trim() : v));
+  return flat(before) !== flat(now);
+}
 
 const lines = (s: string) =>
   s
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
+/** Globs split at line breaks and commas (VM-2532); a comma in braces (`{web,cli}/**`) belongs to the glob. */
+export function pathList(s: string): string[] {
+  let depth = 0;
+  let out = '';
+  for (const c of s) {
+    // An unclosed brace ends with its line.
+    if (c === '\n') depth = 0;
+    else if (c === '{') depth++;
+    else if (c === '}') depth = Math.max(0, depth - 1);
+    out += c === ',' && depth === 0 ? '\n' : c;
+  }
+  return lines(out);
+}
 const list = (s: string) =>
   s
     .split(/[,\s]+/)
@@ -715,12 +810,90 @@ const labelList = (s: string) => [
   ),
 ];
 
+/** The Test run choices of the task form and drawer (VM-2736). */
+export const TEST_RUN_LABEL: Record<TaskForm['test_run'], string> = {
+  '': 'By task type',
+  always: 'Always',
+  'if-needed': 'Not when only documents changed',
+};
+
+/** `test_verification` as the form's choice. */
+export function testRunOf(t: Pick<Task, 'test_verification'>): TaskForm['test_run'] {
+  return t.test_verification == null ? '' : t.test_verification ? 'always' : 'if-needed';
+}
+
+const testVerification = (v: TaskForm['test_run']): boolean | null => (v === '' ? null : v === 'always');
+
+/** `requirements` as the form's inputs. */
+export function requirementsFormOf(req: TaskRequirements | null | undefined): RequirementsForm {
+  return {
+    labels: Object.entries(req?.labels ?? {})
+      .map(([k, v]) => `${k}=${v}`)
+      .join(', '),
+    devices: (req?.devices ?? []).join(', '),
+    gpus: req?.gpu ? String(req.gpu.count) : '',
+    gpu_vendor: req?.gpu?.vendor ?? '',
+    gpu_vram: req?.gpu?.min_vram_mb ? String(req.gpu.min_vram_mb) : '',
+    gpu_limit: req?.gpu?.vram_mb ?? null,
+  };
+}
+
+/** The form's requirements as the API takes them; `{}` = none. Entries that are not `key=value` are left out. */
+export function requirementsBody(f: RequirementsForm): TaskRequirements {
+  const labels = Object.fromEntries(
+    labelList(f.labels)
+      .filter((l) => l.includes('='))
+      .map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()] as const)
+      .filter(([k, v]) => k && v),
+  );
+  const devices = labelList(f.devices);
+  const count = Number(f.gpus.trim());
+  return {
+    ...(Object.keys(labels).length ? { labels } : {}),
+    ...(devices.length ? { devices } : {}),
+    ...(count
+      ? {
+          gpu: {
+            count,
+            ...(f.gpu_vendor ? { vendor: f.gpu_vendor } : {}),
+            ...(f.gpu_vram.trim() ? { min_vram_mb: Number(f.gpu_vram) } : {}),
+            ...(f.gpu_limit ? { vram_mb: f.gpu_limit } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+const wholeNumber = (s: string, max: number) => /^\d+$/.test(s.trim()) && Number(s) >= 1 && Number(s) <= max;
+
+function requirementsProblem(f: RequirementsForm): { field: FormField; message: string } | null {
+  const wrong = labelList(f.labels).find((l) => !/^[^=\s][^=]*=\s*\S/.test(l));
+  if (wrong) return { field: 'req_labels', message: `Write node labels as name=value, not “${wrong}”.` };
+  if (f.gpus.trim() && !wholeNumber(f.gpus, 16))
+    return { field: 'req_gpus', message: 'GPUs must be 1 to 16, or empty.' };
+  if (f.gpus.trim() && f.gpu_vram.trim() && !wholeNumber(f.gpu_vram, Number.MAX_SAFE_INTEGER))
+    return { field: 'req_vram', message: 'VRAM must be a whole number of MB, or empty.' };
+  return null;
+}
+
+const sameRequirements = (a: RequirementsForm, b: RequirementsForm) =>
+  JSON.stringify(requirementsBody(a)) === JSON.stringify(requirementsBody(b));
+
+/** Task types that answer another task (VM-2849) and whose runs may be allowed to file ready tasks (VM-2826). */
+export const FILES_TASKS_TYPES: ReadonlySet<TaskType> = new Set(['research', 'design']);
+
+/** The form with the task ids left in Depends on, Parent and Findings go to as keys, where `keyOf` knows them (VM-2533). */
+export function withTaskKeys(f: TaskForm, keyOf: (id: string) => string | undefined): TaskForm {
+  const keyed = (text: string) => text.replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, (id) => keyOf(id) ?? id);
+  return { ...f, depends_on: keyed(f.depends_on), parent: keyed(f.parent), for_task: keyed(f.for_task) };
+}
+
 /** Form state of an existing task; `keyOf` turns dependency / parent ids into keys (falls back to the id). */
 export function formOf(t: Task, keyOf: (id: string) => string | undefined = () => undefined): TaskForm {
   return {
     title: t.title,
     description: t.description,
-    acceptance: t.acceptance.join('\n'),
+    acceptance: criteriaText(t.acceptance),
     type: t.type,
     priority: t.priority,
     size: t.size ?? 'M',
@@ -728,30 +901,44 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
     labels: t.labels.join(', '),
     paths: (t.paths ?? []).join('\n'),
     verification: t.verification ?? '',
+    test_run: testRunOf(t),
     mode: t.mode,
     owner_review: t.owner_review,
     depends_on: t.depends_on.map((id) => keyOf(id) ?? id).join(', '),
     parent: t.parent_id ? (keyOf(t.parent_id) ?? t.parent_id) : '',
     max_attempts: t.max_attempts,
     status: t.status === 'backlog' ? 'backlog' : 'ready',
+    later: EMPTY_LATER,
+    to_project: '',
+    ref_task: '',
     run_profile: profileFormOf(t.run_profile),
+    requirements: requirementsFormOf(t.requirements),
+    allow_tasks: t.allow_tasks ?? false,
+    for_task: t.for_task_id ? (keyOf(t.for_task_id) ?? t.for_task_id) : '',
   };
 }
 
 /** Client-side checks before a request (the master validates again). Returns an error message or null. */
 /** The form field a validation problem belongs to (VM-418: the error shows at that field). */
-export type FormField = 'title' | 'labels' | 'max_attempts';
+export type FormField =
+  'title' | 'labels' | 'max_attempts' | 'req_labels' | 'req_gpus' | 'req_vram' | 'later_task' | 'later_item';
 
 /** The first validation problem with its field, or null. */
 export function formProblem(f: TaskForm): { field: FormField; message: string } | null {
   const title = f.title.trim();
   if (!title) return { field: 'title', message: 'The title is required.' };
   if (title.length > 200) return { field: 'title', message: 'The title is at most 200 characters.' };
+  // A request has none of the fields below; what they held before the project was chosen is not sent.
+  if (f.to_project) return null;
   if (labelList(f.labels).some((l) => l.length > 50))
     return { field: 'labels', message: 'Labels are at most 50 characters each.' };
   if (!Number.isInteger(f.max_attempts) || f.max_attempts < 1)
     return { field: 'max_attempts', message: 'Max attempts must be 1 or more.' };
-  return null;
+  const req = requirementsProblem(f.requirements);
+  if (req || f.status !== 'later') return req;
+  if (f.later.event === 'answered')
+    return f.later.item ? null : { field: 'later_item', message: 'Pick the inbox item to wait for.' };
+  return f.later.task ? null : { field: 'later_task', message: 'Pick the task to wait for.' };
 }
 
 export function validateForm(f: TaskForm): string | null {
@@ -765,26 +952,64 @@ export function createBody(f: TaskForm): TaskCreate {
     priority: f.priority,
     ...(f.size !== 'M' ? { size: f.size } : {}),
     mode: f.mode,
-    status: f.status,
+    status: f.status === 'ready' ? 'ready' : 'backlog',
     source: 'owner',
     owner_review: f.owner_review,
   };
   if (f.description.trim()) body.description = f.description;
-  const acc = lines(f.acceptance);
+  const acc = parseCriteria(f.acceptance);
   if (acc.length) body.acceptance = acc;
   if (f.milestone_id) body.milestone_id = f.milestone_id;
   const labels = labelList(f.labels);
   if (labels.length) body.labels = labels;
-  const paths = lines(f.paths);
+  const paths = pathList(f.paths);
   if (paths.length) body.paths = paths;
   if (f.verification.trim()) body.verification = f.verification.trim();
+  if (f.test_run) body.test_verification = testVerification(f.test_run);
   const deps = list(f.depends_on);
   if (deps.length) body.depends_on = deps;
   if (f.parent.trim()) body.parent_id = f.parent.trim();
   if (f.max_attempts !== EMPTY_FORM.max_attempts) body.max_attempts = f.max_attempts;
   const profile = profileBody(f.run_profile);
   if (profile) body.run_profile = profile;
+  const requirements = requirementsBody(f.requirements);
+  if (Object.keys(requirements).length) body.requirements = requirements;
+  // Ticked for a research task that then became another type: the box is gone, so is its answer.
+  if (f.allow_tasks && FILES_TASKS_TYPES.has(f.type)) body.allow_tasks = true;
+  if (f.for_task && FILES_TASKS_TYPES.has(f.type)) body.for_task_id = f.for_task;
   return body;
+}
+
+/** The body of a follow-up (VM-2827): the task's fields and its trigger; refused when the event is over. */
+export function followupBody(f: TaskForm): FollowupCreate {
+  const { status: _status, source: _source, ...task } = createBody(f);
+  const { event, task: key, pipeline, item } = f.later;
+  const when = event === 'answered' ? item : `${key}${event === 'deployed' && pipeline ? `@${pipeline}` : ''}`;
+  return { ...task, when: `${event}:${when}`, for: f.later.for, refuse_held: true };
+}
+
+/** Statuses of a task that may wait for a request (master `REQUEST_WAIT_FROM`). */
+export const REQUEST_ASKING: ReadonlySet<TaskStatus> = new Set(['backlog', 'ready', 'in_progress']);
+
+/** The body of a request to another project (VM-2827). */
+export function requestBody(f: TaskForm) {
+  const acceptance = parseCriteria(f.acceptance);
+  return {
+    to_project: f.to_project,
+    title: f.title.trim(),
+    priority: f.priority,
+    ...(f.description.trim() ? { description: f.description } : {}),
+    ...(acceptance.length ? { acceptance } : {}),
+    ...(f.ref_task ? { ref_task: f.ref_task } : {}),
+  };
+}
+
+/** What a follow-up waits for, in words: "Waits until SH-1 is merged". */
+export function followupText(f: Pick<FollowupView, 'kind' | 'env' | 'ref'>): string {
+  if (f.kind === 'answered') return `Waits until “${f.ref?.title ?? 'a deleted inbox item'}” is answered`;
+  const task = f.ref?.key ?? 'a deleted task';
+  if (f.kind === 'merged') return `Waits until ${task} is merged`;
+  return `Waits until ${task} is deployed${f.env ? ` by ${f.env}` : ''}`;
 }
 
 /** Only the fields the form changed (PATCH semantics); empty object = nothing to save. */
@@ -792,17 +1017,18 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
   const p: TaskPatch = {};
   if (after.title.trim() !== before.title.trim()) p.title = after.title.trim();
   if (after.description !== before.description) p.description = after.description;
-  const acc = lines(after.acceptance);
-  if (acc.join('\n') !== lines(before.acceptance).join('\n')) p.acceptance = acc;
+  const acc = parseCriteria(after.acceptance);
+  if (!sameCriteria(acc, parseCriteria(before.acceptance))) p.acceptance = acc;
   if (after.type !== before.type) p.type = after.type;
   if (after.priority !== before.priority) p.priority = after.priority;
   if (after.size !== before.size) p.size = after.size;
   if (after.milestone_id !== before.milestone_id) p.milestone_id = after.milestone_id || null;
   const labels = labelList(after.labels);
   if (labels.join('\n') !== labelList(before.labels).join('\n')) p.labels = labels;
-  const paths = lines(after.paths);
-  if (paths.join('\n') !== lines(before.paths).join('\n')) p.paths = paths;
+  const paths = pathList(after.paths);
+  if (paths.join('\n') !== pathList(before.paths).join('\n')) p.paths = paths;
   if (after.verification.trim() !== before.verification.trim()) p.verification = after.verification.trim() || null;
+  if (after.test_run !== before.test_run) p.test_verification = testVerification(after.test_run);
   if (after.mode !== before.mode) p.mode = after.mode;
   if (after.owner_review !== before.owner_review) p.owner_review = after.owner_review;
   const deps = list(after.depends_on).map((d) => d.toUpperCase());
@@ -817,12 +1043,18 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
     p.parent_id = after.parent.trim() || null;
   if (after.max_attempts !== before.max_attempts) p.max_attempts = after.max_attempts;
   if (!sameProfile(before.run_profile, after.run_profile)) p.run_profile = profileBody(after.run_profile);
+  if (!sameRequirements(before.requirements, after.requirements)) p.requirements = requirementsBody(after.requirements);
+  if (after.allow_tasks !== before.allow_tasks) p.allow_tasks = after.allow_tasks;
+  if (after.for_task !== before.for_task) p.for_task_id = after.for_task || null;
   return p;
 }
 
 // ── Flows (what the screen calls; tests drive them against a fake master) ───────────────────────────────────────
 
 export const boardKey = (projectId: string) => ['tasks', 'board', projectId] as const;
+
+/** The waiting follow-ups of a project (VM-2827). */
+export const followupsKey = (projectId: string) => ['tasks', 'followups', projectId] as const;
 
 /** The open lanes of a project (`useLanes`). */
 export const lanesKey = (projectId: string) => ['lanes', projectId] as const;
@@ -866,15 +1098,34 @@ export async function loadBoard(
   return out;
 }
 
-/** `allowDuplicate`: create it after a `possible_duplicate` warning (task VM-1021). */
-export function createTask(
+/**
+ * Creates what the form asks for: a task, a follow-up (`status` later) or a request to another project (VM-2827), whose
+ * task lives there. `allowDuplicate`: create it after a `possible_duplicate` warning (task VM-1021).
+ */
+export async function createTask(
   projectId: string,
   form: TaskForm,
   client: BoardClient = defaultApi,
   allowDuplicate = false,
 ): Promise<Task> {
+  if (form.to_project) {
+    const r = await client.ops.createRequest({ params: { id: projectId }, body: requestBody(form) });
+    return (r as CrossProjectRequestResult).request;
+  }
+  if (form.status === 'later') {
+    const r = await client.ops.addFollowup({ params: { id: projectId }, body: followupBody(form) });
+    return (r as FollowupCreated).task;
+  }
   const body = { ...createBody(form), ...(allowDuplicate ? { allow_duplicate: true } : {}) };
   return client.ops.createTask({ params: { id: projectId }, body }) as Promise<Task>;
+}
+
+/** Why a follow-up was refused (VM-2827): its event already happened or never can; null for any other error. */
+export function settledEvent(err: unknown): string | null {
+  const e = err as { code?: unknown; message?: string; details?: { reason?: unknown } } | null;
+  const reason = e?.code === 'conflict' ? e.details?.reason : undefined;
+  if (reason !== 'already_happened' && reason !== 'cannot_happen') return null;
+  return `${(e?.message ?? '').replace(/^./, (c) => c.toUpperCase())}.`;
 }
 
 /** An open task a new one looks like (`possible_duplicate` details, task VM-1021). */
@@ -923,8 +1174,10 @@ export async function actOnTask(
   action: TaskAction,
   note?: string,
   client: BoardClient = defaultApi,
+  /** Cancel: the task it duplicates; verify: without a browser check (VM-2826). */
+  extra: { duplicate_of?: string; no_browser?: boolean } = {},
 ): Promise<Task> {
-  const body = note?.trim() ? { note: note.trim() } : {};
+  const body = { ...(note?.trim() ? { note: note.trim() } : {}), ...extra };
   return (await client.ops[ACTION_OP[action]]({ params: { id: task.id }, body }, { ifVersion: task.version })) as Task;
 }
 
@@ -1069,7 +1322,7 @@ export function priorityOption(p: number, mode: UiMode): string {
 export interface CardMeta {
   /** The priority pill's text; null = no pill (Normal in simple mode). */
   priority: string | null;
-  /** The source tag (owner / agent / project:…). */
+  /** The source in the last line (agent / project:…; the owner's own tasks name none). */
   source: boolean;
   /** The cost: always when there is one, or only an outlier. */
   cost: 'always' | 'outlier';
@@ -1079,12 +1332,41 @@ export interface CardMeta {
   lane: boolean;
   profile: boolean;
   modeNowhere: boolean;
-  /** "deps 2" (expert) / "waits for 2" (simple); null without dependencies. */
+  /** "deps 2" (expert: all of them) / "waits for 2" (simple: those that still hold it); null when there are none. */
   deps: string | null;
 }
 
-/** The card's meta for `mode` (the research table, board rows). */
-export function cardMeta(task: Pick<Task, 'priority' | 'depends_on'>, mode: UiMode): CardMeta {
+/**
+ * Task id → how many of its dependencies still hold it (VM-2606), for tasks with dependencies. The scheduler's rule
+ * (`dependencySatisfied` in the master): done or in review is met, a design only once it is done; a cancelled one or one
+ * the board does not know holds. A task in review is only held from its test run, which a cancelled one does not hold; a
+ * closed task waits for nothing.
+ */
+export function heldByIndex(
+  tasks: readonly Pick<Task, 'id' | 'type' | 'status' | 'depends_on'>[],
+): ReadonlyMap<string, number> {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const out = new Map<string, number>();
+  for (const t of tasks) {
+    if (!t.depends_on.length) continue;
+    const closed = t.status === 'done' || t.status === 'cancelled';
+    const holds = (id: string) => {
+      const dep = byId.get(id);
+      if (!dep) return true;
+      if (dep.status === 'cancelled') return t.status !== 'review' || dep.type === 'merge';
+      return dep.status !== 'done' && (dep.type === 'design' || dep.status !== 'review');
+    };
+    out.set(t.id, closed ? 0 : t.depends_on.filter(holds).length);
+  }
+  return out;
+}
+
+/** The card's meta for `mode` (the research table, board rows); `held`: its dependencies that still hold it. */
+export function cardMeta(
+  task: Pick<Task, 'priority' | 'depends_on'>,
+  mode: UiMode,
+  held = task.depends_on.length,
+): CardMeta {
   const n = task.depends_on.length;
   if (mode !== 'simple') {
     return {
@@ -1108,7 +1390,7 @@ export function cardMeta(task: Pick<Task, 'priority' | 'depends_on'>, mode: UiMo
     lane: false,
     profile: false,
     modeNowhere: false,
-    deps: n ? `waits for ${n}` : null,
+    deps: held ? `waits for ${held}` : null,
   };
 }
 
@@ -1125,8 +1407,10 @@ export const DRAWER_FIELDS = [
   'labels',
   'paths',
   'owner_review',
+  'test_run',
   'run_profile',
   'model_override',
+  'requirements',
   'attempts',
   'cost',
   'parent',
@@ -1152,29 +1436,48 @@ const EXPERT_FIELDS: ReadonlySet<DrawerFieldKey> = new Set([
   'source',
   'mode',
   'paths',
+  'test_run',
   'run_profile',
   'model_override',
+  'requirements',
   'attempts',
   'pre_gate',
 ]);
 
 /**
- * The fields the drawer shows for `task` in `mode`. Expert mode: every field (the drawer still leaves out the ones whose
- * value it does not have, as before: no lane while no lane is open, no paths, no parent…). Simple mode: no expert-only
- * field, and Type, Milestone, Labels and Owner review only when set (not feature / none / none / no).
+ * The fields the drawer shows for `task` in `mode`: a value that is only the default (feature, P2, size M, owner, any, no
+ * milestone, no labels, no owner review, no attempt yet) is left out in both modes (VM-2755), and simple mode leaves out
+ * the expert-only fields. The drawer itself still drops the ones the task has no value for (no paths, no parent…).
  */
 export function drawerFields(
-  task: Pick<Task, 'type' | 'milestone_id' | 'labels' | 'owner_review'>,
+  task: Pick<
+    Task,
+    | 'type'
+    | 'priority'
+    | 'milestone_id'
+    | 'labels'
+    | 'owner_review'
+    | 'size'
+    | 'source'
+    | 'mode'
+    | 'attempts'
+    | 'requirements'
+  >,
   mode: UiMode,
 ): ReadonlySet<DrawerFieldKey> {
-  if (mode !== 'simple') return new Set(DRAWER_FIELDS);
-  const unset: Partial<Record<DrawerFieldKey, boolean>> = {
+  const isDefault: Partial<Record<DrawerFieldKey, boolean>> = {
     type: task.type === 'feature',
+    priority: task.priority === 2,
+    size: (task.size ?? 'M') === 'M',
+    source: task.source === 'owner',
+    mode: task.mode === 'any',
     milestone: !task.milestone_id,
     labels: task.labels.length === 0,
     owner_review: !task.owner_review,
+    attempts: task.attempts === 0,
+    requirements: !hasRequirements(task.requirements),
   };
-  return new Set(DRAWER_FIELDS.filter((f) => !EXPERT_FIELDS.has(f) && !unset[f]));
+  return new Set(DRAWER_FIELDS.filter((f) => !isDefault[f] && (mode !== 'simple' || !EXPERT_FIELDS.has(f))));
 }
 
 /** The drawer's sections besides the fields: titles and which ones show or fold. */
@@ -1182,8 +1485,6 @@ export interface DrawerSections {
   handoffTitle: string;
   ownerReviewLabel: string;
   commits: boolean;
-  /** Runs and Inbox as a closed fold with their count (always, not only on phones). */
-  foldRunsInbox: boolean;
   /** Dependencies only when the task has some (or is needed by some). */
   dependenciesWhenSet: boolean;
 }
@@ -1194,7 +1495,6 @@ export function drawerSections(mode: UiMode): DrawerSections {
     handoffTitle: simple ? "Agent's report" : 'Handoff',
     ownerReviewLabel: simple ? 'Check before done' : 'Owner review',
     commits: !simple,
-    foldRunsInbox: simple,
     dependenciesWhenSet: simple,
   };
 }
@@ -1202,10 +1502,10 @@ export function drawerSections(mode: UiMode): DrawerSections {
 /** More of the drawer per mode (VM-2214, rest of VM-2180 page B): section titles, Pause after this, Run on it. */
 export interface DrawerExtras {
   acceptanceTitle: string;
+  /** Under that title when the task has none. */
+  noAcceptance: string;
   verificationTitle: string;
   assumptionsTitle: string;
-  /** Pause after this under the ⋯ beside the status buttons on desktop too, not as its own button. */
-  pauseUnderMore: boolean;
   /** Run on it: the mode pill and the model id of the run working on the task (expert only). */
   runDetail: boolean;
 }
@@ -1213,31 +1513,36 @@ export interface DrawerExtras {
 export function drawerExtras(mode: UiMode): DrawerExtras {
   const simple = mode === 'simple';
   return {
-    acceptanceTitle: simple ? 'Done when' : 'Acceptance',
+    acceptanceTitle: plainTerm('Acceptance', mode),
+    noAcceptance: simple ? 'Nothing set yet.' : 'No acceptance criteria.',
     verificationTitle: simple ? 'Extra checks' : 'Verification',
-    assumptionsTitle: simple ? "Agent's assumptions" : 'Assumptions',
-    pauseUnderMore: simple,
+    assumptionsTitle: plainTerm('Assumptions', mode),
     runDetail: !simple,
   };
 }
 
 /**
- * The desktop drawer's status buttons: every legal action in expert mode; Mark done and Cancel in simple mode, the
- * others under ⋯ More (the agents and the checks move tasks through review).
+ * The status buttons beside the run button in the task's action row (VM-2755): Mark done, and Reject for a task in
+ * review; a task that cannot be marked done (done, cancelled) leads with its first move. Everything else is under ⋯.
  */
-export function drawerActions(
-  task: Pick<Task, 'status' | 'owner_review'>,
-  mode: UiMode,
-): { shown: TaskAction[]; more: TaskAction[] } {
+export function drawerActions(task: Pick<Task, 'status' | 'owner_review'>): {
+  shown: TaskAction[];
+  more: TaskAction[];
+} {
   const legal = legalActions(task);
-  if (mode !== 'simple') return { shown: legal, more: [] };
-  const shown: TaskAction[] = legal.filter((a) => a === 'done' || a === 'cancel');
+  const main = legal.filter((a) => a === 'done' || (a === 'reject' && task.status === 'review'));
+  const shown = main.length ? main : BAR_FIRST.filter((a) => legal.includes(a)).slice(0, 1);
   return { shown, more: legal.filter((a) => !shown.includes(a)) };
 }
 
 /** An action's button text: simple mode says "Put on hold" for Block (VM-2180 drawer table). */
 export function actionLabel(a: TaskAction, mode: UiMode): string {
   return mode === 'simple' && a === 'block' ? 'Put on hold' : ACTION_LABEL[a];
+}
+
+/** Title of the dialog an action opens: the words of its button (VM-2509). */
+export function actionTitle(a: TaskAction, key: string, mode: UiMode): string {
+  return mode === 'simple' && a === 'block' ? `Put ${key} on hold` : `${ACTION_LABEL[a]} ${key}`;
 }
 
 /** New task › More fields: the fields of the full form, per mode (simple leaves out the run tuning). */
@@ -1249,25 +1554,75 @@ export const FORM_FIELDS = [
   'mode',
   'labels',
   'verification',
+  'test_run',
   'paths',
   'depends_on',
   'parent',
   'owner_review',
   'max_attempts',
   'run_profile',
+  'requirements',
+  'for_task',
+  'allow_tasks',
   'status',
+  'later',
+  'to_project',
 ] as const;
 export type FormFieldKey = (typeof FORM_FIELDS)[number];
 
 const EXPERT_FORM_FIELDS: ReadonlySet<FormFieldKey> = new Set([
   'mode',
   'verification',
+  'test_run',
   'paths',
   'max_attempts',
   'run_profile',
+  'requirements',
+  'for_task',
+  'allow_tasks',
+  'later',
+  'to_project',
 ]);
 
 /** The full form's fields in `mode` (the short form of simple mode is Title, Description, Acceptance and Priority). */
 export function formFields(mode: UiMode): ReadonlySet<FormFieldKey> {
   return new Set(mode === 'simple' ? FORM_FIELDS.filter((f) => !EXPERT_FORM_FIELDS.has(f)) : FORM_FIELDS);
+}
+
+/** The fields that stand open above More fields, per mode (VM-2745). */
+const OPEN_FORM_FIELDS: Record<UiMode, readonly FormFieldKey[]> = {
+  simple: ['priority'],
+  expert: ['type', 'priority', 'size', 'milestone'],
+};
+
+/** How many of the fields under More fields hold something else than an empty new task has (VM-2745). */
+export function moreFieldsSet(form: TaskForm, mode: UiMode, isNew: boolean): number {
+  const isSet = (k: FormFieldKey): boolean => {
+    if (k === 'status') return isNew && form.status !== EMPTY_FORM.status; // Start in: new tasks only.
+    if (k === 'later') return false; // Counted by Start in.
+    if (k === 'run_profile') return profileBody(form.run_profile) !== null;
+    if (k === 'requirements') return !sameRequirements(form.requirements, EMPTY_REQUIREMENTS);
+    const key = k === 'milestone' ? 'milestone_id' : k;
+    const v = form[key];
+    return (typeof v === 'string' ? v.trim() : v) !== EMPTY_FORM[key];
+  };
+  return [...formFields(mode)].filter((k) => !OPEN_FORM_FIELDS[mode].includes(k) && isSet(k)).length;
+}
+
+const ROUTE_WORDS: Record<TaskType, string> = {
+  feature: 'A feature is built',
+  bug: 'A bug is fixed',
+  chore: 'A chore is done',
+  research: 'Research is done',
+  design: 'A design is made',
+  test: 'A test task is done',
+  merge: 'A merge is done',
+  request: 'A request is handled',
+};
+
+/** The line under Type: 'A feature is built by a dev run.' (VM-2745; the CLI prints `taskRouteText`). */
+export function routeSentence(type: string, route: TaskRoute): string {
+  const words = ROUTE_WORDS[type as TaskType] ?? `A ${type} task is done`;
+  const paths = route.write_paths?.length ? ` that writes only ${route.write_paths.join(', ')}` : '';
+  return `${words} by a ${route.mode} run${paths}.`;
 }

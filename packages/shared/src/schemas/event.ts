@@ -76,6 +76,36 @@ export const ActivityEvent = named(
 );
 export type ActivityEvent = z.infer<typeof ActivityEvent>;
 
+/** The entities of an event with a page of their own that may be deleted since (VM-2546). */
+export const ACTIVITY_ENTITIES = ['task', 'run', 'milestone'] as const;
+export type ActivityEntity = (typeof ACTIVITY_ENTITIES)[number];
+
+/** An entry as `GET /activity` answers it: the stored event with what is gone now. */
+export const ActivityEntry = named(
+  'ActivityEntry',
+  ActivityEvent.extend({
+    /** Entities the entry is about that no longer exist: a link to them would open "not found". Absent = none. */
+    gone: z.array(z.enum(ACTIVITY_ENTITIES)).optional(),
+  }),
+  'Activity / audit log entry as listed',
+);
+export type ActivityEntry = z.infer<typeof ActivityEntry>;
+
+/** The ids of an event's {@link ACTIVITY_ENTITIES}: its own columns, else its data. */
+export function activityEntityIds(
+  ev: Pick<ActivityEvent, 'type' | 'data' | 'task_id' | 'run_id'>,
+): Partial<Record<ActivityEntity, string>> {
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  const prefix = ev.type.split('.')[0];
+  const nested = ev.data['milestone'];
+  const task = ev.task_id ?? (/^(tasks?|milestone)$/.test(prefix ?? '') ? str(ev.data['task_id']) : undefined);
+  const milestone =
+    prefix === 'milestone'
+      ? (str(ev.data['id']) ?? (nested && typeof nested === 'object' ? str((nested as JsonObject)['id']) : undefined))
+      : undefined;
+  return { ...(task ? { task } : {}), ...(ev.run_id ? { run: ev.run_id } : {}), ...(milestone ? { milestone } : {}) };
+}
+
 /**
  * Activity type filter token: a dotted type or prefix (`task`, `task.done`, `secret.put`, `git_provider.renamed`).
  * Segments take `_` like the recorded types do (task VM-107); the filter compares with `substr`, not `LIKE`.
@@ -92,21 +122,27 @@ export const ACTIVITY_PAGE = { default: 100, max: 500 } as const;
  * `GET /activity`, newest first. Paged by `cursor` (or the older `before_seq`); filtered by the shorthands below
  * (the log is paged in the database, so it takes no `filter[…]`).
  */
+/** A comma list of event types or type prefixes (`task` = `task` + `task.*`). */
+const ActivityTypes = z
+  .string()
+  .max(500)
+  .transform((s) =>
+    s
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean),
+  )
+  .pipe(z.array(z.string().regex(ACTIVITY_TYPE_PATTERN, 'invalid activity type')).max(20));
+
 export const ActivityListQuery = listQuery(
   {},
   {
     project: z.string().max(64).optional(),
-    type: z
-      .string()
-      .max(500)
-      .transform((s) =>
-        s
-          .split(',')
-          .map((t) => t.trim())
-          .filter(Boolean),
-      )
-      .pipe(z.array(z.string().regex(ACTIVITY_TYPE_PATTERN, 'invalid activity type')).max(20))
-      .optional(),
+    type: ActivityTypes.optional(),
+    /** Leaves these types or prefixes out (VM-2505: simple mode's Dashboard feed has no system events). */
+    without: ActivityTypes.optional(),
+    /** Leaves the events of these job kinds out, except those of a failed job (VM-2817: the Dashboard and backups). */
+    without_jobs: ActivityTypes.optional(),
     since: z.iso.datetime().optional(),
     /** `ts < until` (task 385: time-range filter of the Activity page). */
     until: z.iso.datetime().optional(),

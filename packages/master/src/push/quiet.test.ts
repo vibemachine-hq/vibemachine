@@ -115,7 +115,7 @@ describe('quiet hours and digest (task 87)', () => {
     const push = service();
     const tg: { title: string; item?: string }[] = [];
     push.telegram = {
-      configured: () => ({ token: 't', chatId: '1', uiUrl: null }),
+      setUp: () => true,
       send: async (p: { title: string }, item?: { id: string }) =>
         void tg.push({ title: p.title, ...(item ? { item: item.id } : {}) }),
     } as never;

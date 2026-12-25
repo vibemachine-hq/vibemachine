@@ -2,13 +2,14 @@
  * The board-run area (split from screens.spec.ts, VM-1428): one test per user flow, its former checks as steps
  * (VM-1435). Desktop only: the screens at both widths are the screen sweep's (helpers STATIC list).
  */
-import { expect, loadMs, quiet, test, type Page } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Locator, type Page } from './fixtures.js';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-meta.js';
 import {
   accountAction,
   watch,
+  openProjectStatus,
   settle,
   check,
   api,
@@ -18,6 +19,12 @@ import {
   type Item,
   freshNode,
 } from './helpers.js';
+
+/** Opens a folded row of the task drawer or page (VM-2755: fields, runs, attachments… are closed at every width). */
+async function openFold(drawer: Locator, title: string): Promise<void> {
+  const fold = drawer.locator(`details[data-fold="${title}"]`);
+  if ((await fold.getAttribute('open')) === null) await fold.locator('summary').click();
+}
 
 /**
  * One step of a flow, isolated as a test of its own was: the routes it stubs end with it, and the next step starts
@@ -57,7 +64,7 @@ test(
         // Commands in the hint are mono code, never raw backticks (VM-369).
         await expect(ws.locator('code', { hasText: 'vibem repo ls' })).toBeVisible();
         expect(await ws.innerText()).not.toContain('`');
-        await expect(page.getByText(/Імпорт показників лічильників/)).toBeVisible();
+        await expect(page.locator('a', { hasText: /Імпорт показників лічильників/ })).toBeVisible();
         await check(page, w, info, 'run-log-failed');
         // Download as text.
         const [download] = await Promise.all([
@@ -96,6 +103,28 @@ test(
     );
     await step(
       page,
+      'runs tab: the Failures fold lists the open failures, done ones on request (VM-2828)',
+      async () => {
+        for (const width of [1280, 390]) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+          await page.goto(`${base()}/projects/shop/runs`);
+          await page.getByTestId('failures').click();
+          const rows = page.getByTestId('failure');
+          await expect(rows).toHaveCount(2);
+          const held = rows.filter({ hasText: 'agent exited with code 1' });
+          await expect(held).toContainText('seen 3 times');
+          await expect(held.locator('a[data-entity="run"]')).toHaveCount(1);
+          await expect(held.locator('a[data-entity="task"]')).toHaveText('SHO-1');
+          await expect(held.getByRole('button', { name: 'Send to the controller' })).toBeEnabled();
+          await check(page, w, info, `runs-failures-${width}`);
+          await page.getByRole('radiogroup', { name: 'Failures' }).getByRole('radio', { name: 'Done' }).click();
+          await expect(rows).toHaveCount(1);
+          await expect(rows).toContainText('Flaky under load; started again once and passed.');
+        }
+      },
+    );
+    await step(
+      page,
       'runs tab in simple mode: what each run worked on, no analytics or accounting, at 1280 and 390 px; expert unchanged (VM-2200)',
       async () => {
         const setMode = async (ui_mode: 'simple' | 'expert') => {
@@ -126,6 +155,7 @@ test(
               await expectShown(expert, main.getByTestId('cycle-metrics'), `Work cycle ${tag}`);
               await expectShown(expert, main.getByTestId('model-scorecard'), `Models ${tag}`);
               await expectShown(expert, main.getByTestId('flaky-tests'), `Flaky tests ${tag}`);
+              await expectShown(expert, main.getByTestId('failures'), `Failures ${tag}`);
               if (width === 1280) {
                 await expectShown(expert, main.getByRole('combobox', { name: 'Mode' }), `mode filter ${tag}`);
                 for (const col of ['Node · account', 'Model', 'Tasks', 'Tokens', 'Cost']) {
@@ -205,8 +235,8 @@ test(
                 // The page is there before any "absent" check.
                 const tabs = main.getByRole('radiogroup', { name: 'Run view' });
                 await expect(tabs.getByRole('radio', { name: 'Transcript' })).toBeVisible();
-                // Header: simple leads with the task (key + title), expert with the run id; the plain mode word.
-                await expectShown(!expert, main.getByTestId('run-task-heading'), `task heading ${tag}`);
+                // Header: both modes lead with the task (key + title, VM-2743); the plain mode word.
+                await expect(main.getByTestId('run-task-heading'), `task heading ${tag}`).toBeVisible();
                 await expect(main.getByText(expert ? 'dev' : 'Build', { exact: true }).first()).toBeAttached();
                 if (isLive) {
                   await expectShown(expert, main.getByRole('link', { name: 'Terminal' }), `Terminal ${tag}`);
@@ -287,6 +317,40 @@ test(
       await expect(meter.locator('[data-tick="warn"]')).toHaveAttribute('style', /left: ?80%/);
       await expect(meter.locator('[data-tick="critical"]')).toHaveAttribute('style', /left: ?95%/);
       await check(page, w, info, 'vm1681-run-context');
+    });
+    await step(page, 'a run held at a limit offers both answers on its page (VM-2829)', async () => {
+      type R = Item & { mode: string; status: string; stamps?: Record<string, unknown> };
+      const shop = await api<Item>(page, '/projects/shop');
+      const running = (await api<{ items: R[] }>(page, `/runs?project=${shop.id}&limit=50`)).items.find(
+        (r) => r.status === 'running' && r.mode !== 'controller' && r.mode !== 'chat',
+      )!;
+      expect(running, LIVE_SHOP_RUN).toBeTruthy();
+      const now = Date.now();
+      const guard_hold = {
+        guard: 'tasks_created',
+        limit: 50,
+        count: 50,
+        max: 100,
+        who: 'controller',
+        at: new Date(now).toISOString(),
+        until: new Date(now + 15 * 60_000).toISOString(),
+      };
+      await page.unroute(`**/api/v1/runs/${running.id}`);
+      await page.route(`**/api/v1/runs/${running.id}`, async (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const res = await route.fetch();
+        const run = (await res.json()) as R;
+        await route.fulfill({ response: res, json: { ...run, stamps: { ...run.stamps, guard_hold } } });
+      });
+      await page.goto(`${base()}/projects/shop/runs/${running.id}`);
+      await settle(page);
+      const banner = page.getByRole('region', { name: 'Paused at a limit' });
+      await expect(banner).toContainText('Tasks created, 50 of 50');
+      await expect(banner).toContainText('at most 500');
+      await expect(banner.getByRole('button', { name: 'Let it go on (up to 100)' })).toBeEnabled();
+      await expect(banner.getByRole('button', { name: 'End it cleanly' })).toBeEnabled();
+      await check(page, w, info, 'vm2829-guard-hold');
+      await page.unroute(`**/api/v1/runs/${running.id}`);
     });
     await step(
       page,
@@ -788,10 +852,8 @@ test(
         await page.goto(`${base()}/projects/shop/runs/${live.id}`);
         await settle(page);
         await page.waitForTimeout(500);
-        // exact (VM-2109): the top bar's h1 'Shop · run <id>' contains the run's h2 name too.
-        await expect(
-          page.getByRole('heading', { level: 2, name: `run ${live.id.slice(-8).toLowerCase()}`, exact: true }),
-        ).toBeInViewport();
+        // VM-2743: the header leads with the run's task.
+        await expect(page.getByTestId('run-task-heading')).toBeInViewport();
         await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeInViewport();
         // The transcript follows its end inside its own box, not by scrolling the page.
         const box = page.getByTestId('transcript-box');
@@ -833,7 +895,8 @@ test(
         await settle(page);
         const header = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
         const banner = page.getByTestId('read-only-banner');
-        await expect(banner).toContainText('or Take over to continue its session yourself');
+        await expect(banner).toContainText('A note below reaches the agent at its next turn.');
+        await expect(banner.getByRole('button', { name: 'Take over from the agent' })).toBeVisible();
         await expect(header.getByRole('button', { name: 'Take over' })).toBeVisible();
         // Blue tint (DESIGN §4): the banner's background, painted over the page, is bluish — not the grey s2 surface.
         const [r, g, b, a] = await banner.evaluate((el) => {
@@ -854,15 +917,17 @@ test(
         await expect(header.getByRole('link', { name: 'Terminal' })).toBeVisible();
         await expect(header.getByRole('button', { name: 'Take over' })).toBeVisible();
         await expect(header.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
-        await expect(page.getByRole('button', { name: 'Kill' })).toBeVisible();
+        await expect(
+          page.getByRole('toolbar', { name: 'Run control' }).getByRole('button', { name: 'Stop…' }),
+        ).toBeVisible();
         await check(page, w, info, 'run-live-takeover');
 
-        // No session yet: no Take over button, and the banner says when it will be offered.
+        // No session yet: no Take over, in the header or in the banner.
         await page.goto(`${base()}/projects/sync-music/runs/${noSession.id}`);
         await settle(page);
         await expect(header.getByRole('button', { name: 'Take over' })).toHaveCount(0);
-        await expect(banner).toContainText('Take over becomes available once the agent session has started');
-        await expect(banner).not.toContainText('or Take over to continue');
+        await expect(banner).toBeVisible();
+        await expect(banner).not.toContainText('Take over');
         await check(page, w, info, 'run-readonly-banner-no-session');
       },
     );
@@ -1052,7 +1117,7 @@ test(
         await page.setViewportSize({ width: 1280, height: 800 });
         await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/runs/${kvRun.id}`);
         await settle(page);
-        const name = page.getByTestId('project-head').getByRole('heading', { level: 2 });
+        const name = page.getByRole('banner').getByRole('heading', { level: 1 });
         const lines = await name.evaluate((el) =>
           Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)),
         );
@@ -1110,7 +1175,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     await expect(page.getByRole('img', { name: /^Daily tokens per account / })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Today' })).toBeVisible();
     await check(page, w, info, 'accounts-usage');
-    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('button', { name: 'Add AI account' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     // The wizard (task 527): method first; a pasted token is required before Add.
@@ -1118,7 +1183,12 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     await dialog.getByLabel('Name').fill('claude-alt');
     await expect(dialog.getByRole('button', { name: 'Add account' })).toBeDisabled();
     await check(page, w, info, 'accounts-add-dialog');
+    // ✕ asks before it drops the typed name (VM-2585).
     await dialog.getByRole('button', { name: 'Close' }).last().click();
+    await page
+      .getByRole('dialog', { name: 'Discard what you typed?' })
+      .getByRole('button', { name: 'Discard', exact: true })
+      .click();
     await expect(dialog).toHaveCount(0);
   });
   await step(page, 'account plan: shown in place of "subscription", set in the Edit dialog (VM-970)', async () => {
@@ -1173,15 +1243,22 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         await accountAction(page, 'claude-max', 'Edit claude-max');
         const dialog = page.getByRole('dialog');
         const swatches = dialog.getByRole('radiogroup', { name: 'Colour' });
+        // One square with Change; the swatches open in a popover (VM-2802).
+        await expect(swatches).toHaveCount(0);
+        await dialog.getByRole('button', { name: 'Change colour' }).click();
         await expect(swatches.getByRole('radio')).toHaveCount(64);
         await expect(swatches.getByRole('radio', { checked: true })).toHaveAccessibleName(`Colour ${claude.color}`);
         await expect(
           swatches.getByRole('radio', { name: `Colour ${codex.color}, used by ${codex.name}` }),
         ).toBeVisible();
         await swatches.getByRole('radio', { name: 'Colour 20', exact: true }).click();
+        await expect(swatches).toHaveCount(0);
+        await dialog.getByRole('button', { name: 'Change colour (now 20)' }).click();
         await page.keyboard.press('ArrowRight');
         await expect(swatches.getByRole('radio', { checked: true })).toHaveAccessibleName('Colour 21');
         await check(page, w, info, 'account-color-dialog');
+        await page.keyboard.press('Escape');
+        await expect(swatches).toHaveCount(0);
         await dialog.getByRole('button', { name: 'Save' }).click();
         await expect(dialog).toHaveCount(0);
         expect((await api<{ color: number }>(page, '/accounts/claude-max')).color).toBe(21);
@@ -1265,6 +1342,11 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('one tiny call')).toBeVisible();
     await check(page, w, info, 'accounts-refresh-confirm');
+    // Turned to the other layout (the table or the cards) and back, the dialog stays open (VM-2986).
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: size.width < 768 ? 1280 : 390, height: size.height });
+    await expect(dialog.getByText('one tiny call')).toBeVisible();
+    await page.setViewportSize(size);
     await dialog.getByRole('button', { name: 'Refresh' }).click();
     await expect(page.getByText('Refreshed on pi5-master').filter({ visible: true })).toBeVisible();
     await expect(
@@ -1368,7 +1450,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     });
     await page.goto(`${base()}/accounts`);
     await settle(page);
-    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('button', { name: 'Add AI account' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('How does this account sign in?')).toBeVisible();
     await check(page, w, info, 'account-wizard-method');
@@ -1434,7 +1516,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     });
     await page.goto(`${base()}/accounts`);
     await settle(page);
-    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('button', { name: 'Add AI account' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button').filter({ hasText: 'Log in here' }).click();
     await dialog.getByLabel('Name').fill(name);
@@ -1547,6 +1629,106 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     await row.getByText(task.title).click();
     await expect(page).toHaveURL(new RegExp(`[?&]task=${task.key}(&|$)`));
   });
+  await step(page, 'list: select two tasks and change their priority, 1280 and 390 px (VM-2825)', async () => {
+    const music = await api<Item>(page, '/projects/sync-music');
+    type T = { id: string; key: string; title: string; priority: number };
+    const tasks = async () => (await api<{ items: T[] }>(page, `/projects/${music.id}/tasks?limit=200`)).items;
+    const two = (await tasks()).filter((t) => t.priority === 2).slice(0, 2);
+    expect(two, 'two seeded P2 tasks').toHaveLength(2);
+    const now = async () => (await tasks()).filter((t) => two.some((x) => x.id === t.id)).map((t) => t.priority);
+    const bar = page.getByTestId('task-bulk-bar');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${base()}/projects/sync-music/board?view=list`);
+      await settle(page);
+      if (width === 390) {
+        // A long press on the first row starts the selection; then a tap on a row ticks it.
+        const row = page.locator('li [data-row]', { hasText: two[0]!.title });
+        await expect(row.getByTestId('bulk-check')).toBeHidden();
+        await row.dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true });
+        await expect(bar).toContainText('1 selected');
+        await row.dispatchEvent('pointerup', { pointerType: 'touch', isPrimary: true });
+        // The next touch: its click counts again.
+        const second = page.locator('li [data-row]', { hasText: two[1]!.title });
+        await second.click();
+      } else {
+        for (const t of two) await page.getByRole('checkbox', { name: `Select ${t.key}`, exact: true }).click();
+      }
+      await expect(bar).toContainText('2 selected');
+      await bar.getByRole('button', { name: 'Priority' }).click();
+      await page.getByRole(width === 390 ? 'button' : 'menuitem', { name: 'P0 urgent' }).click();
+      await expect(bar).toContainText('Priority P0: 2 changed.');
+      expect(await now()).toEqual([0, 0]);
+      await check(page, w, info, `board-list-bulk-${width}`);
+      await bar.getByRole('button', { name: 'Undo' }).click();
+      await expect(bar).toContainText('Undo: Priority P0: 2 set back.');
+      expect(await now()).toEqual([2, 2]);
+    }
+  });
+  await step(page, 'task: cancel it as a duplicate, 1280 and 390 px (VM-2826)', async () => {
+    const music = await api<Item>(page, '/projects/sync-music');
+    type T = { id: string; key: string; status: string; duplicate_of?: string | null };
+    const create = (title: string) =>
+      page.request
+        .post(`${base()}/api/v1/projects/${music.id}/tasks`, {
+          data: { title, status: 'backlog', allow_duplicate: true },
+        })
+        .then(async (r) => (await r.json()) as T);
+    for (const width of [1280, 390]) {
+      const original = await create(`Loudness meter ${width}`);
+      const double = await create(`Second wish for a meter at ${width}`);
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${base()}/projects/sync-music/board?task=${double.key}`);
+      await settle(page);
+      await page.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole(width === 390 ? 'button' : 'menuitem', { name: 'Cancel task…' }).click();
+      const dialog = page.getByRole('dialog', { name: `Cancel ${double.key}?` });
+      await dialog.getByLabel('Duplicate of').fill(`meter ${width}`);
+      await dialog.getByRole('button', { name: new RegExp(original.key) }).click();
+      await check(page, w, info, `task-cancel-duplicate-${width}`);
+      await dialog.getByRole('button', { name: 'Cancel as duplicate' }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(await api<T>(page, `/tasks/${double.key}`)).toMatchObject({
+        status: 'cancelled',
+        duplicate_of: original.id,
+      });
+      // The link there and the link back.
+      const links = page.getByTestId('task-duplicates');
+      await expect(links).toContainText('Duplicate of');
+      await links.getByRole('button', { name: new RegExp(original.key) }).click();
+      await expect(links).toContainText('Cancelled duplicate');
+      await expect(links).toContainText(double.key);
+    }
+  });
+  await step(page, 'task: later, when another one is merged, 1280 and 390 px (VM-2827)', async () => {
+    const music = await api<Item>(page, '/projects/sync-music');
+    type T = { id: string; key: string; title: string; status: string };
+    for (const width of [1280, 390]) {
+      const first = (await (
+        await page.request.post(`${base()}/api/v1/projects/${music.id}/tasks`, {
+          data: { title: `Rename the tempo field ${width}`, status: 'backlog', allow_duplicate: true },
+        })
+      ).json()) as T;
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${base()}/projects/sync-music/board`);
+      await settle(page);
+      await page.locator('#main button[title="New task"]').click();
+      const dialog = page.getByRole('dialog', { name: 'New task' });
+      await dialog.getByLabel('Title').fill(`Drop the old tempo column ${width}`);
+      await dialog.getByRole('button', { name: /^More fields/ }).click();
+      await dialog.getByRole('radio', { name: 'Later, when…' }).click();
+      await dialog.getByLabel('Task', { exact: true }).fill(`tempo field ${width}`);
+      await dialog.getByRole('button', { name: new RegExp(first.key) }).click();
+      await check(page, w, info, `task-later-form-${width}`);
+      await dialog.getByRole('button', { name: 'Create task' }).click();
+      await expect(dialog).toHaveCount(0);
+      // The drawer opens on it with the condition in words.
+      await expect(
+        page.getByRole('complementary', { name: 'Task details' }).getByTestId('task-followup'),
+      ).toContainText(`Waits until ${first.key} is merged`);
+      await check(page, w, info, `task-later-drawer-${width}`);
+    }
+  });
   await step(page, 'board: long columns never overlap cards; only the columns scroll', async () => {
     const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
     const shop = projects.items.find((p) => p.slug === 'shop')!;
@@ -1585,7 +1767,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     await page.goto(`${base()}/projects/shop/board`);
     const todo = page.locator('section[data-column="todo"]');
     await expect(todo.getByText('VM-100', { exact: true })).toBeVisible();
-    await expect(page.getByTestId('project-node-down')).toBeVisible();
+    await expect(page.getByTestId('project-headline')).toHaveAttribute('data-kind', 'node');
     await quiet(page);
     const overlaps = () =>
       todo.evaluate((col) => {
@@ -1640,9 +1822,13 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       const title = dialog.getByRole('textbox', { name: 'Title' });
       await expect(title).toBeFocused();
       await expect(title).not.toHaveAttribute('aria-invalid');
+      // The bottom row stays in view while the fields scroll above it (VM-2745).
       const create = dialog.getByRole('button', { name: 'Create task' });
-      await create.scrollIntoViewIfNeeded();
+      await expect(create).toBeInViewport({ ratio: 1 });
+      await dialog.getByRole('button', { name: 'More fields' }).click();
+      await dialog.getByText('Start in', { exact: true }).scrollIntoViewIfNeeded();
       await expect(title, 'Title still on screen before submit').not.toBeInViewport();
+      await expect(create).toBeInViewport({ ratio: 1 });
       await create.click();
       await expect(title).toHaveAttribute('aria-invalid', 'true');
       await expect(title).toBeFocused();
@@ -1666,6 +1852,16 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await title.fill('x');
       await expect(title).not.toHaveAttribute('aria-invalid');
       await expect(error).toHaveCount(0);
+      // Closing with typed text asks first; Escape on the question keeps the form (VM-2529).
+      const ask = page.getByRole('dialog', { name: 'Discard new task?' });
+      await page.keyboard.press('Escape');
+      await expect(ask).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(ask).toHaveCount(0);
+      await expect(title).toHaveValue('x');
+      await page.mouse.click(20, 350);
+      await ask.getByRole('button', { name: 'Discard' }).click();
+      await expect(dialog).toHaveCount(0);
     },
   );
   await step(
@@ -1813,6 +2009,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
         // line (side lines show only recorded research/design runs and design variants).
         await page.goto(`${base()}/projects/shop/board?type=research`);
         await settle(page);
+        await openProjectStatus(page);
         await expect(page.locator('[data-testid="project-side-line"]')).toHaveCount(0);
         // Board: only research tasks.
         // The type filter shows as a removable chip (VM-1441: the select lives in the Filters popover).
@@ -1868,10 +2065,8 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     });
     await page.goto(`${base()}/projects/sync-music/board`);
     await settle(page);
-    // Folded into the summary by default (VM-737): expand it.
-    const toggle = page.getByTestId('project-scheduler-toggle').filter({ visible: true });
-    await expect(toggle).toHaveText('2 streams waiting, 1 idle');
-    await toggle.click();
+    // Behind the header's one status line (VM-2756).
+    await openProjectStatus(page);
     const lines = page.getByTestId('project-stream-line');
     await expect(lines).toHaveCount(3);
     await expect(lines.nth(0)).toContainText('Lane B · waiting: paused: merge conflict: SM-12');
@@ -1920,9 +2115,9 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.reload();
       await settle(page);
       const panel = page.getByRole('region', { name: 'Lanes' });
-      const toggle = panel.getByRole('button', { name: /^Lanes: 5 open/ });
+      const toggle = panel.getByRole('button', { name: /^Lanes 5 of 5/ });
       const viewport = page.viewportSize()!;
-      // Collapsed to one "Lanes: 5 open" chip by default at every width (VM-1441); the first card on the first screen.
+      // Collapsed to one "Lanes 5 of 5" chip by default at every width (VM-1441); the first card on the first screen.
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(panel.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
       const card = page.locator('article [data-task-key]').filter({ visible: true }).first();
@@ -1930,7 +2125,6 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       expect((await card.boundingBox())!.y, 'first card on the first screen').toBeLessThan(viewport.height - 60);
       await check(page, w, info, 'vm481-lanes-collapsed-default');
       await toggle.click();
-      await expect(panel).toContainText('5 of 5');
       // Open: one compact item per lane, the strip at most ~120 px with the header; the toolbar on the first screen.
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       const items = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem');
@@ -1975,7 +2169,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.reload();
       await settle(page);
       await expect(
-        page.getByRole('region', { name: 'Lanes' }).getByRole('button', { name: /^Lanes: 5 open/ }),
+        page.getByRole('region', { name: 'Lanes' }).getByRole('button', { name: /^Lanes 5 of 5/ }),
       ).toHaveAttribute('aria-expanded', 'false');
       await expect(page.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
       await check(page, w, info, 'vm481-lanes-collapsed');
@@ -2017,9 +2211,8 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.reload();
       await settle(page);
       const panel = page.getByRole('region', { name: 'Lanes' });
-      // Collapsed by default (VM-1441): the chip's dot says a lane is paused and stuck.
-      await expect(panel.getByLabel('1 paused, stuck')).toHaveCount(1);
-      await panel.getByRole('button', { name: /^Lanes: \d+ open/ }).click();
+      // Collapsed by default (VM-1441): the chip says a lane is stuck.
+      await panel.getByRole('button', { name: /^Lanes \d.* · 1 stuck/ }).click();
       const item = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem').filter({ hasText: 'paused' });
       await expect(item).toContainText('paused (stuck): merge conflict:');
       await expect(item.getByRole('link', { name: key! })).toHaveAttribute('href', new RegExp(`board\\?task=${key}$`));
@@ -2071,7 +2264,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
           for (const i of [0, 1, 2]) await expect(rows.nth(i)).toBeVisible({ timeout: loadMs(2000) });
         }).toPass({ timeout: loadMs(20_000) });
       await showRows();
-      await expect(order).toContainText('strict: runs take the first unfinished task');
+      await expect(order).toContainText('Runs take the first unfinished task of the list.');
       // Seeded: done, in progress, ready — the in-progress one is next.
       await expect(rows.nth(1)).toContainText('next');
       await check(page, w, info, 'vm863-lane-order');
@@ -2129,7 +2322,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
   );
   await step(
     page,
-    'board lanes: an expanded lane collapses on an outside click; the counter opens the Lanes tab with every lane setting (VM-1014)',
+    'board lanes: an expanded lane collapses on an outside click; the panel links the Lanes view with every lane setting (VM-1014)',
     async () => {
       type L = {
         version: number;
@@ -2165,13 +2358,13 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await expect(details).toBeHidden();
       await check(page, w, info, 'vm1014-lane-collapsed');
 
-      // The counter opens Board › Lanes, with every lane setting (VM-1440).
-      await panel.getByRole('link', { name: /parallel lanes/ }).click();
+      // The panel's link opens Board › Lanes, with every lane setting (VM-1440).
+      await panel.getByRole('link', { name: 'Open the Lanes view' }).click();
       await expect(page).toHaveURL(/\/projects\/sync-music\/board\?view=lanes$/);
       const tab = page.getByRole('region', { name: 'Lane controls' });
-      await expect(tab.getByTestId('lanes-limit')).toContainText('(owner-set)');
-      // VM-2077/VM-2110: the link names the setting's real place and opens it.
-      await expect(tab.getByRole('link', { name: 'Settings › General › Work cycle › Max dev runs' })).toHaveAttribute(
+      await expect(tab.getByTestId('lanes-limit')).toContainText('lanes in use');
+      // VM-2077/VM-2110: the link opens the setting itself.
+      await expect(tab.getByRole('link', { name: 'Change limit' })).toHaveAttribute(
         'href',
         '/projects/sync-music/settings?setting=workflow.max_dev_runs',
       );
@@ -2202,16 +2395,16 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
           })
           .toEqual([`${before.name} renamed`, 'docs/lane-a.md', 'claude-haiku-5-5']);
         await expect(a.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-        // Order settings: policy and wait-for-merge, then unordered and ordered again.
+        // Order settings: policy and wait-for-merge, then by priority and in order again.
         const order = a.getByRole('region', { name: 'Lane A task order' });
         const policy = before.order_policy === 'stop' ? 'skip' : 'stop';
         await order.getByRole('combobox', { name: 'When the first task is held' }).selectOption(policy);
         await expect.poll(async () => (await now()).order_policy).toBe(policy);
         await order.getByRole('checkbox', { name: 'wait for merge' }).click(); // controlled: flips once the master answers
         await expect.poll(async () => (await now()).wait_for_merge).toBe(!before.wait_for_merge);
-        await order.getByRole('button', { name: 'Unordered' }).click();
+        await order.getByRole('radio', { name: 'By priority' }).click();
         await expect.poll(async () => (await now()).ordered).toBe(false);
-        await order.getByRole('button', { name: 'Run in this order' }).click();
+        await order.getByRole('radio', { name: 'In this order' }).click();
         await expect.poll(async () => (await now()).ordered).toBe(true);
         // Close lane… asks first; Cancel keeps it open.
         await a.getByRole('button', { name: 'Close lane…' }).click();
@@ -2251,8 +2444,8 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/lanes`);
       await settle(page);
       const tab = page.getByRole('region', { name: 'Lane controls' });
-      await expect(tab.getByTestId('lanes-limit')).toContainText('Lanes off');
-      await expect(tab.getByTestId('lanes-limit')).not.toContainText('0 of 1');
+      await expect(tab).toContainText('Lanes off');
+      await expect(tab).not.toContainText('0 of 1');
       await expect(tab.getByRole('button', { name: /\+ Lane/ })).toHaveCount(0);
       await expect(tab.getByRole('link', { name: 'Allow lanes…' })).toHaveAttribute(
         'href',
@@ -2303,7 +2496,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
           for (const width of [1280, 390]) {
             await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
             const tag = `${mode}-${width}`;
-            // Board: the view list, Board settings, the empty backlog group, the card's source tag and P2 pill.
+            // Board: the view list, Board settings, the empty backlog group, the P2 pill (no source tag for the owner).
             await page.goto(`${base()}/projects/shop/board`);
             await settle(page);
             await expect(card).toBeVisible();
@@ -2311,7 +2504,8 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
               const views = page.getByRole('radiogroup', { name: 'View' });
               await expectShown(expert, views.getByRole('radio', { name: 'Milestones' }), `Milestones view ${tag}`);
               await expectShown(expert, page.locator('button[title="Board settings"]'), `Board settings ${tag}`);
-              await expectShown(expert, card.getByText('owner', { exact: true }), `owner tag ${tag}`);
+              // The owner as source is never tagged (VM-2751).
+              await expect(card.getByText('owner', { exact: true }), `no owner tag ${tag}`).toHaveCount(0);
               if (!backlog) await expectShown(expert, page.getByText('No backlog'), `empty backlog ${tag}`);
             } else {
               await page.getByRole('button', { name: /^View: / }).click();
@@ -2327,7 +2521,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
             await page.goto(`${base()}/projects/shop/board?task=SHO-1`);
             await settle(page);
             await expect(drawer).toContainText('Checkout: apply VAT per country');
-            for (const label of ['Size', 'Source', 'Mode', 'Run profile', 'Model override', 'Attempts', 'Commits']) {
+            for (const label of ['Run profile', 'Model override', 'Commits']) {
               await expectShown(expert, drawer.getByText(label, { exact: true }), `${label} ${tag}`);
             }
             await expectShown(expert, drawer.getByText('Handoff', { exact: true }), `Handoff ${tag}`);
@@ -2335,14 +2529,13 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
             if (width === 1280) {
               const actions = drawer.getByRole('group', { name: 'Status actions' });
               await expect(actions.getByRole('button', { name: 'Mark done' })).toBeVisible();
-              await expectShown(expert, actions.getByRole('button', { name: 'To review' }), `To review ${tag}`);
-              await expectShown(!expert, actions.getByRole('button', { name: 'More status actions' }), `⋯ ${tag}`);
-              if (!expert) {
-                await actions.getByRole('button', { name: 'More status actions' }).click();
-                await expect(page.getByRole('menuitem', { name: 'To review' })).toBeVisible();
-                await expect(page.getByRole('menuitem', { name: 'Put on hold…' })).toBeVisible();
-                await page.keyboard.press('Escape');
-              }
+              // The other moves behind ⋯ in both modes (VM-2755); Escape closes the menu, not the drawer (VM-2508).
+              await actions.getByRole('button', { name: 'More actions' }).click();
+              await expect(page.getByRole('menuitem', { name: 'To review' })).toBeVisible();
+              await expect(page.getByRole('menuitem', { name: expert ? 'Block…' : 'Put on hold…' })).toBeVisible();
+              await page.keyboard.press('Escape');
+              await expect(page.getByRole('menu')).toHaveCount(0);
+              await expect(drawer).toBeVisible();
             } else {
               // The phone bar: Open run, then Mark done (simple) or To review (expert).
               const bar = page.getByTestId('task-action-bar');
@@ -2357,7 +2550,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
             await page.locator('#main button[title="New task"]').click();
             const dialog = page.getByRole('dialog', { name: 'New task' });
             await expect(dialog).toBeVisible();
-            if (!expert) await dialog.getByRole('button', { name: 'More fields' }).click();
+            await dialog.getByRole('button', { name: 'More fields' }).click();
             for (const label of ['Type', 'Size', 'Milestone', 'Labels', 'Depends on', 'Parent', 'Start in']) {
               await expect(dialog.getByText(label, { exact: true }).first(), `${label} ${tag}`).toBeVisible();
             }
@@ -2375,6 +2568,52 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         }
       } finally {
         await setMode('expert');
+      }
+    },
+  );
+  await step(
+    page,
+    'a refused Block keeps its dialog and the typed note, from the drawer and the board (VM-2721)',
+    async () => {
+      const note = 'Waiting for the supplier: ask for the API key.';
+      for (const from of ['drawer', 'board'] as const) {
+        const res = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, {
+          data: { title: `Refused block ${from} ${info.project.name}`, status: 'ready', allow_duplicate: true },
+        });
+        expect(res.ok(), `create task: ${res.status()}`).toBe(true);
+        const task = (await res.json()) as { id: string; key: string };
+        // The task changes between the click and the master's answer: the first Block is stale.
+        await page.route(
+          `**/api/v1/tasks/${task.id}/block`,
+          async (route) => {
+            await page.request.patch(`${base()}/api/v1/tasks/${task.id}`, { data: { priority: 1 } });
+            await route.continue();
+          },
+          { times: 1 },
+        );
+        await page.goto(`${base()}/projects/shop/board${from === 'drawer' ? `?task=${task.key}` : ''}`);
+        await settle(page);
+        if (from === 'drawer') {
+          await page
+            .getByRole('group', { name: 'Status actions' })
+            .getByRole('button', { name: 'More actions' })
+            .click();
+          await page.getByRole('menuitem', { name: 'Block…' }).click();
+        } else {
+          await page.getByRole('button', { name: `Move ${task.key} to…` }).click();
+          await page.getByRole('menuitem', { name: 'Blocked' }).click();
+        }
+        const dialog = page.getByRole('dialog', { name: `Block ${task.key}` });
+        const send = dialog.getByRole('button', { name: 'Block', exact: true });
+        await dialog.getByRole('textbox').fill(note);
+        await send.click();
+        await expect(dialog.getByRole('alert')).toContainText('Stale version');
+        await expect(dialog.getByRole('textbox')).toHaveValue(note);
+        // The task was loaded again: the same note goes through now.
+        await settle(page);
+        await send.click();
+        await expect(dialog).toHaveCount(0);
+        expect((await api<{ status: string }>(page, `/tasks/${task.id}`)).status).toBe('blocked');
       }
     },
   );
@@ -2456,7 +2695,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       const task = (await res.json()) as { id: string; key: string };
       await page.goto(`${base()}/projects/shop/board?task=${task.key}`);
       const drawer = page.getByRole('complementary', { name: 'Task details' });
-      await expect(drawer.getByTestId('drawer-run-profile')).toContainText('none');
+      await openFold(drawer, 'All fields');
       await drawer.getByRole('button', { name: 'Edit the run profile' }).click();
       const dialog = page.getByRole('dialog', { name: `Run profile of ${task.key}` });
       await dialog.getByRole('combobox', { name: 'Account' }).selectOption({ label: 'Any Claude account' });
@@ -2491,11 +2730,12 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       // Clear removes it.
       await page.setViewportSize({ width: 1280, height: 860 });
       await page.goto(`${base()}/projects/shop/board?task=${task.key}`);
+      await openFold(drawer, 'All fields');
       await drawer.getByRole('button', { name: 'Edit the run profile' }).click();
       await dialog.getByRole('button', { name: 'Clear' }).click();
       await dialog.getByRole('button', { name: 'Save' }).click();
       await expect(dialog).toBeHidden();
-      await expect(drawer.getByTestId('drawer-run-profile')).toContainText('none');
+      await expect(drawer.getByTestId('run-profile-badge')).toHaveCount(0);
       expect((await api<{ run_profile: unknown }>(page, `/tasks/${task.id}`)).run_profile).toBeNull();
     },
   );
@@ -2523,7 +2763,8 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         await settle(page);
         await page.getByText('Cart badge shows stale count after login').first().click();
         const drawer = page.locator('[aria-label="Task details"]').first();
-        await drawer.getByRole('button', { name: 'Pause after this' }).click();
+        await drawer.getByRole('button', { name: 'More actions' }).click();
+        await page.getByRole('menuitem', { name: 'Pause after this…' }).click();
         const dialog = page.getByRole('dialog');
         await expect(dialog).toContainText('The project pauses when');
         await dialog.getByRole('radio', { name: 'review' }).click();
@@ -2535,10 +2776,16 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
           /The project pauses after SHO-\d+ reach review · focus/,
         );
         const strip = page.getByTestId('pause-points');
+        // The project's pause points sit behind its status line (VM-2756), which the drawer covers.
+        const openStatus = async () => {
+          const line = page.getByTestId('project-headline');
+          if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
+        };
+        await page.keyboard.press('Escape');
+        await openStatus();
         await expect(strip).toContainText(/after SHO-\d+ reach review/);
         await expect(strip).toContainText('focus');
         await check(page, w, info, 'pause-point-task-set');
-        await page.keyboard.press('Escape');
 
         await page.goto(`${base()}/projects/shop/milestones?m=M9`);
         await settle(page);
@@ -2546,6 +2793,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         await expect(page.getByRole('dialog').last()).toContainText('every task of M9 is done');
         await page.getByRole('dialog').last().getByLabel('Every time it happens, not just once').check();
         await page.getByRole('dialog').last().getByRole('button', { name: 'Add pause point' }).click();
+        await openStatus();
         await expect(strip).toContainText('after milestone M9');
         await expect(strip).toContainText('every time');
         await check(page, w, info, 'pause-point-milestone-set');
@@ -2585,6 +2833,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       const left = all.items.filter((a) => a.run_id === null);
       for (const a of left) await page.request.delete(`${base()}/api/v1/artifacts/${a.id}`);
       if (left.length) await page.reload();
+      await openFold(drawer, 'Attachments');
       const box = drawer.getByRole('group', { name: 'Add files to the task' });
       const png = await page.evaluate(async () => {
         const c = document.createElement('canvas');
@@ -2623,6 +2872,10 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       // Remove both again (the seed stays as it was for the other tests).
       for (const name of [/^Remove .*badge\.png$/, /^Remove .*cart\.log$/]) {
         await drawer.getByRole('button', { name }).click();
+        // The file goes for good, so the bin asks first (VM-2649).
+        const confirm = page.getByRole('dialog', { name: 'Delete attachment?' });
+        await confirm.getByRole('button', { name: 'Delete' }).click();
+        await expect(confirm).toHaveCount(0);
       }
       await expect(thumb).toHaveCount(0);
       await expect(drawer.getByText('No files attached to this task yet.')).toBeVisible();
@@ -2787,10 +3040,12 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         await settle(page);
         const drawer = page.locator('[aria-label="Task details"]').first();
         await expect(drawer).toBeVisible();
+        await openFold(drawer, 'All fields');
         await expect(drawer).toContainText('Filed for');
         await expect(drawer).toContainText('Files tasks');
         await check(page, w, info, 'research-filed-for');
         await drawer.getByRole('button', { name: new RegExp(asking.key) }).click();
+        await openFold(drawer, 'All fields');
         await expect(drawer.getByTestId('task-filed-for')).toContainText(research.key);
         await check(page, w, info, 'research-asking-task');
       } finally {
@@ -2851,7 +3106,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       const mark = card.getByTestId('live-run');
       await expect(mark).toContainText(`node offline · ${live.mode} run ${short}`);
       await expect(mark).toHaveCSS('color', await color('var(--red)'));
-      const header = page.getByTestId('project-node-down');
+      const header = page.getByTestId('project-headline');
       await expect(header).toBeVisible();
       await expect(header).toContainText('node pi5-master unreachable · last seen 7 min ago');
       await expect(header).toHaveCSS('color', await color('var(--red)'));
@@ -2870,8 +3125,8 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         /node pi5-master unreachable · last seen 7 min ago/,
       );
       await check(page, w, info, 'runs683-node-down');
-      // The run page (VM-1233): red "node offline" beside the status and the node line under the facts, a still
-      // "node offline" mark instead of the pulsing live dot, and steer text that says the note cannot reach the agent now.
+      // The run page (VM-1233, VM-2743): red "node offline" beside the status and the node line under the facts, no
+      // pulsing live dot, and under the note field that Send waits for the node.
       await page.goto(`${base()}/projects/sync-music/runs/${live.id}`);
       await settle(page);
       const runHeader = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
@@ -2879,10 +3134,8 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       const line = runHeader.getByTestId('run-node-down-text');
       await expect(line).toContainText('node pi5-master unreachable · last seen 7 min ago');
       await expect(line).toHaveCSS('color', await color('var(--red)'));
-      await expect(page.getByTestId('transcript-offline')).toBeVisible();
       await expect(page.getByRole('region', { name: 'Transcript' }).locator('.animate-pulse')).toHaveCount(0);
-      await expect(page.getByTestId('read-only-banner')).toContainText('once node pi5-master reports again');
-      await expect(page.getByText('write the note now, Send works once the node reports again')).toBeVisible();
+      await expect(page.getByText('Write the note now, Send works once the node reports again')).toBeVisible();
       await check(page, w, info, 'run1233-node-down');
       expect(w.problems).toEqual([]);
     },
@@ -3035,11 +3288,11 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       const dialog = page.getByRole('dialog', { name: /Start a run on/ });
       const openDialog = async () => {
         await page.goto(`${base()}/projects/shop/board?task=VM-911`);
-        await expect(drawer.getByRole('button', { name: 'Run this task now…' })).toBeVisible();
-        await drawer.getByRole('button', { name: 'Run this task now…' }).click();
+        await expect(drawer.getByRole('button', { name: 'Start a run…' })).toBeVisible();
+        await drawer.getByRole('button', { name: 'Start a run…' }).click();
         await expect(dialog.getByTestId('start-run-mode')).toContainText('task');
       };
-      // Drawer of a ready task: Run this task now… (VM-956; Start run… before)
+      // Drawer of a ready task: Start a run… (VM-2758)
       await openDialog();
       await expect(dialog.getByTestId('start-run-mode')).toContainText('dev');
       await expect(dialog.getByTestId('start-run-model')).toContainText('claude · claude-opus-5-5 · high');
@@ -3051,10 +3304,11 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await expect(dialog.getByTestId('start-run-lane')).toContainText('Nodes and resources');
       await check(page, w, info, 'start-run-dialog');
       await openDialog();
-      // A chosen node that is full: the refusal in place, Start anyway for the owner, Start run disabled.
+      // No overcommit before room is short (VM-2758). A chosen node that is full: the refusal in place, the owner's tick, Start run disabled.
+      await expect(dialog.getByLabel(/overcommit/)).toHaveCount(0);
       await dialog.getByLabel('Node').selectOption({ label: 'pi5-master' });
       await expect(dialog.getByRole('alert')).toContainText('not enough allocatable resources');
-      await expect(dialog.getByTestId('start-anyway')).toBeVisible();
+      await expect(dialog.getByLabel(/overcommit/)).toBeVisible();
       await expect(dialog.getByRole('button', { name: 'Start run', exact: true })).toBeDisabled();
       await check(page, w, info, 'start-run-dialog-refused');
       // Back to auto, Start run: POST {task}, the dialog closes, the note links the run, the drawer shows the run on it.
@@ -3070,20 +3324,20 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         `/projects/shop/runs/${runId(11)}`,
       );
       await expect(drawer.getByRole('link', { name: /Run on it/ })).toBeVisible();
-      await expect(drawer.getByRole('button', { name: 'Run this task now…' })).toHaveCount(0);
+      await expect(drawer.getByRole('button', { name: 'Start a run…' })).toHaveCount(0);
       await check(page, w, info, 'start-run-started');
       // A done task offers nothing.
       await page.goto(`${base()}/projects/shop/board?task=VM-914`);
       await expect(drawer.getByText('Product schema')).toBeVisible();
       await expect(drawer.getByTestId('task-start-run')).toHaveCount(0);
 
-      // Kanban card ⋮: Start run… on the review task (a test run), the run link on a held one, nothing on a done one.
+      // Kanban card ⋮: Start a run… on the review task (a test run), the run link on a held one, nothing on a done one.
       await page.goto(`${base()}/projects/shop/board`);
       await page.getByRole('button', { name: 'Move VM-912 to…' }).click();
       const menu = page.getByRole('menu', { name: 'VM-912 actions' });
-      await expect(menu.getByRole('menuitem', { name: 'Start run…' })).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: 'Start a run…' })).toBeVisible();
       await check(page, w, info, 'start-run-card-menu');
-      await menu.getByRole('menuitem', { name: 'Start run…' }).click();
+      await menu.getByRole('menuitem', { name: 'Start a run…' }).click();
       await expect(dialog.getByTestId('start-run-mode')).toContainText('task in review');
       await expect(dialog.getByTestId('start-run-lane')).toContainText('none (test run)');
       await check(page, w, info, 'start-run-card-dialog');
@@ -3129,7 +3383,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       const dialog = page.getByRole('dialog', { name: /Start a run on/ });
       await page.goto(`${base()}/`);
       await page.goto(`${base()}/projects/shop/board?task=SHO-2`);
-      await drawer.getByRole('button', { name: 'Run this task now…' }).click();
+      await drawer.getByRole('button', { name: 'Start a run…' }).click();
       await expect(dialog.getByRole('alert')).toContainText(/no node can take the run/i);
       await expect(dialog.getByRole('button', { name: 'Start run' })).toBeDisabled();
       // Every field change asks again; still no failed request.
@@ -3144,7 +3398,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
   );
   await step(
     page,
-    'Run now: the work modes, the start dialog with task, node modes/memory and overcommit; Run this task now on a design task (VM-956, VM-1841)',
+    'Run now: the work modes, the start dialog with task, node modes/memory and overcommit; Start a run… on a design task (VM-956, VM-1841)',
     async () => {
       const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
       const shop = projects.items.find((p) => p.slug === 'shop')!;
@@ -3294,12 +3548,12 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         .first()
         .click();
       const menu = head.getByRole('menu');
-      for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Choose task, node…']) {
+      for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Start a run…']) {
         await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) })).toBeVisible();
       }
       await expect(menu.getByRole('menuitem', { name: /^(Research|Design)/ })).toHaveCount(0);
       await check(page, w, info, 'vm956-run-now-menu');
-      await menu.getByRole('menuitem', { name: /^Choose task, node…/ }).click();
+      await menu.getByRole('menuitem', { name: /^Start a run…/ }).click();
       const dialog = page.getByRole('dialog', { name: 'Start a run' });
       await expect(dialog).toBeVisible();
       const modeSelect = dialog.getByLabel('Mode');
@@ -3353,15 +3607,16 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         .click();
       await head
         .getByRole('menu')
-        .getByRole('menuitem', { name: /^Choose task, node…/ })
+        .getByRole('menuitem', { name: /^Start a run…/ })
         .click();
       await modeSelect.selectOption('merge');
       await dialog.getByLabel('Task').selectOption('VM-955');
       await modeSelect.selectOption('test');
       await expect(dialog.getByLabel('Task')).toHaveValue('');
       await dialog.getByLabel('Task').selectOption('VM-954');
-      await dialog.getByLabel(/overcommit/).check();
+      // The tick is for one choice: choose the node first (VM-2758).
       await dialog.getByLabel('Node').selectOption('01JN0DE0000000000000000001');
+      await dialog.getByLabel(/overcommit/).check();
       await expect(dialog.getByTestId('start-run-mode')).toContainText('forced test');
       await dialog.getByRole('button', { name: 'Start run', exact: true }).click();
       await expect(page).toHaveURL(/\/runs\/01JRUNNOWRUN00000000000002$/);
@@ -3385,10 +3640,10 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await expect(page).toHaveURL(/\/runs\/01JRUNNOWRUN00000000000003$/);
       expect(starts.at(-1)).toEqual({ mode: 'merge' });
 
-      // Task drawer: Run this task now… on a design task: a design task is dev work (VM-1839), Dev preselected.
+      // Task drawer: Start a run… on a design task: a design task is dev work (VM-1839), Dev preselected.
       await page.goto(`${base()}/projects/shop/board?task=VM-952`);
       const drawer = page.locator('[aria-label="Task details"]');
-      await drawer.getByRole('button', { name: 'Run this task now…' }).click();
+      await drawer.getByRole('button', { name: 'Start a run…' }).click();
       const onTask = page.getByRole('dialog', { name: 'Start a run on VM-952' });
       await expect(onTask.getByLabel('Mode')).toHaveValue('dev');
       await expect(onTask.getByLabel('Mode').locator('option:checked')).toHaveText('Dev (from the task)');
@@ -3400,16 +3655,16 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       ]);
       await expect(onTask.getByLabel('Task')).toHaveCount(0);
       await check(page, w, info, 'vm956-drawer-design');
-      // The task's own mode is left to the master (no --mode); forced overcommit starts it.
-      await onTask.getByLabel(/overcommit/).check();
+      // The task's own mode is left to the master (no --mode); there is room, so no overcommit is offered.
       await expect(onTask.getByTestId('start-run-mode')).toContainText('design task');
-      expect(previews.at(-1)).toEqual({ task: 'VM-952', force: true });
+      await expect(onTask.getByLabel(/overcommit/)).toHaveCount(0);
+      expect(previews.at(-1)).toEqual({ task: 'VM-952' });
       await onTask.getByRole('button', { name: 'Start run', exact: true }).click();
       await expect(onTask).toBeHidden();
-      expect(starts.at(-1)).toEqual({ task: 'VM-952', force: true });
+      expect(starts.at(-1)).toEqual({ task: 'VM-952' });
       // A ready feature task preselects dev; choosing test forces it.
       await page.goto(`${base()}/projects/shop/board?task=VM-951`);
-      await drawer.getByRole('button', { name: 'Run this task now…' }).click();
+      await drawer.getByRole('button', { name: 'Start a run…' }).click();
       const onFeature = page.getByRole('dialog', { name: 'Start a run on VM-951' });
       await expect(onFeature.getByLabel('Mode')).toHaveValue('dev');
       await onFeature.getByLabel('Mode').selectOption('test');
@@ -3445,7 +3700,7 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
   });
   await step(
     page,
-    'usage: where the money goes - work vs sessions, groups with links, top tasks and runs (VM-1009)',
+    'usage: where the money goes - work vs sessions, groups with links, top runs (VM-1009)',
     async () => {
       const since = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 30 * 86_400_000).toISOString();
       type B = {
@@ -3455,7 +3710,7 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       };
       const q = (g: string, kind = 'all', limit = 12) =>
         api<B>(page, `/usage/breakdown?group_by=${g}&kind=${kind}&limit=${limit}&since=${encodeURIComponent(since)}`);
-      const [projects, tasks, runs] = await Promise.all([q('project'), q('task', 'work', 11), q('run', 'all', 11)]);
+      const [projects, tasks, runs] = await Promise.all([q('project'), q('task'), q('run', 'all', 11)]);
       // The seed carries run usage in the range (VM-1007).
       expect(projects.groups.length).toBeGreaterThan(0);
       await page.goto(`${base()}/usage?range=30d`);
@@ -3467,16 +3722,18 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       await expect(table.locator('tr[data-spend-group]')).toHaveCount(projects.groups.length);
       // Project names link to their project (the global controller to its page).
       expect(await table.locator('a').count()).toBeGreaterThan(0);
-      const named = tasks.groups.filter((g) => g.key !== null).length;
-      if (named) await expect(page.getByTestId('usage-top-tasks').locator('li')).toHaveCount(Math.min(named, 10));
       const top = page.getByTestId('usage-top-runs');
       await expect(top.locator('li')).toHaveCount(Math.min(runs.groups.filter((g) => g.key !== null).length, 10));
       await expect(top.locator('a[href*="/runs/"], a[href="/controller"]').first()).toBeVisible();
       await check(page, w, info, 'usage-spend');
+      // Tasks are a grouping of the same table (VM-2777).
+      await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+      await expect(page).toHaveURL(/by=task/);
+      await expect(table.locator('tr[data-spend-group]')).toHaveCount(tasks.groups.length);
       // Lanes, worker runs only: the URL keeps both; a lane links to the board's lanes view.
       await page.getByRole('button', { name: 'Lanes', exact: true }).click();
       await page.getByRole('button', { name: 'Worker runs', exact: true }).click();
-      await expect(page).toHaveURL(/spend=lane/);
+      await expect(page).toHaveURL(/by=lane/);
       await expect(page).toHaveURL(/kind=work/);
       const lanes = await q('lane', 'work');
       await expect(table.locator('tr[data-spend-group]')).toHaveCount(lanes.groups.length);
@@ -3542,7 +3799,14 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
         await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
         await expect(block.getByText(/^Runs active /)).toBeVisible();
         await expect(block.getByLabel('Active runs').or(block.getByText(/^No runs on /))).toBeVisible();
-        await check(page, w, info, 'usage-nodes');
+        // keepLayout: growing #main moves the chart from under the mouse, which closes the list.
+        await check(page, w, info, 'usage-nodes', { keepLayout: true });
+        // The mouse reaches the list: it stays open under it, and Hide closes it (VM-2669).
+        const hide = block.getByRole('button', { name: 'Hide' });
+        await hide.hover();
+        await expect(block.getByText(/^Runs active /)).toBeVisible();
+        await hide.click();
+        await expect(block.getByText(/^Runs active /)).toHaveCount(0);
       }
     },
   );
@@ -3655,9 +3919,12 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       await page.goto(`${base()}/usage`);
       await settle(page);
       const line = page.getByTestId('usage-period');
-      await expect(line).toHaveText('Last 7 days · changes compared with the previous 7 days');
-      // Every KPI tile compares with the previous period (Average run only with timed runs in both).
-      expect(await page.getByTestId('usage-kpis').locator('[data-delta]').count()).toBeGreaterThanOrEqual(3);
+      // The KPI tiles compare with the previous period (Average run only with timed runs in both), or the line says once
+      // that it has no data and nothing is compared (VM-2777).
+      await expect(line).toHaveText(/^Last 7 days · (changes compared with|no data for) the previous 7 days$/);
+      const deltas = await page.locator('#main [data-delta]').count();
+      if ((await line.innerText()).includes('no data')) expect(deltas).toBe(0);
+      else expect(await page.getByTestId('usage-kpis').locator('[data-delta]').count()).toBeGreaterThanOrEqual(3);
 
       // 30 days: the history sections take the preset, the others its start.
       asked.clear();
@@ -3668,13 +3935,13 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       const param = (k: string, p: string) => asked.get(k)?.get(p) ?? null;
       await expect.poll(() => param('usage/accounts', 'range')).toBe('30d');
       await expect.poll(() => param('usage/nodes', 'range')).toBe('30d');
-      for (const k of ['usage/breakdown', 'usage/efficiency', 'runs/stats', 'runs'])
+      for (const k of ['usage/breakdown', 'usage/efficiency', 'runs/stats'])
         await expect.poll(() => param(k, 'since'), k).toBeTruthy();
 
       // Today: from local midnight, compared with the same hours yesterday.
       await page.getByRole('button', { name: 'Today', exact: true }).click();
       await settle(page);
-      await expect(line).toHaveText('Today · changes compared with the same hours yesterday');
+      await expect(line).toHaveText(/^Today · (changes compared with|no data for) the same hours yesterday$/);
       expect(page.url()).toContain('range=today');
 
       // Custom: two days, every request closed by until.
@@ -3685,10 +3952,11 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
       await page.getByLabel('From', { exact: true }).fill(from);
       await page.getByLabel('To', { exact: true }).fill(to);
       await settle(page);
-      expect(page.url()).toContain(`from=${from}`);
-      expect(page.url()).toContain(`to=${to}`);
+      // The period follows a moment after the last change of a focused field (VM-2549).
+      await expect.poll(() => page.url()).toContain(`from=${from}`);
+      await expect.poll(() => page.url()).toContain(`to=${to}`);
       await expect(line).toContainText('the previous 3 days');
-      for (const k of ['usage/accounts', 'usage/nodes', 'usage/breakdown', 'usage/efficiency', 'runs/stats', 'runs']) {
+      for (const k of ['usage/accounts', 'usage/nodes', 'usage/breakdown', 'usage/efficiency', 'runs/stats']) {
         await expect.poll(() => param(k, 'until'), k).toBeTruthy();
         await expect.poll(() => param(k, 'since'), k).toBeTruthy();
       }
@@ -3704,11 +3972,8 @@ test('usage: usage page sections and the period', async ({ page }, info) => {
         'cost per day',
         'the account history',
         'the node history',
-        'the breakdown by project',
-        'the most expensive runs',
         'the cost by project',
-        'the most expensive tasks',
-        'the top runs by cost',
+        'the most expensive runs',
         'the cost and tasks per day',
         'the wasted spend',
       ])

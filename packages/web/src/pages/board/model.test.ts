@@ -34,6 +34,7 @@ import {
   duplicateCandidates,
   editTask,
   EMPTY_FORM,
+  formDirty,
   formOf,
   groupByStatus,
   legalActions,
@@ -337,6 +338,17 @@ describe('clear filters (task 336)', () => {
 });
 
 describe('task form (task 63)', () => {
+  it('formDirty: any changed field counts, only spaces do not (VM-2529)', () => {
+    expect(formDirty(EMPTY_FORM, { ...EMPTY_FORM })).toBe(false);
+    expect(formDirty(EMPTY_FORM, { ...EMPTY_FORM, description: ' \n' })).toBe(false);
+    expect(formDirty(EMPTY_FORM, { ...EMPTY_FORM, title: 'x' })).toBe(true);
+    expect(formDirty(EMPTY_FORM, { ...EMPTY_FORM, priority: 1 })).toBe(true);
+    const profile = { ...EMPTY_FORM.run_profile, model: 'm' };
+    expect(formDirty(EMPTY_FORM, { ...EMPTY_FORM, run_profile: profile })).toBe(true);
+    const edited = { ...EMPTY_FORM, title: 'Pay' };
+    expect(formDirty(edited, { ...edited, title: '' })).toBe(true);
+  });
+
   it('create body: trimmed title, acceptance lines, labels, keys; owner source', () => {
     const body = createBody({
       ...EMPTY_FORM,
@@ -391,6 +403,19 @@ describe('task form (task 63)', () => {
     expect(patchBody(before, { ...before, paths: '' })).toEqual({ paths: [] });
   });
 
+  it('paths: commas separate globs too, but not inside braces (VM-2532)', () => {
+    const of = (paths: string) => createBody({ ...EMPTY_FORM, title: 'x', paths }).paths;
+    expect(of('src/**, docs/*.md')).toEqual(['src/**', 'docs/*.md']);
+    expect(of('packages/{web,{cli,node}}/src/**,docs/*.md,\n')).toEqual([
+      'packages/{web,{cli,node}}/src/**',
+      'docs/*.md',
+    ]);
+    expect(of('a/{b,c\nd,e')).toEqual(['a/{b,c', 'd', 'e']);
+    const before = formOf(task({ paths: ['packages/{web,cli}/**'] }));
+    expect(patchBody(before, { ...before, title: 'New' })).toEqual({ title: 'New' });
+    expect(patchBody(before, { ...before, paths: 'src/**, docs/*.md' })).toEqual({ paths: ['src/**', 'docs/*.md'] });
+  });
+
   it('run profile (VM-1913): created when set, patched when changed, cleared with null', () => {
     const profile = { account: 'provider:claude', model: 'opus', effort: 'high' as const, allow_fallback: false };
     expect(createBody({ ...EMPTY_FORM, title: 'x' })).not.toHaveProperty('run_profile');
@@ -413,6 +438,18 @@ describe('task form (task 63)', () => {
     expect(before.verification).toBe('run x.sh');
     expect(patchBody(before, { ...before, verification: 'run x.sh ' })).toEqual({});
     expect(patchBody(before, { ...before, verification: '' })).toEqual({ verification: null });
+  });
+
+  it('test run (VM-2736): by type sends nothing, a choice is created and patched, back to by type is null', () => {
+    expect(createBody({ ...EMPTY_FORM, title: 'x' })).not.toHaveProperty('test_verification');
+    expect(createBody({ ...EMPTY_FORM, title: 'x', test_run: 'if-needed' }).test_verification).toBe(false);
+    expect(createBody({ ...EMPTY_FORM, title: 'x', test_run: 'always' }).test_verification).toBe(true);
+    const before = formOf(task({ test_verification: false }));
+    expect(before.test_run).toBe('if-needed');
+    expect(patchBody(before, before)).toEqual({});
+    expect(patchBody(before, { ...before, test_run: 'always' })).toEqual({ test_verification: true });
+    expect(patchBody(before, { ...before, test_run: '' })).toEqual({ test_verification: null });
+    expect(formOf(task({})).test_run).toBe('');
   });
 });
 
@@ -693,9 +730,9 @@ describe('board columns (task 535)', () => {
       collapsed: ['done'],
     });
     expect(parsePrefs('{"columns":"odd","collapsed":"done"}')).toEqual(DEFAULT_PREFS);
-    const one = toggleCollapsed(DEFAULT_PREFS, 'done');
-    expect(one.collapsed).toEqual(['done']);
-    expect(toggleCollapsed(one, 'done').collapsed).toEqual([]);
+    const one = toggleCollapsed(DEFAULT_PREFS.collapsed, 'done');
+    expect(one).toEqual(['done']);
+    expect(toggleCollapsed(one, 'done')).toEqual([]);
     expect(DEFAULT_PREFS.collapsed).toEqual([]);
   });
 
@@ -773,8 +810,8 @@ describe('laneSaved (VM-1308)', () => {
 describe('work cycle on the board (VM-1647)', () => {
   const rec = (sha: string, at: string) => ({ sha, at, run_id: null, base: 'b', paths: [] });
 
-  it('review cards say merged with the short sha of the newest repo merge, or not merged yet', () => {
-    expect(mergedFlag(task({ merged: null }))).toEqual({ label: 'not merged yet', tone: 'tx2' });
+  it('review cards say merged with the short sha of the newest repo merge, and nothing before it', () => {
+    expect(mergedFlag(task({ merged: null }))).toBeNull();
     expect(mergedFlag(task({ merged: { workspace: rec('0123456789abcdef', '2026-12-12T08:00:00Z') } }))).toEqual({
       label: 'merged 0123456',
       tone: 'green',
@@ -787,10 +824,12 @@ describe('work cycle on the board (VM-1647)', () => {
             internal: rec('bbbbbbbbbb', '2026-12-12T09:00:00Z'),
           },
         }),
-      ).label,
+      )?.label,
     ).toBe('merged bbbbbbb +1');
-    expect(taskFlags(task({ status: 'review' })).map((f) => f.label)).toContain('not merged yet');
-    expect(taskFlags(task({ status: 'in_progress' })).map((f) => f.label)).not.toContain('not merged yet');
+    const merged = { workspace: rec('0123456789abcdef', '2026-12-12T08:00:00Z') };
+    expect(taskFlags(task({ status: 'review' }))).toEqual([]);
+    expect(taskFlags(task({ status: 'review', merged })).map((f) => f.label)).toEqual(['merged 0123456']);
+    expect(taskFlags(task({ status: 'in_progress', merged }))).toEqual([]);
   });
 
   it('filters by cycle from the URL, lists the cycles newest first, and the chip removes it', () => {

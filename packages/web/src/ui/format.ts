@@ -26,7 +26,7 @@ export function until(iso: string | null | undefined, now = Date.now()): string 
 
 /** Clock time `14:05` in the browser's zone, always 24 h (a 12 h locale's `09:40 PM` overflows the time columns). */
 export function clock(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
 /** Full local date and time for tooltips, e.g. `26 Nov 2026, 21:04` (never a raw ISO string, task 347). */
@@ -41,6 +41,13 @@ export function fullTime(iso: string | null | undefined): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+/** `12 Dec`; a day of another year than `now` names it: `12 Dec 2025`. */
+export function shortDay(iso: string, now = Date.now()): string {
+  const d = new Date(iso);
+  const thisYear = d.getFullYear() === new Date(now).getFullYear();
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(thisYear ? {} : { year: 'numeric' }) });
 }
 
 /** `1 tool`, `3 tools` — count with a singular or plural noun (`plural` defaults to noun + "s"). */

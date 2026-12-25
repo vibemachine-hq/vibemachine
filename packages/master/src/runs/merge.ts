@@ -42,10 +42,12 @@ import type {
 import { preGateDecision, preGateLine, type PreGateConfig } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { dropLinks, foreignLinks } from '../git/links.js';
 import { reviewMoves } from '../git/ref-events.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
 import { claimIds, superseded } from '../tasks/claims.js';
+import { recordDocChange } from '../tasks/document-review.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 import type { RunLogService } from './run-log.js';
 import { HealthItems } from '../inbox/health.js';
@@ -188,7 +190,7 @@ export function untrustedSources(
 }
 
 /** Run outcomes whose commits are merged (a failed run's partial work stays on its branch). */
-const MERGED_OUTCOMES = new Set(['succeeded', 'stopped', 'limited']);
+export const MERGED_OUTCOMES: ReadonlySet<string> = new Set(['succeeded', 'stopped', 'limited']);
 /** Events that record a run merge's outcome (a run with none never got its run-end merge, VM-2012). */
 const MERGE_OUTCOME_EVENTS = [
   'run.merged',
@@ -199,6 +201,14 @@ const MERGE_OUTCOME_EVENTS = [
 ];
 /** An unmarked run (ended before the pending mark existed) counts only this long after its end. */
 const RECOVER_UNMARKED_MS = 48 * 3_600_000;
+/** How long a run merge waits for its node to come back before it fails visibly (VM-2265). */
+export const MERGE_NODE_WAIT_MS = 15 * 60_000;
+
+/** The run's node is offline, or its connection was lost during the merge (`NodeService` error reasons). */
+function nodeAway(err: unknown): boolean {
+  const reason = (err as { details?: { reason?: unknown } } | null)?.details?.reason;
+  return reason === 'node_unavailable' || reason === 'node_disconnected';
+}
 
 export interface RepoMerge {
   repo: string;
@@ -225,7 +235,7 @@ export interface RepoMerge {
 }
 
 export interface MergeServiceOptions {
-  repos: Pick<Repositories, 'runs' | 'repos' | 'tasks' | 'projects'> &
+  repos: Pick<Repositories, 'config' | 'runs' | 'repos' | 'tasks' | 'projects'> &
     Partial<Pick<Repositories, 'gitLinks' | 'artifacts' | 'memory' | 'events' | 'inbox'>>;
   /** The run's system log (task VM-54): one `merge` entry per repo. */
   runLog?: Pick<RunLogService, 'record'>;
@@ -251,6 +261,10 @@ export interface MergeServiceOptions {
    * mirror of the run's node and pushes `base` with the remote credential. Without it those repos are not merged.
    */
   nodeMerge?: (run: Run, repo: Repo, input: Omit<MergeBranchInput, 'repo'>) => Promise<MergeBranchResult>;
+  /** Whether a node is connected now: a merge its connection was lost under runs again at once if it is back. */
+  nodeConnected?: (nodeId: string) => boolean;
+  /** Overrides {@link MERGE_NODE_WAIT_MS} (tests). */
+  nodeWaitMs?: number;
   /**
    * The project's commit identity (task VM-1337, config `git.identity`): author and committer of the merge commits
    * the master, the built-in provider or a node writes. Read per merge, so a change applies to the next one.
@@ -282,6 +296,8 @@ export interface MergeServiceOptions {
   branchPaths?: (repo: Repo, branch: string) => Promise<string[] | null>;
   /** The project's `merge.pre_gate` (task VM-1696, read per merge); absent or without commands = no gate. */
   preGate?: (projectId: string) => PreGateConfig | null;
+  /** A run's queued merge ran, whatever came out (VM-2736): its tasks in review may close without a test run. */
+  onSettled?: (runId: string) => void;
   now?: () => number;
 }
 
@@ -299,6 +315,19 @@ interface Again {
   repos: readonly string[];
   allow: readonly string[];
   approved: boolean;
+  /** The rest of a merge that waited for its node (VM-2265): the repos its earlier tries settled. */
+  settled?: readonly string[];
+  /** With `settled`: the merge at the run's end (repos merged on review are announced with it). */
+  runEnd?: boolean;
+}
+
+/** A run merge waiting for its node (VM-2265); its mark on the run survives a restart. */
+interface WaitingMerge {
+  run: Run;
+  again: Again;
+  /** When it runs a last time and fails visibly if the node is still away (epoch ms). */
+  deadline: number;
+  timer: NodeJS.Timeout;
 }
 
 /** A repo whose branch is held for the owner (task VM-856). */
@@ -320,6 +349,9 @@ export class MergeService {
   private readonly queue = new Map<string, Promise<unknown>>();
   /** Ids of workspace terminals being merged (not runs: no run link on their events). */
   private readonly terminals = new Set<string>();
+  /** Merges waiting for their node by the id of their mark (VM-2265). */
+  private readonly waiting = new Map<string, WaitingMerge>();
+  private closed = false;
 
   constructor(private readonly opts: MergeServiceOptions) {}
 
@@ -356,14 +388,94 @@ export class MergeService {
    * merge ran: a master restart in between queues it again ({@link recoverPending}).
    */
   private queueMerge(run: Run, again?: Again): Promise<RepoMerge[]> {
-    const id = this.markPending(run, again);
+    return this.runMarked(run, this.markPending(run, again), again);
+  }
+
+  /**
+   * Queues a marked merge. Repos whose node is away wait for it (VM-2265): the mark stays, cut down to them, and the
+   * merge runs again when the node is back, or a last time at `deadline`. Everything else settles the mark.
+   */
+  private runMarked(run: Run, id: string | null, again?: Again, deadline?: number): Promise<RepoMerge[]> {
     return this.enqueue(run.project_id, async () => {
+      const away: string[] = [];
+      // A master that shuts down cuts off its nodes: never the last try.
+      const mayWait = () =>
+        id !== null && !!run.node_id && (this.closed || deadline === undefined || Date.now() < deadline);
+      let out: RepoMerge[] = [];
       try {
-        return await this.merge(run, again);
+        out = await this.merge(run, again, (repo) => mayWait() && away.push(repo) > 0);
+        return out;
       } finally {
-        if (id) this.clearPending(run.id, id);
+        // Only merges past the holds for untrusted input and the pre-merge gate get as far as the node.
+        const rest: Again = {
+          repos: away,
+          allow: again?.allow ?? [],
+          approved: true,
+          settled: [...(again?.settled ?? []), ...out.map((m) => m.repo)],
+          runEnd: !again || again.runEnd === true,
+        };
+        if (id && !(away.length && this.waitForNode(run, id, rest, deadline))) this.clearPending(run.id, id);
       }
     });
+  }
+
+  /** Keeps the mark for the rest of a merge until the run's node is back; false = the run or its mark is gone. */
+  private waitForNode(run: Run, id: string, again: Again, since?: number): boolean {
+    const pending = (this.opts.repos.runs.get(run.id) as Run | undefined)?.stamps?.merge_pending;
+    if (!pending?.some((p) => p.id === id)) return false;
+    const mark = {
+      id,
+      repos: [...again.repos],
+      allow: [...again.allow],
+      approved: again.approved,
+      settled: [...(again.settled ?? [])],
+      run_end: again.runEnd === true,
+    };
+    this.opts.repos.runs.update(run.id, {
+      stamps: { merge_pending: pending.map((p) => (p.id === id ? { ...mark, at: p.at } : p)) },
+    });
+    if (this.closed) return true;
+    const waitMs = this.opts.nodeWaitMs ?? MERGE_NODE_WAIT_MS;
+    const deadline = since ?? Date.now() + waitMs;
+    const timer = setTimeout(() => this.resume(id), Math.max(0, deadline - Date.now()));
+    timer.unref();
+    this.waiting.set(id, { run, again, deadline, timer });
+    if (since === undefined) {
+      this.opts.runLog?.record(run.id, {
+        step: 'merge',
+        state: 'warn',
+        detail:
+          `${again.repos.join(', ')}: the run's node is not connected; the merge runs when it is back ` +
+          `(it fails after ${Math.round(waitMs / 60_000)} min)`,
+      });
+    }
+    if (run.node_id && this.opts.nodeConnected?.(run.node_id)) this.resume(id);
+    return true;
+  }
+
+  /** Queues a waiting merge again. */
+  private resume(id: string): void {
+    const w = this.waiting.get(id);
+    if (!w || this.closed) return;
+    clearTimeout(w.timer);
+    // Queued before it stops waiting, so the project stays `busy`.
+    const done = this.runMarked(w.run, id, w.again, w.deadline);
+    this.waiting.delete(id);
+    void done.catch((err: unknown) =>
+      this.opts.log?.('a run merge that waited for its node failed', { run_id: w.run.id, error: String(err) }),
+    );
+  }
+
+  /** A node connected: the merges waiting for it run now (VM-2265). */
+  nodeConnected(nodeId: string): void {
+    for (const [id, w] of [...this.waiting]) if (w.run.node_id === nodeId) this.resume(id);
+  }
+
+  /** The master shuts down: merges cut off from their node from now on keep their mark for the next process. */
+  close(): void {
+    this.closed = true;
+    for (const w of this.waiting.values()) clearTimeout(w.timer);
+    this.waiting.clear();
   }
 
   private markPending(run: Run, again?: Again): string | null {
@@ -391,6 +503,11 @@ export class MergeService {
       runId,
       rest.length ? { stamps: { merge_pending: rest } } : { unstamp: ['merge_pending'] },
     );
+    try {
+      this.opts.onSettled?.(runId);
+    } catch (err) {
+      this.opts.log?.('after-merge work failed', { run_id: runId, error: String(err) });
+    }
   }
 
   /**
@@ -409,14 +526,16 @@ export class MergeService {
       if (!MERGED_OUTCOMES.has(run.status)) continue;
       const pending = run.stamps?.merge_pending ?? [];
       for (const p of pending) {
-        const again = p.repos ? { repos: p.repos, allow: p.allow ?? [], approved: p.approved === true } : undefined;
-        void this.enqueue(run.project_id, async () => {
-          try {
-            return await this.merge(run, again);
-          } finally {
-            this.clearPending(run.id, p.id);
-          }
-        }).catch((err: unknown) =>
+        if (this.waiting.has(p.id)) continue;
+        const again = p.repos
+          ? {
+              repos: p.repos,
+              allow: p.allow ?? [],
+              approved: p.approved === true,
+              ...(p.settled ? { settled: p.settled, runEnd: p.run_end === true } : {}),
+            }
+          : undefined;
+        void this.runMarked(run, p.id, again).catch((err: unknown) =>
           this.opts.log?.('recovered run merge failed', { run_id: run.id, error: String(err) }),
         );
         queued++;
@@ -469,7 +588,7 @@ export class MergeService {
       this.opts.runLog?.record(run.id, {
         step: 'merge',
         state: 'ok',
-        detail: `${repo}: the owner allowed the secret scan's findings; merged with the next review or at the run end`,
+        detail: `${repo}: the owner allowed the merge the secret scan stopped; merged with the next review or at the run end`,
       });
       return Promise.resolve([]);
     }
@@ -477,9 +596,12 @@ export class MergeService {
     return this.queueMerge(run, { repos: [repo], allow, approved: true });
   }
 
-  /** Whether merges of the project are queued or running (task VM-183: a concurrent test session waits for them). */
+  /**
+   * Whether merges of the project are queued, running or waiting for their node (task VM-183: a concurrent test
+   * session waits for them).
+   */
   busy(projectId: string): boolean {
-    return this.queue.has(projectId);
+    return this.queue.has(projectId) || [...this.waiting.values()].some((w) => w.run.project_id === projectId);
   }
 
   /** Waits for queued merges (tests). */
@@ -487,7 +609,8 @@ export class MergeService {
     await Promise.all([...this.queue.values()]);
   }
 
-  private async merge(run: Run, again?: Again): Promise<RepoMerge[]> {
+  /** `wait` takes a repo whose node is away (VM-2265): true = it is merged later and not in the answer. */
+  private async merge(run: Run, again?: Again, wait?: (repo: string) => boolean): Promise<RepoMerge[]> {
     const { repos } = this.opts;
     const git = this.opts.gitFor?.forProject(run.project_id) ?? this.opts.git;
     if (!MERGED_OUTCOMES.has(run.status)) return [];
@@ -504,6 +627,7 @@ export class MergeService {
     // The pre-merge gate (VM-1702): untrusted input holds first; an approved merge (the owner's card) is not gated again.
     const gate = again?.approved || this.terminals.has(run.id) || sources.length ? [] : await this.gateReasons(fresh);
     const held: Held[] = [];
+    let waits = false;
     for (const repo of repos.repos.list(project.id)) {
       if (again && !again.repos.includes(repo.name)) continue;
       const branch = fresh.branches?.[repo.name];
@@ -557,9 +681,15 @@ export class MergeService {
       try {
         const identity = this.opts.identity?.(run.project_id);
         const input = { head: branch, base: repo.merge_to, title, deleteHead: true, ...(identity ? { identity } : {}) };
-        const r = generic ? await nodeMerge!(fresh, repo, input) : await mergeBranch!({ repo: remote!, ...input });
+        const r = generic
+          ? await this.mergeOnNode(fresh, repo, input, commits[0]?.sha)
+          : await mergeBranch!({ repo: remote!, ...input });
         result = r.status === 'refused' ? { status: 'error', message: r.message, refused: true } : r;
       } catch (err) {
+        if (generic && nodeAway(err) && wait?.(repo.name)) {
+          waits = true;
+          continue;
+        }
         result = { status: 'error', message: err instanceof Error ? err.message : String(err) };
       }
       const merge: RepoMerge = { repo: repo.name, branch, base: repo.merge_to, result };
@@ -605,11 +735,15 @@ export class MergeService {
       }
     }
     if (held.length) out.push(...(await this.hold(fresh, held, sources, gate)));
-    this.publishIntegrated(fresh, out, again ? [] : this.mergedOnReview(fresh));
+    this.markLanded(fresh, out);
+    // Repos still wait for their node (VM-2265): this merge is announced once, after its last repo.
+    if (waits) return out;
+    const all = again?.settled?.length ? [...this.settledBefore(fresh, again.settled), ...out] : out;
+    this.publishIntegrated(fresh, all, again && !again.runEnd ? [] : this.mergedOnReview(fresh));
     const ok = (m: RepoMerge) => ['fast_forward', 'merged', 'up_to_date'].includes(m.result.status);
-    if (out.length > 0 && out.every(ok) && !this.terminals.has(run.id)) {
+    if (out.length > 0 && all.every(ok) && !this.terminals.has(run.id)) {
       try {
-        this.opts.onMerged?.(fresh, [...new Set(out.map((m) => m.base))]);
+        this.opts.onMerged?.(fresh, [...new Set(all.map((m) => m.base))]);
       } catch (err) {
         this.opts.log?.('resuming lanes after a merge failed', {
           run_id: run.id,
@@ -618,6 +752,51 @@ export class MergeService {
       }
     }
     return out;
+  }
+
+  /**
+   * A merge on the run's node. A run branch that is gone although the merge branch has the run's newest commit was
+   * merged before: the node finished while the master went down, so its answer was lost (VM-2265).
+   */
+  private async mergeOnNode(
+    run: Run,
+    repo: Repo,
+    input: Omit<MergeBranchInput, 'repo'>,
+    newest: string | undefined,
+  ): Promise<MergeBranchResult> {
+    const nodeMerge = this.opts.nodeMerge!;
+    const r = await nodeMerge(run, repo, input);
+    if (r.status !== 'missing' || !newest || isSshRemote(repo.remote)) return r;
+    try {
+      const again = await nodeMerge(run, repo, { ...input, sha: newest });
+      return again.status === 'up_to_date' ? again : r;
+    } catch (err) {
+      // A node too old for a commit keeps the first answer; one that went away is waited for.
+      if (nodeAway(err)) throw err;
+      return r;
+    }
+  }
+
+  /** The outcomes of the repos a merge settled before it waited for its node: the newest event of each (VM-2265). */
+  private settledBefore(run: Run, names: readonly string[]): RepoMerge[] {
+    const newest = new Map<string, RepoMerge>();
+    const events =
+      this.opts.repos.events?.list({ run_id: run.id, types: MERGE_OUTCOME_EVENTS, limit: 1000, order: 'asc' }) ?? [];
+    for (const e of events) {
+      const m = e.data as unknown as RepoMerge | null;
+      if (m?.result && names.includes(m.repo)) newest.set(m.repo, m);
+    }
+    return [...newest.values()];
+  }
+
+  /** Records the repos whose run-end merge reached the merge branch (`stamps.landed_repos`, VM-2736). */
+  private markLanded(run: Run, merges: readonly RepoMerge[]): void {
+    const landed = merges
+      .filter((m) => ['fast_forward', 'merged', 'up_to_date'].includes(m.result.status))
+      .map((m) => m.repo);
+    if (!landed.length || this.terminals.has(run.id)) return;
+    const before = (this.opts.repos.runs.get(run.id) as Run | undefined)?.stamps?.landed_repos ?? [];
+    this.opts.repos.runs.update(run.id, { stamps: { landed_repos: [...new Set([...before, ...landed])] } });
   }
 
   /**
@@ -765,14 +944,14 @@ export class MergeService {
   private async gateReasons(run: Run): Promise<string[]> {
     const cfg = this.preGateOf(run.project_id);
     if (!cfg) return [];
-    const paths: string[] = [];
+    const lists: string[][] = [];
     for (const repo of this.opts.repos.repos.list(run.project_id)) {
       const branch = run.branches?.[repo.name];
       if (!branch || repo.readonly || repo.role === 'reference') continue;
       if (!(run.commits ?? []).some((c) => c.repo === repo.name)) continue;
-      paths.push(...((await this.opts.branchPaths?.(repo, branch).catch(() => null)) ?? []));
+      lists.push((await this.opts.branchPaths?.(repo, branch).catch(() => null)) ?? []);
     }
-    return preGateDecision(cfg, { paths, tasks: run.task_ids.length }).reasons;
+    return preGateDecision(cfg, { paths: lists.flat(), tasks: run.task_ids.length }).reasons;
   }
 
   /** The hold card: held repos with their commits and diff stat, untrusted sources, summary, tasks with handoffs. */
@@ -788,7 +967,7 @@ export class MergeService {
       gate.length
         ? `Run ${run.id} (${run.mode}, ${run.status}) changes what the pre-merge gate covers. Its branches were **not ` +
           'merged**: run the gate commands (`merge.pre_gate.commands`) on them merged with the merge branch, or check ' +
-          'the tests in the handoffs below, before you merge. The automatic gate run comes with task VM-1703.'
+          'the tests in the handoffs below, before you merge. The next test run runs them too and merges or sends back.'
         : `Run ${run.id} (${run.mode}, ${run.status}) worked on untrusted input. Its branches were **not merged**: ` +
           'review the diff below (or `git diff <merge branch>...<branch>` in the repo) before you merge. Text from ' +
           'outside may have steered the agent; look for changes the tasks do not ask for (CI, scripts, permissions, ' +
@@ -1140,7 +1319,8 @@ export class MergeService {
         continue;
       }
       if (verdict?.note) log(repo.name, branch, 'ok', verdict.note);
-      const paths = (await this.opts.changedPaths?.(repo, branch, item.sha).catch(() => null)) ?? [];
+      const listed = (await this.opts.changedPaths?.(repo, branch, item.sha).catch(() => null)) ?? null;
+      const paths = listed ?? [];
       // The pre-merge gate (VM-1702): a change to a shared area is not merged on review; the run-end merge holds it.
       const gateCfg = this.preGateOf(run.project_id);
       const gate = gateCfg ? preGateDecision(gateCfg, { paths, tasks: 1 }).reasons : [];
@@ -1208,6 +1388,7 @@ export class MergeService {
       const at = new Date(this.opts.now?.() ?? Date.now()).toISOString();
       const record: TaskMerge = { sha: item.sha, at, run_id: run.id, base: repo.merge_to, paths: paths.slice(0, 500) };
       merged = { ...merged, [repo.name]: record };
+      recordDocChange(repos, run.id, { at, changed: { [repo.name]: listed } });
       landed.push({
         ...record,
         repo: repo.name,
@@ -1270,7 +1451,7 @@ export class MergeService {
       'rulesets, protected branches on the provider), or\n' +
       `- switch the repo to pull-request mode (Repos page: integration \`pull_request\`): runs then open a pull ` +
       `request into \`${repo.merge_to}\` instead of merging, or\n` +
-      `- give the repo another merge_to that VibeMachine may push to (Repos page, or \`vibem repo set ${repo.name} ` +
+      `- give the repo another merge_to that VibeMachine may push to (Repos page, or \`vibem repo set ${repo.name} --project ${repos.projects.get(run.project_id)?.slug ?? run.project_id} ` +
       '--merge-to <branch>`).';
     const open = repos.tasks
       .list(run.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked'] })
@@ -1509,7 +1690,7 @@ export class MergeService {
    * run is superseded (closed with a comment). The run's finished tasks wait for the pull request.
    */
   private async openPullRequest(
-    git: Pick<GitProvider, 'openPullRequest' | 'commentIssue'>,
+    git: Pick<GitProvider, 'openPullRequest' | 'commentIssue'> & Partial<Pick<GitProvider, 'getRepo' | 'resolveRepo'>>,
     run: Run,
     repo: Repo,
     remote: string,
@@ -1539,10 +1720,17 @@ export class MergeService {
     const links = repos.gitLinks;
     let linkId = '';
     if (links) {
+      const known = await this.dropForeignLinks(git, repo, remote);
       const existing = links.find(repo.id, 'pull_request', pr.number);
       const link = existing
-        ? (links.update(existing.id, { url: pr.url, title: pr.title, run_id: run.id, task_ids: run.task_ids }) ??
-          existing)
+        ? // Open now, also when the link was closed meanwhile (VM-2317).
+          (links.update(existing.id, {
+            url: pr.url,
+            title: pr.title,
+            state: pr.state,
+            run_id: run.id,
+            task_ids: run.task_ids,
+          }) ?? existing)
         : links.create({
             project_id: run.project_id,
             repo_id: repo.id,
@@ -1556,7 +1744,7 @@ export class MergeService {
             base: repo.merge_to,
           });
       linkId = link.id;
-      await this.supersede(git, repo, remote, link.id, pr, run.task_ids);
+      if (known) await this.supersede(git, repo, remote, link.id, pr, run.task_ids);
     }
     for (const t of tasks) {
       try {
@@ -1571,6 +1759,34 @@ export class MergeService {
       }
     }
     return { ...base, result: { status: 'pr_opened', number: pr.number, url: pr.url, link: linkId } };
+  }
+
+  /**
+   * Pull request links of another repository the repo pointed at before (VM-2312) go before a number is looked up: a new
+   * pull request would take over such a link, and superseding one would close somebody else's. False = the provider could
+   * not say, nothing is closed.
+   */
+  private async dropForeignLinks(
+    git: Partial<Pick<GitProvider, 'getRepo' | 'resolveRepo'>>,
+    repo: Repo,
+    remote: string,
+  ): Promise<boolean> {
+    const { gitLinks } = this.opts.repos;
+    if (!gitLinks || !('getRepo' in git)) return true;
+    try {
+      const links = gitLinks.list({ repo_id: repo.id, kind: 'pull_request' });
+      const foreign = await foreignLinks(git as Pick<GitProvider, 'getRepo' | 'resolveRepo'>, remote, links);
+      const drop = () => dropLinks(this.opts, repo, foreign);
+      if (foreign.length && this.opts.events) this.opts.events.atomic(drop);
+      else drop();
+      return true;
+    } catch (err) {
+      this.opts.log?.('checking the pull request links of a repo failed', {
+        repo: repo.name,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
   }
 
   /** Closes the open pull requests of the same tasks in this repo from earlier runs (a newer run reworked them). */

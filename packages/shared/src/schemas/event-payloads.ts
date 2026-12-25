@@ -532,6 +532,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   .define(v1('run.input.dropped', loose({ input_id: z.string(), dropped_at: z.string(), reason: z.string() })))
   .define(v1('run.input.updated', loose({ input_id: z.string(), text: z.string() })))
+  // The wake-up it was sent with failed before the agent started (VM-2477): it waits again.
+  .define(v1('run.input.requeued', loose({ input_id: z.string(), via: z.string().optional() })))
   .define(v1('run.input.superseded', loose({ input_id: z.string(), by: z.string(), stopped: z.boolean() })))
   .define(v1('run.turn_stopped', loose({ stopped_at: z.string(), mode: z.string() })))
   // A parallel test session became its pass's gate session (task VM-657): the previous one ended without succeeding.
@@ -593,9 +595,11 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
-  // A pull request VibeMachine opened was merged (its tasks are done) or closed without a merge (VM-21).
+  // A pull request VibeMachine opened was merged (its tasks are done) or closed without a merge (VM-21);
+  // a closed one that was opened again is followed again (VM-2317).
   .define(v1('git.pr_merged', GitLinkChange))
   .define(v1('git.pr_closed', GitLinkChange))
+  .define(v1('git.pr_reopened', GitLinkChange))
   // A CI check failed on a pull request's branch (note on its tasks) or a merge branch (a bug task; VM-14 webhooks,
   // VM-1356 polling).
   .define(
@@ -630,6 +634,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
         completed_at: z.string(),
         failed_jobs: z.array(z.string()),
         host_run_id: z.string(),
+        /** The run's attempt (VM-2469: a rerun keeps the run's id), when the host said. */
+        attempt: z.number().optional(),
         source: z.enum(['webhook', 'poll']),
       }),
     ),

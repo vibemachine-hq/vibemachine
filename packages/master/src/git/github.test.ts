@@ -1,6 +1,9 @@
 // GitHub provider (task VM-16) against a scripted REST API: no network, no real tokens.
 import { readFileSync } from 'node:fs';
+import type { PipelineStep } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
+import { stepContext } from '../../test/pipeline-step-context.js';
+import { GitTarget } from '../pipelines/targets/git.js';
 import type { FetchLike } from './fetch.js';
 import { associationTrust, GitHubProvider } from './github.js';
 import { blobSha } from './provider-http.js';
@@ -525,6 +528,44 @@ describe('GitHubProvider (VM-16)', () => {
     expect(await gh.getIssue('app', 5)).toBeNull();
   });
 
+  it('issue pages: pull requests among them do not count towards max; a pull request has text and head (VM-2839)', async () => {
+    const items = Array.from({ length: 250 }, (_, i) => ({
+      number: 250 - i,
+      title: 'T',
+      state: 'open',
+      html_url: 'u',
+      ...(i < 90 ? { pull_request: {} } : {}),
+    }));
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/issues': (c) => {
+        const page = Number(/[?&]page=(\d+)/.exec(c.path)![1]);
+        return [200, items.slice((page - 1) * 100, page * 100)];
+      },
+      'GET /repos/octo/app/pulls/9': () => [
+        200,
+        {
+          number: 9,
+          html_url: 'p',
+          title: 'N',
+          state: 'open',
+          body: 'Why',
+          user: { login: 'dev' },
+          head: { ref: 'a', sha: 'abc' },
+        },
+      ],
+      'POST /repos/octo/app/issues/9/comments': () => [201, {}],
+    });
+    const gh = provider(s.fetchFn);
+    const found = await gh.listIssues('app', { state: 'open', max: 20 });
+    expect(found[0]!.number).toBe(160);
+    expect(found.length).toBeGreaterThanOrEqual(20);
+    expect(s.calls.filter((c) => c.path.includes('/issues?state=open'))).toHaveLength(2);
+    expect(await gh.getPullRequest('app', 9)).toMatchObject({ body: 'Why', author: 'dev', headSha: 'abc' });
+    await gh.commentPullRequest('app', 9, 'Hi');
+    expect(s.calls.at(-1)).toMatchObject({ method: 'POST', body: { body: 'Hi' } });
+  });
+
   it('gives the token user as git credential and mints no per-run tokens', async () => {
     const s = scripted(me);
     const gh = provider(s.fetchFn);
@@ -744,9 +785,9 @@ describe('GitHubProvider (VM-16)', () => {
     const q = new URL(list.url).searchParams;
     expect(Object.fromEntries(q)).toEqual({
       status: 'completed',
-      per_page: '30',
+      per_page: '100',
       branch: 'develop',
-      created: '>=2026-12-08T02:00:00.000Z',
+      created: '>=2026-12-02T02:00:00.000Z',
     });
     // Without Actions read access: a clear error.
     const denied = scripted({ ...me, 'GET /repos/octo/shop/actions/runs': () => [403, { message: 'Forbidden' }] });
@@ -800,6 +841,8 @@ describe('GitHubProvider (VM-16)', () => {
       });
       const q = new URL(s.calls.at(-1)!.url).searchParams;
       expect(Object.fromEntries(q)).toEqual({ per_page: '5', branch: 'develop' });
+      await provider(s.fetchFn).ciRuns('shop', { workflow: 'nightly.yml', page: 2 });
+      expect(new URL(s.calls.at(-1)!.url).searchParams.get('page')).toBe('2');
       // Without a workflow: every run of the repo. Where the code came from and who started it (VM-1538).
       const own = { full_name: 'octo/shop' };
       const all = scripted({
@@ -1317,6 +1360,78 @@ describe('GitHubProvider (VM-16)', () => {
       expect(checks?.sha).toBe(MAIN);
       expect(checks?.checks.filter((c) => c.state === 'failure').map((c) => c.name)).toEqual(['gate', 'ci/external']);
       expect(await gh.commitChecks('app', 'nope')).toBeNull();
+    });
+
+    describe('commitChecks answers every check or fails: none reported counts as green (VM-2463)', () => {
+      type Answer = [number, unknown];
+      const runsOf = (n: number, last = 'success') =>
+        Array.from({ length: n }, (_, i) => ({
+          id: i + 1,
+          name: `test (${i + 1})`,
+          status: 'completed',
+          conclusion: i + 1 === n ? last : 'success',
+        }));
+      const denied: Answer = [403, { message: 'Resource not accessible by personal access token' }];
+      const none: Answer = [200, { statuses: [], total_count: 0 }];
+      /** A list answered page by page. */
+      const paged = (key: string, all: unknown[]) => (page: number, per: number) =>
+        [200, { total_count: all.length, [key]: all.slice((page - 1) * per, page * per) }] as Answer;
+      const github = (
+        runs: (page: number, per: number) => Answer,
+        statuses: (page: number, per: number) => Answer = () => none,
+      ) => {
+        const git = provider(async (url) => {
+          const u = new URL(url);
+          const at = [Number(u.searchParams.get('page') ?? 1), Number(u.searchParams.get('per_page') ?? 30)] as const;
+          const [status, body] = u.pathname.endsWith('/check-runs')
+            ? runs(...at)
+            : u.pathname.endsWith('/status')
+              ? statuses(...at)
+              : u.pathname.endsWith('/commits/develop')
+                ? [200, { sha: MAIN }]
+                : [200, { login: 'octo', type: 'Organization' }];
+          return new Response(JSON.stringify(body), { status });
+        });
+        const target = new GitTarget({
+          resolve: async () => ({ integration: 'github', repo: 'app', label: 'workspace', git, scrub: (x) => x }),
+        });
+        const step = { name: 'ci', target: { git: { action: 'check_ci', ref: 'develop' } } } as unknown as PipelineStep;
+        return { git, checkCi: () => target.run(stepContext(step)) };
+      };
+
+      it('a refused list fails the pipeline step and names the permission', async () => {
+        const noRuns = github(() => denied);
+        expect(await noRuns.checkCi()).toMatchObject({
+          exit_code: 1,
+          error: expect.stringContaining("'Checks: Read'"),
+        });
+        const noStatuses = github(paged('check_runs', runsOf(1)), () => denied);
+        expect(await noStatuses.checkCi()).toMatchObject({
+          exit_code: 1,
+          error: expect.stringContaining("'Commit statuses: Read'"),
+        });
+        const limited = github(() => [403, { message: 'API rate limit exceeded' }]);
+        expect(await limited.checkCi()).toMatchObject({ exit_code: 1, error: expect.stringContaining('rate limit') });
+        // Who only wants the commit still gets it.
+        expect(await noRuns.git.commitChecks('app', 'develop', { partial: true })).toEqual({ sha: MAIN, checks: [] });
+      });
+
+      it('a failure after the first 100 check runs or statuses fails the step', async () => {
+        const runs = github(paged('check_runs', runsOf(101, 'failure')));
+        expect(await runs.checkCi()).toMatchObject({ exit_code: 1, error: expect.stringContaining('test (101)') });
+        const contexts = Array.from({ length: 101 }, (_, i) => ({
+          context: `ci/${i + 1}`,
+          state: i === 100 ? 'failure' : 'success',
+        }));
+        const statuses = github(paged('check_runs', runsOf(1)), paged('statuses', contexts));
+        expect(await statuses.checkCi()).toMatchObject({ exit_code: 1, error: expect.stringContaining('ci/101') });
+        expect(await github(paged('check_runs', runsOf(200))).checkCi()).toMatchObject({ exit_code: 0 });
+      });
+
+      it('more checks than are read fail the step', async () => {
+        const r = await github(paged('check_runs', runsOf(2001))).checkCi();
+        expect(r).toMatchObject({ exit_code: 1, error: expect.stringContaining('more than 2000 check runs') });
+      });
     });
   });
 });

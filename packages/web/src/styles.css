@@ -3,6 +3,8 @@
 
 /* Phones in landscape (task VM-1634): wide but short touch screens; keep in step with LANDSCAPE_QUERY (ui/media.ts). */
 @custom-variant land (@media (min-width: 768px) and (pointer: coarse) and (max-height: 499px));
+/* Laptop screens (VM-2740): lower rows in the sidebar; keep in step with SHORT_QUERY (ui/media.ts). */
+@custom-variant short (@media (min-width: 768px) and (pointer: fine) and (max-height: 759px));
 
 :root,
 .vm-dark {
@@ -91,6 +93,12 @@ body,
   input[type='range'] {
     accent-color: var(--ac);
   }
+
+  /* Headers stand on the side of their cells (VM-2737): browsers centre a th whose row or table is text-align: start.
+     Number columns add text-right, columns of centred controls text-center, on the th itself. */
+  th {
+    text-align: start;
+  }
 }
 
 body {
@@ -150,6 +158,21 @@ body {
   main :is(a[href], button, [role='button']):is(.truncate, .overflow-hidden):not(.vm-no-hit) {
     overflow: clip;
     overflow-clip-margin: 22px;
+  }
+  /* One cut line, the control itself or a line around it (VM-2708). */
+  main :is(a[href], button, [role='button']).truncate:not(.vm-no-hit),
+  main .truncate:has(:is(a[href], button, [role='button'])) {
+    overflow: clip;
+    overflow-clip-margin: 22px;
+  }
+  /* Safari has no overflow-clip-margin: clipped sideways only, the ellipsis stays and the hit area reaches out above and
+     below. Not used elsewhere: it would cut the side room a short link needs for 44 px. */
+  @supports not (overflow-clip-margin: 22px) {
+    main :is(a[href], button, [role='button']).truncate:not(.vm-no-hit),
+    main .truncate:has(:is(a[href], button, [role='button'])) {
+      overflow-x: clip;
+      overflow-y: visible;
+    }
   }
 }
 
@@ -216,6 +239,28 @@ body {
   animation-timeline: scroll(self inline);
 }
 
+/* The same cue at the lower edge of a list that scrolls down (VM-2816): there while more is below, gone at the end. A
+   list that fits has no scroll timeline and so no fade, nor has a browser without scroll timelines. */
+@property --vm-fade-b {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes vm-scroll-fade-y {
+  0%,
+  92% {
+    --vm-fade-b: 32px;
+  }
+  100% {
+    --vm-fade-b: 0px;
+  }
+}
+.vm-scroll-fade-y {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--vm-fade-b)), transparent 100%);
+  animation: vm-scroll-fade-y linear both;
+  animation-timeline: scroll(self block);
+}
+
 /* An off switch's knob is the dark surface colour on a dark track in dark mode: lift it (task 401). */
 .vm-dark .vm-switch-knob[data-off] {
   background: var(--tx3);
@@ -263,5 +308,41 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .vm-fade-in {
     animation: none;
+  }
+}
+
+/*
+ * Windows contrast themes (VM-2694): forced colours drop every background, so what is drawn with one only disappears.
+ * Switches get an outline and a state in system colours; bars, chart columns, legend swatches and dots (empty boxes
+ * sized in percent, with an inline background or round) keep their own colour, outlined so it shows on any theme.
+ */
+@media (forced-colors: active) {
+  :is(span, div, i):empty:is([style*='%'], [style*='background'], .rounded-full) {
+    forced-color-adjust: none;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  /* The empty part of a meter. */
+  :has(> :empty[style*='width'][style*='%']) {
+    outline: 1px solid CanvasText;
+  }
+  .vm-switch-track {
+    border: 1px solid ButtonText;
+    background: Canvas !important;
+  }
+  .vm-switch-track:not([data-off]) {
+    border-color: Highlight;
+    background: Highlight !important;
+  }
+  .vm-switch-track > .vm-switch-knob:empty {
+    top: 1px;
+    outline: none;
+    background: ButtonText;
+  }
+  .vm-switch-track:not([data-off]) > .vm-switch-knob:empty {
+    background: HighlightText;
+  }
+  button:disabled > .vm-switch-track {
+    border-color: GrayText;
   }
 }

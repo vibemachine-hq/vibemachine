@@ -29,7 +29,7 @@ export const NEEDS_ME_INBOX_TYPES = [
   'node',
 ] as const satisfies readonly InboxType[];
 
-/** Kind labels for the screen's chips and filters. */
+/** The one list of kind names: Needs me's chips and filters, a chat's requests panel. */
 export const NEEDS_ME_KIND_LABELS: Record<string, string> = {
   question: 'Question',
   decision: 'Decision',
@@ -38,7 +38,8 @@ export const NEEDS_ME_KIND_LABELS: Record<string, string> = {
   owner_task: 'Owner check',
   health: 'Health',
   proposal: 'Proposal',
-  assumption: 'Assumption',
+  // The Inbox's word for it (VM-2511).
+  assumption: 'Agent decision',
   limit: 'Limit',
   node: 'Node',
   'chat:text': 'Chat question',
@@ -47,7 +48,7 @@ export const NEEDS_ME_KIND_LABELS: Record<string, string> = {
   'chat:form': 'Form',
   'chat:owner_action': 'Owner action',
   'chat:plan': 'Plan',
-  'chat:diff': 'Diff',
+  'chat:diff': 'Change',
   'chat:login': 'Sign-in',
 };
 

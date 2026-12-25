@@ -128,6 +128,21 @@ describe('configChanges (VM-1751)', () => {
     expect(revertPatch(c(null))).toEqual({ limits: { max_parallel_runs: { $null: true } } });
   });
 
+  it('a revert of a key that holds dots patches that key, not a nested object (VM-2661)', () => {
+    const A = 'a'.repeat(40);
+    const B = 'b'.repeat(40);
+    const pinned = (v?: string) => ({ tools: { pins: v ? { 'python312Packages.requests': v } : {} } });
+    const [second, first] = configChanges([globalV(3, pinned(B)), globalV(2, pinned(A)), globalV(1, pinned())]);
+    expect(second).toMatchObject({ path: 'tools.pins.python312Packages.requests', before: A, after: B });
+    expect(revertPatch(second!)).toEqual(pinned(A));
+    expect(revertPatch(first!)).toEqual({ tools: { pins: { 'python312Packages.requests': null } } });
+    const [node] = configChanges([
+      globalV(2, { tools: { exclude: { 'pi.example.com': ['gh'] } } }),
+      globalV(1, { tools: { exclude: { 'pi.example.com': ['jq'] } } }),
+    ]);
+    expect(revertPatch(node!)).toEqual({ tools: { exclude: { 'pi.example.com': ['jq'] } } });
+  });
+
   it('reverts through the layer PATCH with If-Match; a refused owner-only key rejects with the master error', async () => {
     const change: ConfigChange = {
       path: 'network.policy',
@@ -239,6 +254,20 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     const html = render(ctx(), <FieldChangeLine path="network.policy" />);
     expect(html).toContain('Changed 1 h ago by Controller');
     expect(html).toContain('aria-label="Revert');
+    // Beside Reset, a revert that would only take the value out of the layer is left out (VM-2814).
+    const change = (before: unknown): ConfigChange => ({
+      path: 'cluster.scheduler',
+      before,
+      after: 'off',
+      actor: 'owner',
+      at: at(1),
+      version: 4,
+    });
+    const line = (before: unknown) =>
+      render(ctx({ changes: [change(before)] }), <FieldChangeLine path="cluster.scheduler" hasReset />);
+    expect(line(undefined)).toContain('Changed 1 h ago by owner');
+    expect(line(undefined)).not.toContain('Revert');
+    expect(line('on')).toContain('aria-label="Revert');
     expect(render(ctx(), <FieldChangeLine path="cycle.size" />)).toBe('');
     expect(renderToString(<FieldChangeLine path="network.policy" />)).toBe('');
   });

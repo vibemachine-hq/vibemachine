@@ -101,7 +101,8 @@ export async function processIO(): Promise<CliIO> {
       let written = 0;
       try {
         for await (const value of streamChunks(body)) {
-          await file.write(value);
+          // Not write(): on a disk running full it may take only a part of the chunk and report no error (VM-2442).
+          await file.appendFile(value);
           written += value.byteLength;
         }
         await file.close();

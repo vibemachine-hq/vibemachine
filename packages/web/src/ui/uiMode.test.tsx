@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { boardViews } from '../pages/board/BoardPage.js';
 import { MorePage } from '../pages/Pages.js';
 import { projectTabs, visibleTabs } from '../pages/ProjectPage.js';
-import { NAV, NAV_LOW, navFor } from '../shell/nav.js';
+import { NAV, NAV_LOW, SIDEBAR_NAV, navFor } from '../shell/nav.js';
 import { UiModeButton } from '../shell/Shell.js';
 import { SettingsSubNav } from './ConfigEditor.js';
 import { PREFERENCES_KEY } from './pins.js';
@@ -54,6 +54,9 @@ describe('interface mode (VM-1779)', () => {
     ]);
     expect(navFor(NAV, false)).toEqual(NAV);
     expect(navFor([NAV_LOW], true)).toEqual([]);
+    // The sidebar has it below Usage (VM-2740).
+    const low = SIDEBAR_NAV.map((n) => n.label);
+    expect(low.slice(-3)).toEqual(['Usage', NAV_LOW.label, 'Settings']);
   });
 
   it('simple project tabs leave out Workbench, Memory and Automation unless one is open; workshops keep theirs', () => {
@@ -97,9 +100,29 @@ describe('interface mode (VM-1779)', () => {
     expect(expert).toContain('History &amp; undo');
   });
 
+  it('phones: the section picker is the title and carries the action, search and history (VM-2779)', () => {
+    const html = render(
+      <SettingsSubNav
+        items={[{ key: 'tokens', label: 'API tokens' }]}
+        value="tokens"
+        onChange={() => undefined}
+        history="/h"
+        phoneSelect
+        phoneAction={<button type="button">Create token</button>}
+        phoneSearch={{ open: false, onToggle: () => undefined }}
+      />,
+      'expert',
+    );
+    const picker = html.slice(0, html.indexOf('<nav'));
+    expect(picker).toContain('aria-label="Settings section"');
+    expect(picker).toContain('Create token');
+    expect(picker).toMatch(/aria-label="Find a setting" aria-expanded="false"/);
+    expect(picker).toContain('aria-label="History &amp; undo"');
+  });
+
   it('the switch says the mode, and More lists the entries of the mode', () => {
-    expect(render(<UiModeButton />, 'simple')).toMatch(/role="switch" aria-checked="false"/);
-    expect(render(<UiModeButton />, 'expert')).toMatch(/role="switch" aria-checked="true"/);
+    expect(render(<UiModeButton row />, 'simple')).toMatch(/role="switch" aria-checked="false"/);
+    expect(render(<UiModeButton row />, 'expert')).toMatch(/role="switch" aria-checked="true"/);
     const simpleMore = render(<MorePage />, 'simple', '/more');
     expect(simpleMore).toContain('Usage');
     expect(simpleMore).not.toContain('Pipelines');

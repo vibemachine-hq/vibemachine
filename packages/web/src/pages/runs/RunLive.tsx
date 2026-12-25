@@ -1,18 +1,19 @@
 /**
  * Run tab "Live" (task 185, SPEC §17.29, DESIGN `RunLive` / `RunLivePhone`): a control bar (Pause / Resume, time
- * limit ±30 min, live CPU/RAM limits) above the transcript with the Steer input, and a monitor column — resource meters
- * vs limits, the process tree with Kill per row, background jobs, listening ports with Open preview, child containers
- * with Stop (link to Containers) and "Now" (last tool call, subagent calls). Data: `GET /runs/:id/monitor` every 5 s,
- * actions `POST /runs/:id/control` (audited `run.control`).
+ * limit ±30 min, Stop…) above the transcript with the Steer input, and a monitor column — "Now" (last tool call, subagent
+ * calls), resource meters vs limits with the live CPU/RAM limits, the process tree with Kill per row, background jobs,
+ * listening ports with Open preview, child containers with Stop (link to Containers). Data: `GET /runs/:id/monitor`
+ * every 5 s, actions `POST /runs/:id/control` (audited `run.control`).
  *
  * Task 394: the meters mark the run's resource request (used / request / limit); background jobs, ports, child
- * containers and the project's browser session are four small cards (2×2 where there is room); the agent's latest todo
- * list (TodoWrite / Codex plan) sits in the monitor column; phones pin the last steer message under the control bar.
+ * containers and the project's browser session are small cards, one per row, left out while empty (VM-2807); the agent's
+ * latest todo list (TodoWrite / Codex plan) sits in the monitor column; phones pin the last steer message under the
+ * control bar. Simple mode shows Now, Resources and the previews only (VM-2807).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BrowserSession, Node, Project, Run, RunActivityView, RunControlAction, RunMonitor } from '@vibem/shared';
 import { Check, Circle, CircleDot, ExternalLink, Pause, Play, Square, Trash2, X } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useId, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { useRunActivity } from '../../ui/activity.js';
@@ -21,19 +22,25 @@ import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js
 import { mergeByTime, ownerBlocks, useOwnerInputs, useRunDelivery } from '../../transcript/owner.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill, ResourceMeter } from '../../ui/kit.js';
+import { useSimple } from '../../ui/uiMode.js';
 import { Button, Dialog } from '../controls.js';
 import {
   elapsed,
   LIVE_STATUSES,
+  memoryText,
+  memoryUse,
   nextTimeLimit,
   processTree,
+  limitsChange,
   runLimits,
   canShorten,
   limitSource,
   runDuration,
   timeLimit,
+  monitorPollMs,
   type MonitorProcess,
 } from './model.js';
+import { INPUT } from '../../ui/fields.js';
 
 export const monitorKey = (id: string) => ['runs', 'monitor', id] as const;
 
@@ -94,7 +101,7 @@ export function RunLive({
   project: Project;
   /** The Steer input (owned by the run page). */
   steer: React.ReactNode;
-  /** Stop gracefully · Kill (owned by the run page; task 382). */
+  /** The Stop… button (owned by the run page; task 382). */
   stop?: React.ReactNode;
   /** The run's node is not connected (VM-1346): the transcript shows "node offline", not the pulsing live dot. */
   offline?: boolean;
@@ -127,13 +134,19 @@ function LiveBody({
   offline: boolean;
 }) {
   const running = run.status === 'running';
+  const simple = useSimple();
   const monitor = useQuery({
     queryKey: monitorKey(run.id),
     queryFn: () => api.ops.getRunMonitor({ params: { id: run.id } }) as Promise<RunMonitor>,
     enabled: running,
-    refetchInterval: (q) => (q.state.error ? false : 5000),
+    refetchInterval: (q) => monitorPollMs(q.state.error, 5000),
+    // The next poll is the retry.
     retry: false,
   });
+  // Without any answer so far each poll clears the error while it runs: the last one keeps the notice from flickering.
+  const [lastError, setLastError] = useState<unknown>(null);
+  if (monitor.error && monitor.error !== lastError) setLastError(monitor.error);
+  const monitorError = monitor.error ?? (monitor.data ? null : lastError);
   const snap = useRunTranscript(run.id, true);
   // `facts` is mutated in place; the snapshot object changes with every update.
   const inputs = useOwnerInputs(run.id);
@@ -173,15 +186,15 @@ function LiveBody({
         <div className="flex min-w-0 flex-col gap-3 max-lg:order-1" aria-label="Run monitor">
           {!running ? (
             <Note>{`The run is ${run.status}; the monitor starts when it runs.`}</Note>
-          ) : monitor.error ? (
+          ) : monitorError ? (
             // VM-617: a failed request keeps the cards (limits from the run, '–' for live values) under a notice.
-            <MonitorFailed run={run} project={project} error={monitor.error} stale={monitor.data ?? null} />
+            <MonitorFailed run={run} project={project} error={monitorError} stale={monitor.data ?? null} />
           ) : !monitor.data ? (
             <Note>Loading…</Note>
           ) : (
             <MonitorColumn run={run} project={project} m={monitor.data} />
           )}
-          {todos && todos.length ? <TodoCard todos={todos} /> : null}
+          {todos && todos.length && !simple ? <TodoCard todos={todos} /> : null}
         </div>
       </div>
     </div>
@@ -336,11 +349,9 @@ export function useRunLimit(run: Run, project: Project): { limit: number | null;
 
 function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: React.ReactNode }) {
   const control = useControl(run);
-  const [limitsOpen, setLimitsOpen] = useState(false);
   const paused = run.control?.paused_at ?? null;
   const ran = run.started_at ? (Date.now() - Date.parse(run.started_at)) / 60_000 : 0;
   const limit = useModeTimeLimit(run, project);
-  const lim = runLimits(run);
   const running = run.status === 'running';
   const setTime = (delta: number) =>
     control.mutate({ action: 'time_limit', max_run_minutes: nextTimeLimit(limit, delta, ran) });
@@ -371,7 +382,7 @@ function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: 
           </Pill>
         ) : null}
         <span className="mx-1 h-6 w-px bg-bd max-md:hidden" aria-hidden="true" />
-        {/* Phone (task 398): Pause and "ran" share the first line, then one full line per group. */}
+        {/* Phone (task 398): Pause, "ran" and Stop… share the first line, the time limit takes the next. */}
         <span className="flex items-center gap-1 text-[12px] text-tx2 max-md:order-1 max-md:w-full">
           <span className="max-md:flex-1">Time limit</span>
           <Button
@@ -392,23 +403,11 @@ function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: 
             +30
           </Button>
         </span>
-        <span className="mx-1 h-6 w-px bg-bd max-md:hidden" aria-hidden="true" />
-        <span className="flex items-center gap-2 text-[12px] text-tx2 max-md:order-1 max-md:w-full">
-          <span className="font-mono whitespace-nowrap max-md:flex-1">
-            {lim.cpus || lim.memory_mb
-              ? `${lim.cpus ?? '–'} CPU · ${lim.memory_mb ? `${lim.memory_mb} MB` : '–'}`
-              : 'node default limits'}
-          </span>
-          <Button disabled={!running} onClick={() => setLimitsOpen(true)}>
-            Limits…
-          </Button>
-        </span>
         {/* The run header's duration format (VM-1238): `1h 48m`, not `ran 108 min`. */}
         <span className="ml-auto text-[12px] text-tx3">{`ran ${runDuration(run) ?? '0s'}`}</span>
-        {stop ? <span className="flex items-center gap-2 max-md:order-1 max-md:w-full">{stop}</span> : null}
+        {stop}
       </div>
       {control.error ? <ErrorLine className="mt-1 text-[12px]">{errorMessage(control.error)}</ErrorLine> : null}
-      {limitsOpen ? <LimitsDialog run={run} onClose={() => setLimitsOpen(false)} /> : null}
     </Card>
   );
 }
@@ -418,26 +417,19 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
   const lim = runLimits(run);
   const [cpus, setCpus] = useState(lim.cpus?.toString() ?? '');
   const [mem, setMem] = useState(lim.memory_mb?.toString() ?? '');
-  const c = Number(cpus);
-  const m = Number(mem);
+  const asked = limitsChange(lim, cpus, mem);
   // Apply needs a change (task 355): an empty dialog (no per-run limits yet) cannot be applied as is.
-  const changed = cpus !== (lim.cpus?.toString() ?? '') || mem !== (lim.memory_mb?.toString() ?? '');
-  const valid =
-    (cpus !== '' || mem !== '') &&
-    changed &&
-    (cpus === '' || (c > 0 && c <= 256)) &&
-    (mem === '' || (Number.isInteger(m) && m >= 64));
+  const valid = !asked.cpus && !asked.mem && Object.keys(asked.change).length > 0;
+  const hint = useId();
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (!valid) return;
-    control.mutate(
-      { action: 'limits', ...(cpus ? { cpus: c } : {}), ...(mem ? { memory_mb: m } : {}) },
-      { onSuccess: onClose },
-    );
+    if (!valid || control.isPending) return;
+    control.mutate({ action: 'limits', ...asked.change }, { onSuccess: onClose });
   };
-  const field = 'h-9 w-full rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] text-tx max-md:h-11';
+  const field = `${INPUT} font-mono`;
   return (
     <Dialog
+      size="form"
       title="Live limits"
       onClose={onClose}
       actions={
@@ -458,9 +450,16 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
             inputMode="decimal"
             value={cpus}
             placeholder={lim.cpus ? undefined : 'node default'}
+            aria-invalid={asked.cpus ? true : undefined}
+            aria-describedby={asked.cpus ? `${hint}-cpus` : undefined}
             onChange={(e) => setCpus(e.target.value)}
             className={field}
           />
+          {asked.cpus ? (
+            <span id={`${hint}-cpus`} className="text-[12px] text-red">
+              {asked.cpus}
+            </span>
+          ) : null}
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx3">Memory (MB, at least 64)</span>
@@ -469,9 +468,16 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
             inputMode="numeric"
             value={mem}
             placeholder={lim.memory_mb ? undefined : 'node default'}
+            aria-invalid={asked.mem ? true : undefined}
+            aria-describedby={asked.mem ? `${hint}-mem` : undefined}
             onChange={(e) => setMem(e.target.value)}
             className={field}
           />
+          {asked.mem ? (
+            <span id={`${hint}-mem`} className="text-[12px] text-red">
+              {asked.mem}
+            </span>
+          ) : null}
         </label>
         {control.error ? <ErrorLine>{errorMessage(control.error)}</ErrorLine> : null}
         <button type="submit" hidden />
@@ -479,9 +485,6 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
     </Dialog>
   );
 }
-
-/** Empty monitor cards are left out on phones (VM-623, DESIGN 'Run monitor panel' phone). */
-const PHONE_HIDDEN = 'max-md:hidden';
 
 function MonitorColumn({
   run,
@@ -495,6 +498,8 @@ function MonitorColumn({
   /** Show `m.error` as a framed notice above the cards (off when the caller frames it itself, VM-617). */
   notice?: boolean;
 }) {
+  const simple = useSimple();
+  const [limitsOpen, setLimitsOpen] = useState(false);
   const lim = runLimits(run);
   // No per-run CPU limit: scale against the node's cores (task 354), so the bar is never empty beside "150%".
   const memLimit = m.container?.memory_limit_mb ?? lim.memory_mb;
@@ -511,7 +516,6 @@ function MonitorColumn({
   // No memory limit either: scale RAM against the node's memory like CPU (task 365).
   const nodeRam = memLimit ? null : (node.data?.last_heartbeat?.ram?.total_mb ?? null);
   const memMax = memLimit ?? (nodeRam ? Math.round(nodeRam) : null);
-  const background = m.processes.filter((p) => p.background);
   // The placement request (task 394): a tick between used and limit, only when it is below the bar's maximum.
   const req = run.resources?.requests;
   const cpuTick = req && cpuMax && req.cpus * 100 < cpuMax ? ((req.cpus * 100) / cpuMax) * 100 : null;
@@ -520,98 +524,6 @@ function MonitorColumn({
     <>
       {/* VM-373: a framed notice in the column, not bare red text above the cards. */}
       {m.error && notice ? <MonitorNotice role="status" text={m.error} /> : null}
-      <Card>
-        <CardHeader
-          title="Resources"
-          // A disconnected node sends no samples: no "just now" beside the error (task 398).
-          right={m.error ? null : <span title={fullTime(m.collected_at)}>{ago(m.collected_at)}</span>}
-        />
-        <div className="flex flex-col gap-1.5 px-4 py-3">
-          <ResourceMeter
-            label="CPU"
-            pct={cpuMax && !m.error ? (cpu / cpuMax) * 100 : null}
-            value={`${m.error ? '–' : `${Math.round(cpu)}%`}${lim.cpus ? ` / ${lim.cpus} CPU` : nodeCpus ? ` / ${nodeCpus} CPU (node)` : ''}`}
-            tick={cpuTick}
-            tickTitle={req ? `request ${req.cpus} CPU` : undefined}
-          />
-          <ResourceMeter
-            label="RAM"
-            tone="teal"
-            pct={m.container?.memory_mb != null && memMax ? (m.container.memory_mb / memMax) * 100 : null}
-            value={`${m.container?.memory_mb != null ? Math.round(m.container.memory_mb) : '–'} / ${memMax ?? '–'} MB${memLimit ? '' : memMax ? ' (node)' : ''}`}
-            tick={memTick}
-            tickTitle={req ? `request ${req.memory_mb} MB` : undefined}
-          />
-          <p className="text-[12px] text-tx3">
-            {m.error
-              ? m.node_name
-              : `${plural(m.processes.length, 'process', 'processes')}${m.container?.pids != null ? ` · ${m.container.pids} pids` : ''} · ${m.node_name}`}
-          </p>
-        </div>
-      </Card>
-      <ProcessCard run={run} list={m.processes} unavailable={Boolean(m.error)} />
-      {/* Four small cards (task 394): 2×2 when the column is wide (phones, tablets, very wide screens). Phones leave
-          empty ones out (VM-623), so the transcript and the steer box are not under a stack of 'None' cards. */}
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
-        <Card className={background.length === 0 && !m.error ? PHONE_HIDDEN : ''}>
-          <CardHeader
-            title="Background jobs"
-            right={<span className="font-mono">{m.error ? '–' : background.length}</span>}
-          />
-          {background.length === 0 ? (
-            <p className="px-4 py-2.5 text-[12px] text-tx3">{m.error ? NO_LIVE_DATA : 'None left running.'}</p>
-          ) : (
-            <ul className="divide-y divide-bd">
-              {background.map((p) => (
-                <li key={p.pid} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
-                  <span className="w-12 shrink-0 font-mono text-tx3">{p.pid}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono" title={p.cmd}>
-                    {p.cmd}
-                  </span>
-                  <span className="shrink-0 text-tx3">{elapsed(p.elapsed_s)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        <Card className={m.ports.length === 0 && !m.error ? PHONE_HIDDEN : ''}>
-          <CardHeader title="Ports" right={<span className="font-mono">{m.error ? '–' : m.ports.length}</span>} />
-          {m.ports.length === 0 ? (
-            <p className="px-4 py-2.5 text-[12px] text-tx3">{m.error ? NO_LIVE_DATA : 'Nothing listening.'}</p>
-          ) : (
-            <ul className="divide-y divide-bd">
-              {m.ports.map((p) => {
-                const preview = m.previews.find((x) => x.port === p.port);
-                return (
-                  <li
-                    key={`${p.address}:${p.port}`}
-                    className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]"
-                  >
-                    <span className="font-mono text-tx">{p.port}</span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-tx3">{`${p.address}${p.pid ? ` · pid ${p.pid}` : ''}`}</span>
-                    {preview ? (
-                      <a
-                        href={preview.path}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex shrink-0 items-center gap-1 font-semibold text-blue hover:underline max-md:h-11"
-                      >
-                        Open preview <ExternalLink size={12} aria-hidden="true" />
-                      </a>
-                    ) : (
-                      <span className="shrink-0 text-tx3" title="Not in the project's preview.ports">
-                        no preview
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </Card>
-        <ChildrenCard run={run} project={project} m={m} />
-        <BrowserCard project={project} />
-      </div>
       <Card>
         <CardHeader title="Now" />
         <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1 px-4 py-2.5 text-[12px]">
@@ -637,39 +549,153 @@ function MonitorColumn({
           </dd>
         </dl>
       </Card>
+      <Card>
+        <CardHeader
+          title="Resources"
+          // A disconnected node sends no samples: no "just now" beside the error (task 398).
+          right={m.error ? null : <span title={fullTime(m.collected_at)}>{ago(m.collected_at)}</span>}
+        />
+        <div className="flex flex-col gap-1.5 px-4 py-3">
+          <ResourceMeter
+            label="CPU"
+            pct={cpuMax && !m.error ? (cpu / cpuMax) * 100 : null}
+            value={`${m.error ? '–' : `${Math.round(cpu)}%`}${lim.cpus ? ` / ${lim.cpus} CPU` : nodeCpus ? ` / ${nodeCpus} CPU (node)` : ''}`}
+            tick={cpuTick}
+            tickTitle={req ? `request ${req.cpus} CPU` : undefined}
+          />
+          <ResourceMeter
+            label="RAM"
+            tone="teal"
+            pct={m.container?.memory_mb != null && memMax ? (m.container.memory_mb / memMax) * 100 : null}
+            value={`${memoryUse(m.container?.memory_mb, memMax)}${!memLimit && memMax ? ' (node)' : ''}`}
+            tick={memTick}
+            tickTitle={req ? `request ${memoryText(req.memory_mb)}` : undefined}
+          />
+          <p className="text-[12px] text-tx3">
+            {m.error
+              ? m.node_name
+              : `${plural(m.processes.length, 'process', 'processes')}${m.container?.pids != null ? ` · ${m.container.pids} pids` : ''} · ${m.node_name}`}
+          </p>
+          <div className="flex min-w-0 items-center gap-2 text-[12px] text-tx2">
+            <span className="min-w-0 flex-1 truncate">
+              {lim.cpus || lim.memory_mb ? (
+                <>
+                  {'Limits '}
+                  <span className="font-mono">{`${lim.cpus ?? '–'} CPU · ${lim.memory_mb ? `${(lim.memory_mb / 1024).toFixed(1)} GB` : '–'}`}</span>
+                </>
+              ) : (
+                'Node default limits'
+              )}
+            </span>
+            <Button disabled={run.status !== 'running'} onClick={() => setLimitsOpen(true)}>
+              Limits…
+            </Button>
+          </div>
+        </div>
+      </Card>
+      {limitsOpen ? <LimitsDialog run={run} onClose={() => setLimitsOpen(false)} /> : null}
+      {/* One card per row, and only the ones with something in them (VM-2807). */}
+      {simple ? (
+        <PortsCard title="Previews" m={m} ports={m.ports.filter((p) => m.previews.some((x) => x.port === p.port))} />
+      ) : (
+        <>
+          <ProcessCard run={run} list={m.processes} />
+          <BackgroundCard list={m.processes.filter((p) => p.background)} />
+          <PortsCard title="Ports" m={m} ports={m.ports} />
+          <ChildrenCard run={run} project={project} m={m} />
+          <BrowserCard project={project} />
+        </>
+      )}
     </>
   );
 }
 
-/** Empty-card text while the node sends no live data (disconnected, or the monitor request failed: VM-617). */
-const NO_LIVE_DATA = 'Not available: no live data from the node.';
+function BackgroundCard({ list }: { list: MonitorProcess[] }) {
+  if (list.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader title="Background jobs" right={<span className="font-mono">{list.length}</span>} />
+      <ul className="divide-y divide-bd">
+        {list.map((p) => (
+          <li key={p.pid} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
+            <Command p={p} />
+            <span className="shrink-0 text-tx3">{elapsed(p.elapsed_s)}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
 
-function ProcessCard({ run, list, unavailable }: { run: Run; list: MonitorProcess[]; unavailable: boolean }) {
+/** A process on one line: the command (cut, whole on hover) and its number small behind it (VM-2807). */
+function Command({ p, depth = 0 }: { p: MonitorProcess; depth?: number }) {
+  return (
+    <span
+      className="flex min-w-0 flex-1 items-baseline gap-1.5 font-mono"
+      style={depth ? { paddingLeft: (Math.min(depth, 5) - 1) * 8 } : undefined}
+    >
+      <span className="min-w-0 truncate" title={p.cmd}>
+        {depth ? <span className="text-tx3">└ </span> : null}
+        {p.cmd}
+      </span>
+      <span className="shrink-0 text-[10.5px] text-tx3" title={`Process ${p.pid}`}>
+        {p.pid}
+      </span>
+    </span>
+  );
+}
+
+/** Listening ports with Open preview; simple mode lists the ones with a preview only. */
+function PortsCard({ title, m, ports }: { title: string; m: RunMonitor; ports: RunMonitor['ports'] }) {
+  if (ports.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader title={title} right={<span className="font-mono">{ports.length}</span>} />
+      <ul className="divide-y divide-bd">
+        {ports.map((p) => {
+          const preview = m.previews.find((x) => x.port === p.port);
+          return (
+            <li key={`${p.address}:${p.port}`} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
+              <span className="font-mono text-tx">{p.port}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-tx3">{`${p.address}${p.pid ? ` · pid ${p.pid}` : ''}`}</span>
+              {preview ? (
+                <a
+                  href={preview.path}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex shrink-0 items-center gap-1 font-semibold text-blue hover:underline max-md:h-11"
+                >
+                  Open preview <ExternalLink size={12} aria-hidden="true" />
+                </a>
+              ) : (
+                <span className="shrink-0 text-tx3" title="Not in the project's preview.ports">
+                  no preview
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+function ProcessCard({ run, list }: { run: Run; list: MonitorProcess[] }) {
   const control = useControl(run);
   const [killing, setKilling] = useState<MonitorProcess | null>(null);
   const tree = processTree(list);
+  if (list.length === 0) return null;
   return (
     <Card>
-      <CardHeader title="Processes" right={<span className="font-mono">{unavailable ? '–' : list.length}</span>} />
+      <CardHeader title="Processes" right={<span className="font-mono">{list.length}</span>} />
       {control.error ? <ErrorLine className="px-4 pt-2 text-[12px]">{errorMessage(control.error)}</ErrorLine> : null}
-      {list.length === 0 ? (
-        <p className="px-4 py-2.5 text-[12px] text-tx3">{unavailable ? NO_LIVE_DATA : 'No processes reported yet.'}</p>
-      ) : null}
       <ul aria-label="Process tree" className="max-h-[360px] divide-y divide-bd overflow-y-auto">
         {tree.map(({ p, depth }) => (
-          <li key={p.pid} className="flex min-w-0 items-center gap-2 px-3 py-1 text-[12px]">
-            <span className="w-11 shrink-0 text-right font-mono text-tx3">{p.pid}</span>
-            <span
-              className="line-clamp-2 min-w-0 flex-1 font-mono [overflow-wrap:anywhere]"
-              style={{ paddingLeft: Math.min(depth, 6) * 12 }}
-              title={p.cmd}
-            >
-              {depth ? <span className="text-tx3">└ </span> : null}
-              {p.cmd}
-            </span>
+          <li key={p.pid} className="flex min-w-0 items-center gap-2 py-1 pr-2 pl-4 text-[12px]">
+            <Command p={p} depth={depth} />
             {p.background ? <Pill tone="yellow">bg</Pill> : null}
             <span className="w-10 shrink-0 text-right font-mono text-tx2">{`${Math.round(p.cpu_pct)}%`}</span>
-            <span className="w-14 shrink-0 text-right font-mono text-tx2">{`${Math.round(p.rss_mb)} MB`}</span>
+            <span className="w-14 shrink-0 text-right font-mono text-tx2">{memoryText(p.rss_mb)}</span>
             {p.pid > 1 ? (
               <button
                 type="button"
@@ -729,19 +755,17 @@ function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunM
   const control = useControl(run);
   const [removing, setRemoving] = useState<RunMonitor['children'][number] | null>(null);
   const removingRunning = removing?.state === 'running';
+  if (m.children.length === 0 && !control.error) return null;
   return (
-    <Card className={m.children.length === 0 && !m.error && !control.error ? PHONE_HIDDEN : ''}>
+    <Card>
       <CardHeader
         title="Child containers"
         right={
           // A count like the other cards; the Containers tab link moves under the list (task 401).
-          <span className="font-mono">{m.error ? '–' : m.children.length}</span>
+          <span className="font-mono">{m.children.length}</span>
         }
       />
       {control.error ? <ErrorLine className="px-4 pt-2 text-[12px]">{errorMessage(control.error)}</ErrorLine> : null}
-      {m.children.length === 0 ? (
-        <p className="px-4 py-2.5 text-[12px] text-tx3">{m.error ? NO_LIVE_DATA : 'None started by this run.'}</p>
-      ) : null}
       <ul className="divide-y divide-bd">
         {m.children.map((c) => {
           const running = c.state === 'running';
@@ -822,19 +846,21 @@ function BrowserCard({ project }: { project: Project }) {
     onSettled: () => void qc.invalidateQueries({ queryKey: ['browsers'] }),
   });
   const list = sessions.data ?? [];
+  if (list.length === 0 && !(sessions.error && !sessions.data) && !close.error) return null;
   return (
-    <Card className={list.length === 0 && !sessions.error ? PHONE_HIDDEN : ''}>
+    <Card>
       <CardHeader title="Browser session" right={<span className="font-mono">{list.length}</span>} />
-      {sessions.error ? (
+      {sessions.error && !sessions.data ? (
         <p className="px-4 py-2.5 text-[12px] text-tx3">{`Unavailable: ${errorMessage(sessions.error)}`}</p>
-      ) : list.length === 0 ? (
-        <p className="px-4 py-2.5 text-[12px] text-tx3">{sessions.data ? 'No browser open.' : 'Loading…'}</p>
       ) : (
         <ul className="divide-y divide-bd">
+          {sessions.error ? (
+            <li className="px-4 py-1.5 text-[12px] text-tx3">{`Not refreshed: ${errorMessage(sessions.error)}`}</li>
+          ) : null}
           {list.map((b) => (
             <li key={b.id} className="flex min-w-0 items-center gap-2 px-4 py-1.5 text-[12px]">
               <span className="min-w-0 flex-1 truncate font-mono" title={b.browser ?? undefined}>
-                {`${b.node_name} · ${b.memory_mb} MB${b.idle_minutes ? ` · idle ${b.idle_minutes} min` : ''}`}
+                {`${b.node_name} · ${memoryText(b.memory_mb)}${b.idle_minutes ? ` · idle ${b.idle_minutes} min` : ''}`}
               </span>
               <Link
                 to={`/projects/${encodeURIComponent(project.slug)}/workbench/browser`}

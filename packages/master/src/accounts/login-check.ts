@@ -8,7 +8,7 @@
  * - a node login: `account.auth_check` on each node that holds it — the node reads the login's credential file and asks
  *   the provider's usage endpoint while the access token is valid; it never refreshes a token.
  *
- * Only an unambiguous refusal (HTTP 401) turns the account (or its login on that node) invalid with its re-login item;
+ * Only an unambiguous refusal (HTTP 401; not one that names a missing scope, VM-2289) turns the account (or its login on that node) invalid with its re-login item;
  * every other answer leaves it as it is. Logins a session or a check proved within the last half interval are skipped.
  */
 import type { Account, AccountAuthCheckResult, AccountLoginCheckResult } from '@vibem/shared';
@@ -202,6 +202,7 @@ export class AccountLoginChecks {
     if (account.kind === 'api_key') {
       const r = await checkApiKey(account.provider as 'claude' | 'codex', credential, { fetch: this.opts.fetch });
       if (r.ok) return { status: 'ok' };
+      if (r.unclear) return { status: 'unchecked', reason: `${r.detail}: it may only lack the right to list models` };
       return { status: r.refused ? 'refused' : 'unchecked', reason: r.detail ?? 'the key was not accepted' };
     }
     if (account.provider !== 'claude') return null;

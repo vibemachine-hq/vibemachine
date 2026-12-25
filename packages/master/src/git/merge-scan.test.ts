@@ -1,10 +1,10 @@
 // Secret scan before every platform merge (task VM-1133): off/warn/block against a real smart-HTTP remote with a
 // planted fake secret on the run branch (gitleaks stand-in), the allowlist, a missing scanner and the owner's answers.
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { InboxItem, Repo, Run } from '@vibem/shared';
+import { preGateDecision, type InboxItem, type Repo, type Run } from '@vibem/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startHttpGit, type HttpGitServer } from '../../../node/test/http-git.js';
 import { memoryDb } from '../../test/db.js';
@@ -18,13 +18,16 @@ import {
   MERGE_SCAN_FALSE_POSITIVE,
   MERGE_SCAN_GATE,
   MergeSecretScan,
+  notScannedFingerprint,
   warnKey,
 } from './merge-scan.js';
 import { hostGitleaks, type GitleaksRunner } from './mirror-scan.js';
+import { generateDeployKey } from './ssh.js';
 
 /** gitleaks stand-in: flags `leak.txt` in any commit of the range. */
 const fakeGitleaks: GitleaksRunner = {
   version: async () => 'gitleaks v8.30.1',
+  scanDir: async () => '[]',
   scan: async (dir, range) => {
     const log = execFileSync('git', ['-C', dir, 'log', '--format=%H', '--name-only', ...range.split(' ')], {
       encoding: 'utf8',
@@ -45,7 +48,7 @@ const fakeGitleaks: GitleaksRunner = {
     return JSON.stringify(out);
   },
 };
-const noGitleaks: GitleaksRunner = { version: async () => null, scan: async () => '[]' };
+const noGitleaks: GitleaksRunner = { version: async () => null, scan: async () => '[]', scanDir: async () => '[]' };
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const commit = (work: string, file: string, body: string, msg: string) => {
@@ -73,6 +76,9 @@ const hasGitleaks = (() => {
   }
 })();
 const CLEAN = 'vibem/run-clean';
+const NAMES = 'vibem/run-names';
+const MOVED = 'vibem/run-moved';
+const MANY = 'vibem/run-many';
 
 beforeAll(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'vibem-merge-scan-'));
@@ -99,6 +105,20 @@ beforeAll(async () => {
   git('-C', work, 'checkout', '--quiet', '-b', MARKED, 'main');
   commit(work, 'config.txt', `aws = ${AWS} # ${MARK}\n`, 'a marked fake key');
   git('-C', work, 'push', '--quiet', join(root, 'code.git'), MARKED);
+  git('-C', work, 'checkout', '--quiet', '-b', NAMES, 'main');
+  commit(work, 'grüße "neu".txt', 'x', 'names git would quote');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), NAMES);
+  git('-C', work, 'checkout', '--quiet', '-b', MOVED, 'main');
+  await mkdir(join(work, 'web'));
+  git('-C', work, 'mv', 'README.md', 'web/README.md');
+  git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'a move');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), MOVED);
+  git('-C', work, 'checkout', '--quiet', '-b', MANY, 'main');
+  await mkdir(join(work, 'many'));
+  await Promise.all(Array.from({ length: 2100 }, (_, i) => writeFile(join(work, 'many', `${i}.txt`), '')));
+  git('-C', work, 'add', 'many');
+  commit(work, 'shared.txt', 'x', 'sorted after 2100 others');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), MANY);
   await listenOnTestPort(async (port) => {
     server = await startHttpGit(root, port, { username: 'u', password: 'pw' });
   });
@@ -112,7 +132,7 @@ let mdb: MasterDatabase;
 let projectId: string;
 let repo: Repo;
 let run: Run;
-let blocks: { project_id: string; title: string; context: string }[];
+let blocks: { id: string; project_id: string; title: string; context: string }[];
 let warns: { project_id: string; key: string; title: string; context: string }[];
 let again: { runId: string; repo: string; allow: string[] }[];
 let allowed: string[][];
@@ -140,18 +160,27 @@ beforeEach(() => {
 });
 afterEach(() => mdb.close());
 
-function scanner(gitleaks: GitleaksRunner = fakeGitleaks, events?: EventBus) {
+function scanner(
+  gitleaks: GitleaksRunner = fakeGitleaks,
+  events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction }),
+  ssh: Partial<ConstructorParameters<typeof MergeSecretScan>[0]> = {},
+) {
   return new MergeSecretScan({
-    ...(events ? { events } : {}),
+    events,
     repos: mdb.repos,
     git: {},
     vault: { reveal: (name) => (name === 'CODE' ? 'u:pw' : '') },
     cacheDir: join(tmp, `cache-${Math.random().toString(36).slice(2)}`),
     gitleaks,
-    block: (i) => blocks.push(i),
+    block: (i, raised) => {
+      const id = `card-${blocks.length + 1}`;
+      blocks.push({ id, ...i });
+      raised(id);
+    },
     warn: (i) => warns.push(i),
     allowFindings: (_p, f) => allowed.push(f),
     mergeAgain: (runId, r, allow) => again.push({ runId, repo: r, allow }),
+    ...ssh,
   });
 }
 const setMode = (secret_scan: string, allow: string[] = []) =>
@@ -189,7 +218,24 @@ describe('secret scan before the merge (VM-1133)', () => {
   it('branchPaths (VM-1702): every path of the whole branch against its merge base; null when unreadable', async () => {
     expect(await scanner().branchPaths(repo, LEAKY)).toEqual(['b.txt', 'leak.txt']);
     expect(await scanner().branchPaths(repo, CLEAN)).toEqual(['a.txt']);
+    // Names as they are (VM-2282).
+    const sha = git('-C', join(tmp, 'w'), 'rev-parse', NAMES);
+    expect(await scanner().branchPaths(repo, NAMES)).toEqual(['grüße "neu".txt']);
+    expect(await scanner().changedPaths(repo, NAMES, sha)).toEqual(['grüße "neu".txt']);
     expect(await scanner().branchPaths({ ...repo, remote: 'ssh://git@gitea.example.com/x.git' }, CLEAN)).toBeNull();
+  });
+
+  it.each([
+    ['a file moved out of the shared area', MOVED, 'README.md'],
+    ['a shared file after thousands of others', MANY, 'shared.txt'],
+    ['a shared file whose name git would quote', NAMES, 'grüße "neu".txt'],
+  ])('the pre-merge gate sees %s, on review and at run end (VM-2470)', async (_what, branch, shared) => {
+    const gate = { shared_paths: [shared], max_packages: null, max_tasks: null, commands: ['pnpm test'] };
+    const s = scanner();
+    const sha = git('-C', join(tmp, 'w'), 'rev-parse', branch);
+    for (const paths of [await s.branchPaths(repo, branch), await s.changedPaths(repo, branch, sha)]) {
+      expect(preGateDecision(gate, { paths: paths!, tasks: 1 }).reasons).toEqual([`shared area ${shared} (1 file)`]);
+    }
   });
 
   it('off: merges without scanning', async () => {
@@ -244,9 +290,92 @@ describe('secret scan before the merge (VM-1133)', () => {
     const ssh = { ...repo, remote: 'git@gitea.example.com:o/code.git' };
     expect(await scanner().check(run, ssh, LEAKY)).toMatchObject({
       merge: false,
-      message: expect.stringContaining('only http(s) remotes'),
+      message: expect.stringContaining('no deploy key to fetch the SSH remote'),
     });
     expect(blocks).toHaveLength(2);
+  });
+
+  it('the item of a scan that could not run says how to go on; no answer adds to the allowlist (VM-2314)', async () => {
+    setMode('block');
+    const s = scanner();
+    const broken = { ...repo, remote: `${server.url}/missing.git` };
+    await s.check(run, broken, LEAKY);
+    expect(blocks[0]!.context).toContain('set `security.secret_scan` to `warn` or `off`');
+    s.afterAnswer({
+      type: 'approval',
+      gate: MERGE_SCAN_GATE,
+      ...blocks[0]!,
+      answer: { option: MERGE_SCAN_FALSE_POSITIVE, by: 'owner' },
+    } as unknown as Partial<InboxItem>);
+    const fp = notScannedFingerprint(run.id, 'code');
+    expect(allowed).toEqual([]);
+    expect(again).toEqual([{ runId: run.id, repo: 'code', allow: [fp] }]);
+    expect(await s.check(run, broken, LEAKY, [fp])).toMatchObject({ merge: true });
+    expect(blocks).toHaveLength(1);
+    // The remote answers again: the scan runs, and its finding is not covered by that allowance.
+    expect(await s.check(run, repo, LEAKY, [fp])).toMatchObject({ merge: false, findings: 1 });
+    expect(blocks).toHaveLength(2);
+  });
+
+  it('an SSH remote is fetched with the repo key and scanned (VM-2314)', async () => {
+    setMode('block');
+    // The "ssh" git runs: records its argv, then runs the remote command (the last arg) here.
+    const log = join(tmp, 'ssh.log');
+    const sshProgram = join(tmp, 'fake-ssh');
+    await writeFile(
+      sshProgram,
+      ['#!/bin/sh', `printf '%s\\n' "$*" >> '${log}'`, 'for last; do :; done', 'exec sh -c "$last"', ''].join('\n'),
+      { mode: 0o755 },
+    );
+    const dir = join(tmp, 'ssh-merge');
+    const s = scanner(fakeGitleaks, undefined, {
+      sshSource: (r) => ({ remote: r.remote, key: generateDeployKey(), knownHosts: 'pinned-line\n' }),
+      ssh: { dir, sshProgram },
+    });
+    const ssh = { ...repo, remote: `ssh://git@ssh.example.invalid:2222${join(tmp, 'remote', 'code.git')}` };
+    expect(await s.check(run, ssh, CLEAN)).toMatchObject({ merge: true, note: expect.stringMatching(/^scan: clean/) });
+    expect(await s.check(run, ssh, LEAKY)).toMatchObject({ merge: false, findings: 1 });
+    expect(await s.branchPaths(ssh, CLEAN)).toEqual(['a.txt']);
+    const calls = await readFile(log, 'utf8');
+    expect(calls).toContain('StrictHostKeyChecking=yes');
+    expect(calls).toMatch(/-p 2222 git@ssh\.example\.invalid git-upload-pack/);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('the item names what failed on an SSH remote: a changed host key, or the last line of a long error (VM-2877)', async () => {
+    setMode('block');
+    const sshProgram = join(tmp, 'failing-ssh');
+    const s = scanner(fakeGitleaks, undefined, {
+      sshSource: (r) => ({ remote: r.remote, key: generateDeployKey(), knownHosts: 'pinned-line\n' }),
+      ssh: { dir: join(tmp, 'ssh-merge'), sshProgram },
+    });
+    const ssh = { ...repo, remote: 'ssh://git@ssh.example.invalid:2222/o/code.git' };
+    const reason = async (stderr: string[]) => {
+      await writeFile(sshProgram, `#!/bin/sh\ncat >&2 <<'END'\n${stderr.join('\n')}\nEND\nexit 255\n`, { mode: 0o755 });
+      expect(await s.check(run, ssh, CLEAN)).toMatchObject({ merge: false });
+      return /was stopped: \*\*(.*)\*\*\. `security/.exec(blocks.at(-1)!.context)?.[1];
+    };
+    const bar = '@'.repeat(59);
+    const banner = [
+      bar,
+      '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @',
+      bar,
+      'IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!',
+      'Someone could be eavesdropping on you right now (man-in-the-middle attack)!',
+      'It is also possible that a host key has just been changed.',
+      'The fingerprint for the ED25519 key sent by the remote host is',
+      `SHA256:${'x'.repeat(43)}.`,
+      'Please contact your system administrator.',
+      'Host key for [ssh.example.invalid]:2222 has changed and you have requested strict checking.',
+      'Host key verification failed.',
+    ];
+    expect(await reason(banner)).toBe(
+      'secret scan could not run: git fetch failed: Host key verification failed for [ssh.example.invalid]:2222',
+    );
+    const long = await reason([...Array.from({ length: 30 }, (_, i) => `remote: notice ${i}`), 'remote: disk is full']);
+    expect(long).toMatch(/^secret scan could not run: git fetch failed: remote: notice 0 /);
+    expect(long).toContain('remote: disk is full');
+    expect(long!.length).toBeLessThanOrEqual(500);
   });
 
   it.runIf(hasGitleaks)('block with the real gitleaks: a planted fake AWS key stops the merge', async () => {
@@ -273,9 +402,7 @@ describe('secret scan before the merge (VM-1133)', () => {
       ({
         type: 'approval',
         gate: MERGE_SCAN_GATE,
-        project_id: projectId,
-        title: blocks[0]!.title,
-        context: blocks[0]!.context,
+        ...blocks[0]!,
         answer: { option, by },
       }) as unknown as Partial<InboxItem>;
     const fp = `${leakCommit}:leak.txt:aws-access-token:1`;
@@ -290,6 +417,27 @@ describe('secret scan before the merge (VM-1133)', () => {
     expect(again).toHaveLength(2);
   });
 
+  it('an item without stored findings accepts nothing: the branch is scanned again (VM-2351)', async () => {
+    setMode('block');
+    const s = scanner();
+    await s.check(run, repo, LEAKY);
+    for (const option of [MERGE_SCAN_FALSE_POSITIVE, MERGE_SCAN_ALLOW_ONCE]) {
+      s.afterAnswer({
+        type: 'approval',
+        gate: MERGE_SCAN_GATE,
+        ...blocks[0]!,
+        id: 'card-of-an-older-version',
+        answer: { option, by: 'owner' },
+      } as unknown as Partial<InboxItem>);
+    }
+    expect(allowed).toEqual([]);
+    expect(again).toEqual([
+      { runId: run.id, repo: 'code', allow: [] },
+      { runId: run.id, repo: 'code', allow: [] },
+    ]);
+    expect(mdb.repos.events.list({ type: 'run.merge_scan_allowed' })).toEqual([]);
+  });
+
   it('allow once answered while the run is active holds for its later merges: no second card (VM-1635)', async () => {
     setMode('block');
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
@@ -299,9 +447,7 @@ describe('secret scan before the merge (VM-1133)', () => {
     s.afterAnswer({
       type: 'approval',
       gate: MERGE_SCAN_GATE,
-      project_id: projectId,
-      title: blocks[0]!.title,
-      context: blocks[0]!.context,
+      ...blocks[0]!,
       answer: { option: MERGE_SCAN_ALLOW_ONCE, by: 'owner' },
     } as unknown as Partial<InboxItem>);
     // The run-end merge (or the task's next review) scans the same commits again: accepted, no new card.

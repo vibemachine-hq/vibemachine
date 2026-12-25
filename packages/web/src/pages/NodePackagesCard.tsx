@@ -9,7 +9,7 @@ import type { Job, Node, PackagesUpdateResult } from '@vibem/shared';
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, plural } from '../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../ui/kit.js';
+import { Card, CardHeader, Note, Pill, QueryLoadError } from '../ui/kit.js';
 import { Button, Dialog } from './controls.js';
 
 export const PACKAGES_UPDATE_JOB = 'packages_update';
@@ -208,7 +208,7 @@ export function NodePackagesCard({ node: n }: { node: Pick<Node, 'id' | 'name' |
         }
       />
       {latest.error ? (
-        <Note tone="red">{errorMessage(latest.error)}</Note>
+        <QueryLoadError what="the last package update" q={latest} />
       ) : !job ? (
         <p className="px-4 py-3 text-[12px] text-tx3">
           Brings the tools and Nix packages of this node up to date in one go and lists what it did.
@@ -257,7 +257,7 @@ export function UpdateAllPackagesButton({ disabled = false }: { disabled?: boole
     <>
       {queued !== null ? (
         <span className="text-[12px] text-tx2" role="status">
-          {`Updating packages on ${plural(queued, 'node')} — each node's Overview shows the result.`}
+          {`Updating packages on ${plural(queued, 'node')} — each node's Tools tab shows the result.`}
         </span>
       ) : null}
       <Button
@@ -272,7 +272,7 @@ export function UpdateAllPackagesButton({ disabled = false }: { disabled?: boole
       {open ? (
         <StepsDialog
           title="Update packages on all nodes"
-          intro="Every connected ready node brings its software up to date; each node's Overview shows what it did."
+          intro="Every connected ready node brings its software up to date; each node's Tools tab shows what it did."
           pending={start.isPending}
           error={start.error ? errorMessage(start.error) : null}
           onClose={() => setOpen(false)}

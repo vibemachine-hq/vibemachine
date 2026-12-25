@@ -13,7 +13,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, Pill, type Tone, QueryLoadError, ErrorLine, Note } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 
 export const REGISTRY_USAGE_KEY = ['registry', 'usage'] as const;
@@ -151,7 +151,7 @@ export function RegistryUsageCard() {
         }
       />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the registry usage" q={q} />
       ) : !u ? (
         <div className="space-y-2 px-4 py-3" aria-label="Loading">
           {[0, 1, 2].map((i) => (
@@ -249,7 +249,7 @@ export function RegistryUsageCard() {
                   <col className="w-[150px]" />
                 </colgroup>
                 <thead>
-                  <tr className="border-b border-bd text-start text-[12px] text-tx3">
+                  <tr className="border-b border-bd text-[12px] text-tx3">
                     <th className="px-4 py-2 font-[550]">Project</th>
                     <th className="px-2 py-2 font-[550]" />
                     <th className="px-2 py-2 text-right font-[550]">Images</th>
@@ -354,7 +354,7 @@ function PruneDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog
       title="Prune registry beyond the policy"
-      wide
+      size="wide"
       onClose={onClose}
       actions={
         del.data ? (

@@ -9,12 +9,13 @@ import type { IntegrationAdapter, IntegrationConfig, InboxItem } from '@vibem/sh
 import type { Repositories } from '../db/index.js';
 import { DiscordIntegrationAdapter } from '../integrations/notify-discord.js';
 import { notificationSettings } from './answer-links.js';
-import { channelSettings } from './channel-rows.js';
+import { channelConfig } from './channel-rows.js';
+import { ChannelSecrets, type ChannelVault, type SecretReader } from './channel-secrets.js';
 import type { PushUrgency } from './webpush.js';
 
 export interface DiscordDeps {
   repos: Pick<Repositories, 'config' | 'integrations'>;
-  vault?: { get(name: string): unknown; reveal(name: string): string };
+  vault?: ChannelVault;
   /** The `discord` integration adapter (default: one over fetch). */
   adapter?: IntegrationAdapter;
 }
@@ -28,34 +29,38 @@ const URGENCY: Record<PushUrgency, 'low' | 'normal' | 'high'> = {
 
 export class DiscordChannel {
   private readonly adapter: IntegrationAdapter;
+  private readonly secrets: ChannelSecrets;
 
   constructor(private readonly deps: DiscordDeps) {
+    this.secrets = new ChannelSecrets(deps.vault);
     this.adapter = deps.adapter?.facets?.notify ? deps.adapter : new DiscordIntegrationAdapter();
   }
 
-  /** The secret's value and the channel id while the channel is set up (its integration enabled, the secret readable). */
-  configured(): { secret: string; channelId: string | null; uiUrl: string | null } | null {
-    const n = notificationSettings(this.deps.repos);
-    const d = channelSettings(this.deps.repos, 'discord');
-    if (!d.secret) return null;
-    if (!this.deps.vault?.get(d.secret)) return null;
-    let secret: string;
-    try {
-      secret = this.deps.vault.reveal(d.secret);
-    } catch {
-      return null;
-    }
-    return { secret, channelId: d.channel_id, uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null };
+  /** The adapter config of the channel's row while it is set up (its integration enabled, the secret readable). */
+  configured(): { cfg: IntegrationConfig; uiUrl: string | null } | null {
+    return this.build(this.secrets.value);
   }
+
+  /** Whether the channel is set up; an external secret ref (VM-852) counts without being read (VM-2879). */
+  setUp(): boolean {
+    return this.build(this.secrets.present) !== null;
+  }
+
+  private readonly build = (read: SecretReader): { cfg: IntegrationConfig; uiUrl: string | null } | null => {
+    const cfg = channelConfig(this.deps.repos, read, 'discord');
+    if (!cfg?.auth.secret) return null;
+    return { cfg, uiUrl: notificationSettings(this.deps.repos).ui_url?.replace(/\/+$/, '') ?? null };
+  };
 
   /** Posts a notification; an inbox item lists its options and links to the item. Throws on API errors. */
   async send(
     n: { title: string; body: string; url: string; urgency: PushUrgency; tag?: string },
     item?: InboxItem,
   ): Promise<void> {
-    const c = this.configured();
+    const loaded = this.secrets.load(this.build);
+    const c = loaded instanceof Promise ? await loaded : loaded;
     if (!c) return;
-    const facet = this.adapter.facets!.notify!(this.config(c));
+    const facet = this.adapter.facets!.notify!(c.cfg);
     const open = item && item.status === 'open' && item.options.length > 0;
     await facet.send({
       key: item?.id ?? n.tag ?? n.url,
@@ -72,21 +77,8 @@ export class DiscordChannel {
     });
   }
 
-  /** The adapter config of the channel's settings (read from its row). */
-  private config(c: { secret: string; channelId: string | null }): IntegrationConfig {
-    return {
-      id: 'notifications.discord',
-      name: 'discord',
-      provider: 'discord',
-      kinds: ['notify'],
-      url: null,
-      settings: c.channelId ? { channel_id: c.channelId } : {},
-      auth: { method: 'token', username: null, secret: c.secret, extra: {} },
-    };
-  }
-
   async test(): Promise<{ ok: boolean; error: string | null }> {
-    if (!this.configured()) {
+    if (!this.setUp()) {
       return {
         ok: false,
         error:

@@ -164,9 +164,11 @@ describe('DockerTarget', () => {
     expect((await h.target.run(rollback)).exit_code).toBe(0);
     expect(rollback.logged()).toContain('back to app:v1 (web=app:v1)');
     expect(readFileSync(state, 'utf8')).toContain('web=app:v1');
-    // A new run (after cleanup) has no previous images.
-    await h.target.cleanup(deploy.run.id);
-    const later = ctx(step(TLS, 'echo "prev=${VIBEM_PREVIOUS_IMAGE_WEB:-none}"'));
+    // A new run has no previous images.
+    const later = stepContext(step(TLS, 'echo "prev=${VIBEM_PREVIOUS_IMAGE_WEB:-none}"'), {
+      secrets: tlsSecrets,
+      run: { id: '01JRUNOTHER000000000000000', project_id: h.project.id },
+    });
     await h.target.run(later);
     expect(later.logged()).toContain('prev=none');
   });

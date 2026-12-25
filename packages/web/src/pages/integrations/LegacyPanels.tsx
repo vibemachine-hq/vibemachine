@@ -2,27 +2,27 @@
  * The panels the Integrations tabs took over (task VM-1038, SPEC §17.44.7): until the adapters move (M14–M17) the
  * legacy records stay the source of truth, so each tab hosts the page that edits them — Git: git providers, remote
  * test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage; Notifications: web
- * push devices and the built-in channels' switches and tests (their settings are integrations since VM-1693); AI: the Accounts page; MCP: the MCP catalog; Trackers: the issue intake (VM-1757). Config cards share one Save bar.
+ * push devices (the channels are the tab's cards, VM-2800); AI: the Accounts page; MCP: the MCP catalog; Trackers: the issue intake (VM-1757). Config cards share one Save bar.
  */
 import type { ReactNode } from 'react';
-import { errorMessage } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ConfigSaveBar, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { DanglingProvider } from '../../ui/dangling.js';
-import { Note } from '../../ui/kit.js';
+import { Note, QueryLoadError } from '../../ui/kit.js';
 import { AccountsPage } from '../AccountsPage.js';
 import { IssueIntakeCard } from './IssueIntake.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { GitSettings } from '../settings/GitSettings.js';
-import { ConfigGroup, useGlobalSettingsEditing } from '../settings/GlobalSettings.js';
-import { NotificationChannels } from '../settings/NotificationsSettings.js';
+import { useGlobalSettingsEditing } from '../settings/GlobalSettings.js';
+import { WebPushCard } from '../settings/NotificationsSettings.js';
 import { RegistrySettings } from '../settings/RegistrySettings.js';
+import { GitConfigFolds } from './GitConfigFolds.js';
 import { RegistryUsageCard } from '../settings/RegistryUsageCard.js';
 
 /** A panel built from the global config: waits for it, then shares one edit state and Save bar. */
 function ConfigPanel({ children }: { children: (rows: readonly ConfigRow[], editing: ConfigEditing) => ReactNode }) {
   const { doc, rows, editing } = useGlobalSettingsEditing();
-  if (doc.error) return <Note tone="red">{errorMessage(doc.error)}</Note>;
+  if (doc.error) return <QueryLoadError what="the settings" q={doc} />;
   if (!doc.data) return <Note>Loading…</Note>;
   return (
     <DanglingProvider projectId={null}>
@@ -43,7 +43,7 @@ export function LegacyPanel({ tab, onAdd }: { tab: string; onAdd?: () => void })
           {(rows, editing) => (
             <>
               <GitSettings />
-              <ConfigGroup rows={rows} editing={editing} keyName="git" />
+              <GitConfigFolds rows={rows} editing={editing} />
             </>
           )}
         </ConfigPanel>
@@ -60,11 +60,7 @@ export function LegacyPanel({ tab, onAdd }: { tab: string; onAdd?: () => void })
         </ConfigPanel>
       );
     case 'notifications':
-      return (
-        <ConfigPanel>
-          {(rows, editing) => <NotificationChannels rows={rows} editing={editing} onAdd={onAdd} />}
-        </ConfigPanel>
-      );
+      return <WebPushCard />;
     case 'ai':
       return <AccountsPage />;
     // Not a panel tab (its cards stay as they are): the Trackers tab shows the issue intake under them (VM-1757).

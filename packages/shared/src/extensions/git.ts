@@ -137,6 +137,12 @@ export interface PullRequestInfo {
   base: string;
   /** Merge commit (or the fast-forwarded head) once merged. */
   mergeSha: string | null;
+  /** Login of who opened it, where the host says. */
+  author?: string;
+  /** Its text (markdown); only `getPullRequest` reads it. */
+  body?: string;
+  /** Head commit, which names the checks of a fork's branch too; only `getPullRequest` reads it. */
+  headSha?: string;
 }
 
 /** `listPullRequests` (task VM-1056). */
@@ -145,6 +151,17 @@ export interface ListPullRequestsOptions {
   state?: 'open' | 'closed' | 'all';
   /** At most this many, newest first (default 30, capped at {@link PULL_LIST_MAX}). */
   limit?: number;
+  /** Older ones, `limit` per page (default 1). */
+  page?: number;
+}
+/** `listIssues`. */
+export interface ListIssuesOptions {
+  /** Changed since (ISO time). */
+  since?: string;
+  /** Default all. */
+  state?: 'open' | 'closed' | 'all';
+  /** Stop reading once this many are found (more may come back); default: everything the host pages through. */
+  max?: number;
 }
 export const PULL_LIST_DEFAULT = 30;
 export const PULL_LIST_MAX = 50;
@@ -356,6 +373,8 @@ export interface RepoFile {
 export interface WorkflowRunInfo extends Pick<CiRunInfo, 'event' | 'head_repo' | 'fork'> {
   /** The host's id of the run. */
   id: string;
+  /** Which attempt completed, from 1: a rerun keeps the id (VM-2469); absent when the host does not say. */
+  attempt?: number | undefined;
   /** The workflow's name. */
   name: string;
   /** The workflow's file name (GitHub: `nightly.yml` of `.github/workflows/nightly.yml`; VM-1710), when the host says. */
@@ -368,6 +387,19 @@ export interface WorkflowRunInfo extends Pick<CiRunInfo, 'event' | 'head_repo' |
   completed_at: string;
   /** Names of the jobs that failed (failure only; may be empty when the host did not say). */
   failed_jobs: string[];
+}
+
+/** Which completed workflow runs to read (VM-1421, VM-2394). */
+export interface WorkflowRunsQuery {
+  branch?: string;
+  /** Only runs completed at or after this time. */
+  since?: string;
+  /** Only runs of the workflow with this file name (`nightly.yml`); a host that does not know it lists all runs. */
+  workflow?: string;
+  /** Only the run with this id, whenever it completed; the other filters do not apply. */
+  run?: string;
+  /** Asked before a run costs further calls (its failed jobs); a run it refuses is left out. */
+  wanted?: (run: Omit<WorkflowRunInfo, 'failed_jobs'>) => boolean;
 }
 
 /** A CI workflow run in any state (VM-1470: `vibem ci ls|run|wait`, the `ci.*` integration ops). */
@@ -420,6 +452,18 @@ export interface CiJobInfo {
   completed_at: string | null;
   /** The first step that failed, when the host says. */
   failed_step: string | null;
+}
+
+/** A job with its log as `ci.logs` answers it (`log`: none = the host has no log, e.g. still running or expired). */
+export interface CiJobLog extends CiJobInfo {
+  log: 'ok' | 'none';
+  /** Lines of the whole log. */
+  lines: number;
+  tail: string;
+  highlights: string[];
+  /** With `first_error` (VM-2838): the number of the first line in `tail`, and the first error's (null: none found). */
+  from?: number;
+  error_line?: number | null;
 }
 
 /** An annotation of a check run (VM-1469: `::error`/`::warning` of a CI step, e.g. one per failed e2e test). */
@@ -533,6 +577,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   createRepo(input: CreateRepoInput): Promise<RemoteRepo>;
   /** Repo under the provider owner, or null. */
   getRepo(name: string): Promise<RemoteRepo | null>;
+  /**
+   * The repo a name leads to now, or null: like {@link getRepo}, following the redirect a provider keeps for a renamed
+   * or transferred repo (VM-2312: its pull requests and issues keep their numbers). Absent = names lead nowhere else.
+   */
+  resolveRepo?(name: string): Promise<RemoteRepo | null>;
   /** Deletes a repo under the provider owner; false when it did not exist. */
   deleteRepo(name: string): Promise<boolean>;
   /** Commits new files in one commit (also into an empty repo, creating the branch). */
@@ -594,13 +643,13 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   getPullRequest?(repo: string, number: number): Promise<PullRequestInfo | null>;
   /**
    * Pull requests of a repo, newest first (task VM-1056, op `pr.list`): `state` open (default), closed (merged ones
-   * included) or all; at most `limit` (default 30, at most 50).
+   * included) or all; at most `limit` (default 30, at most 50), older ones by `page`.
    */
   listPullRequests?(repo: string, opts?: ListPullRequestsOptions): Promise<PullRequestInfo[]>;
   /** Conversation comments and review comments of a pull request or issue, oldest first. */
   listComments?(repo: string, number: number, opts?: { pullRequest?: boolean }): Promise<ProviderComment[]>;
   /** Issues of a repo (no pull requests), open and closed, most recently updated first. */
-  listIssues?(repo: string, opts?: { since?: string }): Promise<ProviderIssue[]>;
+  listIssues?(repo: string, opts?: ListIssuesOptions): Promise<ProviderIssue[]>;
   /** One issue by number (task VM-1056, op `issue.get`); null when it does not exist or is a pull request. */
   getIssue?(repo: string, number: number): Promise<ProviderIssue | null>;
   /**
@@ -619,6 +668,8 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
       /** Trackers: the task status the closing reports (picks the tracker status). */ status?: TaskStatus;
     },
   ): Promise<void>;
+  /** Comments on a pull request (op `pr.comment`), also where an issue may have the same number (GitLab). */
+  commentPullRequest?(repo: string, number: number, body: string): Promise<void>;
   /**
    * Creates the repo's webhook to `url`, or updates the one already pointing there (secret and events); returns which
    * events the server accepted (older servers lack some, e.g. `workflow_job`).
@@ -634,14 +685,15 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * Completed CI workflow runs of a repo (VM-1421: GitHub Actions; follow-ups `ci:<workflow>`), newest first: on
    * `branch` when given, completed at or after `since`; failing ones with their failed jobs' names.
    */
-  workflowRuns?(repo: string, opts: { branch?: string; since?: string }): Promise<WorkflowRunInfo[]>;
+  workflowRuns?(repo: string, opts: WorkflowRunsQuery): Promise<WorkflowRunInfo[]>;
   /**
    * CI workflow runs of a repo in any state, newest first (VM-1470: GitHub Actions): of one `workflow` (file name like
-   * `nightly.yml` or its id), on `branch` and of the head commit `sha` when given, at most `limit` (default 20, max 100).
+   * `nightly.yml` or its id), on `branch` and of the head commit `sha` when given, at most `limit` (default 20, max 100);
+   * `page` (from 1) reads the older ones, `limit` per page (VM-2838).
    */
   ciRuns?(
     repo: string,
-    opts: { workflow?: string; branch?: string; sha?: string; limit?: number },
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number; page?: number },
   ): Promise<CiRunInfo[]>;
   /** The jobs of a CI workflow run (latest attempt), in the host's order (VM-1382). */
   ciJobs?(repo: string, runId: string): Promise<CiJobInfo[]>;
@@ -669,9 +721,15 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * The CI checks of the commit `ref` names (a branch, tag or commit; task VM-1359, the pipeline `git` step's
    * `check_ci`); null when the ref does not exist. `history` (VM-1563): every run of each check, not only the newest
    * (GitHub: `filter=all`), so a completed run counts while a newer one of the same name still runs; hosts that keep
-   * one result per name ignore it.
+   * one result per name ignore it. The answer is complete: checks the token may not read, or too many to read, are an
+   * error, as no checks count as green (VM-2463). `partial` takes what can be read, for a caller that only
+   * wants the commit.
    */
-  commitChecks?(repo: string, ref: string, opts?: { history?: boolean }): Promise<BranchChecks | null>;
+  commitChecks?(
+    repo: string,
+    ref: string,
+    opts?: { history?: boolean; partial?: boolean },
+  ): Promise<BranchChecks | null>;
   /**
    * The newest commits of a branch (VM-1405), newest first, at most `limit` (≤ 100): first parents where the host can
    * tell (built-in git), else its commit list. Null when the branch does not exist.

@@ -8,6 +8,14 @@ services:
   master:
     environment:
       VIBEM_TRUSTED_PROXIES: ${VIBEM_TRUSTED_PROXIES:-${VIBEM_PROXY_IP:-172.30.250.6}/32}
+      # For Settings › About › Server settings (VM-2847).
+      VIBEM_COMPOSE_PROXY: |
+        VIBEM_PROXY_DOMAIN=${VIBEM_PROXY_DOMAIN:-}
+        VIBEM_PROXY_TLS=${VIBEM_PROXY_TLS:-}
+        VIBEM_PROXY_HTTPS_PORT=${VIBEM_PROXY_HTTPS_PORT:-}
+        VIBEM_PROXY_HTTP_PORT=${VIBEM_PROXY_HTTP_PORT:-}
+        VIBEM_PROXY_SUBNET=${VIBEM_PROXY_SUBNET:-}
+        VIBEM_PROXY_IP=${VIBEM_PROXY_IP:-}
     networks: [default, vibem-proxy]
 
   proxy:

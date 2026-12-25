@@ -611,12 +611,15 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
           });
           return;
         case 'session':
-          liveSettled = addUsage(
-            liveSettled,
-            [...liveCalls.values()].reduce((a, c) => addUsage(a, c.usage), liveTurn),
-          );
-          liveCalls.clear();
-          liveTurn = ZERO_USAGE;
+          // Claude reports its session at every turn: only a new process ends a turn without its result (VM-2329).
+          if (ev.newProcess === true) {
+            liveSettled = addUsage(
+              liveSettled,
+              [...liveCalls.values()].reduce((a, c) => addUsage(a, c.usage), liveTurn),
+            );
+            liveCalls.clear();
+            liveTurn = ZERO_USAGE;
+          }
           out.push({
             type: 'session',
             ...base,

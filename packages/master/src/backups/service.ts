@@ -12,7 +12,16 @@ import {
 import type Database from 'better-sqlite3';
 import { migrationState } from '../db/database.js';
 import type { JobRunner } from '../jobs/service.js';
-import { createBackup, defaultParts, deleteBackup, estimateBackup, isBackupName, listBackups } from './snapshot.js';
+import {
+  createBackup,
+  defaultParts,
+  deleteBackup,
+  estimateBackup,
+  holdsParts,
+  isBackupName,
+  listBackups,
+  presentParts,
+} from './snapshot.js';
 
 export type BackupsConfig = (typeof DEFAULT_CONFIG)['backups'];
 
@@ -83,11 +92,15 @@ export class BackupService {
     return deleteBackup(this.dir(), name);
   }
 
-  /** Whether a scheduled backup is due: on, and no backup newer than the interval. */
+  /**
+   * Whether a scheduled backup is due: on, and no backup newer than the interval that holds every part a scheduled one
+   * would take now (a backup of chosen parts does not replace it, VM-2384).
+   */
   async due(): Promise<boolean> {
     const config = this.config();
     if (config.interval_hours === null) return false;
-    const [newest] = await listBackups(this.dir(config));
+    const parts = await presentParts(this.opts.dataDir, this.scheduledParts(config), this.opts.vaultKey);
+    const newest = (await listBackups(this.dir(config))).find((b) => holdsParts(b, parts));
     if (!newest) return true;
     return this.now() - Date.parse(newest.created_at) >= config.interval_hours * 3600_000 - 60_000;
   }
@@ -129,6 +142,7 @@ export class BackupService {
         registry: config.registry,
         parts:
           asked && asked.length > 0 ? asked : params.full === true ? defaultParts(config) : this.scheduledParts(config),
+        scheduled: this.scheduledParts(config),
         repos,
         vaultKey: this.opts.vaultKey,
         migrations: applied,

@@ -3,6 +3,7 @@
  * list and the run page (short label, duration, which actions a run allows).
  */
 import type { Run, RunGitStatus, RunMonitor, Task, UiMode } from '@vibem/shared';
+import { ApiError } from '../../lib/api.js';
 import { usd } from '../../ui/format.js';
 
 /**
@@ -21,12 +22,18 @@ export function isFailedLike(status: string): boolean {
 export const STATUS_GROUPS = [
   { key: 'all', label: 'All', statuses: null },
   // An idle controller/chat session (task 360) is still open: the next message resumes it.
-  { key: 'active', label: 'Active', statuses: ['queued', 'starting', 'running', 'idle'] },
+  { key: 'active', label: 'Live', statuses: ['queued', 'starting', 'running', 'idle'] },
   { key: 'succeeded', label: 'Succeeded', statuses: ['succeeded'] },
   { key: 'failed', label: 'Failed', statuses: FAILED },
   { key: 'stopped', label: 'Stopped', statuses: ['stopped', 'yielded', 'limited'] },
 ] as const;
 export type StatusGroup = (typeof STATUS_GROUPS)[number]['key'];
+
+/** The groups' names; simple mode calls the stopped runs "Ended", the word on their rows (VM-2511). */
+export function statusGroupLabels(mode: UiMode): Record<StatusGroup, string> {
+  const labels = Object.fromEntries(STATUS_GROUPS.map((g) => [g.key, g.label])) as Record<StatusGroup, string>;
+  return mode === 'simple' ? { ...labels, stopped: 'Ended' } : labels;
+}
 
 /**
  * Modes the list's mode select offers. Research and design are task types of dev runs (VM-1727/VM-1841): runs
@@ -46,6 +53,20 @@ export function listModeOptions(current: ListMode | null): ListMode[] {
 export interface RunFilter {
   group: StatusGroup;
   mode: ListMode | null;
+}
+
+/** How often a run's monitor is asked again while its node is not connected (409). */
+const MONITOR_DISCONNECTED_MS = 60_000;
+
+/**
+ * When to ask `GET /runs/:id/monitor` again (VM-2722): every `everyMs`, also after a lost connection, a busy node or a
+ * restarting master, so the numbers go on by themselves; seldom while the node is not connected; never once the
+ * master refused (no right, no such run).
+ */
+export function monitorPollMs(error: unknown, everyMs: number): number | false {
+  if (!(error instanceof ApiError)) return everyMs;
+  if (error.status === 409) return Math.max(everyMs, MONITOR_DISCONNECTED_MS);
+  return [400, 401, 403, 404].includes(error.status) ? false : everyMs;
 }
 
 /** Statuses in which a run still produces transcript entries and can be stopped. */
@@ -241,6 +262,49 @@ export function runLimits(run: Pick<Run, 'control' | 'resources'>): { cpus: numb
   };
 }
 
+/**
+ * What the Live limits dialog's fields ask for: the changed limits, and what is wrong with a field in words. A limit the
+ * run has cannot be removed while it is on, only changed (VM-2620).
+ */
+export function limitsChange(
+  lim: ReturnType<typeof runLimits>,
+  cpus: string,
+  mem: string,
+): { change: { cpus?: number; memory_mb?: number }; cpus: string | null; mem: string | null } {
+  const keep = (what: string, value: string) =>
+    `The ${what} limit cannot be removed while the run is on. Enter a value, or ${value} to keep it.`;
+  const [c, m] = [Number(cpus), Number(mem)];
+  const cpusProblem = !cpus.trim()
+    ? lim.cpus === null
+      ? null
+      : keep('CPU', String(lim.cpus))
+    : c > 0 && c <= 256
+      ? null
+      : 'Enter a number above 0, at most 256.';
+  const memProblem = !mem.trim()
+    ? lim.memory_mb === null
+      ? null
+      : keep('memory', String(lim.memory_mb))
+    : Number.isInteger(m) && m >= 64
+      ? null
+      : 'Enter a whole number, at least 64.';
+  return {
+    change: {
+      ...(cpus.trim() && !cpusProblem && c !== lim.cpus ? { cpus: c } : {}),
+      ...(mem.trim() && !memProblem && m !== lim.memory_mb ? { memory_mb: m } : {}),
+    },
+    cpus: cpusProblem,
+    mem: memProblem,
+  };
+}
+
+/** Memory used of its limit, one unit for both: `3.6 of 4 GB`, `512 of 768 MB`; `–` for what is not known. */
+export function memoryUse(used: number | null | undefined, max: number | null): string {
+  if (max !== null && max < 1024) return `${used == null ? '–' : Math.round(used)} of ${Math.round(max)} MB`;
+  const gb = (v: number) => (v / 1024).toFixed(1);
+  return `${used == null ? '–' : gb(used)} of ${max === null ? '–' : Number(gb(max))} GB`;
+}
+
 /** Active test sessions among the listed runs (task VM-333: several with `workflow.max_merge_test_runs`). */
 export function activeTestSessions(runs: readonly Pick<Run, 'mode' | 'status'>[]): number {
   const active: readonly string[] = STATUS_GROUPS.find((g) => g.key === 'active')!.statuses;
@@ -258,6 +322,21 @@ export function oomRetries<R extends Pick<Run, 'id' | 'resources'>>(runs: readon
     if (of) out.set(of, r);
   }
   return out;
+}
+
+/**
+ * `GET /runs` query that finds the OOM retry of a killed run (VM-2735): the master starts it as soon as the run ended, so
+ * the runs created in the minutes after that; the project's newest runs miss it once enough others followed.
+ */
+export function oomRetryQuery(run: Pick<Run, 'project_id' | 'ended_at'>) {
+  const window = run.ended_at
+    ? {
+        filter: {
+          created_at: { gte: run.ended_at, lte: new Date(Date.parse(run.ended_at) + 10 * 60_000).toISOString() },
+        },
+      }
+    : {};
+  return { project: run.project_id, limit: 100, ...window };
 }
 
 /** `900 MB`, `3.9 GB` (task VM-441). */
@@ -343,7 +422,7 @@ export function taskMergeLines(runId: string, tasks: readonly Pick<Task, 'key' |
 
 // ── Simple mode (VM-2200, research VM-2180 page C) ──────────────────────────────────────────────────────────
 // What the runs list shows in each interface mode. Expert keeps every panel, filter and column; simple mode says what
-// each run worked on and leaves out analytics (work cycle, models, flaky tests) and accounting (model, tokens, cost).
+// each run worked on and leaves out analytics (work cycle, models, flaky tests, failures) and accounting (model, tokens, cost).
 
 /** The runs table's columns, in order (keys of `runColumns`). */
 export const RUN_LIST_COLUMNS = [
@@ -369,6 +448,7 @@ export interface RunListParts {
   cycle: boolean;
   models: boolean;
   flaky: boolean;
+  failures: boolean;
   modeFilter: boolean;
   /** In the Run cell / card head: the lane badge and the commit count. */
   lane: boolean;
@@ -387,6 +467,7 @@ export function runListParts(mode: UiMode): RunListParts {
     cycle: expert,
     models: expert,
     flaky: expert,
+    failures: expert,
     modeFilter: expert,
     lane: expert,
     commits: expert,
@@ -442,8 +523,8 @@ export interface RunViewParts {
   limitSource: boolean;
   /** The transcript without session, usage and tool-debugging controls. */
   leanTranscript: boolean;
-  /** The heading: the run's first task (simple) or its short id (expert). */
-  taskHeading: boolean;
+  /** The ⋮ menu with "Push the branch now" and the Test machines card (VM-2829). */
+  manage: boolean;
 }
 
 export function runViewParts(mode: UiMode): RunViewParts {
@@ -455,7 +536,7 @@ export function runViewParts(mode: UiMode): RunViewParts {
     branches: expert,
     limitSource: expert,
     leanTranscript: !expert,
-    taskHeading: !expert,
+    manage: expert,
   };
 }
 

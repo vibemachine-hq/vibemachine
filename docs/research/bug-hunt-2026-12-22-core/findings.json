@@ -765,7 +765,7 @@
   "priority": "3",
   "where": "packages/master/src/pipelines/targets/docker.ts:206 (`previous`), targets/kubernetes.ts:177 (`recorded`), targets/portainer.ts:134 (`recorded`): the replaced version is kept by run id in the master's memory only; packages/master/src/pipelines/executor.ts:727 (recover) goes on with the stored step outputs, which do not hold it",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/pipe-restart-loses-rollback-point.test.ts"
+   "packages/master/src/pipelines/replaced-after-restart.test.ts"
   ],
   "fail": "AssertionError: expected 'web=app:v2\\n' to be 'web=app:v1\\n' after a restart during the health check. The same run without the restart is rolled back to v1 (control).",
   "reach": "1. A pipeline deploys with a docker, kubernetes or portainer step, then runs a health check marked 'resume after a restart' with on_failure: rollback. 2. The master restarts while the check runs. The run goes on with the check on the new master. 3. The check fails and the rollback steps start. The master no longer knows which version the deploy replaced. A rerun from the check step has the same gap, because it is a new run.",
@@ -794,7 +794,7 @@
   "priority": "3",
   "where": "packages/master/src/app.ts:3759-3765 (recoverPending runs at start, before a node can connect) and :4000 (the shutdown closes the node connections while merges run); packages/master/src/runs/merge.ts:353-365 and :408-416 (the restart mark is removed after every attempt, also a failed one) and :556-561 (an unreachable node counts as a failed merge)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rst-node-merge-at-master-restart.test.ts"
+   "packages/master/src/runs/node-merge-restart.test.ts"
   ],
   "fail": "Two tests fail, the control (with the node connected the merge runs there) passes. Crash before the merge: expected { merges: 1, events: ['run.merged'], pending: 0 }, received { merges: 0, events: ['run.merge_failed'], pending: 0 }. Shutdown during the merge: expected merges: 2 and ['run.merged'], received merges: 1 and ['run.merge_failed', 'run.merge_failed'].",
   "reach": "1. A project repo is an https remote with its own credential, not connected through a Git provider integration. Its run branches are merged by the node the run was on. 2. A run ends; its merge runs or waits in the project's queue. 3. The master restarts. On a normal shutdown the connection to the node closes first and the merge fails. After a crash the new master finds the merge by its mark, but runs it before any node can connect, so it fails too. In both cases the mark is removed and nothing tries again.",
@@ -822,7 +822,7 @@
   "priority": "3",
   "where": "packages/node/src/tools.ts:534-536 (installVersion: a version counts as present when its directory exists; the directory is created before the install), :554 (only the same process removes it after a failure), :569 (a failed check keeps a directory that was there before), :471 (ensure, project pins) and :512-514 (ensureMcp, which then makes it current); packages/node/src/data-dir.ts:305-318 (tools(): every subdirectory is a version) and :492-501 (the check at a run start is the same: the directory exists)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rst-half-installed-tool-counts-as-installed.test.ts"
+   "packages/node/src/tools-cut-off-install.test.ts"
   ],
   "fail": "Three tests fail, their three controls (the install fails while the node process lives, then a new process installs again) pass. Pinned CLI and MCP server: expected { error: null, command: '2.2.0' }, received { error: null, command: 'no such command' }. Update of the CLI: received error 'smoke test of claude 2.2.0 failed: ENOENT …'.",
   "reach": "1. A project pins a CLI version, an MCP server gets a new version, or a tool is updated; the node already has another version of that tool. 2. The node downloads and installs the new version, which takes seconds to minutes. 3. The node restarts meanwhile: a reboot, a crash, `systemctl restart`, or a node update, which waits for running agents but not for tool installs. The new process removes the installing container. 4. From then on the node takes the half-filled directory for an installed version. The first version of a tool on a node is not affected.",
@@ -1309,8 +1309,8 @@
   "verification": "\n1. I compared the list of restored fields with the fields a task edit can change, and ran the test: 3 of 3 cases fail. Missing are size, paths, extra verification and the asking task; the list was not extended when these fields came. One case is new: the asking task. The other entities are complete: project and milestone restore what an edit can change; the name of a skill is a case of its own (data-revert-skill-rename); for a pipeline some fields are left out on purpose (comment); lanes, prompts and memories are not reverted here. P3: the text and the links that matter most do come back, and a second edit repairs the rest.\n2. Found while I checked the other revertable entities (it was an open lead in the data notes). I read the skill service, the revert and the delivery of skills to runs, and ran the test: 2 of 2 cases fail, the control (an ordinary rename changes the file too) passes. Objection tried: the name may be left out of a revert on purpose, as for pipelines, because a rename changes the settings that name the skill; but then the name inside the file must be kept too, as every other write of a skill does.",
   "dup_check": "\n1. grep of /tmp/hunt/bugs-dec.txt for revert, undo; `vibem task similar \"task revert does not restore size, paths and verification\" --all`. Closest: VM-2025 and VM-886 (done, other parts of revert).\n2. grep of /tmp/hunt/bugs-dec.txt for skill, revert; `vibem task similar \"Reverting a skill to a version before a rename leaves the old name in its file\" --all`. Closest: VM-234 (done, renames update the settings), VM-2025 (done, config restores).",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/data-revert-task-fields.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/data-revert-skill-rename.test.ts"
+   "packages/master/src/history/task-fields.test.ts",
+   "packages/master/src/history/skill-rename.test.ts"
   ],
   "paths": [
    "packages/master/src/history/service.ts",
@@ -1383,7 +1383,7 @@
   "verification": "I read the import, the conversion of old run instructions (`putRules` writes a new version over an existing prompt of the name) and the name check of the global controller's import, and ran the test: 2 cases fail, the control passes. Added a direct sibling: the import into the global controller's own project refuses a taken prompt name with 409, but rules made from old instructions pass that check and replace its rules. Objection tried: the note names the prompt (in the dry run too), but it does not say that the project already had one. The old text stays in the versions of the prompt, so P3 is right.",
   "where": "packages/master/src/projects/import.ts:165 (`import` skips only names that are in the archive, not names the project has); `importInternal` checks names at :290 and :335 (`checkClashes`), but only of rows in the archive. Written by packages/master/src/prompts/rules-migration.ts `putRules`.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/data-import-into-overwrites-rules.test.ts"
+   "packages/master/src/projects/import-old-rules-taken.test.ts"
   ],
   "fail": "Import into an existing project: rules prompt expected 'My project rules: never touch the billing code.', received 'Archived instructions.'\nImport into the global controller's project: the same, answer 201.",
   "reach": "An archive whose config still has the old run instructions (exported before VM-1735) is imported into a project with rules of its own, or into the global controller's project after somebody wrote rules for it.",
@@ -1416,7 +1416,7 @@
   "verification": "\n1. Read the health code and every place that closes this card: a success, and an integration that is disabled or removed. Nothing else does. Ran the repro on the real integration service with a fake provider: it fails as described, the control without a missing scope passes. Added the second outage as a test of its own. Lowered from 2 to 3: it takes a missing scope the owner leaves as it is plus an outage of two checks, and the card can be dismissed by hand.\n2. Read the health code and ran the repro on the real service with a fake channel: both tests fail as described. Main objection: API.md says that only a delivered send or a Test resolves the state \"while the last send failed\", and the code follows that to the letter. But the Test did resolve it here, and the later failed check has nothing to do with the old send. The second test, which I added, shows a false alarm that no text intends. Rare, so it stays at 3.",
   "dup_check": "\n1. `vibem task similar` over all tasks and the December bug list: closest are VM-2187 (done, added the missing-scope state) and VM-1351 (other cause). No open task.\n2. `vibem task similar` over all tasks and the December bug list: closest is VM-2188 (done, added the rule). No open task.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/integ-health-recovery.test.ts"
+   "packages/master/src/integrations/health-recovery.test.ts"
   ],
   "paths": [
    "packages/master/src/integrations/service.ts",
@@ -1440,7 +1440,7 @@
   "size": "S",
   "where": "packages/master/src/pipelines/executor.ts:985 (reveal asks the vault for exactly the name in the definition); :788 and :918 a run uses the pipeline version it was created with; packages/master/src/app.ts (rename source of pipelines) rewrites only the current version",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/integ-secret-rename-pipeline-run.test.ts"
+   "packages/master/test/pipeline-secret-rename.test.ts"
   ],
   "fail": "Three tests: a run that waits for approval, a rerun, a pipeline put back to its first version. AssertionError: expected { status: 'failed', …(1) } to deeply equal { status: 'succeeded', error: null }, error \"secret WEB_TOKEN not found\". The control, a new run after the rename, passes.",
   "reach": "1. A pipeline uses the secret WEB_TOKEN. A run of it waits for an approval, for its time window or for another run, or an earlier run has ended. 2. The owner renames the secret. The pipeline gets a new version with the new name. 3. The waiting run starts, or the owner reruns the earlier run, or puts the pipeline back to an older version. All of these use the old version, which still says WEB_TOKEN, and the vault is asked for exactly that name.",
@@ -1477,8 +1477,8 @@
   "verification": "\n1. I read the route guard, the confirmation service, the executor and the cards for owner-only calls, and ran the test: 2 cases fail, the control (the same stale condition without an approval) answers 409. Added a direct sibling that needs no special setting: an owner-only call of a controller becomes a card in its chat that stays open for 7 days, and Apply repeats it without the condition too (tested). Corrected: MCP tools do not send this condition; their `expected_version` is part of the body of bulk calls and does travel. The sender is the CLI option `--if-version` or a direct API call. Lowered to P3 for that reason: the condition is optional and rarely used, and only the same fields are overwritten.\n2. I read the confirmation service, the executor, the start and the stop of the master, and ran the test: it fails as claimed. The test had a stand-in for the execution; it now uses the real one: an approved move to another git provider that is slow to answer, a normal stop, a second master on the same database. That settles the open question: a normal stop does not wait for the call, so every restart or update during such a call gets here, not only a crash. Objection tried: the caller could wait or change the request; the CLI waits 2 minutes and then says the owner has not answered, and the same request is blocked with no end.",
   "dup_check": "\n1. grep of /tmp/hunt/bugs-dec.txt for if-match, version_conflict, confirm, approval; `vibem task similar \"approved call replays without If-Match\" --all`. Closest: VM-1270 (done, closed or expired confirmations), VM-1035 and VM-1767 (done, the features). Nothing about the header.\n2. grep of /tmp/hunt/bugs-dec.txt for confirm, approval; `vibem task similar \"confirmation stays running after a master restart\" --all`. Closest: VM-1270 (done, the same for `pending` when the card is closed or expires), VM-1277 (done, runs).",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rights-confirm-replay-drops-if-match.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/rights-confirm-running-after-restart.test.ts"
+   "packages/master/test/confirmations-if-match.test.ts",
+   "packages/master/test/confirmations-restart.test.ts"
   ],
   "paths": [
    "packages/master/src/confirmations/**",
@@ -1518,8 +1518,8 @@
   "verification": "\n1. Rewrote the repro to use the real runbook service and the real run service instead of a stub. The question opens, the answer is refused with the paused-project message, and the same steps in an active project start the session. Read the sibling for scheduled runbooks, which VM-2019 fixed; the device path was left out. Stays at 3: it needs a paused project and a device trigger, and there is a workaround.\n2. Rewrote the repro to go through the API of a real master: run the schedule, answer the question, then save an unrelated setting, save a setting of another project, or restart. All three lose the 24 hours; the earlier version called the recalculation directly. This service keeps no other state in memory. Stays at 3: it needs a postponed question and a change within a day, and the regular time still comes.",
   "dup_check": "\n1. `vibem task similar` over all tasks and the December bug list: VM-2019 (done) made the rule and fixed scheduled runbooks only. No open task.\n2. `vibem task similar` over all tasks and the December bug list: nothing on the postponed question; VM-2039 and VM-2019 (done) touch the same service. No open task.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-device-runbook-run-now-paused.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-snooze-lost.test.ts"
+   "packages/master/test/runbook-run-now-paused.test.ts",
+   "packages/master/test/schedule-snooze.test.ts"
   ],
   "paths": [
    "packages/master/src/runbooks/service.ts",
@@ -1660,7 +1660,7 @@
   "size": "S",
   "where": "packages/master/src/tasks/service.ts:3336 (reaches follows only depends_on), used by resolveDeps:3320; resolveParent:3351 (follows only parent_id); waitForDesign:1431 (adds the dependency without a check, called at :1356 and :1940)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-container-dependency-deadlock.test.ts"
+   "packages/master/src/tasks/waits-cycle.test.ts"
   ],
   "fail": "Four rows over the HTTP API, each: AssertionError: expected 'accepted, nothing can ever start: no actionable dev task: DEM-1 has open subtasks DEM-2 (ready); DEM-2 waits for DEM-1 (ready)' to match /^refused$|^accepted, a task can start$/\nRows: a new subtask that depends on its parent; a subtask that depends on a task waiting for the parent; PATCH parent_id of a task that depends on that parent; a design with for_task_id X and depends_on X.\nControl passes: a plain A<->B cycle answers 400.",
   "reach": "POST /projects/:id/tasks or PATCH /tasks/:id by the owner, a controller or a run that may file tasks, for example an agent that files a follow-up of a large task as its subtask and also names the task as a dependency. A parent with open subtasks is a container (VM-108): it is not given out and cannot go to review until they are done, so it waits for them as for a dependency. A read-only look at this installation found no such loop among its 2234 tasks, therefore priority 3.",
@@ -1688,7 +1688,7 @@
   "size": "S",
   "where": "packages/master/src/tasks/flaky-tests.ts:176-226 (report(): never looks at `row.quarantined`; `const named = linked ? undefined : this.openTaskNaming(...)` skips the search as soon as the record has any linked task, also a closed one)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-flaky-registry-files-again.test.ts"
+   "packages/master/test/flaky-tests.test.ts"
   ],
   "fail": "1. Quarantined, its task closed: AssertionError: expected { actions: [ 'task_reopened', 'task_noted', 'task_noted' ], open: [ 'Flaky test: …' ] } to deeply equal { actions: [ 'recorded', 'recorded', 'recorded' ], open: [] }\n2. The older task is done, a new one filed by hand names the test: AssertionError: expected { key: 'DEM-3', open: 2 } to deeply equal { key: 'DEM-2', open: 1 }\nControl passes: without an older task the hand-filed task is joined (task_noted).",
   "reach": "1. The owner quarantines a flaky test (Runs tab or `vibem test quarantine`), and its task is closed for that reason, as its acceptance allows. The gate goes on reporting the test by design, so the next pass on a rerun files a new bug, priority 2 and `ready`. 2. A flake that was fixed comes back, and a run files it by hand before the gate reports it. Both rows go over the HTTP API with run tokens.",
@@ -1715,7 +1715,7 @@
   "size": "S",
   "where": "packages/master/src/tasks/service.ts:2104 (doDelete: no call of steerHolders; setStatus, handBackOnTypeChange and doAct have one); route packages/master/src/api/tasks.ts:291 (deleteTask)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-delete-held-task-no-steer.test.ts"
+   "packages/master/src/tasks/owner-action-steer.test.ts"
   ],
   "fail": "AssertionError: the run goes on building the deleted task: expected [] to deeply equal [ <run id> ] (runs steered)\nAssertionError: expected [ <deleted task id> ] to deeply equal [] (task_ids of the queued run)\nControl passes: a cancel steers the running run ('Stop working on it') and takes the task from the queued one.",
   "reach": "The owner or a controller deletes a task (task page, board, `vibem task rm`) while a run works on it. The delete dialog and the route ask nothing about runs: the route goes straight to TaskService.delete. The only listener of `task.deleted` is the watcher of chat follow-ups.",
@@ -1742,7 +1742,7 @@
   "size": "S",
   "where": "packages/master/src/runs/service.ts:3980-3992 (startOomRetry: the first claimed task that is not done, cancelled or merged on review by this run)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-oom-retry-wrong-task.test.ts"
+   "packages/master/src/runs/oom-retry-task.test.ts"
   ],
   "fail": "AssertionError: the retry took the blocked task ALP-1 instead of ALP-2: expected [ <ALP-1> ] to deeply equal [ <ALP-2> ] (the same row for a task that waits for the owner)\nAssertionError, with a more urgent task ready: expected { killed: 'Second task, being worked on', othersGet: 'Second task, being worked on', retryGets: 'More urgent work' } to deeply equal { killed: …, othersGet: null, retryGets: 'Second task, being worked on' }\nControls pass: after a task merged on review (VM-2022) the retry is started for the killed task, gets it and keeps it from others.",
   "reach": "A dev run blocks its first task or leaves it waiting (`vibem task block`, a wait for the owner, a request to another project), takes the next one with `vibem next` and is killed for memory there. A run keeps its claim on a task it blocked, so that one stays the first of its tasks. `resources.oom_retry` is on by default. The repro seeds the states of the two tasks; the end of the run, the retry and `tasks/next` are the product code.",
@@ -1769,8 +1769,8 @@
   "size": "S",
   "where": "packages/master/src/scheduler/service.ts:602 (settleWaits ends every episode the pass did not touch) with :502 (`if (free <= 0) break;` leaves the remaining candidates untried); :922-933 (status() asks `reported`, which only a start clears (:511), before `full`); :999 (addStreams: `streamRefused` of a lane, the same while passes are skipped as `full`)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-placement-wait-ends-when-slots-fill.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-status-shows-old-refusal.test.ts"
+   "packages/master/src/scheduler/placement-wait.test.ts",
+   "packages/master/src/scheduler/service.test.ts"
   ],
   "fail": "The item: AssertionError: expected { status: 'resolved', context: 'Recovered after 17 min: the work no longer waits for a node.' } to deeply equal { status: 'open', context: null } (another project's run took the last slot; the task is still ready and fits no node), and expected [] to deeply equal [ 'Dev runs wait for a node in heavy' ] (80 minutes with a short run of the other project every ten: never raised)\nThe status, three hours after the node is ready again: expected 'dev run waits for a free slot (max_parallel_runs)', received 'dev run cannot start: no node can take the run: pi: cordoned' (the same for the lane of the project)\nControls pass: passes that find every slot taken before they start leave the item open; a project that was never refused shows the free slot as its reason.",
   "reach": "The item: the waiting project is tried after another one, because it has a lower priority (all projects have the same one until the owner changes it), because its last run is newer, or as a later lane of the same project. A run of the other one takes the last slot (`cluster.max_parallel_runs`, default 2) and the pass ends there. The status: any refused start (node cordoned, offline or full, usage limit) whose cause goes away while other runs fill the cluster; this needs no priority. Both repros run the real scheduler and placement.",
@@ -1825,7 +1825,7 @@
   "size": "S",
   "where": "packages/master/src/scheduler/service.ts:1466 (streakMs: `now - endOf(sorted[0])` looks only at the run started last, and the walk back over runs sorted by start breaks at the first gap, even when an older run spans it); used for `yields` (:382, :472) and yielding() (:1448)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-slice-forgets-older-active-run.test.ts"
+   "packages/master/src/scheduler/service.test.ts"
   ],
   "fail": "AssertionError: expected { streak: 0, started: [ 'big' ] } to deeply equal { streak: 21600000, started: [ 'small' ] } (a run of `big` active for 6 h, its second run ended 30 min ago, slice_hours 4, `small` waits)\nAssertionError: expected 3600000 to be 21600000 (a run active for 6 h, a short one that ended 4 h ago, a new one since 1 h: the stretch reads 1 h)\nControls pass: with the second run ended 5 min ago the streak is 6 h and `small` starts; without the short run in between the stretch is 6 h.",
   "reach": "A project with two or more runs at the same time and a second project that waits for a slot. The runs of the first differ in length, as they normally do: one goes on for hours, another ended more than ten minutes ago (the other project had that slot in between), or a new one started after such a gap. The scheduler asks for this number in every pass.",
@@ -1919,7 +1919,7 @@
   "priority": "3",
   "where": "packages/master/src/git/github-app.ts:124-134 (GitHubAppTokens.installationId keeps the id in this.installations for the life of the process); used by installationToken (:172), mint (:209) and describe (:140), none of which drops it on a 404. packages/master/src/extensions.ts:96 creates the adapter once at the start of the master, so nothing else clears it.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/hook-github-app-reinstalled.test.ts"
+   "packages/master/src/git/github-app-reinstalled.test.ts"
   ],
   "fail": "2 failed, 1 passed (the control: a master started after the reinstall).\nAssertionError: expected 'GitHub refused an installation token …' to be 'ghs_of_88' (:52)\nAssertionError: expected 'the GitHub App has no installation 77' to be '88' (:58, the integration's Test)",
   "reach": "1. A GitHub integration that signs in as an App (or has an App for per-run tokens) without the optional 'App installation id'; the dialog says 'empty = looked up from the owner'. The id is looked up once. 2. The owner uninstalls the App from the organisation and installs it again, for example after a mistake. GitHub creates a new installation with an id of its own. Changing the App's repositories or permissions does not do this. 3. When the last token has run out, at most 55 minutes later, every request names the old installation and GitHub answers 404.",
@@ -1976,8 +1976,8 @@
   "size": "S",
   "where": "packages/master/src/git/receive-pack.ts:310 findSecret, called by checkPush (:387): it tests the whole file against the patterns and never looks at the line. The other two scans drop marked lines (packages/master/src/git/mirror-scan.ts:34 hasAllowMarker, used at :322 for the merge scan and the mirror scan). The same check serves pushes of agents and of nodes (packages/master/src/git/read-proxy.ts:1155 servePush).",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/git-push-check-ignores-marker.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/git-push-check-ignores-marker-node.test.ts"
+   "packages/master/src/git/push-allow-marker.test.ts",
+   "packages/master/test/push-allow-marker-node.test.ts"
   ],
   "fail": "Push check: 1 failed, 1 passed (the control: an unmarked token is refused).\nAssertionError: expected [ Array(1) ] to deeply equal [] (received \"refused by the push checks: auth.test.ts: looks like a secret (rule github-token)\")\nThe node's push, a real git push against the real proxy: 1 failed, 1 passed (the control).\nAssertionError: expected { pushed: false, …(1) } to deeply equal { pushed: true, reason: undefined } (reason: \"refused by the push checks: auth.test.ts: looks like a secret (rule github-token)\")",
   "reach": "1. An agent writes a test with a fake token in the shape of a real one (a GitHub or AWS key, a JWT, a private key) and adds the comment `secret-scan: allow (fake)`, as the platform's run prompt says. 2. Its `git push` is refused, and so is every later push of the branch, because the commit stays in it. 3. In a project on a GitHub App or with an SSH remote `vibem run push` and the push after the run go through the same check and are refused as well. With other git access the node pushes directly and is not checked.",
@@ -2004,7 +2004,7 @@
   "priority": "3",
   "where": "packages/master/src/git/provider-sync.ts:404 (syncPull sets the link to closed), :289 (a pass lists open links only) and :237-246 (candidates: a repo without an open link is not looked at); nothing sets a pull request's link back to open. By reading only: packages/master/src/runs/merge.ts:1526-1529 takes a link up again by its number and leaves it closed as well.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/hook-pr-reopened-ignored.test.ts"
+   "packages/master/src/git/provider-sync-reopened.test.ts"
   ],
   "fail": "1 failed, 1 passed (the control: merged without the detour).\nAssertionError: expected 'closed' to be 'merged' (:70)",
   "reach": "1. A repo works with pull requests; a run has opened one and its task waits for it. 2. Somebody closes the pull request and opens it again, for example to start its checks again, and a sync runs in between: about two seconds after the webhook of the close, or at the next poll. 3. The task has gone back to ready and the link is closed for good. The sync looks at open links only, also when the webhook of the reopening starts it. 4. The pull request is merged.",
@@ -2134,7 +2134,8 @@
   "priority": "3",
   "where": "packages/master/src/integrations/service.ts:442: the resolver of external secrets looks the integration up by its current name only (`repo.byName`), while find() (:530) also follows former names; patch() (:1027-1054) renames without touching the references. The same lookup in checkExternalRef() (:821) and packages/master/src/pipelines/service.ts:368",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/pipe-secrets-integration-rename-breaks-refs.test.ts"
+   "packages/master/src/integrations/external-ref-rename.test.ts",
+   "packages/master/test/integration-rename-refs.test.ts"
   ],
   "fail": "3 of 4 tests fail after renaming `vault-main` to `vault-corp`:\n- the Test of an integration whose credential is `vault-main:secret/app/hub#token`: expected { ok: true, error: null }, received ok false, 'no integration named vault-main'\n- reading the stored reference: expected 'hub-token-from-vault-0001', received the same message\n- the check at save of a kept reference: expected null, received the same message\nControl passes: the integration is still found by its old name, and the reference with the new name works.",
   "reach": "1. The owner uses HashiCorp Vault as a secrets integration; credentials, pipelines, MCP servers and node variables name it, for example `vault-main:kv/app#token`. 2. The owner renames the integration (Integrations page, Edit, or PATCH /integrations/vault-main). The dialog says 'the old name keeps resolving for a while', and the answer is 200 without a warning.",
@@ -2190,7 +2191,7 @@
   "priority": "3",
   "where": "packages/master/src/integrations/mcp-proxy.ts: `readOnly` (:100) is only in memory and is filled by filterTools() (:465) from the tool lists that pass the proxy; toolAllowed() (:218) refuses every tool that is not in it unless write tools are on",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/pipe-mcp-proxy-tools-lost-after-restart.test.ts"
+   "packages/master/src/integrations/mcp-proxy.test.ts"
   ],
   "fail": "AssertionError: expected '{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"tool search_issues is not available through integration hub\"}}' to contain 'called search_issues'\nControl passes: after another run has listed the tools, the same call works again.",
   "reach": "1. An integration has 'MCP for agents' on, without write tools (the default). 2. A run or a chat uses it: its client listed the tools when it started. 3. The master restarts, for example for an update; runs and chats on the nodes go on. 4. The next tool call meets a master that has not seen a tool list yet, so it knows no tool as read-only and refuses it. The client does not notice the restart: the server's own session is still valid and the proxy offers no stream that could break (GET answers 405).",
@@ -2247,7 +2248,7 @@
   "priority": "3",
   "where": "packages/node/src/node-exec.ts:175 (LineSink.write(): `part.toString('utf8')` on each piece as it comes from the pipe; also used by packages/node/src/test-machines.ts:355 for commands in test machines). Same pattern: packages/node/src/probe/client.ts:333 (commands of the provisioning probe, tested). By reading only: packages/node/src/images.ts:427 and packages/node/src/docker/engine.ts:280 (log lines of image builds), packages/node/src/host/runtime.ts:76 and :832, packages/node/src/host/darwin.ts:94 and :432 (short system commands)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nrt-node-exec-utf8-split.test.ts"
+   "packages/node/src/output-utf8.test.ts"
   ],
   "fail": "3 failed, 1 passed (the control: a line that comes in one piece)\nA real command that prints 60000 three-byte letters (180 KB), on a node and through the probe: expected { length: 60000, broken: 0 }, received { length: 60005, broken: 8 }\nA character cut by hand between two pieces: expected '世界', received '\\ufffd\\ufffd界'",
   "reach": "The owner or the global controller runs a command on a node (`vibem node exec`), in a test machine, or through the provisioning probe. The command prints a lot of text with characters outside plain English: letters with accents, Asian scripts, emoji, the lines of drawn tables. The text arrives in pieces, of at most 64 KB and often of 4 KB, that end anywhere. When a character of two to four bytes lies across such an end, each half is decoded on its own.",
@@ -2406,8 +2407,7 @@
   "priority": "2",
   "where": "packages/master/src/runs/service.ts: resumeLimited and resumeHold/resumeRoom (they check the budget hold and free slots only); packages/master/src/runs/limit-resume.ts tick (asks only whether the node is connected); packages/master/src/projects/trash.ts (LIVE_RUN_STATUSES has no `idle`, so delete does not refuse because of a kept run); packages/master/src/projects/service.ts act (archive and done do not look at runs); packages/master/src/nodes/service.ts drain/activeRuns (kept runs are not counted)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/mdl-kept-run-resumes-in-archived-project.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/plc-kept-run-resumes-on-drained-node.test.ts"
+   "packages/master/src/runs/limit-kept-closed.test.ts"
   ],
   "fail": "Archive, done, delete: AssertionError: expected [ <run id> ] to deeply equal [] (the master told the node to resume the run).\nDrained node, status `cordoned (drain)`: AssertionError: a run started on the drained node, now starting: expected [ <run id> ] to deeply equal [].\nThe controls pass: in an active project on a ready node the same run is meant to resume.",
   "reach": "1. A dev, test or merge run hits the usage limit of its account after more than 5 minutes of work. It is kept idle on its node, for up to 36 hours. 2a. The owner archives the project, sets it to done or deletes it. All three are accepted and the run stays idle. 2b. Or the owner drains the node, for maintenance or an update. The drain does not count the idle run, so the node reads as drained and empty. 3. The limit resets, or another account becomes usable. The check that runs every minute resumes the run. The tests use the real app, its routes and that check; only the node is a stand-in.",
@@ -2465,7 +2465,7 @@
   "priority": "3",
   "where": "packages/node/src/provider-sessions.ts:63 (pruneProviderSessions looks only in <accounts>/<the run's present account id>/<provider>); packages/node/src/session-copy.ts:33 (a move copies the files and leaves the old ones); packages/node/src/runs.ts:1766 (accountKey: runs also use <accounts>/<account name>/); packages/master/src/transcripts/retention.ts:107 (sends the present account only)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/mdl-moved-session-never-pruned.test.ts"
+   "packages/node/src/provider-sessions.test.ts"
   ],
   "fail": "3 failed, 1 passed (the control: a session that stayed in <accounts>/<id>/ is deleted)\nClaude and Codex session moved from account A to B, then cleaned up: files left, expected none, received the conversation in A's folder\nsession in <accounts>/<name>/: expected none, received the conversation\nIn all three the node reports the run as cleaned up.",
   "reach": "**Moved session.** 1. A run hits the usage limit of account A and keeps its session. 2. It is resumed on account B. The node copies the conversation into B's folder and leaves the one in A's folder (VM-1677). From now on the run belongs to B. 3. Later the daily cleanup removes the run's transcript, because it keeps only the newest 100 per mode. It asks the node to delete the session of account B. 4. The node deletes B's copy and reports success. The master forgets the session id, so nobody asks again.\n\n**Login made by hand.** A node also accepts an account folder with the account's name instead of its id (task 229), and runs use it. The cleanup looks only for the id, finds nothing and reports success.\n\nBoth need accounts that are logged in on the node. Sessions with a login from the vault live in the run's own folder and go with it.",
@@ -2756,9 +2756,8 @@
   "verification": "\n1. I read LiveAnswers.targets: its first line returns nobody for an item without a project, before it looks at who created it. No other listener tells the session. The global controller's prompt says to wait for the answer to a proposal filed with propose --global, and the CLI files that with no project. The test goes through the real inbox service and fails on its assertion; the control on a project passes. The live inbox has no such proposal yet, but the path fails every time, so priority 2 stays.\n2. I read LiveAnswers.targets: only running and idle sessions count, and nobody is told otherwise. The session itself would take the message, because input accepts a waking session since VM-172, so the filter is the only reason. Both tests fail on their assertions, the control passes, and the run.started event of the test has the shape dispatch.ts sends. Lowered from 2 to 3: controllers file few cards today (they ask in chat windows), and the second answer must come within seconds of the first.\n3. I read LiveAnswers.targets and its wiring in app.ts: it takes the newest open controller session of the internal project and never looks at the chat. An inbox card stores no run for a controller (run_id is null), so the card cannot name its chat either; the spec sends such cards to the main chat. The test fails on its assertion, the control passes. Lowered from 2 to 3: it needs several open chats, a card the global controller filed on a project, and a side chat whose session is the newest. In the live inbox there is one such card among about 140.",
   "dup_check": "\n1. vibem task similar \"live answer global controller chat\" --all, \"propose global answer\"; bugs-dec.txt (proposal, controller): no match.\n2. vibem task similar \"live answer controller sleeping second answer lost\", \"answers in a row controller starting not delivered\" --all: VM-2018 (follow-ups), VM-2045 (diagnoses), VM-659 (limit), VM-2226 (cannot wake) are other senders or states; bugs-dec.txt (answer, starting): no match.\n3. vibem task similar \"live answer global controller chat\" --all; bugs-dec.txt (chat, controller): nothing about answers and chats. VM-141 built live answers, VM-2120 the chats.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-global-item-answer-not-told.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-live-answer-while-starting.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-live-answer-wrong-chat.test.ts"
+   "packages/master/src/inbox/live-answers.test.ts",
+   "packages/master/src/inbox/live-answers-controller.test.ts"
   ],
   "paths": [
    "packages/master/src/inbox/live-answers.ts",
@@ -2816,7 +2815,7 @@
   "size": "S",
   "where": "packages/master/src/app.ts:4668-4678 (discussWith for owner checks), :4753 (design reviews), :4856 (run requests), :3027 (guard holds): controllerSend without hold_if_unavailable; packages/master/src/runs/service.ts:3183-3187 (409 controller_starting)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-owner-check-handed-back-while-starting.test.ts"
+   "packages/master/src/inbox/controller-starting.test.ts"
   ],
   "fail": "3 failed | 1 passed (control: one check alone). Two owner checks at once: the second one is { by: null, sent: 0 } instead of { by: 'controller:<project>', sent: 1 }: handed back to the owner, never sent. The same for one check while a sleeping session wakes. Two run requests: routed_to [ 'controller', 'owner' ].",
   "reach": "1. No session of the project controller runs, or it sleeps. 2. Any message starts or wakes it: it is 'queued' or 'starting' until the node reports it, normally seconds, minutes on a busy node. 3. In this time a run sends a check with vibem task wait-owner, or asks its controller with vibem request, or a guard pauses a run and asks the controller. Test runs often do several of these in a row: the first one starts the session, the second one meets it starting. 4. controllerSend answers 409 controller_starting; sendToController hands the check back (\"the Controller could not take it (the controller session is queued; send the message once it runs)\"), a request gets \"Owner: please decide\".",
@@ -3733,8 +3732,7 @@
   "verification": "\n1. I followed the update block and every way the new install.sh can fail before `compose up`; nothing checks whether the container was replaced. The repro runs the real install.sh with a stand-in for docker: after a failed `compose pull` the events are stop and restore, where none are expected. Two controls pass (a good update; a version that starts and is unhealthy is rolled back with the backup). Corrected: the replaced data is set aside, not destroyed. The build case is by reading. A disk with less than 5 GB free does not get this far: the same check stops the rollback too and the master stays as it is.\n2. I read the update block: the rollback has no local copy of the old files, and the installed version comes from .env alone, which is written before the images are there. The repro runs the real install.sh; after a lost network the second try prints \"Already on v1.1.0\" while v1.0.0 runs. I looked for the same cause elsewhere and found the pruned nightly (scripts/prune-nightlies.sh deletes release and tag, the images stay); I added a test for it, which ends with exit code 2 and the broken version. The control passes. The first failure is reported with exit code 2, so the owner knows that something went wrong; the misleading part is the retry.",
   "dup_check": "\n1. bugs-dec.txt (install, update, rollback), findings.json, `vibem task similar`; closest VM-1485 (introduced --update, done), VM-1395 (pipeline self-update, removed since)\n2. bugs-dec.txt (install, update), findings.json, `vibem task similar`; closest VM-1485, VM-2238 (re-run without --port), rel-update-failed-pull-restores-backup (same block, other cause)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-failed-pull-restores-backup.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-offline-stuck-already-on.test.ts"
+   "scripts/install-update-rollback.test.mjs"
   ],
   "paths": [
    "install.sh",
@@ -3786,7 +3784,7 @@
   "priority": "2",
   "where": "install.sh:324 (without --version the target is GitHub's newest stable release) with :567-570 (Docker) and :348 (native): only equality with the installed version is tested. `ver_gt` (:222) exists but is used for nodes only. packages/master/src/admin.ts:120 and openAdminDb: `vibem-master backup` refuses a database with unknown migrations",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-nightly-downgrades.test.ts"
+   "scripts/install-update-older.test.mjs"
   ],
   "fail": "AssertionError: expected { runs: 'v0.6.0', out: '→ v0.6.0' } to deeply equal { runs: '0.6.1-nightly.20261221', out: null }\nNative: expected 'self-update --to …/vibemachine-0.6.0-linux-amd64.tar.gz …' to be ''",
   "reach": "1. An install that went to a nightly or release candidate (`--update --channel prerelease`, `--update --version nightly`, both documented). 2. Later the owner runs the short documented line `curl … | sudo sh -s -- --update` (docs/INSTALL.md, docs/OPERATIONS.md \"The short way\"). 3. The target is the newest stable release. Until the next release comes out it is older than the nightly. 4. The script prints \"0.6.1-nightly.20261221 → v0.6.0\" and \"Updated\", exit code 0. The line in the Updates inbox item is safe, it names the version.",
@@ -3816,7 +3814,7 @@
   "priority": "2",
   "where": "packages/master/src/registry/of-row.ts:96-107 (registryOfRow: any provider other than vibemachine, gitea and gitlab needs `row.url` and reads only `settings.namespace`); packages/master/src/registry/service.ts:245-246 (locate: no namespace / no username is a 409) and :284 (facetAt picks the adapter by the host name through registryProviderFor, not by the row's provider)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/chan-registry-rows-without-url-unusable.test.ts"
+   "packages/master/test/registry-row-providers.test.ts"
   ],
   "fail": "Four tests fail, the control (an `oci` row for ghcr.io with a namespace) passes.\nghcr and dockerhub: AssertionError: expected 'incomplete: the integration reg is no container registry with an address (Integrations › reg)' to match /^node_unavailable: /\nharbor with settings.project: AssertionError: expected 'incomplete: the registry integration has no namespace' to match /^node_unavailable: /\nharbor on registry.example.com with settings.namespace: AssertionError: expected [ '/v2/_catalog' ] to deeply equal [ '/api/v2.0/projects/team/repositories' ]",
   "reach": "1. The owner adds a registry on Integrations › Registry: GitHub Container Registry or Docker Hub (the dialog has no URL field for them, both adapters say `needsUrl = false`), or Harbor with its URL and the `project` field the dialog offers first. 2. Test passes, because it talks to the adapter directly. 3. The owner picks it on Settings › Registry (or `vibem integration use <name> --role registry`); the check looks only at the kind, so it is accepted. 4. From then on RegistryService.effective/locate reads the row through registryOfRow, which wants a URL and `settings.namespace`, and throws 409 `incomplete`. The adapters' own rules (fixed host, `owner` / `project`, the login name as the default namespace) are never asked. 5. A Harbor that has `namespace` set too gets past this, but unless its host name contains \"harbor\" it is served by the plain `oci` adapter. A GitHub row (kinds git + registry, URL https://github.com) falls into the same branch: its host would be github.com, not ghcr.io (read, not tested).",
@@ -3952,7 +3950,7 @@
   "priority": "2",
   "where": "packages/master/src/push/channel-rows.ts:80-100 (channelView: ntfy keeps only server, topic and secret, not the auth method or user name; discord keeps no webhook_id; matrix keeps no room_id); used by packages/master/src/push/ntfy.ts:151-161 (config(): method `token`), push/discord.ts:77-87, push/matrix.ts:50-60, and by packages/master/src/inbox/master-down.ts:96 (the nodes' master-down alert: `Bearer <secret>`)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/chan-builtin-channel-ignores-row-config.test.ts"
+   "packages/master/src/push/channel-config.test.ts"
   ],
   "fail": "Two tests fail, the control (Discord with the whole webhook URL) passes. In both the Test of the same row passes first.\nntfy: AssertionError: expected 'ntfy answered 401: {\"error\":\"unauthorized\"}' to be 'delivered'\ndiscord: AssertionError: expected 'Discord is not set up: the secret must be a webhook URL (https://discord.com/api/webhooks/…) or a bot token with settings.channel_id' to be 'delivered'",
   "reach": "1. The owner adds ntfy on Integrations › Notifications with its URL, topic and a user name and password, the usual protection of a self-hosted ntfy; the dialog offers it, the adapter supports it. The name it suggests, `ntfy`, is the one of the built-in channel. 2. Test uses the row's own config (`Authorization: Basic`) and passes with the user's name. 3. A notification routed to `ntfy` does not go through that config: PushService calls NtfyChannel, which reads the row through channelView (server, topic, secret name) and builds a config with method `token`, so the password goes out as `Bearer <password>`. 4. The same row named `ntfy-phone` works, because IntegrationChannel uses the row's own config.",
@@ -4091,7 +4089,7 @@
   "priority": "2",
   "where": "packages/master/src/registry/cleanup.ts:146 (inventory: `const projects = only ? [only] : …`), used by the assignment at :182-189 (`bySlug.find(name.startsWith(slug + '-'))`); callers request() :345-360 (preview) and the job runner :418 (deletion)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/chan-project-cleanup-takes-other-projects-images.test.ts"
+   "packages/master/src/registry/cleanup.test.ts"
   ],
   "fail": "Two tests fail (the deletion job with keep 0, the preview of the 409 with keep 1), the control (usage over all projects assigns three versions to each) passes.\nAssertionError: expected { shop: [], shopApi: [] } to deeply equal { shop: [], shopApi: ['v1','v2','v3'] }",
   "reach": "1. Two projects share a registry and namespace (the normal global setting) and one slug is the start of the other: shop and shop-api. 2. The owner or a global controller runs `vibem registry cleanup --project shop --keep 0 --yes` or `--keep 1 --yes` (or POST /registry/cleanup with project). 3. The inventory holds only project shop, so `<ns>/shop-api-server` matches the prefix `shop-` and is cleaned with it. The web UI sends no project, so only the CLI, the API and MCP reach it.",
@@ -4223,7 +4221,7 @@
   "priority": "2",
   "where": "packages/node/src/workspace.ts:1712-1756 (assertPlainGitDir() / assertNoLinks(): any link below `.git` rejects the repo), called by importBranch() :1462 for commits(), push() and changedPaths()",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-hook-symlink-refuses-work.test.ts"
+   "packages/node/test/workspace-isolation.test.ts"
   ],
   "fail": "a linked hook does not keep the work of the run from being pushed: Expected \"pushed 1: the work of the run\", Received \"session repo /nodes/demo/sessions/RUN1/ws/.git rejected: hooks/pre-commit is not a regular file or directory\"",
   "reach": "1. The agent runs the project's setup (`make setup`, an npm `prepare` or `postinstall` script, `scripts/install-hooks.sh`) and that links the hooks from the repo into `.git/hooks`. 2. The agent commits and ends. 3. RunExecutor.postRun() calls commits(), importBranch() checks the session's `.git` and throws. 4. The branch is neither listed nor pushed; the run ends with only a git error, and the session folder is removed (VM-2283). `vibem run push` and the push of `vibem task review` go through the same check. The sibling refusal of an `[include]` in `.git/config` hits projects that tell developers to run `git config --local include.path ../.gitconfig`; that one was decided in task 338, but it costs the run its work in the same way.",
@@ -4249,7 +4247,7 @@
   "priority": "2",
   "where": "packages/node/src/workspace.ts:1220-1280 (push(): hooks off, no `git lfs push`, no check for pointers), :1290-1350 (checkPushedFiles() sees a pointer as a small file); release() then removes `<session>/ws/.git/lfs/objects`",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-lfs-content-lost.test.ts"
+   "packages/node/src/workspace-lfs.test.ts"
   ],
   "fail": "the node's push after the run does not lose the contents: expected [ 'the contents are on the remote', 'refused with a reason' ] to include 'only the pointer is on the remote, the contents are gone'",
   "reach": "1. A project keeps large files in Git LFS and its runs have git-lfs (VibeMachine's own tool catalog offers it, or the project's image) with its filter set up. 2. The agent adds or changes such a file: the commit holds a pointer, the contents lie in the session's `.git/lfs/objects`. 3. The run ends; the node imports the branch into its staging repo and pushes it with core.hooksPath=/dev/null, so the pre-push hook of git-lfs, which uploads the contents, never runs. 4. A server that does not check (the built-in one, Gitea) takes the branch, it is merged, and the session folder with the only copy of the contents is deleted. GitHub and GitLab refuse such a push, which ends in VM-2283.",
@@ -4403,7 +4401,7 @@
   "priority": "2",
   "where": "packages/node/src/host/runtime.ts, envFileLine() (about :288): a line break is written as backslash and n; used by start() for the unit's EnvironmentFile. packages/node/src/host/runtime.test.ts:130 asserts the wrong form.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-secret-newlines.test.ts"
+   "packages/node/src/host/runtime.test.ts"
   ],
   "fail": "a multi-line secret arrives with its line breaks: Expected \"-----BEGIN KEY-----⏎AAAA⏎BBBB…\", Received \"-----BEGIN KEY-----\\nAAAA\\nBBBB\\n…\" (one line with backslash-n)",
   "reach": "1. The vault holds a secret with several lines, for example an SSH key (a secret type of its own), and allows it to a project. 2. The project uses the host runtime on a Linux node. 3. The node writes the secrets of the run to a file that systemd reads (EnvironmentFile). It writes each line break as backslash and n. 4. Inside double quotes systemd turns only an escaped quote, backslash, backtick and dollar sign back; any other backslash stays. 5. The agent gets one long line with \"\\n\" in it.",
@@ -4430,7 +4428,7 @@
   "priority": "2",
   "where": "packages/node/src/runs.ts, execute() (about :3958): waits for the setup script without the run's stop signal and before the session's handle exists; stop() (about :2633) then only sets that signal and answers \"delivered\"; the time limit starts after the session has started (about :4083). packages/node/src/host/setup.ts, HostSetups.ensure()/execute(): keeps the script's handle to itself, no time limit, one shared execution for all waiting runs.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-setup-cannot-be-stopped.test.ts"
+   "packages/node/src/run-host-setup-stop.test.ts"
   ],
   "fail": "a stop while the setup script hangs ends the run: expected [] to deeply equal [ 'stopped' ]",
   "reach": "1. The owner sets a host setup script or a root setup script, or the repo has `.vibemachine/setup.sh` (which agents write). 2. The script waits for ever: a tool asks a question, a download has no timeout, a server starts in the foreground. 3. The run stays in the step \"tools\". Stop and Kill reach the node, which finds no session to stop and answers yes; the master notes the request and waits for an end that never comes. 4. The time limit of the run is not running yet. 5. Every later host run of the project with the same script joins the same execution and hangs too. The root script is shared by all projects of the node.",
@@ -4468,9 +4466,8 @@
   "verification": "\n1. I read start(), adopt(), attach() and the code of the node that finishes a run, and looked for a second check: there is none, one empty answer is enough, and exit code 0 without any result of the agent counts as success. I added a second test with the real run executor: one failed call gives \"succeeded: agent finished\", a push of the branch and the release of the folder; after that a stop finds no run and the agent lives on. The master merges the branch of every succeeded run (MERGED_OUTCOMES in runs/merge.ts). That such calls fail is backed: the installed systemctl 252 prints nothing and exits with 1 when it cannot reach systemd, exactly what the test returns; Debian's package scripts for systemd and libc6 re-execute systemd on an update; and the source of systemctl says that a re-execution drops the connection. A live hit could not be tried here (no booted systemd)..\n2. The source of systemctl 249 lists only `--kill-who`, and the manual page of Ubuntu 22.04 has only that name and says \"If omitted, defaults to all\". An unknown option ends the installed systemctl with \"unrecognized option\", as the test assumes. I looked for a guard: the runtime check asks for no version, and the result of the call is dropped. The two calls in stop() are the only places with this option. The native install does not run on such systems, so priority 3 stays. Same function and same missing check as the failed status call, so both go into one task.",
   "dup_check": "\n1. vibem task similar --all, grep systemctl/host in bugs-dec.txt, findings.json. Closest: VM-2285 (a reboot makes the unit really disappear; its fix would still leave the agent running and delete its folder here).\n2. grep systemd/Ubuntu in bugs-dec.txt; vibem task similar --all. Closest: VM-714 (the start on the same systemd versions; the stop was not looked at). Was lead 9 of node-notes.md.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-failed-status-call-ends-run.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-failed-status-call-ends-run-node.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-stop-ignored-old-systemd.test.ts"
+   "packages/node/src/host/runtime.test.ts",
+   "packages/node/src/run-status-call-host.test.ts"
   ],
   "paths": [
    "packages/node/src/host/runtime.ts",
@@ -4610,7 +4607,7 @@
   "priority": "2",
   "where": "packages/master/src/pipelines/triggers.ts:203 tick(), :133 onEvent(), :258 webhook() (all through fire(), :155) and packages/master/src/pipelines/executor.ts:551 tickWindows(): they check only the pipeline's own `enabled`, never the status of its project; execute() (:843) does not check it either. Archiving or trashing a project does not touch its pipelines (nothing in projects/ or on the project.archived/project.deleted events does)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/step-archived-project-pipeline-fires.test.ts"
+   "packages/master/src/pipelines/closed-project.test.ts"
   ],
   "fail": "a cron trigger starts no run in a project that is archived: AssertionError: expected [ 'queued' ] to deeply equal []\nthe same for a project that is deleted (in the trash)\na run waiting for its window does not start once the project is archived: expected [ 'queued' ] to not deeply equal [ 'queued' ]\nThe control passes: an active project's trigger fires.",
   "reach": "1. A project has a pipeline with a schedule (a nightly deploy or backup), a webhook, or a trigger on pushes or CI runs of its repo. 2. The owner archives the project, or deletes it (7 days in the trash by default). Neither step touches the pipelines. 3. Every 30 s the master looks at the enabled pipelines of all projects and starts what is due, without looking at the project's status. A webhook, a push event and a waiting run whose window opens take the same path. 4. The run's steps are carried out on a node, over SSH, Docker or Kubernetes. Only a step that starts an agent is refused, because starting a run checks the project.",
@@ -4639,7 +4636,7 @@
   "priority": "2",
   "where": "packages/master/src/runs/service.ts:2135 input() (the wakeBlocker check has no takeover exception), :3758 wakeElsewhere(), :3843 continueLost(): every run that is not a controller is replaced by a session of mode `chat`",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/step-takeover-message-ends-run.test.ts"
+   "packages/master/src/runs/service.test.ts"
   ],
   "fail": "its account is at the usage limit: AssertionError: expected { status: 'stopped', worktree_dropped: true, started: [ 'chat' ] } to deeply equal { status: 'idle', worktree_dropped: false, started: [] }\nits node is disconnected for a moment: expected { status: 'stopped', started: [ 'chat' ] } to deeply equal { status: 'idle', started: [] }\nThe control passes: with account and node available the same session resumes.",
   "reach": "1. The owner takes over a running dev, test or merge run. It goes idle; its session and working copy stay on the node. 2. Its account reaches the usage limit or is switched off, or its node is draining or not connected, as during every node update. 3. Another account or node could start a chat. 4. The owner writes the next message in the run page's box, which says \"your message resumes it\". The master finds the obstacle, ends the taken-over run as stopped (\"refreshed\"), tells the node to drop the kept session, and starts a new chat elsewhere with the message.",
@@ -4800,7 +4797,7 @@
   "priority": "2",
   "where": "packages/master/src/nodes/service.ts onMessage(), `run.event`: when ingest() throws, the whole batch is acknowledged and dropped (VM-630). packages/master/src/transcripts/service.ts ingest(): `if (e.seq !== last + 1) break`: the store still waits for the first entry of the dropped batch and refuses everything after it",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/repo-transcript-stops-after-full-disk.test.ts"
+   "packages/master/src/nodes/transcript-gap.test.ts"
   ],
   "fail": "goes on after the disk of the master was full for a moment: expected [ 'before' ] to deeply equal ArrayContaining [ 'before', 'after 1', 'after 2' ]\ngoes on after a power loss of the master that took the last acknowledged line: the same\nBoth controls (no failed write; an ordinary restart) pass.",
   "reach": "Every entry of a transcript has a number, and the master stores only the one that follows the last. Way 1: the master's disk is full for a moment and one append fails. The master tells the node that it has the batch, although it stored nothing, so that one bad entry cannot block the connection. The node deletes the batch. The next entry no longer follows the last stored one and is refused, and so is every later one, also after a restart. Way 2: the master's machine loses power. Transcript lines are not forced to disk, so the last seconds are gone, but they were acknowledged. Sessions on other nodes go on, and their next entries are refused in the same way.",
@@ -5032,8 +5029,7 @@
   "verification": "\n1. Read by a second reader: the list function returns the project rules and the global ones, as its own comment says, and this caller does not filter, while it does filter MCP servers by project. The repro fails for a global rule; the control (a rule of one project holds that project only) passes.\n2. Read by a second reader: neither the loop over MCP servers nor the one over automations looks at the enabled switch. The repro fails for both; the control passes.",
   "dup_check": "See the task.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-global-automation-secret-holds-all.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-disabled-needs-secrets.test.ts"
+   "packages/master/test/project-secret-needs.test.ts"
   ],
   "paths": [
    "packages/master/src/projects/secret-needs.ts",
@@ -5228,8 +5224,8 @@
   "verification": "\n1. Read the store, its HTTP layer, the cleanup job, SPEC 17.40 and VM-292/VM-317. Nothing else removes an untagged manifest: no sweep, no other job, and deleting the index does not touch its images. No document says that untagged manifests are kept on purpose. The repro pushes over the real `/v2/` routes and runs the real job; the control (one tag per image) is freed, both other cases are not. I corrected the reach (the SPEC's own build recipe is not affected) and the impact (the Usage page does show the store's total). VM-2262 (which version is deleted) is another cause.\n2. Read the store and all upload and blob routes: nothing renews the state file or the link, and the cleanup job does not wait for running pushes. Docker sends a layer in one request, so the state file keeps the start time during the whole upload, as in the test. Both cases fail with the claimed errors, the control (50 minutes) passes. I checked in the code that a second push works, because the registry then says the layer is missing, and lowered the impact accordingly. No duplicate.",
   "dup_check": "\n1. bugs-dec.txt for registry, cleanup, untagged, garbage; findings.json: VM-2262 (cleanup deletes the newest index image) and VM-2403 (cleanup of another project) are about which version is chosen, not about freed disk. The prov notes had it as an unproven lead.\n2. bugs-dec.txt and findings.json for upload, registry, cleanup: nothing on this. The prov notes had case 1 as an unproven lead.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-registry-cleanup-frees-nothing.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-registry-cleanup-breaks-long-push.test.ts"
+   "packages/master/test/builtin-registry.test.ts",
+   "packages/master/src/registry/builtin/store.test.ts"
   ],
   "paths": [
    "packages/master/src/registry/builtin/store.ts",
@@ -5735,7 +5731,7 @@
   "priority": "2",
   "where": "packages/master/src/git/github.ts checksOf() (:1164): `check-runs?…&per_page=100` with `allow: [403, 404]`; an answer that is not 200 becomes an empty list, only both lists refused is an error, and there is no second page (`total_count` is not read). packages/master/src/pipelines/targets/git.ts:707 verdict(): no checks = green",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-check-ci-green-when-checks-unreadable.test.ts"
+   "packages/master/src/git/github.test.ts"
   ],
   "fail": "2 failed, 1 passed (control: a failed check run on the first page fails the step, a green one passes)\n- check runs answered with 403, no commit statuses: expected exit_code 1, received 0 (\"no checks reported\")\n- 100 green check runs and a failed 101st: expected exit_code 1, received 0 (\"100 checks green\")",
   "reach": "1. A pipeline checks CI with check_ci (without a check name) and then merges or tags, as the project's own release pipeline does. 2. The GitHub token or App may read commit statuses but not check runs. GitHub Actions reports only as check runs. 3. GitHub answers 403 for the check runs and an empty list for the statuses. The provider turns the 403 into 'no check runs' and says nothing. 4. 'No checks reported' counts as green, so the step passes. Second way: the commit has more than 100 check runs (a big test matrix; with `check` all reruns count too) and the failed one is not on the first page, the only one that is read.",
@@ -5802,8 +5798,8 @@
   "verification": "\n1. Read: the script, the entrypoint, both installers, the join and remove code and the provisioning skill. The repro runs the real script and the real entrypoint with stand-ins for docker and node; it fails as claimed, and the control with an empty volume joins. I looked for a reason to keep the old identity: provisioning refuses a name that a node already has, so its join always means a new node, and nothing in the step, the probe or the skill looks at node.json. The provisioning agent could find the cause in the container's log, but no text tells it. P2 is right: not frequent, but it fails every time and needs work as root on the machine. The Docker install.sh has the same defect; I added it.\n2. Read: bootstrapUrl() and its two callers, the dialog, the CLI, the proxy's Caddyfile and INSTALL.md section 7. The proxy passes the browser's host name on, and that name is not a loopback address, so it is taken without a warning although VIBEM_RUN_MASTER_URL is set. The repro asks a real master through a trusted proxy header and fails as claimed. Three controls pass, one of them with the node's real pin check against a certificate of another CA. VM-201 and VM-408 repaired the same line for loopback only. P3 is right: it hits everybody who adds a node through the proxy, but the address in the line can be corrected by hand, and opening VibeMachine on VIBEM_PORT gives a good line. The bootstrap line's failure is read, not run.",
   "dup_check": "\n1. bugs-dec.txt: join again, rejoin, node.json, provision; vibem task similar --all with two wordings. Closest: VM-2457 (open; the removed node's false alarm from the same machine) and VM-2434 (open; a machine being added loses its connection): other causes.\n2. bugs-dec.txt: proxy, join, bootstrap; `vibem task similar \"Node join line created through the TLS proxy uses the proxy's address and fails with ca_mismatch\"`: nothing on it. VM-201 and VM-408 handle the loopback case only.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-reprovision-keeps-old-node.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-join-line-behind-proxy.test.ts"
+   "packages/master/src/nodes/rejoin.test.ts",
+   "packages/master/test/join-line-proxy.test.ts"
   ],
   "paths": [
    "packages/master/src/nodes/provision-agent.ts",
@@ -6072,7 +6068,7 @@
   "priority": "2",
   "where": "packages/node/src/workspace.ts prepareInRun() (`if (state) continue` skips the clone of the new repo), writeSessionConfig() (`git -C <missing folder> config remote.origin.pushurl`), prepareSession() (a repo cloned at a resume is not written to state.json, so the next resume runs `git remote add origin` in it again); packages/master/src/runs/dispatch.ts resume() sends the project's repos of today",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/salv-resume-after-repo-added.test.ts"
+   "packages/node/src/workspace-kept-repos.test.ts"
   ],
   "fail": "a session whose run cloned the repos resumes after a repo was added to the project\nAssertionError: expected 'git config failed: fatal: cannot change to .../sessions/CHAT1/ws/api: No such file or directory' to be null\na session whose repos the node cloned resumes twice after a repo was added to the project\nAssertionError: expected [ null, 'git remote failed: error: remote origin already exists.' ] to deeply equal [ null, null ]",
   "reach": "1. A chat, a controller or a run kept on a limit sleeps. 2. Somebody adds a code repo to the project (Project > Repos, `vibem repo add`, a controller creating one for a new service). 3. The next message wakes the session: the master sends all repos of today, the node finds a session state without the new one. Runs clone their repos in their own container by default, so the first wake-up fails; where the node clones them, the second.",
@@ -6133,7 +6129,7 @@
   "priority": "2",
   "where": "packages/master/src/pipelines/targets/node.ts:91-92 `commits`: the commits the first node step checked out live in memory only, keyed by the pipeline run's id (read in runOnNode, written after a step, deleted in cleanup()). packages/master/src/pipelines/executor.ts:628-680 rerun() copies trigger, vars and steps, no commits; the run record has no field for them; :817-835 the resume after a restart has none either",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-pipeline-rerun-other-commits.test.ts"
+   "packages/master/test/pipeline-rerun-commits.test.ts"
   ],
   "fail": "2 failed, 1 passed (control: the branch moves during a run, its later step stays on the first step's commit)\nrerun: expected [build aaaa, deploy aaaa, deploy aaaa], received [build aaaa, deploy aaaa, deploy bbbb]\nresumed after a restart: expected [2 checks, build aaaa, deploy aaaa], received [2 checks, build aaaa, deploy bbbb]",
   "reach": "1. A pipeline has node steps such as build, test, deploy, and its trigger does not name a commit for the repo: started by hand or by a schedule, or a project with several repos (a merge names the commit of one repo only). 2. build and test pass on commit A; deploy fails, for example because the target is down. 3. Meanwhile runs merge B into the branch. 4. The owner presses Rerun, which starts at the failed step by default. Or: the master restarts during a step marked `resume_after_restart`, and a later step runs on another node than the build (on the same node the kept checkout is still A).",
@@ -6496,8 +6492,7 @@
   "priority": "2",
   "where": "packages/master/src/inbox/stale.ts:46-67 (`staleReason`: closed tasks, `answeredTwin`), applied by packages/master/src/inbox/service.ts:244 `sweepStale` to every open question and decision, also those the master files itself: packages/master/src/schedules/service.ts (`runbook()`, same title each fire), packages/master/src/runbooks/service.ts (`fire()`), packages/master/src/projects/pause-points.ts:250 (`fire()`, linked to the tasks the point waited for)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/apix-runbook-question-goes-stale.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/apix-pause-question-goes-stale.test.ts"
+   "packages/master/test/inbox-own-questions.test.ts"
   ],
   "fail": "Runbook: the second question is `resolved` 61 minutes after it was asked, thread \"Resolved as stale: the same question was answered in ...\" (after `skip` and after `snooze`). Pause point: the first question is `resolved` with \"SHO-1 is done\" and the second one after a cycle as a repeated question, while the project is still `paused`. Controls (first runbook question, first cycle pause without tasks) stay open.",
   "reach": "Default settings (`inbox.stale: auto`, 60 minutes). 1. A runbook schedule that asks first (the default). The owner answers the first question; from the second week on each question is closed an hour after it is filed. 2. `Pause after this` on a task: its question is linked to that task, done by then, so it is stale from the first minute. 3. `Pause after cycle` used a second time.",
@@ -6748,7 +6743,7 @@
   "evidence": "none",
   "regression_of": "",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/apix-review-text-approves.test.ts"
+   "packages/master/test/owner-review-answer.test.ts"
   ],
   "verdict": "confirmed",
   "verification": "I ran the test: both ways to answer with a text alone mark the task done, with no attempt counted and the text nowhere on the task; the control with Reject and the same text passes. I read the code that applies the answer: a text without an option counts as the card's default, and both places that create the card set Approve as that default. The comment above that line and docs/API.md both say that anything but Approve sends the task back. Objections tried: the web page itself sends a note only together with a button, so an owner who types there is safe; the command line and the API accept a text alone, and the Apply button of a suggestion sends only the text when the suggestion names no option. The Telegram channel already refuses such a reply with a comment naming this very effect, so it is not wanted. Design reviews and owner checks in the same function read a text alone as a refusal. No task describes it."

@@ -4,7 +4,7 @@
  * files the card in that session's chat — the exact call, the session's why and a diff — and names it in the 403
  * (`details.owner_action_request`). On Apply the master runs the call once with the owner's credentials and the session
  * gets the result as a message (ChatRequests `applyOwnerAction`); Reject sends the reason. One card per call: the same
- * call (method, path, body) while its card is pending answers that card again. The session's CLI (`--why`, its
+ * call (method, path, body, `If-Match`) while its card is pending answers that card again. The session's CLI (`--why`, its
  * command line) and `vibem-mcp` (a tool's `why`) say what the owner reads through the `x-vibem-call-context` header.
  *
  * Not offered: refused kinds, credentials and danger switches (`owner_action: false` in the details), reads, callers
@@ -20,7 +20,7 @@ import {
   type JsonObject,
 } from '@vibem/shared';
 import type { Principal } from '../auth/routes.js';
-import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
+import { sessionRunId, TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { ChatRequests } from './chat-requests.js';
 
@@ -30,6 +30,8 @@ export interface RefusedCall {
   method: string;
   path: string;
   body?: unknown;
+  /** The call's `If-Match` (VM-2297). */
+  if_match?: string;
   owner_action: boolean;
   actor?: string;
   /** Config keys or fields the refusal named (field-level refusals). */
@@ -40,15 +42,6 @@ export interface RefusedCall {
 export interface OwnerOnlyCardsDeps {
   repos: Pick<Repositories, 'runs' | 'chatRequests' | 'config' | 'projects'>;
   requests: Pick<ChatRequests, 'create'>;
-}
-
-/** The session run a token belongs to: a run token's run, a session controller token's (`name: run <id>`). */
-function sessionRunId(principal: Principal | null): string | undefined {
-  if (!principal || principal.via !== 'token') return undefined;
-  const grant = principal.grant;
-  if (grant.kind === 'run') return grant.run;
-  if (grant.kind === 'controller') return /^run (\S+)$/.exec(principal.token.name)?.[1];
-  return undefined;
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -103,18 +96,24 @@ export class OwnerOnlyCards {
     const same = this.deps.repos.chatRequests.listByRun(run.id, ['pending']).find((r) => {
       if (r.kind !== 'owner_action') return false;
       const s = r.spec as ChatRequestOwnerActionSpec;
-      return s.method === call.method && s.path === call.path && sameJson(s.body, call.body);
+      return (
+        s.method === call.method && s.path === call.path && s.if_match === call.if_match && sameJson(s.body, call.body)
+      );
     });
     if (same) return same;
     const diff = refusedCallDiff(call, (key) => this.stored(call, run.project_id, key));
-    const what = context.command
+    const called = context.command
       ? `\`${context.command}\` (${call.operation}, owner only)`
       : `\`${call.method} ${call.path}\` (${call.operation}, owner only)`;
+    const what = call.if_match
+      ? `${called}\n\nOnly if still at version ${call.if_match.replace(/"/g, '')}: a newer version is not overwritten.`
+      : called;
     const spec = {
       title: `${context.title ? `${context.title}: ` : ''}${call.method} ${call.path}`.slice(0, 200),
       method: call.method,
       path: call.path,
       ...(call.body !== undefined ? { body: call.body } : {}),
+      ...(call.if_match ? { if_match: call.if_match } : {}),
       what,
       why:
         context.why ??

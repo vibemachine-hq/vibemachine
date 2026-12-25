@@ -6,7 +6,7 @@
  * Like GitHub, per-run tokens are not minted (`scopedTokens` false): the node clones, fetches and pushes with the
  * provider token, which never enters the run container (Gitea regular mode, VM-178).
  */
-import type { FetchLike } from './fetch.js';
+import { followSameOrigin, type FetchLike } from './fetch.js';
 import {
   blobSha,
   DEFAULT_AUTHOR,
@@ -42,6 +42,7 @@ import {
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
+  type ListIssuesOptions,
   type ListPullRequestsOptions,
   pullListLimit,
   type RemoteRepo,
@@ -136,6 +137,8 @@ interface GlMergeRequest {
   merge_commit_sha?: string | null;
   squash_commit_sha?: string | null;
   sha?: string | null;
+  description?: string | null;
+  author?: { username?: string } | null;
   has_conflicts?: boolean;
   detailed_merge_status?: string;
   merge_status?: string;
@@ -164,6 +167,8 @@ interface GlIssue {
 interface Opts {
   body?: unknown;
   allow?: number[];
+  /** Follow the redirect of a renamed repo within the API's origin. */
+  follow?: boolean;
 }
 
 export class GitLabProvider implements GitProvider {
@@ -241,7 +246,15 @@ export class GitLabProvider implements GitProvider {
   }
 
   async getRepo(name: string): Promise<RemoteRepo | null> {
-    const res = await this.request<GlProject>('GET', await this.projectPath(name), { allow: [404] });
+    return this.readRepo(name);
+  }
+
+  async resolveRepo(name: string): Promise<RemoteRepo | null> {
+    return this.readRepo(name, true);
+  }
+
+  private async readRepo(name: string, follow = false): Promise<RemoteRepo | null> {
+    const res = await this.request<GlProject>('GET', await this.projectPath(name), { allow: [404], follow });
     return res.status === 404 || !res.body ? null : toRemote(res.body);
   }
 
@@ -384,7 +397,7 @@ export class GitLabProvider implements GitProvider {
     if (baseSha === headSha) return { status: 'up_to_date' };
     const ahead = await this.compare(project, input.base, input.head);
     if (ahead && ahead.commits === 0) return { status: 'up_to_date' };
-    const mr = await this.ensureMergeRequest(project, input.head, input.base, input.title, '');
+    const { mr, opened } = await this.ensureMergeRequest(project, input.head, input.base, input.title, '');
     const deadline = Date.now() + (this.opts.mergeCheckMs ?? 20_000);
     for (let tries = 0; ; tries++) {
       if (tries > 0) await sleep(500);
@@ -394,7 +407,10 @@ export class GitLabProvider implements GitProvider {
       const detail = m.detailed_merge_status ?? m.merge_status ?? '';
       if (m.has_conflicts || detail === 'conflict' || detail === 'cannot_be_merged' || detail === 'need_rebase') {
         const files = ahead?.files ?? [];
-        await this.request('PUT', `${project}/merge_requests/${mr.iid}`, { body: { state_event: 'close' } });
+        // One that was open before is somebody's own and stays open (VM-2455).
+        if (opened) {
+          await this.request('PUT', `${project}/merge_requests/${mr.iid}`, { body: { state_event: 'close' } });
+        }
         return { status: 'conflict', files };
       }
       if (!CHECKING.has(detail)) {
@@ -432,13 +448,21 @@ export class GitLabProvider implements GitProvider {
 
   async openPullRequest(input: OpenPullRequestInput): Promise<PullRequestInfo> {
     const project = await this.projectPath(input.repo);
-    return toPull(await this.ensureMergeRequest(project, input.head, input.base, input.title, input.body));
+    const { title, body: description } = input;
+    const { mr, opened } = await this.ensureMergeRequest(project, input.head, input.base, title, description);
+    if (opened) return toPull(mr);
+    const updated = await this.request<GlMergeRequest>('PUT', `${project}/merge_requests/${mr.iid}`, {
+      body: { title, ...(description ? { description } : {}) },
+    });
+    return toPull(updated.body?.iid ? updated.body : mr);
   }
 
   async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
     const project = await this.projectPath(name);
     const r = await this.request<GlMergeRequest>('GET', `${project}/merge_requests/${number}`, { allow: [404] });
-    return r.status === 404 || !r.body ? null : toPull(r.body);
+    return r.status === 404 || !r.body
+      ? null
+      : { ...toPull(r.body), body: r.body.description ?? '', ...(r.body.sha ? { headSha: r.body.sha } : {}) };
   }
 
   /**
@@ -486,22 +510,26 @@ export class GitLabProvider implements GitProvider {
   async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
     const project = await this.projectPath(name);
     const limit = pullListLimit(opts.limit);
-    const state = opts.state === 'open' || opts.state === undefined ? 'opened' : 'all';
-    const per = opts.state === 'closed' ? 100 : limit;
-    const r = await this.request<GlMergeRequest[]>(
-      'GET',
-      `${project}/merge_requests?state=${state}&order_by=created_at&sort=desc&per_page=${per}&page=1`,
-    );
-    return (r.body ?? [])
-      .map(toPull)
-      .filter((p) => opts.state !== 'closed' || p.state !== 'open')
-      .slice(0, limit);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const list = (state: string) => `${project}/merge_requests?state=${state}&order_by=created_at&sort=desc`;
+    if (opts.state === 'closed') {
+      const done = (all: GlMergeRequest[]) => all.map(toPull).filter((p) => p.state !== 'open');
+      const all = await this.pages<GlMergeRequest>(list('all'), (found) => done(found).length >= page * limit);
+      return done(all).slice((page - 1) * limit, page * limit);
+    }
+    const state = opts.state === 'all' ? 'all' : 'opened';
+    const r = await this.request<GlMergeRequest[]>('GET', `${list(state)}&per_page=${limit}&page=${page}`);
+    return (r.body ?? []).map(toPull).slice(0, limit);
   }
 
-  async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
+  async listIssues(name: string, opts: ListIssuesOptions = {}): Promise<ProviderIssue[]> {
     const project = await this.projectPath(name);
     const since = opts.since ? `&updated_after=${enc(opts.since)}` : '';
-    const issues = await this.pages<GlIssue>(`${project}/issues?state=all&order_by=updated_at&sort=desc${since}`);
+    const state = opts.state === 'open' ? 'opened' : (opts.state ?? 'all');
+    const issues = await this.pages<GlIssue>(
+      `${project}/issues?state=${state}&order_by=updated_at&sort=desc${since}`,
+      (found) => !!opts.max && found.length >= opts.max,
+    );
     return issues.map(toIssue);
   }
 
@@ -548,6 +576,12 @@ export class GitLabProvider implements GitProvider {
     const kind = issue.status === 404 ? 'merge_requests' : 'issues';
     if (body) await this.request('POST', `${project}/${kind}/${number}/notes`, { body: { body } });
     if (opts.close) await this.request('PUT', `${project}/${kind}/${number}`, { body: { state_event: 'close' } });
+  }
+
+  /** Merge requests are numbered apart from issues. */
+  async commentPullRequest(name: string, number: number, body: string): Promise<void> {
+    const project = await this.projectPath(name);
+    await this.request('POST', `${project}/merge_requests/${number}/notes`, { body: { body } });
   }
 
   /**
@@ -649,13 +683,24 @@ export class GitLabProvider implements GitProvider {
 
   /**
    * The CI checks of the commit `ref` names (task VM-1367): its commit statuses, which on GitLab include every CI job
-   * of its pipelines (latest attempt only) and external statuses. A job allowed to fail does not fail the check.
+   * of its pipelines (latest attempt only) and external statuses, all of them or an error (VM-2904). A job
+   * allowed to fail does not fail the check.
    */
-  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+  async commitChecks(name: string, ref: string, opts: { partial?: boolean } = {}): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
     if (!sha) return null;
     const project = await this.projectPath(name);
-    const statuses = await this.pages<GlCommitStatus>(`${project}/repository/commits/${sha}/statuses`);
+    const path = `${project}/repository/commits/${sha}/statuses`;
+    const statuses = await this.pages<GlCommitStatus>(path);
+    if (!opts.partial && statuses.length >= LIST_PAGES * 100) {
+      const more = await this.request<GlCommitStatus[]>('GET', `${path}?per_page=100&page=${LIST_PAGES + 1}`);
+      if (more.body?.length !== 0) {
+        throw new GitProviderError(
+          'unavailable',
+          `${ref} has more than ${LIST_PAGES * 100} commit statuses on GitLab: not all of them were read`,
+        );
+      }
+    }
     return { sha, checks: statuses.map(glCheck) };
   }
 
@@ -665,12 +710,12 @@ export class GitLabProvider implements GitProvider {
     base: string,
     title: string,
     description: string,
-  ): Promise<GlMergeRequest> {
+  ): Promise<{ mr: GlMergeRequest; opened: boolean }> {
     const created = await this.request<GlMergeRequest>('POST', `${project}/merge_requests`, {
       body: { source_branch: head, target_branch: base, title, description },
       allow: [409, 422],
     });
-    if (created.status < 300) return created.body!;
+    if (created.status < 300) return { mr: created.body!, opened: true };
     const open = await this.pages<GlMergeRequest>(
       `${project}/merge_requests?state=opened&source_branch=${enc(head)}&target_branch=${enc(base)}`,
     );
@@ -679,10 +724,7 @@ export class GitLabProvider implements GitProvider {
     if (!found) {
       throw new GitProviderError('invalid', `GitLab refused the merge request${serverMessage(created.body)}`, 422);
     }
-    const updated = await this.request<GlMergeRequest>('PUT', `${project}/merge_requests/${found.iid}`, {
-      body: { title, ...(description ? { description } : {}) },
-    });
-    return updated.body?.iid ? updated.body : found;
+    return { mr: found, opened: false };
   }
 
   /** Commits of `head` that `base` lacks (`from=base&to=head`, merge-base diff) and the files they change. */
@@ -766,14 +808,14 @@ export class GitLabProvider implements GitProvider {
     return `/projects/${enc(`${ns.path}/${name}`)}`;
   }
 
-  private async pages<T>(path: string): Promise<T[]> {
+  private async pages<T>(path: string, enough?: (items: T[]) => boolean): Promise<T[]> {
     const out: T[] = [];
     const sep = path.includes('?') ? '&' : '?';
-    for (let page = 1; page <= 10; page++) {
+    for (let page = 1; page <= LIST_PAGES; page++) {
       const r = await this.request<T[]>('GET', `${path}${sep}per_page=100&page=${page}`);
       const items = r.body ?? [];
       out.push(...items);
-      if (items.length < 100) break;
+      if (items.length < 100 || enough?.(out)) break;
     }
     return out;
   }
@@ -813,7 +855,7 @@ export class GitLabProvider implements GitProvider {
     }
     return jsonRequest<T>({
       label: 'GitLab',
-      fetch: this.fetchFn,
+      fetch: opts.follow ? followSameOrigin(this.fetchFn) : this.fetchFn,
       timeoutMs: this.timeoutMs,
       url: `${this.api}${path}`,
       method,
@@ -832,6 +874,9 @@ interface GlCommitStatus {
   description?: string | null;
   allow_failure?: boolean;
 }
+
+/** Pages of 100 items of a list read at most. */
+const LIST_PAGES = 10;
 
 /** GitLab's commit/job states in {@link ProviderCheck} terms (cancelled counts as pending, like GitHub's). */
 function glCheck(st: GlCommitStatus): ProviderCheck {
@@ -874,6 +919,7 @@ function toPull(m: GlMergeRequest): PullRequestInfo {
     head: m.source_branch ?? '',
     base: m.target_branch ?? '',
     mergeSha: merged ? (m.merge_commit_sha ?? m.squash_commit_sha ?? m.sha ?? null) : null,
+    ...(m.author?.username ? { author: m.author.username } : {}),
   };
 }
 

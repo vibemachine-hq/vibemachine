@@ -27,6 +27,7 @@ import {
   type ProviderIssue,
   type IssueAuthorInfo,
   type PullRequestInfo,
+  type ListIssuesOptions,
   type ListPullRequestsOptions,
   pullListLimit,
   type ProtectBranchesInput,
@@ -142,6 +143,13 @@ export class FakeGitProvider implements GitProvider {
     };
     this.repos.set(input.name, repo);
     return { ...repo };
+  }
+
+  /** Renamed repos: old name → new name (VM-2312). */
+  readonly renamed = new Map<string, string>();
+
+  resolveRepo(name: string): Promise<RemoteRepo | null> {
+    return this.getRepo(this.renamed.get(name) ?? name);
   }
 
   async getRepo(name: string): Promise<RemoteRepo | null> {
@@ -295,7 +303,7 @@ export class FakeGitProvider implements GitProvider {
   async getPullRequest(repo: string, number: number): Promise<PullRequestInfo | null> {
     this.guard(`getPullRequest:${repo}#${number}`);
     const pr = this.pulls.get(repo)?.find((p) => p.number === number);
-    return pr ? pullInfo(pr) : null;
+    return pr ? { ...pullInfo(pr), ...(pr.body !== undefined ? { body: pr.body } : {}) } : null;
   }
 
   async listComments(repo: string, number: number): Promise<ProviderComment[]> {
@@ -309,13 +317,14 @@ export class FakeGitProvider implements GitProvider {
     return (this.pulls.get(repo) ?? [])
       .filter((p) => state === 'all' || (state === 'open' ? p.state === 'open' : p.state !== 'open'))
       .sort((a, b) => b.number - a.number)
-      .slice(0, pullListLimit(opts.limit))
+      .slice(((opts.page ?? 1) - 1) * pullListLimit(opts.limit), (opts.page ?? 1) * pullListLimit(opts.limit))
       .map(pullInfo);
   }
 
-  async listIssues(repo: string): Promise<ProviderIssue[]> {
+  async listIssues(repo: string, opts: ListIssuesOptions = {}): Promise<ProviderIssue[]> {
     this.guard(`listIssues:${repo}`);
-    return [...(this.issues.get(repo) ?? [])];
+    const state = opts.state ?? 'all';
+    return (this.issues.get(repo) ?? []).filter((i) => state === 'all' || i.state === state).slice(0, opts.max);
   }
 
   async getIssue(repo: string, number: number): Promise<ProviderIssue | null> {
@@ -354,6 +363,11 @@ export class FakeGitProvider implements GitProvider {
     if (issue) issue.state = 'closed';
   }
 
+  async commentPullRequest(repo: string, number: number, body: string): Promise<void> {
+    this.guard(`commentPullRequest:${repo}#${number}`);
+    this.posted.push({ repo, number, body, close: false });
+  }
+
   /** CI workflow runs per repo, newest first (VM-1470: `ci.*` ops). */
   readonly ciRunList = new Map<string, CiRunInfo[]>();
   /** `dispatchWorkflow` calls. */
@@ -363,9 +377,11 @@ export class FakeGitProvider implements GitProvider {
 
   async ciRuns(
     repo: string,
-    opts: { workflow?: string; branch?: string; sha?: string; limit?: number } = {},
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number; page?: number } = {},
   ): Promise<CiRunInfo[]> {
     this.guard(`ciRuns:${repo}`);
+    const limit = opts.limit ?? 20;
+    const from = ((opts.page ?? 1) - 1) * limit;
     return (this.ciRunList.get(repo) ?? [])
       .filter(
         (r) =>
@@ -373,7 +389,7 @@ export class FakeGitProvider implements GitProvider {
           (!opts.branch || r.branch === opts.branch) &&
           (!opts.sha || r.sha === opts.sha),
       )
-      .slice(0, opts.limit ?? 20);
+      .slice(from, from + limit);
   }
 
   async ciRun(repo: string, id: string): Promise<CiRunInfo | null> {

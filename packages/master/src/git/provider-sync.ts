@@ -4,7 +4,8 @@
  * - the open pull requests it opened for runs (integration `pull_request`): new conversation comments and reviews are
  *   appended to the tasks' handoffs as notes (`git.comment`); a "request changes" review sends the waiting tasks back
  *   to `ready` for a dev run; a merged pull request completes the tasks (`git.pr_merged`), one closed without a merge
- *   sends them back to `ready` (`git.pr_closed`);
+ *   sends them back to `ready` (`git.pr_closed`); one opened again within {@link REOPEN_WINDOW_MS} is followed again
+ *   and takes back the tasks its close sent to `ready` (`git.pr_reopened`, VM-2317);
  * - the issues of repos with `issue_sync`: a new open issue goes through the intake rules (task VM-1227,
  *   `integrations.issue_intake`, {@link decideIssueIntake}): `auto` makes it a task (labels mapped to priority, type,
  *   status and task labels), `confirm` raises an inbox card (gate {@link ISSUE_INTAKE_GATE}: create / merge into a task /
@@ -47,12 +48,16 @@ import {
   issueAuthorLookup,
   type IssueIntakeDecision,
 } from '../integrations/issue-intake.js';
+import { trackerRepo, unconfirmedName } from '../integrations/tracker-scope.js';
 import { VIBEM_MARK } from '../runs/merge.js';
 import { projectConfigOf } from '../runs/side-modes.js';
 import { findDuplicates } from '../tasks/duplicates.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 import { fileCiFailure, noteTask, openCiTask, type CiFailure } from './ci-failures.js';
+import { closeIntakeCards, dropLinks, foreignLinks, INTAKE_ACTOR, intakeCards, ISSUE_INTAKE_KEY } from './links.js';
+import { GitProviderError } from './provider.js';
 import type { ProjectGit } from './providers.js';
+import { remotePath } from './remote-path.js';
 
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 const OPEN_TASK = new Set(['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting']);
@@ -61,16 +66,13 @@ const CANCEL_ON_CLOSE = new Set(['backlog', 'ready', 'blocked']);
 /** Handoff notes are capped so a busy pull request cannot grow a task without bound. */
 const HANDOFF_MAX = 60_000;
 
-/** Dedup key prefix of a confirm card: `issue-intake:<git link id>`. */
-export const ISSUE_INTAKE_KEY = 'issue-intake:';
 /** Options of a confirm card; `merge:<KEY>` merges into the suggested duplicate, `merge` into the key in the note. */
 export const INTAKE_CREATE = 'create';
 export const INTAKE_MERGE = 'merge';
 export const INTAKE_DECLINE = 'decline';
 const DAY_MS = 24 * 60 * 60_000;
-
-/** Actor of the confirm cards. */
-const INTAKE_ACTOR = 'issue-intake';
+/** How long a closed pull request is still looked at (one request per pass): somebody may open it again (VM-2317). */
+export const REOPEN_WINDOW_MS = 14 * DAY_MS;
 
 type IntakeAuthor = ReturnType<typeof issueAuthorLookup>;
 /**
@@ -89,7 +91,7 @@ type IntakeSettings = Config['integrations']['issue_intake'];
 export interface ProviderSyncOptions {
   repos: Pick<Repositories, 'repos' | 'gitLinks' | 'tasks' | 'config' | 'projects' | 'inbox'>;
   gitFor: Pick<ProjectGit, 'forProject'>;
-  tasks: Pick<TaskService, 'act' | 'handoff' | 'create' | 'addNote' | 'update'>;
+  tasks: Pick<TaskService, 'act' | 'handoff' | 'create' | 'addNote' | 'update' | 'rejoinPullRequest'>;
   /**
    * The inbox for the intake's confirm cards (task VM-1227; resolved lazily: the inbox service starts later). Without
    * it a `confirm` issue is recorded as pending and raised on a later pass.
@@ -158,6 +160,12 @@ export class ProviderSync {
   private readonly projects = new Map<string, Promise<unknown>>();
   /** Passes requested by webhooks that have not started yet. */
   private readonly pending = new Map<string, Promise<ProviderSyncReport>>();
+
+  /**
+   * Links of reported issues whose close was refused (VM-2427): the next pass tries the close alone again. Not kept over
+   * a restart: the task's note asks for a close by hand.
+   */
+  private readonly unclosed = new Set<string>();
 
   constructor(private readonly opts: ProviderSyncOptions) {}
 
@@ -234,15 +242,24 @@ export class ProviderSync {
     return next;
   }
 
-  /** Repos the sync looks at: provider repos with an open pull request link or issue sync on (any repo with a tracker). */
+  /** Pull request links a pass looks at: the open ones and those closed a short time ago (VM-2317). */
+  private pullLinks(filter: { project_id?: string; repo_id?: string }): GitLink[] {
+    const since = this.now() - REOPEN_WINDOW_MS;
+    return this.opts.repos.gitLinks
+      .list({ ...filter, kind: 'pull_request', state: ['open', 'closed'] })
+      .filter((l) => l.state === 'open' || Date.parse(l.updated_at) >= since);
+  }
+
+  /**
+   * Repos the sync looks at: provider repos with a pull request to look at ({@link pullLinks}) or issue sync on (any
+   * repo with a tracker).
+   */
   private candidates(projectId?: string, tracker = false): Repo[] {
     const { repos } = this.opts;
-    const open = new Set(
-      repos.gitLinks.list({ ...(projectId ? { project_id: projectId } : {}), state: ['open'] }).map((l) => l.repo_id),
-    );
+    const linked = new Set(this.pullLinks(projectId ? { project_id: projectId } : {}).map((l) => l.repo_id));
     const all = projectId ? repos.repos.list(projectId) : repos.repos.listAll();
     return all.filter(
-      (r) => (tracker && r.issue_sync) || (r.provider_access && remoteName(r) && (r.issue_sync || open.has(r.id))),
+      (r) => (tracker && r.issue_sync) || (r.provider_access && remoteName(r) && (r.issue_sync || linked.has(r.id))),
     );
   }
 
@@ -260,7 +277,7 @@ export class ProviderSync {
     const { tracker, error } = await this.trackerOf(repo.project_id);
     if (error) throw new Error(`the issue tracker: ${error}`);
     if (tracker) {
-      const scope = tracker.scope({ name: repo.name, remote: repo.remote });
+      const { scope } = tracker.scope(trackerRepo(this.opts.repos.projects.get(repo.project_id), repo));
       return scope ? { src: tracker, scope } : null;
     }
     const remote = remoteName(repo);
@@ -286,9 +303,10 @@ export class ProviderSync {
     const gitAuthor = tracker ? issueAuthorLookup(git) : author;
     for (const repo of this.candidates(projectId, !!tracker)) {
       const remote = remoteName(repo);
+      if (remote && !(await this.dropForeign(git, repo, remote, !tracker && !error, report))) continue;
       if (pulls && remote) {
-        for (const link of this.opts.repos.gitLinks.list({ repo_id: repo.id, kind: 'pull_request', state: ['open'] })) {
-          report.pull_requests++;
+        for (const link of this.pullLinks({ repo_id: repo.id })) {
+          if (link.state === 'open') report.pull_requests++;
           await this.guard(report, repo, `pull request #${link.number}`, () =>
             this.syncPull(git, repo, remote, link, report, gitAuthor),
           );
@@ -297,7 +315,12 @@ export class ProviderSync {
       if (!repo.issue_sync || error) continue;
       if (tracker) {
         // A tracker replaces the repo host's issues (VM-846); a repo it holds no project for has none.
-        const scope = tracker.scope({ name: repo.name, remote: repo.remote });
+        const asked = trackerRepo(this.opts.repos.projects.get(projectId), repo);
+        const { scope, unconfirmed } = tracker.scope(asked);
+        if (unconfirmed) {
+          const { message, hint } = unconfirmedName(asked, tracker.name);
+          report.errors.push(`${repo.name}: issues: ${message}; ${hint}`);
+        }
         if (scope)
           await this.guard(report, repo, 'issues', () => this.syncIssues(tracker, repo, scope, report, author));
       } else if (pulls && remote && git.listIssues) {
@@ -305,6 +328,41 @@ export class ProviderSync {
       }
     }
     return report;
+  }
+
+  /**
+   * Links of another repository the repo pointed at before (VM-2312: moved by an older version, or while a pull request
+   * was being opened) are dropped before a number is looked up. False when the provider could not say: the repo waits
+   * for the next pass. `issues`: they come from the repo host, not from a tracker.
+   */
+  private async dropForeign(
+    git: GitProvider,
+    repo: Repo,
+    remote: string,
+    issues: boolean,
+    report: ProviderSyncReport,
+  ): Promise<boolean> {
+    let ok = false;
+    await this.guard(report, repo, 'links', async () => {
+      const links = this.opts.repos.gitLinks.list({
+        repo_id: repo.id,
+        ...(issues ? {} : { kind: 'pull_request' as const }),
+      });
+      const foreign = await foreignLinks(git, remote, links);
+      if (foreign.length && !this.moved(repo)) {
+        const drop = () => dropLinks(this.opts, repo, foreign);
+        const { removed, reopened } = this.opts.events ? this.opts.events.atomic(drop) : drop();
+        report.tasks_reopened += reopened.length;
+        this.opts.log?.('links of another repository dropped', { repo_id: repo.id, removed });
+      }
+      ok = true;
+    });
+    return ok;
+  }
+
+  /** Was the repo pointed elsewhere (or removed) since the pass read it? What it read then is not the repo's any more. */
+  private moved(repo: Repo): boolean {
+    return this.opts.repos.repos.get(repo.id)?.remote !== repo.remote;
   }
 
   /**
@@ -382,6 +440,12 @@ export class ProviderSync {
     report: ProviderSyncReport,
     author: IntakeAuthor = issueAuthorLookup(git),
   ): Promise<void> {
+    // Closed and still closed: nothing to read.
+    if (link.state === 'closed') {
+      const now = git.getPullRequest ? await git.getPullRequest(remote, link.number) : null;
+      if (!now || now.state === 'closed') return;
+      report.pull_requests++;
+    }
     const comments = git.listComments ? await git.listComments(remote, link.number, { pullRequest: true }) : [];
     const fresh = this.newComments(link, comments);
     // Who may speak as a reviewer (VM-1305): the repo owner and collaborators; anyone else's comments are data.
@@ -421,6 +485,10 @@ export class ProviderSync {
     trusted: ReadonlySet<string>,
     report: ProviderSyncReport,
   ): void {
+    // Its repo was pointed at another repository meanwhile (VM-2312): the link is gone.
+    if (!this.opts.repos.gitLinks.get(link.id)) return;
+    // Opened again (VM-2317), before its comments: a review that requests changes sends the tasks back once more.
+    if (link.state === 'closed' && pr?.state === 'open') link = this.followAgain(repo, link);
     const isTrusted = (c: ProviderComment) => trusted.has(c.author.toLowerCase());
     let current = this.notes(repo, link, comments, fresh, report, isTrusted);
     if (!pr) return;
@@ -432,6 +500,8 @@ export class ProviderSync {
       if (pr.title !== current.title) this.opts.repos.gitLinks.update(current.id, { title: pr.title });
       return;
     }
+    // Closed again while it was looked up.
+    if (pr.state === 'closed' && link.state === 'closed') return;
     current = this.opts.repos.gitLinks.update(current.id, { state: pr.state }) ?? current;
     if (pr.state === 'merged') {
       report.merged++;
@@ -469,9 +539,21 @@ export class ProviderSync {
       }
     } else {
       report.closed++;
-      report.tasks_reopened += this.reopenWaiting(link, `Pull request #${link.number} was closed without a merge`);
+      report.tasks_reopened += this.reopenWaiting(link, closedUnmerged(link));
       this.publishLink('git.pr_closed', current, repo, `pull request #${link.number} (${repo.name}) closed unmerged`);
     }
+  }
+
+  /**
+   * A pull request opened again is followed again (VM-2317). The tasks its close sent back to `ready` wait for it once
+   * more; one a run took meanwhile, or that was moved for another reason since, stays where it is.
+   */
+  private followAgain(repo: Repo, link: GitLink): GitLink {
+    const open = this.opts.repos.gitLinks.update(link.id, { state: 'open' }) ?? link;
+    const sentBack = backToReady(link, closedUnmerged(link));
+    for (const task of this.tasksOf(link)) this.opts.tasks.rejoinPullRequest(task, link.url, sentBack, SYSTEM);
+    this.publishLink('git.pr_reopened', open, repo, `pull request #${link.number} (${repo.name}) reopened`);
+    return open;
   }
 
   /** Tasks still waiting on the pull request go back to `ready` with a note; returns how many moved. */
@@ -479,7 +561,7 @@ export class ProviderSync {
     let n = 0;
     for (const task of this.tasksOf(link)) {
       if (task.status !== 'waiting' || task.waiting_on !== link.url) continue;
-      if (this.act(task, 'reopen', `${why} (${link.url}); see the review comments in the handoff.`)) n++;
+      if (this.act(task, 'reopen', backToReady(link, why))) n++;
     }
     return n;
   }
@@ -491,109 +573,203 @@ export class ProviderSync {
     report: ProviderSyncReport,
     author: IntakeAuthor,
   ): Promise<void> {
-    const { gitLinks } = this.opts.repos;
     const settings = this.intakeConfig(repo.project_id);
     const issues = await git.listIssues!(remote);
     for (const issue of issues) {
+      if (this.moved(repo)) return;
       report.issues++;
-      const link = gitLinks.find(repo.id, 'issue', issue.number);
-      if (!link) {
-        if (issue.state === 'open' && !issue.body.startsWith(VIBEM_MARK)) {
-          await this.intake(git, repo, remote, issue, report, author, settings);
+      let away: unknown;
+      // One issue's failure does not hold back the others (VM-2427), unless the host answers nobody now.
+      await this.guard(report, repo, `issue #${issue.number}`, async () => {
+        try {
+          await this.syncIssue(git, repo, remote, issue, report, author, settings);
+        } catch (err) {
+          if (!hostAway(err)) throw err;
+          away = err;
         }
-        continue;
+      });
+      if (away) throw away;
+    }
+  }
+
+  private async syncIssue(
+    git: IssueSource,
+    repo: Repo,
+    remote: string,
+    issue: ProviderIssue,
+    report: ProviderSyncReport,
+    author: IntakeAuthor,
+    settings: IntakeSettings,
+  ): Promise<void> {
+    const { gitLinks } = this.opts.repos;
+    const link = gitLinks.find(repo.id, 'issue', issue.number);
+    if (!link) {
+      if (issue.state === 'open' && !issue.body.startsWith(VIBEM_MARK)) {
+        await this.intake(git, repo, remote, issue, report, author, settings);
       }
-      // A tracker link of another issue under the same number (the repo's issues came from elsewhere before).
-      if (git.setTaskStatus && link.url !== issue.url) continue;
-      const task = link.task_ids[0] ? this.opts.repos.tasks.get(link.task_ids[0]) : undefined;
-      if (issue.state === 'closed' && link.state === 'open') {
-        gitLinks.update(link.id, { state: 'closed' });
-        if (link.intake === 'pending') this.closeCard(link, `issue #${issue.number} was closed on the git provider`);
-        // Done in the tracker (VM-846): a task waiting for review is done with it; one nobody started is cancelled.
-        if (task && issue.taskStatus === 'done' && (task.status === 'review' || task.status === 'verified')) {
-          if (this.act(task, 'done', `Issue ${issue.url} was done in ${git.name}.`)) {
-            report.tasks_done++;
-            report.statuses_synced++;
-          }
-        } else if (task && CANCEL_ON_CLOSE.has(task.status)) {
-          if (this.act(task, 'cancel', `Issue #${issue.number} was closed on the git provider (${issue.url}).`)) {
-            report.tasks_cancelled++;
-          }
+      return;
+    }
+    // A tracker link of another issue under the same number (the repo's issues came from elsewhere before).
+    if (git.setTaskStatus && link.url !== issue.url) return;
+    const task = link.task_ids[0] ? this.opts.repos.tasks.get(link.task_ids[0]) : undefined;
+    const unclosed = this.unclosed.delete(link.id);
+    if (issue.state === 'closed' && link.state === 'open') {
+      gitLinks.update(link.id, { state: 'closed' });
+      if (link.intake === 'pending')
+        closeIntakeCards(this.opts, link, `issue #${issue.number} was closed on the git provider`);
+      // Done in the tracker (VM-846): a task waiting for review is done with it; one nobody started is cancelled.
+      if (task && issue.taskStatus === 'done' && (task.status === 'review' || task.status === 'verified')) {
+        if (this.act(task, 'done', `Issue ${issue.url} was done in ${git.name}.`)) {
+          report.tasks_done++;
+          report.statuses_synced++;
         }
-        this.publishLink('git.issue_synced', link, repo, `issue #${issue.number} (${repo.name}) closed`, {
-          action: 'issue_closed',
-          ...(task ? { task_id: task.id } : {}),
-        });
-        continue;
+      } else if (task && CANCEL_ON_CLOSE.has(task.status)) {
+        if (this.act(task, 'cancel', `Issue #${issue.number} was closed on the git provider (${issue.url}).`)) {
+          report.tasks_cancelled++;
+        }
       }
-      if (issue.state === 'open' && link.state === 'closed') {
-        const reopened = gitLinks.update(link.id, { state: 'open' }) ?? link;
-        // Its card was resolved when the issue closed: the owner gets a fresh one.
-        if (link.intake === 'pending') {
-          this.raiseCard(repo, reopened, issue, {
-            status: mapIssueLabels(issue.labels).status,
-            duplicate_of: this.duplicateOf(repo.project_id, issueTitle(issue), issue.body),
-          });
-        }
-        if (task?.status === 'cancelled') {
-          const why = `Issue #${issue.number} was reopened (${issue.url}).`;
-          // An untrusted task nobody approved goes back to the backlog, not to ready (VM-844).
-          const reopened =
-            task.untrusted && !task.trust_approved_by ? this.toBacklog(task, why) : this.act(task, 'reopen', why);
-          if (reopened) report.tasks_reopened++;
-        }
-        this.publishLink('git.issue_synced', reopened, repo, `issue #${issue.number} (${repo.name}) reopened`, {
-          action: 'issue_reopened',
-          ...(task ? { task_id: task.id } : {}),
-        });
-        continue;
-      }
-      if (link.state !== 'open') continue;
+      this.publishLink('git.issue_synced', link, repo, `issue #${issue.number} (${repo.name}) closed`, {
+        action: 'issue_closed',
+        ...(task ? { task_id: task.id } : {}),
+      });
+      return;
+    }
+    if (issue.state === 'open' && link.state === 'closed') {
+      const reopened = gitLinks.update(link.id, { state: 'open' }) ?? link;
+      // Its card was resolved when the issue closed: the owner gets a fresh one.
       if (link.intake === 'pending') {
-        report.issues_pending++;
-        await this.keepCard(repo, link, issue);
-        continue;
+        this.raiseCard(repo, reopened, issue, {
+          status: mapIssueLabels(issue.labels).status,
+          duplicate_of: this.duplicateOf(repo.project_id, issueTitle(issue), issue.body),
+        });
       }
-      // Ignored and declined issues are only recorded: nothing to read, nothing to close.
-      if (!task) continue;
-      // A synced task finished in VibeMachine is reported on its issue once; the issue closes with it (`close_on_done`).
-      if (
-        (task.status === 'done' || task.status === 'cancelled') &&
-        link.reported !== task.status &&
-        git.commentIssue
-      ) {
-        const close = settings.close_on_done;
-        await git.commentIssue(
-          remote,
-          issue.number,
-          `${VIBEM_MARK}${task.key} is ${task.status} in VibeMachine${task.handoff?.trim() ? `:\n\n${task.handoff.trim().slice(0, 4000)}` : '.'}`,
-          { close, status: task.status },
-        );
-        const updated =
-          gitLinks.update(link.id, { reported: task.status, ...(close ? { state: 'closed' as const } : {}) }) ?? link;
-        if (close) report.issues_closed++;
-        this.publishLink(
-          'git.issue_synced',
-          updated,
-          repo,
-          `issue #${issue.number} (${repo.name}) ${close ? 'closed' : 'told'}: ${task.key} is ${task.status}`,
-          { action: close ? 'task_closed' : 'task_reported', task_id: task.id },
-        );
-        if (close) continue;
+      if (task?.status === 'cancelled') {
+        const why = `Issue #${issue.number} was reopened (${issue.url}).`;
+        // An untrusted task nobody approved goes back to the backlog, not to ready (VM-844).
+        const reopened =
+          task.untrusted && !task.trust_approved_by ? this.toBacklog(task, why) : this.act(task, 'reopen', why);
+        if (reopened) report.tasks_reopened++;
       }
-      const current = git.setTaskStatus ? await this.syncStatus(git, remote, link, issue, task, report) : link;
-      if (git.listComments) {
-        const comments = await git.listComments(remote, issue.number);
-        this.notes(repo, current, comments, this.newComments(current, comments), report);
+      this.publishLink('git.issue_synced', reopened, repo, `issue #${issue.number} (${repo.name}) reopened`, {
+        action: 'issue_reopened',
+        ...(task ? { task_id: task.id } : {}),
+      });
+      return;
+    }
+    if (link.state !== 'open') return;
+    if (link.intake === 'pending') {
+      report.issues_pending++;
+      await this.keepCard(repo, link, issue);
+      return;
+    }
+    // Ignored and declined issues are only recorded: nothing to read, nothing to close.
+    if (!task) return;
+    let retried: GitLink | undefined;
+    // A synced task finished in VibeMachine is reported on its issue once; the issue closes with it (`close_on_done`).
+    if ((task.status === 'done' || task.status === 'cancelled') && link.reported !== task.status && git.commentIssue) {
+      await git.commentIssue(
+        remote,
+        issue.number,
+        `${VIBEM_MARK}${task.key} is ${task.status} in VibeMachine${task.handoff?.trim() ? `:\n\n${task.handoff.trim().slice(0, 4000)}` : '.'}`,
+      );
+      // Recorded before the close, which may be refused: the comment is posted once (VM-2427).
+      const told = gitLinks.update(link.id, { reported: task.status }) ?? link;
+      if (settings.close_on_done) {
+        await this.closeIssue(git, repo, remote, issue, told, task, report, true);
+        return;
       }
+      this.publishReported(told, repo, issue, task, false);
+    } else if (
+      unclosed &&
+      settings.close_on_done &&
+      link.reported === task.status &&
+      // Somebody moved the tracker's issue since: theirs to close.
+      (!git.setTaskStatus || link.remote_status === null || issue.taskStatus === link.remote_status)
+    ) {
+      retried = await this.closeIssue(git, repo, remote, issue, link, task, report, false);
+      if (retried.state === 'closed') return;
+    }
+    const current =
+      retried ?? (git.setTaskStatus ? await this.syncStatus(git, remote, link, issue, task, report) : link);
+    if (git.listComments) {
+      const comments = await git.listComments(remote, issue.number);
+      this.notes(repo, current, comments, this.newComments(current, comments), report);
     }
   }
 
   /**
+   * Closes the issue of a finished task after its report. A refusal (Gitea: open dependencies; Jira: a transition that
+   * needs a field) is noted on the task the first time and tried again on the next passes, without a second comment.
+   */
+  private async closeIssue(
+    git: IssueSource,
+    repo: Repo,
+    remote: string,
+    issue: ProviderIssue,
+    link: GitLink,
+    task: Task,
+    report: ProviderSyncReport,
+    first: boolean,
+  ): Promise<GitLink> {
+    let refused: string | undefined;
+    try {
+      if (git.setTaskStatus) await git.setTaskStatus(remote, issue.number, task.status);
+      else await git.commentIssue!(remote, issue.number, '', { close: true });
+    } catch (err) {
+      refused = err instanceof Error ? err.message : String(err);
+    }
+    // A tracker's workflow may have no step that closes it from where it is (VM-2425): the link stays open, or the
+    // next pass took the issue for reopened. Unread = open too, a closed one is noted as closed on the next pass.
+    const after = git.setTaskStatus ? await git.getIssue!(remote, issue.number).catch(() => undefined) : undefined;
+    const closed = git.setTaskStatus ? after?.state === 'closed' : refused === undefined;
+    const updated =
+      this.opts.repos.gitLinks.update(link.id, {
+        ...(closed ? { state: 'closed' as const } : {}),
+        // What the issue has now: only a move from there moves the task again.
+        ...(git.setTaskStatus ? { remote_status: after?.taskStatus ?? null } : {}),
+      }) ?? link;
+    if (closed) report.issues_closed++;
+    else if (refused !== undefined) {
+      this.unclosed.add(link.id);
+      const message = `${repo.name} issue #${issue.number} could not be closed: ${refused}`;
+      report.errors.push(message);
+      this.opts.log?.('git provider sync failed', { repo_id: repo.id, error: message });
+      if (first) {
+        this.note(
+          task,
+          `Issue ${issue.url} got the report but could not be closed in ${git.name}: ${refused.slice(0, 1000)}\n` +
+            `${task.key} stays ${task.status}. The next syncs try again until the master restarts; if the issue stays ` +
+            `open, close it in ${git.name}.`,
+        );
+      }
+    } else if (after) {
+      this.note(
+        task,
+        `Issue ${issue.url} stays open in ${git.name}: no step there leads from its status to a closed one. ` +
+          `${task.key} stays ${task.status}; close the issue in ${git.name}.`,
+      );
+    }
+    if (first || closed) this.publishReported(updated, repo, issue, task, closed);
+    return updated;
+  }
+
+  private publishReported(link: GitLink, repo: Repo, issue: ProviderIssue, task: Task, closed: boolean): void {
+    this.publishLink(
+      'git.issue_synced',
+      link,
+      repo,
+      `issue #${issue.number} (${repo.name}) ${closed ? 'closed' : 'told'}: ${task.key} is ${task.status}`,
+      { action: closed ? 'task_closed' : 'task_reported', task_id: task.id },
+    );
+  }
+
+  /**
    * Status both ways between a task and its tracker issue (task VM-846). `link.reported` is the status both sides last
-   * agreed on: a task that moved since is pushed to the tracker (VibeMachine wins when both moved); an issue that moved
-   * to a status mapped to backlog, ready, done or cancelled moves the task (the trust gate and the task's transitions
-   * still apply: refused moves leave a note). Statuses runs own (in progress, review) are not taken from the tracker.
+   * agreed on: a task that moved since is pushed to the tracker (VibeMachine wins when both moved). The issue's own
+   * status may be another one (Jira's To Do stands for backlog and ready, nothing stands for blocked), so
+   * `link.remote_status` keeps what it was at the last comparison (VM-2426): only an issue that moved since, to a status
+   * mapped to backlog, ready, done or cancelled, moves the task (the trust gate and the task's transitions still apply:
+   * refused moves leave a note). Statuses runs own (in progress, review) are not taken from the tracker.
    */
   private async syncStatus(
     src: IssueSource,
@@ -604,17 +780,21 @@ export class ProviderSync {
     report: ProviderSyncReport,
   ): Promise<GitLink> {
     const { gitLinks } = this.opts.repos;
-    const agreed = link.reported;
-    if (task.status !== agreed) {
+    const remote = issue.taskStatus ?? null;
+    if (task.status !== link.reported) {
       // Done and cancelled are reported (and closed) above.
       if (!OPEN_TASK.has(task.status)) return link;
-      if (issue.taskStatus !== task.status && (await src.setTaskStatus!(scope, issue.number, task.status))) {
+      let now = remote;
+      if (remote !== task.status && (await src.setTaskStatus!(scope, issue.number, task.status))) {
         report.statuses_synced++;
+        // Where it landed may map to another status than the task's; unread = noted on the next pass.
+        now = (await src.getIssue?.(scope, issue.number).catch(() => null))?.taskStatus ?? null;
       }
-      return gitLinks.update(link.id, { reported: task.status }) ?? link;
+      return gitLinks.update(link.id, { reported: task.status, remote_status: now }) ?? link;
     }
-    const remote = issue.taskStatus;
-    if (!remote || remote === agreed || remote === task.status || !FROM_TRACKER.has(remote)) return link;
+    if (!remote || remote === link.remote_status) return link;
+    if (link.remote_status === null || remote === task.status || !FROM_TRACKER.has(remote))
+      return gitLinks.update(link.id, { remote_status: remote }) ?? link;
     const why = `Issue ${issue.url} moved to ${remote.replace('_', ' ')} in ${src.name}.`;
     let moved: boolean;
     if (remote === 'cancelled') moved = this.act(task, 'cancel', why);
@@ -635,7 +815,7 @@ export class ProviderSync {
         `${why} The task stays ${task.status.replace('_', ' ')} (that move is not possible from there); the issue is moved back.`,
       );
     }
-    return gitLinks.update(link.id, { reported: remote }) ?? link;
+    return gitLinks.update(link.id, { reported: remote, remote_status: remote }) ?? link;
   }
 
   /** A status change from the tracker (ready; the untrusted gate applies, VM-844); false when refused. */
@@ -666,6 +846,7 @@ export class ProviderSync {
     settings: IntakeSettings,
   ): Promise<void> {
     const trust = await author(remote, issue);
+    if (this.moved(repo)) return;
     const login = issue.author.trim().toLowerCase();
     const since = this.now() - DAY_MS;
     const byAuthor = (l: GitLink) =>
@@ -679,7 +860,12 @@ export class ProviderSync {
     const title = issueTitle(issue);
     const decision = decideIssueIntake(
       settings,
-      { repo: remotePath(repo) ?? remote, repo_names: [repo.name, remote], labels: issue.labels, ...trust },
+      {
+        repo: remotePath(repo, { provider: git.name }) ?? remote,
+        repo_names: [repo.name, remote],
+        labels: issue.labels,
+        ...trust,
+      },
       { author_issues_today: today, duplicate_of: this.duplicateOf(repo.project_id, title, issue.body) },
     );
     const base = {
@@ -703,12 +889,14 @@ export class ProviderSync {
             'or a controller moves it to ready (which approves it).',
         );
       }
-      // A tracker's issue and its task agree on the task's status from here (VM-846: status sync both ways).
+      // A tracker's issue and its task agree on the task's status from here (VM-846: status sync both ways). An issue
+      // filed in a status mapped to ready counts as moved there: its backlog task follows on the next pass.
+      const filed = issue.taskStatus === 'ready' ? task.status : issue.taskStatus;
       const link = this.opts.repos.gitLinks.create({
         ...base,
         task_ids: [task.id],
         intake: 'task',
-        ...(git.setTaskStatus ? { reported: task.status } : {}),
+        ...(git.setTaskStatus ? { reported: task.status, remote_status: filed ?? null } : {}),
       });
       report.tasks_created++;
       this.publishLink('git.issue_synced', link, repo, `issue #${issue.number} (${repo.name}) became ${task.key}`, {
@@ -814,14 +1002,6 @@ export class ProviderSync {
     }
   }
 
-  /** The confirm cards of a link, newest first. */
-  private cards(link: GitLink): InboxItem[] {
-    const key = `${ISSUE_INTAKE_KEY}${link.id}`;
-    return this.opts.repos.inbox
-      .list({ project_id: link.project_id, type: 'approval', created_by: INTAKE_ACTOR })
-      .filter((i) => i.dedup_key === key);
-  }
-
   /** The owner's card for an issue waiting for intake: create / merge into <duplicate> / merge into a named task / decline. */
   private raiseCard(
     repo: Repo,
@@ -890,7 +1070,7 @@ export class ProviderSync {
    * was not acted on (a restart between answer and action), and a card dismissed without an answer declines it.
    */
   private async keepCard(repo: Repo, link: GitLink, issue: ProviderIssue): Promise<void> {
-    const [card] = this.cards(link);
+    const [card] = intakeCards(this.opts.repos.inbox, link);
     if (!card) {
       const status = mapIssueLabels(issue.labels).status;
       this.raiseCard(repo, link, issue, {
@@ -905,23 +1085,6 @@ export class ProviderSync {
       intake: 'declined',
       intake_reason: 'the card was closed without an answer',
     });
-  }
-
-  /** Resolves a link's open card: the issue no longer needs an answer. */
-  private closeCard(link: GitLink, why: string): void {
-    for (const card of this.cards(link).filter((c) => c.status === 'open')) {
-      const closed = this.opts.repos.inbox.update(card.id, {
-        status: 'resolved',
-        context: `${card.context}\n\nNo longer needed: ${why}.`.slice(0, 65_536),
-      });
-      this.opts.events?.publish({
-        type: 'inbox.resolved',
-        actor: INTAKE_ACTOR,
-        project_id: link.project_id,
-        summary: `${card.title} (no longer needed)`,
-        data: (closed ?? card) as unknown as JsonObject,
-      });
-    }
   }
 
   /**
@@ -1211,7 +1374,7 @@ export class ProviderSync {
   }
 
   private publishLink(
-    type: 'git.pr_merged' | 'git.pr_closed' | 'git.issue_synced',
+    type: 'git.pr_merged' | 'git.pr_closed' | 'git.pr_reopened' | 'git.issue_synced',
     link: GitLink,
     repo: Repo,
     summary: string,
@@ -1246,6 +1409,10 @@ export class ProviderSync {
     }
   }
 }
+
+const closedUnmerged = (link: GitLink) => `Pull request #${link.number} was closed without a merge`;
+/** The note of a task a pull request sends back to `ready`. */
+const backToReady = (link: GitLink, why: string) => `${why} (${link.url}); see the review comments in the handoff.`;
 
 /**
  * Issue labels → task fields (SPEC §17.13): `priority/<0-3|urgent|high|medium|low>` (or `p0`…`p3`) → priority;
@@ -1333,16 +1500,6 @@ export function worstPerName(checks: readonly ProviderCheck[]): ProviderCheck[] 
   return [...out.values()];
 }
 
-/** Full repo path on the git provider (`acme/shop`) of an http(s) remote, for intake rules naming repos. */
-export function remotePath(repo: Pick<Repo, 'remote' | 'credential'>): string | null {
-  if (!remoteName(repo)) return null;
-  try {
-    return new URL(repo.remote).pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '') || null;
-  } catch {
-    return null;
-  }
-}
-
 /** Repo name on the git provider: the last path segment of an http(s) remote. */
 export function remoteName(repo: Pick<Repo, 'remote' | 'credential'>): string | null {
   if (repo.credential || !/^https?:\/\//.test(repo.remote)) return null;
@@ -1356,4 +1513,11 @@ export function remoteName(repo: Pick<Repo, 'remote' | 'credential'>): string | 
   } catch {
     return null;
   }
+}
+
+/** The host or tracker answers nobody now (unreachable, rate limit): asking for the next issue would only wait again. */
+function hostAway(err: unknown): boolean {
+  if (err instanceof GitProviderError && (err.status === 429 || (err.code === 'unavailable' && !err.status)))
+    return true;
+  return err instanceof Error && /\bis unreachable\b|\brate limit\b|\banswered 429\b/i.test(err.message);
 }

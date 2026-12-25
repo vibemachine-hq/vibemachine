@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { renderBothModes } from '../../ui/renderModes.js';
 import { boardKey } from '../board/model.js';
 import { RUN_LIST_COLUMNS, runHoverText, runListColumns, runListParts, runsListKey, runTaskRef } from './model.js';
-import { RunsPage } from './RunsPage.js';
+import { narrowColumns, RunsPage, tableFit } from './RunsPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = {
@@ -93,6 +93,7 @@ describe('RunsPage in both modes (VM-2200)', () => {
       'data-testid="cycle-metrics"',
       'data-testid="model-scorecard"',
       'data-testid="flaky-tests"',
+      'data-testid="failures"',
       'aria-label="Mode"',
       'All modes',
       '>Node · account<',
@@ -113,6 +114,16 @@ describe('RunsPage in both modes (VM-2200)', () => {
     }
   });
 
+  it('the statistics stand below the runs, the task title above the run id, and the open runs are Live (VM-2757)', () => {
+    expect(expert.indexOf('data-testid="cycle-metrics"')).toBeGreaterThan(expert.lastIndexOf('data-run-id='));
+    for (const html of [simple, expert]) {
+      const row = html.slice(html.indexOf('data-run-id='), html.indexOf('</tr>', html.indexOf('data-run-id=')));
+      expect(row.indexOf('Checkout: apply VAT per country')).toBeLessThan(row.indexOf('data-row-link'));
+      expect(html).toContain('>Live<');
+      expect(html).not.toContain('>Active<');
+    }
+  });
+
   it('both modes name the first task as a link with "+1 more"; simple mode words the mode pill', () => {
     for (const html of [simple, expert]) {
       expect(html).toContain('data-testid="run-task"');
@@ -123,5 +134,106 @@ describe('RunsPage in both modes (VM-2200)', () => {
     expect(expert).toMatch(/>dev<\/span>/);
     expect(simple).toMatch(/>Build<\/span>/);
     expect(simple).not.toMatch(/>dev<\/span>/);
+  });
+});
+
+describe('runs list sorted by a column simple mode hides (VM-2604)', () => {
+  const at = (h: number) => `2026-12-01T${String(h).padStart(2, '0')}:00:00.000Z`;
+  const list = [
+    run('01JRUN00000000000000NEWEST', { started_at: at(12), ended_at: at(13) }),
+    run('01JRUN00000000000000COSTLY', {
+      started_at: at(8),
+      ended_at: at(11),
+      usage: { input: 1, output: 1, cache_read: 0, cache_write: 0, cost_usd: 9 } as Run['usage'],
+    }),
+  ];
+  const render = (sort: string) =>
+    renderBothModes(<RunsPage project={project} />, {
+      location: `/projects/shop/runs?sort=${sort}`,
+      seed: (c) => {
+        c.setQueryData(runsListKey(P, { group: 'all', mode: null }), {
+          pages: [{ items: list, next_cursor: null }],
+          pageParams: [undefined],
+        });
+        c.setQueryData(boardKey(P), []);
+      },
+    });
+  const costlyFirst = (html: string) => html.indexOf('COSTLY') < html.indexOf('NEWEST');
+  const sortedBy = (html: string) => /aria-sort="(?:a|de)scending"[^>]*><button[^>]*>([^<]+)</.exec(html)?.[1];
+
+  it('simple mode falls back to the newest first and marks Started; expert keeps the sort by cost', () => {
+    const { simple, expert } = render('-cost');
+    expect([costlyFirst(expert), sortedBy(expert)]).toEqual([true, 'Cost']);
+    expect([costlyFirst(simple), sortedBy(simple)]).toEqual([false, 'Started']);
+  });
+
+  it('a sort by a column both modes show stays in simple mode', () => {
+    const { simple } = render('-duration');
+    expect([costlyFirst(simple), sortedBy(simple)]).toEqual([true, 'Duration']);
+  });
+});
+
+describe('runs table fit (VM-2757)', () => {
+  const full = { narrow: false, need: 0 };
+  it('leaves columns out when the table is wider than its card, not when it fits exactly', () => {
+    expect(tableFit(full, 953, 982)).toEqual({ narrow: true, need: 982 });
+    expect(tableFit(full, 982, 982)).toBe(full);
+  });
+  it('brings them back only with room to spare, so a page scrollbar does not toggle them', () => {
+    const narrow = { narrow: true, need: 982 };
+    expect(tableFit(narrow, 953, 953)).toBe(narrow);
+    expect(tableFit(narrow, 990, 990)).toBe(narrow);
+    expect(tableFit(narrow, 1002, 1002)).toEqual(full);
+  });
+});
+
+describe('a narrow runs table keeps the column it is sorted by (VM-2987)', () => {
+  const all = runListColumns('expert');
+  const left = (sort: string) => all.filter((c) => !narrowColumns(all, sort).includes(c));
+  it('leaves out Model, Tasks and Tokens, but not the sorted one', () => {
+    expect(left('time')).toEqual(['model', 'tasks', 'tokens']);
+    expect(left('tokens')).toEqual(['model', 'tasks']);
+    expect(left('model')).toEqual(['tasks', 'tokens']);
+    expect(left('tasks')).toEqual(['model', 'tokens']);
+  });
+});
+
+describe('no run yet (VM-2742)', () => {
+  const blank = (over: Partial<Project>, board: Partial<Task>[], location = '/projects/shop/runs') =>
+    renderBothModes(<RunsPage project={{ ...project, ...over } as Project} />, {
+      location,
+      seed: (c) => {
+        for (const group of ['all', 'failed'] as const)
+          c.setQueryData(runsListKey(P, { group, mode: null }), {
+            pages: [{ items: [], next_cursor: null }],
+            pageParams: [undefined],
+          });
+        c.setQueryData(boardKey(P), board);
+        c.setQueryData(['nodes', 'list'], [{ id: 'N1', name: 'pi' }]);
+        c.setQueryData(['accounts', 'list'], [{ id: 'A1', name: 'claude' }]);
+      },
+    }).expert;
+
+  it('only the message with Run now: no filters, count or statistics', () => {
+    const html = blank({}, [{ ...tasks[0]!, status: 'ready' }]);
+    expect(html).toContain('No runs yet');
+    expect(html).toMatch(/<button[^>]*>.*Run now<\/button>/);
+    for (const gone of ['aria-label="Status"', 'aria-label="Mode"', '0 runs', 'data-testid="cycle-metrics"'])
+      expect(html).not.toContain(gone);
+  });
+
+  it('while nothing can start it offers what is missing; a finished project offers nothing', () => {
+    const html = blank({}, []);
+    expect(html).toContain('Nothing can start yet: no task yet');
+    expect(html).toMatch(/<\/svg>(?: |<!-- -->)*Task<\/button>/);
+    expect(html).not.toContain('Run now</button>');
+    expect(blank({ status: 'done' }, [])).not.toContain('<button');
+    expect(blank({ kind: 'workshop' }, [])).toContain('Open the chat');
+  });
+
+  it('a filter keeps the filters', () => {
+    const html = blank({}, [], '/projects/shop/runs?status=failed');
+    expect(html).toContain('No runs match');
+    expect(html).toContain('aria-label="Status"');
   });
 });

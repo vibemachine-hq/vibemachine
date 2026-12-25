@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { AutomationTab, automationSection } from '../ProjectFrame.js';
 import { pipelinesKey } from '../pipelines/PipelinesPage.js';
 import { runbooksKey } from '../workshop/RunbooksPage.js';
-import { AUTOMATIONS_KEY } from './AutomationsPanel.js';
+import { AUTOMATIONS_KEY, execKey } from './AutomationsPanel.js';
 import { schedulesKey } from './SchedulesSection.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -48,6 +48,7 @@ function render(path: string, schedules: Schedule[] = []) {
   const c = new QueryClient();
   c.setQueryData(pipelinesKey(P), [pipeline]);
   c.setQueryData(AUTOMATIONS_KEY, [rule]);
+  c.setQueryData(execKey(rule.id), []);
   c.setQueryData(schedulesKey(P), schedules);
   c.setQueryData(runbooksKey(P), [runbook]);
   c.setQueryData(['projects'], [project]);
@@ -84,6 +85,28 @@ describe('Automation tab (VM-1445)', () => {
     expect(html).toMatch(/role="radio"[^>]*><span>Rules<span[^>]*>1<\/span>/);
     // No primary add button on the tab: one per view, and here none is the main action.
     expect(html).not.toMatch(/bg-ac[^"]*"[^>]*>(<svg[^>]*>.*?<\/svg>)?<span>(Pipeline|Runbook)<\/span>/);
+  });
+
+  it('names are cut with their title, words before raw forms, "never run" (VM-2761)', () => {
+    const nightly = {
+      id: '01JSCHD0000000000000000001',
+      project_id: P,
+      name: 'Nightly full test',
+      cron: '0 3 * * *',
+      action: { kind: 'start_run', mode: 'test' },
+      enabled: true,
+      version: 1,
+    } as unknown as Schedule;
+    const html = render('/projects/shop/automation', [nightly, { ...nightly, id: 'S2', cron: '*/7 1-5 * * *' }]);
+    const link = /<a[^>]*data-row-link[^>]*>release<\/a>/.exec(html)?.[0] ?? '';
+    expect(link).toContain('title="release"');
+    expect(link).toContain('md:truncate');
+    expect(link).not.toMatch(/font-mono|text-blue/);
+    expect(html).toContain('<span title="0 3 * * *">every day at 03:00</span>');
+    expect(html).toContain('<span class="font-mono">*/7 1-5 * * *</span>');
+    expect(html).toContain('title="run.ended (at most 10 per hour)">after a run ended</span>');
+    expect(html).toContain('never run');
+    expect(html).not.toMatch(/>never</);
   });
 
   it('a chosen section hides the others at 1280 only', () => {

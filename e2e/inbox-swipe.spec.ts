@@ -158,7 +158,7 @@ test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ pa
       const answered = page.locator(`#inbox-item-${question.id}`);
       await expect(answered).toHaveAttribute('data-testid', 'inbox-card-answered');
       await expect(answered).toContainText('Answered A · Vault secret per environment');
-      await expect(page.getByTestId('undo-toast')).toBeVisible();
+      await expect(answered.getByRole('button', { name: 'Undo' })).toBeVisible();
       await shot(page, info, 'vm935-phone-swiped-right');
       await expect
         .poll(async () => (await get(page, question.id)).answer?.option, { timeout: loadMs(20_000) })
@@ -171,7 +171,7 @@ test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ pa
       expect((await get(page, request.id)).status).toBe('open');
       await shot(page, info, 'vm935-phone-swiped-left');
       await sheet.getByRole('textbox').fill('It covers the refunds endpoint too, keep it');
-      await sheet.getByRole('button', { name: 'Send — Decline' }).click();
+      await sheet.getByRole('button', { name: 'Decline', exact: true }).click();
       await expect(sheet).toHaveCount(0);
       await expect
         .poll(async () => (await get(page, request.id)).answer, { timeout: loadMs(20_000) })
@@ -184,7 +184,10 @@ test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ pa
       expect((await get(page, deploy.id)).status).toBe('open');
       await page.goto(`${base()}/inbox?project=${project.id}`);
 
-      // Long press = selection mode with this card selected and the action bar over the tab bar.
+      // Long press = selection mode with this card selected and the action bar over the tab bar; a note typed on the
+      // card is still there afterwards (VM-2911).
+      await card('Retry budget per hour?').getByRole('button', { name: 'Add note' }).click();
+      await card('Retry budget per hour?').getByRole('textbox', { name: 'Note' }).fill('Ask again in spring');
       await touch(card('Retry budget per hour?'), 0, 700);
       const bar = page.getByTestId('bulk-bar');
       await expect(bar.getByTestId('bulk-count')).toHaveText('1 selected');
@@ -194,6 +197,9 @@ test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ pa
       await shot(page, info, 'vm935-phone-long-press');
       await bar.getByRole('button', { name: 'Leave selection' }).click();
       await expect(bar).toHaveCount(0);
+      await expect(card('Retry budget per hour?').getByRole('textbox', { name: 'Note' })).toHaveValue(
+        'Ask again in spring',
+      );
       expect((await get(page, other.id)).status).toBe('open');
       expect(problems).toEqual([]);
     },
@@ -240,9 +246,9 @@ test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ pa
     const expanded = page.getByTestId('inbox-expanded');
     await expect(expanded).toBeVisible();
     await expect(expanded).toContainText(`Refund to the card or as credit? (${tag})`);
-    // In its group: the project and task heads around it are open.
+    // In its group; a task's only item has no row above it (VM-2760).
     const group = page.locator('[data-testid="inbox-task"]').filter({ has: expanded });
-    await expect(group.getByRole('button', { name: new RegExp(task.key) })).toHaveAttribute('aria-expanded', 'true');
+    await expect(group).toHaveAttribute('aria-label', `Task ${task.key}`);
     await expect(expanded).toBeInViewport();
     await shot(page, info, 'vm935-notification-open');
   });

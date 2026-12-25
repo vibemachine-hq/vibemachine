@@ -4,7 +4,7 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ChatRequestCard } from './ChatRequestCard.js';
-import { elapsedS, progressKey, statusTone } from './ProgressRequestCard.js';
+import { elapsedS, progressKey, splitLogLine, statusTone } from './ProgressRequestCard.js';
 
 const JOB = '01M96Z00000000000000000J0B';
 
@@ -71,6 +71,19 @@ describe('progress card (VM-1001)', () => {
     expect(html).not.toContain('>Retry<');
     expect(html).toContain(`href="/jobs?job=${JOB}"`);
     expect(html).not.toContain('Send answer');
+    // Nothing for the owner to answer (VM-2762): watched, in the normal frame.
+    expect(html).toContain('Watching for the controller');
+    expect(html).not.toContain('data-asks');
+    expect(html).not.toContain('border-ac');
+  });
+
+  it('log lines show the clock time, the day in the tooltip (VM-2762)', () => {
+    const at = '2026-12-23T01:07:16.314Z';
+    expect(splitLogLine(`${at}  placement ok`)).toEqual({ at, text: 'placement ok' });
+    expect(splitLogLine('building profile')).toEqual({ at: null, text: 'building profile' });
+    const html = render(req({}), { ...running, log: [`${at}  placement ok`, 'plain'] });
+    expect(html).toMatch(/<time [^>]*title="[^"]*2026, \d\d:07:16">\d\d:07:16<\/time>/);
+    expect(html).not.toContain(`>${at}`);
   });
 
   it('finished without success: the error, what the session was told and Retry', () => {

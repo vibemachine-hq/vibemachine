@@ -13,7 +13,7 @@
  * that adopts the kit renders the same as before there.
  */
 import { createContext, useCallback, useContext, type ReactNode } from 'react';
-import type { UiMode } from '@vibem/shared';
+import type { RunAccessStep, SettingMeta, UiMode } from '@vibem/shared';
 
 const UiModeContext = createContext<UiMode | null>(null);
 
@@ -40,22 +40,113 @@ export const PLAIN_TERMS = {
   controller: 'Controller',
   ctrl: 'Controller',
   chat: 'Chat',
+  design: 'Design',
+  research: 'Research',
   // Work process.
   cycle: 'work round',
   phase: 'stage',
   gate: 'checks',
   'pre-merge gate': 'checks before merging',
   effort: 'thinking depth',
+  // A task's parts and the items about it (VM-2511).
+  Acceptance: 'Done when',
+  Assumptions: "Agent's decisions",
+  // Where runs work: a machine, never a computer or a node.
+  node: 'machine',
+  'node offline': 'machine offline',
   // Session and item states.
   sleeping: 'idle',
-  active: 'working',
   stopped: 'ended',
   review: 'waiting for review',
-  default: 'suggested',
+  // The option that applies when nobody answers; the asker's pick is 'Recommended' in both modes (VM-2759).
+  default: 'if no answer',
   // Session actions.
   'Fresh context': 'Start over from a summary',
   Sleep: 'Let it rest',
 } as const satisfies Record<string, string>;
+
+/** Simple mode's words for what happens at a usage limit (`limits.on_limit`): Settings and AI accounts (VM-2205). */
+export const PLAIN_ON_LIMIT = {
+  wait: 'Wait for the reset',
+  fallback: 'Use the other provider',
+  ask: 'Ask me',
+} as const;
+
+/** Simple mode's names of a setting's choices, by setting key; other settings keep the names of the settings catalog. */
+export const PLAIN_CHOICES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'limits.on_limit': PLAIN_ON_LIMIT,
+};
+
+/** A setting's texts in simple mode; what is left out keeps the text of the settings catalog. */
+export interface PlainSettingText {
+  label?: string;
+  description?: string;
+  /** The line under each choice, by option. */
+  hints?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Simple mode's texts of the settings it shows whose catalog texts name run modes or nodes (VM-2975), by setting key.
+ * Expert mode and the generated config reference keep the catalog's. A setting made Basic later belongs here when its
+ * texts use those words (`simple.test.tsx` fails otherwise).
+ */
+export const PLAIN_SETTINGS: Readonly<Record<string, PlainSettingText>> = {
+  'workflow.mode': {
+    description:
+      'Direct = Build, Merge in and Check take turns: one Build run (or one per open lane) until no ready task is left, then the Merge in runs, then the Check runs, then Build again. Parallel = everything at once: Build runs up to the maximum, with Merge in and Check runs beside them as soon as work is ready for them. Parallel goes faster but causes more merging work and spends limits faster.',
+    hints: {
+      direct: 'Build, Merge in and Check take turns: one Build run (or one per lane), then Merge in, then Check.',
+      parallel: 'Everything at once: Build runs up to the maximum, Merge in and Check runs beside them.',
+    },
+  },
+  // Not Basic: named in Recent changes.
+  'workflow.max_dev_runs': { label: 'Max Build runs' },
+  'workflow.max_merge_test_runs': { label: 'Max Merge in and Check runs' },
+  'verification.level': {
+    description:
+      'How strictly work is checked. Quick = Build runs check only what the task touched, without a browser, and Check runs verify only the tasks waiting for them. Standard = Build runs also run the tests covering what they touched and look at changed pages in a browser, and Check runs also run all tests. Thorough = Build runs also run all quality checks before each task goes to review.',
+    hints: {
+      quick: 'Only what the task touched; Check runs verify the tasks waiting for them.',
+      standard: 'Also the covering tests and browser checks; Check runs run all tests.',
+      thorough: 'Also all quality checks before each review.',
+    },
+  },
+  'notifications.urgent_bypass_quiet': {
+    description:
+      'On = urgent inbox items, urgent system health items, invalid logins and offline machines notify you even during quiet hours.',
+  },
+  'notifications.digest_inbox': {
+    description:
+      'On = the morning digest is also an inbox item: tasks done and merged, failed runs, merges, milestones, what waits for you, account limits, machines and spend since the previous digest. Built without any provider usage; none when nothing happened. Off = only the notification.',
+  },
+  'notifications.watchdog.enabled': {
+    label: 'Alert from machines when the master is down',
+    description:
+      'Your machines keep the enabled channels (ntfy, Telegram, web push) and notify you themselves when they cannot reach the master; the outage becomes a system health item once it is back. Credentials only go to machines connected over TLS or to the master’s own machine.',
+  },
+  'notifications.watchdog.after_minutes': {
+    description: 'How long a machine must fail to reach the master before it alerts you.',
+  },
+};
+
+/** Simple mode's lines of the run access steps whose own line says node (VM-2975). */
+export const PLAIN_ACCESS_LINES: Readonly<Partial<Record<RunAccessStep, string>>> = {
+  container: 'Each run works in its own container with its repos and caches; nothing else on the machine is reachable.',
+  host: 'Runs execute directly on the machine as a systemd unit of the run user: weaker isolation, no egress allowlist.',
+};
+
+/** A setting's metadata with the texts to show in `mode`: the plain ones in simple mode, `meta` itself in expert mode. */
+export function plainSetting(path: string, meta: SettingMeta, mode: UiMode): SettingMeta {
+  if (mode !== 'simple') return meta;
+  // The model table's fields are named after their row: `Model (dev, Claude)`.
+  const row = /^models\.(dev|test|merge)\./.exec(path)?.[1];
+  if (row) return { ...meta, label: meta.label.replace(`(${row},`, `(${plainTerm(row, mode)},`) };
+  const text = Object.hasOwn(PLAIN_SETTINGS, path) ? PLAIN_SETTINGS[path] : undefined;
+  if (!text) return meta;
+  const { hints, ...own } = text;
+  const control = hints && meta.control.kind === 'select' ? { ...meta.control, hints } : meta.control;
+  return { ...meta, ...own, control };
+}
 
 export type PlainTerm = keyof typeof PLAIN_TERMS;
 
@@ -81,13 +172,15 @@ export function ExpertOnly({ children }: { children: ReactNode }) {
 
 /**
  * Details a non-expert asks for now and then (cost, node · account, history, rare actions): in simple mode a fold that
- * starts closed, in expert mode the children as they are (no wrapper, so layouts and tests stay the same).
+ * starts closed, in expert mode the children as they are (no wrapper, so layouts and tests stay the same). `always`
+ * folds in expert mode too (VM-2759: help that is the same under every item).
  */
 export function OnDemand({
   label,
   children,
   className = '',
   open = false,
+  always = false,
 }: {
   /** The fold's summary ("Details", "Cost"). */
   label: ReactNode;
@@ -95,8 +188,9 @@ export function OnDemand({
   className?: string;
   /** Start open (VM-2206: the fold holds something in use, e.g. a value set at this layer). */
   open?: boolean;
+  always?: boolean;
 }) {
-  if (useKitMode() !== 'simple') return <>{children}</>;
+  if (useKitMode() !== 'simple' && !always) return <>{children}</>;
   return (
     <details data-on-demand open={open} className={`group min-w-0 ${className}`}>
       <summary className="inline-flex min-h-11 cursor-pointer select-none items-center gap-1 rounded text-sm text-tx2 hover:text-tx focus-visible:outline-2 focus-visible:outline-ac md:min-h-0 md:py-1">

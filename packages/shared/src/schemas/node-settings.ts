@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { parseWorkWindow } from '../config/schedule.js';
 import { named } from './registry.js';
 import {
+  NODE_RUN_MODES,
   NODE_SETTINGS,
   nodeSettingMeta,
   nodeSettingProblem,
@@ -34,8 +35,6 @@ export interface NodeSettingValues {
   'max_runs_per_mode.controller': number | null;
   'max_runs_per_mode.chat': number | null;
   'max_runs_per_mode.terminal': number | null;
-  'max_runs_per_mode.research': number | null;
-  'max_runs_per_mode.design': number | null;
   'placement.memory_mode': (typeof NODE_MEMORY_MODES)[number];
   max_load_per_core: number;
   thermal_policy: (typeof THERMAL_POLICIES)[number];
@@ -74,6 +73,15 @@ export function nodeSetting<K extends NodeSettingKey>(
   if (v !== undefined && v !== null) return v as NodeSettingValues[K];
   const d = nodeSettingMeta(key)?.default;
   return (Array.isArray(d) ? [...d] : (d ?? null)) as NodeSettingValues[K];
+}
+
+/**
+ * A stored list of node modes without `research`/`design` (VM-2471): their tasks run as dev runs, so the entries had no
+ * effect. A list of only these becomes `dev`: it was meant for that work, and an empty scope would mean every mode.
+ */
+export function currentNodeRunModes(modes: readonly string[]): NodeRunMode[] {
+  const kept = NODE_RUN_MODES.filter((m) => modes.includes(m));
+  return kept.length || !modes.length ? kept : ['dev'];
 }
 
 const WINDOW_KEYS = new Set(['work_windows', 'maintenance.prune_window']);

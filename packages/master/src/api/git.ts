@@ -21,7 +21,7 @@ import { isDeployKeySecret, sshRemote } from '../git/ssh.js';
 import { pushEvents, type GitProviderService } from '../git/providers.js';
 import { providerHosts } from '../projects/service.js';
 import { actorOf } from './actor.js';
-import { ownerOnlyFields, permissionOpens } from './owner-only.js';
+import { ownerOnlyFields, pastedSecretsOnly, permissionOpens } from './owner-only.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -66,6 +66,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
   );
   registerRoute(api, routes.addGitProvider, deps, ({ body, principal }) => {
     if (!git.providers) throw fixed();
+    if (principal?.grant.kind !== 'owner') pastedSecretsOnly({ token_secret: body.token_secret });
     return git.providers.create(body, actorOf(principal));
   });
   registerRoute(api, routes.patchGitProvider, deps, ({ params, body, ifMatch, principal, request }) => {
@@ -78,12 +79,15 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
     }
     return git.providers.patch(params.name, body, ifMatch, actorOf(principal));
   });
-  registerRoute(api, routes.deleteGitProvider, deps, ({ params, query, principal, request }) => {
+  registerRoute(api, routes.deleteGitProvider, deps, ({ params, query, ifMatch, principal, request }) => {
     if (!git.providers) throw fixed();
     if (principal?.grant.kind !== 'owner' && query.delete_secret === true) {
       ownerOnlyFields(query, ['delete_secret'], permissionOpens(request, 'secrets.write'));
     }
-    return git.providers.delete(params.name, actorOf(principal), { deleteSecret: query.delete_secret === true });
+    return git.providers.delete(params.name, actorOf(principal), {
+      deleteSecret: query.delete_secret === true,
+      ifMatch,
+    });
   });
   registerRoute(api, routes.setDefaultGitProvider, deps, ({ params, principal }) => {
     if (!git.providers) throw fixed();
@@ -128,6 +132,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
   registerRoute(api, routes.testRemoteAccess, deps, async ({ body, principal }) => {
     if (!git.remoteAccess)
       throw new HttpError(503, 'unavailable', 'remote access tests are not available on this master');
+    if (principal?.grant.kind !== 'owner') pastedSecretsOnly({ credential: body.credential });
     const c = body.credential ?? null;
     const name = typeof c === 'string' ? c : c && 'secret' in c ? c.secret : null;
     let value = c && typeof c === 'object' && 'value' in c ? c.value : null;
@@ -189,7 +194,9 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
     );
   });
 
-  registerRoute(api, routes.testGitRemote, deps, async ({ body }) => {
+  registerRoute(api, routes.testGitRemote, deps, async ({ body, principal }) => {
+    // It takes a secret's name only; /git/remote-access also takes a pasted credential (VM-2947).
+    if (principal?.grant.kind !== 'owner') ownerOnlyFields(body, ['credential']);
     if (!/^https?:\/\//i.test(body.remote)) {
       throw new HttpError(
         400,

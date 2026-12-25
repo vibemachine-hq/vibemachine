@@ -10,6 +10,7 @@ import {
   resolveConfig,
   withFullAccess,
   FULL_ACCESS_NOTE,
+  attachmentPathName,
   taskAttachmentDir,
   configModeOf,
   type ConfigOverrides,
@@ -24,6 +25,7 @@ import {
   type Redactor,
   type InboxItem,
   type Run,
+  type RunResourcesUsed,
   type Project,
   type Repo,
   type Task,
@@ -58,7 +60,7 @@ import { AUTO_LIMIT_UNKNOWN_NODE } from './resources.js';
 import { applyNodeCeilings } from './node-ceilings.js';
 import { runNodeMounts } from '../nodes/mounts.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
-import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } from './service.js';
+import { ALREADY_ACTIVE, ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
 import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
 import {
@@ -67,10 +69,11 @@ import {
   dependencySatisfied,
   TEST_DEPENDENCY_MET,
 } from '../tasks/design-review.js';
+import { recordDocChange } from '../tasks/document-review.js';
 import { devGate } from '../tasks/review-gate.js';
 
 import { stampHash } from './stamps.js';
-import { sizeLabel } from './attachments.js';
+import { givenName, sizeLabel } from './attachments.js';
 import { controllerChatTag, lastRunSummary, runTag, summaryOnRun } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
@@ -94,7 +97,8 @@ import { dangerRepoPlan, type DangerRepoPlan } from './danger-repos.js';
 import { hostAdminBlock } from './host-admin.js';
 import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
-import type { DeviceService } from '../nodes/devices.js';
+import { SALVAGE_WINDOW_MS } from './salvage.js';
+import type { DeviceService, RunDevice } from '../nodes/devices.js';
 import { liveLayers, PermissionService } from '../auth/permissions.js';
 import { permissionsSummary } from './permissions-summary.js';
 import { READ_PROXY_PREFIX, type GitReadProxy } from '../git/read-proxy.js';
@@ -243,6 +247,31 @@ export const runGitTokenNames = (runId: string) => {
 export const SECRET_RETIRE_MS = 60 * 60_000;
 
 const standaloneCipher = new RunGitCipher();
+
+/** The higher of two measurements; one that was not taken does not count. */
+const highest = (a: number | null | undefined, b: number | null | undefined) =>
+  a === null || a === undefined ? b : b === null || b === undefined ? a : Math.max(a, b);
+
+/**
+ * What a run used, with the part that ended now. A session of several parts (idle → resumed, a usage limit, a take-over)
+ * reports each one on its own exit, measured from zero: the run keeps its highest peaks and any OOM (VM-974, work runs
+ * VM-2436). Taken as maximum, a repeated report changes nothing.
+ */
+function usedSoFar(run: Run, msg: NodeRunExitMessage): RunResourcesUsed {
+  const prev = run.resources_used;
+  const pids_peak = highest(prev?.pids_peak, msg.pids_peak);
+  const pids_limit = msg.pids_limit ?? prev?.pids_limit ?? msg.pids_limit;
+  const pids_refused = highest(prev?.pids_refused, msg.pids_refused) ?? undefined;
+  return {
+    peak_memory_mb: highest(prev?.peak_memory_mb, msg.peak_memory_mb) ?? null,
+    limit_mb: msg.limit_mb ?? run.resources?.limits.memory_mb ?? null,
+    oom: msg.oom || (prev?.oom ?? false),
+    // Processes/threads (VM-758): nodes before it send none.
+    ...(pids_peak !== undefined ? { pids_peak } : {}),
+    ...(pids_limit !== undefined ? { pids_limit } : {}),
+    ...(pids_refused !== undefined ? { pids_refused } : {}),
+  };
+}
 
 export class NodeRunDispatcher implements RunDispatcher {
   /** The changed paths of the last `run.exit` per run (task VM-170), taken by {@link takeChangedPaths}. */
@@ -430,7 +459,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     const node = run.node_id ? this.opts.repos.nodes?.get(run.node_id) : undefined;
     if (!node) return {};
     const project = this.opts.repos.projects.get(run.project_id);
-    const m = runNodeMounts(node, { projectId: run.project_id, projectSlug: project?.slug, mode: run.mode });
+    const m = runNodeMounts(node, {
+      projectId: run.project_id,
+      projectSlug: project?.slug,
+      mode: configModeOf(run.mode),
+    });
     if (m.node_mounts) payload.node_mounts = m.node_mounts;
     if (m.node_env) payload.node_env = m.node_env;
     return m.stamp;
@@ -458,12 +491,23 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   /** The devices the run's tasks require (`requirements.devices` labels, task 519) and its GPUs (VM-271), locked for it. */
   private attachDevices(run: Run, payload: NodeRunStartMessage['run']): void {
-    if (!this.opts.devices || !run.node_id) return;
+    try {
+      const devices = this.lockDevices(run);
+      if (devices.length) payload.devices = devices;
+    } catch (err) {
+      // The devices were locked and the GPU was taken: nothing starts, so nothing stays locked (VM-2446).
+      this.opts.devices?.release(run.id);
+      throw err;
+    }
+  }
+
+  private lockDevices(run: Run): RunDevice[] {
+    if (!this.opts.devices || !run.node_id) return [];
     const labels = (run.task_ids ?? []).flatMap((id) => this.opts.repos.tasks.get(id)?.requirements?.devices ?? []);
     const devices = this.opts.devices.acquire(run.id, run.node_id, labels, run.project_id);
     // GPUs the run asked for (task VM-271): chosen and locked (exclusive) or counted (shared) on its node.
     const gpus = this.opts.devices.acquireGpus?.(run.id, run.node_id, run.resources?.gpu, run.project_id) ?? [];
-    if (devices.length || gpus.length) payload.devices = [...devices, ...gpus];
+    return [...devices, ...gpus];
   }
 
   /** Whether the node's channel is up now (VM-2014); unknown (no NodeService) counts as not connected. */
@@ -471,9 +515,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     return this.opts.nodes.connected?.(nodeId) ?? false;
   }
 
-  async stop(run: Run, reason: string, kill = false): Promise<boolean> {
+  /**
+   * False = the node says it has no such session; rejects when it gave no answer (not connected, a timeout; VM-2288).
+   * `salvage`: the run was given up already, the node saves its work like a lost run's (VM-2283).
+   */
+  async stop(run: Run, reason: string, kill = false, salvage = false): Promise<boolean> {
     if (!run.node_id) return false;
-    return this.opts.nodes.stopRun(run.node_id, run.id, reason, kill).catch(() => false);
+    return this.opts.nodes.stopRun(run.node_id, run.id, reason, kill, ...(salvage ? [false, true] : []));
   }
 
   /**
@@ -539,6 +587,9 @@ export class NodeRunDispatcher implements RunDispatcher {
     } catch (err) {
       // The start failed (VM-688): its git credentials go and its tokens are revoked, or they stayed for good.
       this.endGit(run.id);
+      // So do its devices (VM-2446): a kept session sleeps on without them. Not when the node runs it after all.
+      const active = ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err));
+      if (!active && this.opts.repos.runs.get(run.id)?.status !== 'running') this.opts.devices?.release(run.id);
       throw err;
     }
   }
@@ -580,7 +631,8 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /**
-   * The node refused to push a run branch whose new commits add a huge file or a core dump (task VM-675): one inbox
+   * The node refused to push a run branch whose new commits add a huge file or a core dump (task VM-675), or files in
+   * Git LFS whose contents it could not bring to the remote (VM-2410): one inbox
    * item per run for the owner, and a note on the handoff of each of the run's tasks naming the file and the commit.
    * The branch stays on the node; nothing of that repo is merged.
    */
@@ -590,6 +642,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (refused.length === 0 || !inbox) return;
     const node = this.opts.repos.nodes?.get(nodeId)?.name ?? nodeId;
     const lines = refused.map((e) => `- ${e.slice(0, 1500)}`).join('\n');
+    const lfs = refused.every((e) => e.includes('(Git LFS)'));
     const { item, created } = new HealthItems({ repos: { inbox }, events: this.opts.events }).raise({
       key: `push-refused:${run.id}`,
       project_id: run.project_id,
@@ -597,16 +650,22 @@ export class NodeRunDispatcher implements RunDispatcher {
       node_id: nodeId,
       urgency: 'normal',
       oneShot: true,
-      title: `Push of ${runLabel(run)} refused: it adds a huge file or a core dump`,
-      context:
-        `The node ${node} did not push the run's branch because its new commits add files that must never reach the ` +
-        `remote (over ${Math.round(PUSH_FILE_LIMIT_BYTES / 1024 / 1024)} MB, or named like a core dump):\n\n${lines}\n\n` +
-        `Nothing of that repo was merged. The branch stays on the node for a fix run: remove the file from the run's ` +
-        `commits and push again (\`vibem run push\`), or start a run on the task to redo the work without it.`,
+      title: lfs
+        ? `Push of ${runLabel(run)} refused: its Git LFS files are not on the remote`
+        : `Push of ${runLabel(run)} refused: it adds a huge file or a core dump`,
+      context: lfs
+        ? `The node ${node} did not push the run's branch because the contents of files it keeps in Git LFS could not ` +
+          `be brought to the remote:\n\n${lines}\n\nNothing of that repo was merged. The branch and the contents stay ` +
+          `on the node: fix the reason above and push again (\`vibem run push\`), or start a run on the task to redo ` +
+          `the work without Git LFS.`
+        : `The node ${node} did not push the run's branch because its new commits add files that must never reach the ` +
+          `remote (over ${Math.round(PUSH_FILE_LIMIT_BYTES / 1024 / 1024)} MB, or named like a core dump):\n\n${lines}\n\n` +
+          `Nothing of that repo was merged. The branch stays on the node for a fix run: remove the file from the run's ` +
+          `commits and push again (\`vibem run push\`), or start a run on the task to redo the work without it.`,
     });
     if (!created) return;
     if (run.task_ids.length) inbox.update(item.id, { task_ids: [...run.task_ids] });
-    const note = `Push refused by the node (VM-675):\n${lines}`;
+    const note = `Push refused by the node (${lfs ? 'VM-2410' : 'VM-675'}):\n${lines}`;
     for (const id of run.task_ids) {
       const task = this.opts.repos.tasks.get(id);
       if (!task) continue;
@@ -621,6 +680,18 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status) || run.status === 'running') return;
     // A session kept on a usage limit starts again (VM-1677): the same run continued, not a new start (VM-2040).
     const resumed = !!run.started_at;
+    // The node did start it and only its answer was late: the devices given back then are its own again (VM-2446).
+    if (run.status === 'idle') {
+      try {
+        this.lockDevices(run);
+      } catch (err) {
+        this.opts.runLog?.record(run.id, {
+          step: 'session',
+          state: 'warn',
+          detail: `the session started late, its devices are not locked for it: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
     const apply = () => {
       const updated = this.opts.repos.runs.update(run.id, {
         status: 'running',
@@ -730,7 +801,12 @@ export class NodeRunDispatcher implements RunDispatcher {
   /** `run.exit` from the run's node: final status, run tokens revoked. */
   onExit(nodeId: string, msg: NodeRunExitMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
-    if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status)) return;
+    if (!run || run.node_id !== nodeId) return;
+    if (ENDED_RUN_STATUSES.has(run.status)) {
+      // Ended here while its node was away (a lost run is salvageable anyway); no exit of it was handled before.
+      if (msg.work_kept && run.status !== 'lost' && !run.resources_used) this.keepWork(run);
+      return;
+    }
     // A run waiting for its setup retry (VM-1744) already handled this attempt's exit: a repeated one changes nothing.
     if (run.status === 'queued' && run.stamps?.setup_retry?.next_at) return;
     // A stop this master asked for keeps its reason (`stopped by owner`; the node may say just "interrupted"). Only a
@@ -752,26 +828,10 @@ export class NodeRunDispatcher implements RunDispatcher {
                 : msg.outcome === 'stopped'
                   ? 'stopped on its node'
                   : msg.reason);
-    // What the run used (task VM-441): nodes before it send no peak, the run keeps null. A controller/chat session
-    // reports each segment (idle → resumed) on its own exit: it keeps its highest peak and any OOM (task VM-974).
-    const prev = run.mode === 'controller' || run.mode === 'chat' ? run.resources_used : null;
-    const peakMb = msg.peak_memory_mb ?? null;
+    // What the run used (task VM-441): nodes before it send no peak, the run keeps null.
     const used =
       msg.peak_memory_mb !== undefined || msg.limit_mb !== undefined || msg.pids_peak !== undefined
-        ? {
-            resources_used: {
-              peak_memory_mb:
-                prev?.peak_memory_mb !== null && prev?.peak_memory_mb !== undefined
-                  ? Math.max(prev.peak_memory_mb, peakMb ?? 0)
-                  : peakMb,
-              limit_mb: msg.limit_mb ?? run.resources?.limits.memory_mb ?? null,
-              oom: msg.oom || (prev?.oom ?? false),
-              // Processes/threads (VM-758): nodes before it send none.
-              ...(msg.pids_peak !== undefined ? { pids_peak: msg.pids_peak } : {}),
-              ...(msg.pids_limit !== undefined ? { pids_limit: msg.pids_limit } : {}),
-              ...(msg.pids_refused !== undefined ? { pids_refused: msg.pids_refused } : {}),
-            },
-          }
+        ? { resources_used: usedSoFar(run, msg) }
         : {};
     if (msg.branches || msg.commits || used.resources_used) {
       this.opts.repos.runs.update(run.id, {
@@ -786,13 +846,35 @@ export class NodeRunDispatcher implements RunDispatcher {
         ...used,
       });
     }
-    const why = msg.git_errors?.length ? `${reason || msg.outcome}; git: ${msg.git_errors.join('; ')}` : reason;
+    if (msg.work_kept) this.keepWork(run);
+    // An idle session pushed after its next turn what had failed before (VM-2869). A failed wake-up pushed nothing.
+    else if (run.stamps?.work_kept && !msg.resume_failed) {
+      this.opts.repos.runs.update(run.id, { unstamp: ['work_kept'] });
+    }
+    this.docChanges(run, msg);
+    const git = [
+      ...(msg.git_errors?.length ? [`git: ${msg.git_errors.join('; ')}`] : []),
+      ...(msg.work_kept && !msg.resume_failed
+        ? [
+            msg.outcome === 'idle' || msg.session_kept
+              ? 'the node keeps the work and pushes it after the next turn or when the session ends'
+              : 'the node keeps the work and tries to push it again',
+          ]
+        : []),
+    ];
+    const why = git.length ? [reason || msg.outcome, ...git].join('; ') : reason;
     this.pushRefused(run, nodeId, msg.git_errors ?? []);
     if (run.lane_id && msg.changed_paths) this.laneWarning(run, msg.changed_paths);
     this.opts.tokens.revokeRunTokens(run.id);
     this.endGit(run.id);
     // An idle interactive session keeps no device: the next message acquires them again (task 519).
     this.opts.devices?.release(run.id);
+    // A wake-up that failed before its agent started (VM-2477): the session sleeps on, its messages wait again.
+    if (msg.resume_failed && run.session_ref && this.opts.runs.idle) {
+      this.opts.runs.idle(run, why || 'the session did not start', `node:${nodeId}`, { wake: 'failed' });
+      if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+      return;
+    }
     // An interactive session let go after its idle time (task 360): resumable, not ended (no merge yet).
     if (msg.outcome === 'idle' && this.opts.runs.idle) {
       this.opts.runs.idle(run, why || 'idle', `node:${nodeId}`);
@@ -840,6 +922,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
   }
 
+  /** The run's node may fetch git credentials for the ended run until its work is pushed ({@link RunSalvage}, VM-2283). */
+  private keepWork(run: Run): void {
+    this.opts.repos.runs.update(run.id, { stamps: { work_kept: { at: new Date(this.now()).toISOString() } } });
+  }
+
   /**
    * The path guard of research and design work (VM-112, SPEC §6.2.1; VM-1839: a dev run of that kind, or a run
    * recorded in mode research/design): the reason to refuse it when it pushed changes outside the kind's
@@ -873,6 +960,23 @@ export class NodeRunDispatcher implements RunDispatcher {
       data: { mode: run.mode, kind, write_paths: paths, outside: outside.slice(0, 200), unlisted },
     });
     return reason;
+  }
+
+  /**
+   * Whether the run changed anything but documents (`stamps.doc_changes`, VM-2736): what its session's exit says. A
+   * push that failed, commits without a branch or a repo without a path list leave it unknown.
+   */
+  private docChanges(run: Run, msg: NodeRunExitMessage): void {
+    if (run.mode === 'test' || run.task_ids.length === 0) return;
+    const branches = Object.keys(msg.branches ?? {});
+    const listed = msg.changed_paths ?? {};
+    const repos = new Set([...branches, ...Object.keys(listed), ...(msg.commits ?? []).map((c) => c.repo)]);
+    recordDocChange(this.opts.repos, run.id, {
+      at: new Date(this.now()).toISOString(),
+      changed: Object.fromEntries([...repos].map((r) => [r, listed[r] ?? null])),
+      unknown: !!msg.git_errors?.length || msg.work_kept === true,
+      final: true,
+    });
   }
 
   /**
@@ -955,16 +1059,21 @@ export class NodeRunDispatcher implements RunDispatcher {
     for (const runId of live) {
       const run = this.opts.repos.runs.get(runId) as Run | undefined;
       if (run && ENDED_RUN_STATUSES.has(run.status)) {
-        void this.stop(run, `the master ended this run (${run.status}) while the node was unreachable`, true).catch(
-          () => false,
-        );
+        const why = `the master ended this run (${run.status}) while the node was unreachable`;
+        void this.stop(run, why, true, true).catch(() => false);
       }
+    }
+    // Sleeping sessions that ended while the node was away (VM-2869): it did not hear of it and still has work to push.
+    const since = new Date(this.now() - SALVAGE_WINDOW_MS).toISOString();
+    for (const run of this.opts.repos.runs.list({ node_id: nodeId, ended_since: since }) as Run[]) {
+      if (live.has(run.id) || !run.stamps?.work_kept || !ENDED_RUN_STATUSES.has(run.status)) continue;
+      void this.stop(run, run.reason ?? `the run ended (${run.status})`).catch(() => false);
     }
     for (const status of ['starting', 'running'] as const) {
       for (const run of this.opts.repos.runs.list({ node_id: nodeId, status }) as Run[]) {
         if (live.has(run.id)) {
           // A stop that came due while the node was away (VM-2014) goes out now; the exit merges as usual.
-          if (run.stamps?.stop_pending) void this.opts.runs.deliverPendingStop?.(run);
+          if (run.stamps?.stop_pending) void this.opts.runs.deliverPendingStop?.(run, true);
           continue;
         }
         this.opts.tokens.revokeRunTokens(run.id);
@@ -972,7 +1081,16 @@ export class NodeRunDispatcher implements RunDispatcher {
         this.opts.devices?.release(run.id);
         // An interactive session with a provider session id resumes on the next message (task 360).
         if (isInteractive(run) && run.session_ref && this.opts.runs.idle) {
-          this.opts.runs.idle(run, 'the node restarted; the next message resumes the session', 'system');
+          // One that was still waking up never got the messages it was woken with (VM-2477).
+          const wake = run.status === 'starting' ? { wake: 'interrupted' as const } : {};
+          // No post-run git ran for the turn that was cut off: its work is only in the node's session dir (VM-2961).
+          if (run.status === 'running') this.keepWork(run);
+          this.opts.runs.idle(run, 'the node restarted; the next message resumes the session', 'system', wake);
+          continue;
+        }
+        // A kept run whose wake-up went with the node process sleeps on: the node still has its session (VM-2477).
+        if (run.status === 'starting' && run.session_ref && run.stamps?.limit_kept_at && this.opts.runs.idle) {
+          this.opts.runs.idle(run, `the node restarted${why}`, 'system', { wake: 'failed' });
           continue;
         }
         this.opts.runs.end(run, 'lost', `the node restarted${why}; the session is gone`, 'system');
@@ -988,29 +1106,53 @@ export class NodeRunDispatcher implements RunDispatcher {
    * it.
    */
   onNodeUnreachable(node: Pick<Node, 'id' | 'name'>, minutes: number): void {
+    this.giveUpRuns(
+      (status) => this.opts.repos.runs.list({ node_id: node.id, status }) as Run[],
+      `node ${node.name} unreachable for ${minutes} min`,
+    );
+  }
+
+  /**
+   * The owner removes the node (VM-2330): its runs end as on a node that stays unreachable. Called before its record is
+   * deleted, which clears `node_id` of its runs. Sleeping controller and chat sessions stay: their next message starts
+   * a fresh session (RunService.wakeBlocker).
+   */
+  onNodeRemoved(node: Pick<Node, 'id' | 'name'>): void {
+    this.giveUpRuns(
+      (status) => this.opts.repos.runs.list({ node_id: node.id, status }) as Run[],
+      `node ${node.name} was removed`,
+    );
+  }
+
+  /**
+   * At the master's start: active and kept runs whose node was removed before it ended them (VM-2330). Only runs that
+   * had a node: its version is stamped at creation, or they started.
+   */
+  endRunsWithoutNode(): void {
+    this.giveUpRuns(
+      (status) =>
+        (this.opts.repos.runs.list({ status }) as Run[]).filter(
+          (r) => !r.node_id && !!(r.stamps?.node_version || r.started_at || r.session_ref),
+        ),
+      'its node was removed',
+    );
+  }
+
+  /** Ends the active and kept runs of a node that is gone as `lost`; `why` starts their reason. */
+  private giveUpRuns(runsOf: (status: Run['status']) => Run[], why: string): void {
     for (const status of ['queued', 'starting', 'running'] as const) {
-      for (const run of this.opts.repos.runs.list({ node_id: node.id, status }) as Run[]) {
+      for (const run of runsOf(status)) {
         this.opts.tokens.revokeRunTokens(run.id);
         this.endGit(run.id);
         this.opts.devices?.release(run.id);
-        this.opts.runs.end(
-          run,
-          'lost',
-          `node ${node.name} unreachable for ${minutes} min; the session is gone (uncommitted work stays on that node)`,
-          'system',
-        );
+        this.opts.runs.end(run, 'lost', `${why}; the session is gone (uncommitted work stays on that node)`, 'system');
       }
     }
     // Work runs kept there on a usage limit (VM-1677) cannot resume elsewhere: their tasks go back to the queue now,
     // what they pushed at the limit is merged (controller/chat sessions resume elsewhere on their next message).
-    for (const run of this.opts.repos.runs.list({ node_id: node.id, status: 'idle' }) as Run[]) {
+    for (const run of runsOf('idle')) {
       if (isInteractive(run)) continue;
-      const ended = this.opts.runs.end(
-        run,
-        'lost',
-        `node ${node.name} unreachable for ${minutes} min; the session kept on its usage limit is gone`,
-        'system',
-      );
+      const ended = this.opts.runs.end(run, 'lost', `${why}; the session kept on its usage limit is gone`, 'system');
       if (run.branches && Object.keys(run.branches).length > 0) this.mergeEnded(ended);
     }
   }
@@ -2070,10 +2212,10 @@ export interface TaskFiles {
   skipped: number;
 }
 
-/** The node attachments of a task's files: `attachments/task-<KEY>/<name>`. */
+/** The node attachments of a task's files: `attachments/task-<KEY>/<name>` (the name in ASCII). */
 export function taskFileAttachments(key: string, files: readonly TaskFile[]): NodeAttachment[] {
   return files.map((f) => ({
-    path: `${taskAttachmentDir(key)}/${f.name}`,
+    path: `${taskAttachmentDir(key)}/${attachmentPathName(f.name)}`,
     mime: f.mime,
     kind: f.kind,
     ...(f.data !== undefined ? { data: f.data } : { size: f.size }),
@@ -2090,7 +2232,7 @@ export function taskFilesNote(key: string, { files, skipped }: TaskFiles): strin
       'The owner attached these files to the task; they are in your workspace (git-excluded, not committed):',
       ...files.map(
         (f) =>
-          `- ${dir}/${f.name} (${f.mime}, ${sizeLabel(f.size)})${f.kind === 'image' ? ' — also sent to you as an image' : ''}`,
+          `- ${dir}/${attachmentPathName(f.name)} (${f.mime}, ${sizeLabel(f.size)})${givenName(f.name)}${f.kind === 'image' ? ' — also sent to you as an image' : ''}`,
       ),
     );
   }

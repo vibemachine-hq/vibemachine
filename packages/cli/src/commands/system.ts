@@ -2,7 +2,8 @@
 // history (`GET /system/history`) and its recent log (`GET /system/logs`), instead of sampling /proc over node exec.
 // Its own updates (task VM-1334): `system update check` (VM-1582: no apply, the owner runs the update command),
 // `system update skip|unskip` (VM-2125).
-import type { MasterHistory, MasterLogs, MasterUpdateStatus, NodeLogLine } from '@vibem/shared';
+import type { MasterHistory, MasterLogs, MasterUpdateStatus, NodeLogLine, ServerEnvironment } from '@vibem/shared';
+import { json } from '../output.js';
 import { formatNodeLogLine, MASTER_LOG_KEEP_LINES, NODE_LOG_LEVELS } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -53,9 +54,9 @@ async function systemLogs(ctx: Context): Promise<void> {
   const query = { ...(tail !== undefined ? { tail: String(tail) } : {}), ...(level ? { level } : {}) };
   if (!ctx.flag('follow')) {
     const r = (await ctx.call('getSystemLogs', { query: query as never })) as MasterLogs;
-    if (ctx.json) ctx.io.out(JSON.stringify(r, null, 2));
-    else for (const l of r.lines) ctx.io.out(formatNodeLogLine(l));
-    if (!ctx.json && r.lines.length === 0) ctx.io.err(level ? 'no lines of that level' : 'no log lines yet');
+    if (ctx.json) ctx.io.out(json(r));
+    else for (const l of r.lines) ctx.out(formatNodeLogLine(l));
+    if (!ctx.json && r.lines.length === 0) ctx.err(level ? 'no lines of that level' : 'no log lines yet');
     return;
   }
   if (ctx.json) throw new UsageError('--follow prints lines as they come; drop --json', ctx.command);
@@ -69,13 +70,13 @@ async function systemLogs(ctx: Context): Promise<void> {
     for (const p of parts) {
       if (!p.trim()) continue;
       try {
-        ctx.io.out(formatNodeLogLine(JSON.parse(p) as NodeLogLine));
+        ctx.out(formatNodeLogLine(JSON.parse(p) as NodeLogLine));
       } catch {
-        ctx.io.out(p);
+        ctx.out(p);
       }
     }
   }
-  ctx.io.err('the follow ended (the master restarted)');
+  ctx.err('the follow ended (the master restarted)');
 }
 
 /** `vibem system update check`: the running build, what the check found and the command that installs it. */
@@ -112,6 +113,23 @@ export function masterUpdateLines(s: MasterUpdateStatus, notes = true): string[]
     );
   }
   return lines;
+}
+
+/** `vibem system env`: `NAME=value` with its state, then how to change it. */
+export function serverEnvLines(e: ServerEnvironment): string[] {
+  const text = (i: ServerEnvironment['items'][number]) => {
+    if (i.secret) return i.state === 'set' ? 'set' : 'not set';
+    if (i.state === 'unknown') return 'not told by this compose file';
+    if (i.state === 'unused') return 'HTTPS proxy not in use';
+    return `${i.value ?? 'not set'}${i.state === 'default' && i.value !== null ? ' (default)' : ''}`;
+  };
+  const width = Math.max(...e.items.map((i) => i.name.length));
+  return [
+    ...e.items.map((i) => `${i.name.padEnd(width)}  ${text(i)}`),
+    '',
+    ...(e.file ? [`change them in ${e.file}${e.command ? `, then: ${e.command}` : ''}`] : []),
+    ...(e.note ? [e.note] : []),
+  ];
 }
 
 export const systemCommands: readonly Command[] = [
@@ -158,6 +176,15 @@ export const systemCommands: readonly Command[] = [
       await ctx.call('patchConfig', { body: { updates: { skipped_version: null } } } as never);
       const s = (await ctx.call('getMasterUpdate', {})) as MasterUpdateStatus;
       ctx.print(s, () => ['no version skipped', ...masterUpdateLines(s, false)]);
+    },
+  },
+  {
+    path: ['system', 'env'],
+    summary:
+      "the master's settings from the environment (VIBEM_*): the values in effect, which are defaults, and where to change them; secrets only as set or not set (VM-2847)",
+    async run(ctx) {
+      const e = (await ctx.call('getServerEnvironment', {})) as ServerEnvironment;
+      ctx.print(e, () => serverEnvLines(e));
     },
   },
   {

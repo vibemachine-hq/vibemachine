@@ -63,7 +63,10 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
     const second = steps.getByRole('listitem').nth(1);
     await second.getByLabel('Target', { exact: true }).selectOption('http');
     await second.getByLabel('URL', { exact: true }).fill(health);
-    await second.getByLabel('Step name').fill('check');
+    // Typed letter by letter: the field keeps the focus (VM-2650).
+    await second.getByLabel('Step name').fill('');
+    await second.getByLabel('Step name').pressSequentially('check');
+    await expect(second.getByLabel('Step name')).toHaveValue('check');
     await shot(page, info, `pipelines-new`);
     await steps.getByRole('button', { name: 'Move check up' }).click();
     await expect(steps.getByRole('listitem').first()).toHaveAccessibleName('Step check');
@@ -86,6 +89,11 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
     await expect(page.getByLabel('Pipeline YAML')).toHaveValue(new RegExp(`name: ${pipeline}`));
     await expect(page.getByLabel('Pipeline YAML')).toHaveValue(/- name: ping/);
     await shot(page, info, `pipelines-yaml`);
+    // Discard brings the saved text back, also from YAML that does not parse (VM-2581).
+    await page.getByLabel('Pipeline YAML').fill('name: [broken');
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(page.getByLabel('Pipeline YAML')).toHaveValue(/- name: ping/);
+    await expect(page.getByText('unsaved')).toHaveCount(0);
     await page.getByRole('radio', { name: 'Form' }).click();
 
     // Dry-run: the plan lists both steps; nothing runs.
@@ -125,7 +133,9 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
 
     // A window that is closed now: a run waits for it; Cancel ends it.
     await page.goto(`${base()}/projects/shop/automation/pipelines/${pipeline}`);
-    await page.getByRole('region', { name: 'Rules' }).getByRole('button', { name: 'Add window' }).click();
+    const rules = page.getByRole('region', { name: 'Rules' });
+    await rules.getByRole('button', { name: /^Rules: queue/ }).click(); // folded to one line (VM-2783)
+    await rules.getByRole('button', { name: 'Add window' }).click();
     await page.getByLabel('Window 1 days').fill(closedDay());
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText('v3', { exact: true })).toBeVisible();
@@ -152,6 +162,7 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
   await test.step('the agent check is the exception, with its form and expected token cost (VM-1192)', async () => {
     await page.goto(`${base()}/projects/shop/automation/pipelines/_new`);
     await page.getByLabel('Name', { exact: true }).fill(`e2e-agent-${info.project.name}`);
+    await page.getByRole('button', { name: /^Variables and secrets: none/ }).click();
     await page.getByLabel('Variables', { exact: true }).fill('APP_URL=https://app.example.com');
     // The first step is a command step; the second becomes the agent check.
     const steps = page.getByRole('list', { name: 'Steps', exact: true });
@@ -237,7 +248,8 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
     };
     const status = async (run: string) =>
       ((await (await page.request.get(`${base()}/api/v1/pipeline-runs/${run}`)).json()) as { status: string }).status;
-    await expect.poll(() => status(first.id), { timeout: loadMs(30_000) }).toMatch(/^(failed|succeeded|cancelled)$/);
+    // In the master's first 60 s a node step waits for its node to connect before it fails (VM-2261).
+    await expect.poll(() => status(first.id), { timeout: loadMs(90_000) }).toMatch(/^(failed|succeeded|cancelled)$/);
     const rerun = await page.request.post(`${base()}/api/v1/pipeline-runs/${first.id}/rerun`, { data: {} });
     expect(rerun.ok(), `rerun: ${rerun.status()} ${await rerun.text()}`).toBe(true);
     const second = (await rerun.json()) as { id: string };

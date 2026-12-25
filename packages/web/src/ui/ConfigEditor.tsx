@@ -6,13 +6,16 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { History, Search } from 'lucide-react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
 import {
   buildPatch,
   displayValue,
+  dangerModeRows,
+  countChanges,
   foldModeRows,
   guardExceptionRows,
   verificationExceptionRows,
@@ -24,26 +27,55 @@ import {
   draftToJson,
   invalidEdits,
   invalidEditsMessage,
+  rebaseLists,
+  rowsOf,
   showValue,
+  stageModeDefault,
+  undoModeEdit,
+  unstageModeDefault,
   type ConfigRow,
   type FoldedDefault,
+  type FoldedMode,
   type PendingEdit,
+  type StagedEdits,
 } from './config.js';
+import { dropSavedDraft, dropSavedEdits, registerEditor, withoutSaved } from './configDrafts.js';
+import { readTabDraft, useTabDraft } from './drafts.js';
 import { Card, CardHeader, SCROLL_FADE } from './kit.js';
-import { ProvenanceBadge, SettingField, type SettingContext } from './SettingField.js';
+import { ProvenanceBadge } from './Provenance.js';
+import { SettingField, type SettingContext } from './SettingField.js';
 import { useActiveInView } from './scroll.js';
 import { useSimple } from './uiMode.js';
 import { STICKY_SAVE_BAR } from './phoneBars.js';
 
-export { ProvenanceBadge } from './SettingField.js';
+/** A 44 px icon beside the phone picker. */
+const PHONE_ICON = 'inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-bd hover:bg-s2';
 
-/** 150–200 px vertical list of settings sections; a horizontal scroller on phones. */
+/** `1 override` / `3 overrides` (VM-732). */
+export const overrideCount = (n: number) => `${n} override${n === 1 ? '' : 's'}`;
+
+/** A section's count of changed settings for {@link SettingsSubNav}: in words, in the list and in the phone picker. */
+export const overrideBadge = (n: number, title: string): { badge?: ReactNode; badgeText?: string } =>
+  n
+    ? {
+        badgeText: overrideCount(n),
+        badge: (
+          <span className="text-[11px] text-tx2" title={title}>
+            {overrideCount(n)}
+          </span>
+        ),
+      }
+    : {};
+
+/** 150–200 px vertical list of settings sections; on phones a picker (`phoneSelect`), else a horizontal scroller. */
 export function SettingsSubNav<K extends string>({
   items: allItems,
   value,
   onChange,
   history: historyHref,
   phoneSelect = false,
+  phoneAction,
+  phoneSearch,
   simpleKeys,
 }: {
   /** `badgeText`: the badge in words for the phone picker ("1 override"). */
@@ -54,9 +86,13 @@ export function SettingsSubNav<K extends string>({
   history?: string;
   /**
    * Phones get a section picker listing every section instead of the swipe strip (VM-732: 18 sections in a 1500 px
-   * strip, five of them visible).
+   * strip, five of them visible). Both Settings pages use it (VM-2795).
    */
   phoneSelect?: boolean;
+  /** Beside the phone picker, which is the page's title there (VM-2779): the section's primary action. */
+  phoneAction?: ReactNode;
+  /** The settings search folded into an icon beside the phone picker (VM-2779). */
+  phoneSearch?: { open: boolean; onToggle: () => void };
   /**
    * The sections simple mode lists (VM-1779), in `items` order; the section open now stays listed (a link to a hidden
    * one still works). Simple mode also drops the History & undo link. Unset = every section in both modes.
@@ -69,25 +105,34 @@ export function SettingsSubNav<K extends string>({
     simple && simpleKeys ? allItems.filter((it) => simpleKeys.includes(it.key) || it.key === value) : allItems;
   const ref = useActiveInView<HTMLElement>(value);
   const picker = phoneSelect ? (
-    <div className="flex min-w-0 items-center gap-3 md:hidden">
-      <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-tx2">
-        Section
-        <select
-          aria-label="Settings section"
-          value={value}
-          onChange={(e) => onChange(e.target.value as K)}
-          className="h-11 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-2.5 text-[14px] font-semibold text-tx"
+    <div className="flex min-w-0 items-center gap-2 md:hidden">
+      <select
+        aria-label="Settings section"
+        value={value}
+        onChange={(e) => onChange(e.target.value as K)}
+        className="h-11 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-2.5 text-[14px] font-semibold text-tx"
+      >
+        {items.map((it) => (
+          <option key={it.key} value={it.key}>
+            {it.badgeText ? `${it.label} · ${it.badgeText}` : it.label}
+          </option>
+        ))}
+      </select>
+      {phoneAction}
+      {phoneSearch ? (
+        <button
+          type="button"
+          aria-label="Find a setting"
+          aria-expanded={phoneSearch.open}
+          onClick={phoneSearch.onToggle}
+          className={`${PHONE_ICON} ${phoneSearch.open ? 'bg-s3 text-tx' : 'text-tx2'}`}
         >
-          {items.map((it) => (
-            <option key={it.key} value={it.key}>
-              {it.badgeText ? `${it.label} · ${it.badgeText}` : it.label}
-            </option>
-          ))}
-        </select>
-      </label>
+          <Search size={16} aria-hidden="true" />
+        </button>
+      ) : null}
       {history ? (
-        <Link to={history} className="flex h-11 shrink-0 items-center text-[13px] whitespace-nowrap text-blue">
-          History &amp; undo
+        <Link to={history} aria-label="History & undo" title="History & undo" className={`${PHONE_ICON} text-tx2`}>
+          <History size={16} aria-hidden="true" />
         </Link>
       ) : null}
     </div>
@@ -173,41 +218,61 @@ export function ConfigTable({
 }) {
   // VM-1756: verification keys show under their level only where a layer sets them, unless the owner asks for all.
   const [allVerification, setAllVerification] = useState(false);
+  // VM-2814: danger mode's settings while it is off, the same way.
+  const [allDanger, setAllDanger] = useState(false);
   if (rows.length === 0) return <p className="px-4 py-3 text-[13px] text-tx3">No keys in this section.</p>;
   // Settings v2 (VM-1682): a per-mode group shows its default and only the modes that differ; guard numbers show only
   // where a layer sets them (VM-1729: the level stands for the rest).
   const verification = verificationExceptionRows(rows, pending, reveal, allVerification);
   const levelFollowers = verificationExceptionRows(rows, pending, reveal).hidden;
-  const { rows: shown, folded } = foldModeRows(guardExceptionRows(verification.rows, pending, reveal), pending, reveal);
+  const dangerHidden = dangerModeRows(rows, pending, reveal).hidden;
+  const { rows: shown, folded } = foldModeRows(
+    guardExceptionRows(dangerModeRows(verification.rows, pending, reveal, allDanger).rows, pending, reveal),
+    pending,
+    reveal,
+    layer,
+  );
+  const modeOf = new Map<string, { key: string; folded: FoldedDefault; mode: FoldedMode }>();
+  for (const [key, f] of folded) for (const m of f.modes) modeOf.set(m.row.path, { key, folded: f, mode: m });
+  const stage = (edits: StagedEdits) => {
+    for (const [path, edit] of edits) {
+      if (edit) onEdit(path, edit);
+      else onUndo(path);
+    }
+  };
   const editRow = (path: string, edit: PendingEdit) => {
     const f = folded.get(path);
     onEdit(path, edit);
-    // The modes this layer sets to the old default follow the new one (the layer keeps only the differences).
-    if (f) for (const m of f.hidden) if (m.row.source === layer) onEdit(m.row.path, { kind: 'reset' });
+    if (f) stage(stageModeDefault(f, edit, pending, layer));
   };
   const undoRow = (path: string) => {
-    onUndo(path);
     const f = folded.get(path);
-    if (f) for (const m of f.hidden) if (pending.get(m.row.path)?.kind === 'reset') onUndo(m.row.path);
+    const m = modeOf.get(path);
+    const defaultEdit = m && pending.get(m.key);
+    if (defaultEdit) return stage([[path, undoModeEdit(m.mode, defaultEdit, layer)]]);
+    onUndo(path);
+    if (f) stage(unstageModeDefault(f, pending));
   };
-  const defaultOf = new Map<string, { key: string; value: unknown }>();
-  for (const [key, f] of folded) {
-    const value = shown.find((r) => r.path === key)?.value;
-    for (const m of f.modes) defaultOf.set(m.row.path, { key, value });
-  }
-  // A mode row folded into its default follows the default's (possibly staged) value.
-  const following = new Set([...folded.values()].flatMap((f) => f.hidden.map((m) => m.row.path)));
-  // So does a mode this layer resets while its default is staged (editRow): after the save it follows the default.
+  /** An exception staged with its saved value beside its default's edit (VM-2530): it stays, so it is no change. */
+  const kept = (path: string): boolean => {
+    const m = modeOf.get(path);
+    const p = pending.get(path);
+    return !!m?.mode.exception && pending.has(m.key) && p?.kind === 'set' && json(p.value) === json(m.mode.row.value);
+  };
+  const editOf = (path: string): PendingEdit | undefined => {
+    const p = pending.get(path);
+    const m = modeOf.get(path);
+    // Beside its default's edit a reset mode shows the value it gets, a kept exception its saved one.
+    return kept(path) || (p?.kind === 'reset' && m && pending.has(m.key)) ? undefined : p;
+  };
   const current = (path: string) => {
-    const d = defaultOf.get(path);
-    const follows =
-      following.has(path) || (pending.get(path)?.kind === 'reset' && d && pending.get(d.key)?.kind === 'set');
-    return follows ? d?.value : ctx.valueOf(path);
+    const m = modeOf.get(path);
+    return m ? m.mode.value : ctx.valueOf(path);
   };
   // VM-1738: an allow list that does nothing under the current policy says so.
   const inactiveNote = (r: ConfigRow): ReactNode => {
     const f = folded.get(r.path);
-    const modes = f?.modes.filter((m) => json(current(m.row.path)) === json(r.value)).map((m) => m.mode);
+    const modes = f?.modes.filter((m) => json(m.value) === json(f.value)).map((m) => m.mode);
     const note = inactiveAllowNote(r.path, current, modes);
     return note ? (
       <span className="block font-medium text-yellow" data-testid="allow-inactive">
@@ -229,7 +294,27 @@ export function ConfigTable({
           : `Show all verification settings (${levelFollowers} follow the level)`}
       </button>
     ) : null;
+  const dangerToggle =
+    dangerHidden > 0 ? (
+      <button
+        type="button"
+        className="text-[12px] text-blue hover:underline max-md:min-h-11"
+        aria-expanded={allDanger}
+        data-testid="danger-mode-all"
+        onClick={() => setAllDanger((v) => !v)}
+      >
+        {allDanger ? 'Hide its settings while it is off' : `Show its settings (${dangerHidden})`}
+      </button>
+    ) : null;
   const hintOf = (r: ConfigRow): ReactNode => {
+    if (r.path === 'controllers.danger_mode' && dangerToggle) {
+      return (
+        <>
+          {hints?.[r.path]}
+          {dangerToggle}
+        </>
+      );
+    }
     if (r.path === 'verification.level' && levelToggle) {
       return (
         <>
@@ -251,20 +336,33 @@ export function ConfigTable({
   };
   const modeHint = (r: ConfigRow): ReactNode => {
     const f = folded.get(r.path);
-    if (f) return <AddException folded={f} onAdd={(row) => onEdit(row.path, { kind: 'set', value: row.value })} />;
-    const d = defaultOf.get(r.path);
-    if (!d) return undefined;
-    // An exception: back to the default (removed from this layer, or set to the default where a lower layer sets it).
+    if (f) {
+      const value = f.value;
+      return (
+        <AddException folded={f} onAdd={(row) => onEdit(row.path, { kind: 'set', value: structuredClone(value) })} />
+      );
+    }
+    const m = modeOf.get(r.path);
+    if (!m) return undefined;
+    const value = m.folded.value;
+    // A deep-linked mode that follows a staged default has nothing to go back to.
+    if (pending.has(m.key) && !pending.has(r.path) && json(m.mode.value) === json(value)) return undefined;
+    const useDefault = () => {
+      const named = m.mode.row.source === layer;
+      // Beside a staged default a mode this layer does not name follows it; else the layer drops its value where the
+      // one below is the default already, and names the default's value where it is not.
+      if (pending.get(m.key)?.kind === 'set') return stage([[r.path, named ? { kind: 'reset' } : null]]);
+      const lower = m.mode.row.overridden.at(-1);
+      const drops = named && lower && json(lower.value) === json(value);
+      onEdit(r.path, drops ? { kind: 'reset' } : { kind: 'set', value: structuredClone(value) });
+    };
     return (
-      <button
-        type="button"
-        className="text-[12px] text-blue hover:underline"
-        onClick={() =>
-          onEdit(r.path, r.source === layer ? { kind: 'reset' } : { kind: 'set', value: structuredClone(d.value) })
-        }
-      >
-        {`Use the default (${displayValue(r.path, d.value)})`}
-      </button>
+      <>
+        {kept(r.path) ? <span data-testid="exception-kept">Stays an exception when you save. </span> : null}
+        <button type="button" className="text-[12px] text-blue hover:underline" onClick={useDefault}>
+          {`Use the default (${displayValue(r.path, value)})`}
+        </button>
+      </>
     );
   };
   const ctx: SettingContext = {
@@ -283,7 +381,7 @@ export function ConfigTable({
           key={r.path}
           row={r}
           layer={layer}
-          edit={pending.get(r.path)}
+          edit={editOf(r.path)}
           serverError={pending.has(r.path) ? errors?.get(r.path) : undefined}
           selected={selected === r.path}
           onSelect={() => onSelect(selected === r.path ? null : r.path)}
@@ -345,7 +443,7 @@ export function ExplainPanel({ row, compact = false }: { row: ConfigRow | undefi
             <li key={`${c.source}-${i}`} className="flex min-w-0 items-start gap-2">
               <ProvenanceBadge source={c.source} />
               <span
-                className={`min-w-0 font-mono text-[12px] break-all ${last ? 'font-semibold text-ac' : 'text-tx3 line-through'}`}
+                className={`min-w-0 font-mono text-[12px] [overflow-wrap:anywhere] ${last ? 'font-semibold text-ac' : 'text-tx3 line-through'}`}
                 title={showValue(c.value)}
               >
                 {displayValue(row.path, c.value)}
@@ -375,6 +473,7 @@ export function SaveBar({
   onSave,
   onForce,
   blocked = false,
+  saveLabel = 'Save',
 }: {
   /** Staged edits are invalid (task VM-282): Save stays disabled, `error` names them. */
   blocked?: boolean;
@@ -385,6 +484,8 @@ export function SaveBar({
   onSave: () => void;
   /** Offered when the server refused run limits no online node fits (task VM-117): save them anyway. */
   onForce?: (() => void) | undefined;
+  /** `Create` for something that does not exist yet (VM-2783). */
+  saveLabel?: string;
 }) {
   if (count === 0 && !error) return null;
   // Right on the phone tab bar (fixed over #main below 768 px), like the Prompt builder bar (tasks VM-100, VM-407).
@@ -412,7 +513,7 @@ export function SaveBar({
         </Button>
       ) : null}
       <Button kind="primary" onClick={onSave} disabled={saving || blocked || count === 0}>
-        {saving ? 'Saving…' : 'Save'}
+        {saving ? 'Saving…' : saveLabel}
       </Button>
     </div>
   );
@@ -422,6 +523,8 @@ export function SaveBar({
 
 export interface ConfigEditing {
   pending: Map<string, PendingEdit>;
+  /** The settings the owner changed ({@link countChanges}, VM-2983); unset = every pending edit. */
+  changes?: number;
   selected: string | null;
   select: (path: string | null) => void;
   edit: (path: string, edit: PendingEdit) => void;
@@ -452,18 +555,6 @@ function saveError(err: unknown): string {
   return `${configLabel(path)}: ${message.replace(/[.\s]+$/, '')}.${more}`;
 }
 
-/** Where the unsaved edits of a config layer wait (VM-2073): this tab's session storage. */
-export const configDraftKey = (scope: string) => `vm-config-draft:${scope}`;
-
-function readDraft(scope: string | undefined): Map<string, PendingEdit> {
-  if (!scope || typeof sessionStorage === 'undefined') return new Map();
-  try {
-    return draftFromJson(sessionStorage.getItem(configDraftKey(scope)));
-  } catch {
-    return new Map();
-  }
-}
-
 /**
  * Pending edits of one config layer and their save (one merge patch with If-Match on the document's version).
  * `draftScope` (`global`, `project:<id>`; VM-2073): the edits outlive the page — leaving through a link, Back or a
@@ -472,30 +563,21 @@ function readDraft(scope: string | undefined): Map<string, PendingEdit> {
 export function useConfigEditing(
   doc: ConfigDocument | undefined,
   patch: (body: Record<string, unknown>, version: number, force?: boolean) => Promise<unknown>,
-  draftScope?: string,
+  draftScope?: 'global' | `project:${string}`,
 ): ConfigEditing {
   const qc = useQueryClient();
-  const [pending, setPending] = useState<Map<string, PendingEdit>>(() => readDraft(draftScope));
-  useEffect(() => {
-    if (!draftScope || typeof sessionStorage === 'undefined') return;
-    try {
-      const text = draftToJson(pending);
-      if (text) sessionStorage.setItem(configDraftKey(draftScope), text);
-      else sessionStorage.removeItem(configDraftKey(draftScope));
-    } catch {
-      // Storage full or off: the edits still live on this page.
-    }
-  }, [draftScope, pending]);
-  useEffect(() => {
-    if (pending.size === 0) return;
-    // Closing the tab (or leaving the app) would lose them: the browser asks first.
-    const onUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onUnload);
-    return () => window.removeEventListener('beforeunload', onUnload);
-  }, [pending.size]);
+  const [staged, setPending] = useState<Map<string, PendingEdit>>(() => draftFromJson(readTabDraft(draftScope)));
+  // Lists others write to follow the stored list until the save (VM-2591); everything else is as staged.
+  const pending = useMemo(() => rebaseLists(staged, rowsOf(doc)), [staged, doc]);
+  const changes = useMemo(
+    () => countChanges(pending, rowsOf(doc), draftScope?.startsWith('project:') ? 'project' : 'global'),
+    [pending, doc, draftScope],
+  );
+  useTabDraft(draftScope, draftToJson(staged), staged.size > 0);
+  useEffect(
+    () => (draftScope ? registerEditor(draftScope, (sent) => setPending((p) => withoutSaved(p, sent))) : undefined),
+    [draftScope],
+  );
   const [selected, setSelected] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: (v: {
@@ -506,14 +588,12 @@ export function useConfigEditing(
     }) => patch(v.body, v.version, v.force),
     // The saved edits leave only once the refetched document shows them (VM-650): cleared before, the rows fell back to
     // the old document for a moment (a switch just saved on showed off), and a click then toggled the stale value.
-    // Edits made while saving stay pending.
+    // Edits made while saving stay pending. The page may be closed by now, or open again with the draft (VM-2647).
     onSuccess: async (_doc, v) => {
+      dropSavedDraft(draftScope, v.sent);
       await qc.invalidateQueries({ queryKey: ['config'] });
-      setPending((p) => {
-        const next = new Map(p);
-        for (const [path, e] of v.sent) if (next.get(path) === e) next.delete(path);
-        return next;
-      });
+      if (draftScope) dropSavedEdits(draftScope, v.sent);
+      else setPending((p) => withoutSaved(p, v.sent));
     },
     onSettled: () => {
       // A secret pasted into a setting created or rotated a vault secret, and `used_by` changes with the config.
@@ -525,6 +605,7 @@ export function useConfigEditing(
   const blocked = invalid.length > 0;
   return {
     pending,
+    changes,
     selected,
     select: setSelected,
     edit: (path, e) => {
@@ -542,11 +623,11 @@ export function useConfigEditing(
       setPending(new Map());
     },
     submit: () => {
-      if (doc && !blocked) save.mutate({ body: buildPatch(pending), version: doc.version, sent: pending });
+      if (doc && !blocked) save.mutate({ body: buildPatch(pending), version: doc.version, sent: staged });
     },
     submitForce:
       save.error instanceof ApiError && save.error.code === 'no_node_fits' && doc && !blocked
-        ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true, sent: pending })
+        ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true, sent: staged })
         : undefined,
     saving: save.isPending,
     error: invalidEditsMessage(invalid) ?? (save.error ? saveError(save.error) : null),
@@ -555,47 +636,37 @@ export function useConfigEditing(
   };
 }
 
-/** A config section: the table of its keys beside the explain panel. */
+/** A config section: one card over the full width with a row per key; its label opens Explain under the row. */
 export function ConfigSectionPanel({
   title,
-  hint,
   rows,
   allRows,
   layer,
   editing,
 }: {
   title: string;
-  hint?: string;
   rows: readonly ConfigRow[];
   allRows: readonly ConfigRow[];
   layer: 'global' | 'project';
   editing: ConfigEditing;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_280px] items-start gap-3 max-lg:grid-cols-1">
-      <Card>
-        <CardHeader
-          title={title}
-          right={hint ? <span className="text-[12px] text-tx3 max-md:hidden">{hint}</span> : undefined}
-        />
-        <ConfigTable
-          rows={rows}
-          allRows={allRows}
-          layer={layer}
-          pending={editing.pending}
-          selected={editing.selected}
-          onSelect={editing.select}
-          onEdit={editing.edit}
-          onUndo={editing.undo}
-          errors={editing.fieldErrors}
-          saving={editing.saving}
-        />
-      </Card>
-      <Card className="sticky top-[var(--vm-head,0px)] max-lg:hidden">
-        <CardHeader title="Explain" />
-        <ExplainPanel row={allRows.find((r) => r.path === editing.selected)} />
-      </Card>
-    </div>
+    <Card>
+      <CardHeader title={title} />
+      <ConfigTable
+        rows={rows}
+        allRows={allRows}
+        layer={layer}
+        pending={editing.pending}
+        selected={editing.selected}
+        onSelect={editing.select}
+        onEdit={editing.edit}
+        onUndo={editing.undo}
+        errors={editing.fieldErrors}
+        saving={editing.saving}
+        explainInline
+      />
+    </Card>
   );
 }
 
@@ -603,7 +674,7 @@ export function ConfigSectionPanel({
 export function ConfigSaveBar({ editing }: { editing: ConfigEditing }) {
   return (
     <SaveBar
-      count={editing.pending.size}
+      count={editing.changes ?? editing.pending.size}
       saving={editing.saving}
       error={editing.error}
       onDiscard={editing.discard}

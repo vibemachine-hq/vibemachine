@@ -19,7 +19,7 @@ export const TRACE_WINDOW_MS = 10 * 60_000;
 /** Runs and repos remembered for the rate limit before old windows are dropped. */
 const MAX_KEYS = 2000;
 
-export type GitProxyService = 'upload-pack' | 'receive-pack';
+export type GitProxyService = 'upload-pack' | 'receive-pack' | 'lfs download' | 'lfs upload';
 
 /** How a traced pack transfer ended: `gone` = the client closed the connection before the answer was complete. */
 export type GitProxyOutcome = 'ok' | 'error' | 'timeout' | 'gone';

@@ -4,18 +4,34 @@
  * phone; a job opens a drawer with progress, error, attempts, its log (per attempt, polled while it runs) and
  * Cancel / Retry / Download log. VM-1129: the table's headers sort it (`?sort=`, default newest start first, status
  * live work first); phone cards get the same sort as a row of fields above them. VM-1240: a job shows a human title
- * beside its kind tag (a pipeline run: the pipeline's name) and its short id everywhere, and a pipeline run links to its
- * run page.
+ * beside its kind tag (a pipeline run: the pipeline's name), and a pipeline run links to its run page. VM-2774: the cards
+ * also stand in for the table when it would be under 900 px wide, the short id is in the name's hover title (the drawer
+ * has the whole id) and the attempts show only for a job tried more than once. VM-2537: the counts are of all jobs
+ * (`GET /jobs/stats`), queued and running jobs show however old they are, and older pages load on demand.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { JOB_TERMINAL, type Job, type JobLogLine, type Node, type Project } from '@vibem/shared';
-import { ArrowUpRight, Download, RotateCcw, X } from 'lucide-react';
-import { useEffect, type ReactNode } from 'react';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { JOB_TERMINAL, type Job, type JobLogLine, type JobStats, type Node, type Project } from '@vibem/shared';
+import { ArrowUpRight, Download, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../lib/api.js';
+import { api, errorMessage, isNotFound } from '../lib/api.js';
+import { readJobLog } from '../lib/jobLog.js';
 import { ago, fullTime, until } from '../ui/format.js';
-import { Card, Chip, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
+import {
+  Pill,
+  type Tone,
+  Card,
+  Chip,
+  EmptyState,
+  ErrorLine,
+  Note,
+  QueryRefreshError,
+  SCROLL_FADE,
+  QueryLoadError,
+} from '../ui/kit.js';
+import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../ui/LoadOlder.js';
 import { useProjects } from '../ui/projects.js';
+import { useFollowEnd } from '../ui/useFollowEnd.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { SortBar, SortTh, statusRank, useTableSort, type SortColumns } from '../ui/sort.js';
 import { Button } from './controls.js';
@@ -24,8 +40,14 @@ import { useNodeList } from './NodesPage.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { EntityLink, actorEntity } from '../ui/EntityLink.js';
+import { latestError } from '../lib/latestError.js';
+import { DrawerFrame } from '../ui/frames.js';
 
 export const JOBS_KEY = ['jobs', 'list'] as const;
+export const jobsListKey = (status: JobStatusFilter, kind: string | null) => [...JOBS_KEY, status, kind] as const;
+export const ACTIVE_JOBS_KEY = ['jobs', 'active'] as const;
+export const JOB_STATS_KEY = ['jobs', 'stats'] as const;
+export const jobKey = (id: string) => ['jobs', 'one', id] as const;
 export const jobLogsKey = (id: string) => ['jobs', 'logs', id] as const;
 
 export const JOB_STATUS_FILTERS = ['all', 'running', 'queued', 'failed', 'done'] as const;
@@ -37,14 +59,29 @@ export function matchesStatus(job: Pick<Job, 'status'>, f: JobStatusFilter): boo
   return job.status === f;
 }
 
-/** `1 running · 2 queued · 1 failed today`. */
-export function jobsSummary(jobs: Pick<Job, 'status' | 'ended_at'>[], now = Date.now()): string {
-  const day = new Date(now);
-  day.setHours(0, 0, 0, 0);
-  const running = jobs.filter((j) => j.status === 'running').length;
-  const queued = jobs.filter((j) => j.status === 'queued').length;
-  const failed = jobs.filter((j) => j.status === 'failed' && j.ended_at && Date.parse(j.ended_at) >= day.getTime());
-  return `${running} running · ${queued} queued · ${failed.length} failed today`;
+/** `1 running · 2 queued · 1 failed today`, of all jobs (the stats count failures since the start of the day). */
+export function jobsSummary(stats: Pick<JobStats, 'by_status' | 'failed_since'>): string {
+  return `${stats.by_status.running} running · ${stats.by_status.queued} queued · ${stats.failed_since} failed today`;
+}
+
+/** All jobs behind a status chip. */
+export function statusCount(stats: Pick<JobStats, 'total' | 'by_status'>, f: JobStatusFilter): number {
+  if (f === 'all') return stats.total;
+  if (f === 'done') return stats.by_status.succeeded + stats.by_status.cancelled;
+  return stats.by_status[f];
+}
+
+/** How many jobs the filters match, when the counts can tell (they do not combine status and kind). */
+export function filteredTotal(stats: JobStats | undefined, f: JobStatusFilter, kind: string | null) {
+  if (!stats) return undefined;
+  if (!kind) return statusCount(stats, f);
+  return f === 'all' ? (stats.kinds.find((k) => k.kind === kind)?.total ?? 0) : undefined;
+}
+
+/** The loaded rows and every queued or running job, also one older than the loaded pages; the live copy wins. */
+export function withActive<J extends Pick<Job, 'id'>>(rows: readonly J[], active: readonly J[]): J[] {
+  const live = new Set(active.map((j) => j.id));
+  return [...active, ...rows.filter((j) => !live.has(j.id))];
 }
 
 /** `3m 41s`, `1h 2m`, `12s`; null before the start. */
@@ -111,9 +148,9 @@ export function jobTitle(job: Pick<Job, 'kind' | 'params'>): string | null {
   return stringParam(job, 'name');
 }
 
-/** The last six characters of the id, lower case: tells apart jobs of one kind and title. */
-export function shortJobId(job: Pick<Job, 'id'>): string {
-  return job.id.slice(-6).toLowerCase();
+/** The hover title of a job's name: the name (it may be cut) and the last six characters of the id, lower case. */
+export function jobHover(job: Pick<Job, 'id' | 'kind' | 'params'>): string {
+  return `${jobTitle(job) ?? job.kind} · ${job.id.slice(-6).toLowerCase()}`;
 }
 
 /**
@@ -138,6 +175,21 @@ export function canRetry(job: Pick<Job, 'kind' | 'status'>): boolean {
   return (job.status === 'failed' || job.status === 'cancelled') && job.kind !== 'pipeline_run';
 }
 
+/** The status pill, with the attempts (`2/3`) of a job tried more than once (VM-2774). */
+function JobStatus({ job }: { job: Job }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1.5">
+      <Pill tone={statusTone(job.status)}>{job.status}</Pill>
+      {job.attempts > 1 ? (
+        <span
+          className="font-mono text-[11px] text-tx2"
+          title={`Attempt ${job.attempts} of ${job.max_attempts}`}
+        >{`${job.attempts}/${job.max_attempts}`}</span>
+      ) : null}
+    </span>
+  );
+}
+
 /** The kind as a small outlined mono tag. */
 function KindTag({ kind }: { kind: string }) {
   return (
@@ -159,7 +211,6 @@ export function jobSortColumns(projects: Project[], nodes: Node[]): SortColumns<
     scope: { value: (j) => target(j, projects, nodes) },
     status: { value: (j) => statusRank(j.status) },
     progress: { value: (j) => (j.status === 'succeeded' ? 100 : j.progress.percent), first: 'desc' },
-    attempts: { value: (j) => j.attempts, first: 'desc' },
     time: { value: (j) => j.started_at ?? j.created_at, first: 'desc' },
   };
 }
@@ -172,13 +223,53 @@ const JOB_SORT_FIELDS = [
   { k: 'progress', label: 'Progress' },
 ] as const;
 
-export function useJobs() {
-  return useQuery({
-    queryKey: JOBS_KEY,
-    queryFn: async () => (await api.ops.listJobs({ query: { limit: 200 } })).items as Job[],
-    // Live enough without a job event subscription: every 5 s while something is queued or running.
+const isActive = (j: Pick<Job, 'status'>) => !JOB_TERMINAL.includes(j.status);
+
+/** Live enough without a job event subscription: every 5 s while something is queued or running. */
+const pollMs = (active: boolean) => (active ? 5000 : 30_000);
+
+/** The jobs of the filters, newest first, a page at a time. */
+function useJobs(status: JobStatusFilter, kind: string | null) {
+  return useInfiniteQuery({
+    queryKey: jobsListKey(status, kind),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      (await api.ops.listJobs({
+        query: {
+          limit: 200,
+          ...(status === 'all' ? {} : { 'filter[status]': status === 'done' ? 'succeeded,cancelled' : status }),
+          ...(kind ? { kind } : {}),
+          ...(pageParam ? { cursor: pageParam } : {}),
+        } as never,
+      })) as ListPage<Job>,
+    getNextPageParam: nextCursor,
+    // Another chip filters the rows at hand until its own arrive.
+    placeholderData: keepPreviousData,
+    // A refresh reads every loaded page again: only the first one is polled fast.
     refetchInterval: (q) =>
-      (q.state.data as Job[] | undefined)?.some((j) => !JOB_TERMINAL.includes(j.status)) ? 5000 : 30_000,
+      pollMs(q.state.data?.pages.length === 1 && q.state.data.pages.some((p) => p.items.some(isActive))),
+  });
+}
+
+function useActiveJobs() {
+  return useQuery({
+    queryKey: ACTIVE_JOBS_KEY,
+    queryFn: async () =>
+      (await api.ops.listJobs({ query: { 'filter[status]': 'queued,running', limit: 500 } as never })).items as Job[],
+    refetchInterval: (q) => pollMs((q.state.data?.length ?? 0) > 0),
+  });
+}
+
+function useJobStats() {
+  return useQuery({
+    queryKey: JOB_STATS_KEY,
+    queryFn: async () => {
+      const day = new Date();
+      day.setHours(0, 0, 0, 0);
+      return (await api.ops.getJobStats({ query: { since: day.toISOString() } })) as JobStats;
+    },
+    refetchInterval: (q) =>
+      pollMs(!!q.state.data && q.state.data.by_status.queued + q.state.data.by_status.running > 0),
   });
 }
 
@@ -189,7 +280,10 @@ export function JobsPage() {
     : 'all';
   const kind = params.get('kind');
   const open = params.get('job');
-  const q = useJobs();
+  const q = useJobs(status, kind);
+  const active = useActiveJobs().data ?? [];
+  const counts = useJobStats();
+  const stats = counts.data;
   const projects = useProjects().data ?? [];
   const nodes = useNodeList().data ?? [];
   const table = useTableSort(jobSortColumns(projects, nodes));
@@ -205,147 +299,172 @@ export function JobsPage() {
       { replace: k !== 'job' },
     );
   };
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  const jobs = withActive(pageItems(q.data), active);
+  // A linked job that is not among the rows (older, or hidden by a filter) is read by itself.
+  const listed = open ? jobs.find((j) => j.id === open) : undefined;
+  const one = useQuery({
+    queryKey: jobKey(open ?? ''),
+    queryFn: async () => (await api.ops.getJob({ params: { id: open! } })) as Job,
+    enabled: !!open && !!q.data && !listed,
+    refetchInterval: (r) => (r.state.data && isActive(r.state.data) ? 5000 : false),
+  });
+  if (q.error && !q.data) return <QueryLoadError what="the jobs" q={q} />;
   if (!q.data) return <Note>Loading…</Note>;
-  const jobs = q.data;
-  const kinds = [...new Set(jobs.map((j) => j.kind))].sort();
+  const kinds = [...new Set([...(stats?.kinds.map((k) => k.kind) ?? []), ...jobs.map((j) => j.kind)])].sort();
   // Ties keep the live-first order of `sortJobs` (task 392).
   const shown = table.sorted(sortJobs(jobs.filter((j) => matchesStatus(j, status) && (!kind || j.kind === kind))));
-  const selected = open ? (jobs.find((j) => j.id === open) ?? null) : null;
+  const selected = open ? (listed ?? one.data ?? null) : null;
+  // No job yet (VM-2742): nothing to count or filter.
+  const blank = jobs.length === 0 && status === 'all' && !kind;
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
-      <p className="text-[13px] text-tx2" aria-label="Jobs summary">
-        {jobsSummary(jobs)}
-      </p>
-      <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}>
-        {JOB_STATUS_FILTERS.map((f) => (
-          <Chip
-            key={f}
-            active={status === f}
-            onClick={() => set('status', f === 'all' ? null : f)}
-            count={jobs.filter((j) => matchesStatus(j, f)).length}
-          >
-            {f === 'all' ? 'All' : f[0]!.toUpperCase() + f.slice(1)}
-          </Chip>
-        ))}
-        {kinds.length > 1 ? <span className="mx-1 h-5 w-px shrink-0 bg-bd" aria-hidden="true" /> : null}
-        {kinds.length > 1
-          ? kinds.map((k) => (
-              <Chip key={k} active={kind === k} onClick={() => set('kind', kind === k ? null : k)}>
-                <span className="font-mono">{k}</span>
+      <QueryRefreshError what="the jobs" q={refreshOf(q)} />
+      {/* Above the list (VM-2548): below its rows nobody sees why the linked job did not open. */}
+      {open && !selected && one.error ? (
+        <ErrorLine>{isNotFound(one.error) ? `Job ${open} not found.` : errorMessage(one.error)}</ErrorLine>
+      ) : null}
+      {blank ? null : (
+        <>
+          <p className="text-[13px] text-tx2" aria-label="Jobs summary">
+            {stats ? jobsSummary(stats) : counts.error ? 'Could not count the jobs' : 'Counting the jobs…'}
+          </p>
+          <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}>
+            {JOB_STATUS_FILTERS.map((f) => (
+              <Chip
+                key={f}
+                active={status === f}
+                onClick={() => set('status', f === 'all' ? null : f)}
+                count={stats ? statusCount(stats, f) : undefined}
+              >
+                {f === 'all' ? 'All' : f[0]!.toUpperCase() + f.slice(1)}
               </Chip>
-            ))
-          : null}
-      </div>
-      {jobs.length === 0 ? (
+            ))}
+            {kinds.length > 1 ? <span className="mx-1 h-5 w-px shrink-0 bg-bd" aria-hidden="true" /> : null}
+            {kinds.length > 1
+              ? kinds.map((k) => (
+                  <Chip key={k} active={kind === k} onClick={() => set('kind', kind === k ? null : k)}>
+                    <span className="font-mono">{k}</span>
+                  </Chip>
+                ))
+              : null}
+          </div>
+        </>
+      )}
+      {blank ? (
         <EmptyState title="No jobs yet">
           Image builds, MCP and tool installs, prunes and exports run as background jobs and show up here with their
           logs.
         </EmptyState>
       ) : shown.length === 0 ? (
-        <Note>No jobs with these filters.</Note>
+        <Note>{q.isPlaceholderData ? 'Loading…' : 'No jobs with these filters.'}</Note>
       ) : (
         <Card>
-          <table className="w-full table-fixed text-[13px] max-md:hidden">
-            <colgroup>
-              <col />
-              <col className="w-[140px]" />
-              <col className="w-[104px]" />
-              {/* Progress gets the room (VM-432: 'installing playwri…' was cut beside a half-empty Attempts). */}
-              <col className="w-[34%]" />
-              <col className="w-[72px]" />
-              {/* Fits 'queued 59 min ago' with its padding (VM-1818: 120 px let it touch the card border). */}
-              <col className="w-[144px]" />
-            </colgroup>
-            <thead>
-              {/* Sentence-case headers like the Nodes, Accounts and Usage tables (VM-432). */}
-              <tr className="border-b border-bd text-start text-[12px] text-tx3">
-                <SortTh className="px-4 py-2 font-normal" label="Job" k="job" {...sortProps} />
-                <SortTh className="px-2 py-2 font-normal" label="Scope" k="scope" {...sortProps} />
-                <SortTh className="px-2 py-2 font-normal" label="Status" k="status" {...sortProps} />
-                <SortTh className="px-2 py-2 font-normal" label="Progress" k="progress" {...sortProps} />
-                <SortTh className="px-2 py-2 font-normal" label="Attempts" k="attempts" {...sortProps} />
-                <SortTh className="px-4 py-2 text-right font-normal" label="Started" k="time" right {...sortProps} />
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((j) => (
-                <tr
-                  key={j.id}
-                  data-status={j.status}
-                  {...rowProps()}
-                  className={`${ROW} border-b border-bd last:border-0 ${open === j.id ? 'bg-s2' : ''}`}
-                >
-                  <td className="px-4 py-2">
-                    <JobName job={j} runHref={jobRunHref(j, projects)} onOpen={() => set('job', j.id)} />
-                  </td>
-                  <td className="truncate px-2 py-2 text-tx2" title={target(j, projects, nodes)}>
-                    <JobScope job={j} projects={projects} nodes={nodes} />
-                  </td>
-                  <td className="px-2 py-2">
-                    <Pill tone={statusTone(j.status)}>{j.status}</Pill>
-                  </td>
-                  <td className="px-2 py-2">
-                    <ProgressCell job={j} />
-                  </td>
-                  <td className="px-2 py-2 font-mono text-[12px] text-tx2">{`${j.attempts}/${j.max_attempts}`}</td>
-                  <td
-                    className="px-4 py-2 text-right text-[12px] whitespace-nowrap text-tx3"
-                    title={fullTime(j.started_at ?? j.created_at)}
-                  >
-                    {j.started_at ? ago(j.started_at) : `queued ${ago(j.created_at)}`}
-                  </td>
+          <div className="@container">
+            <table className="w-full table-fixed text-[13px] @max-[900px]:hidden">
+              <colgroup>
+                {/* The name takes what the others leave: at least 200 px of text at the 900 px the table needs (VM-2774). */}
+                <col />
+                <col className="w-[140px]" />
+                {/* Fits 'succeeded' with its attempts. */}
+                <col className="w-[132px]" />
+                {/* Room for a whole step message (VM-432) where the name keeps its 200 px. */}
+                <col className="w-[27%] @min-[980px]:w-[34%]" />
+                {/* Fits 'queued 59 min ago' with its padding (VM-1818: 120 px let it touch the card border). */}
+                <col className="w-[144px]" />
+              </colgroup>
+              <thead>
+                {/* Sentence-case headers like the Nodes, Accounts and Usage tables (VM-432). */}
+                <tr className="border-b border-bd text-[12px] text-tx3">
+                  <SortTh className="px-4 py-2 font-normal" label="Job" k="job" {...sortProps} />
+                  <SortTh className="px-2 py-2 font-normal" label="Scope" k="scope" {...sortProps} />
+                  <SortTh className="px-2 py-2 font-normal" label="Status" k="status" {...sortProps} />
+                  <SortTh className="px-2 py-2 font-normal" label="Progress" k="progress" {...sortProps} />
+                  <SortTh className="px-4 py-2 text-right font-normal" label="Started" k="time" right {...sortProps} />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          <SortBar className="border-b border-bd px-3 py-1 md:hidden" fields={JOB_SORT_FIELDS} {...sortProps} />
-          <ul className="divide-y divide-bd md:hidden">
-            {shown.map((j) => (
-              <li key={j.id} data-status={j.status} className="flex flex-col">
-                {/* The row pattern (task 534), not a whole-card button: the scope links keep their own click (VM-2161). */}
-                <div
-                  {...rowProps()}
-                  className={`${ROW} flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-start`}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    {jobTitle(j) ? <KindTag kind={j.kind} /> : null}
-                    <RowButton
-                      onClick={() => set('job', j.id)}
-                      title={jobTitle(j) ?? undefined}
-                      className={`min-w-0 flex-1 truncate text-start text-[13px] font-semibold ${jobTitle(j) ? '' : 'font-mono'}`}
-                    >
-                      {jobTitle(j) ?? j.kind}
-                    </RowButton>
-                    <Pill tone={statusTone(j.status)}>{j.status}</Pill>
-                  </span>
-                  <span className="flex min-w-0 items-center gap-2 text-[12px]">
-                    <span className="min-w-0 flex-1 truncate text-tx2">
+              </thead>
+              <tbody>
+                {shown.map((j) => (
+                  <tr
+                    key={j.id}
+                    data-status={j.status}
+                    {...rowProps()}
+                    className={`${ROW} border-b border-bd last:border-0 ${open === j.id ? 'bg-s2' : ''}`}
+                  >
+                    <td className="px-4 py-2">
+                      <JobName job={j} runHref={jobRunHref(j, projects)} onOpen={() => set('job', j.id)} />
+                    </td>
+                    <td className="truncate px-2 py-2 text-tx2" title={target(j, projects, nodes)}>
                       <JobScope job={j} projects={projects} nodes={nodes} />
-                      <span className="ml-2 font-mono text-[11px] text-tx3">{shortJobId(j)}</span>
-                    </span>
-                    <span className="shrink-0 text-tx3" title={fullTime(j.started_at ?? j.created_at)}>
+                    </td>
+                    <td className="px-2 py-2">
+                      <JobStatus job={j} />
+                    </td>
+                    <td className="px-2 py-2">
+                      <ProgressCell job={j} />
+                    </td>
+                    <td
+                      className="px-4 py-2 text-right text-[12px] whitespace-nowrap text-tx3"
+                      title={fullTime(j.started_at ?? j.created_at)}
+                    >
                       {j.started_at ? ago(j.started_at) : `queued ${ago(j.created_at)}`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <SortBar
+              className="border-b border-bd px-3 py-1 @min-[900px]:hidden"
+              fields={JOB_SORT_FIELDS}
+              {...sortProps}
+            />
+            <ul className="divide-y divide-bd @min-[900px]:hidden">
+              {shown.map((j) => (
+                <li key={j.id} data-status={j.status} className="flex flex-col">
+                  {/* The row pattern (task 534), not a whole-card button: the scope links keep their own click (VM-2161). */}
+                  <div
+                    {...rowProps()}
+                    className={`${ROW} flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-start`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      {jobTitle(j) ? <KindTag kind={j.kind} /> : null}
+                      <RowButton
+                        onClick={() => set('job', j.id)}
+                        title={jobHover(j)}
+                        className={`min-w-0 flex-1 truncate text-start text-[13px] font-semibold ${jobTitle(j) ? '' : 'font-mono'}`}
+                      >
+                        {jobTitle(j) ?? j.kind}
+                      </RowButton>
+                      <JobStatus job={j} />
                     </span>
-                  </span>
-                  <ProgressCell job={j} />
-                </div>
-                <JobCardActions job={j} runHref={jobRunHref(j, projects)} onLogs={() => set('job', j.id)} />
-              </li>
-            ))}
-          </ul>
+                    <span className="flex min-w-0 items-center gap-2 text-[12px]">
+                      <span className="min-w-0 flex-1 truncate text-tx2">
+                        <JobScope job={j} projects={projects} nodes={nodes} />
+                      </span>
+                      <span className="shrink-0 text-tx3" title={fullTime(j.started_at ?? j.created_at)}>
+                        {j.started_at ? ago(j.started_at) : `queued ${ago(j.created_at)}`}
+                      </span>
+                    </span>
+                    <ProgressCell job={j} />
+                  </div>
+                  <JobCardActions job={j} runHref={jobRunHref(j, projects)} onLogs={() => set('job', j.id)} />
+                </li>
+              ))}
+            </ul>
+          </div>
         </Card>
+      )}
+      {q.isPlaceholderData ? null : (
+        <LoadOlder q={q} shown={shown.length} what="jobs" total={filteredTotal(stats, status, kind)} />
       )}
       {selected ? (
         <JobDrawer
+          key={selected.id}
           job={selected}
           where={<JobScope job={selected} projects={projects} nodes={nodes} />}
           creator={projects.find((p) => p.id === selected.project_id)}
           runHref={jobRunHref(selected, projects)}
           onClose={() => set('job', null)}
         />
-      ) : open && q.data ? (
-        <Note tone="red">{`Job ${open} not found.`}</Note>
       ) : null}
     </div>
   );
@@ -361,7 +480,7 @@ function JobCardActions({ job, runHref, onLogs }: { job: Job; runHref: string | 
   const cancel = useMutation({ mutationFn: () => api.ops.cancelJob({ params: { id: job.id } }), onSuccess: refresh });
   const retry = useMutation({ mutationFn: () => api.ops.retryJob({ params: { id: job.id } }), onSuccess: refresh });
   const live = !JOB_TERMINAL.includes(job.status);
-  const error = cancel.error ?? retry.error;
+  const error = latestError(cancel, retry);
   return (
     <div className="flex flex-wrap items-center gap-2 px-3 pb-3" aria-label={`Actions of ${job.kind}`} role="group">
       <Button onClick={onLogs}>Logs</Button>
@@ -388,22 +507,20 @@ function JobCardActions({ job, runHref, onLogs }: { job: Job; runHref: string | 
 
 /**
  * The Job cell of the table. A job with a title: the title (opens the drawer) and, for a pipeline run, its run link on
- * the first line, the kind tag and short id below (one line squeezed the title to nothing in the narrow column). A job
- * without one: the kind and short id on one line, as before.
+ * the first line, the kind tag below. A job without one: the kind alone.
  */
 function JobName({ job, runHref, onOpen }: { job: Job; runHref: string | null; onOpen: () => void }) {
   const title = jobTitle(job);
-  const id = <span className="shrink-0 font-mono text-[11px] text-tx3">{shortJobId(job)}</span>;
   if (!title) {
     return (
       <span className="flex min-w-0 items-center gap-2">
         <RowButton
           className="min-w-0 truncate text-start font-mono text-[12px] font-semibold hover:underline"
+          title={jobHover(job)}
           onClick={onOpen}
         >
           {job.kind}
         </RowButton>
-        {id}
       </span>
     );
   }
@@ -412,7 +529,7 @@ function JobName({ job, runHref, onOpen }: { job: Job; runHref: string | null; o
       <span className="flex min-w-0 items-center gap-1">
         <RowButton
           className="min-w-0 truncate text-start text-[13px] font-semibold hover:underline"
-          title={title}
+          title={jobHover(job)}
           onClick={onOpen}
         >
           {title}
@@ -428,9 +545,8 @@ function JobName({ job, runHref, onOpen }: { job: Job; runHref: string | null; o
           </Link>
         ) : null}
       </span>
-      <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0">
         <KindTag kind={job.kind} />
-        {id}
       </span>
     </span>
   );
@@ -486,10 +602,16 @@ function JobDrawer({
   const live = !JOB_TERMINAL.includes(job.status);
   const logs = useQuery({
     queryKey: jobLogsKey(job.id),
-    queryFn: async () =>
-      (await api.ops.listJobLogs({ params: { id: job.id }, query: { limit: 500 } as never })).items as JobLogLine[],
+    queryFn: () => readJobLog(job.id, qc.getQueryData<JobLogLine[]>(jobLogsKey(job.id))),
     refetchInterval: live ? 3000 : false,
   });
+  // The last lines (why it failed) come with the end of the job, after the last poll (VM-2536).
+  const wasLive = useRef(live);
+  const { refetch } = logs;
+  useEffect(() => {
+    if (wasLive.current && !live) void refetch();
+    wasLive.current = live;
+  }, [live, refetch]);
   const refresh = () => void qc.invalidateQueries({ queryKey: ['jobs'] });
   const cancel = useMutation({ mutationFn: () => api.ops.cancelJob({ params: { id: job.id } }), onSuccess: refresh });
   const retry = useMutation({ mutationFn: () => api.ops.retryJob({ params: { id: job.id } }), onSuccess: refresh });
@@ -499,6 +621,7 @@ function JobDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   const lines = logs.data ?? [];
+  const follow = useFollowEnd<HTMLPreElement>(lines.length);
   const download = () => {
     const text = lines.map((l) => `${l.at} [#${l.attempt}] ${l.line}`).join('\n');
     const url = URL.createObjectURL(new Blob([`${text}\n`], { type: 'text/plain' }));
@@ -510,27 +633,20 @@ function JobDrawer({
   };
   const duration = jobDuration(job);
   return (
-    <aside
+    <DrawerFrame
       aria-label="Job details"
-      className="fixed inset-y-0 right-0 z-40 flex w-[520px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+      title={jobTitle(job) ?? job.kind}
+      mark={jobTitle(job) ? <KindTag kind={job.kind} /> : null}
+      aside={
+        // A long pipeline name truncates; the scope keeps up to a third of the header (VM-1240).
+        <>
+          <Pill tone={statusTone(job.status)}>{job.status}</Pill>
+          <span className="max-w-[33%] shrink-0 truncate text-[12px] text-tx2">{where}</span>
+        </>
+      }
+      onClose={onClose}
+      wide
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
-        <KindTag kind={job.kind} />
-        {/* A long pipeline name truncates; the scope keeps up to a third of the header (VM-1240). */}
-        <span className="min-w-0 truncate text-[13px] font-semibold" title={jobTitle(job) ?? undefined}>
-          {jobTitle(job) ?? ''}
-        </span>
-        <Pill tone={statusTone(job.status)}>{job.status}</Pill>
-        <span className="max-w-[33%] shrink-0 truncate text-[12px] text-tx2">{where}</span>
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={onClose}
-          className="ml-auto flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
-      </header>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
         <p className="font-mono text-[11px] text-tx3">
           {`${job.id} · by `}
@@ -590,12 +706,14 @@ function JobDrawer({
         </dl>
         <section aria-label="Job log" className="flex min-h-[160px] flex-col">
           <h3 className="mb-1 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">Log</h3>
-          {logs.error ? (
-            <Note tone="red">{errorMessage(logs.error)}</Note>
+          <QueryRefreshError what="the log" q={logs} />
+          {logs.error && !logs.data ? (
+            <QueryLoadError what="the log" q={logs} />
           ) : (
             // The terminal surface in both themes, the latest line with the orange cursor (DESIGN §2, §4 LogViewer;
             // VM-432), like the node log (VM-706).
             <pre
+              {...follow}
               data-surface="terminal"
               className="min-h-0 flex-1 overflow-auto rounded-md bg-[#0B0D10] p-2 font-mono text-[11px] leading-[17px] whitespace-pre-wrap text-[#D7DBE0] [overflow-wrap:anywhere]"
             >
@@ -616,8 +734,8 @@ function JobDrawer({
             </pre>
           )}
         </section>
-        {cancel.error || retry.error ? (
-          <ErrorLine className="text-[12px]">{errorMessage(cancel.error ?? retry.error)}</ErrorLine>
+        {latestError(cancel, retry) ? (
+          <ErrorLine className="text-[12px]">{errorMessage(latestError(cancel, retry))}</ErrorLine>
         ) : null}
       </div>
       <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-bd px-4 py-3">
@@ -644,6 +762,6 @@ function JobDrawer({
             : 'No automatic retries.'}
         </span>
       </footer>
-    </aside>
+    </DrawerFrame>
   );
 }

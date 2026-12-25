@@ -3,12 +3,17 @@
 // own session, held messages wait per chat.
 import { randomBytes } from 'node:crypto';
 import { CONTROLLER_CHAT_LIMIT, type Node, type Project, type Run } from '@vibem/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
+import { ConfirmationService } from '../confirmations/service.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
+import { InboxService } from '../inbox/service.js';
 import { SecretVault } from '../secrets/vault.js';
+import { ChatFollowUps } from './chat-follow-ups.js';
+import { ChatRequests } from './chat-requests.js';
+import { TaskService } from '../tasks/service.js';
 import { sameControllerChat } from './dispatch.js';
 import { GlobalController } from './global-controller.js';
 import { controllerChatTag } from './summary.js';
@@ -210,6 +215,50 @@ describe('global controller chats (VM-2120)', () => {
     expect(mdb.repos.controllerPending.list(internal.id)).toEqual([]);
   });
 
+  describe('a new chat whose first message is refused (VM-2397)', () => {
+    const nodeIs = (status: string) => mdb.repos.nodes.update(mdb.repos.nodes.list()[0]!.id, { status } as never);
+    const tryOpen = () =>
+      gc.openChat({ text: 'why is the shop slow?' }, 'owner').then(
+        () => 'opened',
+        (err: { details?: { reason?: string }; message: string }) => err.details?.reason ?? err.message,
+      );
+
+    it('leaves no chat behind: every try gets the real reason, and it opens once the node is back', async () => {
+      nodeIs('offline');
+      for (let i = 0; i < CONTROLLER_CHAT_LIMIT; i++) expect(await tryOpen()).toBe('no_placement');
+      expect(gc.chats().items.map((c) => c.id)).toEqual(['main']);
+      nodeIs('ready');
+      expect(await tryOpen()).toBe('opened');
+      expect(gc.chats().items).toHaveLength(2);
+    });
+
+    it('stays when another message was held in it meanwhile', async () => {
+      nodeIs('offline');
+      const say = gc.say.bind(gc);
+      let id = '';
+      vi.spyOn(gc, 'say').mockImplementationOnce(async (text, actor, files, opts) => {
+        id = opts!.chat!;
+        await say('a notice', 'system', [], { chat: id, hold_if_unavailable: true }).catch(() => undefined);
+        return say(text, actor, files, opts);
+      });
+      expect(await tryOpen()).toBe('no_placement');
+      expect(gc.chats().items.map((c) => c.id)).toEqual(['main', id]);
+    });
+
+    it('opens at the usage limit: the message waits in it and starts one session after the reset', async () => {
+      const a = mdb.repos.accounts.getByName('claude-a')!;
+      mdb.repos.accounts.update(a.id, { state: 'limited', limited_until: '2026-12-17T17:00:00.000Z' } as never);
+      const chat = await gc.openChat({ text: 'why is the shop slow?' }, 'owner');
+      expect(chat).toMatchObject({ title: 'why is the shop slow?', run_id: null, status: null });
+      expect(svc.controllerPending(internal, chat.id).items.map((m) => m.text)).toEqual(['why is the shop slow?']);
+      nowMs = Date.parse('2026-12-17T17:01:00.000Z');
+      mdb.repos.accounts.update(a.id, { state: 'ok', limited_until: null } as never);
+      await svc.deliverPending();
+      expect(sent.filter((s) => s.kind === 'start' && s.text.includes('why is the shop slow?'))).toHaveLength(1);
+      expect(gc.current(chat.id)).not.toBeNull();
+    });
+  });
+
   it('refresh and compact act on one chat', async () => {
     const main = running(await gc.say('hello', 'owner'));
     const chat = await gc.openChat({ text: 'side topic' }, 'owner');
@@ -305,5 +354,159 @@ describe('a chat starts from its own refresh summary (VM-2120)', () => {
     expect(sameControllerChat(main, ['run:R1', 'controller'])).toBe(true);
     expect(sameControllerChat(main, ['run:R1', 'controller', 'chat:C1'])).toBe(false);
     expect(sameControllerChat({ mode: 'dev', chat_id: null }, ['chat:C1'])).toBe(true);
+  });
+});
+
+describe('the outcome of a call the owner approved, with two chats open (VM-2362)', () => {
+  let confirmations: ConfirmationService;
+  let main: Run;
+  let other: Run;
+  let chat: string;
+  beforeEach(async () => {
+    const inbox = new InboxService({ db: mdb, tasks: new TaskService({ db: mdb }), now: () => nowMs });
+    confirmations = new ConfirmationService({ repos: mdb.repos, inbox, now: () => nowMs });
+    svc.setControllerNotes((actor, c) => confirmations.takeNotes(actor, c));
+    main = running(await gc.say('archive the shop project', 'owner'));
+    const opened = await gc.openChat({ text: 'why is node pi slow?' }, 'owner');
+    chat = opened.id;
+    other = running(stored({ id: opened.run_id! } as Run));
+  });
+
+  /** A destructive call of the session `run`, approved by the owner and executed by the master (VM-1035). */
+  const approvedCall = (run: Run): string => {
+    const item = mdb.repos.inbox.create({
+      type: 'approval',
+      title: 'Confirm: archive project shop',
+      project_id: null,
+      created_by: 'controller:global',
+      gate: 'confirm',
+      options: [],
+    } as never);
+    mdb.repos.confirmations.create({
+      inbox_item_id: item.id,
+      operation_id: 'archiveProject',
+      fingerprint: `call-of-${run.id}`,
+      actor: 'controller:global',
+      request: { method: 'POST', url: '/api/v1/projects/shop/archive', run_id: run.id } as never,
+    });
+    mdb.repos.confirmations.update(item.id, { state: 'done', result: { status: 200, body: { ok: true } } } as never);
+    sent = [];
+    return item.id;
+  };
+  const told = () => {
+    const of = (run: Run) => sent.filter((s) => s.run === run.id && s.text.includes('Outcomes of your calls')).length;
+    return { main: of(main), other: of(other) };
+  };
+
+  it('goes to the chat that made the call, whichever chat the owner writes in first', async () => {
+    approvedCall(main);
+    await gc.say('check its swap too', 'owner', [], { chat });
+    expect(told()).toEqual({ main: 0, other: 0 });
+    await gc.say('and now the changelog', 'owner');
+    expect(told()).toEqual({ main: 1, other: 0 });
+
+    // Both turns ended: they take live input again.
+    running(main);
+    running(other);
+    approvedCall(other);
+    await gc.say('anything else?', 'owner');
+    expect(told()).toEqual({ main: 0, other: 0 });
+    await gc.say('done?', 'owner', [], { chat });
+    expect(told()).toEqual({ main: 0, other: 1 });
+  });
+
+  it('of a closed chat goes to the main chat', async () => {
+    approvedCall(other);
+    await gc.closeChat(chat, 'owner');
+    await gc.say('and now the changelog', 'owner');
+    expect(told()).toEqual({ main: 1, other: 0 });
+  });
+
+  it('read by another chat it is still delivered to its own; read by its own session it is not repeated', async () => {
+    const grant = { kind: 'controller' as const, project: null };
+    const first = approvedCall(main);
+    expect(await confirmations.view(first, grant, 0, other.id)).toMatchObject({ state: 'done' });
+    await gc.say('and now the changelog', 'owner');
+    expect(told()).toEqual({ main: 1, other: 0 });
+
+    await confirmations.view(approvedCall(main), grant, 0, main.id);
+    await gc.say('thanks', 'owner');
+    expect(told()).toEqual({ main: 0, other: 0 });
+  });
+});
+
+// Found by the core bug hunt VM-2222: the list went by project, so each chat showed the other chats' requests too.
+describe('the requests a chat lists (VM-2374)', () => {
+  const OWNER = { kind: 'owner' } as never;
+  let requests: ChatRequests;
+  beforeEach(() => {
+    requests = new ChatRequests({
+      repos: mdb.repos,
+      followUps: new ChatFollowUps({ repos: mdb.repos, now: () => nowMs }),
+      now: () => nowMs,
+      deliver: (r: Run) => Promise.resolve(r),
+    } as never);
+  });
+
+  const followUp = (run: Run, title: string) =>
+    requests.create(
+      run.id,
+      {
+        kind: 'follow_up',
+        spec: { title, instruction: title, when: { on: 'time', at: '2026-12-18T18:00:00.000Z' } },
+      } as never,
+      OWNER,
+      'controller:global',
+    );
+  const ask = (run: Run, title: string) =>
+    requests.create(run.id, { kind: 'text', spec: { title } } as never, OWNER, 'controller:global');
+  const titles = (run: Run) => requests.list(run.id, OWNER).items.map((r) => (r.spec as { title: string }).title);
+  const followUps = (run: Run) => requests.listFollowUps(run.id, OWNER).items.map((r) => r.title);
+  const twoChats = async () => {
+    const main = running(await gc.say('plan the release', 'owner'));
+    const chat = await gc.openChat({ text: 'why is node pi slow?' }, 'owner');
+    return { main, chat, side: running(stored({ id: chat.run_id! } as Run)) };
+  };
+  /** The chat's session is refreshed; its next one. */
+  const refreshed = async (run: Run, chat?: string) => {
+    svc.end(stored(run), 'stopped', 'refreshed (by owner)', 'owner');
+    return running(await gc.say('go on', 'owner', [], chat ? { chat } : {}));
+  };
+
+  it('a chat does not list the follow-ups of another chat', async () => {
+    const { main, side } = await twoChats();
+    followUp(main, 'check the release');
+    followUp(side, 'look at the swap again');
+    expect([titles(main), titles(side)]).toEqual([['check the release'], ['look at the swap again']]);
+    expect([followUps(main), followUps(side)]).toEqual([['check the release'], ['look at the swap again']]);
+    // `--all` still shows every chat's.
+    expect(requests.listFollowUps(main.id, OWNER, true).items.map((r) => r.title)).toEqual([
+      'check the release',
+      'look at the swap again',
+    ]);
+  });
+
+  it('the waiting requests of an ended session are listed by the next session of its chat only', async () => {
+    const { main, chat, side } = await twoChats();
+    followUp(main, 'check the release');
+    ask(main, 'which version?');
+    followUp(side, 'look at the swap again');
+    ask(side, 'restart node pi?');
+    const nextMain = await refreshed(main);
+    const nextSide = await refreshed(side, chat.id);
+    expect([nextMain.id, nextSide.id]).not.toEqual([main.id, side.id]);
+    expect(titles(nextMain).sort()).toEqual(['check the release', 'which version?']);
+    expect(titles(nextSide).sort()).toEqual(['look at the swap again', 'restart node pi?']);
+  });
+
+  it('the main chat lists the waiting requests of a closed chat, whose answers go there; other chats do not', async () => {
+    const { main, chat, side } = await twoChats();
+    const third = running(stored({ id: (await gc.openChat({ text: 'third topic' }, 'owner')).run_id! } as Run));
+    followUp(side, 'look at the swap again');
+    ask(side, 'restart node pi?');
+    await gc.closeChat(chat.id, 'owner');
+    svc.end(stored(side), 'stopped', stored(side).reason!, 'system');
+    expect(titles(main).sort()).toEqual(['look at the swap again', 'restart node pi?']);
+    expect(titles(third)).toEqual([]);
   });
 });

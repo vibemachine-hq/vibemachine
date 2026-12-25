@@ -1,3 +1,4 @@
+import type { IncomingMessage } from 'node:http';
 import type { FastifyError, FastifyInstance } from 'fastify';
 import { ConfigValidationError, errorBody, type ErrorCode } from '@vibem/shared';
 
@@ -64,6 +65,26 @@ function codeForStatus(status: number): ErrorCode {
   }
 }
 
+/**
+ * The answer to an address the router refuses before any route, hook or error handler (Fastify `frameworkErrors`,
+ * VM-2566): the API error format, without the address (it may carry a token).
+ */
+export function routerErrorBody(err: FastifyError): { status: number; body: ReturnType<typeof errorBody> } {
+  const status = err.statusCode ?? 500;
+  if (status >= 500) return { status, body: errorBody('internal', 'internal server error') };
+  const message = err.code === 'FST_ERR_BAD_URL' ? 'malformed address' : 'the address is too long';
+  return { status, body: errorBody(codeForStatus(status), message) };
+}
+
+/**
+ * Whether `err` only says that the client went away in the middle of its body (VM-2992: a removed upload, a closed page).
+ * It is the body stream's own error, so a fault of the master while the client leaves is still one.
+ */
+function clientAborted(raw: IncomingMessage, err: Error): boolean {
+  if (raw.complete || !raw.destroyed) return false;
+  return err === raw.errored || (err as NodeJS.ErrnoException).code === 'ERR_STREAM_PREMATURE_CLOSE';
+}
+
 /** Installs the error and not-found handlers so every failure uses the API error format. */
 export function installErrorHandlers(app: FastifyInstance): void {
   app.setErrorHandler((err: FastifyError | HttpError | Error, request, reply) => {
@@ -88,6 +109,10 @@ export function installErrorHandlers(app: FastifyInstance): void {
       return reply.status(400).send(errorBody('validation_failed', fe.message, fe.validation));
     }
     const status = typeof fe.statusCode === 'number' && fe.statusCode >= 400 ? fe.statusCode : 500;
+    if (status >= 500 && clientAborted(request.raw, err)) {
+      request.log.info({ reason: err.message }, 'the client closed the request');
+      return reply.status(400).send(errorBody('bad_request', 'the client closed the request'));
+    }
     if (status >= 500) {
       request.log.error({ err }, 'unhandled error');
       return reply.status(status).send(errorBody('internal', 'internal server error'));

@@ -357,6 +357,8 @@ export const NodeRegistryTestMessage = z.object({
 });
 export type NodeRegistryTestMessage = z.infer<typeof NodeRegistryTestMessage>;
 
+/** Characters of one line in a `command.progress`; the node sends a longer line in pieces. */
+export const COMMAND_LINE_MAX = 64 * 1024;
 /**
  * Node → master (protocol 30): progress of a long command (`node.exec`) before its `command.result` — log lines and
  * an optional percentage. The master forwards them to the job; unknown request ids are dropped.
@@ -365,9 +367,11 @@ export const NodeCommandProgressMessage = z.object({
   type: z.literal('command.progress'),
   request_id: z.string().min(1).max(64),
   percent: z.number().min(0).max(100).nullable(),
-  lines: z.array(z.string().max(64 * 1024)).max(200),
+  lines: z.array(z.string().max(COMMAND_LINE_MAX)).max(200),
   /** Output lines of a `node.exec` (protocol 35, task VM-347): which stream they came from. Absent = progress lines. */
   stream: z.enum(['stdout', 'stderr']).optional(),
+  /** The last of `lines` goes on in the next message of its stream (a line over {@link COMMAND_LINE_MAX}, VM-2342). */
+  continues: z.boolean().optional(),
 });
 export type NodeCommandProgressMessage = z.infer<typeof NodeCommandProgressMessage>;
 
@@ -825,14 +829,19 @@ export const NodePackageProfileSpec = z.object({
     .optional(),
   /** nixpkgs attribute paths, optionally `@<commit>` (a pin); the profile is made to hold exactly these. */
   attrs: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}(?:@[0-9a-f]{40})?$/)).max(500),
+  /**
+   * Shell commands that must exit 0 once their package is in the profile, by attribute (the checks of custom catalog
+   * entries, VM-2844). Optional: a node from before it ignores them.
+   */
+  smoke: z.record(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/), z.string().min(1).max(300)).optional(),
 });
 export type NodePackageProfileSpec = z.infer<typeof NodePackageProfileSpec>;
 
 /**
  * Master → node (protocol 11, task 297): make the named Nix profiles hold exactly their packages from nixpkgs
  * `revision` (bootstraps Nix on first use); answered by `command.result {revision, profiles[{scope, project_id?,
- * packages[{attr, version, revision, store_paths}], installed[], removed[], failed[{attr, error}]}]}`. Profiles not
- * named are left alone.
+ * packages[{attr, version, revision, store_paths}], installed[], removed[], failed[{attr, error}],
+ * failed_checks?[{attr, command, output, at}]}]}`. Profiles not named are left alone.
  */
 export const NodePackagesConvergeMessage = z.object({
   type: z.literal('packages.converge'),
@@ -1260,10 +1269,13 @@ export const NodeTerminalCloseMessage = z.object({
 });
 export type NodeTerminalCloseMessage = z.infer<typeof NodeTerminalCloseMessage>;
 /** Master → node (protocol 21): the node's terminals (result `{terminals: NodeTerminal[], ended, kept}`; `kept`, VM-2274, additive:
- * terminals whose salvage failed, still open, `{id, project_id, pushed, errors}`). */
+ * terminals whose salvage failed, still open, `{id, project_id, pushed, errors}`). Each entry of `ended` and `kept` has a
+ * `report` id and is answered again until a later list names it in `ack` (VM-2479); without `ack` (an older master) each is
+ * answered once. An older node ignores `ack` and sends no `report`. */
 export const NodeTerminalListMessage = z.object({
   type: z.literal('terminal.list'),
   request_id: z.string().min(1).max(64),
+  ack: z.array(z.string().min(1).max(64)).max(1000).optional(),
 });
 export type NodeTerminalListMessage = z.infer<typeof NodeTerminalListMessage>;
 /**
@@ -1677,6 +1689,11 @@ export const NodeRunStopMessage = z.object({
    * and keeps its session dir, so the provider session resumes interactively in the same worktree.
    */
   keep: z.boolean().optional(),
+  /**
+   * The master had already given the run up and withdrew its git tokens (VM-2283): the node keeps the session dir and
+   * saves the work like a lost run's, with fresh credentials. Older nodes drop the field.
+   */
+  salvage: z.boolean().optional(),
 });
 export type NodeRunStopMessage = z.infer<typeof NodeRunStopMessage>;
 
@@ -1855,12 +1872,21 @@ export const RUN_STEP_PROTOCOL = 24;
 /** First protocol with `run.salvaged` (salvage of a lost run's work, task VM-155). */
 export const RUN_SALVAGE_PROTOCOL = 28;
 
+/** Where a node saves a run branch that the agent rewrote after it was pushed: pushes are never forced (VM-2283). */
+export const salvageBranch = (branch: string) => `${branch}-salvaged`;
+
+/** Where a node saves commits a run made outside its run branch (VM-2422); `sha` = their newest commit. */
+export const strayBranch = (branch: string, sha: string) => `${salvageBranch(branch)}-${sha.slice(0, 8)}`;
+/** Whether a branch is one of {@link strayBranch}. */
+export const isStrayBranch = (name: string) => /-salvaged-[0-9a-f]{8}$/.test(name);
+
 /**
  * Node → master (protocol 28, task VM-155): a restarted node saved the work of a run that died with its previous
  * process — uncommitted changes committed as `WIP from lost run <id>`, the run branch pushed with fresh git credentials
  * (`secrets.request` on the lost run) — and removed its session dir. Per repo: the branch and the run's commits on it.
  * Sent when something was pushed, and with `kept` when the uncommitted work could not be committed (VM-2256): `errors`
- * says why, `pushed` may be empty, and the node keeps the session dir and tries again on its next start.
+ * says why, `pushed` may be empty, and the node keeps the session dir and tries again. A run that ended with
+ * `run.exit.work_kept` (VM-2283) is reported the same way once its work is pushed, also when nothing was left to push.
  */
 export const NodeRunSalvagedMessage = z.object({
   type: z.literal('run.salvaged'),
@@ -1938,6 +1964,16 @@ export const NodeRunExitMessage = z.object({
    * resumes it (`resume_session`) instead of ending the run. Absent from older nodes.
    */
   session_kept: z.literal(true).optional(),
+  /**
+   * Work of the run is not pushed yet (VM-2283): the node kept its session dir, asks for fresh git credentials and
+   * reports `run.salvaged`. Older masters drop the field and refuse the credentials.
+   */
+  work_kept: z.literal(true).optional(),
+  /**
+   * A resume failed before its agent started (VM-2477), `reason` says why: the node kept the session as it was, still
+   * asleep (`idle`, a work run kept on a limit `limited` + `session_kept`). Absent from older nodes.
+   */
+  resume_failed: z.literal(true).optional(),
 });
 export type NodeRunExitMessage = z.infer<typeof NodeRunExitMessage>;
 

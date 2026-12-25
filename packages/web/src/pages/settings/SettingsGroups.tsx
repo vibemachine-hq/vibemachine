@@ -2,17 +2,18 @@
  * Platform settings by intent (task 548, owner feedback 531): the config keys in the metadata's intent groups
  * (`SETTING_GROUPS`: How agents work, Work cycle, Limits …), each key a `SettingField`. **Basic**
  * (default; VM-1758: about ten controls — work cycle, model table, limit policy, daily budget, run access ladder,
- * verification level, guard level, timezone and quiet hours, notification table) shows only the groups holding one,
+ * verification level, guard level, timezone and quiet hours, a line for the notifications) shows only the groups holding one,
  * each card linking to its full section (`?advanced=1&group=<id>`); **Advanced** (`?advanced=1`, so links and search
  * can open it) shows every key. Groups can carry presets (test cadence Balanced / Thorough / Cheap) and extra cards
  * (scheduler state, account priority, trusted networks). Keys with their own section (MCP, Skills, Prompt builder) link
  * there instead of repeating, except those a subgroup shows (VM-1646: the Work cycle section's Cycle, Tests, Dev,
  * Parallelism, Time, Review and merge — `SETTING_SUBGROUPS`), each subgroup with an optional note under its title.
- * The Advanced group (VM-1731: internal tuning — database health, the self-test watch, memory placement, git proxy
+ * The Internal tuning group (VM-1731, id `advanced`: database health, the self-test watch, memory placement, git proxy
  * limits, context budgets, vibem MCP tools, permission expiry) is a collapsed section at the end in both views, with
  * every key of it; a `?setting=` link to one of its keys opens it.
- * The Schedule block (VM-1736) holds the owner timezone and every time of day in it: each time says its zone (an unset
- * one is UTC), the timezone row offers this browser's zone, and the first time staged while none is set fills it in.
+ * The Schedule block (VM-1736) holds the owner timezone and every time of day in it: the timezone row, its first, says
+ * the zone of them all (an unset one is UTC) and offers this browser's; the first time staged while none is set fills
+ * it in.
  */
 import {
   isRunAccessKey,
@@ -28,14 +29,20 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
-import { Card, CardHeader } from '../../ui/kit.js';
+import { Card, CardHeader, SCROLL_FADE } from '../../ui/kit.js';
 import { GlossaryText } from '../../ui/Glossary.js';
-import { holdInView } from '../../ui/scroll.js';
+import { flash, holdInView } from '../../ui/scroll.js';
 import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
-import { settingHome } from '../../ui/settingHomes.js';
+import { onIntegrationsPage, settingHome } from '../../ui/settingHomes.js';
 import { useSimple } from '../../ui/uiMode.js';
+import { GateHooks } from './GateHooks.js';
+import { isGateHookKey } from './gateHooksModel.js';
+import { GuardLimits } from './GuardLimits.js';
+import { isGuardLimitKey } from './guardLimitsModel.js';
+import { ContextLimitsTable } from './ContextLimits.js';
+import { MasterOnlyNote, MasterOnlyTarget, masterOnlyKey, storedMasterOnly } from './MasterOnlyNote.js';
 import { RunAccessLadder } from './RunAccessLadder.js';
 import { useStorageUseHints } from './StorageUse.js';
 import { runLengthHint } from './WorkCycle.js';
@@ -134,7 +141,7 @@ export function autoTimeZone(
   return browser;
 }
 
-/** The group whose keys show only in the collapsed Advanced section (VM-1731). */
+/** The group whose keys show only in the collapsed Internal tuning section (VM-1731). */
 export const COLLAPSED_GROUP: SettingGroup = 'advanced';
 
 /** The intent group of a key (record leaves take their nearest indexed parent); undefined for an unknown key. */
@@ -146,6 +153,12 @@ export function groupOfKey(path: string): SettingGroup | undefined {
     if (m) return m.group;
   }
   return undefined;
+}
+
+/** The rows below a key that is no setting itself (`history.retention_days` → `….task`, …); none for a setting. */
+export function settingsBelow(key: string, rows: readonly Pick<ConfigRow, 'path'>[]): string[] {
+  if (settingMeta(key) || settingsIndex().some((e) => e.path === key) || rows.some((r) => r.path === key)) return [];
+  return rows.filter((r) => r.path.startsWith(`${key}.`)).map((r) => r.path);
 }
 
 /**
@@ -180,7 +193,7 @@ export function groupRows(
     // A dedicated section's key shows here only when a subgroup lists it (VM-1646).
     if (!m?.subgroup && DEDICATED.some((d) => under(r.path, d.prefix))) continue;
     // Integration roles and issue intake are edited on the Integrations page (VM-1757).
-    if (settingHome(r.path)) continue;
+    if (onIntegrationsPage(r.path)) continue;
     const g: SettingGroup = m?.group ?? 'advanced';
     const slot = by.get(g) ?? { shown: [], hidden: 0 };
     if (advanced || m?.basic || g === COLLAPSED_GROUP) slot.shown.push(r);
@@ -197,14 +210,18 @@ export function SettingsGroups({
   replaced = [],
   hints,
   subgroupNotes = {},
+  subgroupLeads = {},
   advancedByDefault = false,
   layer = 'global',
+  wholeMaster = layer === 'global',
   sectionHref = (section: string) => `/settings/${section}`,
   dangerHref,
   inheritHref,
 }: {
   /** The layer this page edits (task 550: project settings use the same groups). */
   layer?: 'global' | 'project';
+  /** Whether the layer may hold the keys that work only for the whole master (VM-2840): not an ordinary project's. */
+  wholeMaster?: boolean;
   /** Link to a dedicated settings section (MCP, Skills, Prompt builder) of this page. */
   sectionHref?: (section: string) => string;
   dangerHref?: string;
@@ -221,60 +238,83 @@ export function SettingsGroups({
   replaced?: readonly string[];
   /** A line under a subgroup's title, by subgroup id (VM-1646: the live cycle line, the parallelism note). */
   subgroupNotes?: Readonly<Record<string, ReactNode>>;
+  /** Advanced: an editor at the top of a subgroup, by subgroup id (VM-2780: the model table). */
+  subgroupLeads?: Readonly<Record<string, ReactNode>>;
 }) {
   const [params, setParams] = useLiveSearchParams();
   // The key whose provenance is open under its row (VM-405).
   const [explained, setExplained] = useState<string | null>(null);
   const flag = params.get('advanced');
-  // `?setting=<key>` (search results, "inherited from platform" links) jumps to the key, opening Advanced if needed.
-  const target = params.get('setting');
+  // `?setting=<key>` (search results, "Platform setting" links) jumps to the key, opening Advanced if needed.
+  const asked = params.get('setting');
+  // A parent key (`history.retention_days`, the About page's database table) means the settings below it (VM-2518).
+  const below = asked ? settingsBelow(asked, rows) : [];
+  const target = below[0] ?? asked;
   // A key no setting has (a stale link from History/Activity, a renamed key) gets a note and leaves Basic/Advanced
   // as they were (VM-413). Judged once the rows are there: the index has every key of the schema, rows the values.
   // A per-mode group's default (`network.default.allow`, VM-1923) is a setting too: the folded row the page shows.
   const targetMeta = target ? settingMeta(target) : undefined;
-  // A key edited on the Integrations page (VM-1757): a note links there instead of a row.
-  const targetHome = target ? settingHome(target) : null;
+  // A whole-master key (VM-2840) has no row in a project: a stored one is in the note, another gets a link.
+  const targetMaster = !!target && !wholeMaster && masterOnlyKey(target) !== null;
+  // A key edited on the Integrations page (VM-1757) or in its own section (VM-2595): a note links there instead of a row.
+  const targetHome =
+    target &&
+    !targetMaster &&
+    (onIntegrationsPage(target) || replaced.includes(target) || !rows.some((r) => r.path === target))
+      ? settingHome(target)
+      : null;
   const unknownTarget =
     !!target &&
     rows.length > 0 &&
     !targetMeta &&
     !settingsIndex().some((e) => e.path === target) &&
     !rows.some((r) => r.path === target);
-  // A key of the Advanced section opens that section, not the Advanced view (VM-1731).
+  // A key of the Internal tuning section opens that section, not the Advanced view (VM-1731).
   const targetCollapsed =
-    !!target && !unknownTarget && !targetHome && (targetMeta?.group ?? groupOfKey(target)) === COLLAPSED_GROUP;
+    !!target &&
+    !unknownTarget &&
+    !targetHome &&
+    !targetMaster &&
+    (targetMeta?.group ?? groupOfKey(target)) === COLLAPSED_GROUP;
   const targetHidden =
     !!target &&
     !unknownTarget &&
     !targetHome &&
+    !targetMaster &&
     !targetCollapsed &&
     !(targetMeta?.basic ?? settingsIndex().some((e) => e.path === target && e.meta.basic));
   const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
   const [collapsedOpen, setCollapsedOpen] = useState(targetCollapsed);
   // `?group=<id>` (a Basic card's "All … settings" link, VM-1758): the group's section in the Advanced view.
   const groupTarget = params.get('group');
-  // Simple mode (VM-1779): the Basic keys only, no Basic/Advanced switch and no Advanced section; a link that opens
-  // Advanced (`?advanced=1`, a hidden key) or a key of the Advanced section still shows it.
+  // A second click on the same link of the group list jumps again.
+  const [jumps, setJumps] = useState(0);
+  // Simple mode (VM-1779): the Basic keys only, no Basic/Advanced switch and no Internal tuning; a link that opens
+  // Advanced (`?advanced=1`, a hidden key) or a key of Internal tuning still shows it.
   const simple = useSimple() && !advanced && !targetCollapsed;
   useEffect(() => {
     if (targetCollapsed) setCollapsedOpen(true);
   }, [targetCollapsed, target]);
   useEffect(() => {
     if (!target || rows.length === 0) return;
-    const el = document.querySelector(`[data-setting="${CSS.escape(target)}"]`);
+    const found = (below.length ? below : [target]).flatMap((key) => [
+      ...document.querySelectorAll(`[data-setting="${CSS.escape(key)}"]`),
+    ]);
+    const el = found[0];
     if (!el) return;
     // Held in view while the groups above it still load (VM-1374): a single jump could end off screen.
     const release = holdInView(el, { block: 'center' });
-    el.classList.remove('vm-flash');
-    void (el as HTMLElement).offsetWidth; // restart the animation on a repeated jump
-    el.classList.add('vm-flash');
+    for (const e of below.length ? found : [el]) flash(e);
     return release;
-  }, [target, rows.length, collapsedOpen]);
+    // `below` follows from `asked` and the rows.
+  }, [asked, target, rows.length, collapsedOpen]);
   useEffect(() => {
     if (!groupTarget || target || rows.length === 0) return;
+    // The closed section opens on the way (VM-2780).
+    if (groupTarget === COLLAPSED_GROUP) setCollapsedOpen(true);
     const el = document.getElementById(`group-${groupTarget}`);
     return el ? holdInView(el, { block: 'start' }) : undefined;
-  }, [groupTarget, target, rows.length]);
+  }, [groupTarget, target, rows.length, jumps]);
   const setAdvanced = (on: boolean) => {
     setParams(
       (prev) => {
@@ -292,12 +332,19 @@ export function SettingsGroups({
   // Run access (VM-1755): its keys are edited by the ladder at the top of the Safety group, not as rows there.
   const ladder = rows.some((r) => isRunAccessKey(r.path));
   const groups = groupRows(
-    rows.filter((r) => !replaced.includes(r.path) && !(ladder && isRunAccessKey(r.path))),
+    rows.filter(
+      (r) =>
+        !replaced.includes(r.path) &&
+        (wholeMaster || masterOnlyKey(r.path) === null) &&
+        !(ladder && isRunAccessKey(r.path)) &&
+        // Edited by their own blocks in the Safety group (VM-2824).
+        !isGateHookKey(r.path) &&
+        !isGuardLimitKey(r.path),
+    ),
     advanced,
   );
   // The counts are of the Basic/Advanced view; the collapsed section says its own.
   const viewGroups = groups.filter((g) => g.group !== COLLAPSED_GROUP);
-  const shown = viewGroups.reduce((n, g) => n + g.shown.length, 0);
   const total = viewGroups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
   const valueOf = (path: string) => configValue(rows, editing, path);
   // What each Storage and retention row holds now (VM-1737): master-wide, so on the global settings only.
@@ -312,18 +359,11 @@ export function SettingsGroups({
     const line = runLengthHint(valueOf(r.path));
     if (line) allHints[r.path] = <span className="text-[12px] text-tx3">{line}</span>;
   }
-  // The Schedule block (VM-1736): every time says its zone; the timezone row offers this browser's.
+  // The Schedule block (VM-1736): its first row, the timezone, says once which zone every time is in (VM-2814) and
+  // offers this browser's.
   const tz = scheduleZone(valueOf('schedule.timezone'));
   const browser = browserTimeZone();
   const tzStaged = editing.pending.has('schedule.timezone');
-  for (const path of OWNER_TIME_KEYS) {
-    if (allHints[path]) continue;
-    allHints[path] = (
-      <span className="text-[12px] text-tx3" data-zone={tz.zone}>
-        {tz.set ? `Times in ${tz.zone}` : 'Times in UTC — no timezone set'}
-      </span>
-    );
-  }
   if (!allHints['schedule.timezone']) {
     allHints['schedule.timezone'] = (
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx3">
@@ -367,6 +407,31 @@ export function SettingsGroups({
       hints={allHints}
     />
   );
+  // The Safety rows with the gate webhooks after the gated actions and the guard limits after the level (VM-2824).
+  const safetyTable = (list: ConfigRow[]) => {
+    const parts: ReactNode[] = [];
+    let from = 0;
+    const cut = (path: string, block: ReactNode) => {
+      const at = list.findIndex((r) => r.path === path) + 1;
+      if (at === 0) return;
+      parts.push(
+        <div key={path} className={from ? 'border-t border-bd' : ''}>
+          {table(list.slice(from, at))}
+        </div>,
+        block,
+      );
+      from = at;
+    };
+    cut('gates', <GateHooks key="gate_hooks" rows={rows} editing={editing} layer={layer} inheritHref={inheritHref} />);
+    cut('guards.level', <GuardLimits key="guard_limits" rows={rows} editing={editing} layer={layer} />);
+    const rest = list.slice(from);
+    return (
+      <>
+        {parts}
+        {rest.length ? <div className={from ? 'border-t border-bd' : ''}>{table(rest)}</div> : null}
+      </>
+    );
+  };
   const metaByPath = metaLookup();
   // A Basic card's link to its group in the Advanced view (VM-1758).
   const fullHref = (group: SettingGroup) => {
@@ -403,7 +468,7 @@ export function SettingsGroups({
     <div className="flex min-w-0 flex-col gap-3">
       {simple ? (
         <p className="text-[12px] text-tx3" data-testid="settings-simple-note">
-          {`The ${shown} settings most owners change. Expert mode shows every setting.`}
+          The settings most owners change. Expert mode shows every setting.
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
@@ -423,16 +488,45 @@ export function SettingsGroups({
           </span>
         </div>
       )}
+      {advanced ? (
+        <nav
+          aria-label="Groups of settings"
+          className={`flex min-w-0 gap-1.5 md:flex-wrap max-md:overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}
+        >
+          {groups
+            .filter((g) => g.shown.length > 0 || extraFor(g.group) || (g.group === 'safety' && ladder))
+            .map((g) => (
+              <Link
+                key={g.group}
+                to={fullHref(g.group)}
+                replace
+                onClick={() => setJumps((n) => n + 1)}
+                className="inline-flex h-7 shrink-0 items-center rounded-full border border-bd bg-s1 px-3 text-[12px] whitespace-nowrap text-tx2 hover:bg-s2 hover:text-tx max-md:h-11"
+              >
+                {SETTING_GROUPS.find((x) => x.id === g.group)!.title}
+              </Link>
+            ))}
+        </nav>
+      ) : null}
+      {wholeMaster || simple ? null : <MasterOnlyNote rows={rows} editing={editing} />}
+      {targetMaster && rows.length > 0 && !storedMasterOnly(rows).some((s) => s.key === masterOnlyKey(target)) ? (
+        <MasterOnlyTarget path={target} />
+      ) : null}
       {targetHome ? (
-        <p role="status" className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2">
+        // The notes carry the key like a row, so the jump lands on them (VM-2519): they are below the page's cards.
+        <p
+          role="status"
+          data-setting={target}
+          className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2"
+        >
           {`${targetMeta?.label ?? target} is edited `}
           {layer === 'project' ? (
             <Link className="text-blue hover:underline" to={sectionHref(targetHome.project)}>
-              in this project's Integrations section
+              {targetHome.where.project}
             </Link>
           ) : (
             <Link className="text-blue hover:underline" to={targetHome.global}>
-              on the Integrations page
+              {targetHome.where.global}
             </Link>
           )}
           .
@@ -441,6 +535,7 @@ export function SettingsGroups({
       {unknownTarget ? (
         <div
           role="status"
+          data-setting={target}
           className="flex items-center gap-3 rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5"
         >
           <span className="min-w-0 flex-1 text-[13px] text-tx2">
@@ -467,6 +562,8 @@ export function SettingsGroups({
       ) : null}
       {groups.map(({ group, shown: list, hidden }) => {
         const info = SETTING_GROUPS.find((g) => g.id === group)!;
+        const plain = simple ? PLAIN_DESCRIPTIONS[group] : undefined;
+        const description = plain === undefined ? info.description : plain;
         // Presets set keys of the full section: Advanced only (VM-1758).
         const presets = advanced ? GROUP_PRESETS[group] : undefined;
         const extra = extraFor(group);
@@ -503,7 +600,7 @@ export function SettingsGroups({
                       <GlossaryText>{info.title}</GlossaryText>
                     </span>
                     <span className="block text-[12px] text-tx3">
-                      {`${list.length} setting${list.length === 1 ? '' : 's'} for internal tuning — the defaults suit most installations`}
+                      {`${list.length} setting${list.length === 1 ? '' : 's'} most installations never change`}
                     </span>
                   </span>
                   <span className="shrink-0 text-[12px] text-blue">{collapsedOpen ? 'Hide' : 'Show'}</span>
@@ -522,8 +619,16 @@ export function SettingsGroups({
           );
         }
         // Basic shows only the groups holding a Basic control (VM-1758); one whose controls are cards of their own
-        // (the model table, the run access ladder, the notification table) gets a title line instead of an empty card.
+        // (the model table, the run access ladder) gets a title line instead of an empty card. The notifications are one
+        // line that names itself (VM-2804).
         if (!advanced && list.length === 0) {
+          if (group === 'notifications' && extra) {
+            return (
+              <section key={group} id={`group-${group}`} aria-label={info.title} className="min-w-0">
+                {extra}
+              </section>
+            );
+          }
           return lead || extra ? (
             <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
               <div className="flex min-w-0 items-center justify-between gap-3 px-1">
@@ -545,10 +650,10 @@ export function SettingsGroups({
                 title={<GlossaryText>{info.title}</GlossaryText>}
                 right={!advanced && !simple ? fullLink(group, info.title) : undefined}
               />
-              {simple && PLAIN_HIDDEN_DESCRIPTIONS.includes(group) ? null : (
+              {description === null ? null : (
                 <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
                   <span className="block max-w-[72ch]">
-                    {info.description}
+                    {description}
                     {links.length && !simple ? (
                       <>
                         {' '}
@@ -582,11 +687,18 @@ export function SettingsGroups({
                   list={list}
                   subgroupOf={(path) => metaByPath(path)?.subgroup}
                   notes={subgroupNotes}
-                  table={table}
+                  leads={advanced ? subgroupLeads : {}}
+                  table={(id, part) =>
+                    id === 'context' ? <ContextLimitsTable rows={part} editing={editing} layer={layer} /> : table(part)
+                  }
                   plain={simple}
                 />
               ) : list.length ? (
-                table(list)
+                advanced && group === 'safety' ? (
+                  safetyTable(list)
+                ) : (
+                  table(list)
+                )
               ) : null}
             </Card>
             {extra}
@@ -617,6 +729,8 @@ export function splitBySubgroup<R extends { path: string }>(
   subgroups: readonly { id: string; title: string; first?: readonly string[]; note?: string }[],
   list: readonly R[],
   subgroupOf: (path: string) => string | undefined,
+  /** Subgroups kept without a row: they have an editor of their own. */
+  keep: readonly string[] = [],
 ): { id: string | null; title: string | null; note?: string; rows: R[] }[] {
   const known = new Set(subgroups.map((g) => g.id));
   const parts = subgroups.map((g) => ({
@@ -643,20 +757,27 @@ export function splitBySubgroup<R extends { path: string }>(
       .sort((a, b) => rank(a.r.path) - rank(b.r.path) || a.n - b.n)
       .map((x) => x.r);
   });
-  return [...parts, { id: null, title: null, rows: rest }].filter((p) => p.rows.length > 0);
+  return [...parts, { id: null, title: null, rows: rest }].filter(
+    (p) => p.rows.length > 0 || (p.id !== null && keep.includes(p.id)),
+  );
 }
 
 /**
  * Groups whose description names settings simple mode does not show (VM-2206: Work cycle lists ten of them, Safety
- * network access, gates and scans): no description there.
+ * network access, gates and scans; VM-2512: Schedule four): what is there in simple mode, null = no description.
  */
-const PLAIN_HIDDEN_DESCRIPTIONS: readonly SettingGroup[] = ['cadence', 'safety'];
+const PLAIN_DESCRIPTIONS: Partial<Record<SettingGroup, string | null>> = {
+  cadence: null,
+  safety: null,
+  schedule: 'Your timezone and quiet hours. Every time is in your timezone.',
+};
 
 function Subgroups({
   subgroups,
   list,
   subgroupOf,
   notes,
+  leads,
   table,
   plain = false,
 }: {
@@ -664,13 +785,15 @@ function Subgroups({
   list: ConfigRow[];
   subgroupOf: (path: string) => string | undefined;
   notes: Readonly<Record<string, ReactNode>>;
-  table: (rows: ConfigRow[]) => ReactNode;
+  /** Editors at the top of a subgroup; one without rows shows for its editor. */
+  leads: Readonly<Record<string, ReactNode>>;
+  table: (id: string | null, rows: ConfigRow[]) => ReactNode;
   /** Simple mode's Basic view (VM-2206): no subgroup titles or notes (each holds one or two rows there). */
   plain?: boolean;
 }) {
   return (
     <>
-      {splitBySubgroup(subgroups, list, subgroupOf).map((p) => (
+      {splitBySubgroup(subgroups, list, subgroupOf, Object.keys(leads)).map((p) => (
         <div
           key={p.id ?? 'other'}
           data-subgroup={p.id ?? 'other'}
@@ -689,7 +812,8 @@ function Subgroups({
               ) : null}
             </div>
           ) : null}
-          {table(p.rows)}
+          {p.id ? leads[p.id] : null}
+          {p.rows.length ? table(p.id, p.rows) : null}
         </div>
       ))}
     </>

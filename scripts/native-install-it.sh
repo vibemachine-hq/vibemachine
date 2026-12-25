@@ -170,6 +170,14 @@ fetch_json "$a" http://127.0.0.1:3100/api/v1/git/providers/builtin/test "$token"
 fetch_json "$a" http://127.0.0.1:3100/api/v1/projects "$token" POST '{"name":"Native git"}' >/dev/null ||
   fail "creating a project on the built-in git provider failed"
 echo "native-install-it: git installed, the built-in git provider answers, a project was created (VM-1849)" >&2
+# Containers reach the master and its built-in git (VM-2906): the settings name machine a's own address, not loopback,
+# and git in machine b (another container) reads the new project's repo at the URL the master stored for it.
+a_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$a")"
+inside "$a" "grep -qx 'VIBEM_RUN_MASTER_URL=http://$a_ip:3100' /etc/vibemachine/vibemachine.env" ||
+  fail "vibemachine.env does not name the master's address $a_ip (VM-2906)"
+remote="$(fetch_json "$a" http://127.0.0.1:3100/api/v1/projects/native-git/repos "$token" |
+  node -e 'const b=JSON.parse(require("fs").readFileSync(0,"utf8")); process.stdout.write((b.items??b)[0].remote)')"
+[ "$remote" = "http://$a_ip:3100/git/native-git-workspace.git" ] || fail "the built-in repo's remote is $remote (VM-2906)"
 
 # ── 2. node, through the one-liner (VM-1484) ──
 # install.sh --native fetches the release's bundle (a file:// release dir here; a curl stand-in that copies, the slim
@@ -217,6 +225,9 @@ got_build="$(fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" |
   node -e 'const b=JSON.parse(require("fs").readFileSync(0,"utf8")); process.stdout.write((b.items??b).find(x=>x.name==="native-b")?.build ?? "")')"
 [ "$got_build" = "$want_build" ] || fail "node build is '$got_build', the bundle's build is '$want_build'"
 echo "native-install-it: node joined, heartbeats arrive (ready)" >&2
+docker exec -e T="$token" "$b" sh -c "git -c http.extraHeader=\"Authorization: Basic \$(printf 'owner:%s' \"\$T\" | base64 -w0)\" \
+  clone -q '$remote' /tmp/native-git && rm -rf /tmp/native-git" || fail "another container cannot clone $remote (VM-2906)"
+echo "native-install-it: another container clones the built-in repo at $remote (VM-2906)" >&2
 # Host runs clone themselves from a native install (VM-972): the installed node finds the clone step script its build
 # ships (no source tree here) and the script clones a repo with the bundled Node — fresh, no alternates.
 clone_script="$(inside "$b" "cd /opt/vibemachine/current/master && /opt/vibemachine/current/node/bin/node --input-type=module -e \"

@@ -194,6 +194,14 @@ describe('GitProviderService (task 411)', () => {
     expect(providers.resolve('nope')).toBe('nope');
   });
 
+  it('delete honours If-Match (VM-2366)', () => {
+    setup();
+    const { version } = providers.create({ name: 'g2', kind: 'gitea', url: 'http://g2', token_secret: 'T' }, 'owner');
+    const changed = providers.patch('g2', { owner: 'me' }, undefined, 'owner');
+    expect(() => providers.delete('g2', 'owner', { ifMatch: [version] })).toThrow(/stale version/);
+    expect(providers.delete('g2', 'owner', { ifMatch: [changed.version] })).toMatchObject({ ok: true });
+  });
+
   it('guards: env providers are not edited or removed; the default and used providers are not removed', async () => {
     setup();
     const projects = new ProjectService({ db, git: builtin, gitFor: providers });
@@ -316,6 +324,40 @@ describe('GitProviderService (task 411)', () => {
     // Again: it is there already; the internal project never moves this way.
     await expect(mover.moveGitProvider(moved.project, 'gh')).rejects.toMatchObject({ statusCode: 409 });
     await expect(mover.moveGitProvider(p, 'missing')).rejects.toThrow(/unknown git provider/);
+  });
+
+  it('a move gives access only to repos whose remote the owner set, and the check names the others (VM-2856)', async () => {
+    setup();
+    const projects = new ProjectService({ db, git: builtin, gitFor: providers });
+    const p = await projects.create({ name: 'Mover', repos: [{ name: 'workspace', role: 'workspace' }] }, 'owner');
+    providers.create({ name: 'gh', kind: 'gitea', url: 'https://gh.example.com', token_secret: 'T' }, 'owner');
+    const gh = providers.get('gh') as NamedFake;
+    const ws = db.repos.repos.list(p.id)[0]!;
+    db.repos.repos.update(ws.id, { remote: (await gh.createRepo({ name: 'mover' })).cloneUrl });
+    const lib = db.repos.repos.create({
+      project_id: p.id,
+      name: 'lib',
+      role: 'reference',
+      remote: (await gh.createRepo({ name: 'lib' })).cloneUrl,
+    });
+    const access = (r: { provider_access: boolean } | undefined) => r?.provider_access;
+
+    const dry = await projects.moveGitProvider(p, 'gh', { dryRun: true });
+    expect(dry.repos).toEqual([
+      expect.objectContaining({ name: 'workspace', hosted: true, provider_access: true, remote_trusted: true }),
+      expect.objectContaining({ name: 'lib', hosted: true, provider_access: false, remote_trusted: false }),
+    ]);
+    expect(dry.blocking).toEqual([]);
+    const moved = await projects.moveGitProvider(p, 'gh', { actor: 'owner' });
+    expect(access(db.repos.repos.get(ws.id))).toBe(true);
+    expect(access(db.repos.repos.get(lib.id))).toBe(false);
+    // Connecting again changes nothing for it, and says what does; once the owner set its remote it gets access.
+    await expect(projects.moveGitProvider(moved.project, 'gh')).rejects.toThrow(
+      /already; to connect lib, set the same remote again as the owner/,
+    );
+    db.repos.repos.update(lib.id, { remote_trusted: true });
+    await projects.moveGitProvider(moved.project, 'gh');
+    expect(access(db.repos.repos.get(lib.id))).toBe(true);
   });
 
   it('an imported project names a provider not here yet: held until it exists, move-git onto it connects (VM-1544)', async () => {

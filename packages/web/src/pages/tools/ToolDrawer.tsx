@@ -9,7 +9,7 @@
 import { EntityLink } from '../../ui/EntityLink.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PackagesOverview, ToolCatalog, ToolLatest } from '@vibem/shared';
-import { Pin, RefreshCw, Trash2, X } from 'lucide-react';
+import { Pencil, Pin, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useModal } from '../../ui/useModal.js';
 import { Link } from 'react-router';
@@ -18,13 +18,18 @@ import { ago } from '../../ui/format.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ErrorLine, Pill } from '../../ui/kit.js';
-import { Button, Dialog, INPUT, Segmented, Tag } from '../controls.js';
-import { stageRecord, stageValue } from '../settings/GeneralSettings.js';
+import { Button, INPUT, Segmented, Tag } from '../controls.js';
+import { stageList, stageRecord } from '../settings/GeneralSettings.js';
 import { categoryLabel, CELL_LABEL, sizeLabel, TOOL_CATALOG_KEY, type CatalogTool, type NodeCell } from './model.js';
 import { shortRev } from './packages-model.js';
-import { cellsOf, NodeStatusDots, useToolsRefresh, type NodeStates } from './parts.js';
+import { CellLog, cellsOf, NodeStatusDots, useToolsRefresh, type NodeStates } from './parts.js';
 import { useProjectLists } from './ProjectsOverview.js';
+import { CustomToolDialog, listNames, RemoveCustomTool } from './CustomTool.js';
+import { ExpertOnly } from '../../ui/simple.js';
+import { useProjects } from '../../ui/projects.js';
 import { DEFAULT_POLICY, POLICIES, toolsConfig } from './ToolsSection.js';
+import { latestError } from '../../lib/latestError.js';
+import { DrawerFrame } from '../../ui/frames.js';
 
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/;
 
@@ -46,9 +51,12 @@ export function ToolDrawer({
   editing,
   states,
   packages,
+  tools,
   onClose,
 }: {
   tool: CatalogTool;
+  /** The whole catalog (names an own tool may not take). */
+  tools: readonly CatalogTool[];
   rows: readonly ConfigRow[];
   editing: ConfigEditing;
   states: NodeStates;
@@ -61,23 +69,23 @@ export function ToolDrawer({
   const wanted = cfg.preinstall.includes(t.name);
   const cells = cellsOf(t, states, packages, cfg.exclude, wanted);
   const lists = useProjectLists();
+  const projects = useProjects();
   const [removing, setRemoving] = useState(false);
+  const [changing, setChanging] = useState(false);
   const [pinText, setPinText] = useState('');
   const modalRoot = useRef<HTMLElement>(null);
   // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
   useModal(modalRoot);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !removing && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !removing && !changing && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, removing]);
+  }, [onClose, removing, changing]);
   const nix = t.source === 'nix';
   const updatable = t.source === 'tool' || t.source === 'mcp';
   const nixPin = nix ? packages?.pins[t.package] : undefined;
   const toolPin = cfg.versions[t.name];
-  const usedBy = lists.filter((l) =>
-    l.entries.some((e) => e.entry === t.name || (nix && e.entry === `nix:${t.package}`)),
-  );
+  const usedBy = lists.filter((l) => listNames(l, t));
   const rollback = useMutation({
     mutationFn: (c: NodeCell) => api.ops.rollbackNodeTool({ params: { id: c.node_id, name: t.name }, body: {} }),
     onSuccess: refresh,
@@ -99,7 +107,7 @@ export function ToolDrawer({
     },
   });
   const setInstall = (every: boolean) =>
-    stageValue(
+    stageList(
       rows,
       editing,
       'tools.preinstall',
@@ -111,41 +119,29 @@ export function ToolDrawer({
     if (!next[node]!.length) delete next[node];
     stageRecord(rows, editing, 'tools.exclude', next);
   };
-  const error = rollback.error ?? sync.error ?? pinNix.error ?? remove.error;
+  const error = latestError(rollback, sync, pinNix);
   const newest = cells
     .flatMap((c) => (c.version ? [c.version] : []))
     .sort(cmpVersion)
     .at(-1);
   return (
-    <aside
+    <DrawerFrame
       ref={modalRoot}
       role="dialog"
       aria-modal="true"
       aria-label={`Tool ${t.name}`}
-      className="fixed inset-y-0 right-0 z-40 flex w-[400px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+      title={t.name}
+      aside={
+        <span className="flex shrink-0 items-center gap-1.5">
+          {t.recommended ? <span className="text-ac">★</span> : null}
+          <Tag>{t.source}</Tag>
+          {t.custom ? <Pill tone="blue">custom</Pill> : null}
+          {t.login ? <Pill tone="tx3">login</Pill> : null}
+        </span>
+      }
+      subtitle={t.description}
+      onClose={onClose}
     >
-      <header className="flex shrink-0 items-start gap-2 border-b border-bd px-4 py-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <h2 className="truncate font-mono text-[15px] font-semibold" title={t.name}>
-              {t.name}
-            </h2>
-            {t.recommended ? <span className="text-ac">★</span> : null}
-            <Tag>{t.source}</Tag>
-            {t.custom ? <Pill tone="blue">custom</Pill> : null}
-            {t.login ? <Pill tone="tx3">login</Pill> : null}
-          </span>
-          <p className="text-[12px] text-tx2">{t.description}</p>
-        </div>
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={onClose}
-          className="flex size-8 shrink-0 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
-      </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <Section title="About">
           <dl className="grid grid-cols-[100px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
@@ -253,6 +249,9 @@ export function ToolDrawer({
                     ) : null}
                     {c.error ? (
                       <span className="basis-full text-[11px] [overflow-wrap:anywhere] text-red">{c.error}</span>
+                    ) : null}
+                    {c.state === 'failed' && c.log ? (
+                      <CellLog label={`Output of ${t.name} on ${c.node}`} log={c.log} />
                     ) : null}
                   </li>
                 );
@@ -382,11 +381,25 @@ export function ToolDrawer({
           ) : null}
         </Section>
         {t.custom ? (
-          <Section title="Remove">
-            <Button kind="danger" onClick={() => setRemoving(true)}>
-              <Trash2 size={13} aria-hidden="true" />
-              Remove from catalog…
-            </Button>
+          <Section title="Own tool">
+            <div className="flex flex-wrap gap-2">
+              <ExpertOnly>
+                <Button onClick={() => setChanging(true)}>
+                  <Pencil size={13} aria-hidden="true" />
+                  Edit…
+                </Button>
+              </ExpertOnly>
+              <Button
+                kind="danger"
+                onClick={() => {
+                  remove.reset();
+                  setRemoving(true);
+                }}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                Remove from catalog…
+              </Button>
+            </div>
           </Section>
         ) : null}
         {error ? <ErrorLine className="px-4 py-2 text-[12px]">{errorMessage(error)}</ErrorLine> : null}
@@ -396,26 +409,26 @@ export function ToolDrawer({
         <Button onClick={onClose}>Close</Button>
       </footer>
       {removing ? (
-        <Dialog
-          title={`Remove ${t.name} from the catalog?`}
+        <RemoveCustomTool
+          tool={t}
+          cells={cells}
+          lists={lists}
+          projectsRead={!!projects.data}
+          pending={remove.isPending}
+          error={remove.error}
           onClose={() => setRemoving(false)}
-          actions={
-            <>
-              <Button onClick={() => setRemoving(false)}>Cancel</Button>
-              <Button kind="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
-                {`Remove ${t.name}`}
-              </Button>
-            </>
-          }
-        >
-          <p>
-            {`The custom entry ${t.name} (nixpkgs ${t.package}) leaves the catalog and the every-node list.`}
-            {usedBy.length ? ` ${usedBy.length} project list${usedBy.length === 1 ? ' names' : 's name'} it.` : ''}{' '}
-            Nodes drop it from their profiles at the next sync; running sessions keep their store paths.
-          </p>
-        </Dialog>
+          onRemove={() => remove.mutate()}
+        />
       ) : null}
-    </aside>
+      {changing ? (
+        <CustomToolDialog
+          tools={tools}
+          tool={t}
+          onClose={() => setChanging(false)}
+          onSaved={() => setChanging(false)}
+        />
+      ) : null}
+    </DrawerFrame>
   );
 }
 

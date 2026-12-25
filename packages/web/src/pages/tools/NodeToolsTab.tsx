@@ -8,7 +8,7 @@
  * row has Retry (a sync for Nix, an update for a tool) and Logs (the last lines of the failure's output).
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
-import type { Node, NodeNixProfiles, NodeTools } from '@vibem/shared';
+import type { Node, NodeNixProfiles, NodeToolChange, NodeTools } from '@vibem/shared';
 import { pinsOfKind } from '@vibem/shared';
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
@@ -30,12 +30,15 @@ import {
   profileOf,
   profileState,
   unlistedTools,
+  withCheck,
   type CatalogTool,
   type NodeCell,
 } from './model.js';
 import { NODE_STATE_TONE, nodeStateLabel } from './packages-model.js';
 import { useProjectLists } from './ProjectsOverview.js';
-import { NodeStatusDots, useCatalog, usePackages, useToolsRefresh } from './parts.js';
+import { CellLog, NodeStatusDots, useCatalog, useInstallPasses, usePackages, useToolsRefresh } from './parts.js';
+import { latestError } from '../../lib/latestError.js';
+import { ActionNote, toolChangeText, type ActionResult } from './ActionNote.js';
 
 const STATE_TONE: Record<NodeCell['state'], Tone> = {
   installed: 'green',
@@ -58,6 +61,7 @@ const projectHref = (slug: string) => `/projects/${encodeURIComponent(slug)}/set
 
 export function NodeToolsTab({ node: n }: { node: Node }) {
   const refresh = useToolsRefresh();
+  useInstallPasses();
   const reachable = n.status !== 'unreachable';
   const catalog = useCatalog();
   const packages = usePackages(null);
@@ -77,31 +81,48 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
     // While a sync is queued or running its progress shows up quickly; otherwise like the packages overview.
     refetchInterval: (q) => (syncActive(q.state.data) ? 3_000 : 20_000),
   });
-  const [note, setNote] = useState<string | null>(null);
+  // What became of the last action; the next one takes it away, like the old error (VM-2697).
+  const [note, setNote] = useState<ActionResult | null>(null);
+  /** The note while an update or rollback runs (the call answers when it is over); a refusal takes only this one away. */
+  const working = (text: string) => {
+    const own = { text };
+    setNote(own);
+    return own;
+  };
+  const drop = (_err: unknown, _name: string, own: ActionResult | undefined) =>
+    setNote((shown) => (shown === own ? null : shown));
   const update = useMutation({
-    mutationFn: (name: string) => api.ops.updateNodeTool({ params: { id: n.id, name }, body: {} }),
-    onSuccess: (_, name) => {
-      setNote(`Updating ${name} on ${n.name}…`);
+    mutationFn: (name: string) =>
+      api.ops.updateNodeTool({ params: { id: n.id, name }, body: {} }) as Promise<NodeToolChange>,
+    onMutate: (name) => working(`Updating ${name} on ${n.name}…`),
+    onSuccess: (c) => {
+      setNote({ text: toolChangeText(c) });
       refresh();
     },
+    onError: drop,
   });
   const rollback = useMutation({
-    mutationFn: (name: string) => api.ops.rollbackNodeTool({ params: { id: n.id, name }, body: {} }),
-    onSuccess: (_, name) => {
-      setNote(`Rolled ${name} back on ${n.name}.`);
+    mutationFn: (name: string) =>
+      api.ops.rollbackNodeTool({ params: { id: n.id, name }, body: {} }) as Promise<NodeToolChange>,
+    onMutate: (name) => working(`Rolling ${name} back on ${n.name}…`),
+    onSuccess: (c) => {
+      setNote({ text: toolChangeText(c) });
       refresh();
     },
+    onError: drop,
   });
   const sync = useMutation({
-    mutationFn: () => api.ops.syncPackages({ body: { node: n.id } }),
-    onSuccess: () => {
-      setNote('Sync queued.');
+    mutationFn: () => api.ops.syncPackages({ body: { node: n.id } }) as Promise<{ job_ids: string[] }>,
+    onMutate: () => setNote(null),
+    onSuccess: (r) => {
+      setNote({ what: 'Sync', jobs: r.job_ids });
       refresh();
     },
   });
   const gc = useMutation({
-    mutationFn: () => api.ops.gcPackages({ body: { node: n.id } }),
-    onSuccess: () => setNote('Garbage collection queued — results in Jobs.'),
+    mutationFn: () => api.ops.gcPackages({ body: { node: n.id } }) as Promise<{ job_ids: string[] }>,
+    onMutate: () => setNote(null),
+    onSuccess: (r) => setNote({ what: 'Garbage collection', jobs: r.job_ids }),
   });
   const rows = rowsOf(config.data);
   const get = <T,>(p: string, d: T) => (rows.find((r) => r.path === p)?.value as T | undefined) ?? d;
@@ -125,7 +146,10 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
     .map((t) => ({
       key: t.name,
       tool: t,
-      cell: t.source === 'nix' && nix ? profileCell(t.package, profileOf(nix, null), n, true) : cell(t, true),
+      cell:
+        t.source === 'nix' && nix
+          ? withCheck(profileCell(t.package, profileOf(nix, null), n, true), t, packages.data)
+          : cell(t, true),
       from:
         t.source === 'nix'
           ? 'every node · nixpkgs'
@@ -182,7 +206,7 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
         : undefined;
   const pk = packages.data?.nodes.find((x) => x.node_id === n.id);
   const store = n.last_heartbeat?.disk_usage?.nix_mb;
-  const error = update.error ?? rollback.error ?? sync.error ?? gc.error;
+  const error = latestError(update, rollback, sync, gc);
   return (
     <div className={`flex min-w-0 flex-col gap-4 ${reachable ? '' : 'opacity-70'}`}>
       <p className="text-[13px] text-tx2">
@@ -195,7 +219,7 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
           Settings › Tools
         </Link>
       </p>
-      {note ? <Note tone="tx2">{note}</Note> : null}
+      <ActionNote result={note} className="px-4" />
       {error ? <Note tone="red">{errorMessage(error)}</Note> : null}
       <Card>
         <CardHeader title="Tools on this node" />
@@ -425,12 +449,7 @@ function ToolLine({
       ) : null}
       {failed && logs && log ? (
         <span className="flex basis-full flex-col gap-1">
-          <pre
-            aria-label={`Log of ${t.name}`}
-            className="max-h-60 overflow-auto rounded-md border border-bd bg-s2 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-tx2 [overflow-wrap:anywhere]"
-          >
-            {log}
-          </pre>
+          <CellLog label={`Log of ${t.name}`} log={log} />
           {t.source === 'nix' && syncJob ? (
             <Link
               className="self-start text-[12px] text-blue hover:underline"

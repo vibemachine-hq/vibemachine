@@ -6,7 +6,8 @@
  * `VIBEM_NODE_SECRETS_INSECURE`), like session secrets. When the master is back, the outages the nodes queued
  * (`watchdog.events`) become one health item, key `master-down`: one item per open episode, later reports (other
  * nodes, the next outage while it is still open) are appended to it. The outage is over when the item appears, so it
- * does not resolve itself; it is low urgency (no second push) when every report says a real channel already
+ * does not resolve itself; after "Got it" an outage the acknowledged item does not name yet raises a new one (VM-2372).
+ * It is low urgency (no second push) when every report says a real channel already
  * alerted the owner, normal otherwise (then the master's routing pushes it).
  */
 import {
@@ -32,8 +33,8 @@ const BUILT_IN: ReadonlySet<string> = new Set(NOTIFICATION_CHANNELS);
 
 export interface WatchdogConfigSources {
   repos: Pick<Repositories, 'config'>;
-  /** ntfy server, topic and token while the channel is on (`NtfyChannel.configured`). */
-  ntfy: () => { server: string; topic: string; token: string | null } | null;
+  /** ntfy server, topic and `Authorization` header while the channel is on (`NtfyChannel.configured`). */
+  ntfy: () => { server: string; topic: string; authorization: string | null } | null;
   /** Bot token and chat while Telegram is on (`TelegramChannel.configured`). */
   telegram: () => { token: string; chatId: string } | null;
   /** VAPID keys, subject and the owner's subscriptions while web push is on and has devices. */
@@ -45,6 +46,35 @@ export interface WatchdogConfigSources {
   integration?: (name: string) => WatchdogTarget | null;
   /** `VIBEM_NODE_SECRETS_INSECURE`: credentials may travel over a plain-text node channel too. */
   allowInsecure: boolean;
+}
+
+/**
+ * A built-in channel as a source of {@link watchdogConfig} (VM-2879): what it is configured with now. While its external
+ * secret ref (VM-852) has not been read, the nodes get the settings without it, and `refresh` sends them again once
+ * the read succeeded.
+ */
+export function watchdogChannel<T>(
+  channel: { configured(): T | null; setUp(): boolean; prepare(): Promise<void> },
+  refresh: () => void,
+): () => T | null {
+  let reading = false;
+  return () => {
+    const now = channel.configured();
+    if (!now && !reading && channel.setUp()) {
+      reading = true;
+      void channel
+        .prepare()
+        .then(
+          () => channel.configured() !== null,
+          () => false, // its failure is on the secrets integration; the next periodic refresh tries again
+        )
+        .then((ready) => {
+          reading = false;
+          if (ready) refresh();
+        });
+    }
+    return now;
+  };
 }
 
 /** The `watchdog.config` for one node channel. */
@@ -93,7 +123,7 @@ export function watchdogConfig(
         provider: 'ntfy',
         server: ntfy.server,
         topic: ntfy.topic,
-        authorization: ntfy.token ? `Bearer ${ntfy.token}` : null,
+        authorization: ntfy.authorization,
       });
     } else if (name === 'telegram' && telegram) {
       integrations.push({ name, provider: 'telegram', token: telegram.token, chat_id: telegram.chatId });
@@ -105,13 +135,26 @@ export function watchdogConfig(
   return {
     ...base,
     channels: {
-      ntfy: ntfy ? { server: ntfy.server, topic: ntfy.topic, token: ntfy.token } : null,
+      ntfy: ntfy ? legacyNtfy(ntfy) : null,
       telegram: telegram ? { token: telegram.token, chat_id: telegram.chatId } : null,
       webpush: webpush && webpush.subscriptions.length > 0 ? webpush : null,
     },
     integrations,
     withheld: null,
   };
+}
+
+/**
+ * The `channels.ntfy` slot of nodes before VM-1354, which send its token as Bearer: null for a Basic login, which the
+ * slot cannot carry (VM-2398; those nodes alert on their other channels and in their log).
+ */
+function legacyNtfy(n: {
+  server: string;
+  topic: string;
+  authorization: string | null;
+}): NodeWatchdogConfigMessage['channels']['ntfy'] {
+  const token = n.authorization === null ? null : /^Bearer (.+)$/.exec(n.authorization)?.[1];
+  return token === undefined ? null : { server: n.server, topic: n.topic, token };
 }
 
 /** What {@link watchdogTarget} needs of the integration service. */
@@ -151,6 +194,46 @@ export function watchdogTarget(
   return null;
 }
 
+/**
+ * {@link watchdogTarget} by name for {@link watchdogConfig} (VM-2899): an added integration whose external secret ref
+ * has not been read is read, then `refresh` sends the nodes their settings again, as for the built-in channels.
+ */
+export function watchdogTargets(
+  repos: Pick<Repositories, 'integrations'>,
+  integrations: WatchdogIntegrations & { prepare(row: IntegrationRow): Promise<void> },
+  refresh: () => void,
+): (name: string) => WatchdogTarget | null {
+  const sources = new Map<string, () => WatchdogTarget | null>();
+  const rowOf = (name: string) => {
+    const row = repos.integrations.byName(name);
+    return row?.enabled && addedNotify(row) && (row.provider === 'ntfy' || row.provider === 'telegram') ? row : null;
+  };
+  return (name) => {
+    let source = sources.get(name);
+    if (!source) {
+      source = watchdogChannel(
+        {
+          configured: () => {
+            try {
+              return watchdogTarget(repos, integrations, name);
+            } catch {
+              return null; // a secret that is not read yet, or gone
+            }
+          },
+          setUp: () => rowOf(name) !== null,
+          prepare: async () => {
+            const row = rowOf(name);
+            if (row) await integrations.prepare(row);
+          },
+        },
+        refresh,
+      );
+      sources.set(name, source);
+    }
+    return source();
+  };
+}
+
 export interface MasterDownItemsOptions {
   repos: Pick<Repositories, 'inbox' | 'nodes'>;
   events?: Pick<EventBus, 'publish'> | undefined;
@@ -183,7 +266,7 @@ export class MasterDownItems {
   record(nodeId: string, events: readonly WatchdogEvent[]): InboxItem | null {
     if (events.length === 0) return null;
     const nodeName = this.opts.repos.nodes.get(nodeId)?.name ?? nodeId;
-    const lines = events.map((e) => outageLine(nodeName, e));
+    let lines = events.map((e) => outageLine(nodeName, e));
     const open = this.health.open(MASTER_DOWN_KEY);
     if (open) {
       const fresh = lines.filter((l) => !open.context.includes(l));
@@ -193,6 +276,13 @@ export class MasterDownItems {
           context: `${open.context}\n${fresh.join('\n')}`.slice(0, 65_536),
         }) ?? open;
       return updated;
+    }
+    const seen = this.health.acknowledged(MASTER_DOWN_KEY);
+    if (seen) {
+      events = events.filter((_, i) => !seen.context.includes(lines[i]!));
+      if (events.length === 0) return seen;
+      lines = events.map((e) => outageLine(nodeName, e));
+      this.health.resolve(MASTER_DOWN_KEY);
     }
     const longest = Math.max(...events.map((e) => Date.parse(e.ended_at ?? e.detected_at) - Date.parse(e.started_at)));
     const announced = events.every((e) => e.pushed.some((c) => c !== 'local'));

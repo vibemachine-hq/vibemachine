@@ -1,6 +1,6 @@
 import type { InboxItem } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { isControllerRequest, reasonAction, reasonCount, whereItGoes, withChip } from './reasons.js';
+import { isControllerRequest, itemTitle, reasonAction, reasonCount, whereItGoes, withChip } from './reasons.js';
 
 type Item = Parameters<typeof reasonAction>[0] & Partial<Pick<InboxItem, 'project'>>;
 const task = { key: 'SH-198', title: 'Mobile checkout layout', status: 'waiting' } as NonNullable<
@@ -57,6 +57,22 @@ describe('ReasonDialog texts (VM-931)', () => {
     });
   });
 
+  it('a wait-owner check names its task once: the title is the task’s, the key stands beside it (VM-2813)', () => {
+    const c = { ...check, title: 'Owner check needed: SH-198 Mobile checkout layout' };
+    expect(itemTitle(c)).toBe('Mobile checkout layout');
+    expect(reasonAction(c, 'failed')).toMatchObject({
+      title: 'Failed: Mobile checkout layout',
+      subtitle: 'Owner check · SH-198',
+      send: 'Send as failed',
+    });
+    // Another task's key, a title written by hand, another type: as written.
+    expect(itemTitle({ ...c, title: 'Owner check needed: SH-1 Other' })).toBe('Owner check needed: SH-1 Other');
+    expect(itemTitle(check)).toBe(check.title);
+    expect(itemTitle({ ...c, type: 'question' })).toBe(c.title);
+    expect(reasonAction(deploy, 'reject').send).toBe('Reject');
+    expect(reasonAction(check, 'change').send).toBe('Send change');
+  });
+
   it('approval Reject and controller request Decline', () => {
     expect(reasonAction(deploy, 'reject')).toMatchObject({
       title: 'Reject: Deploy shop 2.4.0 to prod',
@@ -77,8 +93,8 @@ describe('ReasonDialog texts (VM-931)', () => {
   });
 
   it('counter and chips', () => {
-    expect(reasonCount('')).toEqual({ ok: false, text: '0 / 20 min' });
-    expect(reasonCount('  Not today  ')).toEqual({ ok: false, text: '9 / 20 min' });
+    expect(reasonCount('')).toEqual({ ok: false, text: '0 of at least 20 characters' });
+    expect(reasonCount('  Not today  ')).toEqual({ ok: false, text: '9 of at least 20 characters' });
     expect(reasonCount('x'.repeat(142))).toEqual({ ok: true, text: '142 chars' });
     expect(withChip('', 'Not a duplicate')).toBe('Not a duplicate: ');
     expect(withChip('It covers refunds', 'Keep it for later')).toBe('It covers refunds\nKeep it for later: ');
@@ -96,7 +112,7 @@ describe('ReasonDialog texts (VM-931)', () => {
       'a note on SH-198; the task goes back to ready',
     ]);
     expect(whereItGoes(deploy, 'reject', { status: 'running' })[1]).toBe(
-      'run 01M95K8 (waiting in vibem approve-request): exit 1 with your reason',
+      'run 01M95K8 (waiting for your approval): refused, with your reason',
     );
     expect(whereItGoes({ ...request, created_by: 'controller:p1' }, 'declined', null)).toEqual([
       'the item’s thread',

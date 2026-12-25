@@ -128,11 +128,11 @@ async function started(ctx: Context, run: PipelineRun): Promise<number> {
     ctx.print(run, () => [`${run.status} ${run.id}  ${run.pipeline_name}  (vibem pipeline logs ${run.id})`]);
     return run.status === 'skipped' ? 1 : 0;
   }
-  ctx.io.err(`${run.status} ${run.id}  ${run.pipeline_name}`);
+  ctx.err(`${run.status} ${run.id}  ${run.pipeline_name}`);
   const reached = await wait(ctx, { kind: 'pipeline_run', id: run.id });
   if (reached !== 0) return reached;
   const end = await ctx.call('getPipelineRun', { params: { id: run.id } });
-  if (!ctx.json) for (const l of stepLines(end)) ctx.io.out(l);
+  if (!ctx.json) for (const l of stepLines(end)) ctx.out(l);
   return end.status === 'succeeded' ? 0 : 1;
 }
 
@@ -185,7 +185,7 @@ export const pipelineCommands: Command[] = [
   {
     path: ['pipeline', 'add'],
     summary: 'add a pipeline from a definition file: vibem pipeline add -f deploy.yaml [-p <project>|--global]',
-    write: true,
+    write: 'unversioned',
     options: {
       file: fileOpt,
       project: projectOpt,
@@ -243,6 +243,7 @@ export const pipelineCommands: Command[] = [
     path: ['pipeline', 'rm'],
     summary: 'remove a pipeline (its history stays)',
     args: [{ name: 'name', required: true }],
+    write: true,
     options: { project: projectOpt, global: { type: 'boolean', description: 'a global pipeline' } },
     async run(ctx) {
       const res = await ctx.call('deletePipeline', { params: { id: ctx.arg('name') as string }, query: scope(ctx) });
@@ -279,7 +280,7 @@ export const pipelineCommands: Command[] = [
     summary:
       'start a run (a job; the pipeline’s concurrency rule applies): --var k=v, --from-step <name|n>, --wait (exit 0 = succeeded)',
     args: [{ name: 'name', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       project: projectOpt,
       global: { type: 'boolean', description: 'a global pipeline' },
@@ -341,7 +342,7 @@ export const pipelineCommands: Command[] = [
     path: ['pipeline', 'cancel'],
     summary: 'cancel a run: the current step stops, nothing else runs (no rollback)',
     args: [{ name: 'run', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const r = await ctx.call('cancelPipelineRun', { params: { id: ctx.arg('run') as string } });
       ctx.print(r, () => [`${r.status === 'running' ? 'cancelling' : r.status} ${r.id}`]);
@@ -352,7 +353,7 @@ export const pipelineCommands: Command[] = [
     summary:
       'rerun a run from a step (default: the failed one) with the same version, trigger and vars; earlier outputs are copied',
     args: [{ name: 'run', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       'from-step': { type: 'string', value: '<name|n>', description: 'the step to start from' },
       ...runOpts,

@@ -15,6 +15,7 @@ import {
   clampDrawerWidth,
   DRAWER_DEFAULT_WIDTH,
   DRAWER_MIN_WIDTH,
+  NotePrompt,
   parseDrawerWidth,
   taskInboxKey,
   taskPageHref,
@@ -156,6 +157,9 @@ describe('task board (task 63)', () => {
     for (const s of ['P0', 'controller', 'project:payments', 'rejected ×1', 'owner review', '#payments', '>blocked<']) {
       expect(html).toContain(s);
     }
+    // The source only when it is not the owner, always in the last line (VM-2751).
+    expect(html.match(/data-testid="card-source"/g)).toHaveLength(3);
+    expect(html).not.toContain('>owner<');
     // Pointer drag (no HTML5 draggable), every card a focusable whole-card target with a Move to… menu.
     expect(html).not.toContain('draggable="true"');
     expect(html).toContain(`data-drag-item="${tasks[1]!.id}"`);
@@ -163,6 +167,8 @@ describe('task board (task 63)', () => {
     expect(html).toContain('aria-keyshortcuts="Enter Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"');
     // Board settings.
     expect(html).toContain('title="Board settings"');
+    // Not "Board", the name of the tab right above it (VM-2746).
+    expect(html).toMatch(/title="Board settings"[^>]*>.*?>View<\/span><\/button>/);
     // VM-1913: a card with a run profile carries its badge; one without has none.
     expect(html).toContain('aria-label="Run profile: account any Codex, effort low, may fall back to another account"');
     expect(html).toContain('Codex · low');
@@ -342,13 +348,29 @@ describe('task board (task 63)', () => {
     expect(byStatus.indexOf('Checkout: apply VAT')).toBeLessThan(byStatus.indexOf('Idea: gift cards'));
     expect(byStatus.indexOf('Idea: gift cards')).toBeLessThan(byStatus.indexOf('Product schema'));
     expect(render('/projects/shop/board?view=list&mode=test')).toContain('No task matches');
+    // VM-2825: a check box per row and one for all shown (the filter applies); no action bar before one is ticked.
+    expect(html).toContain('aria-label="Select SH-2"');
+    expect(html).toContain('aria-label="Select all 6 shown tasks"');
+    expect(html).not.toContain('task-bulk-bar');
   });
 
   it('empty project and loading states', () => {
     const empty = new QueryClient();
     empty.setQueryData(boardKey(P), []);
-    expect(render('/projects/shop/board', empty)).toContain('No tasks yet');
-    expect(render('/projects/shop/board', new QueryClient())).toContain('Loading tasks');
+    // No task (VM-2742): the view switch and the message with the one + Task; no search, filters or count.
+    for (const path of ['/projects/shop/board', '/projects/shop/board?view=list']) {
+      const html = render(path, empty);
+      expect(html).toContain('No tasks yet');
+      expect(html).toContain('aria-label="View"');
+      expect(html).not.toContain('aria-label="Search tasks"');
+      expect(html).not.toContain('0 tasks');
+      expect(html).not.toContain('title="Filters"');
+      expect(html.match(/<\/svg>(?: |<!-- -->)*(?:<span[^>]*>)?Task</g)).toHaveLength(1);
+    }
+    // A search or filter from a link keeps the toolbar, so it can be cleared.
+    expect(render('/projects/shop/board?q=vat', empty)).toContain('aria-label="Search tasks"');
+    expect(render('/projects/shop/board?mode=test', empty)).toContain('title="Filters"');
+    expect(render('/projects/shop/board', new QueryClient())).toContain('data-testid="skeleton"');
   });
 
   it('?task=KEY opens the drawer: status actions, fields, acceptance, handoff, assumptions, deps, runs, commits, inbox', () => {
@@ -385,8 +407,8 @@ describe('task board (task 63)', () => {
     expect(html).toMatch(
       /href="\/projects\/shop\/tasks\/SH-2" target="_blank"[^>]*aria-label="Open in a separate window"/,
     );
-    // in_progress: To review, Mark done, Reopen, Block, Cancel task — no Start.
-    for (const s of ['To review', 'Mark done', 'Reopen', 'Block', 'Cancel task']) expect(html).toContain(s);
+    // in_progress: Mark done; To review, Reopen, Block and Cancel task sit behind ⋯ (VM-2755) — no Start.
+    for (const s of ['>Mark done<', 'aria-label="More actions"']) expect(html).toContain(s);
     expect(html).not.toContain('>Start<');
     for (const s of [
       'Line one\nLine two',
@@ -402,9 +424,7 @@ describe('task board (task 63)', () => {
       '/inbox?item=01JITEM0000000000000000001',
       '/projects/shop/runs/01JRUN00000000000000000001',
       'Edit task',
-      'Delete task',
       'Payments',
-      '0 / 3',
     ]) {
       expect(html).toContain(s);
     }
@@ -471,7 +491,7 @@ describe('task board (task 63)', () => {
       expect(html.replace(/<!-- -->/g, '')).toContain(
         `SH-2</span> · ${tasks[1]!.title} was deleted; it is no longer in Shop.`,
       );
-      for (const action of ['Mark done', '>Start<', 'Cancel task', 'Run this task now']) {
+      for (const action of ['Mark done', '>Start<', 'Cancel task', 'Start a run…']) {
         expect(html).not.toContain(action);
       }
       await c.invalidateQueries({ queryKey: taskKey('SH-2') });
@@ -481,11 +501,11 @@ describe('task board (task 63)', () => {
     }
   });
 
-  it('drawer for a blocked task offers reopen, done and cancel; deep link by key works before the fetch', () => {
+  it('drawer for a blocked task offers Mark done, the rest behind ⋯ (VM-2755); deep link by key works before the fetch', () => {
     const html = render('/projects/shop/board?task=SH-4');
-    expect(html).toContain('Reopen');
-    expect(html).toContain('Mark done');
-    expect(html).not.toContain('>Block<');
+    expect(html).toContain('>Mark done<');
+    expect(html).toContain('aria-label="More actions"');
+    for (const s of ['>Reopen<', '>Block<', '>Cancel task<']) expect(html).not.toContain(s);
     expect(html).toContain('No handoff yet.');
   });
 });
@@ -553,6 +573,7 @@ describe('task form dialog (task 63)', () => {
         milestones={[milestone]}
         onClose={() => {}}
         onSaved={() => {}}
+        openMore
       />,
     );
 
@@ -568,7 +589,7 @@ describe('task form dialog (task 63)', () => {
   it('edit: prefilled with keys for dependencies, no start choice, Save', () => {
     const html = form(tasks[1]!);
     expect(html).toContain('Edit SH-2');
-    expect(html).toContain('value="Checkout: apply VAT per country"');
+    expect(html).toContain('>Checkout: apply VAT per country</textarea>');
     expect(html).toContain('VAT per EU country\nInvoices show VAT');
     expect(html).toContain('value="SH-1"');
     expect(html).toContain('value="payments"');
@@ -576,7 +597,7 @@ describe('task form dialog (task 63)', () => {
     expect(html).not.toContain('Start in');
     expect(html).toContain('>Save<');
     // Phone: the dialog fills the screen.
-    expect(html).toContain('max-md:min-h-full');
+    expect(html).toContain('max-md:h-full');
   });
 });
 
@@ -611,7 +632,7 @@ describe('task drawer width and the standalone task page (VM-1017)', () => {
     expect(html).not.toContain('aria-label="Task details"');
     expect(html).toContain('href="/projects/shop/board?task=SH-2"');
     expect(html).toContain('aria-label="Edit task"');
-    for (const s of ['Checkout: apply VAT per country', 'VAT per EU country', 'Rates table added', 'To review']) {
+    for (const s of ['Checkout: apply VAT per country', 'VAT per EU country', 'Rates table added', 'Mark done']) {
       expect(html).toContain(s);
     }
   });
@@ -638,5 +659,23 @@ describe('task drawer width and the standalone task page (VM-1017)', () => {
     const html = render('/projects/shop/tasks/SH-404', client(), <TaskPage project={project} taskRef="SH-404" />);
     expect(html).toContain('SH-404');
     expect(html).toContain('Loading…');
+  });
+});
+
+describe('NotePrompt', () => {
+  const prompt = (props: { busy?: boolean; error?: string | null }) =>
+    render(
+      '/projects/shop/board',
+      client(),
+      <NotePrompt task={tasks[1]!} action="block" onCancel={() => {}} onConfirm={() => {}} {...props} />,
+    );
+
+  it('shows why the action failed and can be sent again; while it is on its way it cannot (VM-2721)', () => {
+    const failed = prompt({ error: 'Stale version: expected 1, current is 2.' });
+    expect(failed).toMatch(/role="alert"[^>]*>Stale version: expected 1, current is 2\./);
+    expect(failed).not.toContain('disabled=""');
+    const busy = prompt({ busy: true });
+    expect(busy).toMatch(/<button[^>]*disabled=""[^>]*>Block<\/button>/);
+    expect(busy).not.toContain('role="alert"');
   });
 });

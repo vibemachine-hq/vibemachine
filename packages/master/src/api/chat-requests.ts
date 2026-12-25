@@ -30,6 +30,7 @@ export function ownerCallFor(api: FastifyInstance, request: FastifyRequest): Own
         ...headers,
         'x-request-id': requestId,
         ...(call.body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(call.ifMatch ? { 'if-match': call.ifMatch } : {}),
       },
       remoteAddress: request.ip,
       ...(call.body !== undefined ? { payload: JSON.stringify(call.body) } : {}),

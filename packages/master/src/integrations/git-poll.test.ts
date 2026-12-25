@@ -1,7 +1,7 @@
 // Polling fallback of cloud git integrations (task VM-859): conditional requests (ETag → 304), branch moves as
 // repo.pushed, activity → a provider sync pass, the rate-limit budget with its health item, backoff, and the switch
 // between webhooks and polling through settings alone. A fake GitHub API stands in for the provider.
-import { ExtensionRegistry } from '@vibem/shared';
+import { EXAMPLE_RUN_ID, ExtensionRegistry } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -16,13 +16,13 @@ import {
   IntegrationPoller,
   linkNext,
   rateLimitOf,
-  remotePath,
   retryAfterMs,
   WEBHOOK_FRESH_MS,
   WEBHOOK_SILENT_AFTER_MS,
   webhookHealthKey,
 } from './git-poll.js';
 import { WEBHOOK_PING_WAIT_MS } from '@vibem/shared';
+import { remotePath } from '../git/remote-path.js';
 import { IntegrationService } from './service.js';
 
 const sha = (c: string) => c.repeat(40);
@@ -176,7 +176,7 @@ describe('IntegrationPoller (VM-859)', () => {
     expect(syncs).toEqual([]);
 
     // An outside push, a new branch, a run branch and a new comment.
-    gh.branches = { main: sha('b'), feature: sha('c'), 'vibem/run-1': sha('d') };
+    gh.branches = { main: sha('b'), feature: sha('c'), [`vibem/run-${EXAMPLE_RUN_ID}`]: sha('d') };
     gh.issue = { id: 1, updated_at: '2026-12-07T12:07:00Z' };
     clock += 300_000;
     expect(await p.pollIntegration(row())).toBe(2);
@@ -187,6 +187,21 @@ describe('IntegrationPoller (VM-859)', () => {
     expect(syncs).toEqual([projectId]);
     // The token never shows up in the view.
     expect(JSON.stringify(integrations.get('gh'))).not.toContain(TOKEN);
+  });
+
+  it('run branches of a code repo are told by the workspace repo’s pattern (VM-2932)', async () => {
+    mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'ws',
+      role: 'workspace',
+      agent_branch_pattern: '{run}-team',
+    });
+    const p = poller();
+    await p.tick();
+    gh.branches = { ...gh.branches, [`${EXAMPLE_RUN_ID}-team`]: sha('b'), 'my-team': sha('c') };
+    clock += 300_000;
+    expect(await p.pollIntegration(row())).toBe(1);
+    expect(pushed().map((e) => e.branch)).toEqual(['my-team']);
   });
 
   it('skips heads a webhook already reported and VibeMachine’s own merges', async () => {
@@ -289,7 +304,7 @@ describe('IntegrationPoller (VM-859)', () => {
     await p.tick();
     expect(gh.calls.length).toBe(2);
     // A delivery does not stop a forced poll.
-    p.noteWebhook(projectId);
+    p.noteWebhook(projectId, repoId);
     expect(integrations.get('gh').events).toMatchObject({ mode: 'poll', active: 'poll' });
 
     // Auto: a fresh delivery means webhooks reach the master, so nothing is polled …
@@ -436,7 +451,10 @@ describe('IntegrationPoller (VM-859)', () => {
     gh.fail = [500];
     await p.tick();
     view = integrations.get('gh').events!;
-    expect(view).toMatchObject({ failures: 1, last_error: 'github answered 500 on GET /repos/acme/shop-app/branches' });
+    expect(view).toMatchObject({
+      failures: 1,
+      last_error: 'shop/app: github answered 500 on GET /repos/acme/shop-app/branches',
+    });
     expect(Date.parse(view.next_poll_at!) - clock).toBe(600_000);
     for (let i = 0; i < 5; i++) {
       clock = Date.parse(integrations.get('gh').events!.next_poll_at!);
@@ -499,6 +517,14 @@ describe('poll helpers (VM-859)', () => {
     expect(eventSettings({ events: 'poll', poll_seconds: 90 }, 300)).toEqual({ mode: 'poll', intervalS: 90 });
     expect(remotePath({ remote: 'https://gitlab.com/group/sub/app.git' })).toBe('group/sub/app');
     expect(remotePath({ remote: 'https://github.com/app' })).toBeNull();
+    // Below a path (VM-2461): Gitea is always owner/name; GitLab loses the path of its address, never a group.
+    const git = { remote: 'https://host.example.com/git/acme/app.git' };
+    expect(remotePath(git, { provider: 'gitea' })).toBe('acme/app');
+    expect(remotePath(git, { provider: 'gitlab', url: 'https://host.example.com/git/' })).toBe('acme/app');
+    expect(remotePath(git, { provider: 'gitlab', url: 'https://host.example.com' })).toBe('git/acme/app');
+    expect(
+      remotePath({ remote: 'https://host.example.com/git/app.git' }, { provider: 'gitlab', url: 'http://git:80/git' }),
+    ).toBe('git/app');
     expect(
       linkNext(
         new Headers({

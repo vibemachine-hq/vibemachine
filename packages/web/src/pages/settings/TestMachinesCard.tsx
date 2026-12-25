@@ -49,9 +49,8 @@ export function TestMachinesCard({ project, doc }: { project: Project; doc: Conf
         { ifVersion: doc!.version },
       ),
     onSuccess: () => setConfirming(false),
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ['config', 'project', project.id] });
-    },
+    // Awaited: the control stays locked until the new version is loaded, else the next click sends the old one (VM-2599).
+    onSettled: () => qc.invalidateQueries({ queryKey: ['config', 'project', project.id] }),
   });
   const allowing = nodes.data ? testMachineNodes(nodes.data) : null;
   const nodesLine =
@@ -143,7 +142,8 @@ export function TestMachinesCard({ project, doc }: { project: Project; doc: Conf
           danger
           on={state.on}
           label="Test machines"
-          disabled={save.isPending || !doc || (state.on && !state.own)}
+          disabled={!doc || (state.on && !state.own)}
+          saving={save.isPending}
           onChange={(on) => (on ? setConfirming(true) : save.mutate(false))}
         />
       </div>

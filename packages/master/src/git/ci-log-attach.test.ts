@@ -388,6 +388,37 @@ describe('one task per CI run (VM-1897)', () => {
     });
   });
 
+  it('a build failure stays on open work when its run is folded, in either order (VM-2405)', async () => {
+    const BUILD_ERROR = "src/cart.ts(12,3): error TS2304: Cannot find name 'total'.";
+    const older = tasks.create(
+      repo.project_id,
+      { title: 'Chat red', description: 'e2e/screens-chat.spec.ts:24 times out' },
+      { kind: 'owner', actor: 'owner' },
+    );
+    const report = async (run: string, name: 'Build' | 'E2E', once = false) => {
+      const id = `${run}${name === 'Build' ? 1 : 2}`;
+      git.ciLogs.set(id, name === 'E2E' ? LOG : `2026-12-10T06:20:00.0000000Z ##[error]${BUILD_ERROR}\n`);
+      const { action } = fileCiFailure(deps(), repo, fail(name, job(run, id)), 'external:github', { once });
+      await settle();
+      return action;
+    };
+    for (const [run, order] of [
+      ['48500000001', ['E2E', 'Build']],
+      ['48500000002', ['Build', 'E2E']],
+    ] as const) {
+      for (const name of order) await report(run, name);
+      expect(open().map((t) => t.id)).toEqual([older.id]);
+      const handoff = mdb.repos.tasks.get(older.id)!.handoff!;
+      const ofRun = handoff.slice(handoff.indexOf(run));
+      expect(ofRun).toContain(`CI check \`Build\` failed on \`develop\` at aaaaaaaaaaaa in run ${run}`);
+      expect(ofRun).toContain(ciLogHeading(`${run}1`));
+      expect(ofRun).toContain(BUILD_ERROR);
+      // The provider sync's next pass has nothing to add.
+      expect([await report(run, 'Build', true), await report(run, 'E2E', true)]).toEqual(['seen', 'seen']);
+      expect(mdb.repos.tasks.get(older.id)!.handoff).toBe(handoff);
+    }
+  });
+
   it('covers compares whole file and line identities, by file name (VM-1967)', () => {
     const t = (description: string) => ({ title: '', description, handoff: null });
     const id = 'e2e/screens-chat.spec.ts:24';

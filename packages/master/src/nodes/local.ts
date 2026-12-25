@@ -6,19 +6,9 @@
  */
 import { hostname } from 'node:os';
 import {
-  MetricsCollector,
-  cachedPlatforms,
-  collectSystemInfo,
-  hostSystemSources,
-  DockerEngine,
-  realProbe,
-  discoverDevices,
   NodeAgent,
-  nodeCapabilities,
-  nodeDiskUsage,
-  nodeRunStats,
+  nodeCore,
   nodeHello,
-  mountSourceProblem,
   closeTerminals,
   TranscriptSpool,
   type AgentState,
@@ -27,6 +17,7 @@ import {
   type DockerActionHandler,
   type MetricsProbe,
   type NodeAgentOptions,
+  type NodeCoreInput,
   type NodeDataDir,
   type NixRunner,
   type RunControl,
@@ -67,8 +58,12 @@ export interface LocalNodeOptions {
   dockerActions?: DockerActionHandler;
   /** Disk measurement (task 132); default: the data dir and the local Docker engine. */
   diskUsage?: () => Promise<DiskReport>;
-  /** Live run usage (tests); default: Docker stats of this node's run containers (task 277). */
-  runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
+  /** Live run usage (tests; may record run peaks); default: Docker stats of this node's run containers (task 277). */
+  runStats?: NodeCoreInput['runStats'];
+  /** GPU usage measurement (tests, task VM-191). */
+  gpuUsage?: NodeCoreInput['gpuUsage'];
+  /** Pending OS updates (tests); default with `hostInspection`: the host's package manager, every 6 h (task VM-37). */
+  osUpdates?: NodeCoreInput['osUpdates'];
   /** Device discovery (task 518); sysfs by default, a fake in tests. */
   devices?: () => Promise<DiscoveredDevice[]>;
   /** Tunnel targets (task 158); default: run containers in the local Docker engine. */
@@ -78,10 +73,11 @@ export interface LocalNodeOptions {
   /** Remove leftover run containers at start (task 269; the master's own start sets it, tests leave it off). */
   reapOrphans?: boolean;
   /**
-   * Container platforms through a read-only host inspection container when the master's own `/proc` has no
-   * binfmt_misc (task VM-509; the master's own start sets it, tests leave it off: no containers from unit tests).
+   * Read the host's pending OS updates (task VM-37) and, when the master's own `/proc` has no binfmt_misc, its container
+   * platforms (task VM-509) through read-only throwaway containers (the master's own start sets it, tests leave it off:
+   * no containers from unit tests).
    */
-  hostPlatforms?: boolean;
+  hostInspection?: boolean;
   /** System facts (task VM-133; tests); default: this machine. */
   system?: () => Promise<NodeSystemInfo>;
   /** Run sessions (tests): runtime and workspace of the executor (task 268). */
@@ -123,59 +119,44 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
   const join = opts.nodes.createJoinToken({ name: `local node ${name}`, expires_in_s: 60 });
   const hello = nodeHello();
   const joined = opts.nodes.join({ token: join.secret, name, hello });
-  // The host runtime's facts: on macOS also its isolation gaps and the Xcode tools (VM-2167), cached.
-  const hostFacts = hostSystemSources(opts.env ?? process.env, (opts.probe ?? realProbe).exec);
-  const platforms = cachedPlatforms(opts.hostPlatforms ? { inspectHost: (msg) => caps.inspectHost(msg) } : {});
-  const metrics = new MetricsCollector({
+  // Same metrics, capabilities and load shedding as `vibem-node run` (tasks 254, VM-2453).
+  const core = nodeCore({
+    capabilities: {
+      dataDir: opts.dataDir,
+      env: opts.env ?? process.env,
+      masterUrl: opts.url,
+      nodeId: joined.node.id,
+      ...(opts.masterCa ? { masterCa: opts.masterCa } : {}),
+      // Capability logs (CA install, run image, …) reach the master log too (VM-451: they were silent).
+      ...(opts.log ? { log: (msg: string) => opts.log?.(`local node: ${msg}`) } : {}),
+      ...(opts.inventory ? { inventory: opts.inventory } : {}),
+      ...(opts.dockerActions ? { dockerActions: opts.dockerActions } : {}),
+      ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),
+      ...(opts.containerLogs ? { containerLogs: opts.containerLogs } : {}),
+      ...(opts.runtime ? { runtime: opts.runtime } : {}),
+      ...(opts.hostRuntime !== undefined ? { hostRuntime: opts.hostRuntime } : {}),
+      ...(opts.runControl ? { runControl: opts.runControl } : {}),
+      ...(opts.workspace ? { workspace: opts.workspace } : {}),
+      ...(opts.imageInfo ? { imageInfo: opts.imageInfo } : {}),
+      ...(opts.toolRegistry ? { toolRegistry: opts.toolRegistry } : {}),
+      ...(opts.toolInstaller ? { toolInstaller: opts.toolInstaller } : {}),
+      ...(opts.conformanceRunner ? { conformanceRunner: opts.conformanceRunner } : {}),
+      ...(opts.nixRunner ? { nixRunner: opts.nixRunner } : {}),
+    },
+    masterUrl: opts.url,
     // The agent lives in the master's process and container: its memory is the master's too (task VM-600).
     withMaster: true,
+    hostInspection: opts.hostInspection === true,
     ...(opts.accountsDir ? { accountsDir: opts.accountsDir } : {}),
-    dataAccountsDir: `${opts.dataDir.root}/accounts`,
     ...(opts.probe ? { probe: opts.probe } : {}),
-    diskUsage: opts.diskUsage ?? nodeDiskUsage(opts.dataDir),
-    runStats: opts.runStats ?? nodeRunStats(joined.node.id),
-    // Like `vibem-node run`: the heartbeat names the runtimes this node offers (docker, host; task 472).
-    runtimes: () => caps.runs.runtimes(),
-    adoptableRuns: () => caps.runs.adoptableRuns(),
-    // Devices plugged into the master's machine (task 518).
-    devices: opts.devices ?? (() => discoverDevices()),
-    // System facts for the node page (task VM-133).
-    system:
-      opts.system ??
-      (() =>
-        collectSystemInfo({
-          probe: opts.probe ?? realProbe,
-          dockerInfo: () => new DockerEngine().json<Record<string, unknown>>('GET', '/info'),
-          masterUrl: opts.url,
-          dataDir: opts.dataDir.root,
-          ...hostFacts,
-          // Container platforms, native + QEMU-emulated (task VM-509), cached for 10 min.
-          platforms,
-        })),
+    ...(opts.diskUsage ? { diskUsage: opts.diskUsage } : {}),
+    ...(opts.runStats ? { runStats: opts.runStats } : {}),
+    ...(opts.gpuUsage ? { gpuUsage: opts.gpuUsage } : {}),
+    ...(opts.devices ? { devices: opts.devices } : {}),
+    ...(opts.osUpdates ? { osUpdates: opts.osUpdates } : {}),
+    ...(opts.system ? { system: opts.system } : {}),
   });
-  // Same capabilities as `vibem-node run` (task 254).
-  const caps = nodeCapabilities({
-    dataDir: opts.dataDir,
-    env: opts.env ?? process.env,
-    masterUrl: opts.url,
-    nodeId: joined.node.id,
-    ...(opts.masterCa ? { masterCa: opts.masterCa } : {}),
-    // Capability logs (CA install, run image, …) reach the master log too (VM-451: they were silent).
-    ...(opts.log ? { log: (msg: string) => opts.log?.(`local node: ${msg}`) } : {}),
-    ...(opts.inventory ? { inventory: opts.inventory } : {}),
-    ...(opts.dockerActions ? { dockerActions: opts.dockerActions } : {}),
-    ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),
-    ...(opts.containerLogs ? { containerLogs: opts.containerLogs } : {}),
-    ...(opts.runtime ? { runtime: opts.runtime } : {}),
-    ...(opts.hostRuntime !== undefined ? { hostRuntime: opts.hostRuntime } : {}),
-    ...(opts.runControl ? { runControl: opts.runControl } : {}),
-    ...(opts.workspace ? { workspace: opts.workspace } : {}),
-    ...(opts.imageInfo ? { imageInfo: opts.imageInfo } : {}),
-    ...(opts.toolRegistry ? { toolRegistry: opts.toolRegistry } : {}),
-    ...(opts.toolInstaller ? { toolInstaller: opts.toolInstaller } : {}),
-    ...(opts.conformanceRunner ? { conformanceRunner: opts.conformanceRunner } : {}),
-    ...(opts.nixRunner ? { nixRunner: opts.nixRunner } : {}),
-  });
+  const { caps } = core;
   const agent = new NodeAgent({
     master: opts.url,
     token: joined.token,
@@ -200,11 +181,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
       },
       active_runs: caps.runs.activeRuns(),
     }),
-    heartbeat: () => metrics.collect(),
-    // Configured mount sources (task VM-226): the run-start rules, the data dir never mountable.
-    mountCheck: (source) => mountSourceProblem(source, { dataDir: opts.dataDir.root }),
-    onAccountsChanged: () => metrics.invalidateAccounts(),
-    ...caps,
+    ...core.agent,
     ...(opts.spoolDir ? { spool: new TranscriptSpool(opts.spoolDir) } : {}),
     ...(opts.initialBackoffMs !== undefined ? { initialBackoffMs: opts.initialBackoffMs } : {}),
     log: (msg) => opts.log?.(`local node: ${msg}`),
@@ -225,6 +202,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     );
   }
   let stopped = false;
+  const stopShedding = core.startShedding();
   void caps.deployTargets
     .load()
     .catch(() => undefined)
@@ -237,6 +215,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     agent,
     stop: async () => {
       stopped = true;
+      stopShedding();
       agent.stop();
       // Workspace terminals commit and push what was left before the node goes (task 498).
       await closeTerminals(caps.terminals, (msg) => opts.log?.(`local node: ${msg}`));

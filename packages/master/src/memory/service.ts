@@ -3,6 +3,7 @@
  * document; tags and task links; full-text search (FTS5, best match first); supersede chains. Every change is a
  * `memory.*` event.
  */
+import { createHash } from 'node:crypto';
 import type {
   GitProvider,
   Memory,
@@ -53,10 +54,21 @@ export interface MemoryServiceOptions {
   identity?: (projectId: string) => GitIdentity;
 }
 
-/** A listed entry with its search rank (lower = better; only with `q`). */
+/**
+ * The version of the state document (VM-2576). Every write is a new entry with a version of its own, and entries can be
+ * pruned, so neither that version nor a count tells two states apart: a 48-bit hash of the entry and its version does
+ * (`If-Match` takes at most 15 digits).
+ */
+function stateVersion(entry: Pick<Memory, 'id' | 'version'>): number {
+  return createHash('sha256').update(`${entry.id}:${entry.version}`).digest().readUIntBE(0, 6) + 2;
+}
+
+/** A listed entry with its search rank (lower = better; only with `q`) or its place in the review queue. */
 export interface RankedMemory {
   memory: Memory;
   rank: number | null;
+  /** When it goes stale unless confirmed (only in the review queue). */
+  due_at?: string;
 }
 
 export class MemoryService {
@@ -154,8 +166,7 @@ export class MemoryService {
     query: Pick<MemoryListQuery, 'kind' | 'tag' | 'q' | 'include_superseded' | 'include_stale' | 'retired' | 'review'>,
   ): RankedMemory[] {
     this.sweep(project.id);
-    // The review queue keeps its order (soonest due first): the position is its rank.
-    if (query.review) return this.dueForReview(project.id).map((memory, i) => ({ memory, rank: i }));
+    if (query.review) return this.reviewQueue(project.id).map((e, i) => ({ ...e, rank: i }));
     const all = this.repos.memory.list(project.id, {
       ...(query.kind ? { kind: query.kind } : {}),
       ...(query.tag ? { tag: normTag(query.tag) } : {}),
@@ -216,7 +227,7 @@ export class MemoryService {
       ...new Set(
         input.supersedes === undefined ? [] : Array.isArray(input.supersedes) ? input.supersedes : [input.supersedes],
       ),
-    ].map((id) => this.supersedable(project.id, id));
+    ].map((id) => this.supersedable(project.id, id, 'supersedes', input.kind === 'state'));
     const lane_id = input.lane !== undefined ? this.laneId(project.id, input.lane) : null;
     const expiry =
       input.until !== undefined
@@ -301,6 +312,7 @@ export class MemoryService {
             field: 'superseded_by',
           });
         }
+        if (memory.kind === 'state' && by.kind !== 'state') throw stateNotSupersedable('superseded_by');
         if (this.chainReaches(by.id, memory.id)) {
           throw new HttpError(400, 'validation_failed', 'superseded_by would create a cycle', {
             field: 'superseded_by',
@@ -323,7 +335,7 @@ export class MemoryService {
   /**
    * Marks entries as replaced by `memory` after it was added (VM-1938: the similar decisions a new one was offered;
    * the same right as `supersedes` on create, so runs may). Each must be an entry of the same project other than
-   * `memory` and not superseded yet, and `memory` itself current: all or none are marked.
+   * `memory` and not superseded yet, and `memory` itself current: all or none are marked. Never the project state.
    */
   supersede(memory: Memory, ids: readonly string[], who: TaskActor): Memory[] {
     if (memory.superseded_by !== null) {
@@ -333,7 +345,7 @@ export class MemoryService {
       if (id === memory.id) {
         throw new HttpError(400, 'validation_failed', 'an entry cannot supersede itself', { field: 'ids' });
       }
-      return this.supersedable(memory.project_id, id, 'ids');
+      return this.supersedable(memory.project_id, id, 'ids', false);
     });
     return this.atomic(() =>
       olds.map((old) => {
@@ -409,7 +421,11 @@ export class MemoryService {
   /** The current project state document (empty before the first one). */
   state(project: Project): ProjectState {
     const current = this.repos.memory.list(project.id, { kind: 'state', current_only: true })[0];
-    return { body: current?.body ?? '', updated_at: current?.created_at ?? null };
+    return {
+      body: current?.body ?? '',
+      updated_at: current?.created_at ?? null,
+      version: current ? stateVersion(current) : 1,
+    };
   }
 
   /** Replaces the project state: a new `state` entry that supersedes the previous one (history is kept). */
@@ -521,7 +537,8 @@ export class MemoryService {
     return [...new Set(ids)];
   }
 
-  private supersedable(projectId: string, id: string, field = 'supersedes'): Memory {
+  /** An entry another may supersede; the project state only when `state` (a new state takes its place). */
+  private supersedable(projectId: string, id: string, field: string, state: boolean): Memory {
     const old = this.repos.memory.get(id);
     if (!old || old.project_id !== projectId) {
       throw new HttpError(400, 'validation_failed', `${field} must name entries of the same project`, { field });
@@ -531,6 +548,7 @@ export class MemoryService {
         superseded_by: old.superseded_by,
       });
     }
+    if (old.kind === 'state' && !state) throw stateNotSupersedable(field);
     return old;
   }
 
@@ -545,6 +563,17 @@ export class MemoryService {
     }
     return false;
   }
+}
+
+/** VM-2340: the project state is one document; an entry of another kind cannot take its place. */
+function stateNotSupersedable(field: string): HttpError {
+  return new HttpError(
+    400,
+    'validation_failed',
+    'the project state is replaced only by a new state (PUT /projects/:id/state, the owner and controllers); a run ' +
+      'that finds it outdated says so in its handoff',
+    { field },
+  );
 }
 
 /** Runs always write as `agent`; controllers may not claim `owner`; the owner may set any source. */

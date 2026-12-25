@@ -7,7 +7,7 @@ import { PROJECTS_KEY } from '../../ui/projects.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { renderToString } from 'react-dom/server';
-import { pausePointsKey } from '../pause-points/PausePoints.js';
+import { PauseAfterDialog, pausePointsKey } from '../pause-points/PausePoints.js';
 import { BoardPage, FiltersPanel } from './BoardPage.js';
 import { StartRunAction } from './StartRun.js';
 import {
@@ -17,6 +17,7 @@ import {
   boardFilterFields,
   boardKey,
   cardMeta,
+  heldByIndex,
   DRAWER_FIELDS,
   drawerActions,
   drawerExtras,
@@ -32,7 +33,7 @@ import {
   priorityOption,
   taskKey,
 } from './model.js';
-import { taskInboxKey, taskRunsKey } from './TaskDrawer.js';
+import { NotePrompt, taskInboxKey, taskRunsKey } from './TaskDrawer.js';
 import { TaskPage } from './TaskPage.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -112,10 +113,52 @@ describe('simple mode deciders (VM-2199)', () => {
       'Low',
     ]);
     expect(cardMeta(task(1), 'simple').deps).toBeNull();
+    expect(cardMeta(t, 'simple', 0).deps).toBeNull();
+    expect(cardMeta(t, 'simple', 1).deps).toBe('waits for 1');
+    expect(cardMeta(t, 'expert', 0).deps).toBe('deps 2');
   });
 
-  it('drawerFields: expert has every field; simple hides the expert ones and the unset Type/Milestone/Labels/Owner review', () => {
-    expect([...drawerFields(task(1), 'expert')]).toEqual([...DRAWER_FIELDS]);
+  it('heldByIndex: only dependencies that still hold the task count (VM-2606)', () => {
+    const dep = (over: Partial<Task>) => task(1, { id: 'DEP', ...over });
+    const held = (d: Partial<Task>, status: Task['status'] = 'ready') =>
+      heldByIndex([dep(d), task(2, { id: 'T', status, depends_on: ['DEP'] })]).get('T');
+    expect(held({ status: 'done' })).toBe(0);
+    expect(held({ status: 'review' })).toBe(0);
+    expect(held({ status: 'in_progress' })).toBe(1);
+    expect(held({ status: 'review', type: 'design' })).toBe(1);
+    expect(held({ status: 'cancelled' })).toBe(1);
+    expect(held({ status: 'cancelled' }, 'review')).toBe(0);
+    expect(held({ status: 'ready' }, 'done')).toBe(0);
+    expect(heldByIndex([task(2, { id: 'T', depends_on: ['GONE'] })]).get('T')).toBe(1);
+  });
+
+  it('drawerFields: default values are left out (VM-2755); simple also hides the expert ones', () => {
+    const DEFAULTS = [
+      'type',
+      'priority',
+      'size',
+      'source',
+      'mode',
+      'milestone',
+      'labels',
+      'owner_review',
+      'attempts',
+      'requirements',
+    ];
+    expect([...drawerFields(task(1), 'expert')]).toEqual(DRAWER_FIELDS.filter((f) => !DEFAULTS.includes(f)));
+    const every = task(1, {
+      type: 'bug',
+      priority: 1,
+      size: 'L',
+      source: 'agent',
+      mode: 'dev',
+      milestone_id: 'M',
+      labels: ['ui'],
+      owner_review: true,
+      attempts: 1,
+      requirements: { labels: { arch: 'arm64' } },
+    });
+    expect([...drawerFields(every, 'expert')]).toEqual([...DRAWER_FIELDS]);
     const plain = drawerFields(task(1), 'simple');
     for (const f of [
       'lane',
@@ -123,40 +166,46 @@ describe('simple mode deciders (VM-2199)', () => {
       'source',
       'mode',
       'paths',
+      'test_run',
       'run_profile',
       'model_override',
       'attempts',
       'pre_gate',
       'type',
+      'priority',
       'milestone',
       'labels',
       'owner_review',
     ] as const) {
       expect(plain.has(f), f).toBe(false);
     }
-    for (const f of ['priority', 'cost', 'created', 'trust', 'waiting_on', 'run_wait', 'parent'] as const) {
+    for (const f of ['cost', 'created', 'trust', 'waiting_on', 'run_wait', 'parent'] as const) {
       expect(plain.has(f), f).toBe(true);
     }
     const set = drawerFields(task(1, { type: 'bug', milestone_id: 'M', labels: ['ui'], owner_review: true }), 'simple');
     for (const f of ['type', 'milestone', 'labels', 'owner_review'] as const) expect(set.has(f), f).toBe(true);
   });
 
-  it('drawerSections and drawerActions per mode; the phone bar leads with Mark done in simple mode', () => {
+  it('drawerSections per mode; drawerActions: Mark done, Reject in review, the rest under ⋯ (VM-2755); the phone bar leads with Mark done in simple mode', () => {
     expect(drawerSections('expert')).toEqual({
       handoffTitle: 'Handoff',
       ownerReviewLabel: 'Owner review',
       commits: true,
-      foldRunsInbox: false,
       dependenciesWhenSet: false,
     });
     expect(drawerSections('simple')).toMatchObject({
       handoffTitle: "Agent's report",
       commits: false,
-      foldRunsInbox: true,
     });
     const t = task(1, { status: 'in_progress' });
-    expect(drawerActions(t, 'expert')).toEqual({ shown: ['review', 'done', 'reopen', 'block', 'cancel'], more: [] });
-    expect(drawerActions(t, 'simple')).toEqual({ shown: ['done', 'cancel'], more: ['review', 'reopen', 'block'] });
+    expect(drawerActions(t)).toEqual({ shown: ['done'], more: ['review', 'reopen', 'block', 'cancel'] });
+    expect(drawerActions(task(1, { status: 'review', owner_review: true }))).toEqual({
+      shown: ['done', 'reject'],
+      more: ['verify', 'reopen', 'block', 'cancel'],
+    });
+    // Neither can be marked done: the one move (Reopen) leads.
+    for (const status of ['done', 'cancelled'] as const)
+      expect(drawerActions(task(1, { status }))).toEqual({ shown: ['reopen'], more: [] });
     // Phone bar: expert unchanged (two primaries without a run button), simple one primary, Mark done.
     expect(barActions(t, null)).toMatchObject({ actions: ['review', 'done'] });
     expect(barActions(t, null, 'simple')).toEqual({
@@ -169,7 +218,7 @@ describe('simple mode deciders (VM-2199)', () => {
     expect(barActions(task(1, { status: 'cancelled' }), null, 'simple').actions).toEqual(['reopen']);
   });
 
-  it('formFields: simple More fields leave out Mode, Verification, Paths, Max attempts and Run profile; priority words', () => {
+  it('formFields: simple More fields leave out Mode, Verification, Test run, Paths, Max attempts and Run profile; priority words', () => {
     expect([...formFields('expert')]).toEqual([...FORM_FIELDS]);
     expect([...formFields('simple')]).toEqual([
       'type',
@@ -209,12 +258,12 @@ describe('board and task page in both modes (VM-2199)', () => {
     c.setQueryData(taskInboxKey(t2.id), []);
   };
 
-  it('board: simple has no Milestones view, Board settings, empty backlog, owner tag, P2 pill or run profile badge', () => {
+  it('board: simple has no Milestones view, Board settings, empty backlog, P2 pill or run profile badge', () => {
     const { simple, expert } = renderBothModes(<BoardPage project={project} />, {
       location: '/projects/shop/board',
       seed,
     });
-    for (const s of ['>Milestones<', 'title="Board settings"', 'No backlog', '>owner<', '>P2<', 'run-profile-badge']) {
+    for (const s of ['>Milestones<', 'title="Board settings"', 'No backlog', '>P2<', 'run-profile-badge']) {
       expect(expert, s).toContain(s);
       expect(simple, s).not.toContain(s);
     }
@@ -224,36 +273,52 @@ describe('board and task page in both modes (VM-2199)', () => {
     expect(simple).not.toContain('attempt 1/3');
   });
 
-  it('task page: simple hides the expert fields and Commits, folds Runs/Inbox, says "Agent\'s report", Mark done + ⋯', () => {
+  it('task page: simple hides the expert fields and Commits, says "Agent\'s report"', () => {
     const { simple, expert } = renderBothModes(<TaskPage project={project} taskRef="SH-2" />, {
       location: '/projects/shop/tasks/SH-2',
       seed,
     });
-    const hidden = ['>Size<', '>Source<', '>Mode<', '>Run profile<', '>Model override<', '>Attempts<', '>Paths<'];
-    for (const s of [
-      ...hidden,
-      '>Type<',
-      '>Milestone<',
-      '>Labels<',
-      '>Owner review<',
-      '>Commits<',
-      '>Handoff<',
-      '>To review<',
-    ]) {
+    const hidden = ['>Source<', '>Mode<', '>Run profile<', '>Model override<', '>Attempts<', '>Paths<'];
+    for (const s of [...hidden, '>Commits<', '>Handoff<']) {
       expect(expert, s).toContain(s);
       expect(simple, s).not.toContain(s);
     }
-    expect(expert).not.toContain('More status actions');
     expect(simple).toContain('Agent&#x27;s report');
-    expect(simple).toContain('aria-label="More status actions"');
-    expect(simple).toContain('>Mark done<');
-    expect(simple).toContain('>Cancel task<');
-    expect(simple).toMatch(/<details[^>]*data-fold="Runs"/);
-    expect(simple).toMatch(/<details[^>]*data-fold="Inbox"/);
-    expect(expert).not.toContain('data-fold="Runs"');
     // No dependencies: no section in simple mode.
     expect(expert).toContain('Depends on nothing.');
     expect(simple).not.toContain('Depends on nothing.');
+  });
+
+  it('task page: the phone drawer order in both modes (VM-2755): facts, one action row, description … folded rows', () => {
+    const { simple, expert } = renderBothModes(<TaskPage project={project} taskRef="SH-2" />, {
+      location: '/projects/shop/tasks/SH-2',
+      seed,
+    });
+    for (const [html, report, done] of [
+      [expert, '>Handoff<', '>Acceptance<'],
+      [simple, 'Agent&#x27;s report<', '>Done when<'],
+    ] as const) {
+      const order = [
+        'data-testid="task-facts"',
+        '>Mark done<',
+        'aria-label="More actions"',
+        '>Description<',
+        done,
+        report,
+        '>Notes<',
+        'data-fold="All fields"',
+        'data-fold="Runs"',
+        'data-fold="Inbox"',
+        'data-fold="Attachments"',
+      ].map((s) => html.indexOf(s));
+      expect(order).not.toContain(-1);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      // Behind ⋯, and the values that are only the default nowhere.
+      for (const s of ['>To review<', '>Cancel task<', '>Milestone<', '>Labels<', '>Size<', '>none<'])
+        expect(html, s).not.toContain(s);
+    }
+    expect(expert).toContain('1/3 attempts');
+    expect(expert).toContain('data-fold="Commits"');
   });
 });
 
@@ -261,16 +326,16 @@ describe('simple mode, rest of page B (VM-2214)', () => {
   it('drawerExtras, assumption pills and the pause label per mode', () => {
     expect(drawerExtras('expert')).toEqual({
       acceptanceTitle: 'Acceptance',
+      noAcceptance: 'No acceptance criteria.',
       verificationTitle: 'Verification',
       assumptionsTitle: 'Assumptions',
-      pauseUnderMore: false,
       runDetail: true,
     });
     expect(drawerExtras('simple')).toEqual({
       acceptanceTitle: 'Done when',
+      noAcceptance: 'Nothing set yet.',
       verificationTitle: 'Extra checks',
-      assumptionsTitle: "Agent's assumptions",
-      pauseUnderMore: true,
+      assumptionsTitle: "Agent's decisions",
       runDetail: false,
     });
     const states = ['open', 'ok', 'changed', 'auto', 'dismissed'] as const;
@@ -301,6 +366,7 @@ describe('simple mode, rest of page B (VM-2214)', () => {
       filter: { ...NO_FILTER, cycle: 3 },
       set: () => {},
       clear: () => {},
+      ids: () => [],
       milestones: [{ id: 'M1ID', key: 'M1', title: 'Payments' }] as unknown as MilestoneView[],
       labels: ['payments'],
       cycles: [3],
@@ -344,13 +410,39 @@ describe('simple mode, rest of page B (VM-2214)', () => {
     expect(expert).toContain('Run on it');
     expect(expert).toContain('claude-opus-5-5');
     expect(expert).toContain('>dev<');
-    expect(simple).toContain('Working on it — open');
+    expect(simple).toContain('Working on it<');
     expect(simple).toContain('href="/projects/shop/runs/01JRUN00000000000000000001"');
     expect(simple).not.toContain('claude-opus-5-5');
     expect(simple).not.toContain('>dev<');
   });
 
-  it('task drawer: Pause after this is under ⋯ in simple mode; titles Done when / Extra checks', () => {
+  it('the dialogs of Put on hold and Stop after this task repeat their menu entry; expert as before (VM-2509)', () => {
+    const close = () => {};
+    const hold = renderBothModes(<NotePrompt task={task(3)} action="block" onCancel={close} onConfirm={close} />);
+    expect(hold.simple).toContain('Put SH-3 on hold');
+    expect(hold.simple).toContain('>Put on hold</button>');
+    expect(hold.simple).not.toMatch(/>[^<]*block/i);
+    expect(hold.expert).toContain('Block SH-3');
+    expect(hold.expert).toContain('>Block</button>');
+
+    const target = { kind: 'task', id: task(3).id, key: 'SH-3', status: 'ready' } as const;
+    const stop = renderBothModes(<PauseAfterDialog projectId={P} target={target} onClose={close} />);
+    expect(stop.simple).toContain('Stop after SH-3');
+    expect(stop.simple).toContain('>Stop after this task</button>');
+    // Simple mode has no Inbox entry (VM-2977).
+    expect(stop.simple).toContain('Needs me');
+    expect(stop.simple).not.toMatch(/inbox/i);
+    expect(stop.expert).toContain('the inbox');
+    expect(stop.expert).toContain('Pause after SH-3');
+    expect(stop.expert).toContain('>Add pause point</button>');
+    // A milestone's button says Pause after this in both modes, and so does its dialog.
+    const milestone = { kind: 'milestone', id: 'M', key: 'M5', done: false } as const;
+    expect(renderBothModes(<PauseAfterDialog projectId={P} target={milestone} onClose={close} />).simple).toContain(
+      'Pause after milestone M5',
+    );
+  });
+
+  it('task drawer: Pause after this is under ⋯, a set pause point shows with Remove (VM-2755); titles Done when / Extra checks', () => {
     const t = task(3, {
       status: 'in_progress',
       acceptance: ['Totals add up'],
@@ -369,14 +461,15 @@ describe('simple mode, rest of page B (VM-2214)', () => {
       location: '/projects/shop/tasks/SH-3',
       seed,
     });
-    expect(expert).toContain('data-testid="pause-after"');
-    expect(expert).toContain('Pause after this');
-    expect(simple).not.toContain('data-testid="pause-after"');
-    expect(simple).toContain('aria-label="More status actions"');
+    for (const html of [expert, simple]) {
+      expect(html).not.toContain('data-testid="pause-after"');
+      expect(html).not.toContain('Pause after this');
+      expect(html).toContain('aria-label="More actions"');
+    }
     for (const [e, s] of [
       ['>Acceptance<', '>Done when<'],
       ['>Verification<', '>Extra checks<'],
-      ['>Assumptions<', '>Agent&#x27;s assumptions<'],
+      ['>Assumptions<', '>Agent&#x27;s decisions<'],
     ] as const) {
       expect(expert).toContain(e);
       expect(expert).not.toContain(s);

@@ -29,6 +29,7 @@ import {
   JOB_TERMINAL,
   NODE_UPDATE_LOG_TAIL,
   NODE_UPDATE_OFFER_VERSION,
+  NODE_UPDATE_WAITING_PERCENT,
   PROTOCOL_VERSION,
   imageMatchesRef,
   publishedImage,
@@ -255,6 +256,9 @@ interface FailureLog {
 }
 
 export class NodeUpdates {
+  /** Jobs that wait for the node's active runs now (VM-2830): "start at once" sets `now` with who asked. */
+  private readonly waiting = new Map<string, { now: string | null }>();
+
   constructor(private readonly deps: NodeUpdatesDeps) {}
 
   private now(): number {
@@ -298,6 +302,13 @@ export class NodeUpdates {
       });
     }
     if (state.job && !(JOB_TERMINAL as readonly string[]).includes(state.job.status)) {
+      // Force on an update that waits for runs starts that one at once (VM-2830).
+      const waits = body.force ? this.waiting.get(state.job.id) : undefined;
+      const job = waits ? this.latestJob(node.id) : null;
+      if (waits && job) {
+        waits.now ??= actor;
+        return { job_id: job.id, job };
+      }
       throw HttpError.conflict(`an update of ${node.name} is already running (job ${state.job.id})`, {
         reason: 'update_running',
       });
@@ -310,7 +321,7 @@ export class NodeUpdates {
         { reason: 'not_connected' },
       );
     }
-    if (!state.available && !body.force) {
+    if (!state.available && !body.force && !body.reinstall) {
       throw HttpError.conflict(`${node.name} is up to date (force updates anyway)`, { reason: 'up_to_date' });
     }
     const { job } = jobs.enqueue(
@@ -698,14 +709,26 @@ export class NodeUpdates {
     }
     if (active().length) {
       ctx.log(`cordoned; waiting for ${active().length} active run(s) to end (force skips this)`);
-      ctx.progress(20, 'waiting for active runs to end');
+      ctx.progress(NODE_UPDATE_WAITING_PERCENT, 'waiting for active runs to end');
     }
-    await this.waitFor(
-      ctx,
-      () => active().length === 0,
-      NODE_UPDATE_DRAIN_MAX_MS,
-      `the active runs of ${node.name} did not end within ${NODE_UPDATE_DRAIN_MAX_MS / 3_600_000} h`,
-    );
+    const waits: { now: string | null } = { now: null };
+    const jobId = ctx.job?.id;
+    if (jobId) this.waiting.set(jobId, waits);
+    try {
+      await this.waitFor(
+        ctx,
+        () => waits.now !== null || active().length === 0,
+        NODE_UPDATE_DRAIN_MAX_MS,
+        `the active runs of ${node.name} did not end within ${NODE_UPDATE_DRAIN_MAX_MS / 3_600_000} h`,
+      );
+    } finally {
+      if (jobId) this.waiting.delete(jobId);
+    }
+    if (waits.now !== null && active().length) {
+      ctx.log(
+        `started at once by ${waits.now}: not waiting for ${active().length} active run(s); they end with the node container`,
+      );
+    }
   }
 
   private devices(nodeId: string): Device[] {

@@ -12,18 +12,53 @@ export function limitFromText(text: string, now: Date): TextLimit | null {
   if (/credit balance|spend limit|out of credits|insufficient_quota|exceeded your current quota/i.test(text)) {
     return { reason: 'credits' };
   }
-  // Any one-word window: session, weekly, opus, sonnet, usage, and Claude's current `5-hour` (VM-1795).
-  if (/hit your (?:[\w-]+ )?limit|usage limit|limit reached/i.test(text)) {
+  if (isPlanLimit(text)) {
     const resetAt = resetFromText(text, now);
     return { reason: 'usage', ...(resetAt ? { resetAt } : {}) };
   }
-  return null;
+  return THROTTLE.test(text) ? { reason: 'usage', resetAt: throttleReset(text, now) } : null;
+}
+
+/**
+ * A used-up plan window. Any one-word window: session, weekly, opus, sonnet, usage, and Claude's current `5-hour`
+ * (VM-1795). "not your usage limit" and "Rate limit reached" are throttles, not windows (VM-2334).
+ */
+function isPlanLimit(text: string): boolean {
+  const plan = text.replace(/not your usage limit|rate[ _-]limits?/gi, ' ');
+  return /(?:hit|reached) your (?:[\w.-]+ ){0,3}limit|usage limit|limit reached/i.test(plan);
+}
+
+/**
+ * The provider throttles requests for a short time (HTTP 429): busy servers, or an API key's requests or tokens per
+ * minute (VM-2334). Only wordings of the CLIs and providers, so a tool's own 429 in an error is no limit.
+ */
+const THROTTLE =
+  /not your usage limit|temporarily limiting requests|request rejected \(429\)|rate[ _-]limit[ _](?:reached|exceeded|error)|exceed (?:your|the) [^.\n]{0,40}rate limit|last status: 429/i;
+
+/** How long a throttle takes an account out when the text names no time, and at least (the CLI's retries ran out). */
+export const THROTTLE_BACKOFF_MS = 5 * 60_000;
+export const THROTTLE_MIN_MS = 60_000;
+/** A throttle with a longer named wait (requests per day) is a wait the owner hears about, like a plan limit. */
+const THROTTLE_SHORT_MS = 15 * 60_000;
+
+/** When an account is usable again after a throttle: the time the text names, else a few minutes from now. */
+export function throttleReset(text: string, now: Date): string {
+  const named = resetFromText(text, now);
+  const at = named ? Date.parse(named) : now.getTime() + THROTTLE_BACKOFF_MS;
+  return new Date(Math.max(at, now.getTime() + THROTTLE_MIN_MS)).toISOString();
+}
+
+/** Whether a limit's message is a short throttle, over in minutes, and no used-up plan limit (VM-2334). */
+export function isShortThrottle(text: string, now: Date): boolean {
+  if (isPlanLimit(text) || !THROTTLE.test(text)) return false;
+  return Date.parse(throttleReset(text, now)) - now.getTime() <= THROTTLE_SHORT_MS;
 }
 
 /**
  * Reset times in provider limit messages (SPEC §6.4, a text fallback for `seconds_until_reset`):
  * `Claude AI usage limit reached|1795609800` (epoch seconds), `resets 3:30pm`, `resets at 3pm (Europe/Lisbon)`,
- * `resets Mon 12:00am`, `resets Dec 6, 9am`, Codex's `try again at 3:05 PM`, `try again at Dec 6th, 2026 9:00 AM` and `try again in 2 days 3 hours 5 minutes`. Wall-clock times are taken in the zone in parentheses (IANA name), else UTC, and resolve
+ * `resets Mon 12:00am`, `resets Dec 6, 9am`, Codex's `try again at 3:05 PM`, `try again at Dec 6th, 2026 9:00 AM` and `try again in 2 days 3 hours 5 minutes`,
+ * OpenAI's `try again in 11.054s` / `6m0s` / `500ms` (VM-2334). Wall-clock times are taken in the zone in parentheses (IANA name), else UTC, and resolve
  * to the next such moment after `now` — except one that passed at most {@link RESET_JUST_PASSED_MS} ago: the texts give
  * the reset to the minute, so a limit hit again right after it means "about now", which becomes `now` plus
  * {@link RESET_BACKOFF_MS}, never the same time tomorrow (VM-2033).
@@ -36,14 +71,16 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 export function resetFromText(text: string, now: Date): string | undefined {
   const epoch = /limit reached\|(\d{9,11})\b/i.exec(text);
   if (epoch) return new Date(Number(epoch[1]) * 1000).toISOString();
-  const rel = /try again in\s+((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?)[,\s]*(?:and\s+)?)+)/i.exec(
-    text,
-  );
+  const rel =
+    /try again in\s+((?:\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|milliseconds?|ms|[dhms])(?![a-z])[,\s]*(?:and\s+)?)+)/i.exec(
+      text,
+    );
   if (rel) {
-    const unit: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
+    const unit: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000, ms: 1, milli: 1 };
     let ms = 0;
-    for (const [, n, u] of rel[1]!.matchAll(/(\d+)\s*([dhms])/gi)) ms += Number(n) * unit[u!.toLowerCase()]!;
-    if (ms > 0) return new Date(now.getTime() + ms).toISOString();
+    for (const [, n, u] of rel[1]!.matchAll(/(\d+(?:\.\d+)?)\s*(milli|ms|[dhms])/gi))
+      ms += Number(n) * unit[u!.toLowerCase()]!;
+    if (ms > 0) return new Date(now.getTime() + Math.ceil(ms)).toISOString();
   }
   const m =
     /(?:resets?|try again)\s+(?:at\s+|on\s+)?(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*,?\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4}),?\s+)?(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([^)]+)\))?/i.exec(

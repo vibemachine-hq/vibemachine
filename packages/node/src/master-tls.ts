@@ -5,7 +5,8 @@
  * run's git fetches from `https://vibem-master:<port>/git-proxy/…` with the CA as `http.<url>.sslCAInfo`:
  * - restricted runs: `vibem-master` is an alias of the run's egress sidecar, whose TCP forward reaches the master;
  * - `full` runs: an `/etc/hosts` entry maps it to the master's address (resolved by the node).
- * - host-runtime runs (no `/etc/hosts` of their own; task VM-660): `http.<url>.curloptResolve` in the session git config
+ * - host-runtime runs: the master's own address where the certificate names it (VM-2902), which every client can use;
+ *   git-lfs does not know git's `curloptResolve`. Else (no `/etc/hosts` of their own; task VM-660) `http.<url>.curloptResolve` in the session git config
  *   pins `vibem-master:<port>` to the master's address (git >= 2.37 on the host; the run shares the host's network, so
  *   a loopback master address works too).
  * A master whose certificate lacks the name (not yet restarted after the update), a master address only the node can
@@ -80,6 +81,12 @@ export async function resolveHost(host: string): Promise<string | null> {
   }
 }
 
+/** Whether two host names or addresses are the same (a certificate spells an IPv6 address out). */
+function sameHost(a: string, b: string): boolean {
+  const plain = (h: string) => (isIP(h) === 6 ? new URL(`http://[${h}]`).hostname : h.toLowerCase());
+  return plain(a) === plain(b);
+}
+
 const loopback = (ip: string) => /^127\./.test(ip) || ip === '::1' || /^::ffff:127\./i.test(ip);
 
 export interface ReadProxyBaseInput {
@@ -135,6 +142,8 @@ export async function readProxyBase(input: ReadProxyBaseInput): Promise<ReadProx
   if (!ip) return plain(`${hostname} does not resolve on the node`);
   const port = u.port || '443';
   if (input.host) {
+    const covered = [hostname, ip].find((h) => names.some((n) => sameHost(n, h)));
+    if (covered) return { base: `https://${isIP(covered) === 6 ? `[${covered}]` : covered}:${port}${path}`, tls: {} };
     const version = await (input.gitVersion?.() ?? Promise.resolve(null)).catch(() => null);
     if (!gitAtLeast(version, CURLOPT_RESOLVE_GIT)) {
       return plain(

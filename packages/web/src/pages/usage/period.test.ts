@@ -1,15 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { describe, expect, it, vi } from 'vitest';
 import {
   change,
   changeLabel,
   customDays,
   dayKey,
   historyQuery,
+  movingWindow,
   parseDay,
   periodOf,
   previousLabel,
   previousOf,
   windowQuery,
+  type UsageWindow,
 } from './period.js';
 
 const local = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
@@ -82,5 +85,71 @@ describe('Usage periods (VM-1012)', () => {
     expect(windowQuery({ since: 'a', until: 'b' })).toEqual({ since: 'a', until: 'b' });
     expect(historyQuery(p('range=30d'))).toEqual({ range: '30d' });
     expect(historyQuery(p('range=today'))).toEqual({ since: p('range=today').since });
+  });
+});
+
+describe('movingWindow (VM-2701)', () => {
+  const at = (q: string, minutes = 0) => periodOf(new URLSearchParams(q), NOW + minutes * 60_000);
+  type Asked = [win: UsageWindow, project?: string];
+  const options = (
+    client: QueryClient,
+    [win, project]: Asked,
+    queryFn: () => Promise<string> = () => new Promise(() => {}),
+  ) => ({
+    queryKey: ['x', win.since, win.until, project ?? null],
+    queryFn,
+    retry: false,
+    ...movingWindow<string>(client, win, project ?? null),
+  });
+  /** What the screen shows right after it goes from one query to another whose answer is still to come. */
+  const shown = (from: Asked, to: Asked) => {
+    const client = new QueryClient();
+    const first = options(client, from);
+    const observer = new QueryObserver<string>(client, first);
+    const stop = observer.subscribe(() => {});
+    client.setQueryData(first.queryKey, 'numbers');
+    observer.setOptions(options(client, to));
+    const { data, isFetching } = observer.getCurrentResult();
+    stop();
+    client.clear();
+    expect(isFetching).toBe(true);
+    return data;
+  };
+
+  it.each(['range=today', 'range=24h', 'range=7d', 'range=30d'])('%s keeps its numbers a minute later', (q) => {
+    // Today's own start stays; the period before it moves with the clock like the others.
+    expect(previousOf(at(q)).since).not.toBe(previousOf(at(q, 1)).since);
+    expect(shown([at(q)], [at(q, 1)])).toBe('numbers');
+    expect(shown([previousOf(at(q))], [previousOf(at(q, 1))])).toBe('numbers');
+  });
+
+  it('another period, other custom days, the period before or another project start empty', () => {
+    const week: Asked = [at('range=7d')];
+    expect(shown(week, [at('range=30d')])).toBeUndefined();
+    expect(shown(week, [previousOf(at('range=7d'))])).toBeUndefined();
+    expect(shown(week, [at('range=7d', 1), 'shop'])).toBeUndefined();
+    const custom = (from: string): Asked => [at(`range=custom&from=${from}&to=2026-12-05`)];
+    expect(shown(custom('2026-12-01'), custom('2026-12-02'))).toBeUndefined();
+    expect(shown([{ since: 'a', until: null }], [{ since: 'b', until: null }])).toBeUndefined();
+  });
+
+  it('the numbers stay when the moved windows cannot be read, and are replaced once one can (VM-2910)', async () => {
+    const client = new QueryClient();
+    const observer = new QueryObserver<string>(
+      client,
+      options(client, [at('range=7d')], async () => 'numbers'),
+    );
+    const stop = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe('numbers'));
+    for (const minute of [1, 2]) {
+      observer.setOptions(options(client, [at('range=7d', minute)], () => Promise.reject(new Error('away'))));
+      await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
+      expect(observer.getCurrentResult().data).toBe('numbers');
+    }
+    observer.setOptions(options(client, [at('range=7d', 3)], async () => 'new numbers'));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe('new numbers'));
+    expect(observer.getCurrentResult().error).toBeNull();
+    stop();
+    client.clear();
   });
 });

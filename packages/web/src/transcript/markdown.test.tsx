@@ -3,7 +3,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { Markdown, paragraphText, parseMarkdown } from './markdown.js';
+import { Markdown, paragraphText, parseInline, parseMarkdown } from './markdown.js';
 
 const html = (text: string, breaks = false) =>
   renderToStaticMarkup(
@@ -69,5 +69,95 @@ describe('markdown lists and line breaks (task VM-370)', () => {
     );
     expect(html('first\nsecond', true)).toContain('<p class="whitespace-pre-wrap">first\nsecond</p>');
     expect(html('- [x] done\n  later')).toContain('[x]</span>done later</li>');
+  });
+});
+
+describe('markdown links (task VM-2680)', () => {
+  const link = (href: string, text = href) => ({ t: 'link', href, children: [{ t: 'text', text }] });
+  const text = (t: string) => ({ t: 'text', text: t });
+  const wiki = 'https://en.wikipedia.org/wiki/Foo_(bar)';
+
+  it.each([
+    [`[wiki](${wiki}) end`, [link(wiki, 'wiki'), text(' end')]],
+    [`[wiki](${wiki} "a title").`, [link(wiki, 'wiki'), text('.')]],
+    ['[w](https://e.dev/a_\\(b\\))', [link('https://e.dev/a_(b)', 'w')]],
+    ['[t](<https://e.dev/a b>) end', [link('https://e.dev/a%20b', 't'), text(' end')]],
+    ['[https://e.dev/x](https://e.dev/x)', [link('https://e.dev/x')]],
+    [`${wiki} end`, [link(wiki), text(' end')]],
+    [`(see ${wiki}).`, [text('(see '), link(wiki), text(').')]],
+    ['(https://e.dev/x), then', [text('('), link('https://e.dev/x'), text('), then')]],
+    ['<https://e.dev/docs/one> end', [link('https://e.dev/docs/one'), text(' end')]],
+    ['<mailto:x@example.com>', [link('mailto:x@example.com')]],
+  ])('links the whole address: %s', (src, want) => {
+    expect(parseInline(src)).toEqual(want);
+  });
+
+  it.each(['<javascript:alert(1)>', '<b>', '[t](</\t/evil.dev>)', 'https://', '\\<x>'])('no link: %j', (src) => {
+    expect(JSON.stringify(parseInline(src))).not.toContain('"link"');
+  });
+
+  it('***x*** is bold and italic, without stray asterisks', () => {
+    expect(parseInline('***bold italic*** x')).toEqual([
+      { t: 'em', children: [{ t: 'strong', children: [text('bold italic')] }] },
+      text(' x'),
+    ]);
+  });
+});
+
+describe('markdown emphasis, images and entities (task VM-2718)', () => {
+  const show = (nodes: ReturnType<typeof parseInline>): string =>
+    nodes
+      .map((n) => {
+        if (n.t === 'text') return n.text;
+        if (n.t === 'code') return `<code>${n.text}</code>`;
+        if (n.t === 'link') return `<a ${n.href}>${show(n.children)}</a>`;
+        return `<${n.t}>${show(n.children)}</${n.t}>`;
+      })
+      .join('');
+
+  it.each([
+    'Only src/** and docs/** may change, never test/**.',
+    'src/**, docs/** (and test/**)',
+    'src/**/*.ts and test/**/*.ts',
+    '**/*.ts, src/**',
+    '**/dist and src/**, **/node_modules/**',
+    '*.ts, src/*.ts and docs/*',
+    'packages/*/src and packages/*/test',
+    '2*3*4 = 24, 2 * 3 * 4, 2**3**4',
+    'snake_case_name, foo__bar__baz, слово_частина_x',
+    '~/a and ~/b, a ~~ b',
+    'an open **bold and *italic',
+    'R&D &copy; &constructor;',
+  ])('stays as written: %s', (src) => {
+    expect(parseInline(src)).toEqual([{ t: 'text', text: src }]);
+  });
+
+  it.each([
+    ['***Important:*** keep the *old* name.', '<em><strong>Important:</strong></em> keep the <em>old</em> name.'],
+    ['First ***both*** words, then 2*3*4 = 24', 'First <em><strong>both</strong></em> words, then 2*3*4 = 24'],
+    ['**a *b* c** and **a *b***', '<strong>a <em>b</em> c</strong> and <strong>a <em>b</em></strong>'],
+    ['***a** b*', '<em><strong>a</strong> b</em>'],
+    ['**Note:**text (**x**), "**y**".', '<strong>Note:</strong>text (<strong>x</strong>), "<strong>y</strong>".'],
+    ['**src/** may change; **/inbox** too', '<strong>src/</strong> may change; <strong>/inbox</strong> too'],
+    ['**Paths:** src/** and docs/**', '<strong>Paths:</strong> src/** and docs/**'],
+    ['**run `a**b` now**', '<strong>run <code>a**b</code> now</strong>'],
+    ['__a__ _b_ _snake_case_', '<strong>a</strong> <em>b</em> <em>snake_case</em>'],
+    ['**https://e.dev/x**', '<strong><a https://e.dev/x>https://e.dev/x</a></strong>'],
+    ['~~Old~~ a &lt;b&gt; &amp;lt; \\&lt;', '<del>Old</del> a <b> &lt; &lt;'],
+    ['![Checkout page](https://e.dev/c.png).', '<a https://e.dev/c.png>Checkout page</a>.'],
+    ['![](https://e.dev/c.png) ![shot](shots/a.png)', '<a https://e.dev/c.png>https://e.dev/c.png</a> shot'],
+    ['[![CI](https://e.dev/ci.svg)](https://e.dev/ci)', '<a https://e.dev/ci>CI</a>'],
+    ['Look![1]', 'Look![1]'],
+  ])('%s', (src, want) => {
+    expect(show(parseInline(src))).toBe(want);
+  });
+
+  it('many unclosed images do not hang the page', () => {
+    const src = '![a'.repeat(2000); // hangs when the label pattern rescans the text at every image
+    expect(parseInline(src)).toEqual([{ t: 'text', text: src }]);
+  });
+
+  it('escapes decoded entities and strikes text on the page', () => {
+    expect(html('~~a~~ &lt;b&gt;')).toContain('<del>a</del> &lt;b&gt;');
   });
 });

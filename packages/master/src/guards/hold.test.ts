@@ -51,9 +51,10 @@ function setup(overrides: Record<string, unknown> = {}, opts: { mode?: string; a
   } as never) as Run;
   const principal = {
     via: 'token',
-    scope: `run:${run.id}`,
-    grant: { kind: 'run', run: run.id, project: project.id },
-    token: { id: 'tok' },
+    ...(run.mode === 'controller'
+      ? { scope: `controller:${project.id}`, grant: { kind: 'controller', project: project.id } }
+      : { scope: `run:${run.id}`, grant: { kind: 'run', run: run.id, project: project.id } }),
+    token: { id: 'tok', name: `run ${run.id}` },
   } as unknown as Principal;
   const call = (op = 'listTasks', body?: unknown) => {
     try {

@@ -5,7 +5,7 @@ import type { PipelineStep } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { blankDraft, newStep, type Draft } from './model.js';
+import { blankDraft, newStep, parseConditions, parseKv, type Draft } from './model.js';
 import { PipelineEditor } from './PipelineEditor.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -35,6 +35,14 @@ const text = (html: string) =>
     .replace(/&#x27;|&#39;/g, "'")
     .replace(/&quot;/g, '"')
     .replace(/\s+/g, ' ');
+
+describe('pipeline editor triggers', () => {
+  it("says that 'verified' is for tasks with owner review only (VM-2603)", () => {
+    const at = (to: 'verified' | 'done') => text(render({ ...blankDraft(false), triggers: [{ type: 'task', to }] }));
+    expect(at('verified')).toContain('Only tasks with Owner review stop at verified');
+    expect(at('done')).not.toContain('Owner review');
+  });
+});
 
 describe('pipeline editor steps (VM-1192)', () => {
   it('starts with a command step; the agent check is offered apart, after the script targets', () => {
@@ -88,6 +96,13 @@ describe('pipeline editor steps (VM-1192)', () => {
     const d: Draft = { ...blankDraft(false), steps: [build], rollback_steps: [agent] };
     expect(text(render(d))).toContain('+ build.');
   });
+});
+
+it('a git message with several lines is edited in a textarea, which keeps them (VM-2686)', () => {
+  const message = 'Release 1\n\n- first';
+  const git = { action: 'tag', name: 'v1', ref: 'main', message };
+  const html = render({ ...blankDraft(false), steps: [{ name: 'tag', target: { git } } as PipelineStep] });
+  expect(html).toMatch(/<textarea aria-label="Message \(annotated\)"[^>]*>Release 1\n\n- first<\/textarea>/);
 });
 
 describe('on failure choices match what Save accepts (VM-1251)', () => {
@@ -171,10 +186,35 @@ describe('ci trigger (VM-1845)', () => {
   });
 });
 
+describe('webhook trigger (VM-2629)', () => {
+  const html = (pipelineId: string | null, type: 'webhook' | 'manual' = 'webhook') => {
+    const d = blankDraft(false);
+    d.triggers = [type === 'webhook' ? { type, secret: 'HOOK_KEY' } : { type }];
+    return renderToString(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}>
+        <StaticRouter location="/">
+          <PipelineEditor draft={d} onChange={() => undefined} projectId={P} pipelineId={pipelineId} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('shows the address with Copy and how to sign; a new pipeline says when the address comes', () => {
+    const stored = html('01JPIPE0000000000000000001');
+    expect(stored).toMatch(/aria-label="Copy [^"]*\/api\/v1\/pipelines\/01JPIPE0000000000000000001\/hooks"/);
+    expect(stored).toContain('X-VibeMachine-Signature: sha256=');
+    const fresh = html(null);
+    expect(fresh).toContain('once the pipeline is created');
+    expect(fresh).not.toContain('/hooks');
+    expect(html('01JPIPE0000000000000000001', 'manual')).not.toContain('X-VibeMachine-Signature');
+  });
+});
+
 describe('entity links in the editor (VM-2162)', () => {
   it("links a step's node and the secrets page; a node the pickers do not list gets no link", () => {
     const d: Draft = {
       ...blankDraft(false),
+      vars: { REGION: 'eu-west-1' }, // opens Variables and secrets
       steps: [{ name: 'build', target: { node: { node: 'pi5' } }, run: 'make' } as PipelineStep],
     };
     const html = render(d, null, undefined, (c) => {
@@ -184,5 +224,53 @@ describe('entity links in the editor (VM-2162)', () => {
     expect(html).toContain('href="/nodes/N1"');
     expect(html).toContain('href="/settings/secrets"');
     expect(render(d)).not.toContain('href="/nodes/');
+  });
+});
+
+describe('order and folds (VM-2783)', () => {
+  const at = (html: string, title: string) => html.indexOf(`<section aria-label="${title}"`);
+
+  it('the steps come right after the triggers; variables and rules are last', () => {
+    const html = render(blankDraft(false));
+    const order = ['General', 'Triggers', 'Steps', 'Rollback steps', 'Variables and secrets', 'Rules'].map((t) =>
+      at(html, t),
+    );
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it('rules and empty variables are one line; set variables are open', () => {
+    const d = blankDraft(false);
+    const html = render({
+      ...d,
+      rules: { concurrency: 'skip', windows: [{ days: 'daily', from: '08:00', to: '20:00' }] },
+    });
+    expect(text(html)).toContain('Rules: skip, at most 10 per hour, 1 window');
+    expect(text(html)).toContain('Variables and secrets: none');
+    expect(html).not.toContain('aria-label="Conditions"');
+    expect(html).not.toContain('aria-label="Variables"');
+    expect(render({ ...d, vars: { A: '1' } })).toContain('aria-label="Variables"');
+  });
+
+  it('a field a failed save named opens its fold', () => {
+    const html = render(blankDraft(false), null, new Set(['rules.max_per_hour']));
+    expect(html).toContain('aria-label="At most per hour"');
+    expect(text(html)).toContain('skip: a new trigger is ignored while one runs');
+    expect(html).not.toContain('aria-label="Variables"');
+  });
+});
+
+describe('pipeline editor lines (VM-2580)', () => {
+  it('marks a condition or variable line it cannot read, and keeps its text', () => {
+    const html = render({
+      ...blankDraft(false),
+      vars: parseKv('REGION eu-west-1'),
+      rules: { if: parseConditions('data.branch: main') as never },
+    });
+    expect(html).toMatch(/<textarea aria-label="Conditions" aria-invalid="true"[^>]*>data\.branch: main</);
+    expect(html).toMatch(/<textarea aria-label="Variables" aria-invalid="true"[^>]*>REGION eu-west-1</);
+    expect(text(html)).toContain('Line 1: write path = value');
+    expect(text(html)).toContain('Line 1: write KEY=value');
+    expect(render(blankDraft(false))).not.toContain('aria-invalid="true"');
   });
 });

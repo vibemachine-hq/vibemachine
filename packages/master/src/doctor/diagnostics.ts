@@ -18,6 +18,7 @@ import {
   type ActivityEvent,
   type DiagnoseRequest,
   type DiagnoseResult,
+  nodeDockerState,
   type DiagnosticsInspectResult,
   type DoctorCheck,
   type DoctorReport,
@@ -35,6 +36,7 @@ import {
 } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import { commandDangers, commandText, mutatesMachine } from '../nodes/provision-guard.js';
+import { normalArch } from '../nodes/node-image.js';
 import { nodeNameOf } from '../nodes/provision-sessions.js';
 import { describeCommand } from '../nodes/probes.js';
 import { checkKey } from './service.js';
@@ -77,14 +79,77 @@ export interface DiagnosticsServiceOptions {
   say?: (text: string, actor: string) => Promise<Run>;
 }
 
-/** The connected probe on a node's machine: same name, node name derived from it, or same hostname. */
-export function probeOfNode(all: readonly Probe[], node: Pick<Node, 'name'>): Probe | undefined {
-  const probes = all.filter((p) => p.status === 'connected');
-  return (
-    probes.find((p) => p.name === node.name) ??
-    probes.find((p) => nodeNameOf(p.name) === node.name) ??
-    probes.find((p) => p.hostname === node.name || p.inventory?.hostname === node.name)
+type ProbeNode = Pick<Node, 'id' | 'name' | 'arch' | 'status' | 'last_heartbeat'>;
+
+/** Interfaces and addresses that are alike on many machines: container and VM bridges, link-local, QEMU's user NAT. */
+const SHARED_IFACE = /^(lo|docker|br-|veth|virbr|vnet|cni|flannel|podman|lxc|lxd)/;
+const SHARED_ADDRESS = /^(127\.|169\.254\.|10\.0\.2\.15$|::1$|fe80:)/i;
+
+/** Whether the probe's machine has a network address the node reports now: the evidence that both are one machine. */
+function sharesAddress(probe: Probe, node: ProbeNode): boolean {
+  const own = new Set(
+    (node.last_heartbeat?.system?.network?.addresses ?? [])
+      .filter((a) => !SHARED_IFACE.test(a.iface) && !SHARED_ADDRESS.test(a.address))
+      .map((a) => a.address.toLowerCase()),
   );
+  return (probe.inventory?.network ?? []).some(
+    (n) => !SHARED_IFACE.test(n.name) && n.addresses.some((a) => own.has(a.toLowerCase())),
+  );
+}
+
+/** A probe session that lives for one call (diagnostics, an update plan, a removal), not a machine's setup. */
+const isCallSession = (id: string) => /^(diag|update|remove)-/.test(id);
+
+/**
+ * Why a probe with the node's host name is not taken for the one on its machine; null = it is on that machine: nothing
+ * speaks against it and it has an address of the connected node (an offline node's may belong to another machine now).
+ */
+function notItsProbe(probe: Probe, node: ProbeNode, namesakes: number, nodes: readonly ProbeNode[]): string | null {
+  const others = nodes.filter((n) => n.id !== node.id);
+  const other = others.find((n) => n.name === probe.name || n.name === nodeNameOf(probe.name));
+  if (other) return `it is named like node ${other.name}`;
+  if (probe.test_machine) return "it runs in a run's test machine";
+  if (probe.sessions.some((s) => !isCallSession(s))) return 'a machine is being set up through it';
+  if (node.arch && normalArch(node.arch) !== normalArch(probe.arch)) {
+    return `its machine is ${probe.arch}, the node ${normalArch(node.arch)}`;
+  }
+  if (namesakes > 1) return 'several connected probes have this host name';
+  const twin = others.find((n) => n.last_heartbeat?.system?.hostname === node.name);
+  if (twin) return `node ${twin.name} has this host name too`;
+  if (node.status === 'unreachable') return 'the node is not connected, so nothing shows that it is the same machine';
+  if (!sharesAddress(probe, node)) return "it has none of the node's network addresses";
+  return null;
+}
+
+/**
+ * The connected probe on a node's machine: same name, or a node name derived from it. The host name is only a last
+ * hint, as machines share default ones (`raspberrypi`) and a joined node has no probe of its own any more: such a probe
+ * is taken only with evidence that it is the same machine ({@link notItsProbe}), else named in `skipped` (VM-2437), for
+ * {@link skippedNote}.
+ */
+export function probeOfNode(
+  all: readonly Probe[],
+  node: ProbeNode,
+  nodes: readonly ProbeNode[],
+): { probe?: Probe; skipped: { name: string; why: string }[] } {
+  const probes = all.filter((p) => p.status === 'connected');
+  const named = probes.find((p) => p.name === node.name) ?? probes.find((p) => nodeNameOf(p.name) === node.name);
+  if (named) return { probe: named, skipped: [] };
+  const namesakes = probes.filter((p) => p.hostname === node.name || p.inventory?.hostname === node.name);
+  const skipped: { name: string; why: string }[] = [];
+  for (const probe of namesakes) {
+    const why = notItsProbe(probe, node, namesakes.length, nodes);
+    if (!why) return { probe, skipped: [] };
+    skipped.push({ name: probe.name, why });
+  }
+  return { skipped };
+}
+
+/** What a `no_probe` answer says about the probes that were not taken; empty without any. */
+export function skippedNote(skipped: readonly { name: string; why: string }[]): string {
+  if (!skipped.length) return '';
+  const list = skipped.map((s) => `"${cut(s.name, 80)}" (${s.why})`).join(', ');
+  return `; not taken although its host name is the same: probe ${list}`;
 }
 
 /**
@@ -211,7 +276,9 @@ export class DiagnosticsService {
     ];
     if (hb) {
       const facts = [
-        hb.docker_ok === false ? 'Docker NOT running' : hb.docker_ok ? 'Docker ok' : null,
+        { ok: 'Docker ok', down: 'Docker NOT running', host_only: 'no Docker (host runtime only)', unknown: null }[
+          nodeDockerState(node)
+        ],
         hb.disk ? `disk ${hb.disk.free_mb} of ${hb.disk.total_mb} MB free` : null,
         hb.ram ? `RAM ${hb.ram.free_mb} of ${hb.ram.total_mb} MB free` : null,
         hb.temperature != null ? `${hb.temperature} °C` : null,
@@ -219,7 +286,7 @@ export class DiagnosticsService {
       ].filter(Boolean);
       if (facts.length) out.push(`- ${facts.join(', ')}`);
     }
-    const probe = this.probeOf(node);
+    const { probe } = this.probeOf(node);
     out.push(
       probe
         ? `- Probe on the machine: "${probe.name}" (${probe.status}) — inspect and fix through it.`
@@ -249,8 +316,8 @@ export class DiagnosticsService {
 
   // ── Probe access ──────────────────────────────────────────────────────
 
-  private probeOf(node: Node): Probe | undefined {
-    return probeOfNode(this.opts.probes?.list() ?? [], node);
+  private probeOf(node: Node) {
+    return probeOfNode(this.opts.probes?.list() ?? [], node, this.opts.nodes.list());
   }
 
   private target(t: { node?: string | undefined; probe?: string | undefined }): Probe {
@@ -263,13 +330,13 @@ export class DiagnosticsService {
       return p;
     }
     const node = this.node(t.node!);
-    const p = this.probeOf(node);
+    const { probe: p, skipped } = this.probeOf(node);
     if (!p) {
       throw new HttpError(
         409,
         'conflict',
-        `no connected probe on ${node.name}'s machine: root commands and fixes need one — ask the owner to run the bootstrap line there (Nodes → Add machine), or give --probe; reading works without it (vibem diag inspect --node ${node.name}, read-only via the node)`,
-        { reason: 'no_probe', node: node.name },
+        `no connected probe on ${node.name}'s machine: root commands and fixes need one — ask the owner to run the bootstrap line there (Nodes → Add machine), or give --probe; reading works without it (vibem diag inspect --node ${node.name}, read-only via the node)${skippedNote(skipped)}`,
+        { reason: 'no_probe', node: node.name, ...(skipped.length ? { skipped_probes: skipped } : {}) },
       );
     }
     return p;
@@ -300,7 +367,7 @@ export class DiagnosticsService {
     }
     if (req.node && !req.probe && req.via !== 'probe') {
       const node = this.node(req.node);
-      const probe = req.via === 'node' ? undefined : this.probeOf(node);
+      const probe = req.via === 'node' ? undefined : this.probeOf(node).probe;
       if (!probe) {
         if (!this.opts.nodeInspect) {
           if (req.via === 'node') throw new HttpError(503, 'unavailable', 'this master cannot inspect through nodes');

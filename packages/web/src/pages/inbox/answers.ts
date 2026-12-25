@@ -4,7 +4,6 @@
  * the card, the keyboard handler and the tests share them.
  */
 import { isNegativeOption, type InboxItem, type UiMode } from '@vibem/shared';
-import { plainTerm } from '../../ui/simple.js';
 import { inText } from './grouping.js';
 
 /** How long an answer is held before it is sent (design VM-928, open question 3: undo = delayed send). */
@@ -33,6 +32,7 @@ export interface AnswerControl {
   plain: string;
   hint: string | null;
   tone: 'option' | 'positive' | 'negative';
+  /** "A", "B", …; empty for a lone option ("A OK" read like a typo). */
   letter: string;
   recommended: boolean;
   /** The default, marked apart only when the recommendation is another option. */
@@ -82,7 +82,7 @@ export function cardControls(item: ControlsItem): CardControls {
       plain: o.label,
       hint: o.description ?? null,
       tone,
-      letter: letterOf(i),
+      letter: item.options.length > 1 ? letterOf(i) : '',
       recommended: !twoWay && o.key === recommended,
       isDefault: !twoWay && o.key === item.default_option && o.key !== recommended,
     };
@@ -94,7 +94,7 @@ export function cardControls(item: ControlsItem): CardControls {
 export function answerLabel(controls: CardControls, key: string): string {
   const c = controls.controls.find((x) => x.key === key);
   if (!c) return key;
-  return controls.layout === 'options' ? `${c.letter} · ${c.plain}` : c.plain;
+  return controls.layout === 'options' && c.letter ? `${c.letter} · ${c.plain}` : c.plain;
 }
 
 /** Answers to these by keyboard need the key twice: nothing confirms them otherwise (design VM-928). */
@@ -106,16 +106,12 @@ export interface AutoAnswerHint {
   text: string;
   /** Under an hour: yellow and bold. */
   soon: boolean;
-  /**
-   * A rule, the same on every card of its kind ("Approvals never auto-answer", "No default · waits for you"), not a
-   * deadline: simple mode shows it on demand, as the clock's tooltip (VM-2202).
-   */
-  rule?: true;
 }
 
 /**
- * The foot line of a card: what applies on its own and when ("default A · auto-answers in 38 min"). Simple mode
- * (VM-2202) words it plainly: "OK'd automatically in …", "suggested A · …", "Waits for you".
+ * The foot line of a card: what applies on its own and when ("A · auto-answers in 38 min"; the letter says which,
+ * the option itself carries "Recommended" or "default", VM-2759). Simple mode (VM-2202) words the rest plainly:
+ * "OK'd automatically in …", and "Waits for you" on every card that has no deadline, approvals among them (VM-2507).
  */
 export function autoAnswerHint(
   item: Pick<InboxItem, 'status' | 'type' | 'options' | 'default_option' | 'auto_resolve_at'>,
@@ -124,12 +120,14 @@ export function autoAnswerHint(
 ): AutoAnswerHint | null {
   const simple = mode === 'simple';
   if (item.status !== 'open') return null;
-  if (item.type === 'approval') return { text: 'Approvals never auto-answer', soon: false, rule: true };
+  if (item.type === 'approval') {
+    return { text: simple ? 'Waits for you' : 'Approvals never auto-answer', soon: false };
+  }
   if (item.type === 'owner_task') return null;
   const at = item.auto_resolve_at;
   if (!at) {
     return item.options.length && !item.default_option
-      ? { text: simple ? 'Waits for you' : 'No default · waits for you', soon: false, rule: true }
+      ? { text: simple ? 'Waits for you' : 'No default · waits for you', soon: false }
       : null;
   }
   const soon = Date.parse(at) - now < 3_600_000;
@@ -138,7 +136,8 @@ export function autoAnswerHint(
   }
   const i = item.options.findIndex((o) => o.key === item.default_option);
   if (i < 0) return { text: `resolves itself in ${inText(at, now)}`, soon };
-  return { text: `${plainTerm('default', mode)} ${letterOf(i)} · auto-answers in ${inText(at, now)}`, soon };
+  const which = item.options.length > 1 ? `${letterOf(i)} · ` : '';
+  return { text: `${which}auto-answers in ${inText(at, now)}`, soon };
 }
 
 /** Whether a key press should be left to the page (a text field, a dialog, a modifier). */

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { lstat, mkdtemp, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -428,6 +428,41 @@ describe('AccountLocks: a restarted node process with the same pid (VM-2034)', (
     expect(await a.tryAcquire('ACC9', 'login-x')).toBe(true);
     expect(await b.tryAcquire('ACC9', 'login-y')).toBe(false);
     expect(await b.holds('ACC9', 'login-x')).toBe(true);
+  });
+});
+
+// VM-2383 (found by VM-2222): after a reboot another process may have the pid of the old node process.
+describe('AccountLocks: another process has the pid of the old node process (VM-2383)', () => {
+  let other: ChildProcess;
+  beforeEach(() => {
+    other = spawn('sleep', ['60'], { stdio: 'ignore' });
+  });
+  afterEach(() => {
+    other.kill('SIGKILL');
+  });
+  /** The session lease an old node process wrote. */
+  async function lease(pid: number, ageMs: number, more: object = {}) {
+    const dir = join(data.path('locks'), 'acc1.shared');
+    await mkdir(dir, { recursive: true });
+    const at = new Date(Date.now() - ageMs).toISOString();
+    await writeFile(join(dir, 'run1.json'), JSON.stringify({ holder: 'run1', pid, at, incarnation: 'old', ...more }));
+    return new AccountLocks(data.path('locks'));
+  }
+
+  it('a device login gets the account from a lease older than the process', async () => {
+    expect(await (await lease(other.pid!, 2 * 3_600_000)).tryAcquire('acc1', 'login-1')).toBe(true);
+  });
+
+  it('a lease from another boot is stale at any time', async () => {
+    const locks = await lease(other.pid!, 0, { boot_id: 'before-the-power-cut' });
+    // Only where the system has a boot id (Linux).
+    expect(await locks.tryAcquire('acc1', 'login-1')).toBe(process.platform === 'linux');
+  });
+
+  it("another live node process keeps its locks; they carry the process's identity", async () => {
+    const theirs = new AccountLocks(data.path('locks'), { pid: other.pid! });
+    expect(await theirs.tryAcquireShared('acc1', 'run1')).toBe(true);
+    expect(await new AccountLocks(data.path('locks')).tryAcquire('acc1', 'login-1')).toBe(false);
   });
 });
 

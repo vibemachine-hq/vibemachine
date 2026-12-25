@@ -21,16 +21,29 @@ import type {
 import { ArrowLeft, ExternalLink, ShieldAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api, ApiError, errorMessage, isNotFound } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { Composer } from '../../ui/Composer.js';
-import { useDraft } from '../../ui/drafts.js';
+import { draftSent, useDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
-import { Card, CardHeader, ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  ErrorLine,
+  LoadError,
+  Note,
+  Pill,
+  RefreshError,
+  type Tone,
+  QueryLoadError,
+  QueryRefreshError,
+} from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
-import { Button, Dialog } from '../controls.js';
+import { Button, ConfirmDialog, Dialog } from '../controls.js';
+import { INPUT_FIT } from '../../ui/fields.js';
+import { ExpertOnly } from '../../ui/simple.js';
 
 export const PROVISION_KEYS = {
   sessions: ['provisions', 'list'] as const,
@@ -189,92 +202,124 @@ export function ProvisionsCard() {
   const [removing, setRemoving] = useState<Probe | null>(null);
   const clear = useMutation({
     mutationFn: () => api.ops.clearProvisions({ body: {} }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setClearing(false);
+      invalidate();
+    },
   });
-  if (probes.error) return <Note tone="red">{errorMessage(probes.error)}</Note>;
+  const [clearing, setClearing] = useState(false);
+  // A failed refresh keeps the last list, with its open dialog (VM-2568).
+  if (probes.error && !probes.data) return <QueryLoadError what="the machines being added" q={probes} />;
   const list = probes.data ?? [];
-  if (list.length === 0) return null;
   const latest = (probeId: string) => (sessions.data ?? []).find((s) => s.probe_id === probeId);
   const clearable = (sessions.data ?? []).filter((s) => s.status === 'cancelled' || s.status === 'failed').length;
   return (
-    <Card>
-      <CardHeader
-        title="Machines being added"
-        right={
-          <span className="flex items-center gap-3">
-            {clearable ? (
-              <button
-                type="button"
-                className="text-[12px] text-ac hover:underline disabled:opacity-50"
-                disabled={clear.isPending}
-                onClick={() => clear.mutate()}
-                title="Delete the cancelled and failed provisioning sessions"
-              >
-                Clear {clearable} ended
-              </button>
-            ) : null}
-            <span className="font-mono">{list.length}</span>
-          </span>
-        }
-      />
-      {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
-      {clear.error ? <Note tone="red">{errorMessage(clear.error)}</Note> : null}
+    <>
+      {/* Outside the card: its answer says what was done on the machine, also when that was the last one (VM-2719). */}
       {removing ? <RemoveMachineDialog probe={removing} onClose={() => setRemoving(null)} /> : null}
-      <ul className="divide-y divide-bd">
-        {list.map((p) => {
-          const s = latest(p.id);
-          const active = s && !ENDED.has(s.status);
-          return (
-            <li
-              key={p.id}
-              {...(s ? rowProps() : {})}
-              className={`${s ? ROW : ''} flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]`}
-            >
-              {/* At least ~14rem for the name: on a phone the session link and button wrap below it (task 516); at
-                  most 24rem on wide screens so the pills stay next to the name, actions on the right (VM-703). */}
-              <div className="min-w-[min(100%,14rem)] flex-1 md:max-w-[24rem]">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="min-w-0 truncate font-[600]">{p.name}</span>
-                  <Pill tone={p.status === 'connected' ? 'green' : 'red'}>
-                    {p.status === 'connected' ? 'online' : 'offline'}
-                  </Pill>
-                </div>
-                <div className="truncate text-[12px] text-tx3">
-                  {p.inventory ? hardwareLine(p.inventory) : `${p.os} · ${p.arch}`} · {p.hostname}
-                </div>
-              </div>
-              {s ? (
-                <RowLink
-                  to={`/nodes/provisions/${s.id}`}
-                  className="flex items-center gap-2 text-[12px] text-tx2 hover:text-tx"
-                  aria-label={`Provisioning session of ${p.name}`}
-                >
-                  <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
-                  <AgentPill session={s} />
-                  {s.plan ? <span className="font-mono">{stepProgress(s.plan.steps)}</span> : null}
-                  <span className="text-blue">Open</span>
-                </RowLink>
-              ) : null}
-              <span className="ml-auto flex flex-wrap items-center gap-2">
-                {!active ? (
-                  <Button
-                    kind={s ? 'secondary' : 'primary'}
-                    disabled={start.isPending || p.status !== 'connected'}
-                    title={p.status !== 'connected' ? 'The probe is offline' : undefined}
-                    onClick={() => start.mutate(p.id)}
+      {list.length === 0 ? null : (
+        <Card>
+          <CardHeader
+            title="Machines being added"
+            right={
+              <span className="flex items-center gap-3">
+                {clearable ? (
+                  <button
+                    type="button"
+                    className="text-[12px] text-blue hover:underline disabled:opacity-50"
+                    onClick={() => {
+                      clear.reset();
+                      setClearing(true);
+                    }}
+                    title="Delete the cancelled and failed provisioning sessions"
                   >
-                    {s ? 'Provision again' : 'Start provisioning'}
-                  </Button>
+                    Clear {clearable} ended
+                  </button>
                 ) : null}
-                <Button onClick={() => setRemoving(p)} label={`Remove ${p.name}`}>
-                  Remove…
-                </Button>
+                <span className="font-mono">{list.length}</span>
               </span>
-            </li>
-          );
-        })}
-      </ul>
-    </Card>
+            }
+          />
+          <QueryRefreshError what="the machines being added" q={probes} />
+          {sessions.error && !sessions.data ? (
+            <LoadError
+              what="the provisioning sessions"
+              error={sessions.error}
+              retrying={sessions.isFetching}
+              onRetry={() => void sessions.refetch()}
+            />
+          ) : null}
+          {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
+          {clearing ? (
+            <ConfirmDialog
+              title="Delete ended sessions?"
+              action="Delete"
+              pending={clear.isPending}
+              error={clear.error}
+              onConfirm={() => clear.mutate()}
+              onClose={() => setClearing(false)}
+            >
+              {`The records of ${clearable === 1 ? '1 cancelled or failed provisioning session' : `${clearable} cancelled and failed provisioning sessions`} are deleted for good, with their plans and reports.`}
+            </ConfirmDialog>
+          ) : null}
+          <ul className="divide-y divide-bd">
+            {list.map((p) => {
+              const s = latest(p.id);
+              const active = s && !ENDED.has(s.status);
+              return (
+                <li
+                  key={p.id}
+                  {...(s ? rowProps() : {})}
+                  className={`${s ? ROW : ''} flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]`}
+                >
+                  {/* At least ~14rem for the name: on a phone the session link and button wrap below it (task 516); at
+                  most 24rem on wide screens so the pills stay next to the name, actions on the right (VM-703). */}
+                  <div className="min-w-[min(100%,14rem)] flex-1 md:max-w-[24rem]">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 truncate font-[600]">{p.name}</span>
+                      <Pill tone={p.status === 'connected' ? 'green' : 'red'}>
+                        {p.status === 'connected' ? 'online' : 'offline'}
+                      </Pill>
+                    </div>
+                    <div className="truncate text-[12px] text-tx3">
+                      {p.inventory ? hardwareLine(p.inventory) : `${p.os} · ${p.arch}`} · {p.hostname}
+                    </div>
+                  </div>
+                  {s ? (
+                    <RowLink
+                      to={`/nodes/provisions/${s.id}`}
+                      className="flex items-center gap-2 text-[12px] text-tx2 hover:text-tx"
+                      aria-label={`Provisioning session of ${p.name}`}
+                    >
+                      <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
+                      <AgentPill session={s} />
+                      {s.plan ? <span className="font-mono">{stepProgress(s.plan.steps)}</span> : null}
+                      <span className="text-blue">Open</span>
+                    </RowLink>
+                  ) : null}
+                  <span className="ml-auto flex flex-wrap items-center gap-2">
+                    {/* Sessions not read (VM-2628): there may be one already, so none is offered. */}
+                    {!active && sessions.data ? (
+                      <Button
+                        kind={s ? 'secondary' : 'primary'}
+                        disabled={start.isPending || p.status !== 'connected'}
+                        title={p.status !== 'connected' ? 'The probe is offline' : undefined}
+                        onClick={() => start.mutate(p.id)}
+                      >
+                        {s ? 'Provision again' : 'Start provisioning'}
+                      </Button>
+                    ) : null}
+                    <Button onClick={() => setRemoving(p)} label={`Remove ${p.name}`}>
+                      Remove…
+                    </Button>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+    </>
   );
 }
 
@@ -364,8 +409,9 @@ function RemoveMachineDialog({ probe, onClose }: { probe: Probe; onClose: () => 
             <input
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
+              data-discard-ok
               aria-label="Machine name to confirm"
-              className="h-10 rounded-md border border-bd bg-bg px-3 text-[13px] text-tx"
+              className={INPUT_FIT}
             />
           </label>
           {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}
@@ -380,11 +426,12 @@ function RemoveMachineDialog({ probe, onClose }: { probe: Probe; onClose: () => 
 export function ProvisionDetail() {
   const { id = '' } = useParams();
   const q = useSession(id);
-  if (q.error) {
+  // A failed refresh keeps the page, with its open dialogs (VM-2568); only a deleted session (404) replaces it.
+  if (q.error && (!q.data || isNotFound(q.error))) {
     return (
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
         <BackLink />
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the session" q={q} />
       </div>
     );
   }
@@ -393,6 +440,7 @@ export function ProvisionDetail() {
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       <BackLink />
+      <RefreshError what="this session" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
       <Header session={s} />
       {s.error ? <ErrorCard session={s} /> : null}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -437,14 +485,16 @@ function AgentMessageBox({
   inline?: boolean;
 }) {
   const qc = useQueryClient();
-  const [text, setText] = useDraft(`provision:${s.id}`);
-  const att = useComposerAttachments(`provision:${s.id}`);
+  const target = `provision:${s.id}`;
+  const [text, setText] = useDraft(target);
+  const att = useComposerAttachments(target);
   const say = useMutation({
-    mutationFn: (body: { text: string; attachments?: MessageAttachment[] }) =>
-      api.ops.inputRun({ params: { id: runId }, body }),
+    mutationFn: async (body: { text: string; attachments?: MessageAttachment[] }) => {
+      const files = att.ids();
+      await api.ops.inputRun({ params: { id: runId }, body });
+      void draftSent(target, { text: body.text, files });
+    },
     onSuccess: () => {
-      setText('');
-      att.clear();
       void qc.invalidateQueries({ queryKey: PROVISION_KEYS.detail(s.id) });
     },
   });
@@ -494,7 +544,7 @@ export function ProvisionInboxLink({
     <div className="flex flex-col gap-2">
       <Link
         to={`/nodes/provisions/${s.id}`}
-        className="inline-flex min-w-0 items-center gap-1.5 self-start text-[13px] font-[600] break-words text-ac hover:underline"
+        className="inline-flex min-w-0 items-center gap-1.5 self-start text-[13px] font-[600] break-words text-blue hover:underline"
       >
         <ExternalLink size={14} aria-hidden="true" className="shrink-0" />
         {`Open the session page: ${s.probe_name}`}
@@ -527,8 +577,16 @@ function AfterJoinCard({ session: s }: { session: ProvisionSessionDetail }) {
         <div className="flex flex-col gap-1 border-t border-bd px-4 py-3 text-[12px] text-tx2">
           {s.recipe_runbook_id ? (
             <p className="break-words">
-              Node recipe saved — re-apply it to a similar machine from a new provisioning session:{' '}
-              <span className="font-mono">{`vibem runbook run ${s.recipe_runbook_id} --input session=<id>`}</span>
+              Node recipe saved. For a similar machine, start Add node, then ask the{' '}
+              <Link to="/controller" className="text-blue hover:underline">
+                Controller
+              </Link>{' '}
+              to apply the recipe in its session.
+              <ExpertOnly>
+                {' '}
+                Or run{' '}
+                <span className="font-mono">{`vibem runbook run ${s.recipe_runbook_id} --input session=<id>`}</span>
+              </ExpertOnly>
             </p>
           ) : null}
           {s.probe_removed_at ? <p>The probe was removed {ago(s.probe_removed_at)}.</p> : null}
@@ -558,6 +616,7 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
   });
   // An ended session's record goes (task VM-182); back to the Nodes page.
   const navigate = useNavigate();
+  const [deleting, setDeleting] = useState(false);
   const del = useMutation({
     mutationFn: () => api.ops.deleteProvision({ params: { id: s.id } }),
     onSuccess: () => {
@@ -576,7 +635,7 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
         <Pill tone={s.probe_connected ? 'green' : 'red'}>{s.probe_connected ? 'probe online' : 'probe offline'}</Pill>
       )}
       {s.node_id ? (
-        <Link to={`/nodes/${s.node_id}`} className="text-[13px] text-ac">
+        <Link to={`/nodes/${s.node_id}`} className="text-[13px] text-blue hover:underline">
           node {s.node_name ?? s.node_id}
         </Link>
       ) : null}
@@ -589,12 +648,31 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
         </div>
       ) : (
         <div className="ml-auto">
-          <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate()}>
+          <Button
+            kind="danger"
+            onClick={() => {
+              del.reset();
+              setDeleting(true);
+            }}
+          >
             Delete
           </Button>
         </div>
       )}
-      {del.error ? <Note tone="red">{errorMessage(del.error)}</Note> : null}
+      {deleting ? (
+        <ConfirmDialog
+          title="Delete provisioning session?"
+          action="Delete"
+          pending={del.isPending}
+          error={del.error}
+          onConfirm={() => del.mutate()}
+          onClose={() => setDeleting(false)}
+        >
+          {'The record of provisioning '}
+          <b className="text-tx">{s.probe_name}</b>
+          {`, started ${ago(s.created_at)}, is deleted for good, with its plan and report. The machine itself is not touched.`}
+        </ConfirmDialog>
+      ) : null}
       {confirm ? (
         <Dialog
           title="Cancel provisioning?"
@@ -668,22 +746,51 @@ function DangerPills({ step }: { step: ProvisionStep }) {
   );
 }
 
+/** The master refused an approval because the plan was revised meanwhile. */
+const planChanged = (err: unknown): boolean =>
+  err instanceof ApiError && (err.details as { reason?: unknown } | undefined)?.reason === 'plan_changed';
+
+/** Shown in place of an approval whose plan was revised while its dialog was open: nothing of it is approved. */
+function PlanChangedDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Dialog
+      title="The plan changed"
+      onClose={onClose}
+      actions={
+        <Button kind="primary" onClick={onClose}>
+          Read the new plan
+        </Button>
+      }
+    >
+      <p role="alert" className="text-[13px] text-tx2">
+        The agent revised the plan while this dialog was open. Nothing was approved and no step is ticked: read the plan
+        again, then approve it.
+      </p>
+    </Dialog>
+  );
+}
+
 function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
   const invalidate = useInvalidate();
   const [approving, setApproving] = useState(false);
   const [rejecting, setRejecting] = useState(false);
-  const [confirmStep, setConfirmStep] = useState<ProvisionStep | null>(null);
+  // A step's dialog belongs to the plan revision it was opened from: the same id may name another step after it.
+  const [confirmStep, setConfirmStep] = useState<{ step: ProvisionStep; revision?: number } | null>(null);
   // Retry a failed step / reopen a done one (tasks VM-204, VM-294): the owner's call, the agent runs it again.
-  const [retrying, setRetrying] = useState<ProvisionStep | null>(null);
+  const [retry, setRetry] = useState<{ step: ProvisionStep; revision?: number } | null>(null);
   const retryStep = useMutation({
     mutationFn: (stepId: string) => api.ops.retryProvisionStep({ params: { id: s.id, step: stepId } }),
     onSuccess: () => {
       invalidate();
-      setRetrying(null);
+      setRetry(null);
     },
   });
   const approveStep = useMutation({
-    mutationFn: (stepId: string) => api.ops.approveProvision({ params: { id: s.id }, body: { steps: [stepId] } }),
+    mutationFn: ({ step, revision }: { step: ProvisionStep; revision?: number }) =>
+      api.ops.approveProvision({ params: { id: s.id }, body: { steps: [step.id], plan_revision: revision } }),
+    onError: (err) => {
+      if (planChanged(err)) invalidate();
+    },
     onSuccess: () => {
       invalidate();
       setConfirmStep(null);
@@ -706,6 +813,10 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
   const plan = s.plan;
   const waiting = s.status === 'awaiting_approval';
   const executing = s.status === 'executing' || s.status === 'joining';
+  const stepPlanChanged =
+    confirmStep !== null && (confirmStep.revision !== plan.revision || planChanged(approveStep.error));
+  const retryPlanChanged = retry !== null && retry.revision !== plan.revision;
+  const retrying = retry?.step;
   const kept = keptSteps(s.status, plan.steps);
   const revised = kept.size > 0;
   const stepItem = (step: ProvisionStep) => (
@@ -754,7 +865,7 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
             disabled={approveStep.isPending}
             onClick={() => {
               approveStep.reset();
-              setConfirmStep(step);
+              setConfirmStep({ step, revision: plan.revision });
             }}
             label={`Approve step ${step.id}`}
           >
@@ -774,7 +885,7 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
             disabled={retryStep.isPending}
             onClick={() => {
               retryStep.reset();
-              setRetrying(step);
+              setRetry({ step, revision: plan.revision });
             }}
             label={`${step.status === 'failed' ? 'Retry' : 'Reopen'} step ${step.id}`}
           >
@@ -830,46 +941,48 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
           </ol>
         </>
       ) : null}
-      {confirmStep ? (
+      {stepPlanChanged ? <PlanChangedDialog onClose={() => setConfirmStep(null)} /> : null}
+      {retryPlanChanged ? <PlanChangedDialog onClose={() => setRetry(null)} /> : null}
+      {confirmStep && !stepPlanChanged ? (
         <Dialog
-          title={`Approve step ${confirmStep.id}`}
+          title={`Approve step ${confirmStep.step.id}`}
           onClose={() => setConfirmStep(null)}
           actions={
             <>
               <Button onClick={() => setConfirmStep(null)}>Back</Button>
-              <Button kind="danger" disabled={approveStep.isPending} onClick={() => approveStep.mutate(confirmStep.id)}>
+              <Button kind="danger" disabled={approveStep.isPending} onClick={() => approveStep.mutate(confirmStep)}>
                 Approve step
               </Button>
             </>
           }
         >
-          <p className="break-words text-[13px] font-[600]">{confirmStep.title}</p>
+          <p className="break-words text-[13px] font-[600]">{confirmStep.step.title}</p>
           <p className="mt-2 flex items-start gap-2 text-[13px] text-tx2">
             <ShieldAlert size={16} className="mt-0.5 shrink-0 text-red" aria-hidden />
             <span>
               This step touches{' '}
-              <span className="text-red">{confirmStep.danger.map((d) => DANGER_LABEL[d]).join(', ')}</span>. The agent
-              runs its commands as soon as you approve it.
+              <span className="text-red">{confirmStep.step.danger.map((d) => DANGER_LABEL[d]).join(', ')}</span>. The
+              agent runs its commands as soon as you approve it.
             </span>
           </p>
           <dl className="mt-2 grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
             <dt className="text-tx3">Changes</dt>
-            <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{confirmStep.changes}</dd>
+            <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{confirmStep.step.changes}</dd>
             <dt className="text-tx3">Rollback</dt>
             <dd className="min-w-0 whitespace-pre-wrap break-words font-mono text-tx2">
-              {confirmStep.rollback || 'none given'}
+              {confirmStep.step.rollback || 'none given'}
             </dd>
           </dl>
           {approveStep.error ? <Note tone="red">{errorMessage(approveStep.error)}</Note> : null}
         </Dialog>
       ) : null}
-      {retrying ? (
+      {retrying && !retryPlanChanged ? (
         <Dialog
           title={`${retrying.status === 'failed' ? 'Retry' : 'Reopen'} step ${retrying.id}`}
-          onClose={() => setRetrying(null)}
+          onClose={() => setRetry(null)}
           actions={
             <>
-              <Button onClick={() => setRetrying(null)}>Back</Button>
+              <Button onClick={() => setRetry(null)}>Back</Button>
               <Button
                 kind={retrying.danger.length ? 'danger' : 'primary'}
                 disabled={retryStep.isPending}
@@ -913,13 +1026,20 @@ function ApproveDialog({ session: s, onClose }: { session: ProvisionSessionDetai
   const dangerous = pendingDangerous(s.plan?.steps ?? []);
   const kept = keptSteps(s.status, s.plan?.steps ?? []);
   const [picked, setPicked] = useState<string[]>([]);
+  // The approval is for the plan this dialog was opened on.
+  const [revision] = useState(s.plan?.revision);
   const approve = useMutation({
-    mutationFn: () => api.ops.approveProvision({ params: { id: s.id }, body: { steps: picked } }),
+    mutationFn: () =>
+      api.ops.approveProvision({ params: { id: s.id }, body: { steps: picked, plan_revision: revision } }),
+    onError: (err) => {
+      if (planChanged(err)) invalidate();
+    },
     onSuccess: () => {
       invalidate();
       onClose();
     },
   });
+  if (s.plan?.revision !== revision || planChanged(approve.error)) return <PlanChangedDialog onClose={onClose} />;
   return (
     <Dialog
       title={kept.size ? 'Approve the revised plan' : 'Approve the plan'}

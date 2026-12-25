@@ -10,9 +10,12 @@ import { Send } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import type { ConnectionResult } from '../../ui/connectionTest.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { ConnectionResultView } from '../../ui/TestConnection.js';
 import { Button, Dialog } from '../controls.js';
-import { NOTIFY_LABELS } from '../settings/NotificationsSettings.js';
+import { useKitMode } from '../../ui/simple.js';
+import { notifyLabel } from '../settings/NotificationsSettings.js';
 import { ROUTE_AFTER_ADD, routeToPatch } from './model.js';
 
 /** The effective global config, as the Integrations tab reads it (one cache entry). */
@@ -20,8 +23,20 @@ export const EFFECTIVE_CONFIG_KEY = ['config', 'effective'] as const;
 
 type Routes = Record<string, string[]>;
 
-export function RouteAfterAdd({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
+export function RouteAfterAdd({
+  id,
+  name,
+  result,
+  onClose,
+}: {
+  id: string;
+  name: string;
+  /** The test of the stored channel: shown unless it passed. */
+  result?: ConnectionResult;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
+  const mode = useKitMode();
   const config = useQuery({
     queryKey: EFFECTIVE_CONFIG_KEY,
     queryFn: () => api.ops.getConfig({ query: { effective: true } as never }) as Promise<ConfigDocument>,
@@ -69,6 +84,14 @@ export function RouteAfterAdd({ id, name, onClose }: { id: string; name: string;
       }
     >
       <div className="flex flex-col gap-3 text-[13px] text-tx2" data-testid="route-after-add">
+        {result && !result.ok ? (
+          <div className="flex flex-col gap-1.5 border-b border-bd pb-3">
+            <ConnectionResultView result={result} />
+            {result.not_tested ? null : (
+              <p>{`${name} is saved all the same: pick its events now, they reach it once it works. Its card shows the problem until a test passes.`}</p>
+            )}
+          </div>
+        ) : null}
         <p>{`${name} gets nothing until events are routed to it. Send these here:`}</p>
         <fieldset className="flex min-w-0 flex-col gap-1.5" aria-label={`Events sent to ${name}`}>
           {NOTIFY_EVENTS.map((e) => {
@@ -83,8 +106,10 @@ export function RouteAfterAdd({ id, name, onClose }: { id: string; name: string;
                   onChange={(ev) => toggle(e, ev.target.checked)}
                 />
                 <span className="min-w-0">
-                  <span className="block text-tx">{NOTIFY_LABELS[e].label}</span>
-                  <span className="block text-[12px] [overflow-wrap:anywhere] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+                  <span className="block text-tx">{notifyLabel(e, mode).label}</span>
+                  <span className="block text-[12px] [overflow-wrap:anywhere] text-tx3">
+                    {notifyLabel(e, mode).hint}
+                  </span>
                 </span>
               </label>
             );

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { fetchFailure, type FetchLike } from './fetch.js';
+import { fetchFailure, followSameOrigin, type FetchLike } from './fetch.js';
 import { machineUsername } from './naming.js';
 import {
   GitProviderError,
@@ -24,6 +24,7 @@ import {
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
+  type ListIssuesOptions,
   type ListPullRequestsOptions,
   pullListLimit,
   type ProtectBranchesInput,
@@ -95,6 +96,8 @@ interface RequestOpts {
   basic?: { username: string; password: string };
   /** Statuses returned to the caller instead of thrown. */
   allow?: number[];
+  /** Follow the redirect of a renamed repo within the API's origin. */
+  follow?: boolean;
 }
 
 /** Gitea implementation of {@link GitProvider} over its REST API (`/api/v1`). */
@@ -181,8 +184,17 @@ export class GiteaProvider implements GitProvider {
   }
 
   async getRepo(name: string): Promise<RemoteRepo | null> {
+    return this.readRepo(name);
+  }
+
+  async resolveRepo(name: string): Promise<RemoteRepo | null> {
+    return this.readRepo(name, true);
+  }
+
+  private async readRepo(name: string, follow = false): Promise<RemoteRepo | null> {
     const owner = await this.owner();
-    const res = await this.request<GiteaRepo>('GET', `/repos/${enc(owner.login)}/${enc(name)}`, { allow: [404] });
+    const path = `/repos/${enc(owner.login)}/${enc(name)}`;
+    const res = await this.request<GiteaRepo>('GET', path, { allow: [404], follow });
     return res.status === 404 ? null : toRemote(res.body as GiteaRepo);
   }
 
@@ -370,16 +382,13 @@ export class GiteaProvider implements GitProvider {
       // No commits between the branches, or a pull request for them is already open.
       if (/no changes|up to date|already/i.test(giteaMessage(created.body))) {
         const open = await this.findOpenPull(repo, input.head, input.base);
-        if (open === undefined) {
-          if (/already exists/i.test(giteaMessage(created.body)))
-            throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
-          return { status: 'up_to_date' };
-        }
-        return this.mergePull(repo, open, input);
+        if (open !== undefined) return this.mergePull(repo, open, input, false);
+        // Callers take "up to date" for merged: only when `base` has every commit of `head` (VM-2443).
+        if (await this.contains(repo, input.base, input.head)) return { status: 'up_to_date' };
       }
       throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
     }
-    return this.mergePull(repo, created.body!.number!, input);
+    return this.mergePull(repo, created.body!.number!, input, true);
   }
 
   /** Opens a pull request (task VM-21), or updates the body of the open one for the same branches. */
@@ -403,7 +412,9 @@ export class GiteaProvider implements GitProvider {
   async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
     const repo = await this.repoPath(name);
     const r = await this.request<GiteaPull>('GET', `${repo}/pulls/${number}`, { allow: [404] });
-    return r.status === 404 || !r.body ? null : toPull(r.body);
+    return r.status === 404 || !r.body
+      ? null
+      : { ...toPull(r.body), body: r.body.body ?? '', ...(r.body.head?.sha ? { headSha: r.body.head.sha } : {}) };
   }
 
   /**
@@ -445,9 +456,10 @@ export class GiteaProvider implements GitProvider {
   async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
     const repo = await this.repoPath(name);
     const limit = pullListLimit(opts.limit);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
     const r = await this.request<GiteaPull[]>(
       'GET',
-      `${repo}/pulls?state=${opts.state ?? 'open'}&limit=${limit}&page=1`,
+      `${repo}/pulls?state=${opts.state ?? 'open'}&limit=${limit}&page=${page}`,
     );
     return (r.body ?? [])
       .map(toPull)
@@ -455,10 +467,13 @@ export class GiteaProvider implements GitProvider {
       .slice(0, limit);
   }
 
-  async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
+  async listIssues(name: string, opts: ListIssuesOptions = {}): Promise<ProviderIssue[]> {
     const repo = await this.repoPath(name);
     const since = opts.since ? `&since=${enc(opts.since)}` : '';
-    const issues = await this.pages<GiteaIssue>(`${repo}/issues?state=all&type=issues${since}`);
+    const issues = await this.pages<GiteaIssue>(
+      `${repo}/issues?state=${opts.state ?? 'all'}&type=issues${since}`,
+      (found) => !!opts.max && found.length >= opts.max,
+    );
     return issues.filter((i) => !i.pull_request).map(toIssue);
   }
 
@@ -504,6 +519,11 @@ export class GiteaProvider implements GitProvider {
     const repo = await this.repoPath(name);
     if (body) await this.request('POST', `${repo}/issues/${number}/comments`, { body: { body } });
     if (opts.close) await this.request('PATCH', `${repo}/issues/${number}`, { body: { state: 'closed' } });
+  }
+
+  /** Pull requests are issues here: one number sequence, one comment endpoint. */
+  async commentPullRequest(name: string, number: number, body: string): Promise<void> {
+    await this.commentIssue(name, number, body);
   }
 
   /**
@@ -563,22 +583,52 @@ export class GiteaProvider implements GitProvider {
 
   /**
    * The commit statuses of the commit a ref names (task VM-1359; Gitea Actions and external CI report statuses), the
-   * newest per context. `warning` counts as a failure: nothing passes on a warning.
+   * newest per context; all of them or an error (VM-2892). `warning` counts as a failure: nothing passes on a warning.
    */
-  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+  async commitChecks(name: string, ref: string, opts: { partial?: boolean } = {}): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
     if (!sha) return null;
-    const repo = await this.repoPath(name);
-    const r = await this.request<{
-      statuses?: { context?: string; status?: string; target_url?: string; description?: string }[];
-    }>('GET', `${repo}/commits/${sha}/status`, { allow: [404] });
-    const checks: ProviderCheck[] = (r.body?.statuses ?? []).map((st) => ({
+    const statuses = await this.statusesOf(`${await this.repoPath(name)}/commits/${sha}/status`, ref, opts.partial);
+    const checks: ProviderCheck[] = statuses.map((st) => ({
       name: st.context || 'status',
       state: st.status === 'success' ? 'success' : st.status === 'pending' ? 'pending' : 'failure',
       url: st.target_url || null,
       description: st.description ?? '',
     }));
     return { sha, checks };
+  }
+
+  /**
+   * Every page of a commit's combined status, newest first. The body's `total_count` is only the length of the page
+   * and the server may cap pages below `limit` (MAX_RESPONSE_ITEMS), so the `x-total-count` header or an empty page
+   * ends the list. A status reported while the pages are read moves to the front and can be missed: the count shows
+   * it, and the list is read again. `partial` takes what can be read.
+   */
+  private async statusesOf(path: string, ref: string, partial = false): Promise<GiteaStatus[]> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const byContext = new Map<string, GiteaStatus>();
+      let total: number | undefined;
+      let ended = false;
+      for (let page = 1; page <= STATUS_PAGES && !ended; page++) {
+        const r = await this.request<{ statuses?: GiteaStatus[] | null }>('GET', `${path}?limit=50&page=${page}`, {
+          allow: partial ? [403, 404] : [],
+        });
+        if (r.status !== 200) return [...byContext.values()];
+        if (!r.body) throw new GitProviderError('unavailable', `Gitea sent unreadable commit statuses of ${ref}`);
+        const items = r.body.statuses ?? [];
+        for (const st of items) {
+          const context = st.context ?? '';
+          if (!byContext.has(context)) byContext.set(context, st);
+        }
+        // Gitea before 1.25 and Forgejo send no count with an empty page: the last one seen stays.
+        const count = r.headers.get('x-total-count');
+        if (count && /^\d+$/.test(count)) total = Number(count);
+        ended = items.length === 0 || (total !== undefined && byContext.size >= total);
+      }
+      if (partial || (ended && byContext.size >= (total ?? 0))) return [...byContext.values()];
+      if (!ended) break;
+    }
+    throw new GitProviderError('unavailable', `Gitea did not show every commit status of ${ref}: not all were read`);
   }
 
   async tagSha(name: string, tag: string): Promise<string | null> {
@@ -658,15 +708,15 @@ export class GiteaProvider implements GitProvider {
     return `/repos/${enc(owner.login)}/${enc(name)}`;
   }
 
-  /** A list endpoint read page by page (50 per page, at most 10 pages). */
-  private async pages<T>(path: string): Promise<T[]> {
+  /** A list endpoint read page by page (50 per page, at most 10 pages), until `enough` says so. */
+  private async pages<T>(path: string, enough?: (items: T[]) => boolean): Promise<T[]> {
     const out: T[] = [];
     const sep = path.includes('?') ? '&' : '?';
     for (let page = 1; page <= 10; page++) {
       const r = await this.request<T[]>('GET', `${path}${sep}limit=50&page=${page}`);
       const items = r.body ?? [];
       out.push(...items);
-      if (items.length < 50) break;
+      if (items.length < 50 || enough?.(out)) break;
     }
     return out;
   }
@@ -692,37 +742,48 @@ export class GiteaProvider implements GitProvider {
   }
 
   /**
-   * Whether `head` fast-forwards `base` (VM-137): `base` is an ancestor of `head`, i.e. the compare `head...base`
-   * lists no commits of `base` missing in `head`. `undefined` when Gitea cannot tell.
+   * Whether `branch` has every commit of `other`, i.e. the compare `branch...other` lists none: `head` fast-forwards a
+   * `base` it contains (VM-137), and a `base` that contains `head` has nothing to merge (VM-2443). `undefined` when
+   * Gitea cannot tell.
    */
-  private async fastForwardable(repo: string, base: string, head: string): Promise<boolean | undefined> {
+  private async contains(repo: string, branch: string, other: string): Promise<boolean | undefined> {
     const cmp = await this.request<{ total_commits?: number; commits?: unknown[] }>(
       'GET',
-      `${repo}/compare/${enc(head)}...${enc(base)}`,
+      `${repo}/compare/${enc(branch)}...${enc(other)}`,
       { allow: [404] },
     ).catch(() => undefined);
     if (!cmp || cmp.status !== 200) return undefined;
-    const behind = cmp.body?.total_commits ?? cmp.body?.commits?.length;
-    return behind === undefined ? undefined : behind === 0;
+    const missing = cmp.body?.total_commits ?? cmp.body?.commits?.length;
+    return missing === undefined ? undefined : missing === 0;
   }
 
   /** The open pull request of the repo's own `head` into `base`; the list holds other repos' requests too (VM-2413). */
   private async findOpenPull(repo: string, head: string, base: string): Promise<number | undefined> {
-    const open = await this.pages<GiteaPull>(`${repo}/pulls?state=open`);
-    return open.find(
-      (p) =>
-        p.head?.ref === head &&
-        p.base?.ref === base &&
-        !!p.head.repo?.full_name &&
-        p.head.repo.full_name === p.base.repo?.full_name,
-    )?.number;
+    const own = (p: GiteaPull) =>
+      p.head?.ref === head &&
+      p.base?.ref === base &&
+      !!p.head.repo?.full_name &&
+      p.head.repo.full_name === p.base.repo?.full_name;
+    return (await this.pages<GiteaPull>(`${repo}/pulls?state=open`, (l) => l.some(own))).find(own)?.number;
   }
 
-  private async mergePull(repo: string, index: number, input: MergeBranchInput): Promise<MergeBranchResult> {
+  /**
+   * Merges the pull request. `opened`: this merge opened it, so it closes it when there is nothing to merge or it
+   * conflicts; one that was open before is somebody's own and stays open (VM-2455).
+   */
+  private async mergePull(
+    repo: string,
+    index: number,
+    input: MergeBranchInput,
+    opened: boolean,
+  ): Promise<MergeBranchResult> {
+    const close = async () => {
+      if (opened) await this.request('PATCH', `${repo}/pulls/${index}`, { body: { state: 'closed' } });
+    };
     // `head` already contained in `base`: Gitea 1.22 opens an empty pull request that never becomes mergeable.
     const commits = await this.request<unknown[]>('GET', `${repo}/pulls/${index}/commits?limit=1`);
     if ((commits.body ?? []).length === 0) {
-      await this.request('PATCH', `${repo}/pulls/${index}`, { body: { state: 'closed' } });
+      await close();
       return { status: 'up_to_date' };
     }
     // The server's rules forbid the merge (VM-2250): final, the pull request stays open and `base` unchanged.
@@ -747,7 +808,7 @@ export class GiteaProvider implements GitProvider {
     // merge commit as soon as fast-forward was refused turned fast-forwardable branches into merge commits whenever
     // the check finished between the two requests (VM-137). Unknown (compare failed) → fast-forward first, as before.
     // `noFastForward` (VM-1359): a merge commit even where fast-forward would do.
-    let ffable = input.noFastForward ? false : await this.fastForwardable(repo, input.base, input.head);
+    let ffable = input.noFastForward ? false : await this.contains(repo, input.head, input.base);
     // Gitea 1.22 answers "Please try again later" with `mergeable: false` both while it checks the pull request and
     // once it found a conflict; clean ones become mergeable within a second or two. Still not mergeable after
     // `mergeCheckMs` → a conflict (a slow Gitea at worst yields a merge task with nothing to resolve).
@@ -786,11 +847,11 @@ export class GiteaProvider implements GitProvider {
       }
       // Checked and mergeable, yet fast-forward was refused: `base` may have moved since — look again.
       if (ffable === true && pr.body?.mergeable === true) {
-        ffable = await this.fastForwardable(repo, input.base, input.head);
+        ffable = await this.contains(repo, input.head, input.base);
       }
       if (pr.body?.mergeable === false && Date.now() >= deadline) {
         const files = await this.request<{ filename: string }[]>('GET', `${repo}/pulls/${index}/files?limit=100`);
-        await this.request('PATCH', `${repo}/pulls/${index}`, { body: { state: 'closed' } });
+        await close();
         return { status: 'conflict', files: (files.body ?? []).map((f) => f.filename) };
       }
       if (Date.now() >= deadline + 20_000) {
@@ -932,7 +993,7 @@ export class GiteaProvider implements GitProvider {
     method: string,
     path: string,
     opts: RequestOpts = {},
-  ): Promise<{ status: number; body: T | undefined }> {
+  ): Promise<{ status: number; body: T | undefined; headers: Headers }> {
     const headers: Record<string, string> = { accept: 'application/json' };
     if (opts.basic) {
       headers.authorization = `Basic ${Buffer.from(`${opts.basic.username}:${opts.basic.password}`).toString('base64')}`;
@@ -944,7 +1005,7 @@ export class GiteaProvider implements GitProvider {
     if (opts.body !== undefined) headers['content-type'] = 'application/json';
     let res: Response;
     try {
-      res = await this.fetchFn(`${this.base}/api/v1${path}`, {
+      res = await (opts.follow ? followSameOrigin(this.fetchFn) : this.fetchFn)(`${this.base}/api/v1${path}`, {
         method,
         headers,
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
@@ -966,7 +1027,7 @@ export class GiteaProvider implements GitProvider {
         body = undefined;
       }
     }
-    if (res.ok || opts.allow?.includes(res.status)) return { status: res.status, body };
+    if (res.ok || opts.allow?.includes(res.status)) return { status: res.status, body, headers: res.headers };
     const where = `${method} ${stripQuery(path)}`;
     const detail = giteaMessage(body);
     if (res.status === 401 || res.status === 403) {
@@ -981,6 +1042,16 @@ export class GiteaProvider implements GitProvider {
   }
 }
 
+/** Pages of commit statuses of one commit read at most (VM-2892). */
+const STATUS_PAGES = 40;
+
+interface GiteaStatus {
+  context?: string;
+  status?: string;
+  target_url?: string;
+  description?: string;
+}
+
 interface GiteaPull {
   number: number;
   html_url: string;
@@ -988,8 +1059,10 @@ interface GiteaPull {
   state: string;
   merged?: boolean;
   merge_commit_sha?: string | null;
+  body?: string | null;
+  user?: { login?: string } | null;
   /** `repo` is null once the source repo is gone. */
-  head?: { ref?: string; repo?: { full_name?: string } | null };
+  head?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
   base?: { ref?: string; repo?: { full_name?: string } | null };
 }
 
@@ -1047,6 +1120,7 @@ function toPull(p: GiteaPull): PullRequestInfo {
     head: p.head?.ref ?? '',
     base: p.base?.ref ?? '',
     mergeSha: p.merged ? (p.merge_commit_sha ?? null) : null,
+    ...(p.user?.login ? { author: p.user.login } : {}),
   };
 }
 

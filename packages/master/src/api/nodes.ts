@@ -25,7 +25,7 @@ import { sendJoinTokenToInbox, viaOwnerInbox } from './token-inbox.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
-import { autoUpdateState, withUpdateJob, type MasterBuild } from '../nodes/auto-update.js';
+import { autoUpdateState, refusedForProtocol, withUpdateJob, type MasterBuild } from '../nodes/auto-update.js';
 import type { NodeUpdates } from '../nodes/node-update.js';
 import { packagesUpdateJob } from '../nodes/packages-update.js';
 import { ENDED_RUN_STATUSES } from '../runs/service.js';
@@ -36,21 +36,22 @@ import {
   resolveToolOffers,
   toolUpdateJob,
 } from '../tools/updates.js';
-import { toolCatalog } from '../tools/preinstall.js';
+import { preinstallFailures, toolCatalog } from '../tools/preinstall.js';
 import type { Repositories } from '../db/index.js';
 import { nodeRunResources } from '../runs/resources.js';
 import { nodeProblems } from '../nodes/problems.js';
 import { NodeExecs } from '../nodes/exec.js';
-import { bootstrapUrl, type BootstrapUrlInput } from '../nodes/bootstrap-url.js';
+import { bootstrapUrl, requestAddress, type BootstrapUrlInput, type RequestAddress } from '../nodes/bootstrap-url.js';
 import { NODE_LOG_DEFAULT_TAIL, type NodeLogService } from '../nodes/node-log.js';
 import type { NodeResourceHistory } from '../nodes/resource-history.js';
+import type { LiveLogins } from '../auth/live-logins.js';
 import { explicitPermission } from '../auth/permissions.js';
 import { permissionOpens } from './owner-only.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs' | 'events'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs' | 'events' | 'jobs'> },
   nodes: NodeService,
   events?: EventBus,
   jobs?: JobService,
@@ -65,7 +66,7 @@ export function registerNodeRoutes(
   /** Commands on nodes (task VM-347); absent = no exec route. */
   execs?: NodeExecs,
   /** How new machines reach the master (task VM-408): the join command's address, picked like the bootstrap line. */
-  address?: Omit<BootstrapUrlInput, 'requestHost' | 'certHosts'> & { certHosts?: () => string[] },
+  address?: Omit<BootstrapUrlInput, keyof RequestAddress | 'certHosts'> & { certHosts?: () => string[] },
   /** The node agents' own logs (task VM-470); absent = empty logs. */
   logs?: NodeLogService,
   /** The owner's inbox: join tokens of the global controller go there (task VM-437); absent = 503 for it. */
@@ -74,6 +75,8 @@ export function registerNodeRoutes(
   memoryAccount?: (node: Node, active: readonly Run[]) => NonNullable<Node['runs_resources']>['memory'],
   /** "Finish and stop" of one run (VM-1713): a drain with `finish=1` asks it of each running task run on the node. */
   finishRun?: (run: Run, actor: string) => Promise<Run>,
+  /** Ends the node channel with its token. */
+  logins?: LiveLogins,
 ): void {
   const docker = new DockerActionService(nodes, events, api.permissions, deps.repos.runs);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -240,6 +243,7 @@ export function registerNodeRoutes(
                 ...autoUpdateState({
                   node,
                   live,
+                  refused: refusedForProtocol(node, nodes.mismatchOf(node.id)),
                   master: build(),
                 }),
                 in_progress: autoUpdatePending?.(node.id) ?? null,
@@ -286,7 +290,11 @@ export function registerNodeRoutes(
   });
   registerRoute(api, routes.wipeNodeAccounts, deps, ({ params }) => nodes.wipeAccounts(params.id));
   registerRoute(api, routes.nodeDiskGc, deps, ({ params, body }) => nodes.diskGc(params.id, body));
-  registerRoute(api, routes.getNodeTools, deps, ({ params }) => nodes.tools(params.id));
+  registerRoute(api, routes.getNodeTools, deps, async ({ params }) => {
+    const list = await nodes.tools(params.id);
+    const failures = preinstallFailures(deps.repos, { id: list.node_id, name: list.node_name }, list.tools);
+    return failures.length ? { ...list, failures } : list;
+  });
   registerRoute(api, routes.getToolCatalog, deps, () => toolCatalog(deps.repos));
   registerRoute(api, routes.checkNodeTools, deps, ({ params, principal }) => {
     if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
@@ -403,8 +411,8 @@ export function registerNodeRoutes(
     return withRuns(drained);
   });
   // Remove a joined node, keeping its data on the machine (task VM-274): refused while it is connected with active runs.
-  registerRoute(api, routes.deleteNode, deps, ({ params, query, principal }) => {
-    const node = nodes.load(params.id);
+  registerRoute(api, routes.deleteNode, deps, ({ params, query, principal, expectVersion }) => {
+    const node = expectVersion(nodes.load(params.id));
     // A run removes only the node its own test machine joined as (task VM-535).
     if (principal?.grant.kind === 'run' && node.labels[TEST_NODE_RUN_LABEL] !== principal.grant.run) {
       throw new HttpError(403, 'forbidden', 'a run can only remove the node of its own test machine');
@@ -442,14 +450,14 @@ export function registerNodeRoutes(
     const toInbox = viaOwnerInbox(principal, ownerInbox);
     const fingerprint = ca ? ca().fingerprint : null;
     const where = bootstrapUrl({
-      requestHost: request.headers.host,
+      ...requestAddress(request),
       runMasterUrl: address?.runMasterUrl,
       publicHosts: address?.publicHosts ?? [],
       certHosts: address?.certHosts?.() ?? [],
       listenPort: address?.listenPort ?? 3100,
     });
     const created = {
-      ...nodes.createJoinToken(body),
+      ...nodes.createJoinToken(body, actorOf(principal)),
       ca_fingerprint: fingerprint,
       // The node joins over the master's TLS on the same port when it has the internal CA (task 260).
       master_url: fingerprint ? where.origin.replace(/^http:/i, 'https:') : where.origin,
@@ -489,7 +497,12 @@ export function registerNodeRoutes(
       // TLS to us or to a trusted proxy (`request.protocol` honours X-Forwarded-Proto only from VIBEM_TRUSTED_PROXIES),
       // or a loopback peer (the in-process node): only then may session secrets use this channel (task 214).
       const secure = request.protocol === 'https' || isLoopback(request.ip);
-      nodes.attach(nodeIds.get(request) as string, socket, { secure });
+      const nodeId = nodeIds.get(request) as string;
+      const login = request.principal;
+      const check = logins?.watch(socket, login, () => nodes.detach(nodeId, socket));
+      // A socket closed for another reason (replaced, node removed) still delivers what its node had sent.
+      const allowed = logins && (() => logins.alive(login) || check!());
+      nodes.attach(nodeId, socket, { secure }, allowed);
     },
   );
 }
@@ -502,8 +515,8 @@ function isLoopback(ip: string): boolean {
 /** `GET /nodes/:id/devices`, `PATCH /nodes/:id/devices/:dev` (task 518, SPEC §4.8). */
 export function registerDeviceRoutes(api: FastifyInstance, deps: RegisterDeps, devices: DeviceService): void {
   registerRoute(api, routes.getNodeDevices, deps, ({ params }) => ({ items: devices.list(params.id) }));
-  registerRoute(api, routes.patchNodeDevice, deps, ({ params, body, principal }) =>
-    devices.patch(params.id, params.dev, body, actorOf(principal)),
+  registerRoute(api, routes.patchNodeDevice, deps, ({ params, body, ifMatch, principal }) =>
+    devices.patch(params.id, params.dev, body, actorOf(principal), ifMatch),
   );
 }
 

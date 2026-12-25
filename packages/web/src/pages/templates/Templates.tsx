@@ -1,23 +1,29 @@
 /**
  * Project templates in the web UI (SPEC §17.14, task VM-776; DESIGN §4 `TemplatePicker`, mockup Projects.dc.html):
  * the picker of the New project dialog, Settings › Templates (built-ins and custom ones, Show, Delete custom) and
- * Project settings › Save as template. The API is the backend task's (VM-777): `GET /templates`, `DELETE
- * /templates/:name`, `POST /projects/:id/template`.
+ * Project settings › Save as template; New template, Copy and Edit are in `TemplateEditor.tsx` (VM-2843).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BUILTIN_TEMPLATES, DEFAULT_TEMPLATE, type Project, type ProjectTemplate } from '@vibem/shared';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { useMe } from '../../auth/AuthGate.js';
+import { api, errorMessage } from '../../lib/api.js';
+import { downloadText } from '../../ui/download.js';
+import { ExpertOnly, useKitMode } from '../../ui/simple.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { ActionRow, Card, CardHeader, ErrorLine, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { useFormProblems } from '../../ui/formProblems.js';
+import { fileProblems, templateFileText, templateRefusal, type Draft } from './model.js';
+import { EditTemplateDialog, FileList, NewTemplateDialog } from './TemplateEditor.js';
+import { TEMPLATES_KEY, TEMPLATE_NAME_RE, saveErrorMessage, skillName } from './shared.js';
 
-export const TEMPLATES_KEY = ['templates', 'list'] as const;
+export { TEMPLATES_KEY, TEMPLATE_NAME_RE, saveErrorMessage, skillName } from './shared.js';
+
 export const DEFAULT_TEMPLATE_NAME: string = DEFAULT_TEMPLATE;
-/** The master's rule for template names (`TemplateName` in shared). */
-export const TEMPLATE_NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
 
 /** The project templates; `enabled: false` holds the request back (the setup wizard before sign-in, VM-1981). */
 export function useTemplates({ enabled = true }: { enabled?: boolean } = {}) {
@@ -60,17 +66,6 @@ export function bundleSummary(t: Pick<ProjectTemplate, 'bundle'>): string {
   return parts.length ? parts.join(' · ') : 'empty bundle';
 }
 
-/** Save errors in the dialog's words: an existing custom name points at the Replace box, not the API field. */
-export function saveErrorMessage(err: unknown, name: string): string {
-  if (
-    err instanceof ApiError &&
-    err.status === 409 &&
-    (err.details as { reason?: string } | undefined)?.reason === 'exists'
-  )
-    return `A custom template named ${name} already exists. Tick "Replace" to overwrite it, or choose another name.`;
-  return errorMessage(err);
-}
-
 /** A valid template name proposed from a project slug (`My Shop 2` → `my-shop-2`). */
 export function templateNameFrom(slug: string): string {
   const s = slug
@@ -83,13 +78,31 @@ export function templateNameFrom(slug: string): string {
   return TEMPLATE_NAME_RE.test(s) ? s : 'my-template';
 }
 
+/** What a built-in's tile says under its name: at most five words (VM-2747). */
+const TILE_TEXT: Record<(typeof BUILTIN_TEMPLATES)[number], string> = {
+  generic: 'Any language',
+  'node-ts': 'pnpm and Vitest',
+  'python-uv': 'uv and pytest',
+  rust: 'clippy and rustfmt',
+  android: 'Gradle wrapper, JDK 17',
+  'docs-only': 'Markdown, no build',
+};
+
+/** The tile's short text: a built-in's own, a custom template's description when it has at most five words. */
+export function tileText(t: Pick<ProjectTemplate, 'name' | 'description' | 'builtin'>): string | null {
+  if (t.builtin) return (TILE_TEXT as Record<string, string>)[t.name] ?? null;
+  const words = t.description.trim().split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 5 ? words.join(' ') : null;
+}
+
 /**
- * `TemplatePicker` (DESIGN §4): a grid of template buttons (title + a description clamped to two lines), the selected
- * one with an orange border and its full description under the grid; custom templates carry a "custom" tag. While
- * the list loads or fails the project still gets the default template.
+ * `TemplatePicker` (DESIGN §4): a grid of template buttons (title + at most five words), on phones a select; the
+ * selected one's full description stands once below (VM-2747). Custom templates carry a "custom" tag. While the list
+ * loads or fails the project still gets the default template.
  */
 export function TemplatePicker({ value, onChange }: { value: string; onChange: (name: string) => void }) {
   const templates = useTemplates();
+  const phone = useMediaQuery(PHONE_QUERY);
   const list = orderTemplates(templates.data ?? []);
   const selected = list.find((t) => t.name === value);
   return (
@@ -105,43 +118,57 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
         <p className="text-[12px] text-tx3">Loading templates…</p>
       ) : (
         <>
-          <div
-            role="radiogroup"
-            aria-labelledby="template-picker-label"
-            className="grid grid-cols-3 gap-2 p-0.5 max-sm:grid-cols-2 sm:max-h-[262px] sm:overflow-y-auto"
-          >
-            {list.map((t, i) => {
-              const on = t.name === value;
-              return (
-                <button
-                  key={t.name}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  tabIndex={rovingTabIndex(list, i, (x) => x.name === value)}
-                  title={`${t.name}: ${t.description}`}
-                  onClick={() => onChange(t.name)}
-                  className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s2 px-2.5 py-2 text-start hover:bg-s3 ${on ? 'border-ac ring-1 ring-ac' : 'border-bd'}`}
-                >
-                  {/* The whole title, wrapped (VM-1819: 'Node.js + TypeScr…' was cut and the tooltip needs a hover). */}
-                  <span className="flex w-full min-w-0 items-start gap-1">
-                    <span className="min-w-0 text-[13px] leading-tight font-semibold text-tx [overflow-wrap:anywhere]">
-                      {t.title}
+          {phone ? (
+            <select
+              aria-labelledby="template-picker-label"
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              className={INPUT}
+            >
+              {list.map((t) => (
+                <option key={t.name} value={t.name}>
+                  {t.builtin ? t.title : `${t.title} (custom)`}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div
+              role="radiogroup"
+              aria-labelledby="template-picker-label"
+              className="grid grid-cols-3 gap-2 p-0.5 max-sm:grid-cols-2 sm:max-h-[262px] sm:overflow-y-auto"
+            >
+              {list.map((t, i) => {
+                const on = t.name === value;
+                const text = tileText(t);
+                return (
+                  <button
+                    key={t.name}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    tabIndex={rovingTabIndex(list, i, (x) => x.name === value)}
+                    title={t.description || undefined}
+                    onClick={() => onChange(t.name)}
+                    className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s2 px-2.5 py-2 text-start hover:bg-s3 ${on ? 'border-ac ring-1 ring-ac' : 'border-bd'}`}
+                  >
+                    {/* The whole title, wrapped (VM-1819: 'Node.js + TypeScr…' was cut and the tooltip needs a hover). */}
+                    <span className="flex w-full min-w-0 items-start gap-1">
+                      <span className="min-w-0 text-[13px] leading-tight font-semibold text-tx [overflow-wrap:anywhere]">
+                        {t.title}
+                      </span>
+                      {t.builtin ? null : (
+                        <span className="ml-auto shrink-0 text-[10px] text-tx3 uppercase">custom</span>
+                      )}
                     </span>
-                    {t.builtin ? null : <span className="ml-auto shrink-0 text-[10px] text-tx3 uppercase">custom</span>}
-                  </span>
-                  <span className="line-clamp-2 text-[11px] text-tx3 [overflow-wrap:anywhere]">
-                    {t.description || t.name}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {/* The picked template's full description (the cards clamp it to 2 lines, VM-1819), then what it brings. */}
-          {selected ? (
-            <p className="text-[12px] text-tx3 [overflow-wrap:anywhere]" data-testid="template-picked">
-              {selected.description ? <span className="block text-tx2">{selected.description}</span> : null}
-              <span className="font-mono text-tx2">{selected.name}</span> · {bundleSummary(selected)}
+                    {text ? <span className="text-[11px] text-tx3 [overflow-wrap:anywhere]">{text}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {selected?.description ? (
+            <p className="text-[12px] text-tx2 [overflow-wrap:anywhere]" data-testid="template-picked">
+              {selected.description}
             </p>
           ) : null}
         </>
@@ -150,11 +177,19 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
   );
 }
 
-/** Settings › Templates: every template with what it brings; Show opens the bundle, custom ones can be deleted. */
+/**
+ * Settings › Templates: every template with what it brings; Show opens the bundle. Expert mode (VM-2843): New template,
+ * Copy of any, Edit and Download of custom ones. Who may not change templates sees why.
+ */
 export function TemplatesSettings() {
   const templates = useTemplates();
   const [shown, setShown] = useState<ProjectTemplate | null>(null);
   const [deleting, setDeleting] = useState<ProjectTemplate | null>(null);
+  const [editing, setEditing] = useState<ProjectTemplate | null>(null);
+  const [creating, setCreating] = useState<{ copyOf?: ProjectTemplate } | null>(null);
+  const expert = useKitMode() !== 'simple';
+  const refusal = templateRefusal(useMe().data?.scope);
+  const blocked = refusal ? { disabled: true, title: refusal } : {};
   const list = orderTemplates(templates.data ?? []);
   const custom = list.filter((t) => !t.builtin).length;
   return (
@@ -163,17 +198,33 @@ export function TemplatesSettings() {
         <CardHeader
           title="Project templates"
           wrap
-          right={templates.data ? <span>{`${list.length - custom} built-in · ${custom} custom`}</span> : null}
+          right={
+            templates.data ? (
+              <span className="flex flex-wrap items-center gap-3">
+                <span>{`${list.length - custom} built-in · ${custom} custom`}</span>
+                {expert ? (
+                  <Button kind="primary" onClick={() => setCreating({})} {...blocked}>
+                    New template
+                  </Button>
+                ) : null}
+              </span>
+            ) : null
+          }
         />
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx3">
           <span className="block max-w-[72ch]">
             A new project starts from a template: workspace files, repos, config, milestones, automations, skills and
-            prompts. Save your own from a project's settings (General › Save as template) or with{' '}
-            <code className="font-mono text-tx2">vibem template save</code>.
+            prompts. Save your own from a project's settings (General › Save as template)
+            <ExpertOnly>
+              {' '}
+              or with <code className="font-mono text-tx2">vibem template save</code>
+            </ExpertOnly>
+            .
           </span>
+          {expert && refusal ? <span className="mt-1 block text-tx2">{refusal}</span> : null}
         </p>
         {templates.error ? (
-          <Note tone="red">{errorMessage(templates.error)}</Note>
+          <QueryLoadError what="the templates" q={templates} />
         ) : templates.isPending ? (
           <Note>Loading…</Note>
         ) : (
@@ -195,10 +246,28 @@ export function TemplatesSettings() {
                     {!t.builtin && t.created_at ? ` · saved ${ago(t.updated_at ?? t.created_at)}` : ''}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button onClick={() => setShown(t)}>Show</Button>
+                  {expert ? (
+                    <Button label={`Copy ${t.name}`} onClick={() => setCreating({ copyOf: t })} {...blocked}>
+                      Copy…
+                    </Button>
+                  ) : null}
+                  {expert && !t.builtin ? (
+                    <>
+                      <Button label={`Edit ${t.name}`} onClick={() => setEditing(t)} {...blocked}>
+                        Edit…
+                      </Button>
+                      <Button
+                        label={`Download ${t.name}`}
+                        onClick={() => downloadText(`${t.name}.template.json`, templateFileText(t), 'application/json')}
+                      >
+                        Download
+                      </Button>
+                    </>
+                  ) : null}
                   {t.builtin ? null : (
-                    <Button kind="danger" onClick={() => setDeleting(t)}>
+                    <Button kind="danger" onClick={() => setDeleting(t)} {...blocked}>
                       Delete…
                     </Button>
                   )}
@@ -209,6 +278,8 @@ export function TemplatesSettings() {
         )}
       </Card>
       {shown ? <TemplateDialog template={shown} onClose={() => setShown(null)} /> : null}
+      {editing ? <EditTemplateDialog template={editing} onClose={() => setEditing(null)} /> : null}
+      {creating ? <NewTemplateDialog templates={list} {...creating} onClose={() => setCreating(null)} /> : null}
       {deleting ? <DeleteTemplateDialog template={deleting} onClose={() => setDeleting(null)} /> : null}
     </div>
   );
@@ -234,7 +305,12 @@ export function TemplateDialog({ template: t, onClose }: { template: ProjectTemp
   const b = t.bundle;
   const configKeys = Object.keys(b.config);
   return (
-    <Dialog title={`Template ${t.name}`} wide onClose={onClose} actions={<Button onClick={onClose}>Close</Button>}>
+    <Dialog
+      title={`Template ${t.name}`}
+      size="wide"
+      onClose={onClose}
+      actions={<Button onClick={onClose}>Close</Button>}
+    >
       <p className="text-tx [overflow-wrap:anywhere]">
         <span className="font-[650]">{t.title}</span> {t.builtin ? '· built-in' : '· custom'}
       </p>
@@ -321,13 +397,6 @@ export function TemplateDialog({ template: t, onClose }: { template: ProjectTemp
   );
 }
 
-/** The `name:` of a SKILL.md front matter, if any. */
-export function skillName(content: string): string | null {
-  const m = /^---\s*\n([\s\S]*?)\n---/.exec(content);
-  const name = m?.[1] ? /^name:\s*(.+)$/m.exec(m[1])?.[1] : undefined;
-  return name ? name.trim().replace(/^["']|["']$/g, '') : null;
-}
-
 function DeleteTemplateDialog({ template, onClose }: { template: ProjectTemplate; onClose: () => void }) {
   const qc = useQueryClient();
   const del = useMutation({
@@ -357,27 +426,26 @@ function DeleteTemplateDialog({ template, onClose }: { template: ProjectTemplate
 }
 
 /** Project settings › General: Save as template (its config, milestones, automations, skills, prompts). */
-export function SaveAsTemplateCard({ project }: { project: Project }) {
+export function SaveAsTemplateRow({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<ProjectTemplate | null>(null);
   return (
-    <Card>
-      <CardHeader title="Save as template" />
-      <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-        <p className="min-w-0 flex-1 basis-[260px] text-[13px] text-tx2">
-          {saved ? (
-            <>
-              Saved as <span className="font-mono text-tx">{saved.name}</span> ({bundleSummary(saved)}).{' '}
-              <Link to="/settings/templates" className="text-blue hover:underline">
-                All templates
-              </Link>
-            </>
-          ) : (
-            'New projects can start from this one: its config, milestones, automations, skills, prompts and the workspace files (rules, Dockerfile, setup). Secret values are never copied.'
-          )}
-        </p>
-        <Button onClick={() => setOpen(true)}>Save as template…</Button>
-      </div>
+    <ActionRow
+      title="Save as template"
+      text={
+        saved ? (
+          <>
+            Saved as <span className="font-mono text-tx">{saved.name}</span> ({bundleSummary(saved)}).{' '}
+            <Link to="/settings/templates" className="text-blue hover:underline">
+              All templates
+            </Link>
+          </>
+        ) : (
+          'New projects can start from this one. Secret values are never copied.'
+        )
+      }
+      action={<Button onClick={() => setOpen(true)}>Save as template…</Button>}
+    >
       {open ? (
         <SaveAsTemplateDialog
           project={project}
@@ -388,7 +456,7 @@ export function SaveAsTemplateCard({ project }: { project: Project }) {
           }}
         />
       ) : null}
-    </Card>
+    </ActionRow>
   );
 }
 
@@ -406,6 +474,8 @@ export function SaveAsTemplateDialog({
   const [title, setTitle] = useState(project.name);
   const [description, setDescription] = useState(project.description ?? '');
   const [replace, setReplace] = useState(false);
+  const [files, setFiles] = useState<Draft['files']>([]);
+  const added = useFormProblems(fileProblems(files));
   const valid = TEMPLATE_NAME_RE.test(name);
   const save = useMutation({
     mutationFn: () =>
@@ -415,6 +485,7 @@ export function SaveAsTemplateDialog({
           name,
           ...(title.trim() ? { title: title.trim() } : {}),
           ...(description.trim() ? { description: description.trim() } : {}),
+          ...(files.length ? { add_files: files.map(({ path, content }) => ({ path, content })) } : {}),
           ...(replace ? { replace: true } : {}),
         },
       }) as Promise<ProjectTemplate>,
@@ -425,11 +496,12 @@ export function SaveAsTemplateDialog({
   });
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (valid && !save.isPending) save.mutate();
+    if (valid && !save.isPending) added.attempt(() => save.mutate());
   };
   return (
     <Dialog
       title="Save as template"
+      size="form"
       onClose={onClose}
       actions={
         <>
@@ -441,6 +513,10 @@ export function SaveAsTemplateDialog({
       }
     >
       <form onSubmit={submit} className="flex flex-col gap-3">
+        <p>
+          It takes the project's config, milestones, automations, skills, prompts and the workspace files (rules,
+          Dockerfile, setup).
+        </p>
         <label className={LABEL}>
           Name
           <input
@@ -475,6 +551,17 @@ export function SaveAsTemplateDialog({
           <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
           Replace a custom template of this name
         </label>
+        <ExpertOnly>
+          <div ref={added.form.ref} onBlur={added.form.onBlur} className="flex min-w-0 flex-col gap-2">
+            <FileList
+              title="Added files"
+              empty="Files of your own, on top of the project's workspace files."
+              files={files}
+              onChange={setFiles}
+            />
+            {added.shown ? <ErrorLine className="text-[12px]">{added.shown.text}</ErrorLine> : null}
+          </div>
+        </ExpertOnly>
         <p className="text-[12px] text-tx3">
           Workspace files come from the workspace repo's merge branch. Machine settings (danger switches, full access,
           test machines) and MCP server definitions are not copied.

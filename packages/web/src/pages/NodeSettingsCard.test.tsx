@@ -8,7 +8,8 @@ import {
   type Node,
 } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { StaticRouter } from 'react-router';
+import { describe, expect, it, vi } from 'vitest';
 import {
   cordonHint,
   editedListIssue,
@@ -17,8 +18,10 @@ import {
   nodeSettingSection,
   NodeSettingsCard,
   parseSettingInput,
+  refusedOnly,
   settingMatches,
-  settingSource,
+  settingPlaceholder,
+  settingSectionOf,
   settingText,
   unknownOptions,
 } from './NodeSettingsCard.js';
@@ -44,39 +47,85 @@ function node(settings: Record<string, unknown> = {}): Node {
     effective_settings: effectiveNodeSettings({ ...base, effective_resources }),
   } as unknown as Node;
 }
-const render = (n: Node, _section?: string, actions?: { cordon: boolean; drain: boolean }) =>
+const render = (n: Node, section?: string, actions?: { cordon: boolean; drain: boolean }) =>
   renderToString(
     <QueryClientProvider client={new QueryClient()}>
-      <NodeSettingsCard node={n} {...(actions ? { actions } : {})} />
+      <StaticRouter location={`/nodes/01N1/settings${section ? `?section=${section}` : ''}`}>
+        <NodeSettingsCard node={n} {...(actions ? { actions } : {})} />
+      </StaticRouter>
     </QueryClientProvider>,
   );
 
 describe('NodeSettingsCard (task VM-134)', () => {
-  it('every section in order with all its knobs: description, effective value, default and source (VM-363)', () => {
+  it('a dialog shows only the refusal of its own settings (VM-2607)', () => {
+    const failed = { settings: { 'capacity.max_runs': 3 } };
+    expect(refusedOnly(failed, ['capacity.max_runs'])).toBe(true);
+    expect(refusedOnly(failed, ['images.keep'])).toBe(false);
+    // A save of several staged rows is not one dialog's.
+    expect(refusedOnly({ settings: { a: 1, b: 2 } }, ['a'])).toBe(false);
+    expect(refusedOnly({ settings: { a: null, b: null } }, ['a', 'b', 'c'])).toBe(true);
+    expect(refusedOnly({}, ['a'])).toBe(false);
+    expect(refusedOnly(undefined, ['a'])).toBe(false);
+  });
+
+  it('shows the unsaved edits of this node again when its tab is opened (VM-2594)', () => {
+    const kept: Record<string, string> = { 'vm-config-draft:node-settings:01N1': '{"reserve.memory_mb":"2000"}' };
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => kept[k] ?? null });
+    try {
+      const html = render(node());
+      expect(html).toContain('value="2000"');
+      expect(html).toContain('Save 1 change');
+      expect(render({ ...node(), id: '01N2' } as Node)).not.toContain('data-testid="save-bar"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows the chosen section only, every knob once over all sections; the menu lists them in order (VM-2787)', () => {
     const n = node({ 'runs.swap_mb': 512, 'runtime.network_ceiling': 'allowlist' });
-    const html = render(n);
-    for (const m of NODE_SETTINGS) expect(html, m.key).toContain(`data-key="${m.key}"`);
-    expect(html).not.toContain('undefined');
-    const order = NODE_SETTING_SECTIONS.map((s) => html.indexOf(`id="node-settings-${s.key}"`));
-    expect(order.every((i) => i >= 0)).toBe(true);
+    const pages = NODE_SETTING_SECTIONS.map((s) => ({ key: s.key, html: render(n, s.key) }));
+    for (const { key, html } of pages) {
+      expect(html.match(/id="node-settings-/g), key).toHaveLength(1);
+      expect(html).toContain(`id="node-settings-${key}"`);
+      expect(html).not.toContain('undefined');
+      expect(html).not.toMatch(/VM-\d+/);
+    }
+    const all = pages.map((p) => p.html).join('');
+    for (const m of NODE_SETTINGS) expect(all.split(`data-key="${m.key}"`), m.key).toHaveLength(2);
+    const first = render(n);
+    expect(first).toContain('id="node-settings-capacity"');
+    const order = NODE_SETTING_SECTIONS.map((s) => first.indexOf(`>${s.label.replace('&', '&amp;')}<`));
+    expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(html).toContain('aria-label="Settings sections"');
-    expect(html).toContain('Find a setting');
-    expect(html).toContain('512 MB');
-    expect(html).toContain('max(768 MB, 10% of RAM), at most 4 GB');
-    expect(html).toContain('allowlist');
-    expect(html).toContain('gpu=none');
-    expect(html).toContain('Mon-Fri 09:00-18:00');
-    expect(html).toContain(
-      'follow_master (default) = the master&#x27;s own build as soon as the node has no active runs',
-    );
-    // The sources: set here, measured, built in; "Reset section" only where something is set.
-    expect(html).toContain('>node<');
-    expect(html).toContain('>detected<');
-    expect(html).toContain('>default<');
-    expect(html.match(/Reset section/g)?.length).toBe(5); // capacity (reserve memory), per-run, concurrency, placement, health
-    expect(html).not.toMatch(/VM-\d+/);
-    expect(html).not.toMatch(/(Cordon|Drain)[^<]*above/);
+    expect(settingSectionOf('disk')).toBe('disk');
+    expect(settingSectionOf('nonsense')).toBe('capacity');
+    expect(all.match(/Reset section/g)?.length).toBe(5); // capacity (reserve memory), per-run, concurrency, placement, health
+    expect(all).toContain('gpu=none');
+    expect(all).toContain('Mon-Fri 09:00-18:00');
+  });
+
+  it('a row: the default is the placeholder of an empty field, only a set value says so, a pencil only for lists (VM-2787)', () => {
+    const row = (html: string, key: string) => html.split(`data-key="${key}"`)[1]!.split('<li')[0]!;
+    const n = node({ 'runs.swap_mb': 512 });
+    const perRun = render(n, 'per_run');
+    expect(row(perRun, 'runs.swap_mb')).toMatch(/value="512"/);
+    expect(row(perRun, 'runs.swap_mb')).toContain('>set here<');
+    expect(row(perRun, 'runs.swap_mb')).toContain('aria-label="Reset Swap per run to the default"');
+    expect(row(perRun, 'runs.cpu_shares')).toMatch(/placeholder="256"/);
+    expect(row(perRun, 'runs.cpu_shares')).toMatch(/value=""/);
+    expect(row(perRun, 'runs.cpu_shares')).not.toContain('set here');
+    // Key, range and description wait behind the help button.
+    expect(perRun).not.toContain('runs.cpu_shares</code>');
+    expect(perRun).toContain('aria-label="Help: Swap per run"');
+    expect(perRun).not.toContain('aria-label="Edit ');
+    const runtime = render(n, 'runtime');
+    expect(runtime).toContain('aria-label="Edit Allowed modes"');
+    expect(runtime).not.toContain('aria-label="Edit Docker in runs"');
+    const meta = (k: string) => nodeSettingMeta(k)!;
+    // Measured on the machine: the number in force; a value of the owner shows the built-in default once emptied.
+    expect(settingPlaceholder(n, meta('allocatable.cpus'))).toBe(String(n.effective_settings!['allocatable.cpus']));
+    expect(settingPlaceholder(n, meta('runs.swap_mb'))).toBe('0');
+    expect(settingPlaceholder(n, meta('max_runs_per_mode.dev'))).toBe('no limit');
   });
 
   it('maps every catalog key to a section and searches label, key and description', () => {
@@ -96,17 +145,13 @@ describe('NodeSettingsCard (task VM-134)', () => {
     expect(settingMatches(swap, 'oom-killed')).toBe(true);
     expect(settingMatches(swap, 'thermal')).toBe(false);
     expect(settingMatches(swap, '  ')).toBe(true);
-    const n = node();
-    expect(settingSource(n, nodeSettingMeta('reserve.memory_mb')!)).toBe('node');
-    expect(settingSource(n, nodeSettingMeta('allocatable.memory_mb')!)).toBe('detected');
-    expect(settingSource(n, nodeSettingMeta('runs.swap_mb')!)).toBe('default');
   });
 
   it('the Cordon / drain row points where the actions are, never to buttons that are missing (VM-350)', () => {
-    expect(cordonHint({ cordon: false, drain: false })).toBe('Change it with vibem node cordon | drain | uncordon.');
-    expect(cordonHint({ cordon: true, drain: false })).toBe('Cordon is in the header; drain with vibem node drain.');
+    expect(cordonHint({ cordon: false, drain: false })).toBe('It cannot be changed here.');
+    expect(cordonHint({ cordon: true, drain: false })).toBe('Cordon is in the header.');
     expect(cordonHint({ cordon: true, drain: true })).toBe('Cordon and Drain are in the header.');
-    expect(render(node(), undefined, { cordon: true, drain: false })).toContain('Cordon is in the header');
+    expect(render(node(), 'placement', { cordon: true, drain: false })).toContain('Cordon is in the header');
   });
 
   it('marks what the owner set', () => {
@@ -123,9 +168,8 @@ describe('NodeSettingsCard (task VM-134)', () => {
   it('parses dialog input per type', () => {
     const meta = (k: string) => nodeSettingMeta(k)!;
     expect(parseSettingInput(meta('runs.swap_mb'), '256')).toEqual({ value: 256 });
-    expect(parseSettingInput(meta('runs.swap_mb'), '')).toEqual({
-      error: 'Enter a number, or reset to the default.',
-    });
+    expect(parseSettingInput(meta('runs.swap_mb'), '')).toEqual({ value: null });
+    expect(parseSettingInput(meta('runtime.docker_in_run'), null)).toEqual({ value: null });
     expect(parseSettingInput(meta('per_run_default.memory_mb'), '')).toEqual({ value: null });
     expect(parseSettingInput(meta('runs.oom_score_adj'), '5000')).toEqual({
       error: 'runs.oom_score_adj must be at most 1000',

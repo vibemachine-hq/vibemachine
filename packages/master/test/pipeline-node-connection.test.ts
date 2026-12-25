@@ -142,6 +142,12 @@ ${extra}${tail}`,
 }
 
 describe('a master shutdown while a pipeline step runs on a node', () => {
+  /**
+   * The master does not wait for the node to carry out the stop: on a busy machine the shutdown is over before the
+   * node has read it (VM-2946). The fake node ends a script only when it is told to.
+   */
+  const deployStopped = () => until(() => running.size === 0);
+
   it('control: a cancel stops the step on its node', async () => {
     const r = await startDeploy();
     const c = await call('POST', `/pipeline-runs/${r.id}/cancel`, {});
@@ -154,7 +160,7 @@ describe('a master shutdown while a pipeline step runs on a node', () => {
     const r = await startDeploy();
     await app!.close();
     app = undefined;
-    await new Promise((res) => setTimeout(res, 300));
+    await deployStopped();
     expect(db.repos.pipelineRuns.get(r.id)?.status).toBe('failed');
     expect({ stopped, stillRunning: [...running.keys()] }).toEqual({ stopped: [started[0]!.id], stillRunning: [] });
   });
@@ -202,6 +208,7 @@ describe('a master shutdown while a pipeline step runs on a node', () => {
       await app!.close();
       app = undefined;
       await waiting;
+      await deployStopped();
       expect({ rollback: calls, deployStillRunning: running.size > 0 }).toEqual({
         rollback: [],
         deployStillRunning: false,

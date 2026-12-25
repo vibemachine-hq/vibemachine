@@ -23,7 +23,7 @@ export const PausePointTrigger = named(
   z.discriminatedUnion('kind', [
     z.object({
       kind: z.literal('tasks'),
-      /** Fires when every one of these tasks reached `on` (done also satisfies review). */
+      /** Fires when every one of these tasks reached `on` (verified and done also satisfy review). */
       task_ids: z.array(Ulid).min(1).max(50),
       on: z.enum(PAUSE_POINT_ON),
     }),

@@ -29,6 +29,7 @@ function composer(drafts: AttachmentDraft[], extra: Partial<ComposerAttachments>
     remove: noop,
     replace: async () => undefined,
     clear: noop,
+    ids: () => drafts.map((d) => d.id),
     payload: () => toPayload(drafts),
     onPaste: noop,
     pickFiles: () => false,
@@ -46,6 +47,14 @@ const big = (size: number, extra: Partial<AttachmentDraft> = {}): AttachmentDraf
   kind: 'file',
   size,
   ...extra,
+});
+
+describe('an empty file (task VM-2683)', () => {
+  it.each(['text/plain', 'image/png', ''])('is refused by name when it is picked (%j)', async (type) => {
+    await expect(prepareFile(new File([], 'empty.txt', { type }), limits)).rejects.toThrow(
+      'empty.txt is empty (0 B), so it was not added.',
+    );
+  });
 });
 
 describe('large attachment uploads (task VM-2106)', () => {

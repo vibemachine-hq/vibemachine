@@ -228,6 +228,15 @@ describe('vibem task', () => {
     );
     expect((await vibem(['task', 'set', k6, '--verify', 'none'])).code).toBe(0);
     expect(parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).verification).toBeNull();
+    // VM-2736: whether document-only work gets a test run; by-type goes back to the default.
+    const testRun = async () => parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).test_verification;
+    expect(await testRun()).toBeNull();
+    expect((await vibem(['task', 'set', k6, '--test-run', 'if-needed'])).code).toBe(0);
+    expect(await testRun()).toBe(false);
+    expect((await vibem(['task', 'show', k6])).out.join('\n')).toContain('test run: if needed');
+    expect((await vibem(['task', 'set', k6, '--test-run', 'by-type'])).code).toBe(0);
+    expect(await testRun()).toBeNull();
+    expect((await vibem(['task', 'set', k6, '--test-run', 'never'])).code).not.toBe(0);
     expect((await vibem(['task', 'rm', k6])).code).toBe(0);
     const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
     expect(shown.acceptance).toEqual(['works, really', 'tested']);
@@ -570,6 +579,11 @@ describe('vibem milestone', () => {
     expect((await vibem(['milestone', 'check', 'M0', '--failed', '--json'], { env })).out.join('\n')).toMatch(
       /"checked": null/,
     );
+    await vibem(['milestone', 'check', 'M0', '--failed', '-m', 'b is broken'], { env });
+    expect((await vibem(['milestone', 'ls'], { env })).out[0]).toBe('M0  open  1/1 done  Core API  check failed');
+    expect((await vibem(['milestone', 'show', 'M0'], { env })).out.find((l) => l.startsWith('check failed: '))).toMatch(
+      /by owner {2}b is broken$/,
+    );
     expect((await vibem(['milestone', 'check', 'M0'], { env })).code).toBe(2);
     expect((await vibem(['milestone', 'check', 'M0', '--passed', '--failed'], { env })).code).toBe(2);
     expect((await vibem(['milestone', 'ls', '--filter', 'key=M5', '--json'], { env })).out.join('\n')).toContain(
@@ -663,7 +677,14 @@ describe('vibem history', () => {
     const since = '2026-01-01T00:00:00Z';
     const preview = await vibem(['history', 'undo', '--actor', actor, '--since', since]);
     expect(preview.code, preview.err.join('\n')).toBe(0);
-    expect(preview.out).toContain('(preview; run again with --apply)');
+    // The preview names its plan and the absolute start, ready to run (VM-2908).
+    const command = preview.out.at(-1)!;
+    expect(command).toMatch(
+      /^vibem history undo --actor controller:\S+ --since 2026-01-01T00:00:00\.000Z --plan \d+\.[0-9a-f]+ --apply$/,
+    );
+    const applyArgs = command.slice('vibem '.length).split(' ');
+    const planArg = applyArgs[applyArgs.indexOf('--plan') + 1]!;
+    expect(preview.out).toContain(`plan ${planArg}  since 2026-01-01T00:00:00.000Z`);
     expect(preview.out.some((l) => l.startsWith('delete  task  '))).toBe(true);
     // Rows name what they change (VM-2074).
     expect(preview.out.some((l) => l.startsWith('delete  task  ') && l.endsWith(' · By controller'))).toBe(true);
@@ -671,8 +692,24 @@ describe('vibem history', () => {
       expect.stringMatching(new RegExp(`^revert {2}task {2}\\S+ {2}${k} · Controller title {2}to v3$`)),
     );
     expect((await vibem(['task', 'show', made])).code).toBe(0);
-    const applied = await vibem(['history', 'undo', '--actor', actor, '--since', since, '--apply', '--json']);
+    // An entity of the plan changed since: nothing is undone, preview again.
+    await vibem(['task', 'set', k, '--title', 'Controller title 2'], { env: ctl });
+    const stale = await vibem(applyArgs);
+    expect(stale.code).toBe(1);
+    expect(stale.err.join('\n')).toMatch(/nothing was undone: preview again/);
+    expect((await vibem(['task', 'show', made])).code).toBe(0);
+    expect((await vibem(['task', 'show', k])).out[0]).toBe(`task: ${k} Controller title 2`);
+    // What the actor does after the preview stays.
+    const again = parse<HistoryUndoResult & { since: string }>(
+      (await vibem(['history', 'undo', '--actor', actor, '--since', since, '--json'])).out,
+    );
+    expect(again.since).toBe('2026-01-01T00:00:00.000Z');
+    const later = keyOf((await vibem(['task', 'add', 'After the preview'], { env: ctl })).out);
+    const applied = await vibem([
+      ...['history', 'undo', '--actor', actor, '--since', again.since, '--plan', again.plan, '--apply', '--json'],
+    ]);
     const result = parse<HistoryUndoResult>(applied.out);
+    expect((await vibem(['task', 'show', later])).code).toBe(0);
     expect(result.dry_run).toBe(false);
     expect(result.items.every((i) => i.applied)).toBe(true);
     expect((await vibem(['task', 'show', made])).code).toBe(1);
@@ -686,6 +723,9 @@ describe('vibem history', () => {
     expect((await vibem(['history', 'diff', 'task', k, '1', 'two'])).code).toBe(2);
     expect((await vibem(['history', 'undo', '--since', '1h'])).code).toBe(2);
     expect((await vibem(['history', 'undo', '--actor', 'owner'])).code).toBe(2);
+    const undoOwner = ['history', 'undo', '--actor', 'owner', '--since', '1h'];
+    expect((await vibem([...undoOwner, '--plan', planArg])).code).toBe(2);
+    expect((await vibem([...undoOwner, '--plan', 'x', '--apply'])).code).toBe(2);
     expect((await vibem(['history', 'undo', '--actor', 'owner', '--since', 'yesterday'])).code).toBe(2);
   });
 });

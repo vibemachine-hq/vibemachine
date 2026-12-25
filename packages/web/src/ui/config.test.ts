@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CONFIG, valueAtPath } from '@vibem/shared';
+
 import {
   draftFromJson,
   draftToJson,
@@ -15,6 +17,7 @@ import {
   keyLabel,
   keyUnit,
   parseValue,
+  rebaseLists,
   PROJECT_CONFIG_SECTIONS,
   sectionRows,
   showValue,
@@ -153,6 +156,15 @@ describe('config editing model (task 70)', () => {
     expect(displayValue('inbox.pause_in_quiet_hours', false)).toBe('off');
     expect(displayValue('schedule.quiet_hours', '23:00-08:00')).toBe('23:00-08:00');
     expect(displayValue('x', { a: 1 })).toBe('{"a":1}');
+    // Issue intake rules in words, wherever a value shows as text (VM-2803); what is no such list stays JSON.
+    const rules = 'integrations.issue_intake.rules';
+    expect(displayValue(rules, valueAtPath(DEFAULT_CONFIG, rules))).toBe(
+      'Collaborators: becomes a task at once; Everyone else: you are asked first',
+    );
+    expect(displayValue(rules, [{ trust: 'anyone', mode: 'ignore', labels: ['Spam'] }])).toBe(
+      'Everyone: is ignored (only with the label Spam)',
+    );
+    expect(displayValue(rules, [{ x: 1 }])).toBe('[{"x":1}]');
   });
 });
 
@@ -178,6 +190,34 @@ describe('invalid staged edits (task VM-282)', () => {
       'Morning digest (notifications.digest) is not valid: expected HH:MM. Fix it or undo it to save.',
     );
     expect(invalidEditsMessage([])).toBeNull();
+  });
+});
+
+describe('rebaseLists (VM-2591)', () => {
+  const staged = (value: string[], base?: string[]) =>
+    new Map<string, PendingEdit>([['tools.project', { kind: 'set', value, ...(base ? { base } : {}) }]]);
+  const after = (pending: Map<string, PendingEdit>, now: unknown) => {
+    const e = rebaseLists(pending, [row('tools.project', now, 'project')]).get('tools.project');
+    return e?.kind === 'set' ? e.value : undefined;
+  };
+
+  it('keeps what others added and removed since the list was staged', () => {
+    expect(after(staged(['jq', 'scc'], ['jq']), ['jq', 'imagemagick'])).toEqual(['jq', 'imagemagick', 'scc']);
+    expect(after(staged(['scc'], ['jq', 'scc']), ['jq', 'scc', 'imagemagick'])).toEqual(['scc', 'imagemagick']);
+    expect(after(staged(['jq', 'fd', 'scc'], ['jq', 'fd']), ['fd'])).toEqual(['fd', 'scc']);
+    // Both added the same one, or the save has landed already: once.
+    expect(after(staged(['jq', 'scc'], ['jq']), ['jq', 'scc'])).toEqual(['jq', 'scc']);
+    expect(after(staged(['scc'], []), ['imagemagick'])).toEqual(['imagemagick', 'scc']);
+  });
+
+  it('leaves everything else as staged', () => {
+    const same = staged(['jq', 'scc'], ['jq']);
+    expect(rebaseLists(same, [row('tools.project', ['jq'])])).toBe(same);
+    const plain = staged(['jq']);
+    expect(rebaseLists(plain, [row('tools.project', ['fd'])])).toBe(plain);
+    expect(rebaseLists(same, [])).toBe(same);
+    // A draft kept over a reload is replayed the same way.
+    expect(after(draftFromJson(draftToJson(same)), ['jq', 'fd'])).toEqual(['jq', 'fd', 'scc']);
   });
 });
 

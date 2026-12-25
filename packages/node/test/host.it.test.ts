@@ -215,6 +215,35 @@ describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
     expect(await again.wait()).toMatchObject({ exitCode: 4, killed: false });
   });
 
+  it('a systemd reload keeps the unit readable, with its limits and its OOMPolicy (VM-2889)', async () => {
+    const h = await rt.start({
+      runId: 'it-reload',
+      argv: ['sh', '-c', 'echo "$1"; read x; echo "got:$x"; exit 3', 'x', '$HOME 100% %n [ x'],
+      env: { MULTI: 'a\n[b\n%n $X' },
+      cwd: '/',
+      user: `${uid}:${uid}`,
+      stdinOpen: true,
+      limits: { memoryMb: 64, cpus: 0.5, pids: 48 },
+    });
+    const show = async () =>
+      (
+        await commands.run([
+          'systemctl',
+          'show',
+          `${h.id}.service`,
+          '--property=LoadState,MemoryMax,MemorySwapMax,TasksMax,CPUQuotaPerSecUSec,OOMPolicy',
+        ])
+      ).stdout;
+    const before = await show();
+    expect(before).toContain('LoadState=loaded');
+    expect(before).toContain(`MemoryMax=${64 * 1024 * 1024}`);
+    expect((await commands.run(['systemctl', 'daemon-reload'])).code).toBe(0);
+    expect(await show()).toBe(before);
+    h.write!('on\n');
+    expect(await lines(h)).toEqual(['$HOME 100% %n [ x', 'got:on']);
+    expect((await h.wait()).exitCode).toBe(3);
+  });
+
   it('runs as root when asked', async () => {
     const h = await rt.start({ runId: 'it-root', argv: ['id', '-u'], env: {}, cwd: '/', user: '0:0' });
     expect(await lines(h)).toContain('0');

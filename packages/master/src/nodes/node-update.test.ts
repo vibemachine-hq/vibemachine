@@ -1,7 +1,13 @@
 // Manual node update (task VM-448): the offer logic and the node.update job with a real in-memory database and a fake
 // node channel (no Docker, no registry).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, type Job, type Node, type NodeSmokeRunResult } from '@vibem/shared';
+import {
+  NODE_UPDATE_WAITING_PERCENT,
+  PROTOCOL_VERSION,
+  type Job,
+  type Node,
+  type NodeSmokeRunResult,
+} from '@vibem/shared';
 import type { MasterDatabase } from '../db/index.js';
 import type { HttpError } from '../errors.js';
 import type { JobContext, JobService } from '../jobs/service.js';
@@ -475,6 +481,38 @@ describe('NodeUpdates job', () => {
     expect(mdb.repos.runs.get(docker.id)?.status).toBe('running');
   });
 
+  it('force on an update that waits for runs starts that one at once (VM-2830)', async () => {
+    const updates = new NodeUpdates(deps());
+    const p = mdb.repos.projects.create({ slug: 'p', name: 'P' });
+    const run = mdb.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    mdb.repos.runs.update(run.id, { node_id: node.id, status: 'running' } as never);
+    const job = mdb.repos.jobs.create({
+      kind: 'node.update',
+      scope: 'node',
+      node_id: node.id,
+      params: {},
+      created_by: 'owner',
+    } as never);
+    mdb.repos.jobs.transition(job.id, ['queued'], { status: 'running' });
+    const jobs = { enqueue: () => expect.unreachable('no second job') } as unknown as JobService;
+    const force = () => updates.enqueue(jobs, node.id, { force: true }, 'owner');
+    // Not at the waiting step: refused as before.
+    expect(force).toThrow(/already running/);
+    let waiting!: () => void;
+    const waits = new Promise<void>((r) => (waiting = r));
+    const c = { ...ctx({ node_id: node.id, force: false }), job };
+    c.progress = (percent) => void (percent === NODE_UPDATE_WAITING_PERCENT && setImmediate(waiting));
+    const done = updates.runner()(c);
+    await waits;
+    expect(selfUpdates).toEqual([]);
+    expect(() => updates.enqueue(jobs, node.id, {}, 'owner')).toThrow(/already running/);
+    expect(force().job_id).toBe(job.id);
+    await done;
+    expect(selfUpdates).toHaveLength(1);
+    expect(c.lines.join('\n')).toContain('started at once by owner: not waiting for 1 active run(s)');
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('running');
+  });
+
   it('with finish (VM-1713) the running runs are asked to finish their current task, then waited for', async () => {
     const asked: { run: string; actor: string; why: string }[] = [];
     const updates = new NodeUpdates({
@@ -641,6 +679,16 @@ describe('NodeUpdates job', () => {
     inventoryImages = [{ tags: [RUN_LOCAL], labels: {} }];
     expect(reason(() => updates.enqueue(jobs, node.id, {}, 'owner'))).toBe('up_to_date');
     expect(reason(() => updates.enqueue(jobs, node.id, { force: true }, 'owner'))).toBe('ok');
+    // Reinstall (VM-2570): nothing differs either, but the job still waits for the active runs.
+    let params: unknown;
+    const queue = {
+      enqueue: (j: { params: unknown }) => {
+        params = j.params;
+        return { job: { id: 'J' } };
+      },
+    } as unknown as JobService;
+    expect(reason(() => updates.enqueue(queue, node.id, { reinstall: true }, 'owner'))).toBe('ok');
+    expect(params).toMatchObject({ force: false });
     conn = null;
     expect(reason(() => updates.enqueue(jobs, node.id, { force: true }, 'owner'))).toBe('not_connected');
   });

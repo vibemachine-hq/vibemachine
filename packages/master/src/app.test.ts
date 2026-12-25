@@ -58,6 +58,47 @@ describe('master app', () => {
     }
   });
 
+  it('a broken percent sequence: pages get the app, anything else the API error format (VM-2566)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-webroot-'));
+    const bad = '%E0%A4%A';
+    try {
+      writeFileSync(join(dir, 'index.html'), '<!doctype html><div id="root"></div>');
+      app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), webRoot: dir });
+      const a = app;
+      const get = (url: string, headers = {}) => a.inject({ method: 'GET', url, headers });
+      for (const url of [`/projects/shop/tasks/${bad}`, `/nodes/${bad}?tab=1`]) {
+        const page = await get(url);
+        expect(page.statusCode, url).toBe(200);
+        expect(page.headers['content-type']).toMatch(/^text\/html/);
+        expect(page.body).toContain('id="root"');
+        // The hooks do not run for such an address: the headers are there all the same.
+        expect(page.headers['x-frame-options']).toBe('DENY');
+        expect(page.headers['content-security-policy']).toContain('frame-ancestors');
+        expect(page.headers['x-request-id']).toBeTruthy();
+      }
+      const refused = [
+        await get(`/api/v1/tasks/${bad}`),
+        await get(`/assets/${bad}.js`),
+        await get(`/nodes/${bad}`, { host: `${'0'.repeat(26)}-3000.preview.example.com` }),
+        await a.inject({ method: 'POST', url: `/nodes/${bad}` }),
+      ];
+      for (const res of refused) {
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toEqual({ error: { code: 'bad_request', message: 'malformed address' } });
+        expect(res.headers['x-content-type-options']).toBe('nosniff');
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('a broken percent sequence without a web UI answers in the API error format (VM-2566)', async () => {
+    const res = await (await make()).inject({ method: 'GET', url: '/nodes/%E0%A4%A' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('bad_request');
+    expect(res.body).not.toContain('%E0');
+  });
+
   it('answers /api/v1/version', async () => {
     const res = await (await make()).inject({ method: 'GET', url: '/api/v1/version' });
     expect(res.statusCode).toBe(200);

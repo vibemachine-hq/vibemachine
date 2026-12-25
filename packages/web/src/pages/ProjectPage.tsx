@@ -1,22 +1,31 @@
 /**
  * Project page frame (task 62, DESIGN §4 `ProjectTabs`): header with the name (rename in place), status, Pause /
- * Resume and Run now ▾ (auto, dev, test, merge, research, design; Choose task, node… — VM-956), then the tabs of SPEC §14. Each tab's screen arrives with its own
+ * Resume and Run now ▾ (auto, dev, test, merge, research, design; Start a run… — VM-956), then the tabs of SPEC §14. Each tab's screen arrives with its own
  * task (Board: task 63, Milestones: task 64); until then the tab says what will be there.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
+import type { ControllerPendingList, Project, Run } from '@vibem/shared';
 import { TEXT_LIMITS } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, MoreHorizontal, Pause, Pencil, Pin, Play } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { api, errorMessage, isNotFound } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
-import { EmptyState, ErrorLine, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
+import { EmptyState, ErrorLine, FullAccessPill, Pill, SCROLL_FADE, StatusPill, QueryLoadError } from '../ui/kit.js';
+import { BoardSkeleton, Skeleton, SkeletonBar } from '../ui/Skeleton.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { indicatorBox, resetMainScroll, slideIndicator, useSwitchFade, type IndicatorBox } from '../ui/motion.js';
 import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
 import { Sheet, SHEET_ROW, SHEET_ROW_ON } from '../ui/Sheet.js';
-import { PROJECTS_KEY, projectKey, projectRefQuery, reactivateLabel, useProjectByRef } from '../ui/projects.js';
+import { useDismiss } from '../ui/useDismiss.js';
+import {
+  isPutAway,
+  PROJECTS_KEY,
+  projectKey,
+  projectRefQuery,
+  reactivateLabel,
+  useProjectByRef,
+} from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import {
@@ -33,7 +42,6 @@ import { RunPage } from './runs/RunPage.js';
 import { shortRun } from './runs/model.js';
 import { ChatsPage, ControllerChats } from './chats/ChatsPage.js';
 import { MemoryPage } from './memory/MemoryPage.js';
-import { reposKey } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
 import { ControllerChat, controllerModel, hasControllerSession, refreshAfter } from './controller/ControllerChat.js';
@@ -44,28 +52,37 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog, Segmented } from './controls.js';
-import { useKitMode } from '../ui/simple.js';
+import { refusalText } from '../ui/runRefusal.js';
+import { ExpertOnly, useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
-import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
+import { ProjectMenuBody, ProjectPhoneBar, ProjectPhoneBarLoading } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
+import { ProjectHeadline } from './ProjectHeadline.js';
+import { BesideTitle } from '../shell/phoneBar.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectPhaseLine, ReviewQueueLine, ReviewSkippedLine } from '../ui/phase.js';
 import { ProjectPaceLine } from '../ui/limitPace.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
+import { ProjectPutAwayLine, putAwayComposer } from './ProjectPutAway.js';
+import { inTrash, ProjectTrashLine, TRASHED_COMPOSER } from './ProjectTrash.js';
+import { ComposersClosed } from '../ui/Composer.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
 import {
   DrainingLine,
+  PauseAfterCycleDialog,
   PendingPausePoints,
   pauseChoices,
   useDraining,
   usePauseAfterCycle,
 } from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
-import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
+import { START_MODES, START_RUN_LABEL, StartRunDialog, type StartMode } from './board/StartRun.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { rovingTabIndex } from '../ui/ariaKeys.js';
+import { useBackCloses } from '../ui/backClose.js';
+import { latestError } from '../lib/latestError.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -180,10 +197,10 @@ export function currentTab(items: readonly ProjectTabItem[], rest: string): Proj
   return items.find((t) => t.tab.path === head && t.key !== 'terminal') ?? items[0]!;
 }
 
-/** The task of a standalone task page path (`tasks/<KEY>`, VM-1017), else null. */
+/** The task of a standalone task page path (`tasks/<KEY>`, VM-1017; the router decoded it), else null. */
 export function taskPageRef(rest: string): string | null {
   const [head, ref] = rest.split('/');
-  return head === 'tasks' && ref ? decodeURIComponent(ref) : null;
+  return head === 'tasks' && ref ? ref : null;
 }
 
 /** Run now ▾ items (VM-956): auto and the work modes (research and design are task types of dev runs, VM-1841). */
@@ -195,17 +212,12 @@ export { projectKey, projectRefQuery };
 const CLOSED_TASK = new Set(['done', 'cancelled']);
 
 /**
- * Header meta and tab counts (task 383): open tasks (Board), live runs (Runs), repos and the current milestone (the
+ * Header meta and tab counts (task 383): open tasks (Board), live runs (Runs) and the current milestone (the
  * first open one by order). Queries share the keys of the pages that show the same data.
  */
 export function useProjectStats(project: Project) {
   const tasks = useBoardTasks(project.id);
   const milestones = useMilestones(project.id);
-  const repos = useQuery({
-    queryKey: reposKey(project.id),
-    queryFn: async () =>
-      (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
-  });
   const live = useQuery({
     queryKey: ['runs', 'live', project.id],
     queryFn: async () =>
@@ -223,7 +235,6 @@ export function useProjectStats(project: Project) {
     openInbox: inbox.data ? (inbox.data[project.id] ?? 0) : null,
     openTasks: tasks.data ? tasks.data.filter((t) => !CLOSED_TASK.has(t.status)).length : null,
     liveRuns: live.data ? live.data.length : null,
-    repos: repos.data ? repos.data.length : null,
     milestone: current ? `${current.key} ${current.title}` : null,
   };
 }
@@ -232,14 +243,16 @@ export function ProjectPage() {
   const { slug = '', '*': rest = '' } = useParams();
   // Loaded from the list (VM-616): an unknown slug is an empty page (null), not a 404 logged as a console error.
   const q = useProjectByRef(slug);
-  const tabs = projectTabs(q.data?.kind ?? 'product');
+  const tabs = projectTabs(q.data?.kind ?? kindOfPath(rest));
   const current = currentTab(tabs, rest);
   const tab = current.tab;
   const runId = tab.path === 'runs' || tab.path === 'chats' ? rest.split('/')[1] : undefined;
   const taskRef = taskPageRef(rest);
   // A run page names its run (VM-2056), as a task page names its task.
   const runRef = tab.path === 'runs' && runId ? shortRun(runId) : null;
-  useDocumentTitle(q.data ? `${q.data.name} · ${taskRef ?? runRef ?? current.label}` : null);
+  // While it loads its slug stands in for the name (VM-2815); null = no such project.
+  const name = q.data ? q.data.name : q.isPending ? slug : null;
+  useDocumentTitle(name ? `${name} · ${taskRef ?? runRef ?? current.label}` : null);
   // The tab row scrolls sideways when it does not fit; keep the active tab in view (tasks 347, VM-353).
   const navRef = useActiveInView<HTMLElement>(`${current.key}|${q.data !== undefined}`);
   const location = useLocation();
@@ -248,21 +261,14 @@ export function ProjectPage() {
   if (notFound || (q.error && q.data === undefined)) {
     return (
       <EmptyState title={notFound ? 'Project not found' : 'Project not loaded'}>
-        {notFound ? `There is no project “${slug}”.` : errorMessage(q.error)}{' '}
-        {notFound ? null : (
-          <>
-            <Button onClick={() => void q.refetch()} disabled={q.isFetching}>
-              {q.isFetching ? 'Retrying…' : 'Retry'}
-            </Button>{' '}
-          </>
-        )}
+        {notFound ? `There is no project “${slug}”.` : <QueryLoadError what="the project" q={q} />}{' '}
         <Link className="text-blue hover:underline" to="/projects">
           All projects
         </Link>
       </EmptyState>
     );
   }
-  if (!q.data) return <Note>Loading…</Note>;
+  if (!q.data) return <ProjectLoading slug={slug} rest={rest} current={current} navRef={navRef} />;
   const project = q.data;
   // An old tab URL (bookmarks, notifications, links in tasks and memory) goes to its new home (VM-1440).
   const moved = movedTab(project.kind, project.slug, rest, location.search);
@@ -271,6 +277,58 @@ export function ProjectPage() {
     return <Navigate to={moved.to} replace state={state} />;
   }
   return <ProjectView project={project} current={current} rest={rest} runId={runId} navRef={navRef} />;
+}
+
+/** The kind a path tells while the project loads: only workshops have Chat and Runbooks tabs. */
+export function kindOfPath(rest: string): Project['kind'] {
+  const head = rest.split('/')[0];
+  return head === 'chats' || head === 'runbooks' ? 'workshop' : 'product';
+}
+
+const NO_STATS = { openInbox: null, openTasks: null, liveRuns: null, milestone: null };
+
+/** The project page before the project arrived (VM-2815): its frame at once — title, way back, tabs — and grey blocks. */
+function ProjectLoading({
+  slug,
+  rest,
+  current,
+  navRef,
+}: {
+  slug: string;
+  rest: string;
+  current: ProjectTabItem;
+  navRef: React.Ref<HTMLElement>;
+}) {
+  const phone = usePhoneFrame();
+  return (
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
+      {phone ? (
+        <ProjectPhoneBarLoading slug={slug} rest={rest} section={current.label} />
+      ) : (
+        // As high as ProjectHeader's row and tabs, so nothing moves when they come.
+        <div data-testid="project-head" className="flex flex-col gap-3 max-md:gap-2">
+          <div className="flex h-9 items-center justify-between gap-4">
+            <SkeletonBar className="h-3 w-48" />
+            <SkeletonBar className="h-9 w-56 rounded-md max-md:hidden" />
+          </div>
+          <ProjectTabsNav
+            project={{ slug, kind: kindOfPath(rest) }}
+            current={current}
+            stats={NO_STATS}
+            navRef={navRef}
+          />
+        </div>
+      )}
+      {current.key === 'board' && !taskPageRef(rest) ? (
+        <>
+          <SkeletonBar className="h-8 w-full rounded-md max-md:h-11" />
+          <BoardSkeleton />
+        </>
+      ) : (
+        <Skeleton title />
+      )}
+    </div>
+  );
 }
 
 function ProjectView({
@@ -294,53 +352,62 @@ function ProjectView({
   const [sectionExtra, setSectionExtra] = useState<SectionExtra | null>(null);
   // Another section fades in (VM-1776): what follows the marker is the section's content.
   const fadeMark = useSwitchFade<HTMLSpanElement>(current.key);
+  const composersClosed = useMemo(
+    () =>
+      inTrash(project)
+        ? { text: TRASHED_COMPOSER, exceptRunning: false }
+        : isPutAway(project)
+          ? { text: putAwayComposer(project), exceptRunning: true }
+          : null,
+    [project.status],
+  );
   return (
-    <SectionExtraSlot.Provider value={setSectionExtra}>
-      <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
-        <ProjectHeader
-          project={project}
-          stats={stats}
-          current={current}
-          rest={rest}
-          sectionExtra={sectionExtra}
-          // A run page is a full-height tool (VM-1235): the header gives its room to the transcript.
-          compact={tab.path === 'runs' && !!runId}
-          nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
-          notice={<MovedToast />}
-        />
-        <span ref={fadeMark} hidden />
-        {tab.path === 'board' ? (
-          taskPageRef(rest) ? (
-            <TaskPage project={project} taskRef={taskPageRef(rest)!} />
+    <ComposersClosed.Provider value={composersClosed}>
+      <SectionExtraSlot.Provider value={setSectionExtra}>
+        <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
+          <ProjectHeader
+            project={project}
+            stats={stats}
+            current={current}
+            rest={rest}
+            sectionExtra={sectionExtra}
+            nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
+            notice={<MovedToast />}
+          />
+          <span ref={fadeMark} hidden />
+          {tab.path === 'board' ? (
+            taskPageRef(rest) ? (
+              <TaskPage project={project} taskRef={taskPageRef(rest)!} />
+            ) : (
+              <BoardTab project={project} />
+            )
+          ) : tab.path === 'memory' ? (
+            <MemoryPage key={project.id} project={project} />
+          ) : tab.path === 'workbench' ? (
+            <WorkbenchPage project={project} sub={rest.split('/')[1]} />
+          ) : tab.path === 'settings' ? (
+            <ProjectSettings key={project.id} project={project} />
+          ) : tab.path === 'automation' ? (
+            <AutomationTab project={project} sub={rest.split('/').slice(1).join('/')} />
+          ) : tab.path === 'runbooks' ? (
+            <RunbooksPage project={project} />
+          ) : tab.path === 'chats' ? (
+            <div className="flex min-w-0 flex-col gap-3">
+              {project.kind === 'workshop' && !runId ? <WorkshopSummary project={project} /> : null}
+              <ChatsPage project={project} chatId={runId} />
+            </div>
+          ) : tab.path === 'runs' ? (
+            runId ? (
+              <RunPage project={project} runId={runId} />
+            ) : (
+              <RunsPage project={project} />
+            )
           ) : (
-            <BoardTab project={project} />
-          )
-        ) : tab.path === 'memory' ? (
-          <MemoryPage project={project} />
-        ) : tab.path === 'workbench' ? (
-          <WorkbenchPage project={project} sub={rest.split('/')[1]} />
-        ) : tab.path === 'settings' ? (
-          <ProjectSettings project={project} />
-        ) : tab.path === 'automation' ? (
-          <AutomationTab project={project} sub={rest.split('/').slice(1).join('/')} />
-        ) : tab.path === 'runbooks' ? (
-          <RunbooksPage project={project} />
-        ) : tab.path === 'chats' ? (
-          <div className="flex min-w-0 flex-col gap-3">
-            {project.kind === 'workshop' && !runId ? <WorkshopSummary project={project} /> : null}
-            <ChatsPage project={project} chatId={runId} />
-          </div>
-        ) : tab.path === 'runs' ? (
-          runId ? (
-            <RunPage project={project} runId={runId} />
-          ) : (
-            <RunsPage project={project} />
-          )
-        ) : (
-          <ControllerTab project={project} />
-        )}
-      </div>
-    </SectionExtraSlot.Provider>
+            <ControllerTab project={project} />
+          )}
+        </div>
+      </SectionExtraSlot.Provider>
+    </ComposersClosed.Provider>
   );
 }
 
@@ -452,7 +519,10 @@ function BoardTab({ project }: { project: Project }) {
     return <MilestonesPage project={project} viewSwitch={<BoardViewSwitch view={view} fill />} />;
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <BoardViewSwitch view={view} />
+      {/* In a row of its own, so the phone's button keeps its width. */}
+      <div className="flex">
+        <BoardViewSwitch view={view} />
+      </div>
       <LanesTab project={project} />
       <ClosedLanes project={project} />
     </div>
@@ -496,11 +566,13 @@ function ProjectTabsNav({
   stats,
   navRef,
 }: {
-  project: Project;
+  /** Without its id while the project loads (VM-2815). */
+  project: Pick<Project, 'slug' | 'kind'> & { id?: string };
   current: ProjectTabItem;
   stats: ReturnType<typeof useProjectStats>;
   navRef: React.Ref<HTMLElement>;
 }) {
+  const { id } = project;
   const simple = useSimple();
   const items = visibleTabs(projectTabs(project.kind), project.kind, simple, current.key);
   const primary = items.filter((t) => !t.more);
@@ -537,8 +609,8 @@ function ProjectTabsNav({
         : null;
   const extras = (t: ProjectTabItem) => (
     <>
-      {t.tab.path === 'controller' || t.tab.path === 'chats' ? (
-        <TabDraftDot project={project} path={t.tab.path} />
+      {id && (t.tab.path === 'controller' || t.tab.path === 'chats') ? (
+        <TabDraftDot project={{ id, kind: project.kind }} path={t.tab.path} />
       ) : null}
       {count(t.key) ? (
         <span
@@ -555,9 +627,8 @@ function ProjectTabsNav({
       <nav
         ref={navRef}
         aria-label="Project sections"
-        // The divider spans the main area while the content fills it; once the 1240 px column is centred (wide
-        // screens) it ends at the content edges instead of 24 px past them (VM-433).
-        className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 min-[1520px]:mx-0 min-[1520px]:px-0 ${SCROLL_FADE}`}
+        // The divider is as wide as the content column at every width (VM-433, VM-2756).
+        className={`flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}
       >
         {primary.map((t) => (
           <Link
@@ -595,7 +666,7 @@ function ProjectTabsNav({
           ref={moreRef}
           id="project-more-tabs"
           aria-label="More project sections"
-          className={`-mx-6 flex gap-1.5 overflow-x-auto px-6 pt-2 max-md:-mx-3 max-md:px-3 min-[1520px]:mx-0 min-[1520px]:px-0 ${SCROLL_FADE}`}
+          className={`flex gap-1.5 overflow-x-auto pt-2 ${SCROLL_FADE}`}
         >
           {more.map((t) => (
             <Link
@@ -620,7 +691,9 @@ function ProjectTabsNav({
 /**
  * Header and tabs stay on screen (task VM-71): one opaque sticky block at the top of `#main` — still the page's only
  * scroll container, so the chat's pinned composer, stick-to-bottom and the Board's fill height work as before — with
- * the tab content scrolling beneath it. The phone frame (VM-1625, design VM-1598) has no header block and no tab row:
+ * the tab content scrolling beneath it. The name stands only in the shell's top bar with pencil and pin beside it; the
+ * block is one row — the state when it is not "active", one status line that opens the rest, Needs you, Pause, Run
+ * now — and the tabs (VM-2756). The phone frame (VM-1625, design VM-1598) has no header block and no tab row:
  * the shell's 48 px top bar shows back · name with the section ▾ (the Section sheet) · Needs you · ⋮ (Run now, Pause,
  * rename, pin…); the status line, errors and pills follow in the page and scroll away.
  */
@@ -631,7 +704,6 @@ function ProjectHeader({
   rest,
   nav,
   notice,
-  compact = false,
   sectionExtra = null,
 }: {
   project: Project;
@@ -645,12 +717,6 @@ function ProjectHeader({
    */
   notice?: ReactNode;
   sectionExtra?: SectionExtra | null;
-  /**
-   * A full-height tool below (the run page, VM-1235): on desktop the name stays on one line (cut, full name in its
-   * title) and the plain scheduler line ("Running: …") is left out — the run page says what runs. Blockers, draining
-   * and pause points still show.
-   */
-  compact?: boolean;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -659,12 +725,21 @@ function ProjectHeader({
   const phone = usePhoneFrame();
   const head = useStickyHead<HTMLDivElement>(phone);
   const [editing, setEditing] = useState(false);
+  // The status details stay open only on the page they were opened on: another section starts with its full height.
+  const place = `${current.key}|${rest}`;
+  const [openAt, setOpenAt] = useState<string | null>(null);
+  const open = openAt === place;
+  const detailsId = useId();
   const workshop = project.kind === 'workshop';
+  // Frozen until restored (VM-2600): the trash line stands in for the status line and the actions.
+  const trashed = inTrash(project);
   const refresh = (p: Project) => {
     client.setQueryData(projectKey(p.slug), p);
     void client.invalidateQueries({ queryKey: PROJECTS_KEY });
   };
-  const reactivate = workshop ? null : reactivateLabel(project.status);
+  // Archived or done: its line has the button and says that nothing starts (VM-2716).
+  const putAway = isPutAway(project);
+  const reactivate = workshop || putAway ? null : reactivateLabel(project.status);
   const pause = useMutation({
     // Paused, archived and done projects turn active again; an active one pauses (VM-2099).
     mutationFn: () =>
@@ -688,37 +763,44 @@ function ProjectHeader({
   const blocker = useProjectBlocker(stats.openTasks, !workshop && project.status === 'active');
   // Missing secrets hold every run (VM-1517/1518): Run now says so instead of answering 409.
   const held = useSecretNeeds(project.id).data?.hold ?? null;
-  // Run now › Choose task, node… (VM-956): the start dialog with the mode of the menu.
+  // Run now › Start a run… (VM-956): the start dialog with the mode of the menu.
   const [choose, setChoose] = useState<{ mode: StartMode } | null>(null);
   // Pause after cycle (VM-945): drain the work in flight, then pause; the header says "draining" meanwhile.
   const draining = useDraining(project.id) !== null;
   // The phone frame's status strip (VM-1626) takes the scheduler line, draining, pause points and missing secrets.
-  const inStrip = useProjectStatusStrip(project, { blocker, liveRuns: stats.liveRuns, draining });
+  const { inStrip, items, limited } = useProjectStatusStrip(project, { blocker, liveRuns: stats.liveRuns, draining });
+  // Expert mode asks first what happens to fixes the tests ask for (VM-2846).
+  const [askCycle, setAskCycle] = useState(false);
   const afterCycle = usePauseAfterCycle(project.id, () => {
+    setAskCycle(false);
     void client.invalidateQueries({ queryKey: projectKey(project.slug) });
   });
-  const error = pause.error ?? run.error ?? afterCycle.error;
+  const startAfterCycle = () => {
+    if (simple) return afterCycle.mutate(undefined);
+    afterCycle.reset();
+    setAskCycle(true);
+  };
+  const cycleDialog = askCycle ? (
+    <PauseAfterCycleDialog
+      pending={afterCycle.isPending}
+      error={afterCycle.error}
+      onPause={(fixups) => afterCycle.mutate(fixups)}
+      onClose={() => setAskCycle(false)}
+    />
+  ) : null;
+  // The open dialog shows its own refusal.
+  const error = askCycle ? latestError(pause, run) : latestError(pause, run, afterCycle);
+  // A refusal belongs to the page it was given on: another tab of the project starts without it (VM-2697).
+  const actionsNow = useRef([pause, run, afterCycle]);
+  useEffect(() => {
+    actionsNow.current = [pause, run, afterCycle];
+  });
+  useEffect(() => {
+    for (const a of actionsNow.current) if (a.isError) a.reset();
+  }, [current.key]);
   // A run refused only for taken resources (task VM-177): Start anyway.
-  const forceRun = forceableOf(run.error);
-  const title = editing ? (
-    <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />
-  ) : (
-    // The name is inline text and the icons follow its last line (VM-423): a wrapped block heading took the whole
-    // row's width and left the icons far right of a two-line name.
-    // nowrap on the wrapper, normal inside the name: no line break between the last word and the icons.
-    <div className={`min-w-0 text-[20px] leading-7 whitespace-nowrap ${compact ? 'flex items-center' : ''}`}>
-      {/* h2: the top bar holds the page's h1 ('Shop · Board', VM-2056). */}
-      <h2
-        title={project.name}
-        className={compact ? 'min-w-0 truncate font-[650]' : 'inline font-[650] whitespace-normal break-words'}
-      >
-        {project.name}
-      </h2>
-      <span className="ml-1.5 inline-flex gap-1.5 align-middle">
-        <RenameAndPin project={project} onRename={() => setEditing(true)} />
-      </span>
-    </div>
-  );
+  const forceRun = forceableOf(error);
+  const renameForm = <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />;
   // One state pill (VM-423): a dormant workshop is "dormant", not "active" next to "dormant".
   const state =
     project.dormant_since && project.status === 'active' ? (
@@ -727,36 +809,14 @@ function ProjectHeader({
       <span title="Pause after cycle: no new tasks; the project pauses when the work in flight is merged and tested">
         <Pill tone="yellow">{simple ? 'stopping after current work' : 'draining'}</Pill>
       </span>
-    ) : simple && project.status === 'active' ? null : (
-      // Simple mode (VM-2198): "active" is the usual state and says nothing; the pill shows only when it is not.
+    ) : project.status === 'active' ? null : (
+      // "active" is the usual state and says nothing: the pill shows only when it is not (VM-2198, VM-2756).
       <StatusPill status={project.status} />
     );
-  const pills = (
-    <>
-      <KindPill kind={project.kind} />
-      {/* Simple mode (VM-2198): no work cycle pill and no meta line (slug, priority, milestone, repos: setup facts). */}
-      {workshop || simple ? null : <CyclePill projectId={project.id} />}
-      <ProjectFullAccess projectId={project.id} />
-      {/* Simple mode (VM-2204): "wakes on your next message" is the asleep pill's tooltip. */}
-      {simple ? null : (
-        <span data-testid="project-meta" className="min-w-0 truncate font-mono text-[12px] text-tx3">
-          {[
-            project.slug,
-            workshop ? null : `prio ${project.priority}`,
-            workshop ? null : stats.milestone,
-            stats.repos === null ? null : `${stats.repos} repo${stats.repos === 1 ? '' : 's'}`,
-            workshop && project.dormant_since ? 'wakes on your next message' : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </span>
-      )}
-    </>
-  );
   const actions = (
     <div className="flex shrink-0 items-center gap-2">
       <NeedsYouButton project={project} count={stats.openInbox} />
-      {workshop ? (
+      {trashed ? null : workshop ? (
         <PromoteButton project={project} onDone={refresh} menu={simple} />
       ) : (
         <>
@@ -777,9 +837,10 @@ function ProjectHeader({
               disabled={pause.isPending || afterCycle.isPending}
               draining={draining}
               onPause={() => pause.mutate()}
-              onAfterCycle={() => afterCycle.mutate()}
+              onAfterCycle={startAfterCycle}
             />
           )}
+          {cycleDialog}
           <RunNowButton
             // Paused stops only automatic starts (VM-939): Run now works.
             disabled={
@@ -807,20 +868,22 @@ function ProjectHeader({
       )}
     </div>
   );
-  const scheduler = workshop ? null : (
+  const status = (unfolded: boolean) => (
     <>
       {blocker ? (
-        <ProjectBlockerLine project={project} blocker={blocker} />
-      ) : compact && !phone ? null : (
-        <ProjectSchedulerLine projectId={project.id} />
+        phone ? (
+          <ProjectBlockerLine project={project} blocker={blocker} />
+        ) : null
+      ) : (
+        <ProjectSchedulerLine projectId={project.id} unfolded={unfolded} />
       )}
-      {/* The work cycle phase in direct mode (VM-1787); left out of the compact run page header like the line above. */}
-      {/* Simple mode (VM-2198): the phase and its time box are direct-mode internals; the Running line says what happens. */}
-      {(compact && !phone) || simple ? null : <ProjectPhaseLine projectId={project.id} />}
-      {/* Dev paused by the review-queue limit (VM-2126): every mode, also in the run page header. */}
-      <ReviewQueueLine projectId={project.id} />
+      {/* The work cycle phase in direct mode (VM-1787). Simple mode (VM-2198): the phase and its time box are
+          direct-mode internals; the Running line says what happens. */}
+      {simple || putAway ? null : <ProjectPhaseLine projectId={project.id} />}
+      {/* Dev paused by the review-queue limit (VM-2126): every mode. */}
+      {putAway ? null : <ReviewQueueLine projectId={project.id} />}
       {/* Review tasks no test run takes now, with why (VM-2175). */}
-      <ReviewSkippedLine projectId={project.id} />
+      {putAway ? null : <ReviewSkippedLine projectId={project.id} />}
       <DrainingLine projectId={project.id} />
       <PendingPausePoints projectId={project.id} />
     </>
@@ -857,9 +920,9 @@ function ProjectHeader({
             <ProjectMenuBody
               project={project}
               close={close}
-              onRename={() => setEditing(true)}
+              onRename={trashed ? null : () => setEditing(true)}
               run={
-                workshop
+                workshop || trashed
                   ? null
                   : {
                       // Paused stops only automatic starts (VM-939): Run now works.
@@ -884,30 +947,34 @@ function ProjectHeader({
                       disabled: pause.isPending || afterCycle.isPending,
                       draining,
                       onPause: () => pause.mutate(),
-                      onAfterCycle: () => afterCycle.mutate(),
+                      onAfterCycle: startAfterCycle,
                       onResume: () => pause.mutate(),
                     }
               }
-              extra={workshop ? <PromoteButton project={project} onDone={refresh} /> : null}
+              extra={workshop && !trashed ? <PromoteButton project={project} onDone={refresh} /> : null}
             />
           )}
         />
         {/* Below the bar, scrolling away: rename in place, the status line, errors and the pills. */}
         <div className="hidden min-w-0 flex-col gap-2 has-[>:not(:empty)]:flex">
-          {editing ? title : null}
-          {scheduler && !editing && !inStrip ? (
+          <ProjectTrashLine project={project} />
+          <ProjectPutAwayLine project={project} />
+          {editing ? renameForm : null}
+          {!workshop && !trashed && !editing && !inStrip ? (
             <div
               data-testid="project-status-line"
               className={`-mx-3 overflow-x-auto px-3 whitespace-nowrap [&_*]:whitespace-nowrap [&>*]:flex-nowrap ${SCROLL_FADE}`}
             >
-              {scheduler}
+              {status(false)}
             </div>
           ) : null}
           {/* VM-1834: with the status strip the pace line is its limits item (a row here scrolled under the strip). */}
-          {!workshop && !editing && !inStrip ? <ProjectPaceLine projectId={project.id} warnOnly={simple} /> : null}
+          {!workshop && !trashed && !editing && !inStrip ? (
+            <ProjectPaceLine projectId={project.id} warnOnly={simple} />
+          ) : null}
           {error ? (
             <p role="alert" className="text-[13px] text-red">
-              {errorMessage(error)}
+              {refusalText(errorMessage(error), simple ? 'simple' : 'expert')}
             </p>
           ) : null}
           {forceRun ? (
@@ -917,13 +984,14 @@ function ProjectHeader({
               onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
             />
           ) : null}
-          {inStrip ? null : <SecretNeedsBanner project={project} />}
+          {inStrip || trashed ? null : <SecretNeedsBanner project={project} />}
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
             <KindPill kind={project.kind} />
             <ProjectFullAccess projectId={project.id} />
           </div>
         </div>
         {notice}
+        {cycleDialog}
         {choose ? (
           <StartRunDialog
             project={project}
@@ -944,24 +1012,48 @@ function ProjectHeader({
       data-testid="project-head"
       className="sticky -top-5 z-20 -mx-6 -mt-5 flex flex-col gap-3 bg-bg px-6 pt-5 max-md:-mx-3 max-md:-top-3 max-md:-mt-3 max-md:gap-2 max-md:px-3 max-md:pt-3"
     >
+      <BesideTitle>
+        {editing ? renameForm : <RenameAndPin project={project} onRename={() => setEditing(true)} />}
+      </BesideTitle>
       <header className="flex flex-col gap-2">
-        <div className="flex items-start gap-x-4 gap-y-2">
-          <div className={`flex min-h-9 min-w-0 flex-1 items-center gap-x-3 gap-y-1 ${compact ? '' : 'flex-wrap'}`}>
-            {title}
+        {/* One row; when it is too narrow for the line's 160 px beside the buttons, the buttons go below it. */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex min-h-9 min-w-40 flex-1 items-center gap-x-3">
             {state}
-            {pills}
+            <KindPill kind={project.kind} />
+            <ProjectFullAccess projectId={project.id} />
+            {workshop || trashed ? null : (
+              <ProjectHeadline
+                project={project}
+                blocker={blocker}
+                items={items}
+                limited={limited}
+                open={open}
+                onToggle={() => setOpenAt(open ? null : place)}
+                controls={detailsId}
+              />
+            )}
           </div>
           {actions}
         </div>
-        {scheduler}
-        {/* How long the subscription accounts last at this pace (VM-1810); not in the run page's compact header, like the
-            scheduler line: the transcript needs the height at 1280×800 (VM-1235, VM-1870). */}
-        {/* Simple mode (VM-2198): only accounts that are limited or near their limit. */}
-        {workshop || compact ? null : <ProjectPaceLine projectId={project.id} warnOnly={simple} />}
+        {!workshop && !trashed && open ? (
+          <div id={detailsId} data-testid="project-status-details" className="flex min-w-0 flex-col gap-2">
+            {status(true)}
+            {/* How long the subscription accounts last at this pace (VM-1810); simple mode (VM-2198): only accounts that
+                are limited or near their limit. */}
+            <ProjectPaceLine projectId={project.id} warnOnly={simple} />
+            {simple ? null : (
+              <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-tx3 empty:hidden">
+                {stats.milestone ? <span className="min-w-0 break-words">Milestone {stats.milestone}</span> : null}
+                <CyclePill projectId={project.id} />
+              </div>
+            )}
+          </div>
+        ) : null}
       </header>
       {error ? (
         <p role="alert" className="text-[13px] text-red">
-          {errorMessage(error)}
+          {refusalText(errorMessage(error), simple ? 'simple' : 'expert')}
         </p>
       ) : null}
       {forceRun ? (
@@ -971,7 +1063,8 @@ function ProjectHeader({
           onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
         />
       ) : null}
-      <SecretNeedsBanner project={project} />
+      <ProjectPutAwayLine project={project} />
+      {trashed ? <ProjectTrashLine project={project} /> : <SecretNeedsBanner project={project} />}
       {notice}
       {nav}
     </div>
@@ -981,14 +1074,16 @@ function ProjectHeader({
 function RenameAndPin({ project, onRename }: { project: Project; onRename: () => void }) {
   return (
     <>
-      <button
-        type="button"
-        aria-label="Rename project"
-        onClick={onRename}
-        className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
-      >
-        <Pencil size={14} />
-      </button>
+      {inTrash(project) ? null : (
+        <button
+          type="button"
+          aria-label="Rename project"
+          onClick={onRename}
+          className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
+        >
+          <Pencil size={14} />
+        </button>
+      )}
       <PinButton project={project} />
     </>
   );
@@ -1085,7 +1180,7 @@ function RenameForm({
         // A failed save marks the field and is announced (VM-2055).
         aria-invalid={save.error ? true : undefined}
         aria-describedby={save.error ? 'rename-project-err' : undefined}
-        className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-3 text-[15px] font-semibold text-tx aria-[invalid=true]:border-red"
+        className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-3 text-[15px] font-semibold text-tx aria-[invalid=true]:border-red"
       />
       <button
         type="submit"
@@ -1106,10 +1201,9 @@ function RenameForm({
   );
 }
 
-/** "Promote to product…" (task 331, SPEC §17.34): one way — the project gets the backlog and the autonomous loop. */
 /**
- * Promote a workshop to a product (one-way). `menu`: simple mode's header (VM-2204) — a rare, one-way action behind a
- * "⋯" menu as "Turn into a software project…".
+ * "Promote to product…" (task 331, SPEC §17.34): one way — the project gets the backlog and the autonomous loop. `menu`: simple mode's header (VM-2204) — a rare, one-way action behind a
+ * "⋯" menu as "Turn into a software project…"; its dialog says the same (VM-2509).
  */
 function PromoteButton({
   project,
@@ -1122,6 +1216,12 @@ function PromoteButton({
 }) {
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const closeMenu = () => setMenuOpen(false);
+  useDismiss(menuOpen, closeMenu, root);
+  // The header stays while the project's tabs change under it (VM-2713).
+  const { pathname } = useLocation();
+  useEffect(closeMenu, [pathname]);
   const promote = useMutation({
     mutationFn: () => api.ops.promoteProject({ params: { id: project.id } }),
     onSuccess: (p) => {
@@ -1132,17 +1232,20 @@ function PromoteButton({
   return (
     <>
       {menu ? (
-        <div className="relative">
+        <div
+          ref={root}
+          className="relative"
+          // Tab out of the button or the menu; a click beside them is `useDismiss`.
+          onBlur={(e) => {
+            if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) closeMenu();
+          }}
+        >
           <button
             type="button"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-label="More actions"
             onClick={() => setMenuOpen((o) => !o)}
-            onBlur={(e) => {
-              if (!e.currentTarget.parentElement?.contains(e.relatedTarget as globalThis.Node | null))
-                setMenuOpen(false);
-            }}
             className="inline-flex size-9 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2 max-md:size-11"
           >
             <MoreHorizontal size={16} aria-hidden="true" />
@@ -1156,7 +1259,7 @@ function PromoteButton({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMenuOpen(false);
+                  closeMenu();
                   setOpen(true);
                 }}
                 className="flex w-full items-center gap-2 px-3 py-2 text-start text-[13px] hover:bg-s2"
@@ -1179,20 +1282,20 @@ function PromoteButton({
       )}
       {open ? (
         <Dialog
-          title={`Promote “${project.name}” to a product?`}
+          title={menu ? `Turn “${project.name}” into a software project?` : `Promote “${project.name}” to a product?`}
           onClose={() => setOpen(false)}
           actions={
             <>
               <Button onClick={() => setOpen(false)}>Cancel</Button>
               <Button kind="primary" disabled={promote.isPending} onClick={() => promote.mutate()}>
-                Promote
+                {menu ? 'Turn into a software project' : 'Promote'}
               </Button>
             </>
           }
         >
           <p>
-            It becomes a product: milestones and the board drive it and the scheduler starts dev and test runs on its
-            own. Files, chats, memory and runbooks stay. This cannot be undone.
+            It becomes a {menu ? 'software project' : 'product'}: milestones and the board drive it and the scheduler
+            starts dev and test runs on its own. Files, chats, memory and runbooks stay. This cannot be undone.
           </p>
           {promote.error ? <ErrorLine className="mt-2">{errorMessage(promote.error)}</ErrorLine> : null}
         </Dialog>
@@ -1230,6 +1333,7 @@ function PauseButton({
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  useBackCloses(open, () => setOpen(false));
   const item = (label: string, hint: string, act: () => void, off = false) => (
     <button
       type="button"
@@ -1272,7 +1376,7 @@ function PauseButton({
 
 /**
  * "Run now ▾" split menu (DESIGN §4 SplitButton): one click per mode (auto, dev, test, merge, research, design; VM-956)
- * and "Choose task, node…" for the start dialog (task, node with its modes and memory, the owner's overcommit).
+ * and "Start a run…" for the start dialog (task, node with its modes and memory, the owner's overcommit).
  */
 function RunNowButton({
   disabled,
@@ -1301,6 +1405,7 @@ function RunNowButton({
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  useBackCloses(open, () => setOpen(false));
   if (simple) {
     return (
       <button
@@ -1361,8 +1466,8 @@ function RunNowButton({
             }}
             className="flex w-full flex-col px-3 py-2 text-start hover:bg-s2"
           >
-            <span className="text-[13px] font-semibold">Choose task, node…</span>
-            <span className="text-[12px] text-tx3">mode, task, node, overcommit</span>
+            <span className="text-[13px] font-semibold">{START_RUN_LABEL}</span>
+            <span className="text-[12px] text-tx3">choose mode, task and node</span>
           </button>
         </div>
       )}
@@ -1412,13 +1517,17 @@ function ProjectControllerChat({ project }: { project: Project }) {
           {/* Wraps anywhere: a long name or slug ran past the card on phones (VM-1028). */}
           <p className="mt-1 max-w-[72ch] [overflow-wrap:anywhere]">
             It plans milestones and tasks, keeps the backlog healthy, answers inbox items with you and changes the
-            project&apos;s settings — ask it anything about {project.name}. From a terminal:{' '}
-            <code className="font-mono text-[12px] text-tx">vibem controller say &quot;…&quot; -p</code>{' '}
-            {/* The slug may wrap (VM-2104): a long one ran past the panel at 390 px. */}
-            <code data-wrap className="font-mono text-[12px] text-tx">
-              {project.slug}
-            </code>
-            .
+            project&apos;s settings — ask it anything about {project.name}.
+            <ExpertOnly>
+              {' '}
+              From a terminal:{' '}
+              <code className="font-mono text-[12px] text-tx">vibem controller say &quot;…&quot; -p</code>{' '}
+              {/* The slug may wrap (VM-2104): a long one ran past the panel at 390 px. */}
+              <code data-wrap className="font-mono text-[12px] text-tx">
+                {project.slug}
+              </code>
+              .
+            </ExpertOnly>
           </p>
         </>
       }
@@ -1430,7 +1539,7 @@ function ProjectControllerChat({ project }: { project: Project }) {
  * A "draft" dot on the Controller / Chat tab while an unsent message waits there (task VM-83); a product's Controller
  * tab also lists its chats (VM-1444), so their drafts count there.
  */
-function TabDraftDot({ project, path }: { project: Project; path: 'controller' | 'chats' }) {
+function TabDraftDot({ project, path }: { project: Pick<Project, 'id' | 'kind'>; path: 'controller' | 'chats' }) {
   const controller = useHasDraft(`controller:${project.id}`);
   const chats = useHasDraft(`chat:${project.id}:`);
   const has = path === 'chats' ? chats : controller || (project.kind !== 'workshop' && chats);

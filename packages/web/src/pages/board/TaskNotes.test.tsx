@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Task, TaskNote } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { writeDraft, type DraftKV } from '../../ui/drafts.js';
 import { noteAuthor, TaskNotes, taskNotesKey } from './TaskNotes.js';
 
 const note = (id: string, over: Partial<TaskNote>): TaskNote => ({
@@ -17,14 +18,15 @@ const note = (id: string, over: Partial<TaskNote>): TaskNote => ({
   ...over,
 });
 
-function render(notes: TaskNote[] | undefined) {
+function render(notes: TaskNote[] | undefined, id = 'T1') {
   const c = new QueryClient();
   if (notes) c.setQueryData(taskNotesKey('T1'), notes);
   return renderToString(
     <MemoryRouter>
       <QueryClientProvider client={c}>
         <TaskNotes
-          task={{ id: 'T1', key: 'VM-1' } as Task}
+          task={{ id, key: 'VM-1' } as Task}
+          project={{ slug: 'shop' }}
           section={(title, right, body) => (
             <section>
               <h3>
@@ -41,6 +43,8 @@ function render(notes: TaskNote[] | undefined) {
 }
 
 describe('task notes (VM-879)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('names the author: the run (short id), the owner or a controller', () => {
     expect(noteAuthor({ actor: 'run:01M96MZJW8WE08QHZ6N9KHSB10', run_id: '01M96MZJW8WE08QHZ6N9KHSB10' })).toBe(
       'run n9khsb10',
@@ -62,7 +66,7 @@ describe('task notes (VM-879)', () => {
     ]);
     expect(html).toContain('Notes');
     expect(html.indexOf('Flaky on arm64')).toBeLessThan(html.indexOf('Owner remark'));
-    expect(html).toContain('href="/runs/01M96MZJW8WE08QHZ6N9KHSB10"');
+    expect(html).toContain('href="/projects/shop/runs/01M96MZJW8WE08QHZ6N9KHSB10"');
     expect(html).toMatch(/>test</);
     // Text is escaped, not HTML.
     expect(html).toContain('&lt;b&gt;');
@@ -74,5 +78,22 @@ describe('task notes (VM-879)', () => {
   it('empty and loading states', () => {
     expect(render([])).toContain('No notes yet.');
     expect(render(undefined)).toContain('Loading…');
+  });
+
+  it('shows the unsent note of its own task only (VM-2622)', () => {
+    const map = new Map<string, string>();
+    const kv: DraftKV = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => void map.set(k, v),
+      removeItem: (k) => void map.delete(k),
+      key: (i) => [...map.keys()][i] ?? null,
+      get length() {
+        return map.size;
+      },
+    };
+    vi.stubGlobal('localStorage', kv);
+    writeDraft('task-note:T1', 'Typed for T1', Date.now(), kv);
+    expect(render([], 'T1')).toContain('Typed for T1');
+    expect(render([], 'T2')).not.toContain('Typed for T1');
   });
 });

@@ -43,9 +43,12 @@ export function parseGroup(raw: string | null): NeedsMeGroup {
 
 type Proj = NeedsMeItem['project'];
 
+/** The project filter's value for items without a project. */
+export const GLOBAL_PROJECT = 'global';
+
 /** The project filter's value of an item: its slug, `global` for global items. */
 export function projectKey(item: Pick<NeedsMeItem, 'project'>): string {
-  return item.project?.slug ?? 'global';
+  return item.project?.slug ?? GLOBAL_PROJECT;
 }
 
 /** Whether an item is in the project filter (null = every project). */
@@ -58,6 +61,22 @@ export function projectsOf(items: readonly Pick<NeedsMeItem, 'project'>[]): { sl
   const out = new Map<string, string>();
   for (const i of items) out.set(projectKey(i), i.project?.name ?? 'Global');
   return [...out.entries()].map(([slug, name]) => ({ slug, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The filter's options: the queue's projects plus the picked one when nothing of it waits any more (VM-2670) — without
+ * its option the select would show "Every project" over a list still filtered by it. `name` = the picked project's
+ * name when known, else its slug stands in.
+ */
+export function filterProjects(
+  items: readonly Pick<NeedsMeItem, 'project'>[],
+  picked: string | null,
+  name?: string,
+): { slug: string; name: string }[] {
+  const out = projectsOf(items);
+  if (!picked || out.some((p) => p.slug === picked)) return out;
+  out.push({ slug: picked, name: picked === GLOBAL_PROJECT ? 'Global' : (name ?? picked) });
+  return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function projectBase(project: Proj): string | null {

@@ -1,5 +1,5 @@
 // Entity history and undo (task 170, SPEC §17.18).
-import type { HistoryDiff, HistoryEntry, HistoryUndoResult, Project, Task } from '@vibem/shared';
+import type { HistoryActors, HistoryDiff, HistoryEntry, HistoryUndoResult, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
+import { TaskService } from '../src/tasks/index.js';
 import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
@@ -102,6 +103,57 @@ describe('history of a task', () => {
   });
 });
 
+describe('mark and permission of a restored task (VM-2267)', () => {
+  const EXTERNAL = { title: 'Crash on start', description: 'Text of an issue.', untrusted: true, status: 'backlog' };
+  const OWN = { description: 'My own words.', untrusted: false };
+  const add = async (body: object) => (await call<Task>('POST', '/projects/sync-music/tasks', body)).body;
+  const revert = (t: Task, version: number, bearer = owner) =>
+    call('POST', '/history/revert', { entity: 'task', id: t.id, version }, bearer);
+  const now = (t: Task) => mdb.repos.tasks.get(t.id)!;
+
+  it('a revert restores the mark with the text, without an approval, and back', async () => {
+    const t = await add(EXTERNAL);
+    await call('PATCH', `/tasks/${t.key}`, OWN);
+    expect((await revert(t, 1)).status).toBe(200);
+    const marked = { description: EXTERNAL.description, untrusted: true, trust_approved_by: null, status: 'backlog' };
+    expect(now(t)).toMatchObject(marked);
+    expect((await revert(t, 2, ctl)).status).toBe(200);
+    expect(now(t)).toMatchObject(OWN);
+  });
+
+  it('an undo by actor restores the mark with the text', async () => {
+    const t = await add(EXTERNAL);
+    await call('PATCH', `/tasks/${t.key}`, OWN, ctl);
+    const range = { since: '2000-01-01T00:00:00.000Z', until: '2100-01-01T00:00:00.000Z' };
+    const undone = await call('POST', '/history/undo', { actor: ctlActor, ...range, dry_run: false });
+    expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    expect(now(t)).toMatchObject({ description: EXTERNAL.description, untrusted: true });
+  });
+
+  it('a revert from cancelled to the backlog approves nothing', async () => {
+    const t = await add(EXTERNAL);
+    await call('POST', `/tasks/${t.key}/cancel`, {});
+    expect((await revert(t, 1)).status).toBe(200);
+    expect(now(t)).toMatchObject({ status: 'backlog', untrusted: true, trust_approved_by: null });
+  });
+
+  it('a run puts the mark back on but never takes it off', async () => {
+    const t = await add({ title: 'Mine' });
+    const tasks = new TaskService({ db: mdb });
+    const run = { kind: 'run', actor: 'run:X', runId: 'X', mode: 'dev' } as const;
+    expect(tasks.restore(now(t), { untrusted: true }, run, 'reverted').untrusted).toBe(true);
+    const kept = tasks.restore(now(t), { title: 'Old', untrusted: false }, run, 'reverted');
+    expect(kept).toMatchObject({ title: 'Old', untrusted: true });
+  });
+
+  it('a revert takes back a permission to file tasks the version did not give', async () => {
+    const t = await add({ title: 'Button', allow_tasks: false });
+    await call('PATCH', `/tasks/${t.key}`, { priority: 0, allow_tasks: true });
+    expect((await revert(t, 1)).status).toBe(200);
+    expect(now(t).allow_tasks).toBe(false);
+  });
+});
+
 describe('undo by actor and time range', () => {
   it('previews, then reverts only that actor’s changes; tasks it created are deleted', async () => {
     const mine = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'owner task' })).body;
@@ -133,6 +185,49 @@ describe('undo by actor and time range', () => {
     expect((await history(mine.key))[0]).toMatchObject({ version: 4, actor: 'owner' });
   });
 
+  it('a preview with until lists only what was changed in the range (VM-2846)', async () => {
+    const early = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'early' })).body;
+    const until = (await history(early.key))[0]!.at;
+    // The next change gets a later millisecond.
+    while (Date.now() <= Date.parse(until)) await Promise.resolve();
+    const late = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'late' })).body;
+    const ids = async (range: object) =>
+      (
+        await call<HistoryUndoResult>('POST', '/history/undo', {
+          actor: 'owner',
+          since: '2000-01-01T00:00:00.000Z',
+          ...range,
+        })
+      ).body.items.map((i) => i.entity_id);
+    expect(await ids({})).toEqual(expect.arrayContaining([early.id, late.id]));
+    const ranged = await ids({ until });
+    expect(ranged).toContain(early.id);
+    expect(ranged).not.toContain(late.id);
+  });
+
+  // VM-2645: read from the versions, so other activity cannot push anyone off the list.
+  it('lists everyone who changed something in a range, the latest first', async () => {
+    const actors = async (q: string, bearer = owner) =>
+      call<HistoryActors>('GET', `/history/actors?${q}`, undefined, bearer);
+    const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'a' })).body;
+    await call('PATCH', `/tasks/${t.key}`, { title: 'b' }, ctl);
+    await call('PATCH', `/tasks/${t.key}`, { title: 'c' }, ctl);
+    const all = await actors('since=2000-01-01T00:00:00.000Z');
+    expect(all.status).toBe(200);
+    expect(all.body.items.slice(0, 2)).toMatchObject([{ actor: ctlActor, changes: 2 }, { actor: 'owner' }]);
+    expect(all.body.items[0]!.last_at).toBe((await history(t.key))[0]!.at);
+    expect((await actors('since=2000-01-01T00:00:00.000Z&until=2000-01-02T00:00:00.000Z')).body.items).toEqual([]);
+    expect((await actors('since=2999-01-01T00:00:00.000Z')).body.items).toEqual([]);
+    // A project controller sees who changed its own project, nothing of another one.
+    const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+    const otherCtl = tokens.create({ scope: `controller:${other.id}` }).secret;
+    const names = async (bearer: string) =>
+      (await actors('since=2000-01-01T00:00:00.000Z', bearer)).body.items.map((a) => a.actor);
+    expect(await names(ctl)).toEqual(expect.arrayContaining([ctlActor, 'owner']));
+    expect(await names(otherCtl)).not.toContain(ctlActor);
+    expect(await names(otherCtl)).not.toContain('owner');
+  });
+
   // VM-2074: every plan item names what it changes, also milestones and tasks deleted since.
   it('labels plan items by key and title, also deleted ones', async () => {
     const since = '2000-01-01T00:00:00.000Z'; // the app's clock is fake: everything the owner did in this test
@@ -144,6 +239,45 @@ describe('undo by actor and time range', () => {
     const plan = Object.fromEntries(preview.body.items.map((i) => [i.entity_id, i]));
     expect(plan[m.id]).toMatchObject({ entity: 'milestone', action: 'delete', label: `${m.key} · Hunt v2` });
     expect(plan[gone.id]).toMatchObject({ action: 'skip', reason: 'deleted', label: `${gone.key} · temp task` });
+  });
+
+  describe('applying the plan of a preview (VM-2543)', () => {
+    const since = '2000-01-01T00:00:00.000Z';
+    const post = (path: string, body: object) => call<Task>('POST', path, body, ctl).then((r) => r.body);
+    const undo = (extra: object = {}) =>
+      call<HistoryUndoResult>('POST', '/history/undo', { actor: ctlActor, since, ...extra });
+    let edited: Task;
+    beforeEach(async () => {
+      edited = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'original' })).body;
+      await call('PATCH', `/tasks/${edited.key}`, { title: 'first edit' }, ctl);
+    });
+
+    it('leaves out what the actor did after the preview', async () => {
+      const { plan, items } = (await undo()).body;
+      const later = await post('/projects/sync-music/tasks', { title: 'after the preview' });
+      const done = await undo({ plan, dry_run: false });
+      expect(done.status).toBe(200);
+      expect(done.body.items).toEqual(items.map((i) => ({ ...i, applied: true })));
+      expect((await call<Task>('GET', `/tasks/${edited.key}`)).body.title).toBe('original');
+      expect((await call<Task>('GET', `/tasks/${later.key}`)).body.title).toBe('after the preview');
+    });
+
+    it.each(['the actor', 'someone else'])('undoes nothing when %s changed a previewed task since', async (by) => {
+      const created = await post('/projects/sync-music/tasks', { title: 'spam' });
+      const { plan } = (await undo()).body;
+      await call('PATCH', `/tasks/${edited.key}`, { title: 'second edit' }, by === 'the actor' ? ctl : owner);
+      const refused = await call('POST', '/history/undo', { actor: ctlActor, since, plan, dry_run: false });
+      expect(refused).toMatchObject({
+        status: 409,
+        body: { error: { code: 'conflict', details: { reason: 'plan_changed' } } },
+      });
+      expect((await call<Task>('GET', `/tasks/${edited.key}`)).body.title).toBe('second edit');
+      expect((await call('GET', `/tasks/${created.key}`)).status).toBe(200);
+      const next = (await undo()).body;
+      expect(next.plan).not.toBe(plan);
+      expect((await undo({ plan: next.plan, dry_run: false })).status).toBe(200);
+      expect((await call('GET', `/tasks/${created.key}`)).status).toBe(404);
+    });
   });
 
   it('undo needs the owner or a global controller', async () => {
@@ -224,5 +358,85 @@ describe('revert and the task status machine (task 189)', () => {
     const res = await revert(t.id, 1, { 'if-match': '"1"' });
     expect(res.statusCode).toBe(409);
     expect((await call<Task>('GET', `/tasks/${t.key}`)).body.title).toBe('c');
+  });
+});
+
+describe('undo my last change, duplicates and no browser check (VM-2826)', () => {
+  type Preview = { version: number; changes: { field: string; from: unknown; to: unknown }[]; kept: string[] };
+  type Refused = { error: { details: Record<string, unknown> } };
+  const create = async (title: string, more: object = {}) =>
+    (await call<Task>('POST', '/projects/sync-music/tasks', { title, ...more })).body;
+  const load = async (t: Task) => (await call<Task>('GET', `/tasks/${t.key}`)).body;
+
+  it('a cancelled duplicate keeps the task it doubles; undo and reopen drop the link', async () => {
+    const original = await create('the original');
+    const t = await create('the double', { status: 'backlog' });
+    const cancelled = await call<Task>('POST', `/tasks/${t.key}/cancel`, { duplicate_of: original.key });
+    expect(cancelled.body).toMatchObject({ status: 'cancelled', duplicate_of: original.id });
+
+    const preview = (await call<Preview>('GET', `/tasks/${t.key}/revert`)).body;
+    expect(preview.version).toBe(cancelled.body.version);
+    expect(preview.kept).toEqual([]);
+    expect(preview.changes).toEqual(
+      expect.arrayContaining([
+        { field: 'status', from: 'cancelled', to: 'backlog' },
+        { field: 'duplicate_of', from: original.id, to: null },
+      ]),
+    );
+    expect((await call('POST', `/tasks/${t.key}/revert`)).status).toBe(200);
+    expect(await load(t)).toMatchObject({ status: 'backlog', duplicate_of: null });
+
+    await call('POST', `/tasks/${t.key}/cancel`, { duplicate_of: original.key, note: 'same thing' }, ctl);
+    expect((await load(t)).duplicate_of).toBe(original.id);
+    await call('POST', `/tasks/${t.key}/reopen`, {});
+    expect(await load(t)).toMatchObject({ status: 'ready', duplicate_of: null });
+
+    await call('POST', `/tasks/${t.key}/cancel`, { duplicate_of: original.key });
+    expect((await call('DELETE', `/tasks/${original.key}`)).status).toBe(200);
+    expect(await load(t)).toMatchObject({ status: 'cancelled', duplicate_of: null });
+  });
+
+  it('refuses itself, an unknown task and a cancelled one as the original', async () => {
+    const t = await create('double');
+    const gone = await create('gone');
+    await call('POST', `/tasks/${gone.key}/cancel`, {});
+    for (const duplicate_of of [t.key, 'SM-999', gone.key]) {
+      const r = await call<Refused>('POST', `/tasks/${t.key}/cancel`, { duplicate_of });
+      expect(r.status).toBe(400);
+      expect(r.body.error.details).toMatchObject({ field: 'duplicate_of' });
+    }
+    expect((await load(t)).status).toBe('ready');
+  });
+
+  it('previews an edit, undoes only the previewed version, and names who wrote since', async () => {
+    const t = await create('v1', { type: 'research' });
+    await call('PATCH', `/tasks/${t.key}`, { title: 'v2', allow_tasks: true, size: 'L', paths: ['docs/**'] });
+    const preview = (await call<Preview>('GET', `/tasks/${t.key}/revert`)).body;
+    expect(preview.changes.map((c) => c.field).sort()).toEqual(['allow_tasks', 'paths', 'size', 'title']);
+
+    const undo = (version: number) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/tasks/${t.key}/revert`,
+        headers: { authorization: `Bearer ${owner}`, 'if-match': `"${version}"` },
+      });
+    expect((await undo(preview.version - 1)).statusCode).toBe(409);
+    expect((await load(t)).title).toBe('v2');
+    expect((await undo(preview.version)).statusCode).toBe(200);
+    expect(await load(t)).toMatchObject({ title: 'v1', allow_tasks: false, size: 'M', paths: [] });
+
+    await call('PATCH', `/tasks/${t.key}`, { title: 'by the controller' }, ctl);
+    const since = await call<Refused>('GET', `/tasks/${t.key}/revert`);
+    expect(since.status).toBe(409);
+    expect(since.body.error.details).toMatchObject({ reason: 'changed_since', actor: ctlActor });
+  });
+
+  it('an owner who verifies without a browser check gives a reason, kept in the history', async () => {
+    const t = mdb.repos.tasks.create({ project_id: project.id, title: 'ui', status: 'review', created_by: 'owner' });
+    expect((await call('POST', `/tasks/${t.key}/verify`, { no_browser: true })).status).toBe(400);
+    const ok = await call<Task>('POST', `/tasks/${t.key}/verify`, { no_browser: true, note: 'text only' });
+    expect(ok.body.status).toBe('done');
+    const event = mdb.repos.events.list({ limit: 50 }).find((e) => e.type === 'task.updated' && e.task_id === t.id);
+    expect(event?.summary).toContain('no browser check: text only');
   });
 });

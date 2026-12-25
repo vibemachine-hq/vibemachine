@@ -152,7 +152,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
   needs a systemd machine. `scripts/native-user-it.sh` (VM-1665, ~30 s) checks the service user paths of `install.sh`
   (default `vibemachine`, docker group, `--user root` / `--allow-root-runs`, moving a root install) from a stub bundle
-  in Debian and Alpine containers (128 MB). macOS (VM-2168): `scripts/native-bundle-darwin.sh` builds the darwin bundle
+  in Debian and Alpine containers (256 MB). macOS (VM-2168): `scripts/native-bundle-darwin.sh` builds the darwin bundle
   from source on a Mac and `scripts/native-macos-it.sh <bundle>` installs it for real (LaunchAgent + LaunchDaemon,
   `--update`, `--uninstall --purge`; the `Native bundle darwin` jobs of images.yml); on Linux
   `scripts/native-macos-check.sh` / `install-macos-check.sh` cover the macOS paths with stand-ins.
@@ -179,7 +179,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `nodes` or in a nodes lane, or changes under `packages/node/**`, `packages/master/src/nodes/**`,
   `packages/master/src/runs/placement*`, `packages/master/src/runs/resources*`, `packages/cli/src/commands/nodes.ts`
   or the Nodes pages — never in the default gate or unrelated test runs.
-  `VIBEM_IT_FOREIGN_ARCH=amd64` (task VM-198) adds an amd64 node (`…-node-amd64`, 384 MB): a plain amd64
+  `VIBEM_IT_FOREIGN_ARCH=amd64` (task VM-198) adds an amd64 node (`…-node-amd64`, 768 MB): a plain amd64
   `node:22-bookworm-slim` with `vibemachine:dev`'s `/app/master` and this tree's overlay copied in (no image build;
   the base is pulled once and kept) joins with the CA pin, shows arch `amd64` and finishes a replayed run. On the arm64
   host it runs under QEMU (rule 4's test-only allowance; the owner's one-time binfmt setup is in `CONTRIBUTING.md`; `scripts/qemu-check.sh` probes it);

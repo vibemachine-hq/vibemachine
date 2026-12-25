@@ -95,6 +95,24 @@ describe('collectInventory (task 180)', () => {
     ]);
   });
 
+  it('clips what Docker does not limit, so the master takes the inventory (VM-2919)', async () => {
+    const long = { 'com.docker.extension.detailed-description': 'd'.repeat(1590), ['k'.repeat(300)]: 'v' };
+    const lists: Record<string, unknown> = {
+      '/containers/json?all=1': [{ Id: 'c1', Names: ['/' + 'n'.repeat(400)], Status: 's'.repeat(300), Labels: long }],
+      '/images/json': [{ Id: 'i1', RepoTags: ['t'.repeat(600)], Size: -1, Labels: long }],
+      '/volumes': { Volumes: [{ Name: 'v'.repeat(300), Labels: { ...long, 'vibem.project': 'p'.repeat(80) } }] },
+      '/networks': [{ Id: 'n1', Name: 'net', Driver: 'x'.repeat(90), Labels: long }],
+    };
+    const inv = await collectInventory({ json: <T>(_m: string, path: string) => Promise.resolve(lists[path] as T) });
+    expect(NodeInventory.parse(inv)).toEqual(inv);
+    for (const o of [...inv.containers, ...inv.images, ...inv.volumes, ...inv.networks]) {
+      expect(o.labels['com.docker.extension.detailed-description']).toBe('d'.repeat(1024));
+      expect(o.labels['k'.repeat(256)]).toBe('v');
+    }
+    expect(inv.images[0]).toMatchObject({ tags: ['t'.repeat(512)], size_bytes: 0 });
+    expect(inv.volumes[0]!.project_id).toBe('p'.repeat(64));
+  });
+
   it('reports an unreachable engine as an error with empty lists', async () => {
     const inv = await collectInventory(fakeEngine(true));
     expect(NodeInventory.parse(inv)).toEqual(inv);

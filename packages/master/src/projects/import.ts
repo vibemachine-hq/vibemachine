@@ -30,7 +30,7 @@ import * as t from '../db/schema.js';
 import { ConfigService } from '../config/service.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
-import { putRules, splitRuleExtras } from '../prompts/rules-migration.js';
+import { splitRuleExtras, type RuleExtra } from '../prompts/rules-migration.js';
 import type { TranscriptStore } from '../transcripts/store.js';
 import { searchRows } from '../transcripts/service.js';
 import { BUILTIN_KIND, provisionedOnImport, type RepoHistory } from './history.js';
@@ -78,6 +78,11 @@ export interface ProjectImporterOptions {
     forProject(projectId: string): Pick<GitProvider, 'gitCredential'> & ModeProvider;
     forNewProject?(name?: string): { git: ModeProvider };
   };
+  /**
+   * Whether the issues of a project, or of a new one with this config layer (the dry run), come from an issue tracker:
+   * then issue sync works on any repo that is kept (VM-2873).
+   */
+  tracker?: { hasTracker(projectId: string): boolean; hasTrackerWith(layer: JsonObject): boolean };
 }
 
 /** Entities whose rows have a unique name (or key) per project: an import into an existing project must not clash. */
@@ -130,6 +135,12 @@ const WITH_ID: readonly ProjectArchiveEntity[] = [
   'runs',
 ];
 
+/**
+ * An imported schedule has not fired on this master, and its archived next time may have passed (VM-2414): the import's
+ * event makes `ScheduleService.recompute()` give it its next time from now.
+ */
+export const NEVER_FIRED = { next_run_at: null, last_run_at: null, last_status: null, last_error: null } as const;
+
 /** What decides whether a repo's pull request mode and issue sync work on a git provider. */
 type ModeProvider = Pick<GitProvider, 'name' | 'capabilities' | 'listIssues'>;
 
@@ -175,24 +186,56 @@ export class ProjectImporter {
     // pre-VM-1929 one with `controllers.allow_all`, must not turn it on here without the owner password.
     const stripped = layer ? withoutDangerKeys(layer) : undefined;
     // An older archive is read as its current form before anything compares or stores it (VM-2028): pre-VM-1735 run
-    // instructions become the project's rules, retired keys their successors (the dry run lists what is stored).
+    // instructions become rules prompts of the archive, so a project that has one of that name keeps its own (VM-2294),
+    // retired keys their successors (the dry run lists what is stored).
     const split = stripped ? splitRuleExtras(stripped.doc) : undefined;
     const migrated = stripped ? migrateConfigLayer(split?.layer ?? stripped.doc) : undefined;
     const config = migrated?.doc as JsonObject | undefined;
-    const input =
-      config !== undefined && config !== archived
-        ? { ...given, archive: { ...given.archive, project: { ...given.archive.project, config_overrides: config } } }
-        : given;
-    const result = await this.importArchive(input, actor);
     const archivedPrompts = new Set(given.archive.entities.prompts.map((p) => String(p.name)));
     const rules = (split?.rules ?? []).filter((r) => !archivedPrompts.has(r.name));
-    if (rules.length && !result.dry_run && result.project) putRules(this.opts.db, result.project.id, rules, actor);
+    const input =
+      config !== undefined && config !== archived
+        ? {
+            ...given,
+            archive: {
+              ...given.archive,
+              project: { ...given.archive.project, config_overrides: config },
+              entities: this.withRules(given.archive, rules, actor),
+            },
+          }
+        : given;
+    const result = await this.importArchive(input, actor);
     const notes = [
       dangerDroppedNote(stripped?.dropped ?? [], 'imported'),
-      ...rules.map((r) => `\`${r.key}\` of the archive → the project's rules prompt \`${r.name}\` (VM-1735)`),
+      ...rules.map((r) => `\`${r.key}\` of the archive is its rules prompt \`${r.name}\` (VM-1735)`),
       ...(migrated?.changes ?? []).map((c) => `config: ${c.note}`),
     ].filter((n): n is string => !!n);
     return notes.length ? { ...result, notes: [...notes, ...result.notes] } : result;
+  }
+
+  /** The archive's rows with `rules` as prompts of version 1. */
+  private withRules(archive: ProjectArchive, rules: readonly RuleExtra[], actor: string): ProjectArchive['entities'] {
+    const at = archive.exported_at;
+    const rows = rules.map((r) => ({ ...r, id: this.opts.newId() }));
+    return {
+      ...archive.entities,
+      prompts: [
+        ...archive.entities.prompts,
+        ...rows.map(({ id, name, body }) => ({
+          id,
+          scope: 'project',
+          name,
+          body,
+          version: 1,
+          agent_editable: false,
+          updated_at: at,
+        })),
+      ],
+      prompt_versions: [
+        ...archive.entities.prompt_versions,
+        ...rows.map(({ id, body }) => ({ prompt_id: id, version: 1, body, diff: '', author: actor, created_at: at })),
+      ],
+    };
   }
 
   private async importArchive(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
@@ -236,7 +279,8 @@ export class ProjectImporter {
     const pendingProvider = input.git_provider ? undefined : missing.missing_refs.git_providers?.[0];
     if (input.dry_run) {
       const git = pendingProvider ? undefined : this.newProjectGit(gitProvider);
-      for (const r of repos) notes.push(...repoModes(r, git, pendingProvider !== undefined).notes);
+      const tracker = this.opts.tracker?.hasTrackerWith(layerOf(source));
+      for (const r of repos) notes.push(...repoModes(r, git, pendingProvider !== undefined, { tracker }).notes);
       return { dry_run: true, project: null, counts, repos: repoReport, ...missing, notes, ...partsOf(archive) };
     }
 
@@ -273,10 +317,11 @@ export class ProjectImporter {
       throw invalid(`the archive could not be imported: ${(err as Error).message}`);
     }
     const git = this.opts.gitFor?.forProject(created.id);
+    const tracker = this.opts.tracker?.hasTracker(created.id);
     for (const r of repos) {
       const row = this.opts.db.repos.repos.getByName(created.id, r.input.name);
       if (!row) continue;
-      const modes = repoModes(r, git, pendingProvider !== undefined, row.provider_access);
+      const modes = repoModes(r, git, pendingProvider !== undefined, { access: row.provider_access, tracker });
       notes.push(...modes.notes);
       const later = { ...r.pending, ...modes.set };
       if (Object.keys(later).length) this.opts.db.repos.repos.update(row.id, later);
@@ -808,6 +853,7 @@ export class ProjectImporter {
           milestone_id: known(m.milestone_id),
           parent_id: known(m.parent_id),
           for_task_id: known(m.for_task_id),
+          duplicate_of: known(m.duplicate_of),
           depends_on: ((m.depends_on as unknown[] | null) ?? []).filter((d) => known(d) !== null),
         };
       }),
@@ -821,6 +867,7 @@ export class ProjectImporter {
           ...m,
           project_id: project.id,
           superseded_by: known(m.superseded_by),
+          superseded_at: known(m.superseded_by) ? (m.superseded_at ?? null) : null,
           // VM-1595 links (older archives have none).
           lane_id: known(m.lane_id),
           until_task_id: known(m.until_task_id),
@@ -838,7 +885,7 @@ export class ProjectImporter {
         const run = known(m.last_run_id);
         return { ...m, project_id: project.id, last_run_id: run, last_run_at: run ? m.last_run_at : null };
       }),
-      schedules: e.schedules.map((r) => ({ ...map(r), project_id: project.id })),
+      schedules: e.schedules.map((r) => ({ ...map(r), ...NEVER_FIRED, project_id: project.id })),
       pause_points: e.pause_points.map((r) => ({ ...map(r), project_id: project.id })),
       task_notes: e.task_notes
         .map((r) => {
@@ -853,7 +900,9 @@ export class ProjectImporter {
         const m = map(r);
         const [, kind, ref, env] = FOLLOWUP_WHEN_PATTERN.exec(str(r.when) ?? '') ?? [];
         const when = kind && ref ? `${kind}:${ids.get(ref) ?? ref}${env ? `@${env}` : ''}` : m.when;
-        return { ...m, project_id: project.id, when };
+        // An archive from before VM-2376 has only the pipeline's name.
+        const named = m.pipeline_id ?? map(e.pipelines.find((p) => m.kind === 'deployed' && p.name === m.env)?.id);
+        return { ...m, project_id: project.id, when, pipeline_id: known(named) };
       }),
       git_links: importableLinks(e, repos).map((r) => {
         const m = map(r);
@@ -938,12 +987,16 @@ export class ProjectImporter {
     insert('milestones', rows.milestones ?? []);
     insert(
       'tasks',
-      taskRows.map((r) => ({ ...r, parent_id: null, for_task_id: null })),
+      taskRows.map((r) => ({ ...r, parent_id: null, for_task_id: null, duplicate_of: null })),
     );
     for (const r of taskRows) {
-      if (r.parent_id || r.for_task_id) {
+      if (r.parent_id || r.for_task_id || r.duplicate_of) {
         db.update(t.tasks)
-          .set({ parent_id: r.parent_id as string | null, for_task_id: r.for_task_id as string | null })
+          .set({
+            parent_id: r.parent_id as string | null,
+            for_task_id: r.for_task_id as string | null,
+            duplicate_of: (r.duplicate_of as string | null | undefined) ?? null,
+          })
           .where(eq(t.tasks.id, r.id as string))
           .run();
       }
@@ -1102,13 +1155,14 @@ function importableFollowups(e: ProjectArchive['entities']): Row[] {
  * merged with no review, so it stays wherever it can work: on a repo that keeps its remote, and with a git provider that
  * is still missing (`waiting`: runs are held until it exists). Issue sync stays only with the same remote, like the issue
  * links: another repo's open issues would all become tasks. What cannot stay is named in a note. `access`: the git
- * provider here hosts the repo (unknown on a dry run: assumed).
+ * provider here hosts the repo (unknown on a dry run: assumed). `tracker`: the project's issues come from an issue
+ * tracker, so issue sync does not depend on the git provider (VM-2873).
  */
 export function repoModes(
   repo: Pick<PlannedRepo, 'row' | 'input' | 'action'>,
   git: ModeProvider | undefined,
   waiting: boolean,
-  access = true,
+  { access = true, tracker = false }: { access?: boolean; tracker?: boolean | undefined } = {},
 ): { set: { integration?: 'pull_request'; issue_sync?: true }; notes: string[] } {
   const { row, input, action } = repo;
   const kept = action === 'kept';
@@ -1116,6 +1170,7 @@ export function repoModes(
     if (action === 'provisioned') return 'the repo is provisioned anew';
     if (mode.issue_sync && !kept) return 'the repo has another remote';
     if (waiting && kept) return null;
+    if (mode.issue_sync && tracker) return null;
     if (!git || !access) return 'no git provider here hosts the repo';
     try {
       checkIntegration({ ...mode, credential: row.credential, remote: input.remote }, git);

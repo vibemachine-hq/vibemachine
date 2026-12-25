@@ -162,6 +162,10 @@ describe('vibem followup (task VM-887)', () => {
     ]);
     expect(plain.code).toBe(0);
     expect(plain.out[0]).toMatch(/^follow-up \S+ waiting \(merged:\S+, for controller\): Tell me$/);
+    // What waits for what (VM-2827).
+    const waiting = await vibem(['followup', 'ls', '-p', 'inbox-proj', '--status', 'waiting']);
+    expect(waiting.code, waiting.err.join('\n')).toBe(0);
+    expect(waiting.out.join('\n')).toContain(`merged:${key}`);
     expect((await vibem(['followup', 'x', '-p', 'inbox-proj'])).code).toBe(2);
     expect((await vibem(['followup', 'x', '-p', 'inbox-proj', '--when', `merged:${key}`, '--for', 'ops'])).code).toBe(
       2,

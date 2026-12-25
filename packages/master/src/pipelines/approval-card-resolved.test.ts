@@ -76,11 +76,15 @@ steps: [{name: a, target: {node: {}}, run: 'echo deploy'}]`,
     expect(first.status).toBe('waiting_approval');
     const card = db.repos.inbox.list({ status: 'open', type: 'approval' }).find((i) => i.gate === 'pipeline')!;
     expect(card).toBeDefined();
+    // The waiting run names its card (VM-2727), an ended one none.
+    const cardOf = async () => (await call('GET', `/pipeline-runs/${first.id}`, owner)).body.approval_item_id;
+    expect(await cardOf()).toBe(card.id);
     // The card is dismissed (resolved without an answer) instead of answered.
     const resolved = await call('POST', `/inbox/${card.id}/resolve`, owner, {});
     expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
     await ticks();
     const after = db.repos.pipelineRuns.get(first.id)!;
+    expect(await cardOf()).toBeNull();
     // The next start of the pipeline (concurrency skip).
     const second = (await call('POST', '/pipelines/careful/run?project=shop', ctl, {})).body as unknown as PipelineRun;
     expect({ first: after.status, second: second.status, second_error: second.error ?? null }).toEqual({

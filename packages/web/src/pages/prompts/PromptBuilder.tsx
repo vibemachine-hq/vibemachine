@@ -9,14 +9,13 @@
  * is deleted (`DELETE /projects/:id/prompts/:name`) and the project follows the global prompt again.
  */
 import { STICKY_SAVE_BAR } from '../../ui/phoneBars.js';
-import { keepPreviousData, useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, ConfigLayer, HistoryEntry, Project, PromptPreview } from '@vibem/shared';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { rowsOf, type ConfigRow } from '../../ui/config.js';
-import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
-import { LAYER_TONE } from '../../ui/SettingField.js';
+import { ChangedBadge, LAYER_TONE, PROVENANCE_WORD, ProvenanceBadge, sourceTitle } from '../../ui/Provenance.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented, Toggle } from '../controls.js';
@@ -33,6 +32,7 @@ import {
   mergePatch,
   hasOwnOptions,
   OPTION_GROUPS,
+  rebaseDraft,
   reflow,
   RUNTIME_FORBIDS,
   show,
@@ -44,20 +44,25 @@ import {
   type OptionDef,
   timingsLine,
 } from './model.js';
+import { dropSentTabDraft, readTabDraft, readTabJson, useTabDraft } from '../../ui/drafts.js';
+import { BAR_INPUT } from '../../ui/fields.js';
 
 // Inputs on --s1 like every form (VM-733, DESIGN §2).
-const field = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx disabled:opacity-60 max-md:h-11';
+const field = BAR_INPUT;
+
+/** What the tab keeps of unsaved options. */
+interface KeptDraft {
+  draft: Draft;
+  base: Draft;
+}
 
 export function PromptBuilder({
   project,
   doc,
-  configKey,
 }: {
   /** null = the global layer. */
   project: Project | null;
   doc: ConfigDocument | undefined;
-  /** Query key of `doc`, refreshed after a save. */
-  configKey: readonly unknown[];
 }) {
   const qc = useQueryClient();
   const layer: 'global' | 'project' = project ? 'project' : 'global';
@@ -66,9 +71,20 @@ export function PromptBuilder({
     const pb = (doc?.data as Record<string, unknown> | undefined)?.['prompt_builder'];
     return pb && typeof pb === 'object' ? clone(pb as Draft) : {};
   }, [doc]);
-  const [draft, setDraft] = useState<Draft>(saved);
-  useEffect(() => setDraft(saved), [saved]);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  // Unsaved options outlive the section (VM-2685), with the version they were edited on.
+  const draftScope = `prompt-builder:${project?.id ?? 'global'}`;
+  const [kept] = useState(() => readTabJson<KeptDraft>(draftScope));
+  const [draft, setDraft] = useState<Draft>(kept?.draft ?? saved);
+  const prevSaved = useRef(kept?.base ?? saved);
+  useEffect(() => {
+    if (!doc) return;
+    const prev = prevSaved.current;
+    prevSaved.current = saved;
+    setDraft((d) => rebaseDraft(d, prev, saved));
+  }, [saved, doc]);
+  const dirty = !!doc && JSON.stringify(draft) !== JSON.stringify(saved);
+  const keptText = dirty ? JSON.stringify({ draft, base: saved } satisfies KeptDraft) : null;
+  useTabDraft(draftScope, doc ? keptText : readTabDraft(draftScope));
   const rows = useMemo(() => new Map(rowsOf(doc).map((r) => [r.path, r])), [doc]);
   const explain = useMemo(() => new Map([...rows].map(([p, r]) => [p, r.source as ConfigLayer])), [rows]);
 
@@ -86,9 +102,6 @@ export function PromptBuilder({
       ).items as HistoryEntry[],
   });
   const versions = useMemo(() => builderVersions(history.data ?? [], layer), [history.data, layer]);
-  // A Revert right after a save must wait for the refreshed document and history: with the old ones it would revert
-  // to the wrong version and patch against stale options (VM-1140).
-  const docFetching = useIsFetching({ queryKey: configKey }) > 0;
 
   const preview = useQuery({
     queryKey: ['harness', 'preview', project?.id ?? 'global', mode, JSON.stringify(draft)],
@@ -114,11 +127,17 @@ export function PromptBuilder({
         ? api.ops.patchProjectConfig({ params: { id: project.id }, body: body as never }, { ifVersion: doc!.version })
         : api.ops.patchConfig({ body: body as never }, { ifVersion: doc!.version });
     },
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: configKey });
-      void qc.invalidateQueries({ queryKey: ['config'] });
-      void qc.invalidateQueries({ queryKey: ['history'] });
+    onMutate: () => keptText,
+    onSuccess: (_doc, _target, sent) => dropSentTabDraft(draftScope, sent),
+    // A save is pending until the document and the history are loaded again: a Revert with the old ones would revert to
+    // the wrong version and patch against stale options (VM-1140). Only that load holds Revert back, not every refetch
+    // after a live event: those disabled the button under the pointer, and the click was lost (VM-2864).
+    onSettled: async () => {
       void qc.invalidateQueries({ queryKey: ['harness'] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['config'] }),
+        qc.invalidateQueries({ queryKey: ['history'] }),
+      ]);
     },
   });
 
@@ -160,10 +179,9 @@ export function PromptBuilder({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Segmented label="Mode" value={mode} options={BUILDER_MODES} labels={BUILDER_LABELS} onChange={setMode} />
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-tx3" aria-label="Provenance legend">
-          <ProvenanceBadge source="default" />
           <ProvenanceBadge source="global" />
           {project ? <ProvenanceBadge source="project" /> : null}
-          <span>where each option comes from</span>
+          <span>where a changed option comes from</span>
         </span>
       </div>
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] items-start gap-3 max-lg:grid-cols-1">
@@ -172,7 +190,7 @@ export function PromptBuilder({
             <Card>
               <p className="px-4 py-3 text-[13px] text-tx2" data-testid="dev-options-note">
                 {`${mode[0]!.toUpperCase()}${mode.slice(1)} tasks run in dev runs: the dev options and the dev rules apply. Write paths and tasks per run are `}
-                <Link className="text-ac hover:underline" to={taskTypesHref(mode)}>
+                <Link className="text-blue hover:underline" to={taskTypesHref(mode)}>
                   Task types
                 </Link>
                 {' settings.'}
@@ -201,7 +219,7 @@ export function PromptBuilder({
             <CardHeader title="Rules" />
             <p className="px-4 py-3 text-[13px] text-tx2" data-testid="rules-link">
               {'Run instructions in plain words (for every run and per mode) are versioned on the '}
-              <Link className="text-ac hover:underline" to={rulesHref}>
+              <Link className="text-blue hover:underline" to={rulesHref}>
                 Rules
               </Link>
               {' page; the preview shows each rule block with its source and version.'}
@@ -262,12 +280,12 @@ export function PromptBuilder({
                       <header className="mb-1 flex min-w-0 items-center gap-1.5">
                         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-tx3">
                           {b.rule
-                            ? `## ${b.rule.name} · ${b.rule.scope} v${b.rule.version} · ${b.tokens} tokens`
-                            : `## ${b.id} · ${from} · ${b.tokens} tokens`}
+                            ? `## ${b.rule.name} · ${PROVENANCE_WORD[b.rule.scope]} v${b.rule.version} · ${b.tokens} tokens`
+                            : `## ${b.id} · ${PROVENANCE_WORD[from]} · ${b.tokens} tokens`}
                         </span>
                         {b.rule ? (
                           <Link
-                            className="shrink-0 text-[11px] text-ac hover:underline"
+                            className="shrink-0 text-[11px] text-blue hover:underline"
                             to={b.rule.scope === 'global' ? '/settings/rules' : rulesHref}
                             aria-label={`Edit the ${b.rule.scope} rules ${b.rule.name}`}
                           >
@@ -302,7 +320,7 @@ export function PromptBuilder({
                       {'Added after the harness from the role’s permissions as they are now; each run fixes them at ' +
                         'its start. Change them in '}
                       <Link
-                        className="text-ac hover:underline"
+                        className="text-blue hover:underline"
                         to={
                           project ? `/projects/${project.slug}/settings?section=permissions` : '/settings/permissions'
                         }
@@ -333,7 +351,7 @@ export function PromptBuilder({
             loading={!history.data}
             error={history.error ? errorMessage(history.error) : null}
             onRevert={(v) => save.mutate(v.builder)}
-            reverting={save.isPending || history.isFetching || docFetching}
+            reverting={save.isPending}
           />
         </div>
       </div>
@@ -405,10 +423,12 @@ function OptionRow({
   const head = (control: ReactNode) => (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
       {/* At least 8 rem: the control wraps below rather than the label into three lines (VM-733). */}
-      <span className="min-w-[8rem] flex-1 text-[13px]">{def.label}</span>
+      <span className="min-w-[8rem] flex-1 text-[13px]" title={sourceTitle(source)}>
+        {def.label}
+      </span>
       <span className="flex shrink-0 items-center gap-2">
         {control}
-        <ProvenanceBadge source={source} />
+        <ChangedBadge source={source} />
         {own ? (
           <button
             type="button"
@@ -479,6 +499,7 @@ function OptionRow({
       <li className="flex flex-col gap-1.5 px-4 py-2">
         {head(null)}
         <textarea
+          data-edit-tracked
           aria-label={def.label}
           value={list.join('\n')}
           rows={Math.max(2, list.length + 1)}

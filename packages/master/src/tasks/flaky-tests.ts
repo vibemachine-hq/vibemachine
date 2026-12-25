@@ -175,12 +175,14 @@ export class FlakyTestService {
     }
     if (row.occurrences < FLAKY_TASK_AT) return { test: this.view(row), action: 'recorded' };
     // A task filed by hand that names this test is linked instead of filing another (no duplicates).
-    const named = linked ? undefined : this.openTaskNaming(projectId, file, name);
+    const named = this.openTaskNaming(projectId, file, name);
     if (named) {
       row = flakyTests.update(row.id, { task_id: named.id })!;
       this.deps.tasks.addNote(named, line, SYSTEM);
       return { test: this.view(row), action: 'task_noted' };
     }
+    // The owner's quarantine settles it, as the task's acceptance says: nothing is filed until it is lifted (VM-2307).
+    if (row.quarantined) return { test: this.view(row), action: 'recorded' };
     // The same failure as a test that already has its open task (same runs, same error): one task for the group.
     const group = this.groupTask(row);
     if (group) {

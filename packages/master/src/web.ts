@@ -67,16 +67,28 @@ export function webBuildReader(root: string | null): () => string | null {
   };
 }
 
+/** A page address of the web UI: the app answers it. API paths, bundles and files get their own 404 or 400. */
+export function isPagePath(path: string, apiPrefix: string): boolean {
+  if (path === apiPrefix || path.startsWith(`${apiPrefix}/`) || path.startsWith('/api/')) return false;
+  return !path.startsWith('/assets/') && extname(path) === '';
+}
+
+/** `index.html` of the UI in `root`, as every client-side route gets it. */
+export async function sendWebEntry(root: string, reply: FastifyReply): Promise<FastifyReply> {
+  return sendFile(join(resolve(root), 'index.html'), reply, 'no-cache');
+}
+
+async function sendFile(path: string, reply: FastifyReply, cache: string): Promise<FastifyReply> {
+  const body = await readFile(path);
+  return reply
+    .header('cache-control', cache)
+    .header('x-content-type-options', 'nosniff')
+    .type(TYPES[extname(path)] ?? 'application/octet-stream')
+    .send(body);
+}
+
 export function registerWebUi(app: FastifyInstance, root: string, apiPrefix: string): void {
   const base = resolve(root);
-  const send = async (path: string, reply: FastifyReply, cache: string) => {
-    const body = await readFile(path);
-    return reply
-      .header('cache-control', cache)
-      .header('x-content-type-options', 'nosniff')
-      .type(TYPES[extname(path)] ?? 'application/octet-stream')
-      .send(body);
-  };
   app.get('/*', async (request, reply) => {
     const url = request.url.split('?')[0] ?? '/';
     if (url === apiPrefix || url.startsWith(`${apiPrefix}/`) || url.startsWith('/api/')) {
@@ -93,7 +105,7 @@ export function registerWebUi(app: FastifyInstance, root: string, apiPrefix: str
       try {
         if (statSync(file).isFile()) {
           const immutable = rel.startsWith('/assets/');
-          return await send(file, reply, immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
+          return await sendFile(file, reply, immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
         }
       } catch {
         // not a file: fall through to the SPA entry
@@ -103,7 +115,7 @@ export function registerWebUi(app: FastifyInstance, root: string, apiPrefix: str
         return reply.code(404).send({ error: { code: 'not_found', message: 'no such file' } });
       }
     }
-    return send(join(base, 'index.html'), reply, 'no-cache');
+    return sendWebEntry(base, reply);
   });
   // The PWA share target (task VM-1780) POSTs to /share; the service worker takes it. One that reaches the master (no
   // worker controls the page yet) is not kept: the body is drained unread and the app's sheet says to share again.

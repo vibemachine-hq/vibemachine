@@ -9,9 +9,11 @@ import { RULE_MODES, rulesPromptName, type Project, type Prompt, type RuleMode }
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
+import { saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
+import { ProvenanceBadge } from '../../ui/Provenance.js';
+import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { Card, Note, QueryLoadError, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 
 /** The rules sections of a layer: the common rules, then one per mode. */
@@ -77,7 +79,7 @@ export function RulesPanel({ project }: { project: Project | null }) {
               'these. Each save is a new version; older versions can be restored. '
             : 'What runs of every project are told, besides the built-in prompt; a project adds its own rules after ' +
               'these. Each save is a new version; older versions can be restored. '}
-          <Link className="text-ac hover:underline" to={preview}>
+          <Link className="text-blue hover:underline" to={preview}>
             Prompt builder
           </Link>
           {' shows the whole prompt of a mode with each block’s source. The workspace file '}
@@ -86,7 +88,7 @@ export function RulesPanel({ project }: { project: Project | null }) {
         </p>
       </Card>
       {rules.error ? (
-        <Note tone="red">{errorMessage(rules.error)}</Note>
+        <QueryLoadError what="the rules" q={rules} />
       ) : !rules.data ? (
         <Note>Loading…</Note>
       ) : (
@@ -113,6 +115,10 @@ export function nextDraft(draft: string, prev: string, saved: string): string {
   return draft.trim() === prev.trim() ? saved : draft;
 }
 
+/** The draft scope of a rule's unsaved text (VM-2588): it outlives the section, like the other settings edits. */
+export const ruleDraftScope = (projectId: string | null, mode: RuleMode | null) =>
+  `rules:${projectId ? `project:${projectId}` : 'global'}:${rulesPromptName(mode)}`;
+
 function RuleCard({
   project,
   section,
@@ -127,7 +133,8 @@ function RuleCard({
   const qc = useQueryClient();
   const name = rulesPromptName(section.mode);
   const saved = own?.body ?? '';
-  const [draft, setDraft] = useState(saved);
+  const draftScope = ruleDraftScope(project?.id ?? null, section.mode);
+  const [draft, setDraft] = useState(() => readTabDraft(draftScope) ?? saved);
   const prevSaved = useRef(saved);
   useEffect(() => {
     const prev = prevSaved.current;
@@ -135,6 +142,8 @@ function RuleCard({
     setDraft((d) => nextDraft(d, prev, saved));
   }, [saved]);
   const dirty = draft.trim() !== saved.trim();
+  const basedOn = useBaseVersion(own?.version, dirty);
+  useTabDraft(draftScope, dirty ? draft : null);
   const [showHistory, setShowHistory] = useState(false);
   const [reverting, setReverting] = useState<number | null>(null);
   // Awaited by the mutations: Save stays pending until the new version is loaded, so a second save never sends
@@ -154,13 +163,19 @@ function RuleCard({
         : api.ops.getGlobalPrompt({ params: { name }, query: { history: true } as never })) as Promise<Prompt>,
   });
   const save = useMutation({
-    mutationFn: () => {
-      const body = { body: draft.trim() };
-      const opts = own ? { ifVersion: own.version } : undefined;
+    mutationFn: (text: string) => {
+      const body = { body: text.trim() };
+      const opts = own ? { ifVersion: basedOn.version ?? own.version } : undefined;
       return project
         ? api.ops.putPrompt({ params: { id: project.id, name }, body }, opts)
         : api.ops.putGlobalPrompt({ params: { name }, body }, opts);
     },
+    // The owner may have left the section meanwhile: what is saved is no draft any more.
+    onSuccess: (next, text) => {
+      basedOn.saved((next as Prompt).version);
+      if (readTabDraft(draftScope) === text) writeTabDraft(draftScope, null);
+    },
+    onError: basedOn.failed,
     onSettled: invalidate,
   });
   const revert = useMutation({
@@ -194,7 +209,7 @@ function RuleCard({
               <span className="flex flex-wrap items-center gap-1.5 text-[12px] text-tx3">
                 <ProvenanceBadge source="global" />
                 <span>{`every project, v${inherited.version}`}</span>
-                <Link className="text-ac hover:underline" to="/settings/rules">
+                <Link className="text-blue hover:underline" to="/settings/rules">
                   Edit
                 </Link>
               </span>
@@ -208,6 +223,7 @@ function RuleCard({
               <ProvenanceBadge source={layer} /> {project ? 'This project' : 'Every project'}
             </span>
             <textarea
+              data-edit-tracked
               aria-label={`Rules: ${section.title}`}
               value={draft}
               rows={Math.max(3, Math.min(20, draft.split('\n').length + 1))}
@@ -219,7 +235,7 @@ function RuleCard({
               className="w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3 max-md:text-[16px]"
             />
           </label>
-          {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
+          {save.error ? <ErrorLine className="text-[12px]">{saveErrorText(save.error)}</ErrorLine> : null}
           <div className="flex flex-wrap items-center gap-2">
             {own ? (
               <Button onClick={() => setShowHistory((v) => !v)} label={`Versions of ${section.title}`}>
@@ -233,7 +249,7 @@ function RuleCard({
             </Button>
             <Button
               kind="primary"
-              onClick={() => save.mutate()}
+              onClick={() => save.mutate(draft)}
               disabled={!dirty || save.isPending}
               label={`Save ${section.title}`}
             >

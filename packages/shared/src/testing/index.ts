@@ -9,6 +9,14 @@ import type {
   AgentRunSpec,
   ArtifactPut,
   ArtifactStore,
+  ProviderCheck,
+  ProviderComment,
+  ProviderIssue,
+  PullRequestInfo,
+  RepoRuleset,
+  CiJobInfo,
+  CiJobLog,
+  CiRunInfo,
   ContextProvider,
   ContextRequest,
   ContextSnippet,
@@ -354,12 +362,331 @@ export class FakeIntegrationStrategy implements IntegrationStrategy {
   }
 }
 
+export interface FakeCi {
+  /** Newest first. */
+  runs: CiRunInfo[];
+  jobs: Record<string, CiJobInfo[]>;
+  logs: Record<string, Pick<CiJobLog, 'tail' | 'lines' | 'from' | 'error_line' | 'highlights'>>;
+}
+
+const FAKE_CI_URL = 'https://hub.example.com/acme/shop/actions/runs';
+
+/** A failed run whose log holds HTML and terminal codes, a running one, and enough green ones for a second page. */
+export function fakeCi(now = Date.now()): FakeCi {
+  const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+  const run = (id: number, over: Partial<CiRunInfo> = {}): CiRunInfo => ({
+    id: String(id),
+    workflow: 'CI',
+    path: '.github/workflows/ci.yml',
+    title: `Change ${id}`,
+    branch: 'main',
+    sha: `${id}`.padEnd(40, 'a'),
+    event: 'push',
+    status: 'completed',
+    conclusion: 'success',
+    url: `${FAKE_CI_URL}/${id}`,
+    created_at: at(1000 - id),
+    started_at: at(1000 - id),
+    updated_at: at(990 - id),
+    duration_s: 600,
+    attempt: 1,
+    failed_jobs: [],
+    ...over,
+  });
+  const job = (id: string, name: string, conclusion: string, failed_step: string | null = null): CiJobInfo => ({
+    id,
+    name,
+    status: 'completed',
+    conclusion,
+    url: `${FAKE_CI_URL}/901/job/${id}`,
+    started_at: at(90),
+    completed_at: at(85),
+    failed_step,
+  });
+  const lines = Array.from({ length: 120 }, (_, i) => `  ok  test ${i + 1}`);
+  lines[79] = '\u001b[31mFAIL\u001b[39m src/cart.test.ts > <b>total</b> adds the tax';
+  lines.push('##[error]Process completed with exit code 1.');
+  return {
+    runs: [
+      run(902, { workflow: 'Nightly', path: '.github/workflows/nightly.yml', event: 'schedule' }),
+      run(901, { title: 'Cart: <i>tax</i>', branch: 'vibem/run-cart', conclusion: 'failure', failed_jobs: ['test'] }),
+      ...Array.from({ length: 30 }, (_, i) => run(900 - i)),
+    ].map((r, i) => (i === 0 ? { ...r, status: 'in_progress', conclusion: null, duration_s: null } : r)),
+    jobs: { '901': [job('11', 'lint', 'success'), job('12', 'test', 'failure', 'Run unit tests')] },
+    logs: {
+      '12': {
+        lines: 121,
+        from: 1,
+        error_line: 80,
+        tail: lines.join('\n'),
+        highlights: ['FAIL src/cart.test.ts > <b>total</b> adds the tax'],
+      },
+    },
+  };
+}
+
+function fakeCiOps(ci: FakeCi, calls: FakeIntegrationAdapter['opCalls']): IntegrationOpDef[] {
+  const op = (
+    name: string,
+    write: boolean,
+    args: readonly (readonly [name: string, type: 'string' | 'integer' | 'boolean', required?: boolean])[],
+    answer: (args: Record<string, unknown>) => unknown,
+  ): IntegrationOpDef => ({
+    name,
+    kind: 'git',
+    summary: name,
+    write,
+    target: 'repo',
+    args: [['repo', 'string'] as const, ...args].map(([n, type, required]) => ({
+      name: n,
+      type,
+      required: required ?? false,
+      description: n,
+    })),
+    run: (cfg, a, target) => {
+      calls.push({ op: name, args: { ...a }, target, secret: cfg.auth.secret });
+      return Promise.resolve(answer(a));
+    },
+  });
+  const find = (a: Record<string, unknown>) => ci.runs.find((r) => r.id === a.id) ?? null;
+  return [
+    op(
+      'ci.runs',
+      false,
+      [
+        ['workflow', 'string'],
+        ['branch', 'string'],
+        ['limit', 'integer'],
+        ['page', 'integer'],
+      ],
+      (a) => {
+        const limit = Number(a.limit ?? 20);
+        const from = (Number(a.page ?? 1) - 1) * limit;
+        return ci.runs
+          .filter((r) => (!a.branch || r.branch === a.branch) && (!a.workflow || r.path.endsWith(`/${a.workflow}`)))
+          .slice(from, from + limit);
+      },
+    ),
+    op('ci.jobs', false, [['id', 'string', true]], (a) => {
+      const run = find(a);
+      return { run, jobs: run ? (ci.jobs[run.id] ?? []) : [] };
+    }),
+    op(
+      'ci.logs',
+      false,
+      [
+        ['id', 'string'],
+        ['job', 'string'],
+        ['tail', 'integer'],
+        ['first_error', 'boolean'],
+      ],
+      (a) => {
+        const run = find(a);
+        const jobs = run ? (ci.jobs[run.id] ?? []).filter((j) => j.id === a.job) : [];
+        const none = { lines: 0, tail: '', highlights: [] };
+        return {
+          run,
+          jobs: jobs.map((j) => ({ ...j, log: ci.logs[j.id] ? 'ok' : 'none', ...(ci.logs[j.id] ?? none) })),
+        };
+      },
+    ),
+    op(
+      'ci.dispatch',
+      true,
+      [
+        ['workflow', 'string', true],
+        ['ref', 'string'],
+        ['inputs', 'string'],
+      ],
+      (a) => ({ workflow: a.workflow, ref: a.ref ?? 'main', run: null, runs_url: FAKE_CI_URL }),
+    ),
+  ];
+}
+
+export interface FakeReviews {
+  /** Newest first. */
+  pulls: PullRequestInfo[];
+  issues: ProviderIssue[];
+  /** Per number. */
+  comments: Record<number, ProviderComment[]>;
+  /** Per head commit. */
+  checks: Record<string, ProviderCheck[]>;
+  rulesets: RepoRuleset[];
+}
+
+/** Pull requests and issues of a team, enough open issues for a second page, and a ruleset that asks for reviews. */
+export function fakeReviews(now = Date.now()): FakeReviews {
+  const at = (hoursAgo: number) => new Date(now - hoursAgo * 3_600_000).toISOString();
+  const url = 'https://hub.example.com/acme/shop';
+  const pull = (number: number, over: Partial<PullRequestInfo> = {}): PullRequestInfo => ({
+    number,
+    url: `${url}/pull/${number}`,
+    title: `Change ${number}`,
+    state: 'open',
+    head: `topic-${number}`,
+    base: 'main',
+    mergeSha: null,
+    author: 'dana',
+    body: '',
+    headSha: `${number}`.padEnd(40, 'b'),
+    ...over,
+  });
+  const issue = (number: number, over: Partial<ProviderIssue> = {}): ProviderIssue => ({
+    number,
+    title: `Report ${number}`,
+    body: '',
+    state: 'open',
+    labels: [],
+    url: `${url}/issues/${number}`,
+    author: 'sam',
+    updatedAt: at(100 - number),
+    ...over,
+  });
+  const comment = (id: number, over: Partial<ProviderComment>): ProviderComment => ({
+    id,
+    kind: 'comment',
+    author: 'sam',
+    body: '',
+    path: null,
+    state: null,
+    url: null,
+    createdAt: at(5),
+    ...over,
+  });
+  return {
+    pulls: [
+      pull(72, {
+        title: 'Cart: <b>round</b> the tax per line',
+        body: 'Rounds per line.\n\n\u001b[31mSee\u001b[39m <script>alert(1)</script> #60.',
+      }),
+      pull(71, { title: 'Faster search' }),
+      pull(70, { title: 'New footer', state: 'merged', mergeSha: 'c'.repeat(40) }),
+      pull(69, { title: 'Dark mode, first try', state: 'closed' }),
+    ],
+    issues: [
+      issue(60, {
+        title: 'Tax is off by a cent',
+        body: 'Three items at 0.33 give a wrong total.',
+        labels: ['bug'],
+      }),
+      ...Array.from({ length: 29 }, (_, i) => issue(59 - i)),
+      issue(12, { title: 'Old report', state: 'closed' }),
+    ],
+    comments: {
+      72: [
+        comment(1, { body: 'Does it cover <i>refunds</i>?' }),
+        comment(2, {
+          kind: 'review',
+          author: 'lee',
+          body: 'Please add a test.',
+          path: 'src/cart.ts',
+          state: 'REQUEST_CHANGES',
+        }),
+      ],
+      60: [comment(3, { author: 'lee', body: 'Same here.' })],
+    },
+    checks: {
+      ['72'.padEnd(40, 'b')]: [
+        { name: 'lint', state: 'success', url: `${url}/checks/1`, description: '' },
+        { name: 'test', state: 'failure', url: `${url}/checks/2`, description: '1 failed' },
+      ],
+    },
+    rulesets: [
+      {
+        id: '5',
+        name: 'Reviewed main',
+        target: 'branch',
+        enforcement: 'active',
+        source: 'Repository acme/shop',
+        include: ['~DEFAULT_BRANCH'],
+        exclude: [],
+        rules: [{ type: 'deletion' }, { type: 'pull_request', parameters: { required_approving_review_count: 2 } }],
+        bypass: [],
+      },
+    ],
+  };
+}
+
+function fakeReviewOps(d: FakeReviews, calls: FakeIntegrationAdapter['opCalls']): IntegrationOpDef[] {
+  const op = (
+    name: string,
+    args: readonly (readonly [name: string, type: 'string' | 'integer', required?: boolean])[],
+    answer: (args: Record<string, unknown>) => unknown,
+    write = false,
+  ): IntegrationOpDef => ({
+    name,
+    kind: 'git',
+    summary: name,
+    write,
+    target: 'repo',
+    args: [['repo', 'string'] as const, ...args].map(([n, type, required]) => ({
+      name: n,
+      type,
+      required: required ?? false,
+      description: n,
+    })),
+    run: (cfg, a, target) => {
+      calls.push({ op: name, args: { ...a }, target, secret: cfg.auth.secret });
+      return Promise.resolve(answer(a));
+    },
+  });
+  const paging = [
+    ['state', 'string'],
+    ['limit', 'integer'],
+    ['page', 'integer'],
+  ] as const;
+  const list = <T extends { state: string }>(all: readonly T[], a: Record<string, unknown>, unset: string): T[] => {
+    const state = a.state ?? unset;
+    const limit = Number(a.limit ?? 30);
+    const from = (Number(a.page ?? 1) - 1) * limit;
+    return all.filter((x) => state === 'all' || (x.state === 'open') === (state === 'open')).slice(from, from + limit);
+  };
+  const one = [['number', 'integer', true]] as const;
+  const comments = (a: Record<string, unknown>) => [...(d.comments[Number(a.number)] ?? [])];
+  const post = (a: Record<string, unknown>) => {
+    const old = d.comments[Number(a.number)] ?? [];
+    const id = 1000 + calls.length;
+    const said = { path: null, state: null, url: null, createdAt: new Date().toISOString() };
+    d.comments[Number(a.number)] = [
+      ...old,
+      { id, kind: 'comment', author: 'vibemachine', body: String(a.body), ...said },
+    ];
+    return { ok: true };
+  };
+  return [
+    // As the real hosts: the list has no text and no head commit.
+    op('pr.list', paging, (a) =>
+      list(d.pulls, a, 'open').map((p) => {
+        const row = { ...p };
+        delete row.body;
+        delete row.headSha;
+        return row;
+      }),
+    ),
+    op('pr.get', one, (a) => d.pulls.find((p) => p.number === a.number) ?? null),
+    op('pr.comments', one, comments),
+    op('issue.list', [['since', 'string'], ...paging], (a) => list(d.issues, a, 'all')),
+    op('issue.get', one, (a) => d.issues.find((i) => i.number === a.number) ?? null),
+    op('issue.comments', one, comments),
+    op('ci.checks', [['ref', 'string', true]], (a) => ({
+      ref: a.ref,
+      sha: a.ref,
+      checks: d.checks[String(a.ref)] ?? [],
+    })),
+    op('repo.rulesets', [['branch', 'string']], () => d.rulesets),
+    op('pr.comment', [...one, ['body', 'string', true]], post, true),
+    op('issue.comment', [...one, ['body', 'string', true]], post, true),
+  ];
+}
+
 /**
  * Integration adapter with scripted answers (SPEC §17.44.3, task VM-817): every capability of its kinds is detected
  * unless listed in `missing` (capability → scopes the credential lacks); `health` answers from `healthQueue` (then ok);
  * `failWith` makes `test` fail as unreachable; `acceptSecret` (when set) rejects any other credential like a provider
  * answering 401 (test: reachable but not ok; health: `revoked`). `calls` records the configs it got (credentials
  * included, for isolation tests). It passes the adapter contract suite (VM-822, `packages/master/test/integration-contract.ts`).
+ * `withCi` adds the `ci.*` ops (VM-2838; `fakeCi()` = a failed and a running run), `withReviews` those of pull requests,
+ * issues and branch rules (VM-2839).
  * Ops (VM-821): `pr.list` (read) and `pr.comment` (write) on a repo answer from `pulls` and record `opCalls`.
  */
 export class FakeIntegrationAdapter implements IntegrationAdapter {
@@ -379,7 +706,18 @@ export class FakeIntegrationAdapter implements IntegrationAdapter {
     target: IntegrationOpTarget;
     secret: string | null;
   }[] = [];
-  readonly ops: readonly IntegrationOpDef[] = [
+  /** Offers the `ci.*` ops too, answered from `ci`. */
+  withCi(ci: FakeCi): this {
+    this.ops = [...this.ops, ...fakeCiOps(ci, this.opCalls)];
+    return this;
+  }
+  /** Offers the whole `pr.*` / `issue.*` set, `ci.checks` and `repo.rulesets`, answered from `data` (VM-2839). */
+  withReviews(data: FakeReviews): this {
+    const ops = fakeReviewOps(data, this.opCalls);
+    this.ops = [...this.ops.filter((o) => !ops.some((n) => n.name === o.name)), ...ops];
+    return this;
+  }
+  ops: readonly IntegrationOpDef[] = [
     {
       name: 'pr.list',
       kind: 'git',

@@ -134,11 +134,9 @@ describe('kubernetes target (VM-851)', () => {
     );
     await target.run(ctxFor(step({ helm: { chart: './chart', release: 'api' } }), 'rollback'));
     expect(calls[4]!.env.VIBEM_K8S_RESTORE).toBe('helm/api=2');
-    // Another namespace, another run, or after cleanup: nothing recorded, the rollback step deploys.
+    // Another namespace or another run: nothing recorded, the rollback step deploys.
     await target.run(ctxFor(step({ manifests: ['k8s/'], namespace: 'other' }), 'rollback'));
     await target.run(ctxFor(manifests, 'rollback', '01JRUNOTHER000000000000000'));
-    await target.cleanup('01JRUN00000000000000000000');
-    await target.run(ctxFor(manifests, 'rollback'));
     for (const c of calls.slice(5)) expect(c.env).not.toHaveProperty('VIBEM_K8S_RESTORE');
   });
 

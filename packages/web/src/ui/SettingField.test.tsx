@@ -11,7 +11,7 @@ import {
   validateSetting,
   valueAtPath,
 } from '@vibem/shared';
-import type { ReactNode } from 'react';
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
@@ -19,17 +19,62 @@ import { EDITABLE_CONTROLLER_KEYS, isReadOnly, type ConfigRow } from './config.j
 import { PROJECTS_KEY } from './projects.js';
 import { renderBothModes } from './renderModes.js';
 import {
+  builtInValue,
   derivedHint,
   describeCron,
   featureOff,
   firstValue,
   labelKey,
+  leftField,
   resolveSetting,
+  secretBeforePaste,
+  settingProblem,
   SettingField,
+  contextLimitText,
+  parseContextLimit,
+  ruleConditionText,
   SettingInput,
   splitDuration,
+  TimeRanges,
   triStateValue,
+  typeNumber,
+  type NumberDraft,
 } from './SettingField.js';
+
+describe('issue intake rules in words (VM-2803)', () => {
+  const path = 'integrations.issue_intake.rules';
+  const show = (value: unknown) =>
+    renderBothModes(<SettingInput path={path} meta={settingMeta(path)!} value={value} onChange={() => undefined} />);
+  const chosen = (html: string) => [...html.matchAll(/<option[^>]*selected=""[^>]*>([^<]*)</g)].map((m) => m[1]);
+
+  it('one line per rule with two selects; JSON is a link in expert mode only', () => {
+    const { simple, expert } = show(valueAtPath(DEFAULT_CONFIG, path));
+    for (const html of [simple, expert]) {
+      expect(chosen(html)).toEqual(['Collaborators', 'becomes a task at once', 'Everyone else', 'you are asked first']);
+      expect(html).not.toContain('&quot;trust&quot;');
+      expect(html).not.toContain('ignored.');
+    }
+    expect(expert).toContain('Edit as JSON');
+    expect(simple).not.toContain('Edit as JSON');
+  });
+
+  it('names conditions the selects cannot show, and what happens to everybody no rule matches', () => {
+    const { simple } = show([
+      {
+        trust: 'contributor',
+        min_merged_prs: 3,
+        labels: ['bug', 'ui'],
+        repos: ['shop'],
+        mode: 'auto',
+        status: 'ready',
+      },
+    ]);
+    expect(chosen(simple)).toEqual(['Past contributors', 'becomes a ready task']);
+    expect(simple).toContain('Only with the label bug or ui, in shop, from 3 merged pull requests');
+    expect(simple).toContain('Issues of everyone else are ignored.');
+    expect(show([]).simple).toContain('No rule: every new issue is ignored.');
+  });
+});
 
 const wrap = (node: ReactNode) =>
   renderToString(
@@ -74,6 +119,21 @@ describe('select hints (VM-1724)', () => {
   });
 });
 
+describe('time windows (VM-2521)', () => {
+  it('a row keeps its React key while its time changes, so the input being typed in keeps the focus', () => {
+    const rowKeys = (value: string[]) => {
+      const list = TimeRanges({ value, label: 'Work windows', onChange: () => undefined }) as ReactElement<{
+        children: ReactNode[];
+      }>;
+      const rows = list.props.children.find((c) => Array.isArray(c));
+      return Children.toArray(rows as ReactNode).map((r) => isValidElement(r) && r.key);
+    };
+    const before = rowKeys(['09:00-18:00', '20:00-22:00']);
+    expect(new Set(before).size).toBe(2);
+    expect(rowKeys(['09:00-05:00', '20:00-22:00'])).toEqual(before);
+  });
+});
+
 describe('SettingInput over the metadata registry', () => {
   it('renders the metadata control for every key; free text and JSON only where the metadata says so', () => {
     const ctx = { valueOf: (p: string) => valueAtPath(DEFAULT_CONFIG, p) };
@@ -83,8 +143,8 @@ describe('SettingInput over the metadata registry', () => {
         <SettingInput path={e.path} meta={e.meta} value={value} onChange={() => undefined} ctx={ctx} />,
       );
       expect(html, e.path).toContain(`data-control="${e.meta.control.kind}"`);
-      // Policy rules carry a free-text reason per rule (VM-100).
-      if (e.meta.control.kind !== 'text' && e.meta.control.kind !== 'policy_rules') {
+      // Policy rules carry a free-text reason per rule (VM-100); a context limit reads 300k and 40% (VM-2780).
+      if (!['text', 'policy_rules', 'context'].includes(e.meta.control.kind)) {
         expect(rawTextInputs(html), e.path).toEqual([]);
       }
       // JSON never shows as an open text area by default: only behind "Edit as JSON".
@@ -105,8 +165,16 @@ describe('SettingInput over the metadata registry', () => {
       );
     expect(at('require_test_verification')).toContain('role="switch"');
     expect(at('limits.on_limit')).toMatch(/role="radiogroup"|<select/);
+    // A stored on/off is a switch too; a tool's update policy is a choice by name (VM-2814).
+    for (const key of ['resources.oom_retry', 'tools.conformance', 'cluster.scheduler']) {
+      expect(at(key, 'on'), key).toMatch(/role="switch" aria-checked="true"/);
+      expect(at(key, 'off'), key).toMatch(/role="switch" aria-checked="false"/);
+      expect(at(key, 'off'), key).not.toContain('role="radiogroup"');
+    }
+    expect(resolveSetting('tools.policy.claude', 'auto').label).toBe('Updates of Claude');
+    expect(at('tools.policy.claude', 'notify')).toMatch(/aria-checked="true"[^>]*>notify</);
     expect(at('context.code_search_tokens')).toContain('type="range"');
-    expect(at('context_limits.dev.warn')).toContain('type="number"');
+    expect(at('context_limits.dev.warn')).toContain('value="300,000"');
     expect(at('modes.dev.max_run_minutes')).toMatch(/aria-label="Max run length \(dev runs\) unit"|unit"/);
     expect(at('notifications.digest')).toContain('type="time"');
     expect(at('schedule.quiet_hours')).toContain('type="time"');
@@ -199,6 +267,16 @@ describe('gates as checkboxes (VM-870)', () => {
   });
 });
 
+describe('list fields add the typed entry when left (VM-2714)', () => {
+  it('not when another window comes to the front: the field stays the active element', () => {
+    const doc = { activeElement: null as unknown };
+    const field = { ownerDocument: doc } as unknown as Element;
+    expect(leftField(field)).toBe(true);
+    doc.activeElement = field;
+    expect(leftField(field)).toBe(false);
+  });
+});
+
 describe('SettingField', () => {
   const row = (r: Partial<ConfigRow> & { path: string; value: unknown }): ConfigRow => ({
     source: 'default',
@@ -248,7 +326,7 @@ describe('SettingField', () => {
     expect(html).toContain('Effort (dev, Claude)');
     expect(html).toContain('models.dev.claude.effort');
     expect(html).toContain('aria-label="Help: Effort (dev, Claude)"');
-    expect(html).toContain('>default</span>');
+    expect(html).not.toContain('data-provenance');
     expect(html).not.toContain('>Reset</button>');
     const own = field(
       row({
@@ -259,8 +337,47 @@ describe('SettingField', () => {
       }),
       'project',
     );
-    expect(own).toContain('title="Reset to inherited"');
+    expect(own).toContain('title="Reset to the platform value"');
     expect(own).toMatch(/line-through[^>]*>medium/);
+  });
+
+  it('changed intake rules show no code: no struck-through old list beside the lines (VM-2803)', () => {
+    const path = 'integrations.issue_intake.rules';
+    const html = field(
+      row({
+        path,
+        value: [{ trust: 'anyone', mode: 'confirm' }],
+        source: 'global',
+        overridden: [{ source: 'default', value: valueAtPath(DEFAULT_CONFIG, path) }],
+      }),
+    );
+    expect(html).toContain('you are asked first');
+    expect(html).not.toContain('line-through');
+    expect(html).not.toContain('&quot;trust&quot;');
+  });
+
+  it('a badge only where a layer changed the value; the opened row names any source (VM-2882)', () => {
+    const path = 'models.dev.claude.effort';
+    const dflt = valueAtPath(DEFAULT_CONFIG, path);
+    const badges = (r: Partial<ConfigRow>) =>
+      [...field(row({ path, value: dflt, ...r }), 'project').matchAll(/data-provenance="(\w+)"/g)].map((m) => m[1]);
+    expect(badges({ source: 'default' })).toEqual([]);
+    expect(badges({ source: 'global', value: 'max' })).toEqual(['global']);
+    // Set, but to the built-in value: nothing changed.
+    expect(badges({ source: 'global', overridden: [{ source: 'default', value: dflt }] })).toEqual([]);
+    // The project puts the built-in value back over the platform's.
+    expect(badges({ source: 'project', overridden: [{ source: 'global', value: 'max' }] })).toEqual(['project']);
+    const html = renderToString(
+      <SettingField
+        row={row({ path, value: dflt })}
+        layer="project"
+        edit={undefined}
+        onSelect={() => undefined}
+        onEdit={() => undefined}
+        onUndo={() => undefined}
+      />,
+    );
+    expect(html).toContain(`title="${path} — where the value comes from"`);
   });
 
   it('dangerous settings are marked; env overrides are called out; Danger-zone keys are read-only', () => {
@@ -362,6 +479,21 @@ describe('nullable settings switched on (task 558)', () => {
     expect(html).toMatch(/<input[^>]*type="number"[^>]*value="10"/);
     expect(html).toContain('USD');
   });
+
+  it('a default row of the auto-resolve times says never and has the switch, like the rows of kinds (VM-2520)', () => {
+    const show = (path: string, value: unknown) =>
+      wrap(<SettingInput path={path} meta={resolveSetting(path, value)} value={value} onChange={() => undefined} />);
+    for (const kind of ['default', 'blocked']) {
+      const off = show(`inbox.auto_resolve_minutes.${kind}.urgent`, null);
+      expect(off, kind).toMatch(/aria-checked="false"/);
+      expect(off, kind).toContain('>never<');
+      expect(off, kind).not.toContain('<input');
+    }
+    expect(show('inbox.auto_resolve_minutes.default.low', 1440)).toMatch(/aria-checked="true"/);
+    // Switched back on, it starts from the built-in time.
+    expect(builtInValue('inbox.auto_resolve_minutes.default.low')).toBe(1440);
+    expect(builtInValue('inbox.auto_resolve_minutes.default.urgent')).toBeNull();
+  });
 });
 
 describe('optional features collapsed while off (VM-1740)', () => {
@@ -424,19 +556,34 @@ describe('nullable switches (VM-406)', () => {
   });
 });
 
-describe('context thresholds (VM-1730)', () => {
-  const meta = resolveSetting('context_limits.dev.warn', 300_000);
-  it('shows the number with its unit: tokens, or % of the window', () => {
-    const tokens = wrap(
-      <SettingInput path="context_limits.dev.warn" meta={meta} value={300_000} onChange={() => undefined} />,
+describe('context thresholds (VM-1730, VM-2780)', () => {
+  it('shows tokens with separators or a share, and reads both back', () => {
+    expect(contextLimitText(300_000)).toBe('300,000');
+    expect(contextLimitText('40%')).toBe('40%');
+    expect(contextLimitText(null)).toBe('');
+    expect(['300,000', '300000', '300k', '0.3m', '40 %', '92.5%'].map(parseContextLimit)).toEqual([
+      300_000,
+      300_000,
+      300_000,
+      300_000,
+      '40%',
+      '92.5%',
+    ]);
+    expect(['', 'abc', '30,0', '-5', '40%%'].map(parseContextLimit)).toEqual(Array(5).fill(undefined));
+  });
+});
+
+describe('model rule conditions in words (VM-2780)', () => {
+  it('says each condition; an unknown one keeps its JSON', () => {
+    expect(ruleConditionText({ modes: ['dev'], min_attempts: 2 })).toBe('dev runs, from the 3rd attempt');
+    expect(ruleConditionText({ modes: ['dev', 'test'], providers: ['claude'], sizes: ['S'] })).toBe(
+      'dev or test runs, on Claude, size S',
     );
-    expect(tokens).toContain('value="300000"');
-    expect(tokens).toMatch(/<option value="tokens" selected="">tokens<\/option>/);
-    const share = wrap(
-      <SettingInput path="context_limits.dev.warn" meta={meta} value="40%" onChange={() => undefined} />,
+    expect(ruleConditionText({ types: ['bug'], labels: ['ui', 'api'], min_budget_pct: 80 })).toBe(
+      'every run, bug tasks, label ui or api, once 80% of the daily budget is spent',
     );
-    expect(share).toContain('value="40"');
-    expect(share).toMatch(/<option value="share" selected="">% of the window<\/option>/);
+    expect(ruleConditionText({ modes: ['dev'], min_attempts: 10 })).toContain('11th');
+    expect(ruleConditionText({ other: 1 })).toBe('every run, other 1');
   });
 });
 
@@ -465,6 +612,25 @@ describe('the setting label keys (VM-1992)', () => {
     expect(press('a', true)).toEqual({ prevented: false, selected: 0 });
   });
 
+  it('a last word that is a glossary button is not hidden from screen readers, another one is (VM-2693)', () => {
+    const label = (path: string, value: unknown) =>
+      wrap(
+        <SettingField
+          row={{ path, value, source: 'default', overridden: [] }}
+          layer="global"
+          edit={undefined}
+          onSelect={() => undefined}
+          onEdit={() => undefined}
+          onUndo={() => undefined}
+        />,
+      );
+    const hidden = /<span aria-hidden="true"[^>]*title="[^"]*where the value comes from"/;
+    const cycle = label('workflow.mode', 'direct');
+    expect(cycle).toMatch(/<button[^>]*>cycle<\/button>/);
+    expect(cycle).not.toMatch(hidden);
+    expect(label('models.dev.claude.effort', 'medium')).toMatch(hidden);
+  });
+
   it('a glossary term inside the label keeps its own Enter and Space: no provenance, its click not prevented', () => {
     expect(press('Enter', false)).toEqual({ prevented: false, selected: 0 });
     expect(press(' ', false)).toEqual({ prevented: false, selected: 0 });
@@ -487,23 +653,81 @@ describe('SettingField in simple mode (VM-2206)', () => {
     );
 
   it('no raw key line, provenance badge or careful pill', () => {
-    const r: ConfigRow = { path: 'workflow.mode', value: 'direct', source: 'global', overridden: [] };
+    const r: ConfigRow = { path: 'workflow.mode', value: 'parallel', source: 'global', overridden: [] };
     const { simple, expert } = both(r);
     expect(simple).not.toMatch(/font-mono text-\[11px\] break-words text-tx3/);
     expect(simple).not.toContain('>careful<');
-    expect(simple).not.toMatch(/uppercase"[^>]*>global</);
+    expect(simple).not.toContain('data-provenance');
     expect(simple).not.toContain('<wbr/>mode');
     expect(expert).toContain('<wbr/>mode');
     expect(simple).toContain('>Reset<');
     // Expert: as before.
     expect(expert).toMatch(/font-mono text-\[11px\] break-words text-tx3/);
     expect(expert).toContain('>careful<');
-    expect(expert).toMatch(/uppercase"[^>]*>global</);
+    expect(expert).toMatch(/data-provenance="global"[^>]*>platform</);
   });
 
-  it('dangerous and inherited-from-platform stay', () => {
+  it('dangerous stays; a project row says where a value that is not built-in comes from', () => {
     const { simple } = both({ path: 'budget.daily_usd', value: 10, source: 'global', overridden: [] }, 'project');
     expect(simple).toContain('>dangerous<');
-    expect(simple).toContain('inherited from platform');
+    expect(simple).toMatch(/data-provenance="global"[^>]*>platform</);
+    expect(simple).toContain('Platform setting →');
+  });
+});
+
+describe('typing in a number field (VM-2522)', () => {
+  /** Types `texts` one after another; the staged value after each (starts at `stored`). */
+  const type = (stored: number, texts: string[], view = (n: number) => n) => {
+    let draft: NumberDraft<number> | null = null;
+    let value = stored;
+    return texts.map((text) => {
+      const next = typeNumber(draft, text, value);
+      draft = next.draft;
+      if (next.emit) value = 'number' in next.emit ? view(next.emit.number) : next.emit.restore;
+      return value;
+    });
+  };
+
+  it('emptying the field takes back what the keystrokes staged; typing on stages again', () => {
+    expect(type(90, ['9', ''])).toEqual([9, 90]);
+    expect(type(100, ['10', '1', '', '4', '45'])).toEqual([10, 1, 100, 4, 45]);
+    expect(type(90, ['9', '', '3', ''])).toEqual([9, 90, 3, 90]);
+  });
+
+  it('restores the stored value, not the rounded one the field shows', () => {
+    // 1 minute shown in days is 0.
+    expect(type(1, ['2', ''], (days) => days * 1440)).toEqual([2880, 1]);
+  });
+
+  it('stages nothing when the field is emptied at once', () => {
+    expect(typeNumber(null, '', 90)).toEqual({ draft: { text: '', before: 90, staged: false }, emit: null });
+  });
+});
+
+describe('a pasted secret taken back (VM-2611)', () => {
+  it('gives the secret chosen before back, never none', () => {
+    // Nothing typed: the value is still the chosen secret.
+    expect(secretBeforePaste('GIT_TOKEN', undefined, 'GIT_TOKEN')).toBe('GIT_TOKEN');
+    // Typed over: the last choice, also one not saved yet.
+    expect(secretBeforePaste({ value: 'x' }, 'OTHER', 'GIT_TOKEN')).toBe('OTHER');
+    expect(secretBeforePaste({ value: 'x' }, null, 'GIT_TOKEN')).toBeNull();
+    // An unsaved value kept from an earlier visit: the stored secret.
+    expect(secretBeforePaste({ value: 'x' }, undefined, 'GIT_TOKEN')).toBe('GIT_TOKEN');
+    expect(secretBeforePaste({ value: 'x' }, undefined, null)).toBeNull();
+    // None chosen in the list stays none.
+    expect(secretBeforePaste(null, 'GIT_TOKEN', 'GIT_TOKEN')).toBeNull();
+  });
+});
+
+describe('a pasted secret is no invalid name (VM-2989)', () => {
+  const path = 'controllers.danger_companion_credential';
+  it('can be saved; blank and too long values and wrong names cannot', () => {
+    expect(settingProblem(path, 'secret', { value: 'user:pass' })).toBeNull(); // secret-scan: allow (fake)
+    expect(settingProblem(path, 'secret', { value: '  ' })).toBe('paste a value');
+    expect(settingProblem(path, 'secret', { value: 'x'.repeat(65_537) })).toBe('the value is too long');
+    expect(settingProblem(path, 'secret', 'GIT_TOKEN')).toBeNull();
+    expect(settingProblem(path, 'secret', 'not a name')).not.toBeNull();
+    // Only a secret row takes a value object.
+    expect(settingProblem('controllers.danger_companion_branch', 'text', { value: 'x' })).not.toBeNull();
   });
 });

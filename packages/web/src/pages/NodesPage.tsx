@@ -1,5 +1,5 @@
 /**
- * Nodes (task 71, DESIGN §5 `Nodes` / `NodeResources`): the list at `/nodes` (table on desktop, cards on phones) and a
+ * Nodes (task 71, DESIGN §5 `Nodes` / `NodeResources`): the list at `/nodes` (table on desktop, cards on phones and tablets) and a
  * node's detail at `/nodes/:id` — Cordon/Uncordon/Drain, resource stacks (total, allocatable, requested, used,
  * per-run max), active runs, the node settings (every resource, runtime, scheduling and maintenance knob with default
  * and effective value, task VM-134; PATCH with If-Match), disk usage and the devices (discovered on the node;
@@ -9,24 +9,26 @@
  * on its own sweep). Queries are keyed `['nodes', …]`, so `node.*` live events refresh them; heartbeats are polled.
  */
 import { useNodesQuery } from '../ui/nodeDown.js';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Device, Node, NodeGpuUsage } from '@vibem/shared';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Device, Node, NodeGpuUsage, Run } from '@vibem/shared';
 import { clearNodeRemoving, markNodeRemoving, nodeQueryEnabled } from './node-removal.js';
 import {
   isTestNode,
   MAX_SHARED_RUNS_LIMIT,
-  nodeSettingIssue,
-  reserveExplanation,
+  nodeDockerState,
+  nodeOfferedRuntimes,
   TEST_NODE_LABEL,
   TEST_NODE_RUN_LABEL,
 } from '@vibem/shared';
-import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { AlertTriangle, ArrowLeft, Plus } from 'lucide-react';
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useActiveInView } from '../ui/scroll.js';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage, isNotFound } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, fullTime, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
+import { TestMachinesCard } from './TestMachinesList.js';
 import { JoinTokensCard } from './JoinTokensCard.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { ProvisionDetail, ProvisionsCard } from './provisions/ProvisionPages.js';
@@ -41,24 +43,40 @@ import {
   NodeStatePill,
   Note,
   Pill,
+  RefreshError,
   ResourceMeter,
   RunStatusPill,
   SCROLL_FADE,
+  STALE_VALUES,
   StaleMeters,
   tempTone,
   toneVar,
+  QueryLoadError,
 } from '../ui/kit.js';
-import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
+import { Skeleton, SkeletonBar } from '../ui/Skeleton.js';
+import { runHref, useProjectMap } from '../ui/projects.js';
+import { ProjectsField } from '../ui/ProjectsField.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
-import { nodesRunSummary, runKpi, runSlots, useGlobalEffectiveConfig, useRunsOverview } from '../ui/slots.js';
+import {
+  ACTIVE_RUN,
+  nodesRunSummary,
+  runKpi,
+  runSlots,
+  useGlobalEffectiveConfig,
+  useRunsOverview,
+} from '../ui/slots.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
+import { RowMenu } from './automations/AutomationRow.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
+import { NodeStatusDialog } from './settings/DatabaseMaintenanceCard.js';
 import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
+import { deviceForm, type DeviceForm, devicePatch, rebaseDeviceForm } from './deviceForm.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeLogsCard } from './NodeLogsCard.js';
 import { NodeHistoryCard } from './NodeHistoryCard.js';
-import { FREE_DISK_PARAM, FreeDiskDialog, freeDiskBlocked, freeDiskHref } from './NodeFreeDisk.js';
+import { freeDiskBlocked, freeDiskHref } from './NodeFreeDisk.js';
+import { ResourcesCard } from './NodeResourcesCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodePackagesCard, UpdateAllPackagesButton } from './NodePackagesCard.js';
 import { NodeToolsTab } from './tools/NodeToolsTab.js';
@@ -66,6 +84,10 @@ import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.j
 import { Button, Dialog, Segmented, Tag, Toggle } from './controls.js';
 import { shortRun } from './runs/model.js';
 import { EntityLink } from '../ui/EntityLink.js';
+import { useSimple } from '../ui/uiMode.js';
+import { DeleteLoginsDialog } from './NodeLoginsDialog.js';
+import { BAR_INPUT } from '../ui/fields.js';
+import { ExpertOnly } from '../ui/simple.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -82,6 +104,24 @@ export function nodeState(node: Pick<Node, 'status' | 'last_heartbeat'>, now = D
   const at = node.last_heartbeat?.at;
   if (!at || now - Date.parse(at) > HEARTBEAT_STALE_MS) return 'unreachable';
   return node.status;
+}
+
+/**
+ * A cordon or drain that waits for the node (VM-2786): the master keeps an offline node `unreachable` and holds the
+ * cordon as its reason until it is back (VM-557); `status` alone would not show it.
+ */
+export function heldCordon(
+  n: Pick<Node, 'status' | 'last_heartbeat'> & Partial<Pick<Node, 'cordon_reason'>>,
+  now = Date.now(),
+): boolean {
+  return (
+    nodeState(n, now) === 'unreachable' && (n.status === 'cordoned' || n.status === 'draining' || !!n.cordon_reason)
+  );
+}
+
+/** The lost connection is all that is wrong: the banner says it, with what to do (VM-2786). */
+export function onlyOffline(n: Pick<Node, 'status' | 'last_heartbeat'> & Partial<Pick<Node, 'problems'>>): boolean {
+  return nodeState(n) === 'unreachable' && (n.problems ?? []).every((p) => p.code === 'unreachable');
 }
 
 /** `0x0` (or nothing) = fine; anything else means the board throttled or hit an under-voltage. */
@@ -131,20 +171,20 @@ export type StackRow = {
 };
 
 /**
- * How placement counts the node's run memory (VM-1311), under the Memory row: `Placement counts 2048 MB of 12288 MB
- * reserved · used mode: peak 864 MB + 30 %`; null without active runs or from older masters.
+ * How placement counts the node's run memory (VM-1311), under the Memory row: `Placement counts 2.0 GB of 12.0 GB
+ * reserved · used mode: peak 0.8 GB + 30 %`; null without active runs or from older masters.
  */
 export function memoryCountedText(node: Pick<Node, 'runs_resources'>): string | null {
   const m = node.runs_resources?.memory;
   if (!m || node.runs_resources?.active_runs === 0) return null;
-  const mb = (v: number) => `${Math.round(v)} MB`;
+  const gb = (v: number) => `${(v / 1024).toFixed(1)} GB`;
   const how =
     m.mode === 'used'
-      ? `used mode${m.used_mb !== null ? `: peak ${mb(m.used_mb)} + ${m.headroom_pct ?? 0} %` : ''}`
+      ? `used mode${m.used_mb !== null ? `: peak ${gb(m.used_mb)} + ${m.headroom_pct ?? 0} %` : ''}`
       : m.fallback
         ? `reserved mode for now: ${m.fallback}`
         : 'reserved mode';
-  return `Placement counts ${mb(m.counted_mb)} of ${mb(m.reserved_mb)} reserved · ${how}`;
+  return `Placement counts ${gb(m.counted_mb)} of ${gb(m.reserved_mb)} reserved · ${how}`;
 }
 
 /**
@@ -299,13 +339,17 @@ export function useNodeList() {
   return useNodesQuery();
 }
 
+/** The node as the last loaded list has it: shown until its own request answers. */
+function listedNode(qc: QueryClient, id: string): Node | undefined {
+  return qc.getQueryData<Node[]>(NODES_KEYS.list)?.find((n) => n.id === id || n.name === id);
+}
+
 function useNode(id: string) {
   const qc = useQueryClient();
   return useQuery({
     queryKey: NODES_KEYS.detail(id),
     queryFn: () => api.ops.getNode({ params: { id } }) as Promise<Node>,
-    placeholderData: () =>
-      qc.getQueryData<Node[]>(NODES_KEYS.list)?.find((n) => n.id === id || n.name === id) as Node | undefined,
+    placeholderData: () => listedNode(qc, id),
     refetchInterval: 15_000,
     enabled: nodeQueryEnabled(id),
   });
@@ -350,15 +394,25 @@ function NodeList() {
   // Live: a toggle right after another URL change keeps it (VM-1449).
   const [params, setParams] = useLiveSearchParams();
   const showTest = params.get('test') === '1';
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
-  if (q.isPending) return <Note>Loading…</Note>;
+  // A failed refresh keeps the last list, with its open dialogs (VM-2568).
+  if (q.isPending) {
+    return (
+      <div className="mx-auto max-w-[1240px]">
+        <Skeleton cards={[3]} title />
+      </div>
+    );
+  }
+  if (!q.data) return <QueryLoadError what="the nodes" q={q} />;
+  const stale = (
+    <RefreshError what="the nodes" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
+  );
   const { nodes, hidden } = listedNodes(q.data, showTest);
   const testCount = q.data.filter((n) => isTestNode(n)).length;
   const toggleTest =
     testCount > 0 ? (
       <button
         type="button"
-        className="text-[12px] text-ac hover:underline max-md:min-h-11"
+        className="text-[12px] text-blue hover:underline max-md:min-h-11"
         aria-pressed={showTest}
         onClick={() =>
           setParams(
@@ -378,13 +432,19 @@ function NodeList() {
   if (q.data.length === 0) {
     return (
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+        {stale}
         {/* The one next action sits inside the empty state, full width like the cards below (VM-703). */}
         <EmptyState title="No node has joined yet" wide>
           <span className="flex flex-col items-center gap-3">
             <span>
               Paste a one-line bootstrap on the machine and let an agent set it up, or join a machine you set up
-              yourself with a token (also <span className="font-mono text-[12px]">vibem node provision</span> /{' '}
-              <span className="font-mono text-[12px]">vibem node token create</span>).
+              yourself with a token
+              <ExpertOnly>
+                {' '}
+                (also <span className="font-mono text-[12px]">vibem node provision</span> /{' '}
+                <span className="font-mono text-[12px]">vibem node token create</span>)
+              </ExpertOnly>
+              .
             </span>
             <AddNodeButton />
           </span>
@@ -410,6 +470,7 @@ function NodeList() {
   const versions = [...new Set(nodes.map((n) => n.build ?? n.vibem_version))];
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      {stale}
       {/* Cluster summary (task 383): ready nodes, run slots in use, versions. */}
       {/* On phones the summary takes its own full-width row, the buttons the next one (VM-703). */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -437,45 +498,47 @@ function NodeList() {
         <UpdateAllPackagesButton disabled={ready === 0} />
         <AddNodeButton />
       </div>
-      <Card className="max-md:hidden">
-        <CardHeader
-          title="Nodes"
-          right={
-            <span className="flex items-center gap-3">
-              {toggleTest}
-              <span className="font-mono">{nodes.length}</span>
-            </span>
-          }
-        />
-        <div className="overflow-x-auto">
-          <table className="w-full text-start text-[13px]">
-            <thead className="text-[12px] text-tx3">
-              <tr className="border-b border-bd">
-                <th className="px-4 py-2 font-normal">Node</th>
-                <th className="px-2 py-2 font-normal">Role</th>
-                <th className="px-2 py-2 font-normal">State</th>
-                <th className="px-2 py-2 font-normal">CPU</th>
-                <th className="px-2 py-2 font-normal">RAM</th>
-                <th className="px-2 py-2 font-normal">Temp</th>
-                <th className="px-2 py-2 text-right font-normal">Runs</th>
-                <th className="px-2 py-2 font-normal">Labels · taints</th>
-                <th className="px-4 py-2 font-normal">Version</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-bd">
-              {nodes.map((n) => (
-                <NodeRow key={n.id} node={n} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-      {toggleTest ? <div className="flex justify-end md:hidden">{toggleTest}</div> : null}
-      <ul className="flex flex-col gap-3 md:hidden">
-        {nodes.map((n) => (
-          <NodeCard key={n.id} node={n} />
-        ))}
-      </ul>
+      {/* The table from a 1100 px window on, where the open sidebar leaves it 900 px; else the cards, two side by side
+          from 768 px on (VM-2788). */}
+      <div className="@container flex flex-col gap-4">
+        <Card className="max-[1100px]:hidden @max-[900px]:hidden">
+          <CardHeader
+            title="Nodes"
+            right={
+              <span className="flex items-center gap-3">
+                {toggleTest}
+                <span className="font-mono">{nodes.length}</span>
+              </span>
+            }
+          />
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <thead className="text-[12px] text-tx3">
+                <tr className="border-b border-bd">
+                  <th className="px-4 py-2 font-normal">Node</th>
+                  <th className="px-2 py-2 font-normal">State</th>
+                  <th className="px-2 py-2 font-normal">CPU</th>
+                  <th className="px-2 py-2 font-normal">RAM</th>
+                  <th className="px-2 py-2 text-right font-normal">Runs</th>
+                  <th className="px-2 py-2 font-normal">Labels · taints</th>
+                  <th className="px-4 py-2 font-normal">Version</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-bd">
+                {nodes.map((n) => (
+                  <NodeRow key={n.id} node={n} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+        {toggleTest ? <div className="flex justify-end min-[1100px]:@min-[900px]:hidden">{toggleTest}</div> : null}
+        <ul className="grid gap-3 md:grid-cols-2 min-[1100px]:@min-[900px]:hidden">
+          {nodes.map((n) => (
+            <NodeCard key={n.id} node={n} />
+          ))}
+        </ul>
+      </div>
       <ProvisionsCard />
       <JoinTokensCard />
     </div>
@@ -490,9 +553,14 @@ function hardware(n: Node): string {
   return [n.arch, cpus ? `${cpus}c` : null, ram ? mb(ram) : null].filter(Boolean).join(' · ');
 }
 
-/** Role column (VM-794): from the master; an older master sends none. */
-function roleText(n: Node): string {
-  return n.role ?? '—';
+/** Marks the machine the master runs on (VM-2788): every other row would only say "node". */
+function MasterPill({ node: n }: { node: Node }) {
+  if (!n.role?.includes('master')) return null;
+  return (
+    <Pill tone="gray" title={`Role: ${n.role}`}>
+      master
+    </Pill>
+  );
 }
 
 function activeRuns(n: Node): number {
@@ -555,7 +623,7 @@ function Temp({ node }: { node: Node }) {
 
 function Tags({ node }: { node: Node }) {
   const labels = labelsToList(node.labels);
-  if (!labels.length && !node.taints.length) return <span className="text-[12px] text-tx3">no labels</span>;
+  if (!labels.length && !node.taints.length) return null;
   return (
     <div className="flex min-w-0 flex-wrap gap-1">
       {labels.map((l) => (
@@ -570,22 +638,26 @@ function Tags({ node }: { node: Node }) {
   );
 }
 
+/** The cells' largest widths add up to less than the table's 900 px, so no node makes it scroll (VM-2788). */
 function NodeRow({ node: n }: { node: Node }) {
   const hb = n.last_heartbeat;
   const ram = ramOf(n);
+  const runs = nodeRunCounts(n);
   // An unreachable node's last values are greyed (task 327); the title says when they were reported.
   const stale = nodeState(n) === 'unreachable';
-  const dim = stale ? 'opacity-45 grayscale' : '';
+  const dim = stale ? STALE_VALUES : '';
   const dimTitle = stale ? (hb?.at ? `last seen ${ago(hb.at)}` : 'no heartbeat yet') : undefined;
   return (
     <tr {...rowProps()} className={`${ROW} align-middle`}>
       <td className="px-4 py-2.5">
-        <RowLink to={`/nodes/${n.id}`} className="font-[650] hover:underline">
-          {n.name}
-        </RowLink>
-        <div className="font-mono text-[11px] text-tx3">{hardware(n)}</div>
+        <div className="flex w-max max-w-[160px] min-w-[160px] @min-[1120px]:max-w-[240px] items-center gap-2">
+          <RowLink to={`/nodes/${n.id}`} title={n.name} className="min-w-0 truncate font-[650] hover:underline">
+            {n.name}
+          </RowLink>
+          <MasterPill node={n} />
+        </div>
+        <div className="font-mono text-[11px] whitespace-nowrap text-tx3">{hardware(n)}</div>
       </td>
-      <td className="px-2 py-2.5 font-mono text-[12px] whitespace-nowrap text-tx2">{roleText(n)}</td>
       <td className="px-2 py-2.5">
         <span className="flex flex-wrap items-center gap-1">
           <NodeStatePill state={nodeState(n)} />
@@ -594,22 +666,35 @@ function NodeRow({ node: n }: { node: Node }) {
           <UpdatePill node={n} />
           <MainProblemFix node={n} />
         </span>
-        <MainProblem node={n} />
+        <MainProblem
+          node={n}
+          className="@max-[1120px]:max-w-[150px] @max-[1120px]:whitespace-normal @min-[1120px]:max-w-[220px]"
+        />
       </td>
       <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <MiniMeter tone="blue" pct={hb?.cpu ?? null} value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'} />
+        {typeof hb?.temperature === 'number' || isThrottled(hb?.throttling) ? <Temp node={n} /> : null}
       </td>
       <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <MiniMeter tone="teal" pct={ram.pct} value={ram.value} />
       </td>
-      <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
-        <Temp node={n} />
+      <td className="px-2 py-2.5 text-right font-mono whitespace-nowrap">
+        {runs.work}
+        {runs.sessions ? <div className="text-[11px] text-tx3">{plural(runs.sessions, 'session')}</div> : null}
       </td>
-      <td className="px-2 py-2.5 text-right font-mono whitespace-nowrap">{nodeRunsText(n)}</td>
-      <td className="max-w-[320px] px-2 py-2.5">
-        <Tags node={n} />
+      <td className="px-2 py-2.5">
+        <div
+          className="max-w-[100px] @min-[960px]:max-w-[160px]"
+          title={[...labelsToList(n.labels), ...n.taints].join('\n') || undefined}
+        >
+          <Tags node={n} />
+        </div>
       </td>
-      <td className="px-4 py-2.5 font-mono text-[12px] text-tx2">{n.build ?? (n.vibem_version || '—')}</td>
+      <td className="px-4 py-2.5 font-mono text-[12px] whitespace-nowrap text-tx2">
+        <div className="max-w-[120px] truncate" title={n.build ?? n.vibem_version}>
+          {n.build ?? (n.vibem_version || '—')}
+        </div>
+      </td>
     </tr>
   );
 }
@@ -618,12 +703,14 @@ function NodeCard({ node: n }: { node: Node }) {
   const hb = n.last_heartbeat;
   const ram = ramOf(n);
   return (
-    <li {...rowProps()}>
-      <Card className={`${ROW} px-4 py-3`}>
-        <div className="mb-2 flex min-w-0 items-center gap-2">
-          <RowLink to={`/nodes/${n.id}`} className="min-w-0 truncate font-[650] hover:underline">
+    <li {...rowProps()} className="min-w-0">
+      <Card className={`${ROW} h-full px-4 py-3`}>
+        {/* Wraps: in a half-width card the pills go below a long name instead of squeezing it away. */}
+        <div className="mb-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <RowLink to={`/nodes/${n.id}`} title={n.name} className="max-w-full truncate font-[650] hover:underline">
             {n.name}
           </RowLink>
+          <MasterPill node={n} />
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
           <TestMachinePill node={n} />
@@ -652,10 +739,7 @@ function NodeCard({ node: n }: { node: Node }) {
           <div className="min-w-0 flex-1">
             <Tags node={n} />
           </div>
-          <span className="shrink-0 font-mono text-[11px] text-tx3">
-            {n.role ? `${n.role} · ` : ''}
-            {n.build ?? n.vibem_version}
-          </span>
+          <span className="shrink-0 font-mono text-[11px] text-tx3">{n.build ?? n.vibem_version}</span>
         </div>
       </Card>
     </li>
@@ -686,13 +770,17 @@ export function nodeTab(segment: string | undefined): NodeTab {
 function NodeDetail() {
   const { id = '', tab: segment } = useParams();
   const tab = nodeTab(segment);
+  const qc = useQueryClient();
   const q = useNode(id);
+  // A failed refresh keeps the page, with its unsaved settings and open dialogs (VM-2568); the placeholder from the
+  // list goes away with the error, so it is read again here. Only a node that is gone (404) replaces it.
+  const n = q.data ?? listedNode(qc, id);
   const back = (
     <Link to="/nodes" className="mb-2 inline-flex h-8 items-center gap-1.5 text-[13px] text-tx2 hover:text-tx">
       <ArrowLeft size={15} aria-hidden="true" /> Nodes
     </Link>
   );
-  if (q.error) {
+  if (q.error && (!n || isNotFound(q.error))) {
     // A 404 is an empty state with a way back, not red error text (VM-413).
     return (
       <EmptyState title={isNotFound(q.error) ? 'Node not found' : 'Node not loaded'}>
@@ -701,7 +789,7 @@ function NodeDetail() {
             There is no node “<span className="break-all">{id}</span>”.
           </>
         ) : (
-          errorMessage(q.error)
+          <QueryLoadError what="the node" q={q} />
         )}{' '}
         <Link className="text-blue hover:underline" to="/nodes">
           All nodes
@@ -709,36 +797,41 @@ function NodeDetail() {
       </EmptyState>
     );
   }
-  if (!q.data) {
+  if (!n) {
     return (
-      <div className="mx-auto max-w-[1240px]">
-        {back}
-        <Note>Loading…</Note>
+      <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+        <div>
+          {back}
+          {/* The header's size with its tabs at once; the name comes with the node (VM-2815). */}
+          <Card className="px-4 py-3">
+            <div className="flex h-14 flex-col justify-center gap-3 max-lg:h-[92px] max-md:h-[222px] max-md:justify-start max-md:pt-1">
+              <SkeletonBar className="h-4 w-40" />
+              <SkeletonBar className="h-3 w-80" />
+            </div>
+            <NodeTabs id={id} tab={tab} />
+          </Card>
+        </div>
+        <Skeleton tiles={tab === 'overview' ? 4 : 0} cards={[3, 3]} title />
       </div>
     );
   }
-  const n = q.data;
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      <RefreshError what="this node" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
       <div>
         {back}
-        <NodeHeader node={n} nav={<NodeTabs node={n} tab={tab} />} />
+        <NodeHeader node={n} nav={<NodeTabs id={n.id} node={n} tab={tab} />} />
       </div>
       <StateBanner node={n} />
       <NodeUpdateBanner node={n} />
       {tab === 'overview' ? (
         <OverviewTab node={n} />
       ) : tab === 'resources' ? (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-          <div className="flex min-w-0 flex-col gap-4">
-            <Warnings node={n} />
-            <ResourcesCard node={n} />
-            <NodeHistoryCard node={n} />
-            <GpusCard node={n} />
-          </div>
-          <div className="flex min-w-0 flex-col gap-4">
-            <DiskCard node={n} />
-          </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <Warnings node={n} />
+          <ResourcesCard key={n.id} node={n} />
+          <NodeHistoryCard node={n} />
+          <GpusCard node={n} />
         </div>
       ) : tab === 'runs' ? (
         <RunsCard node={n} />
@@ -752,7 +845,7 @@ function NodeDetail() {
           </div>
         </div>
       ) : tab === 'settings' ? (
-        <NodeSettingsCard node={n} actions={{ cordon: NODE_ACTIONS_OFFERED, drain: NODE_DRAIN_OFFERED }} />
+        <NodeSettingsCard key={n.id} node={n} actions={{ cordon: NODE_ACTIONS_OFFERED, drain: NODE_DRAIN_OFFERED }} />
       ) : tab === 'logs' ? (
         <NodeLogsCard node={n} />
       ) : (
@@ -763,6 +856,7 @@ function NodeDetail() {
             <section aria-label="Docker" className="min-w-0">
               <ContainersPanel nodeId={n.id} card="Docker" />
             </section>
+            <NodeTestMachines node={n} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             <NodeUpdateCard node={n} />
@@ -775,20 +869,15 @@ function NodeDetail() {
 }
 
 /** The tab row under the header: counts on Runs and Devices, a dot on Overview while OS updates are pending. */
-function NodeTabs({ node: n, tab }: { node: Node; tab: NodeTab }) {
-  const updates = n.last_heartbeat?.system?.updates?.count ?? 0;
+function NodeTabs({ id, node: n, tab }: { id: string; node?: Node; tab: NodeTab }) {
+  const updates = n?.last_heartbeat?.system?.updates?.count ?? 0;
   const count = (path: NodeTab): number | null =>
-    path === 'runs' ? (n.runs_resources?.runs.length ?? 0) : path === 'devices' ? n.devices.length : null;
-  // On a phone the strip scrolls: keep the open tab (System, Logs) in view.
-  const active = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
-    const el = active.current;
-    const strip = el?.parentElement;
-    if (!el || !strip || strip.scrollWidth <= strip.clientWidth) return;
-    strip.scrollLeft = Math.max(0, el.offsetLeft - strip.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2);
-  }, [tab]);
+    path === 'runs' ? (n?.runs_resources?.runs.length ?? 0) : path === 'devices' ? (n?.devices.length ?? 0) : null;
+  // On a phone the strip scrolls: keep the open tab (System, Logs) in view, also when a count widens it.
+  const row = useActiveInView<HTMLElement>(tab);
   return (
     <nav
+      ref={row}
       aria-label="Node sections"
       className={`-mx-4 mt-2 -mb-3 flex gap-1 overflow-x-auto border-t border-bd px-4 ${SCROLL_FADE}`}
     >
@@ -798,8 +887,7 @@ function NodeTabs({ node: n, tab }: { node: Node; tab: NodeTab }) {
         return (
           <Link
             key={t.path}
-            ref={on ? active : undefined}
-            to={`/nodes/${encodeURIComponent(n.id)}${t.path === 'overview' ? '' : `/${t.path}`}`}
+            to={`/nodes/${encodeURIComponent(id)}${t.path === 'overview' ? '' : `/${t.path}`}`}
             aria-current={on ? 'page' : undefined}
             // Phones: a full 44 px tab (VM-1822): the scrolling row clips the VM-367 hit area of a 39 px one.
             className={`relative flex shrink-0 items-center px-3 py-2.5 text-[13px] whitespace-nowrap max-md:min-h-11 ${
@@ -849,9 +937,12 @@ function StateBanner({ node: n }: { node: Node }) {
         {state === 'cordoned' && cordonReasonText(n.cordon_reason) ? (
           <p className="mt-0.5 text-[12px] text-tx2">{cordonReasonText(n.cordon_reason)}</p>
         ) : null}
+        {heldCordon(n) ? (
+          <p className="mt-0.5 text-[12px] text-tx2">Cordoned: it takes no new runs when it is back either.</p>
+        ) : null}
         <p className="mt-0.5 text-[12px] text-tx2">
           {red
-            ? 'New runs go to other nodes; runs that were on it are marked lost after the grace period. Values below are the last known ones.'
+            ? `${hb ? 'Check that the machine is on and its node service runs; it reconnects by itself.' : 'Start the node on the machine (vibem-node).'} Until then new runs go to other nodes, and runs that were on it are marked lost after the grace period.${hb ? ' Values below are the last known ones.' : ''}`
             : `${plural(activeRuns(n), 'active run')} on it ${activeRuns(n) === 1 ? 'finishes' : 'finish'} normally.`}
         </p>
       </div>
@@ -953,7 +1044,7 @@ function ProblemsCard({ node: n }: { node: Node }) {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['nodes'] }),
   });
   const problems = n.problems ?? [];
-  if (!problems.length) return null;
+  if (!problems.length || onlyOffline(n)) return null;
   return (
     <Card>
       <CardHeader title="Problems" right={<span className="font-mono text-[12px] text-tx3">{problems.length}</span>} />
@@ -986,25 +1077,6 @@ function ProblemsCard({ node: n }: { node: Node }) {
   );
 }
 
-/** Overview's one line about the node's tools (VM-875: the Packages card moved to the Tools tab). */
-function ToolsSummaryCard({ node: n }: { node: Node }) {
-  return (
-    <Card>
-      <CardHeader
-        title="Tools"
-        right={
-          <Link className="text-blue hover:underline" to={`/nodes/${encodeURIComponent(n.id)}/tools`}>
-            Tools →
-          </Link>
-        }
-      />
-      <p className="px-4 py-2.5 text-[12px] text-tx2">
-        Tool versions, Nix profiles, updates and rollbacks of this node are on its Tools tab.
-      </p>
-    </Card>
-  );
-}
-
 function OverviewTab({ node: n }: { node: Node }) {
   return (
     <div className="flex flex-col gap-4">
@@ -1018,8 +1090,7 @@ function OverviewTab({ node: n }: { node: Node }) {
           <PendingUpdatesCard node={n} />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
-          <ToolsSummaryCard node={n} />
-          <NodeChecksCard nodeId={n.id} />
+          <NodeChecksCard nodeId={n.id} hide={onlyOffline(n) ? 'node.connection' : undefined} />
           <PlacementSummary node={n} />
         </div>
       </div>
@@ -1182,18 +1253,19 @@ function PendingUpdatesCard({ node: n }: { node: Node }) {
   );
 }
 
-/** Labels, taints and work windows at a glance; edited in the Settings tab. */
+/** The labels, taints and work windows that are set, at a glance (no card without any); edited in the Settings tab. */
 function PlacementSummary({ node: n }: { node: Node }) {
-  const rows: [string, string][] = [
+  const rows = [
     [
       'labels',
       Object.entries(n.labels)
         .map(([k, v]) => `${k}=${v}`)
-        .join(' · ') || '—',
+        .join(' · '),
     ],
-    ['taints', n.taints.join(' · ') || '—'],
-    ['work windows', n.work_windows.join(', ') || 'always'],
-  ];
+    ['taints', n.taints.join(' · ')],
+    ['work windows', n.work_windows.join(', ')],
+  ].filter(([, v]) => v);
+  if (!rows.length) return null;
   return (
     <Card>
       <CardHeader
@@ -1219,6 +1291,12 @@ function PlacementSummary({ node: n }: { node: Node }) {
 function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [deletingLogins, setDeletingLogins] = useState(false);
+  const [settingStatus, setSettingStatus] = useState(false);
+  const simple = useSimple();
+  const held = heldCordon(n);
   const action = useMutation({
     mutationFn: (a: 'cordon' | 'uncordon' | 'drain' | 'finish') =>
       a === 'finish' ? nodeAction(n.id, 'drain', { finish: true }) : nodeAction(n.id, a),
@@ -1227,57 +1305,87 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
       void qc.invalidateQueries({ queryKey: ['nodes'] });
     },
   });
-  const hb = n.last_heartbeat;
   const cores = n.effective_resources.totals.cpus;
   const ram = n.effective_resources.totals.memory_mb;
   return (
     <Card className="px-4 py-3">
-      {/* Phone (VM-704): name, pills and chips, then the facts line, then the actions — never actions inside the facts. */}
+      {/* Narrow (VM-704): name, pills and chips, then the facts line, then the actions — never actions inside the facts. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="min-w-0 text-[18px] font-[650] [overflow-wrap:anywhere] md:truncate" title={n.name}>
             {n.name}
           </h2>
-          <RenameNode node={n} />
           <NodeStatePill state={nodeState(n)} />
+          {held ? <NodeStatePill state="cordoned" /> : null}
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
           <TestMachinePill node={n} />
           <div className="flex flex-wrap gap-1">
             <Tag>{n.arch}</Tag>
             {cores !== null && <Tag>{cores} cores</Tag>}
             {ram !== null && <Tag>{mb(ram)}</Tag>}
-            {hb?.docker_ok === false && <Pill tone="red">docker down</Pill>}
+            {nodeDockerState(n) === 'down' && <Pill tone="red">docker down</Pill>}
           </div>
         </div>
-        <div className="ml-auto flex flex-wrap gap-2 max-md:order-2 max-md:ml-0 max-md:w-full">
+        {/* Below 1024 px a row of their own: beside them pills and chips wrapped to four short lines (VM-2786). */}
+        <div className="ml-auto flex flex-wrap items-center gap-2 max-lg:order-2 max-lg:ml-0 max-lg:w-full">
           <DiagnoseButton subject={{ kind: 'node', id: n.id }} />
-          <RemoveNode node={n} />
-          {!NODE_ACTIONS_OFFERED ? null : (
-            <div className="flex gap-2">
-              {n.status === 'cordoned' || n.status === 'draining' ? (
-                <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
-                  Uncordon
-                </Button>
-              ) : (
-                <Button disabled={action.isPending} onClick={() => action.mutate('cordon')}>
-                  Cordon
-                </Button>
-              )}
-              {NODE_DRAIN_OFFERED ? (
-                <Button
-                  kind="danger"
-                  disabled={
-                    action.isPending ||
-                    n.status === 'draining' ||
-                    (n.status === 'cordoned' && n.cordon_reason === 'drain')
-                  }
-                  onClick={() => setConfirm(true)}
-                >
-                  Drain
-                </Button>
-              ) : null}
-            </div>
+          {/* Cordon acts at once, Uncordon undoes it (owner, 2026-12-23); Drain asks first. */}
+          {!NODE_ACTIONS_OFFERED ? null : n.status === 'cordoned' || n.status === 'draining' || held ? (
+            <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
+              Uncordon
+            </Button>
+          ) : (
+            <Button disabled={action.isPending} onClick={() => action.mutate('cordon')}>
+              Cordon
+            </Button>
           )}
+          {NODE_ACTIONS_OFFERED && NODE_DRAIN_OFFERED ? (
+            <Button
+              disabled={
+                action.isPending ||
+                n.status === 'draining' ||
+                ((n.status === 'cordoned' || held) && n.cordon_reason === 'drain')
+              }
+              onClick={() => setConfirm(true)}
+            >
+              Drain…
+            </Button>
+          ) : null}
+          {/* At the right end of its row: the menu opens to the left. */}
+          <div className="max-lg:ml-auto">
+            <RowMenu
+              label={`More for ${n.name}: rename, ${simple ? '' : 'set status, delete logins, '}remove`}
+              items={[
+                { label: 'Rename…', onSelect: () => setRenaming(true) },
+                ...(simple
+                  ? []
+                  : [
+                      { label: 'Set status…', onSelect: () => setSettingStatus(true) },
+                      {
+                        label: 'Delete account logins on this machine…',
+                        danger: true,
+                        onSelect: () => setDeletingLogins(true),
+                      },
+                    ]),
+                { label: 'Remove node…', danger: true, onSelect: () => setRemoving(true) },
+              ]}
+            />
+          </div>
+          {settingStatus ? <NodeStatusDialog node={n} onClose={() => setSettingStatus(false)} /> : null}
+          {renaming ? <RenameNode node={n} onClose={() => setRenaming(false)} /> : null}
+          <RemoveNode
+            node={n}
+            asked={removing}
+            setAsked={setRemoving}
+            {...(simple ? {} : { onDeleteLogins: () => setDeletingLogins(true) })}
+          />
+          {deletingLogins ? (
+            <DeleteLoginsDialog
+              node={n}
+              connected={nodeState(n) !== 'unreachable'}
+              onClose={() => setDeletingLogins(false)}
+            />
+          ) : null}
         </div>
         <NodeFacts node={n} />
       </div>
@@ -1322,10 +1430,10 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
 function NodeFacts({ node: n }: { node: Node }) {
   const hb = n.last_heartbeat;
   const gpus = n.devices.filter((d) => d.kind === 'gpu');
-  const runtimes = hb?.runtimes ?? ['docker'];
+  const runtimes = nodeOfferedRuntimes(n);
   return (
     <div
-      className="flex basis-full flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2 max-md:order-1 md:-mt-0.5"
+      className="flex basis-full flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2 max-lg:order-1 md:-mt-0.5"
       data-testid="node-facts"
     >
       <span className="min-w-0 break-words">
@@ -1352,11 +1460,19 @@ function NodeFacts({ node: n }: { node: Node }) {
       </span>
       {n.auto_update && n.auto_update.channel !== 'off' ? (
         <span title={n.auto_update.reason} data-testid="auto-update">
-          auto-update <span className="font-mono text-tx">{n.auto_update.channel}</span> ·{' '}
-          {autoUpdateText(n.auto_update)}
+          {n.auto_update.channel === 'follow_master' ? (
+            'updates with the master'
+          ) : (
+            <>
+              auto-update <span className="font-mono text-tx">{n.auto_update.channel}</span>
+            </>
+          )}
+          {n.auto_update.channel === 'follow_master' && !n.auto_update.target && !n.auto_update.in_progress ? null : (
+            <> · {autoUpdateText(n.auto_update)}</>
+          )}
         </span>
       ) : null}
-      <span className="text-tx3" title={hb?.at ? new Date(hb.at).toLocaleString() : undefined}>
+      <span className="text-tx3" title={fullTime(hb?.at) || undefined}>
         heartbeat {ago(hb?.at)}
       </span>
     </div>
@@ -1392,8 +1508,36 @@ export function removeBlocked(
     ? n.status === 'draining'
       ? 'It is draining: remove it once they have ended, or stop them.'
       : 'Drain it (it takes no new runs and is cordoned once they end) or stop them, then remove it.'
-    : 'Cordon it and let them finish, or drain it with vibem node drain, then remove it.';
+    : 'Cordon it and let them finish, or stop them, then remove it.';
   return `${n.name} has ${what} active: the master refuses to remove an online node with active runs. ${how}`;
+}
+
+/**
+ * What ends with a removed node (VM-2887; the master's onNodeRemoved): its active runs and sessions, and the runs kept
+ * there on a usage limit. Sleeping controller and chat sessions stay: they wake elsewhere. Null when nothing ends.
+ */
+export function removalEnds(runs: readonly Pick<Run, 'mode' | 'status' | 'takeover'>[]): string | null {
+  const session = (r: (typeof runs)[number]) => r.mode === 'controller' || r.mode === 'chat';
+  const ends = runs.filter((r) => ACTIVE_RUN.has(r.status) || (r.status === 'idle' && !session(r) && !r.takeover));
+  const work = ends.filter((r) => !session(r));
+  const kept = work.filter((r) => r.status === 'idle').length;
+  const sessions = ends.length - work.length;
+  const text: string[] = [];
+  if (work.length) {
+    const one = work.length === 1;
+    text.push(
+      `${plural(work.length, 'run')} on it${kept ? ` (${kept} waiting for a usage limit)` : ''} ${one ? 'ends' : 'end'} ` +
+        `as lost; ${one ? 'its' : 'their'} unfinished tasks go back to ready.`,
+    );
+  }
+  if (sessions) {
+    const one = sessions === 1;
+    text.push(
+      `${plural(sessions, 'active session')} (controller or chat) ${one ? 'ends' : 'end'} too; ` +
+        `the next message starts a fresh one.`,
+    );
+  }
+  return text.length ? text.join(' ') : null;
 }
 
 /**
@@ -1402,12 +1546,23 @@ export function removeBlocked(
  * (task VM-275): an online node kills its runs, deletes its data dir, config and own container; what stays (an offline
  * or older node keeps everything) is shown before the dialog closes.
  */
-function RemoveNode({ node: n }: { node: Node }) {
+function RemoveNode({
+  node: n,
+  asked,
+  setAsked: setOpen,
+  onDeleteLogins,
+}: {
+  node: Node;
+  /** Chosen in the header's ⋮ menu. */
+  asked: boolean;
+  setAsked: (open: boolean) => void;
+  /** Opens "Delete account logins" (VM-2830); absent in simple mode. */
+  onDeleteLogins?: () => void;
+}) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   // `?remove=1` (a self-test fix, VM-2820) opens the dialog; removing still needs the typed name.
   const [params, setParams] = useLiveSearchParams();
-  const [asked, setOpen] = useState(false);
   const open = asked || params.get('remove') === '1';
   const [typed, setTyped] = useState('');
   const [mode, setMode] = useState<'keep' | 'wipe'>('keep');
@@ -1460,11 +1615,24 @@ function RemoveNode({ node: n }: { node: Node }) {
   };
   const done = remove.data;
   const blocked = removeBlocked(n);
+  // Not while it is removed: the runs lose their node then and the line would vanish.
+  const onNode = useQuery({
+    queryKey: ['runs', 'node-removal', n.id],
+    queryFn: async () =>
+      (
+        await api.ops.listRuns({
+          query: { filter: { node_id: n.id, status: [...ACTIVE_RUN, 'idle'].join(',') }, limit: 500 } as never,
+        })
+      ).items as Run[],
+    enabled: open && !blocked && !remove.isPending && !done,
+  });
+  const ends = onNode.data
+    ? removalEnds(onNode.data)
+    : onNode.error
+      ? `Its runs could not be read (${errorMessage(onNode.error)}). Any still active or waiting for a usage limit end as lost; their unfinished tasks go back to ready.`
+      : null;
   return (
     <>
-      <Button kind="danger" onClick={() => setOpen(true)}>
-        Remove node…
-      </Button>
       {open ? (
         <Dialog
           title={done ? `${n.name} removed` : `Remove ${n.name}?`}
@@ -1518,6 +1686,15 @@ function RemoveNode({ node: n }: { node: Node }) {
                 >
                   {blocked}
                 </p>
+              ) : ends ? (
+                <p
+                  role="status"
+                  data-testid="removal-ends"
+                  className="rounded-md border-l-[3px] bg-s2 px-3 py-2 text-[13px] break-words"
+                  style={{ borderColor: toneVar('yellow') }}
+                >
+                  {ends}
+                </p>
               ) : null}
               <div className="flex flex-col gap-1.5">
                 <span className="text-[12px] text-tx2">On the machine</span>
@@ -1544,6 +1721,18 @@ function RemoveNode({ node: n }: { node: Node }) {
                   offline or older node keeps its data. Docker images stay.
                 </p>
               )}
+              {mode === 'keep' && onDeleteLogins ? (
+                <p className="flex flex-wrap items-center gap-x-1.5">
+                  Its account logins stay on the machine too:
+                  <button
+                    type="button"
+                    onClick={onDeleteLogins}
+                    className="text-start text-blue hover:underline max-md:min-h-11"
+                  >
+                    delete them first…
+                  </button>
+                </p>
+              ) : null}
               <label className="flex flex-col gap-1">
                 <span>
                   Type <b className="break-all font-mono">{n.name}</b> to confirm
@@ -1551,9 +1740,10 @@ function RemoveNode({ node: n }: { node: Node }) {
                 <input
                   value={typed}
                   onChange={(e) => setTyped(e.target.value)}
+                  data-discard-ok
                   aria-label="Node name to confirm"
                   autoComplete="off"
-                  className="h-8 rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] max-md:h-11"
+                  className={`${BAR_INPUT} font-mono`}
                 />
               </label>
               {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}
@@ -1562,232 +1752,6 @@ function RemoveNode({ node: n }: { node: Node }) {
         </Dialog>
       ) : null}
     </>
-  );
-}
-
-function ResourceStack({ row }: { row: StackRow }) {
-  const scale = Math.max(row.total ?? 0, row.allocatable ?? 0, row.requested ?? 0, row.used ?? 0);
-  const at = (v: number | null) => (v === null || scale <= 0 ? null : Math.min(100, (v / scale) * 100));
-  const alloc = at(row.allocatable);
-  const req = at(row.requested);
-  const used = at(row.used);
-  return (
-    <div
-      className="relative h-3 overflow-hidden rounded bg-s3"
-      role="img"
-      aria-label={`${row.label}: requested ${amount(row.key, row.requested)} of ${amount(row.key, row.allocatable)} allocatable`}
-    >
-      {req !== null && (
-        <span
-          className="absolute inset-y-0 left-0"
-          style={{ width: `${req}%`, background: 'color-mix(in srgb, var(--ac) 45%, transparent)' }}
-        />
-      )}
-      {used !== null && (
-        <span className="absolute bottom-0 left-0 h-1.5" style={{ width: `${used}%`, background: 'var(--teal)' }} />
-      )}
-      {alloc !== null && (
-        <span
-          className="absolute inset-y-0 border-r-2 border-dashed border-tx2"
-          style={{ left: 0, width: `${alloc}%` }}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Columns of the Resources table whose cells are node settings (DESIGN `NodeResources`: editable cells). */
-export type EditableColumn = 'reserve' | 'allocatable' | 'per_run_max';
-
-const ROW_SETTING: Record<StackRow['key'], string> = {
-  cpus: 'cpus',
-  memory: 'memory_mb',
-  disk: 'disk_gb',
-  pids: 'pids',
-};
-
-/** The node setting behind a Resources cell (`allocatable.memory_mb`), or null when it is not editable. */
-export function resourceCellKey(col: EditableColumn, row: StackRow['key']): string | null {
-  if (row === 'pids' && col !== 'allocatable') return null;
-  return `${col}.${ROW_SETTING[row]}`;
-}
-
-/** The unit a cell is edited in (the catalog's: memory in MB, disk in GB). */
-export function resourceCellUnit(row: StackRow['key']): string {
-  return row === 'cpus' ? 'CPU' : row === 'memory' ? 'MB' : row === 'disk' ? 'GB' : '';
-}
-
-/** What the owner stored for a cell (undefined = the default/detected value applies). */
-export function storedResourceValue(resources: Node['resources'], key: string): number | undefined {
-  const [col, k] = key.split('.') as [EditableColumn, string];
-  const section = col === 'per_run_max' ? resources.limits_per_run_max : resources[col];
-  return (section as Record<string, number | undefined> | undefined)?.[k];
-}
-
-/** A cell's text → the setting value (empty = back to the default), or the problem. */
-export function parseResourceCell(key: string, text: string): { value: number | null } | { error: string } {
-  const t = text.trim();
-  if (t === '') return { value: null };
-  const v = Number(t);
-  if (!Number.isFinite(v)) return { error: `${t} is not a number` };
-  const problem = nodeSettingIssue(key, v);
-  return problem ? { error: problem } : { value: v };
-}
-
-function ResourcesCard({ node }: { node: Node }) {
-  const qc = useQueryClient();
-  const rows = resourceRows(node);
-  // The live "used" share of an unreachable node is an old heartbeat: greyed like the meters (task 342).
-  const stale = nodeState(node) === 'unreachable';
-  /** Staged cell edits: setting key → text. */
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const save = useMutation({
-    mutationFn: (settings: Record<string, number | null>) =>
-      api.ops.patchNode({ params: { id: node.id }, body: { settings } }, { ifVersion: node.version }) as Promise<Node>,
-    onSuccess: (updated) => {
-      qc.setQueryData(NODES_KEYS.detail(node.id), updated);
-      void qc.invalidateQueries({ queryKey: ['nodes'] });
-      setDrafts({});
-    },
-    onError: () => void qc.invalidateQueries({ queryKey: ['nodes'] }),
-  });
-  const cols: [string, (r: StackRow) => number | null, EditableColumn?][] = [
-    ['Total', (r) => r.total],
-    ['Reserve', (r) => r.reserve, 'reserve'],
-    ['Allocatable', (r) => r.allocatable, 'allocatable'],
-    ['Requested', (r) => r.requested],
-    ['Used', (r) => r.used],
-    ['Per-run max', (r) => r.perRunMax, 'per_run_max'],
-  ];
-  const parsed = Object.entries(drafts).map(([k, t]) => [k, parseResourceCell(k, t)] as const);
-  const invalid = parsed.some(([, p]) => 'error' in p);
-  const saveAll = () => {
-    if (invalid || parsed.length === 0) return;
-    save.mutate(Object.fromEntries(parsed.map(([k, p]) => [k, (p as { value: number | null }).value])));
-  };
-  const setDraft = (key: string, text: string, initial: string) =>
-    setDrafts((d) => {
-      const next = { ...d };
-      if (text === initial) delete next[key];
-      else next[key] = text;
-      return next;
-    });
-  const saveError =
-    save.error instanceof ApiError && save.error.code === 'version_conflict'
-      ? 'The node changed meanwhile — reloaded, try again.'
-      : save.error
-        ? errorMessage(save.error)
-        : null;
-  return (
-    <Card>
-      <CardHeader
-        title="Resources"
-        right={
-          <span className="flex flex-wrap gap-x-2 max-md:hidden">
-            <span style={{ color: 'var(--ac)' }}>■ requested</span>
-            <span style={{ color: 'var(--teal)' }}>■ used</span>
-            <span>┊ allocatable</span>
-          </span>
-        }
-      />
-      <ul className="divide-y divide-bd">
-        {rows.map((r) => (
-          <li key={r.key} className="px-4 py-2.5">
-            <div className="mb-1.5 flex items-center gap-2 text-[13px]">
-              <span className="font-[650]">{r.label}</span>
-              {r.key === 'disk' && !node.effective_resources.disk.accepting_runs && <Pill tone="red">no new runs</Pill>}
-            </div>
-            <div className={stale ? 'opacity-45 grayscale' : undefined} title={stale ? 'last heartbeat' : undefined}>
-              <ResourceStack row={r} />
-            </div>
-            <dl className="mt-1.5 grid grid-cols-6 gap-2 text-[12px] max-md:grid-cols-3">
-              {cols.map(([label, get, col]) => {
-                const key = col ? resourceCellKey(col, r.key) : null;
-                if (!key) {
-                  return (
-                    <div key={label} className="min-w-0">
-                      <dt className="truncate text-tx3">{label}</dt>
-                      <dd className="truncate font-mono text-tx2">{amount(r.key, get(r))}</dd>
-                    </div>
-                  );
-                }
-                const stored = storedResourceValue(node.resources, key);
-                const initial = stored === undefined ? '' : String(stored);
-                const text = drafts[key] ?? initial;
-                const changed = drafts[key] !== undefined;
-                const p = changed ? parseResourceCell(key, text) : null;
-                const error = p && 'error' in p ? p.error : null;
-                const unit = resourceCellUnit(r.key);
-                const effective = get(r);
-                const id = `res-${key}`;
-                return (
-                  <div key={label} className="min-w-0">
-                    <dt className="truncate text-tx3">
-                      <label htmlFor={id}>{label}</label>
-                    </dt>
-                    <dd className="flex min-w-0 items-center gap-1">
-                      <input
-                        id={id}
-                        inputMode="decimal"
-                        value={text}
-                        onChange={(e) => setDraft(key, e.target.value, initial)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') saveAll();
-                        }}
-                        placeholder={effective === null ? '—' : String(Number(effective.toFixed(1)))}
-                        aria-label={`${r.label} ${label.toLowerCase()}${unit ? ` (${unit})` : ''}`}
-                        aria-invalid={error ? true : undefined}
-                        title={
-                          error ??
-                          (stored === undefined
-                            ? 'default — type a value to set it'
-                            : 'set on this node — empty = default')
-                        }
-                        className={`h-7 w-full min-w-0 rounded border bg-s1 px-1.5 font-mono text-[12px] text-tx placeholder:text-tx3 max-md:h-11 max-md:text-[16px] ${
-                          error ? 'border-red' : changed ? 'border-ac' : 'border-bd'
-                        }`}
-                      />
-                      {unit ? <span className="shrink-0 font-mono text-[11px] text-tx3">{unit}</span> : null}
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
-            {r.key === 'memory' && memoryCountedText(node) ? (
-              <p className="mt-1.5 text-[12px] break-words text-tx2" data-testid="memory-counted">
-                {memoryCountedText(node)}
-              </p>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-      {parsed.length > 0 || saveError ? (
-        <div
-          className="flex flex-wrap items-center gap-2 border-t border-bd px-4 py-2.5 text-[12px]"
-          data-testid="resources-save-bar"
-        >
-          <span className="min-w-0 flex-1 text-tx2">
-            {invalid
-              ? (parsed.find(([, p]) => 'error' in p)![1] as { error: string }).error
-              : parsed.length
-                ? `${plural(parsed.length, 'change')} — applies to placement and new runs. Empty = default.`
-                : null}
-            {saveError ? <span className="block text-red">{saveError}</span> : null}
-          </span>
-          {parsed.length ? (
-            <>
-              <Button onClick={() => setDrafts({})}>Discard</Button>
-              <Button kind="primary" disabled={invalid || save.isPending} onClick={saveAll}>
-                {`Save ${parsed.length}`}
-              </Button>
-            </>
-          ) : null}
-        </div>
-      ) : null}
-      <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3" data-testid="reserve-explanation">
-        Reserve: {reserveExplanation(node.resources)}
-      </p>
-    </Card>
   );
 }
 
@@ -1819,8 +1783,8 @@ function GpusCard({ node }: { node: Node }) {
     mutationFn: ({ d, body }: { d: Device; body: { expose?: boolean; share?: Device['share'] } }) =>
       api.ops.patchNodeDevice({ params: { id: node.id, dev: d.id }, body }),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: NODES_KEYS.detail(node.id) });
       void qc.invalidateQueries({ queryKey: NODES_KEYS.list });
+      return qc.invalidateQueries({ queryKey: NODES_KEYS.detail(node.id) });
     },
   });
   const schedulable = gpus.filter((d) => !gpuBlocker(d, gpusOn)).length;
@@ -1864,14 +1828,14 @@ function GpusCard({ node }: { node: Node }) {
                   {d.gpu?.unavailable ? <div className="text-[12px] text-yellow">{d.gpu.unavailable}</div> : null}
                 </div>
                 <div
-                  className="flex flex-wrap items-center gap-x-4 gap-y-2 md:grid md:grid-cols-[auto_auto_minmax(10rem,1fr)_minmax(7rem,auto)]"
+                  className="flex flex-wrap items-center gap-x-4 gap-y-2 lg:grid lg:grid-cols-[auto_auto_minmax(14rem,1fr)_minmax(7rem,auto)]"
                   data-testid="gpu-controls"
                 >
                   <div className="flex items-center gap-1.5 text-[12px] text-tx2">
                     <Toggle
                       on={d.expose}
                       label={`Expose ${title}`}
-                      disabled={patch.isPending}
+                      saving={patch.isPending}
                       onChange={(on) => patch.mutate({ d, body: { expose: on } })}
                     />
                     <span>expose</span>
@@ -1881,10 +1845,11 @@ function GpusCard({ node }: { node: Node }) {
                     value={d.share}
                     options={['exclusive', 'shared'] as const}
                     labels={{ shared: `shared · max ${d.max_shared_runs ?? 1}` }}
-                    disabled={patch.isPending}
+                    nowrap
+                    saving={patch.isPending}
                     onChange={(share) => patch.mutate({ d, body: { share } })}
                   />
-                  <div className="min-w-0 max-md:w-full" title="VRAM in use (last heartbeat)">
+                  <div className="min-w-0 max-lg:w-full" title="VRAM in use (last heartbeat)">
                     <div className="relative h-2 overflow-hidden rounded bg-s3">
                       {vramPct !== null ? (
                         <span
@@ -1893,12 +1858,12 @@ function GpusCard({ node }: { node: Node }) {
                         />
                       ) : null}
                     </div>
-                    <span className="block truncate font-mono text-[11px] text-tx2">
+                    <span className="mt-1 block font-mono text-[11px] break-words text-tx2">
                       {gpuUsageText(use)?.replace(/^in use /, '') ??
                         (vramTotal ? `— / ${mb(vramTotal)} VRAM` : 'no usage reported')}
                     </span>
                   </div>
-                  <div className="min-w-0 font-mono text-[12px] text-tx2 max-md:w-full md:text-right">
+                  <div className="min-w-0 font-mono text-[12px] text-tx2 max-lg:w-full lg:text-right">
                     {holders.length ? (
                       holders.map((id) => (
                         <span key={id} className="block truncate">
@@ -1922,6 +1887,20 @@ function GpusCard({ node }: { node: Node }) {
         } (gpu.enforce_vram: ${enforce ?? 'warn'}). Max shared runs and projects: Devices & GPUs.`}
       </p>
     </Card>
+  );
+}
+
+/** The test machines on the node, of every run (VM-2829): expert mode. */
+function NodeTestMachines({ node }: { node: Node }) {
+  const projects = useProjectMap();
+  const simple = useSimple();
+  if (simple) return null;
+  const projectOf = (run: string) => node.runs_resources?.runs?.find((r) => r.run_id === run)?.project_id;
+  return (
+    <TestMachinesCard
+      scope={{ node: node.id }}
+      runLink={(run) => runHref(projects.get(projectOf(run) ?? ''), run) ?? null}
+    />
   );
 }
 
@@ -2034,85 +2013,10 @@ function LiveCard({ node: n }: { node: Node }) {
   );
 }
 
-function DiskCard({ node: n }: { node: Node }) {
-  const d = n.effective_resources.disk;
-  const u = n.last_heartbeat?.disk_usage;
-  const parts: [string, number | undefined][] = u
-    ? [
-        ['Images', u.images_mb],
-        ['Caches', u.caches_mb],
-        ['Workspaces', u.workspaces_mb],
-        ['Nix store', u.nix_mb],
-      ]
-    : [];
-  // In the URL (VM-2822): the disk problem and the self-test link straight to the dialog.
-  const [params, setParams] = useLiveSearchParams();
-  const setOpen = (open: boolean) =>
-    setParams(
-      (p) => {
-        const next = new URLSearchParams(p);
-        if (open) next.set(FREE_DISK_PARAM, 'disk');
-        else next.delete(FREE_DISK_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  const blocked = freeDiskBlocked(n, nodeState(n));
-  // Open stays open: a heartbeat that comes late must not take the result away.
-  const [opened, setOpened] = useState(false);
-  const wanted = params.get(FREE_DISK_PARAM) === 'disk';
-  const open = wanted && (opened || !blocked);
-  if (open !== opened) setOpened(open);
-  return (
-    <Card>
-      <CardHeader
-        title="Disk"
-        right={
-          d.pressure ? (
-            <Pill tone="yellow">GC pressure</Pill>
-          ) : d.below_floor ? (
-            <Pill tone="red">host disk low</Pill>
-          ) : null
-        }
-      />
-      <div className="flex flex-col gap-1.5 px-4 py-3">
-        <ResourceMeter
-          label="Budget"
-          tone={d.pressure ? 'ac' : 'teal'}
-          pct={d.used_pct}
-          value={`${mb(d.used_mb)} / ${mb(d.budget_mb)}`}
-        />
-        <div className="text-[12px] text-tx3">
-          Host free: <span className="font-mono">{d.host_free_pct !== null ? `${d.host_free_pct}%` : '–'}</span>
-          {u ? ` · measured ${ago(u.measured_at)}` : ''}
-        </div>
-        {parts.length > 0 && (
-          <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-            {parts
-              .filter(([, v]) => v !== undefined)
-              .map(([k, v]) => (
-                <div key={k} className="flex justify-between gap-2">
-                  <dt className="text-tx3">{k}</dt>
-                  <dd className="font-mono text-tx2">{mb(v)}</dd>
-                </div>
-              ))}
-          </dl>
-        )}
-        <div className="mt-2 flex flex-col items-start gap-1">
-          <Button disabled={blocked !== null} onClick={() => setOpen(true)}>
-            Free disk space…
-          </Button>
-          {blocked ? <p className="text-[12px] text-tx3">{blocked}</p> : null}
-        </div>
-      </div>
-      {open ? <FreeDiskDialog node={n} onClose={() => setOpen(false)} /> : null}
-    </Card>
-  );
-}
-
 function DevicesCard({ node }: { node: Node }) {
   const devices = node.devices;
   const [editing, setEditing] = useState<Device | null>(null);
+  const current = devices.find((d) => d.id === editing?.id);
   return (
     <Card>
       <CardHeader title="Devices" right={devices.length ? <span className="font-mono">{devices.length}</span> : null} />
@@ -2174,7 +2078,7 @@ function DevicesCard({ node }: { node: Node }) {
           ))}
         </ul>
       )}
-      {editing ? <DeviceDialog node={node} device={editing} onClose={() => setEditing(null)} /> : null}
+      {editing ? <DeviceDialog node={node} device={current ?? editing} onClose={() => setEditing(null)} /> : null}
     </Card>
   );
 }
@@ -2239,46 +2143,54 @@ const PROTECT_HELP: Record<Device['protect'], string> = {
 /** Device settings (task 518): label, expose, exclusive, protect, the projects that may use it (task 521) — owner only. */
 function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device; onClose: () => void }) {
   const qc = useQueryClient();
-  const [label, setLabel] = useState(d.label);
-  const [expose, setExpose] = useState(d.expose);
-  const [exclusive, setExclusive] = useState(d.exclusive);
   // GPUs (task VM-273): how runs get it — one at a time, or up to `max_shared_runs` at once.
   const isGpu = d.kind === 'gpu';
-  const [share, setShare] = useState<Device['share']>(d.share);
-  const [maxShared, setMaxShared] = useState(d.max_shared_runs === null ? '' : String(d.max_shared_runs));
+  // The device follows live updates; a change made elsewhere fills every field the owner is not editing (VM-2633).
+  const [state, setState] = useState(() => ({ base: d, form: deviceForm(d), newer: {} as Partial<DeviceForm> }));
+  const rebase = (now: Device) => {
+    const next = rebaseDeviceForm(state.form, state.base, now);
+    setState({ base: now, form: next.form, newer: { ...state.newer, ...next.newer } });
+    return next;
+  };
+  if (state.base.version < d.version) rebase(d);
+  const { form, newer } = state;
+  const { label, expose, exclusive, share, protect, max_shared_runs: maxShared } = form;
+  const { all_projects: allProjects, allowed_projects: allowed } = form;
+  const set = (patch: Partial<DeviceForm>) => setState((s) => ({ ...s, form: { ...s.form, ...patch } }));
+  const newerNote = (k: 'label' | 'protect' | 'share' | 'max_shared_runs') =>
+    newer[k] !== undefined && newer[k] !== form[k] ? (
+      <span role="status" className="text-[12px] [overflow-wrap:anywhere] text-yellow">
+        {`Changed elsewhere to: ${newer[k] || '(empty)'}`}
+      </span>
+    ) : null;
   const maxSharedNum = maxShared.trim() === '' ? null : Number(maxShared);
   const maxSharedBad =
     isGpu &&
     share === 'shared' &&
     maxSharedNum !== null &&
     (!Number.isInteger(maxSharedNum) || maxSharedNum < 1 || maxSharedNum > MAX_SHARED_RUNS_LIMIT);
-  const [protect, setProtect] = useState<Device['protect']>(d.protect);
-  const [allProjects, setAllProjects] = useState(d.all_projects);
-  const [allowed, setAllowed] = useState<string[]>(d.allowed_projects);
-  const projects = useProjects();
   const save = useMutation({
-    mutationFn: () =>
-      api.ops.patchNodeDevice({
-        params: { id: node.id, dev: d.id },
-        body: {
-          label: label.trim(),
-          expose,
-          protect,
-          all_projects: allProjects,
-          allowed_projects: allowed,
-          // A GPU's `exclusive` mirrors its share on the master; send only the share for GPUs.
-          ...(isGpu ? { share, ...(share === 'shared' ? { max_shared_runs: maxSharedNum } : {}) } : { exclusive }),
-        },
-      }),
-    onSuccess: () => {
+    // Compared with the device as it is now, not as this page last heard of it; false = check the form again.
+    mutationFn: async () => {
+      const { items } = await api.ops.getNodeDevices({ params: { id: node.id } });
+      const now = (items as Device[]).find((x) => x.id === d.id);
+      if (!now) throw new Error('The device is not on this node any more.');
+      const next = rebase(now);
+      if (Object.keys(next.newer).length) return false;
+      const body = devicePatch(now, next.form);
+      if (body) await api.ops.patchNodeDevice({ params: { id: node.id, dev: d.id }, body });
+      return true;
+    },
+    onSuccess: (saved) => {
       void qc.invalidateQueries({ queryKey: NODES_KEYS.detail(node.id) });
       void qc.invalidateQueries({ queryKey: NODES_KEYS.list });
-      onClose();
+      if (saved) onClose();
     },
   });
   const box = 'h-4 w-4 accent-[var(--ac)]';
   return (
     <Dialog
+      size="form"
       // The name the list shows (VM-705): the label or GPU model, not the raw PCI name.
       title={`Device: ${deviceTitle(d)}`}
       onClose={onClose}
@@ -2299,18 +2211,19 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
           <span className="text-[12px] text-tx2">Label — the name projects request it by</span>
           <input
             value={label}
-            onChange={(e) => setLabel(e.target.value)}
+            onChange={(e) => set({ label: e.target.value })}
             maxLength={100}
             placeholder={d.gpu?.model || d.name}
             className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] placeholder:text-tx3 max-md:h-11 max-md:text-[16px]"
           />
+          {newerNote('label')}
         </label>
         <label className="flex items-start gap-2">
           <input
             type="checkbox"
             className={`${box} mt-0.5`}
             checked={expose}
-            onChange={(e) => setExpose(e.target.checked)}
+            onChange={(e) => set({ expose: e.target.checked })}
           />
           <span>
             Expose — runs may use it
@@ -2325,9 +2238,10 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
                 label="GPU share"
                 value={share}
                 options={['exclusive', 'shared'] as const}
-                onChange={setShare}
+                onChange={(v) => set({ share: v })}
               />
             </div>
+            {newerNote('share')}
             <span className="text-[12px] text-tx3">
               {share === 'exclusive'
                 ? 'One run at a time: the run holding it locks it until it ends.'
@@ -2342,11 +2256,12 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
                   min={1}
                   max={MAX_SHARED_RUNS_LIMIT}
                   value={maxShared}
-                  onChange={(e) => setMaxShared(e.target.value)}
+                  onChange={(e) => set({ max_shared_runs: e.target.value })}
                   placeholder="1"
                   aria-invalid={maxSharedBad || undefined}
                   className="h-8 w-28 rounded-md border border-bd bg-s1 px-2 font-mono text-[13px] placeholder:text-tx3 max-md:h-11 max-md:text-[16px]"
                 />
+                {newerNote('max_shared_runs')}
                 {maxSharedBad ? (
                   <span className="text-[12px] text-red">{`A whole number from 1 to ${MAX_SHARED_RUNS_LIMIT}.`}</span>
                 ) : null}
@@ -2359,7 +2274,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
               type="checkbox"
               className={`${box} mt-0.5`}
               checked={exclusive}
-              onChange={(e) => setExclusive(e.target.checked)}
+              onChange={(e) => set({ exclusive: e.target.checked })}
             />
             <span>
               Exclusive — one run at a time
@@ -2367,56 +2282,32 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
             </span>
           </label>
         )}
-        <fieldset className="flex min-w-0 flex-col gap-1.5" aria-label="Projects">
-          <legend className="mb-1 text-[12px] text-tx2">Projects — whose runs may use it</legend>
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              className={`${box} mt-0.5`}
-              checked={allProjects}
-              onChange={(e) => setAllProjects(e.target.checked)}
-            />
-            <span>All projects</span>
-          </label>
-          {!allProjects ? (
-            <div className="flex max-h-40 min-w-0 flex-col gap-1.5 overflow-y-auto overflow-x-hidden pl-6">
-              {(projects.data ?? []).map((p) => (
-                <label key={p.id} className="flex min-w-0 items-center gap-2">
-                  <input
-                    type="checkbox"
-                    className={`${box} shrink-0`}
-                    checked={allowed.includes(p.id)}
-                    onChange={(e) =>
-                      setAllowed((cur) => (e.target.checked ? [...cur, p.id] : cur.filter((id) => id !== p.id)))
-                    }
-                  />
-                  <span className="min-w-0 truncate">{p.name}</span>
-                  <span className="min-w-0 max-w-[40%] shrink-0 truncate font-mono text-[11px] text-tx3">{p.slug}</span>
-                </label>
-              ))}
-              {projects.data && projects.data.length === 0 ? (
-                <span className="text-[12px] text-tx3">No projects yet.</span>
-              ) : null}
-            </div>
-          ) : null}
-          {!allProjects && allowed.length === 0 ? (
-            <span className="text-[12px] text-tx3">No run gets it until you pick a project.</span>
-          ) : null}
-        </fieldset>
+        <ProjectsField
+          legend="Projects whose runs may use it"
+          choice={{ all: allProjects, selected: allowed }}
+          onChange={(c) => set({ all_projects: c.all, allowed_projects: [...c.selected] })}
+          none="no run gets it."
+        />
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx2">Protect</span>
           <select
             value={protect}
-            onChange={(e) => setProtect(e.target.value as Device['protect'])}
+            onChange={(e) => set({ protect: e.target.value as Device['protect'] })}
             className="h-8 rounded-md border border-bd bg-s1 px-2 text-[13px] max-md:h-11"
           >
             {(['none', 'readonly', 'no-format'] as const).map((p) => (
               <option key={p} value={p}>{`${p} — ${PROTECT_HELP[p]}`}</option>
             ))}
           </select>
+          {newerNote('protect')}
         </label>
       </div>
       {save.error ? <Note tone="red">{errorMessage(save.error)}</Note> : null}
+      {save.data === false ? (
+        <p role="alert" className="mt-3 text-[13px] text-red">
+          Not saved: the device was changed elsewhere. Check the values and save again.
+        </p>
+      ) : null}
     </Dialog>
   );
 }
@@ -2425,9 +2316,8 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
  * Rename (task VM-102): runs, logins, devices and placement use the node's id, so they keep working; the old name
  * still finds the node (API, CLI with a hint) and a re-join under the name in the machine's own config re-registers it.
  */
-function RenameNode({ node }: { node: Node }) {
+function RenameNode({ node, onClose }: { node: Node; onClose: () => void }) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState(node.name);
   const save = useMutation({
     mutationFn: () =>
@@ -2438,7 +2328,7 @@ function RenameNode({ node }: { node: Node }) {
     onSuccess: (updated) => {
       qc.setQueryData(NODES_KEYS.detail(node.id), updated);
       void qc.invalidateQueries({ queryKey: ['nodes'] });
-      setOpen(false);
+      onClose();
     },
   });
   const next = name.trim();
@@ -2448,52 +2338,36 @@ function RenameNode({ node }: { node: Node }) {
     if (ok && !save.isPending) save.mutate();
   };
   return (
-    <>
-      <Button
-        square
-        label={`Rename ${node.name}`}
-        title="Rename"
-        onClick={() => {
-          setName(node.name);
-          save.reset();
-          setOpen(true);
-        }}
-      >
-        <Pencil size={14} aria-hidden="true" />
-      </Button>
-      {open ? (
-        <Dialog
-          title={`Rename ${node.name}`}
-          onClose={() => setOpen(false)}
-          actions={
-            <>
-              <Button onClick={() => setOpen(false)}>Cancel</Button>
-              <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
-                Rename
-              </Button>
-            </>
-          }
-        >
-          <form className="flex flex-col gap-3" onSubmit={submit}>
-            <label className="flex flex-col gap-1 text-[12px] text-tx2">
-              New name
-              <input
-                className="h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11"
-                value={name}
-                autoFocus
-                maxLength={100}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            <p className="text-[12px] text-tx2">
-              Runs, logins, devices and placement keep the node. The machine may keep its old name in its own config: a
-              re-join under it re-registers this node.
-            </p>
-            {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
-            <button type="submit" hidden />
-          </form>
-        </Dialog>
-      ) : null}
-    </>
+    <Dialog
+      title={`Rename ${node.name}`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
+            Rename
+          </Button>
+        </>
+      }
+    >
+      <form className="flex flex-col gap-3" onSubmit={submit}>
+        <label className="flex flex-col gap-1 text-[12px] text-tx2">
+          New name
+          <input
+            className="h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11"
+            value={name}
+            autoFocus
+            maxLength={100}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <p className="text-[12px] text-tx2">
+          Runs, logins, devices and placement keep the node. The machine may keep its old name in its own config: a
+          re-join under it re-registers this node.
+        </p>
+        {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
   );
 }

@@ -33,6 +33,7 @@ const ROLES: Record<string, boolean> = {
   deploy: false,
 };
 const METHODS = ['token', 'basic', 'ssh_key', 'app', 'device_login', 'none'];
+const CREDENTIAL_FREE = new Set(['none', 'device_login']);
 
 /** `--preset <id>` (VM-829): the preset an adapter of this master offers (`GET /integration-providers`). */
 async function presetOf(
@@ -62,7 +63,7 @@ const options = {
   auth: {
     type: 'string',
     value: '<method>',
-    description: `auth method: ${METHODS.join(', ')} (default token with a token)`,
+    description: `auth method: ${METHODS.join(', ')} (default: add = token with a token, set = unchanged)`,
   },
   username: { type: 'string', value: '<user>', description: 'login for basic/registry auth' },
   token: {
@@ -181,7 +182,8 @@ async function extraInput(ctx: Context): Promise<Record<string, SecretInput> | u
 
 /**
  * auth from --auth/--token/--token-secret/--username/--extra-secret; undefined when none is given. `current` (edits)
- * keeps the method and the other extras when only --extra-secret is given (the API replaces extras as a whole).
+ * keeps the method unless --auth names one (a rotated password stays `basic`, VM-2382; a first credential makes a login
+ * without one `token`) and the other extras with --extra-secret (the API replaces extras as a whole).
  */
 async function authInput(
   ctx: Context,
@@ -190,14 +192,18 @@ async function authInput(
 ) {
   const secret = await tokenInput(ctx);
   const given = await extraInput(ctx);
-  const base = given && current ? await current() : undefined;
-  const extra = given ? { ...(base?.extra ?? {}), ...given } : undefined;
-  const method = ctx.str('auth') ?? (secret ? 'token' : (base?.method ?? (required || given ? 'none' : undefined)));
   const username = ctx.str('username');
-  if (method === undefined) {
-    if (username !== undefined) throw new UsageError('--username needs --auth (and the credential)', ctx.command);
-    return undefined;
+  const chosen = ctx.str('auth');
+  const needed = given || (chosen === undefined && (secret || username !== undefined));
+  const base = needed && current ? await current() : undefined;
+  const extra = given ? { ...(base?.extra ?? {}), ...given } : undefined;
+  // `none` and `device_login` hold no credential to rotate: a new one is a token.
+  const kept = base && !(secret && CREDENTIAL_FREE.has(base.method)) ? base.method : undefined;
+  const method = chosen ?? kept ?? (secret ? 'token' : required || given ? 'none' : undefined);
+  if (username !== undefined && !chosen && !secret && !given && (method === undefined || method === 'none')) {
+    throw new UsageError('--username needs --auth (and the credential)', ctx.command);
   }
+  if (method === undefined) return undefined;
   if (!METHODS.includes(method)) throw new UsageError(`--auth must be one of ${METHODS.join(', ')}`, ctx.command);
   return {
     method: method as (typeof METHODS)[number],
@@ -217,7 +223,12 @@ function kindsOf(ctx: Context): string[] | undefined {
 const health = (i: Integration) =>
   i.enabled ? `${i.health.state}${i.health.error ? `: ${oneLine(i.health.error, 60)}` : ''}` : 'disabled';
 
+/** Exit code of a test: 1 = it failed; a test that could not tell (`not_tested`) is no failure. */
+const testExit = (r: IntegrationTestResult) => (r.ok || r.not_tested ? undefined : 1);
+
 function testLines(r: IntegrationTestResult): string[] {
+  // The test could not tell (VM-2703): the reason alone, no FAILED.
+  if (r.not_tested) return [oneLine(r.error ?? 'not tested', 300)];
   const missing = r.capabilities.filter((c) => !c.ok);
   return [
     `${r.ok ? 'ok' : 'FAILED'}${r.version ? ` version ${r.version}` : ''}${r.identity ? ` as ${r.identity}` : ''}${r.reachable ? '' : ' (not reachable)'}`,
@@ -278,7 +289,7 @@ export const integrationCommands: Command[] = [
       ctx.print(i, () =>
         detail([
           ['integration', `${oneLine(i.name)} (${i.id})`],
-          ['provider', `${i.provider}${i.adapter ? '' : ' (no adapter on this master yet)'}`],
+          ['provider', `${i.provider}${i.adapter ? '' : ' (no connection test for it yet)'}`],
           ['kinds', i.kinds.join(', ')],
           ['url', i.url ?? undefined],
           [
@@ -291,6 +302,7 @@ export const integrationCommands: Command[] = [
             'projects',
             i.allowed_projects.length ? i.allowed_projects.map((id) => slugs.get(id) ?? id).join(', ') : 'all',
           ],
+          ['used by', i.used_by?.length ? i.used_by.map((u) => oneLine(u.label)).join(', ') : undefined],
           ['enabled', i.enabled ? 'yes' : 'no'],
           [
             'run modes',
@@ -310,6 +322,12 @@ export const integrationCommands: Command[] = [
               : undefined,
           ],
           ['poll error', i.events?.last_error ? oneLine(i.events.last_error, 300) : undefined],
+          [
+            'branches cut',
+            i.events?.branch_lists_cut?.length
+              ? `${oneLine(i.events.branch_lists_cut.join(', '), 300)} (only the first 10 pages, the merge and the default branch are watched)`
+              : undefined,
+          ],
           [
             'api budget',
             i.events?.rate_limit
@@ -335,7 +353,7 @@ export const integrationCommands: Command[] = [
     summary:
       'add an integration (owner): <name> --provider p | --preset id [--url] [--kinds] [--token - | --token-secret s] [--auth m] [--setting k=v] [--projects] [--test]',
     args: [{ name: 'name', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       provider: {
         type: 'string',
@@ -380,7 +398,7 @@ export const integrationCommands: Command[] = [
       if (ctx.flag('dry-run')) {
         const r = await ctx.call('testIntegrationDraft', { body: body as never });
         ctx.print(r, () => testLines(r));
-        return r.ok ? undefined : 1;
+        return testExit(r);
       }
       const i = await ctx.call('createIntegration', { body: body as never });
       const r = ctx.flag('test') ? await ctx.call('testIntegration', { params: { ref: i.id } }) : undefined;
@@ -389,13 +407,13 @@ export const integrationCommands: Command[] = [
         ...(i.auth.secret ? [`credential stored in vault as ${i.auth.secret}`] : []),
         ...(r ? testLines(r) : [`test it: vibem integration test ${i.name}`]),
       ]);
-      return r && !r.ok ? 1 : undefined;
+      return r ? testExit(r) : undefined;
     },
   },
   {
     path: ['integration', 'set'],
     summary:
-      'change an integration: --name (rename), --kinds, --url, --token - (a new value rotates its secret and re-tests), --token-secret, --auth, --setting (replaces settings), --projects, --run-modes (ai), --enable/--disable',
+      'change an integration: --name (rename), --kinds, --url, --token - (a new value rotates its secret and re-tests), --token-secret, --auth (the method; kept without it), --setting (replaces settings), --projects, --run-modes (ai), --enable/--disable',
     args: [{ name: 'integration', required: true }],
     write: true,
     options: {
@@ -442,7 +460,7 @@ export const integrationCommands: Command[] = [
     async run(ctx) {
       const r = await ctx.call('testIntegration', { params: { ref: ctx.arg('integration') as string } });
       ctx.print(r, () => testLines(r));
-      return r.ok ? undefined : 1;
+      return testExit(r);
     },
   },
   {
@@ -451,7 +469,7 @@ export const integrationCommands: Command[] = [
       'live smoke tests of cloud providers with test-account tokens (SMOKE_* vault secrets; missing ones skip with ' +
       'one owner check); --last shows the newest report, --secrets the secret names',
     args: [{ name: 'provider', rest: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       last: { type: 'boolean', description: 'show the newest report instead of running' },
       secrets: { type: 'boolean', description: 'list each provider with its secret names (no call)' },
@@ -529,7 +547,7 @@ export const integrationCommands: Command[] = [
       { name: 'integration', required: true },
       { name: 'op', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     options: {
       arg: { type: 'string', multiple: true, value: '<key=value>', description: 'an op argument (repeatable)' },
       args: { type: 'string', value: '<json>', description: 'all arguments as a JSON object' },

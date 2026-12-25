@@ -4,6 +4,7 @@ import type { Schedule, ScheduleAction, SchedulePatch } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { idOrName } from './by-name.js';
+import { checkActionOptions } from './given-options.js';
 import { detail, line } from '../output.js';
 
 const KINDS = ['create_task', 'inbox', 'start_run', 'runbook', 'event', 'integration_smoke'] as const;
@@ -55,15 +56,27 @@ const ACTION_OPTIONS: Record<string, OptionSpec> = {
   },
 };
 
+/** The options each action reads. */
+const ACTION_TAKES: Record<(typeof KINDS)[number], readonly string[]> = {
+  create_task: ['title', 'text', 'priority'],
+  inbox: ['title', 'text'],
+  start_run: ['mode'],
+  runbook: ['runbook', 'input'],
+  event: [],
+  integration_smoke: ['provider'],
+};
+
 function action(ctx: Context, required: boolean): ScheduleAction | undefined {
   const kind = ctx.str('do');
   if (kind === undefined) {
     if (required) throw new UsageError(`--do is required (${KINDS.join(', ')})`, ctx.command);
+    checkActionOptions(ctx, ACTION_TAKES);
     return undefined;
   }
   if (!(KINDS as readonly string[]).includes(kind)) {
     throw new UsageError(`--do must be one of ${KINDS.join(', ')}`, ctx.command);
   }
+  checkActionOptions(ctx, ACTION_TAKES);
   const title = ctx.str('title');
   const text = ctx.str('text');
   switch (kind) {
@@ -199,7 +212,7 @@ export const scheduleCommands: Command[] = [
     summary:
       "add a schedule: --cron '<min hour day month weekday>' (owner's timezone; or @daily, @weekly…) --do <action>",
     args: [{ name: 'name', required: true }],
-    write: true,
+    write: 'unversioned',
     options: {
       project: projectOpt,
       global: {
@@ -260,6 +273,7 @@ export const scheduleCommands: Command[] = [
     path: ['schedule', 'rm'],
     summary: 'remove a schedule',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       const res = await ctx.call('deleteSchedule', { params: { id: await idOrName(ctx, 'schedule') } });
       ctx.print(res, () => [`removed ${ctx.arg('id') as string}`]);

@@ -9,7 +9,7 @@ import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { MCP_KEY, projectMcpKey } from '../mcp/model.js';
 import { packagesKey } from '../tools/packages-model.js';
 import { TOOL_CATALOG_KEY } from '../tools/model.js';
-import { projectConfigKey } from './ProjectSettings.js';
+import { NAV, projectConfigKey } from './ProjectSettings.js';
 import { INTEGRATIONS_KEY } from '../integrations/IntegrationsPage.js';
 import { projectRolesKey } from '../integrations/model.js';
 
@@ -109,6 +109,20 @@ function render(path: string, extra: (c: QueryClient) => void = () => undefined)
 }
 
 describe('project settings (task 70)', () => {
+  it('a link to a setting without a row lands on the note about it (VM-2519)', () => {
+    for (const [key, text] of [
+      ['integrations.roles.repo_host', 'Integrations section'],
+      ['permissions.dev', 'Permissions section'],
+      ['no_such.key', 'There is no setting'],
+    ] as const) {
+      const html = render(`/projects/shop/settings?setting=${key}`);
+      // `?setting=` scrolls to the first element with the key.
+      const at = html.indexOf(`data-setting="${key}"`);
+      expect(at, key).toBeGreaterThan(-1);
+      expect(html.slice(at, at + 700)).toContain(text);
+    }
+  });
+
   it('Tools: the project list with per-node versions, the platform list, the catalog and the agent policy (VM-875)', () => {
     const html = render('/projects/shop/settings?section=packages', (c) => {
       c.setQueryData(TOOL_CATALOG_KEY, {
@@ -222,7 +236,40 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('Danger zone');
     expect(html).toContain('SH');
     expect(html).toContain('href="/projects/shop/settings?setting=models.dev.claude.model"');
-    expect(html).toContain('title="Project overrides">1</span>');
+    expect(html).toContain('title="Project overrides">1 override</span>');
+    // Phones: the platform page's picker with every section, the search and History as icons (VM-2795).
+    const picker = html.slice(
+      html.indexOf('aria-label="Settings section"'),
+      html.indexOf('aria-label="Settings sections"'),
+    );
+    expect(picker).toContain('General · 3 overrides</option>');
+    expect(picker.match(/<option/g)).toHaveLength(NAV.length);
+    expect(picker).toContain('aria-label="Find a setting"');
+    expect(picker).toContain('aria-label="History &amp; undo"');
+  });
+
+  it('General: the settings follow the project facts, template and export close the page, memory numbers stand at the memory setting (VM-2778)', () => {
+    const html = render('/projects/shop/settings');
+    const at = (text: string) => html.indexOf(text);
+    expect(at('Set in this project')).toBeLessThan(at('aria-label="Settings shown"'));
+    expect(at('most installations never change')).toBeLessThan(at('Save as template…'));
+    expect(at('most installations never change')).toBeGreaterThan(0);
+    expect(at('Save as template…')).toBeLessThan(at('Export…'));
+    expect(html).not.toContain('Memory from data');
+    const stats = { runs: 6, p50_mb: 1100, p95_mb: 2900, max_mb: 3100, oom: 0 };
+    const measured = render('/projects/shop/settings?setting=resources.requests.memory_mb', (c) => {
+      const memory = { path: 'resources.requests.memory_mb', value: 2048, source: 'default', overridden: [] };
+      c.setQueryData(projectConfigKey(P), { ...doc, explain: [...doc.explain!, memory] });
+      c.setQueryData(['memory-stats', P], {
+        last: 50,
+        modes: [{ mode: 'dev', ...stats }],
+        overall: stats,
+        suggestion: null,
+        reason: 'few',
+      });
+    });
+    const row = measured.slice(measured.indexOf('data-setting="resources.requests.memory_mb"'));
+    expect(row).toContain('Memory from data');
   });
 
   it('a dormant workshop is "dormant" in General too, as in the header (VM-1260)', () => {
@@ -235,31 +282,32 @@ describe('project settings (task 70)', () => {
     expect(dormant).not.toMatch(/Status<\/dt><dd[^>]*>.*?>active</);
   });
 
-  it('settings in intent groups: overridden here with Reset to inherited, inherited from platform links (task 550)', () => {
+  it('settings in intent groups: this project with Reset, platform with a link to its value (task 550, VM-2794)', () => {
     const html = render('/projects/shop/settings');
     expect(html).toContain('How agents work');
     expect(html).toContain('Model (dev, Claude)');
     expect(html).toMatch(/role="combobox"[^>]*value="claude-sonnet-5-5"|value="claude-sonnet-5-5"[^>]*role="combobox"/);
     // The model table (VM-1676) marks the cell this project sets.
     const cell = html.slice(html.indexOf('data-cell="dev.claude"'), html.indexOf('data-cell="dev.codex"'));
-    expect(cell).toContain('overridden here');
-    expect(cell).toContain('title="Reset to inherited"');
-    expect(html).toContain('overridden here');
-    expect(html).toContain('title="Reset to inherited"');
+    expect(cell).toContain('>this project<');
+    expect(cell).toContain('title="Reset to the platform value"');
+    expect(html).toContain('>this project<');
+    expect(html).toContain('title="Reset to the platform value"');
     expect(html).toContain('data-control="effort"');
-    // Advanced (also what the old ?section=limits links open) shows the global budget as inherited, with a link.
+    // Advanced (also what the old ?section=limits links open) shows the global budget as the platform's, with a link.
     const adv = render('/projects/shop/settings?section=limits');
     expect(adv).toContain('budget.daily_usd');
     expect(adv).toContain('href="/settings?setting=budget.daily_usd"');
-    expect(adv).toContain('inherited from platform');
+    expect(adv).toContain('>platform<');
+    expect(adv).toContain('Platform setting →');
     expect(adv).not.toContain('mcp.dev'); // the MCP matrix has its own section
   });
 
-  it('internal tuning sits only in the collapsed Advanced section; a link to one of its keys opens it (VM-1731)', () => {
+  it('internal tuning sits only in the collapsed Internal tuning section; a link to one of its keys opens it (VM-1731)', () => {
     for (const path of ['/projects/shop/settings', '/projects/shop/settings?advanced=1']) {
       const html = render(path);
       expect(html).toMatch(/aria-expanded="false"[^>]*aria-controls="settings-advanced-body"/);
-      expect(html).toContain('for internal tuning');
+      expect(html).toMatch(/>Internal tuning<.*most installations never change/s);
       expect(html).not.toContain('data-setting="context.repo_map_tokens"');
     }
     expect(render('/projects/shop/settings?advanced=1')).toContain('data-setting="tools.agent_policy"');
@@ -281,15 +329,17 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('Archive…');
   });
 
-  it('an archived project can be unarchived from the danger zone and the header (VM-2099)', () => {
+  it('an archived project can be unarchived from the danger zone and the archived line (VM-2099, VM-2716)', () => {
     const html = render('/projects/shop/settings?section=danger', (c) =>
       c.setQueryData(projectKey('shop'), { ...project, status: 'archived' }),
     );
     expect(html).toMatch(/<button[^>]*>Unarchive<\/button>/);
     expect(html).not.toContain('Archive…');
     expect(html).toContain('Unarchive makes it active again.');
-    // The header's button beside Run now (the label is screen-reader text on phones).
-    expect(html).toContain('title="Unarchive the project: it becomes active again"');
+    // The line under the header has the button too and says that nothing starts (VM-2716).
+    expect(html).toMatch(
+      /aria-label="Project archived"(?:(?!<\/section>).)*Nothing starts here until you(?:(?!<\/section>).)*<button[^>]*>Unarchive<\/button>/,
+    );
   });
 
   it('Prompts: option groups with provenance, live preview blocks, versions (task 143)', () => {
@@ -398,8 +448,8 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('<div class="text-[13px] font-[650]">Git</div>');
     expect(html).toContain('<div class="text-[13px] font-[650]">Notifications</div>');
     expect(html).not.toContain('repo host');
-    expect(html).toContain('this project');
-    expect(html).toContain('global default');
+    expect(html).toContain('>this project<');
+    expect(html).toContain('>platform<');
     expect(html).toContain('ntfy is disabled');
     expect(html).toContain('href="/integrations/git"');
     expect(html).toContain('href="/integrations/notifications"');
@@ -423,7 +473,7 @@ describe('a failed read of the project config (VM-2088)', () => {
     const html = render('/projects/shop/settings', failed);
     expect(html).toContain('unknown — the project’s settings could not be loaded');
     expect(html).not.toContain('nothing — this project uses the platform settings');
-    expect(html).toContain('data-testid="config-load-error"');
+    expect(html).toContain('data-testid="load-error"');
     expect(html).toContain('Could not load the project&#x27;s settings: Permission denied.');
     expect(html).toContain('Retry');
   });
@@ -432,7 +482,7 @@ describe('a failed read of the project config (VM-2088)', () => {
     'the %s section shows the error with Retry instead of describing the config',
     (section) => {
       const html = render(`/projects/shop/settings?section=${section}`, failed);
-      expect(html).toContain('data-testid="config-load-error"');
+      expect(html).toContain('data-testid="load-error"');
       expect(html).not.toContain('>DEFAULT<');
     },
   );

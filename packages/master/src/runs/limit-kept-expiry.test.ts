@@ -116,6 +116,62 @@ describe('LimitedSessions: the keep is timed from the run (VM-2030)', () => {
   });
 });
 
+describe('the 36 h end names what the run waited for (VM-2357)', () => {
+  const end = async (opts: { held?: string; connected?: boolean }) => {
+    const now = Date.parse('2026-12-17T10:00:00Z');
+    const reasons: string[] = [];
+    const sessions = new LimitedSessions({
+      idle: () => [keptRun({ stamps: { limit_kept_at: new Date(now - LIMIT_KEEP_MAX_MS).toISOString() } } as never)],
+      account: () => ({ id: 'a', name: 'claude-a', state: 'ok', limited_until: null }) as Account,
+      usable: () => true,
+      another: () => null,
+      held: () => opts.held ?? null,
+      connected: () => opts.connected ?? true,
+      resume: () => Promise.resolve(),
+      expire: (_r, reason) => void reasons.push(reason),
+      now: () => now,
+    });
+    await sessions.tick();
+    return reasons;
+  };
+
+  it('no free slot', async () => {
+    const held = 'the cluster runs 2 work runs (cluster.max_parallel_runs 2)';
+    expect(await end({ held })).toEqual([`usage limit: the kept session could not resume within 36 h: ${held}`]);
+  });
+
+  it('a node that is not connected', async () => {
+    expect(await end({ connected: false })).toEqual([
+      'usage limit: the kept session could not resume within 36 h: its node is not connected',
+    ]);
+  });
+});
+
+it('the tick and a scheduler pass never both resume one run (VM-2357)', async () => {
+  let done = () => {};
+  let calls = 0;
+  const run = keptRun();
+  const sessions = new LimitedSessions({
+    idle: () => [run],
+    account: () => ({ id: 'a', name: 'claude-a', state: 'ok', limited_until: null }) as Account,
+    usable: () => true,
+    another: () => null,
+    connected: () => true,
+    resume: () => {
+      calls++;
+      return new Promise<void>((resolve) => (done = resolve));
+    },
+    expire: () => undefined,
+  });
+  const pass = sessions.resume(run);
+  expect(sessions.due()).toEqual([]);
+  expect(await sessions.tick()).toEqual([]);
+  expect(await sessions.resume(run)).toBe(false);
+  done();
+  expect(await pass).toBe(true);
+  expect(calls).toBe(1);
+});
+
 describe('the keep is stored on the run (VM-2030)', () => {
   let mdb: MasterDatabase;
   afterEach(() => mdb.close());

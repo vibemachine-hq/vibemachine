@@ -1,10 +1,24 @@
 // Simple mode kit (VM-2197): ExpertOnly, OnDemand, the plain-words glossary and ModePill in both modes; expert mode
 // renders exactly what the component rendered before the kit.
+import { isRunAccessKey, NOTIFY_EVENTS, settingsIndex } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ModePill } from './kit.js';
 import { renderBothModes } from './renderModes.js';
-import { ExpertOnly, OnDemand, PLAIN_TERMS, plainTerm, usePlain } from './simple.js';
+import { nodeDownText } from './nodeDown.js';
+import { resolveSetting, SettingInput } from './SettingField.js';
+import { statusGroupLabels } from '../pages/runs/model.js';
+import { NOTIFY_LABELS, notifyLabel } from '../pages/settings/NotificationsSettings.js';
+import {
+  ExpertOnly,
+  OnDemand,
+  PLAIN_ON_LIMIT,
+  PLAIN_SETTINGS,
+  PLAIN_TERMS,
+  plainSetting,
+  plainTerm,
+  usePlain,
+} from './simple.js';
 
 function Words({ terms }: { terms: string[] }) {
   const plain = usePlain();
@@ -37,6 +51,16 @@ describe('OnDemand', () => {
     expect(renderBothModes(node).expert).toBe('<span>$1.20</span>');
   });
 
+  it('always: the same fold in both modes (VM-2759)', () => {
+    const { simple, expert } = renderBothModes(
+      <OnDemand always label="How">
+        <p>x</p>
+      </OnDemand>,
+    );
+    expect(expert).toBe(simple);
+    expect(expert).toMatch(/^<details/);
+  });
+
   it('simple mode: a native fold, closed by default, with its label as the summary (keyboard: Tab + Enter/Space)', () => {
     const { simple } = renderBothModes(node);
     expect(simple).toMatch(/^<details data-on-demand="true" class="[^"]*">/);
@@ -57,6 +81,22 @@ describe('plain-words glossary', () => {
     expect(plainTerm('chat', 'simple')).toBe('Chat');
   });
 
+  it('one word per thing on every page (VM-2511): machine, Done when, Ended, the choices at a usage limit', () => {
+    const down = { name: 'pi5', last_heartbeat: null };
+    expect(nodeDownText(down, 'simple')).toBe('machine pi5 offline');
+    expect(plainTerm('node offline', 'simple')).toBe('machine offline');
+    expect(statusGroupLabels('simple').stopped.toLowerCase()).toBe(plainTerm('stopped', 'simple'));
+    expect(statusGroupLabels('expert').stopped).toBe('Stopped');
+    const meta = resolveSetting('limits.on_limit', 'wait');
+    const { simple, expert } = renderBothModes(
+      <SettingInput path="limits.on_limit" meta={meta} value="wait" onChange={() => {}} />,
+    );
+    for (const word of Object.values(PLAIN_ON_LIMIT)) {
+      expect(simple).toContain(word);
+      expect(expert).not.toContain(word);
+    }
+  });
+
   it('expert mode returns every word unchanged; unknown words stay as they are in both modes', () => {
     for (const term of Object.keys(PLAIN_TERMS)) expect(plainTerm(term, 'expert')).toBe(term);
     expect(plainTerm('workshop-xyz', 'simple')).toBe('workshop-xyz');
@@ -74,9 +114,68 @@ describe('plain-words glossary', () => {
   it('usePlain follows the mode of the provider, and is expert without one', () => {
     const terms = ['dev', 'sleeping', 'default', 'lane'];
     const { simple, expert } = renderBothModes(<Words terms={terms} />);
-    expect(simple).toBe('<p>Build | idle | suggested | lane</p>');
+    expect(simple).toBe('<p>Build | idle | if no answer | lane</p>');
     expect(expert).toBe('<p>dev | sleeping | default | lane</p>');
     expect(renderToString(<Words terms={terms} />)).toBe(expert);
+  });
+});
+
+describe('texts of the settings simple mode shows (VM-2975)', () => {
+  /** The words of expert mode: run modes and nodes. */
+  const OLD = /\b(dev|merge and test|test (runs?|pass(es)?)|merge runs?|nodes?)\b/i;
+  // Settings › General and Notifications; the model table and the access ladder show no texts of the catalog.
+  const shown = settingsIndex().filter(
+    ({ path, meta }) =>
+      (meta.basic || path.startsWith('notifications.')) &&
+      !/^(models|notifications\.(routes|approvals))\./.test(path) &&
+      !isRunAccessKey(path),
+  );
+
+  it('say Build, Check, Merge in and machine in simple mode; expert mode keeps the catalog', () => {
+    expect(shown.map((e) => e.path)).toContain('workflow.mode');
+    for (const { path, meta } of shown) {
+      const plain = plainSetting(path, meta, 'simple');
+      const hints = plain.control.kind === 'select' ? Object.values(plain.control.hints ?? {}) : [];
+      for (const text of [plain.label, plain.description, ...hints]) expect(text, path).not.toMatch(OLD);
+      expect(plainSetting(path, meta, 'expert')).toBe(meta);
+    }
+  });
+
+  it('name existing settings and choices only', () => {
+    const index = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+    for (const [path, text] of Object.entries(PLAIN_SETTINGS)) {
+      const control = index.get(path)?.control;
+      expect(control, path).toBeDefined();
+      if (text.hints) {
+        expect(Object.keys(text.hints), path).toEqual(control?.kind === 'select' ? control.options : []);
+      }
+    }
+  });
+
+  it('reach the control: the line under each choice, the model field names', () => {
+    const cycle = renderBothModes(
+      <SettingInput
+        path="workflow.mode"
+        meta={resolveSetting('workflow.mode', 'direct')}
+        value="direct"
+        onChange={() => {}}
+      />,
+    );
+    expect(cycle.simple).toContain('Build, Merge in and Check take turns');
+    expect(cycle.expert).toContain('Dev, merge and test take turns');
+    const label = (mode: 'simple' | 'expert') =>
+      plainSetting('models.dev.claude.model', resolveSetting('models.dev.claude.model', ''), mode).label;
+    expect(label('simple')).toBe('Model (Build, Claude)');
+    expect(label('expert')).toBe('Model (dev, Claude)');
+  });
+
+  it('notification events', () => {
+    for (const e of NOTIFY_EVENTS) {
+      const { label, hint } = notifyLabel(e, 'simple');
+      expect(`${label} ${hint}`).not.toMatch(/\b(dev|test|merge|node)\b/);
+      expect(notifyLabel(e, 'expert')).toBe(NOTIFY_LABELS[e]);
+    }
+    expect(notifyLabel('node_offline', 'simple').label).toBe('Machine offline');
   });
 });
 

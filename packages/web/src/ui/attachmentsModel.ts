@@ -52,10 +52,11 @@ const MB = 1024 * 1024;
 /** Files above this go up as uploads with progress instead of base64 in the message (task VM-2106). */
 export const UPLOAD_ABOVE_BYTES = 2 * MB;
 
-/** `12 KB`, `1.4 MB`. */
+/** `0 B`, `512 B`, `12 KB`, `1.4 MB`. */
 export function formatSize(bytes: number): string {
   if (bytes >= MB) return `${(bytes / MB).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1024) return `${bytes} B`;
+  return `${Math.round(bytes / 1024)} KB`;
 }
 
 /** Size of the target box for an image: the long side at most `max`, aspect kept; null = no resize needed. */
@@ -98,11 +99,16 @@ export interface UploadResult {
   size: number;
 }
 
-/** Uploads a file with progress (0…1); rejects with the master's message. Swappable for tests. */
-export type Uploader = (file: Blob, name: string, onProgress: (fraction: number) => void) => Promise<UploadResult>;
+/** Uploads a file with progress (0…1) until `signal` aborts; rejects with the master's message. Swappable for tests. */
+export type Uploader = (
+  file: Blob,
+  name: string,
+  onProgress: (fraction: number) => void,
+  signal: AbortSignal,
+) => Promise<UploadResult>;
 
 /** `POST /api/v1/uploads` with XMLHttpRequest (fetch has no upload progress); the body is streamed by the browser. */
-export const xhrUpload: Uploader = (file, name, onProgress) =>
+export const xhrUpload: Uploader = (file, name, onProgress, signal) =>
   new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/v1/uploads?name=${encodeURIComponent(name)}`);
@@ -127,6 +133,7 @@ export const xhrUpload: Uploader = (file, name, onProgress) =>
     };
     xhr.onerror = () => reject(new Error(`${name} could not be uploaded: the connection to the master failed.`));
     xhr.onabort = () => reject(new Error(`The upload of ${name} was cancelled.`));
+    signal.addEventListener('abort', () => xhr.abort(), { once: true });
     xhr.send(file);
   });
 
@@ -178,6 +185,8 @@ const nextId = () => `att-${Date.now().toString(36)}-${(seq++).toString(36)}`;
 export async function prepareFile(file: File, limits: AttachmentLimits, pasted = false): Promise<AttachmentDraft> {
   const type = (file.type || '').toLowerCase();
   const name = pasted && type.startsWith('image/') ? pastedName(type) : file.name || pastedName(type || 'image/png');
+  // The master refuses an empty file, and the whole message with it (VM-2683).
+  if (file.size === 0) throw new Error(`${name} is empty (0 B), so it was not added.`);
   if (limits.image_types.includes(type)) return prepareImage(file, type, name, limits);
   if (file.size > limits.file_max_mb * MB) {
     throw new Error(`${name} is ${formatSize(file.size)}, over the ${limits.file_max_mb} MB limit for a file.`);
@@ -204,7 +213,9 @@ async function prepareImage(
   limits: AttachmentLimits,
 ): Promise<AttachmentDraft> {
   const url = await readDataUrl(file);
-  const img = await loadImage(url);
+  const img = await loadImage(url).catch(() => {
+    throw new Error(`${name} is not a readable image.`);
+  });
   const w = img.naturalWidth;
   const h = img.naturalHeight;
   const box = fitWithin(w, h, limits.image_max_px);

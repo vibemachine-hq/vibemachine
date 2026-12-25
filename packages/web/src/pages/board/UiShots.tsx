@@ -2,23 +2,16 @@
  * Before/after screenshots of UI work (task VM-1777) on the task page and the review card: the runs' `ui-<phase>-
  * <width>-<screen>` screenshots paired per screen and width (before | after | the test run's), and a link to try the
  * change — the one a run recorded (`ui-preview.url`) and the live previews of the task's running run. Shares the task's
- * attachment query with the Attachments section; renders nothing when the task has neither.
+ * attachment query with the Attachments section, which leaves these pictures out; renders nothing when the task has neither.
  */
 import { useQuery } from '@tanstack/react-query';
-import {
-  pairUiShots,
-  UI_PREVIEW_ARTIFACT,
-  uiPreviewUrl,
-  type Artifact,
-  type RunMonitor,
-  type UiShotPair,
-} from '@vibem/shared';
+import { UI_PREVIEW_ARTIFACT, uiPreviewUrl, type Artifact, type RunMonitor, type UiShotPair } from '@vibem/shared';
 import { ExternalLink } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { api } from '../../lib/api.js';
 import { Lightbox } from '../../ui/Lightbox.js';
 import { contentUrl } from '../runs/RunArtifacts.js';
-import { isViewableImage, taskAttachmentsKey } from './TaskAttachments.js';
+import { loadTaskArtifacts, taskAttachmentsKey, uiShotPairs } from './TaskAttachments.js';
 import { useTaskRuns } from './TaskDrawer.js';
 
 const PHASE_LABEL = { before: 'Before', after: 'After', test: 'Test run' } as const;
@@ -28,28 +21,47 @@ export function uiShotsOf(items: readonly Artifact[]): { pairs: UiShotPair<Artif
   const preview =
     items.filter((a) => a.name === UI_PREVIEW_ARTIFACT).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0] ??
     null;
-  return { pairs: pairUiShots(items.filter(isViewableImage)), preview };
+  return { pairs: uiShotPairs(items), preview };
 }
 
-/** The shots of one pair in column order (before, after, test), the test column only when there is a test shot. */
-export function pairColumns(p: UiShotPair<Artifact>): { phase: keyof typeof PHASE_LABEL; shot: Artifact | null }[] {
-  const cols: { phase: keyof typeof PHASE_LABEL; shot: Artifact | null }[] = [
-    { phase: 'before', shot: p.before },
-    { phase: 'after', shot: p.after },
+/** The shots a pair has, in the order before, after, test. */
+export function pairShots(p: UiShotPair<Artifact>): { phase: keyof typeof PHASE_LABEL; shot: Artifact }[] {
+  return (['before', 'after', 'test'] as const).flatMap((phase) => (p[phase] ? [{ phase, shot: p[phase] }] : []));
+}
+
+/** The pairs of each screen, in the order of the pairs (desktop before phone). */
+export function shotScreens(pairs: readonly UiShotPair<Artifact>[]): UiShotPair<Artifact>[][] {
+  const screens = new Map<string, UiShotPair<Artifact>[]>();
+  for (const p of pairs) screens.set(p.screen, [...(screens.get(p.screen) ?? []), p]);
+  return [...screens.values()];
+}
+
+/** What a screen's pictures lack, in words instead of an empty frame (VM-2754). */
+export function missingNotes(screen: readonly UiShotPair<Artifact>[]): string[] {
+  const note = (missing: readonly UiShotPair<Artifact>[], all: string, some: string) =>
+    !missing.length
+      ? []
+      : missing.length === screen.length
+        ? [all]
+        : [`${missing.map((p) => `${p.width} px`).join(', ')}: ${some}`];
+  return [
+    ...note(
+      screen.filter((p) => !p.before),
+      'New page, no earlier picture',
+      'no earlier picture',
+    ),
+    ...note(
+      screen.filter((p) => !p.after && !p.test),
+      'No picture after the change',
+      'no picture after the change',
+    ),
   ];
-  if (p.test) cols.push({ phase: 'test', shot: p.test });
-  return cols;
 }
 
-/**
- * Grid columns of a pair: side by side, each column capped so phone shots (tall) stay thumbnails on a wide card and
- * desktop shots do not fill a whole page (full width only on a phone).
- */
-export function gridCols(count: number, width: number): string {
-  const phone = width < 768;
-  if (count === 3) return phone ? 'grid-cols-[repeat(3,minmax(0,160px))]' : 'grid-cols-[repeat(3,minmax(0,360px))]';
-  return phone ? 'grid-cols-[repeat(2,minmax(0,180px))]' : 'grid-cols-[repeat(2,minmax(0,420px))]';
-}
+/** Height of every picture where there is room; a row that is too wide shrinks all its pictures alike. */
+const SHOT_HEIGHT = 200;
+const isPhone = (width: number) => width < 768;
+const shotWidth = (width: number) => Math.round(SHOT_HEIGHT * (isPhone(width) ? 9 / 16 : 16 / 10));
 
 export function UiShots({
   taskId,
@@ -61,8 +73,7 @@ export function UiShots({
   const [viewing, setViewing] = useState<{ list: Artifact[]; index: number } | null>(null);
   const list = useQuery({
     queryKey: taskAttachmentsKey(taskId),
-    queryFn: async () =>
-      (await api.ops.listTaskAttachments({ params: { id: taskId }, query: { limit: 200 } })).items as Artifact[],
+    queryFn: () => loadTaskArtifacts(taskId),
   });
   const { pairs, preview } = uiShotsOf(list.data ?? []);
   const recorded = useQuery({
@@ -112,48 +123,54 @@ export function UiShots({
           ))}
         </div>
       ) : null}
-      {pairs.map((p) => {
-        const cols = pairColumns(p);
-        const shots = cols.flatMap((c) => (c.shot ? [c.shot] : []));
+      {shotScreens(pairs).map((screen) => {
+        const name = screen[0]!.screen;
+        const shots = screen.flatMap((p) => pairShots(p).map((c) => c.shot));
+        // One picture per width: always one row, the phone one beside the wide one. More: a width that does not fit wraps.
+        const oneRow = shots.length === screen.length && screen.length <= 2;
+        const notes = missingNotes(screen);
         return (
-          <figure key={`${p.screen}@${p.width}`} className="flex min-w-0 flex-col gap-1.5" data-testid="ui-shot-pair">
-            <figcaption className="flex min-w-0 items-baseline gap-2 text-[12px]">
-              <span className="min-w-0 truncate font-mono text-tx" title={p.screen}>
-                {p.screen}
+          <div key={name} className="flex min-w-0 flex-col gap-1.5" data-testid="ui-shot-screen">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[12px]">
+              <span className="max-w-full min-w-0 truncate font-mono text-tx" title={name}>
+                {name}
               </span>
-              <span className="shrink-0 text-tx3">{p.width} px</span>
-            </figcaption>
-            <ul className={`grid min-w-0 gap-1.5 ${gridCols(cols.length, p.width)}`}>
-              {cols.map((c) => (
-                <li key={c.phase} className="flex min-w-0 flex-col gap-1">
-                  <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">
-                    {PHASE_LABEL[c.phase]}
-                  </span>
-                  {c.shot ? (
-                    <button
-                      type="button"
-                      aria-label={`View ${PHASE_LABEL[c.phase].toLowerCase()} of ${p.screen} at ${p.width} px`}
-                      onClick={() => setViewing({ list: shots, index: shots.indexOf(c.shot!) })}
-                      className="block w-full overflow-hidden rounded-md border border-bd bg-s2 hover:border-tx3"
-                    >
-                      <img
-                        src={contentUrl(c.shot.id)}
-                        alt=""
-                        loading="lazy"
-                        className={`w-full object-cover object-top ${p.width < 768 ? 'aspect-[9/16]' : 'aspect-[16/10]'}`}
-                      />
-                    </button>
-                  ) : (
-                    <span
-                      className={`flex w-full items-center justify-center rounded-md border border-dashed border-bd px-1 text-center text-[11px] text-tx3 ${p.width < 768 ? 'aspect-[9/16]' : 'aspect-[16/10]'}`}
-                    >
-                      {c.phase === 'before' ? 'No before shot' : 'No after shot'}
-                    </span>
-                  )}
-                </li>
+              {notes.map((n) => (
+                <span key={n} className="text-tx3">
+                  {n}
+                </span>
               ))}
-            </ul>
-          </figure>
+            </div>
+            <div className={`flex min-w-0 gap-3 ${oneRow ? '' : 'flex-wrap'}`}>
+              {screen.map((p) => (
+                <figure key={p.width} className="flex min-w-0 flex-col gap-1" data-testid="ui-shot-pair">
+                  <figcaption className="text-[12px] whitespace-nowrap text-tx3">{p.width} px</figcaption>
+                  <ul className="flex min-w-0 gap-1.5">
+                    {pairShots(p).map((c) => (
+                      <li key={c.phase} className="flex min-w-0 flex-col gap-1" style={{ width: shotWidth(p.width) }}>
+                        <span className="truncate text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+                          {PHASE_LABEL[c.phase]}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`View ${PHASE_LABEL[c.phase].toLowerCase()} of ${name} at ${p.width} px`}
+                          onClick={() => setViewing({ list: shots, index: shots.indexOf(c.shot) })}
+                          className={`relative block w-full overflow-hidden rounded-md border border-bd bg-s2 hover:border-tx3 ${isPhone(p.width) ? 'aspect-[9/16]' : 'aspect-[16/10]'}`}
+                        >
+                          <img
+                            src={contentUrl(c.shot.id)}
+                            alt=""
+                            loading="lazy"
+                            className="absolute inset-0 size-full object-cover object-top"
+                          />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </figure>
+              ))}
+            </div>
+          </div>
         );
       })}
       {viewing ? (

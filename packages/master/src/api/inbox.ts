@@ -1,6 +1,7 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Project, Run } from '@vibem/shared';
+import { sessionRunId } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
 import type { ConfirmationService } from '../confirmations/service.js';
 import type { ControllerRequests } from '../inbox/controller-requests.js';
@@ -32,15 +33,15 @@ export function registerInboxRoutes(
       sort: (i) => [i.created_at, i.id],
       order: 'desc',
     });
-    return { ...page, items: page.items.map(inboxContext(deps.repos)) };
+    return { ...page, items: page.items.map(inboxContext(deps.repos, grantOf(principal))) };
   });
   registerRoute(api, routes.getInboxItem, deps, ({ params, principal }) =>
-    inboxContext(deps.repos)(inbox.load(params.id, grantOf(principal))),
+    inboxContext(deps.repos, grantOf(principal))(inbox.load(params.id, grantOf(principal))),
   );
   // The pending call of a confirmation item and its result once executed on approval (task VM-1035).
   if (confirmations) {
     registerRoute(api, routes.getConfirmation, deps, ({ params, query, principal }) =>
-      confirmations.view(params.id, grantOf(principal), query.wait ?? 0),
+      confirmations.view(params.id, grantOf(principal), query.wait ?? 0, sessionRunId(principal)),
     );
   }
   // Owner only by its scope and never opened by allow_all (task VM-437).

@@ -1,4 +1,5 @@
-// Master side of the tunnel: a request whose body is still arriving when the stream ends (VM-2338).
+// Master side of the tunnel: a request whose body is still arriving when the stream ends (VM-2338);
+// a WebSocket whose target speaks first (VM-2356).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TUNNEL_WINDOW, type MasterToNodeMessage } from '@vibem/shared';
 import { TUNNEL_RESPONSE_TIMEOUT_MS, TunnelClient } from './tunnel.js';
@@ -159,5 +160,52 @@ describe('TunnelClient.http with a body that is still arriving', () => {
     await settle();
     await expect(body.toArray()).rejects.toThrow('reset');
     expect(fatal).toEqual([]);
+  });
+});
+
+describe('TunnelClient.ws with a target that speaks first (VM-2356)', () => {
+  /** Accepted by the node; what `t` receives now comes before the caller has its socket. */
+  function open() {
+    const t = setup();
+    const opening = t.client.ws({ ...REQ, method: 'GET', path: '/' });
+    t.client.handle({ type: 'tunnel.response', stream_id: t.id(), status: 101, headers: [] });
+    const data = (text: string, binary = false) =>
+      t.client.handle({ type: 'tunnel.data', stream_id: t.id(), data: Buffer.from(text).toString('base64'), binary });
+    return { ...t, opening, data };
+  }
+
+  it('messages that come right behind the answer are handed over, in order and before later ones', async () => {
+    const t = open();
+    t.data('one');
+    t.data('two', true);
+    const socket = await t.opening;
+    const got: [string, boolean][] = [];
+    socket.onMessage = (d, binary) => got.push([d.toString(), binary]);
+    t.data('three');
+    expect(got).toEqual([
+      ['one', false],
+      ['two', true],
+      ['three', false],
+    ]);
+  });
+
+  it.each([
+    ['closes', 4000, (c: TunnelClient, id: string) => c.handle({ type: 'tunnel.end', stream_id: id, code: 4000 })],
+    ['is lost with the node', 1011, (c: TunnelClient) => c.closeAll()],
+  ] as const)('a target that speaks and %s at once: the messages, then one close with %i', async (_n, code, end) => {
+    for (const closeFirst of [false, true]) {
+      const t = open();
+      t.data('bye');
+      end(t.client, t.id());
+      const socket = await t.opening;
+      const got: unknown[] = [];
+      const listen = [
+        () => (socket.onMessage = (d) => got.push(d.toString())),
+        () => (socket.onClose = (c) => got.push(c)),
+      ];
+      for (const set of closeFirst ? listen.reverse() : listen) set();
+      expect(got).toEqual(['bye', code]);
+      expect(t.client.size).toBe(0);
+    }
   });
 });

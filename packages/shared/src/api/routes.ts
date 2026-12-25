@@ -87,6 +87,7 @@ import {
 import {
   ProjectTemplate,
   ProjectTemplateCreate,
+  ProjectTemplatePatch,
   ProjectTemplateSave,
   TemplateParams,
 } from '../schemas/project-template.js';
@@ -134,7 +135,7 @@ import {
   ToolMigration,
   ToolMigrationRequest,
 } from '../schemas/packages.js';
-import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
+import { ActivityEntry, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Terminal, TerminalOpenRequest } from '../schemas/terminal.js';
 import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
@@ -151,9 +152,12 @@ import {
 } from '../schemas/push.js';
 import { OwnerPreferences, OwnerPreferencesPatch } from '../schemas/preferences.js';
 import {
+  HistoryActors,
+  HistoryActorsQuery,
   HistoryDiff,
   HistoryDiffQuery,
   HistoryEntry,
+  TaskRevertPreview,
   HistoryQuery,
   HistoryRevert,
   HistoryUndo,
@@ -176,6 +180,7 @@ import {
   DbBackupList,
   DbBackupRequest,
   DbIntegrity,
+  DbMaintenanceLast,
   DbMigrations,
   DbNodeStatusRequest,
   DbRepairResult,
@@ -185,7 +190,7 @@ import {
 } from '../schemas/dbmaint.js';
 import { NeedsMeList } from '../schemas/needs-me.js';
 import { InboxAnswerRequest, InboxBulkRequest, InboxBulkResult, InboxCreate, NoticeCreate } from '../schemas/inbox.js';
-import { FollowupCreate, FollowupCreated } from '../schemas/followup.js';
+import { FollowupCreate, FollowupCreated, FollowupListQuery, FollowupView } from '../schemas/followup.js';
 import { DIAGNOSIS_KINDS, DIAGNOSIS_STATUSES, Diagnosis, DiagnosisOutcomeRequest } from '../schemas/diagnosis.js';
 import { DIAGNOSIS_OUTCOMES } from '../constants.js';
 import {
@@ -239,6 +244,8 @@ import {
   JobListQuery,
   JobLogLine,
   JobLogQuery,
+  JobStats,
+  JobStatsQuery,
   PackagesUpdateRequest,
   PruneRequest,
   UpdatesApplied,
@@ -293,6 +300,8 @@ import {
   PROJECT_STATUSES,
   Project,
   ProjectSecretNeeds,
+  FolderImportQuery,
+  FolderImportResult,
   ProjectCreate,
   ProjectDelete,
   ProjectPatch,
@@ -319,6 +328,7 @@ import {
   GitWebhookInstall,
   GitWebhookInstallResult,
   KnownHost,
+  KnownHostAccept,
   Repo,
   RepoCreate,
   RepoPatch,
@@ -420,6 +430,7 @@ import {
   GitProxyStats,
   SchedulerStatus,
 } from '../schemas/system.js';
+import { ServerEnvironment } from '../schemas/server-env.js';
 import {
   CrossProjectRequest,
   CrossProjectRequestResult,
@@ -740,6 +751,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: ProjectParams,
     body: ProjectPatch,
+    ifMatch: true,
     response: Project,
   },
   moveProjectGitProvider: {
@@ -752,6 +764,7 @@ const coreRoutes = defineRoutes({
     destructive: true,
     params: ProjectParams,
     body: ProjectGitProviderMove,
+    ifMatch: true,
     response: ProjectGitProviderMoveResult,
   },
   pauseProject: {
@@ -761,6 +774,7 @@ const coreRoutes = defineRoutes({
     tags: ['projects'],
     scopes: [O, C],
     params: ProjectParams,
+    ifMatch: true,
     response: Project,
   },
   resumeProject: {
@@ -770,6 +784,7 @@ const coreRoutes = defineRoutes({
     tags: ['projects'],
     scopes: [O, C],
     params: ProjectParams,
+    ifMatch: true,
     response: Project,
   },
   archiveProject: {
@@ -780,6 +795,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     destructive: true,
     params: ProjectParams,
+    ifMatch: true,
     response: Project,
   },
   getDeletionPlan: {
@@ -803,6 +819,7 @@ const coreRoutes = defineRoutes({
     destructive: true,
     params: ProjectParams,
     body: ProjectDelete,
+    ifMatch: true,
     response: Project,
   },
   restoreProject: {
@@ -812,6 +829,7 @@ const coreRoutes = defineRoutes({
     tags: ['projects'],
     scopes: [O],
     params: ProjectParams,
+    ifMatch: true,
     response: Project,
   },
   purgeProject: {
@@ -846,6 +864,19 @@ const coreRoutes = defineRoutes({
     response: ProjectImportResult,
     status: 201,
     bodyLimit: PROJECT_ARCHIVE_MAX_BYTES,
+  },
+  importProjectFolder: {
+    method: 'POST',
+    path: '/projects/import-folder',
+    summary:
+      'Import a folder as a new workshop (SPEC §17.34, VM-2833): the raw body is a .zip or .tar.gz of it (at most ' +
+      '256 MB, 1 GB unpacked); `.gitignore` applies, secret-looking and too large files are left out with the reason; ' +
+      '`dry_run=true` only reports',
+    tags: ['projects'],
+    scopes: [O],
+    query: FolderImportQuery,
+    response: FolderImportResult,
+    status: 201,
   },
   exportSettings: {
     method: 'GET',
@@ -898,6 +929,17 @@ const coreRoutes = defineRoutes({
     response: ProjectTemplate,
     status: 201,
   },
+  updateTemplate: {
+    method: 'PATCH',
+    path: '/templates/:name',
+    summary: 'Change a custom project template: title, description or its whole bundle (built-ins: 409)',
+    tags: ['projects'],
+    scopes: [O],
+    params: TemplateParams,
+    body: ProjectTemplatePatch,
+    ifMatch: true,
+    response: ProjectTemplate,
+  },
   deleteTemplate: {
     method: 'DELETE',
     path: '/templates/:name',
@@ -946,6 +988,7 @@ const coreRoutes = defineRoutes({
     tags: ['projects'],
     scopes: [O, CG],
     params: ProjectParams,
+    ifMatch: true,
     response: Project,
   },
   completeProject: {
@@ -955,6 +998,7 @@ const coreRoutes = defineRoutes({
     tags: ['projects'],
     scopes: [O, C],
     params: ProjectParams,
+    ifMatch: true,
     response: Project,
   },
 
@@ -977,6 +1021,7 @@ const coreRoutes = defineRoutes({
     params: ProjectParams,
     query: ConfigPatchQuery,
     body: ConfigPatch,
+    ifMatch: true,
     response: ConfigDocument,
   },
 
@@ -1019,6 +1064,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: RepoParams,
     body: RepoPatch,
+    ifMatch: true,
     response: Repo,
   },
   deleteRepo: {
@@ -1030,6 +1076,7 @@ const coreRoutes = defineRoutes({
     destructive: true,
     params: RepoParams,
     query: z.object({ delete_secret: QueryFlag.optional() }),
+    ifMatch: true,
     response: OkResponse.extend(UnusedSecrets.shape),
   },
   testRepoAccess: {
@@ -1180,10 +1227,11 @@ const coreRoutes = defineRoutes({
   acceptKnownHost: {
     method: 'POST',
     path: '/known-hosts/:host/accept',
-    summary: 'Pin the pending (changed) host key of an SSH host; 409 when nothing is pending',
+    summary: 'Pin the pending (changed) host key of an SSH host; 409 when nothing or another fingerprint is pending',
     tags: ['repos'],
     scopes: [O],
     params: z.object({ host: described(NonEmptyString, 'known_hosts pattern: host or [host]:port (URL-encoded)') }),
+    body: KnownHostAccept,
     response: KnownHost,
   },
   deleteKnownHost: {
@@ -1237,6 +1285,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, CG],
     params: GitProviderParams,
     body: GitProviderPatch,
+    ifMatch: true,
     response: GitProviderEntry,
   },
   deleteGitProvider: {
@@ -1251,6 +1300,7 @@ const coreRoutes = defineRoutes({
     destructive: true,
     params: GitProviderParams,
     query: z.object({ delete_secret: QueryFlag.optional() }),
+    ifMatch: true,
     response: OkResponse.extend(UnusedSecrets.shape),
   },
   testGitProvider: {
@@ -1344,6 +1394,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, CG],
     params: IntegrationParams,
     body: IntegrationPatch,
+    ifMatch: true,
     response: Integration,
   },
   deleteIntegration: {
@@ -1357,6 +1408,7 @@ const coreRoutes = defineRoutes({
     destructive: true,
     params: IntegrationParams,
     query: z.object({ delete_secret: QueryFlag.optional() }),
+    ifMatch: true,
     response: OkResponse.extend(UnusedSecrets.shape),
   },
   testIntegration: {
@@ -1543,6 +1595,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskPatch,
+    ifMatch: true,
     response: Task,
   },
   deleteTask: {
@@ -1552,6 +1605,7 @@ const coreRoutes = defineRoutes({
     tags: ['tasks'],
     scopes: [O, C],
     params: TaskParams,
+    ifMatch: true,
     response: OkResponse,
   },
   startTask: {
@@ -1562,6 +1616,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskActionBody,
+    ifMatch: true,
     response: Task,
   },
   reviewTask: {
@@ -1572,6 +1627,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskReviewBody,
+    ifMatch: true,
     response: TaskReviewAnswer,
   },
   verifyTask: {
@@ -1582,6 +1638,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskVerifyBody,
+    ifMatch: true,
     response: Task,
   },
   reportPreGate: {
@@ -1604,6 +1661,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskActionBody,
+    ifMatch: true,
     response: Task,
   },
   rejectTask: {
@@ -1614,6 +1672,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskActionBody,
+    ifMatch: true,
     response: Task,
   },
   blockTask: {
@@ -1624,6 +1683,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskActionBody,
+    ifMatch: true,
     response: Task,
   },
   reopenTask: {
@@ -1634,6 +1694,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: TaskParams,
     body: TaskActionBody,
+    ifMatch: true,
     response: Task,
   },
   unreadyTask: {
@@ -1644,6 +1705,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: TaskParams,
     body: TaskActionBody,
+    ifMatch: true,
     response: Task,
   },
   cancelTask: {
@@ -1655,6 +1717,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskCancelBody,
+    ifMatch: true,
     response: Task,
   },
   releaseTask: {
@@ -1666,6 +1729,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskActionBody,
+    ifMatch: true,
     response: Task,
   },
   waitOwner: {
@@ -1676,6 +1740,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, R, C],
     params: TaskParams,
     body: WaitOwnerBody,
+    ifMatch: true,
     response: Task,
   },
   writeHandoff: {
@@ -1686,6 +1751,7 @@ const coreRoutes = defineRoutes({
     scopes: [R, C],
     params: TaskParams,
     body: TextBody,
+    ifMatch: true,
     response: Task,
   },
   revertTask: {
@@ -1696,7 +1762,18 @@ const coreRoutes = defineRoutes({
     tags: ['tasks'],
     scopes: [O, R, C],
     params: TaskParams,
+    ifMatch: true,
     response: HistoryEntry,
+  },
+  previewTaskRevert: {
+    method: 'GET',
+    path: '/tasks/:id/revert',
+    summary:
+      "What undoing the caller's own last write on a task would change; refused like the undo itself (task VM-2826)",
+    tags: ['tasks'],
+    scopes: [O, R, C],
+    params: TaskParams,
+    response: TaskRevertPreview,
   },
   addTaskNote: {
     method: 'POST',
@@ -1725,6 +1802,7 @@ const coreRoutes = defineRoutes({
     scopes: [R],
     params: TaskParams,
     body: AssumptionBody,
+    ifMatch: true,
     response: Task,
   },
   lookupTasks: {
@@ -1831,6 +1909,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: MilestoneParams,
     body: MilestonePatch,
+    ifMatch: true,
     response: MilestoneView,
   },
   checkMilestone: {
@@ -1841,6 +1920,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: MilestoneParams,
     body: MilestoneCheck,
+    ifMatch: true,
     response: MilestoneView,
   },
   deleteMilestone: {
@@ -1850,6 +1930,7 @@ const coreRoutes = defineRoutes({
     tags: ['milestones'],
     scopes: [O, C],
     params: MilestoneParams,
+    ifMatch: true,
     response: OkResponse,
   },
 
@@ -1892,6 +1973,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: LaneParams,
     body: LanePatch,
+    ifMatch: true,
     response: LaneView,
   },
   closeLane: {
@@ -1902,6 +1984,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: LaneParams,
     body: LaneClose,
+    ifMatch: true,
     response: LaneView,
   },
 
@@ -1940,6 +2023,17 @@ const coreRoutes = defineRoutes({
     body: InboxCreate,
     response: InboxItem,
     status: 201,
+  },
+  listFollowups: {
+    method: 'GET',
+    path: '/projects/:id/followups',
+    summary:
+      "The project's deferred follow-ups, oldest first, with the task or inbox item each waits for (task VM-2827)",
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: FollowupListQuery,
+    response: listOf(FollowupView),
   },
   addFollowup: {
     method: 'POST',
@@ -1990,12 +2084,23 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/diagnoses/:id/outcome',
     summary:
-      "Record a failure diagnosis' outcome (retry, bug, reopen, fix, none) with one line for the owner, who gets it as " +
-      'a notice (task VM-1022)',
+      "Record a failure diagnosis' outcome (retry, reopen, fix, report, none, bug) with one line for the owner, who gets " +
+      "it as a notice (task VM-1022); the owner's own outcome closes the open notice instead (VM-2828)",
     tags: ['runs'],
     scopes: [O, C, CG],
     params: IdParams,
     body: DiagnosisOutcomeRequest,
+    response: Diagnosis,
+  },
+  sendDiagnosis: {
+    method: 'POST',
+    path: '/diagnoses/:id/send',
+    summary:
+      'Send a held failure diagnosis to its controller now (task VM-2828): status `sent`, its open notice closes; ' +
+      '409 `conflict` (reason `not_held`, `no_controller` or `controller_failed`)',
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
     response: Diagnosis,
   },
   requestController: {
@@ -2063,6 +2168,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: IdParams,
     body: InboxAnswerRequest,
+    ifMatch: true,
     response: InboxItem,
   },
   resolveInboxItem: {
@@ -2072,6 +2178,7 @@ const coreRoutes = defineRoutes({
     tags: ['inbox'],
     scopes: [O, C],
     params: IdParams,
+    ifMatch: true,
     response: InboxItem,
   },
   acknowledgeInboxItem: {
@@ -2128,6 +2235,7 @@ const coreRoutes = defineRoutes({
     scopes: [O],
     params: IdParams,
     body: InboxMuteRequest,
+    ifMatch: true,
     response: InboxItem,
   },
   discussInboxItem: {
@@ -2180,7 +2288,7 @@ const coreRoutes = defineRoutes({
     tags: ['activity'],
     scopes: [O, C, R],
     query: ActivityListQuery,
-    response: listOf(ActivityEvent),
+    response: listOf(ActivityEntry),
   },
 
   // ── History (SPEC §17.18) ─────────────────────────────────────────────────
@@ -2202,6 +2310,15 @@ const coreRoutes = defineRoutes({
     query: HistoryDiffQuery,
     response: HistoryDiff,
   },
+  getHistoryActors: {
+    method: 'GET',
+    path: '/history/actors',
+    summary: 'Everyone who changed something in a time range (the actors an undo takes)',
+    tags: ['history'],
+    scopes: [O, C],
+    query: HistoryActorsQuery,
+    response: HistoryActors,
+  },
   revertHistory: {
     method: 'POST',
     path: '/history/revert',
@@ -2209,6 +2326,7 @@ const coreRoutes = defineRoutes({
     tags: ['history'],
     scopes: [O, C],
     body: HistoryRevert,
+    ifMatch: true,
     response: HistoryEntry,
   },
   undoHistory: {
@@ -2333,6 +2451,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: IdParams,
     body: MemoryPatch,
+    ifMatch: true,
     response: Memory,
   },
   deleteMemory: {
@@ -2342,6 +2461,7 @@ const coreRoutes = defineRoutes({
     tags: ['memory'],
     scopes: [O, C],
     params: IdParams,
+    ifMatch: true,
     response: OkResponse,
   },
   supersedeMemory: {
@@ -2397,6 +2517,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: ProjectParams,
     body: ProjectStatePut,
+    ifMatch: true,
     response: ProjectState,
   },
   exportMemory: {
@@ -2450,6 +2571,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: ProjectPromptParams,
     body: PromptPut,
+    ifMatch: true,
     response: Prompt,
   },
   revertPrompt: {
@@ -2460,6 +2582,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: ProjectPromptParams,
     body: PromptRevert,
+    ifMatch: true,
     response: Prompt,
   },
   deletePrompt: {
@@ -2470,6 +2593,7 @@ const coreRoutes = defineRoutes({
     tags: ['prompts'],
     scopes: [O, C],
     params: ProjectPromptParams,
+    ifMatch: true,
     response: PromptDeleted,
   },
   getProjectHarness: {
@@ -2595,6 +2719,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, CG],
     params: PromptParams,
     body: PromptPut,
+    ifMatch: true,
     response: Prompt,
   },
   revertGlobalPrompt: {
@@ -2605,6 +2730,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, CG],
     params: PromptParams,
     body: PromptRevert,
+    ifMatch: true,
     response: Prompt,
   },
 
@@ -3570,6 +3696,7 @@ const coreRoutes = defineRoutes({
     tags: ['artifacts'],
     scopes: [O, C],
     params: IdParams,
+    ifMatch: true,
     response: OkResponse,
   },
 
@@ -3619,6 +3746,7 @@ const coreRoutes = defineRoutes({
     destructive: true,
     params: z.object({ name: NonEmptyString }),
     body: McpServerPatch,
+    ifMatch: true,
     response: McpServer,
   },
   deleteMcp: {
@@ -3632,6 +3760,7 @@ const coreRoutes = defineRoutes({
     destructive: true,
     params: z.object({ name: NonEmptyString }),
     query: z.object({ delete_secret: QueryFlag.optional() }),
+    ifMatch: true,
     response: OkResponse.extend(UnusedSecrets.shape),
   },
   listBrowsers: {
@@ -3747,6 +3876,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, CG],
     params: z.object({ id: Ulid }),
     body: AutomationPatch,
+    ifMatch: true,
     response: Automation,
   },
   deleteAutomation: {
@@ -3759,6 +3889,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, CG],
     params: z.object({ id: Ulid }),
     query: z.object({ delete_secret: QueryFlag.optional() }),
+    ifMatch: true,
     response: OkResponse.extend(UnusedSecrets.shape),
   },
   listRunbooks: {
@@ -3799,6 +3930,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: z.object({ id: Ulid }),
     body: RunbookPatch,
+    ifMatch: true,
     response: Runbook,
   },
   deleteRunbook: {
@@ -3808,6 +3940,7 @@ const coreRoutes = defineRoutes({
     tags: ['runbooks'],
     scopes: [O, C],
     params: z.object({ id: Ulid }),
+    ifMatch: true,
     response: OkResponse,
   },
   runRunbook: {
@@ -3863,6 +3996,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: z.object({ id: Ulid }),
     body: SchedulePatch,
+    ifMatch: true,
     response: Schedule,
   },
   deleteSchedule: {
@@ -3872,6 +4006,7 @@ const coreRoutes = defineRoutes({
     tags: ['schedules'],
     scopes: [O, C],
     params: z.object({ id: Ulid }),
+    ifMatch: true,
     response: OkResponse,
   },
   runSchedule: {
@@ -3928,6 +4063,7 @@ const coreRoutes = defineRoutes({
     params: z.object({ id: NonEmptyString }),
     query: z.object({ project: NonEmptyString.optional() }),
     body: PipelinePatch,
+    ifMatch: true,
     response: Pipeline,
   },
   deletePipeline: {
@@ -3938,6 +4074,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: z.object({ id: NonEmptyString }),
     query: z.object({ project: NonEmptyString.optional() }),
+    ifMatch: true,
     response: OkResponse,
   },
   testPipeline: {
@@ -4058,6 +4195,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: SkillIdParams,
     body: SkillPatch,
+    ifMatch: true,
     response: Skill,
   },
   deleteSkill: {
@@ -4067,6 +4205,7 @@ const coreRoutes = defineRoutes({
     tags: ['skills'],
     scopes: [O, C],
     params: SkillIdParams,
+    ifMatch: true,
     response: OkResponse,
   },
   listProjectSkills: {
@@ -4154,6 +4293,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, CG],
     query: ConfigPatchQuery,
     body: ConfigPatch,
+    ifMatch: true,
     response: ConfigDocument,
   },
 
@@ -4209,6 +4349,15 @@ const coreRoutes = defineRoutes({
     query: JobListQuery,
     response: listOf(Job),
   },
+  getJobStats: {
+    method: 'GET',
+    path: '/jobs/stats',
+    summary: 'Count all jobs by status and kind (project controllers and run tokens: their project only, VM-2537)',
+    tags: ['jobs'],
+    scopes: [O, C, R],
+    query: JobStatsQuery,
+    response: JobStats,
+  },
   waitFor: {
     method: 'POST',
     path: '/wait',
@@ -4246,6 +4395,7 @@ const coreRoutes = defineRoutes({
     tags: ['jobs'],
     scopes: [O, C],
     params: IdParams,
+    ifMatch: true,
     response: Job,
   },
   retryJob: {
@@ -4255,6 +4405,7 @@ const coreRoutes = defineRoutes({
     tags: ['jobs'],
     scopes: [O, C],
     params: IdParams,
+    ifMatch: true,
     response: JobAccepted,
     status: 202,
   },
@@ -4277,6 +4428,16 @@ const coreRoutes = defineRoutes({
     tags: ['system'],
     scopes: [O],
     response: MasterStorage,
+  },
+  getServerEnvironment: {
+    method: 'GET',
+    path: '/system/environment',
+    summary:
+      'The documented VIBEM_* variables of the master (VM-2847): the value in effect since its start, whether it is ' +
+      'the default, and the file and command that change it for this kind of install; secrets only as set or not set',
+    tags: ['system'],
+    scopes: [O, CG],
+    response: ServerEnvironment,
   },
   getStorageUse: {
     method: 'GET',
@@ -4440,6 +4601,14 @@ const coreRoutes = defineRoutes({
     body: DbBackupRequest,
     response: DbBackup,
     status: 201,
+  },
+  getDbMaintenanceLast: {
+    method: 'GET',
+    path: '/admin/db/last',
+    summary: 'What each maintenance action last did since the master started: when, how long, its result or error',
+    tags: ['database'],
+    scopes: [O],
+    response: DbMaintenanceLast,
   },
   getDbIntegrity: {
     method: 'GET',
@@ -4645,7 +4814,7 @@ const nodeRoutes = defineRoutes({
       "Update the node to the master's image, as a job node.update (task VM-448): the published node and run images " +
       'the master runs (VM-1581: never built), drain (unless force), the node replaces its own container — also a ' +
       'node cordoned for a protocol mismatch, through the update offer on its next connect — then the job waits for ' +
-      "it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force), in_process, " +
+      "it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force or reinstall), in_process, " +
       'not_connected, update_running, local_build (the master runs an unpublished build)',
     tags: ['nodes'],
     scopes: [O, CG],
@@ -5057,6 +5226,7 @@ const nodeRoutes = defineRoutes({
       ),
     }),
     body: DevicePatch,
+    ifMatch: true,
     response: Device,
   },
   patchNode: {
@@ -5068,6 +5238,7 @@ const nodeRoutes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     body: NodePatch,
+    ifMatch: true,
     response: Node,
   },
   cordonNode: {
@@ -5112,6 +5283,17 @@ const nodeRoutes = defineRoutes({
     tags: ['runs'],
     scopes: [O, R],
     params: IdParams,
+    response: TestMachineList,
+  },
+  getNodeTestMachines: {
+    method: 'GET',
+    path: '/nodes/:id/test-machines',
+    summary:
+      'The test machines on a node, of every run (VM-2829); a node that is not connected or could not answer is in ' +
+      '`errors`. Remove one through its run: DELETE /runs/:run_id/test-machines/:tm',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
     response: TestMachineList,
   },
   createTestMachine: {
@@ -5238,6 +5420,7 @@ const nodeRoutes = defineRoutes({
     destructive: true,
     params: NodeParams,
     query: z.object({ wipe: QueryFlag.optional() }),
+    ifMatch: true,
     response: z.object({
       id: z.string(),
       name: z.string(),
@@ -5565,6 +5748,7 @@ const nodeRoutes = defineRoutes({
     scopes: [O, CG],
     params: AccountParams,
     body: AccountPatch,
+    ifMatch: true,
     response: Account,
   },
   deleteAccount: {
@@ -5575,6 +5759,7 @@ const nodeRoutes = defineRoutes({
     tags: ['accounts'],
     scopes: [O],
     params: AccountParams,
+    ifMatch: true,
     response: OkResponse,
   },
   loginAccount: {
@@ -5674,6 +5859,7 @@ const nodeRoutes = defineRoutes({
     scopes: [O],
     params: IdParams,
     body: ApiTokenPatch,
+    ifMatch: true,
     response: ApiToken,
   },
   deleteToken: {
@@ -5683,6 +5869,7 @@ const nodeRoutes = defineRoutes({
     tags: ['tokens'],
     scopes: [O],
     params: IdParams,
+    ifMatch: true,
     response: OkResponse,
   },
 
@@ -5703,6 +5890,7 @@ const nodeRoutes = defineRoutes({
     tags: ['secrets'],
     scopes: [O],
     body: SecretPut,
+    ifMatch: true,
     response: Secret,
     status: 201,
   },
@@ -5715,6 +5903,7 @@ const nodeRoutes = defineRoutes({
     scopes: [O],
     params: SecretParams,
     body: SecretPatch,
+    ifMatch: true,
     response: Secret,
   },
   generateSshKey: {
@@ -5735,6 +5924,7 @@ const nodeRoutes = defineRoutes({
     tags: ['secrets'],
     scopes: [O],
     params: SecretParams,
+    ifMatch: true,
     response: OkResponse,
   },
   cleanupSecrets: {
@@ -5791,6 +5981,7 @@ const nodeRoutes = defineRoutes({
     tags: ['preferences'],
     scopes: [O],
     body: OwnerPreferencesPatch,
+    ifMatch: true,
     response: OwnerPreferences,
   },
   getPushKey: {

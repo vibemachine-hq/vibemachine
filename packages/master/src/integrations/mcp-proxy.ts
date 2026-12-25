@@ -39,6 +39,8 @@ const UPSTREAM_TIMEOUT_MS = 60_000;
 const ANSWER_MAX = 4 * 1024 * 1024;
 /** JSON-RPC "invalid params": a tool the caller may not use. */
 const TOOL_REFUSED = -32602;
+/** Pages of a server's tool list the proxy reads by itself. */
+const TOOL_PAGES_MAX = 50;
 /**
  * Messages every client sends to connect and to see what a server has: forwarded without a rate check or a record.
  * Everything else but a notification counts as a call, methods this list does not know included.
@@ -121,10 +123,21 @@ export function integrationMcpName(name: string): string {
 
 type JsonRpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 type Answer = { status: number; body: unknown; session?: string | null };
+/** What the proxy knows of a server's tools. */
+interface KnownTools {
+  /** The server they belong to (the toggle's `server`): another one starts from nothing. */
+  server: string;
+  /** Annotated read-only, from the tools/list answers that passed the proxy. */
+  readOnly: Set<string>;
+  /** The whole list was seen: a tool that is not in `readOnly` is none. */
+  complete: boolean;
+}
+
+type AuditEntry = Parameters<IntegrationOpsService['audit']>[2];
 
 export class IntegrationMcpProxy {
-  /** Tools each integration's server annotates read-only (from the tools/list answers that passed the proxy). */
-  private readonly readOnly = new Map<string, Set<string>>();
+  /** Tools of each integration's server (by integration id), in memory: {@link learnTools} asks again after a restart. */
+  private readonly tools = new Map<string, KnownTools>();
 
   /** The node that runs each integration's stdio sidecar (by integration id). */
   private readonly sidecarNode = new Map<string, string>();
@@ -245,7 +258,56 @@ export class IntegrationMcpProxy {
   private toolAllowed(row: IntegrationRow, tool: string, writes: boolean): boolean {
     const t = toggleOf(row);
     if (t.tool_allowlist.length > 0 && !t.tool_allowlist.includes(tool)) return false;
-    return writes || (this.readOnly.get(row.id)?.has(tool) ?? false);
+    return writes || this.knownTools(row).readOnly.has(tool);
+  }
+
+  private knownTools(row: IntegrationRow): KnownTools {
+    const server = JSON.stringify(toggleOf(row).server);
+    let known = this.tools.get(row.id);
+    if (known?.server !== server) {
+      known = { server, readOnly: new Set(), complete: false };
+      this.tools.set(row.id, known);
+    }
+    return known;
+  }
+
+  /**
+   * Whether a refusal may only mean that this master has not seen the server's tool list yet (VM-2324): it restarted
+   * while the session, whose client listed the tools at its start, went on.
+   */
+  private toolUnknown(row: IntegrationRow, tool: string): boolean {
+    const { tool_allowlist } = toggleOf(row);
+    return (tool_allowlist.length === 0 || tool_allowlist.includes(tool)) && !this.knownTools(row).complete;
+  }
+
+  /** Reads the server's whole tool list with the caller's session; throws when the server does not answer it. */
+  private async learnTools(
+    row: IntegrationRow,
+    headers: { session?: string | undefined; protocol?: string | undefined },
+  ): Promise<void> {
+    let cursor: string | undefined;
+    for (let page = 0; page < TOOL_PAGES_MAX; page++) {
+      const { body } = await this.forward(
+        row,
+        { jsonrpc: '2.0', id: 'vibem-tools-list', method: 'tools/list', ...(cursor ? { params: { cursor } } : {}) },
+        headers,
+        false,
+      );
+      const result = (body as { result?: { tools?: unknown; nextCursor?: unknown } } | null)?.result;
+      if (!Array.isArray(result?.tools)) {
+        throw new HttpError(
+          502,
+          'unavailable',
+          `MCP server of ${row.name} did not list its tools: try the call again`,
+          {
+            reason: 'integration_failed',
+          },
+        );
+      }
+      cursor = typeof result.nextCursor === 'string' && result.nextCursor ? result.nextCursor : undefined;
+      if (!cursor) break;
+    }
+    this.knownTools(row).complete = true;
   }
 
   /** `POST /integrations/:ref/mcp`: one JSON-RPC message (or a batch) through to the server. */
@@ -318,7 +380,13 @@ export class IntegrationMcpProxy {
     };
     const started = Date.now();
     // A tool allowlist names all a caller may use: nothing else of the server is served then.
-    const allowed = isTool ? this.toolAllowed(row, tool, writes) : toggleOf(row).tool_allowlist.length === 0;
+    let allowed = isTool ? this.toolAllowed(row, tool, writes) : toggleOf(row).tool_allowlist.length === 0;
+    const learn = isTool && !allowed && this.toolUnknown(row, tool);
+    if (learn) {
+      this.rateCheck(caller, actor, entry, projectId);
+      await this.audited(caller, actor, entry, projectId, started, () => this.learnTools(row, headers));
+      allowed = this.toolAllowed(row, tool, writes);
+    }
     if (!allowed) {
       this.deps.ops.audit(caller, actor, entry, projectId, 'refused', 0);
       return this.refuse(
@@ -328,18 +396,36 @@ export class IntegrationMcpProxy {
           : `integration ${row.name} serves only the tools of its allowlist, not ${auditText(method, 100)}`,
       );
     }
+    if (!learn) this.rateCheck(caller, actor, entry, projectId);
+    const answer = await this.audited(caller, actor, entry, projectId, started, () =>
+      this.forward(row, msg, headers, writes),
+    );
+    const failed = (answer.body as { error?: unknown; result?: { isError?: boolean } } | null) ?? null;
+    const status = failed?.error ? 'error' : failed?.result?.isError ? 'tool_error' : 'ok';
+    this.deps.ops.audit(caller, actor, entry, projectId, status, Date.now() - started);
+    return answer;
+  }
+
+  private rateCheck(caller: OpsCaller, actor: string, entry: AuditEntry, projectId: string | null): void {
     try {
       this.deps.ops.rateCheck(caller);
     } catch (err) {
       this.deps.ops.audit(caller, actor, entry, projectId, '429 rate_limited', 0);
       throw err;
     }
+  }
+
+  /** Runs `fn`; an error it throws is the call's outcome in the audit. */
+  private async audited<T>(
+    caller: OpsCaller,
+    actor: string,
+    entry: AuditEntry,
+    projectId: string | null,
+    started: number,
+    fn: () => Promise<T>,
+  ): Promise<T> {
     try {
-      const answer = await this.forward(row, msg, headers, writes);
-      const failed = (answer.body as { error?: unknown; result?: { isError?: boolean } } | null) ?? null;
-      const status = failed?.error ? 'error' : failed?.result?.isError ? 'tool_error' : 'ok';
-      this.deps.ops.audit(caller, actor, entry, projectId, status, Date.now() - started);
-      return answer;
+      return await fn();
     } catch (err) {
       const status = err instanceof HttpError ? `${err.statusCode} ${err.code}` : 'error';
       this.deps.ops.audit(caller, actor, entry, projectId, status, Date.now() - started);
@@ -372,9 +458,13 @@ export class IntegrationMcpProxy {
         ? await this.viaSidecar(row, server, cfg.auth.secret ?? null, msg, scrub)
         : await this.viaHttp(row, server, cfg.auth.secret ?? null, msg, headers, scrub);
     if (sent.raw === null) return { status: 202, body: null, session: sent.session };
-    let answer = JSON.parse(scrub(JSON.stringify(sent.raw))) as { result?: { tools?: unknown[] } } | null;
+    let answer = this.deps.integrations.scrubAnswer(sent.raw, cfg) as {
+      result?: { tools?: unknown[]; nextCursor?: unknown };
+    } | null;
     if (msg.method === 'tools/list' && answer?.result && Array.isArray(answer.result.tools)) {
       answer = { ...answer, result: { ...answer.result, tools: this.filterTools(row, answer.result.tools, writes) } };
+      // The whole list in one answer: nothing is left to ask for ({@link learnTools} reads several pages).
+      if (!msg.params?.cursor && !answer.result?.nextCursor) this.knownTools(row).complete = true;
     }
     const unlisted = msg.method ? UNLISTED[msg.method] : undefined;
     if (unlisted && answer?.result && toggleOf(row).tool_allowlist.length > 0) {
@@ -508,13 +598,12 @@ export class IntegrationMcpProxy {
 
   /** Remembers read-only tools; keeps the ones the caller may use. */
   private filterTools(row: IntegrationRow, tools: unknown[], writes: boolean): unknown[] {
-    const ro = this.readOnly.get(row.id) ?? new Set<string>();
+    const ro = this.knownTools(row).readOnly;
     for (const t of tools as { name?: unknown; annotations?: { readOnlyHint?: unknown } }[]) {
       if (typeof t.name !== 'string') continue;
       if (t.annotations?.readOnlyHint === true) ro.add(t.name);
       else ro.delete(t.name);
     }
-    this.readOnly.set(row.id, ro);
     return tools.filter((t) => {
       const name = (t as { name?: unknown }).name;
       return typeof name === 'string' && this.toolAllowed(row, name, writes);

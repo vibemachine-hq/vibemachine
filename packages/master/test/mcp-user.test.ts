@@ -10,6 +10,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { McpService, parseMcpImport } from '../src/mcp/index.js';
+import { Redactor } from '../src/redact.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
 import { randomBytes } from 'node:crypto';
@@ -23,13 +24,16 @@ beforeEach(async () => {
   db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
-  vault = new SecretVault({ repos: db.repos, key: randomBytes(32) });
+  // As in the real master: the vault's values are taken out of request bodies.
+  const redactor = new Redactor();
+  vault = new SecretVault({ repos: db.repos, key: randomBytes(32), redactor });
   app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: pino({ level: 'silent' }),
     db,
     tokens,
     vault,
+    redactor,
   });
 });
 afterEach(async () => {
@@ -247,6 +251,193 @@ describe('MCP import (task 136)', () => {
       replace: true,
     });
     expect(replaced.body.created).toEqual(['sentry', 'linear']);
+  });
+
+  describe('stored secrets (VM-2321)', () => {
+    const SECRET = 'MCP_TRACKER_TRACKER_TOKEN';
+    const snippet = (token: string, more: Record<string, unknown> = {}) =>
+      JSON.stringify({ mcpServers: { tracker: { command: 'tracker-mcp', env: { TRACKER_TOKEN: token } }, ...more } });
+    const docs = { docs: { command: 'docs-mcp', env: { DOCS_TOKEN: 'fake-docs-credential-0001' } } }; // secret-scan: allow (fake)
+    const load = async (text: string, opts: Record<string, unknown> = {}) => {
+      const res = await call<McpImportResult>('POST', '/mcp/import', { text, dry_run: false, ...opts });
+      expect(res.status, res.text).toBe(200);
+      return res.body;
+    };
+    const tokenOf = async (name: string) =>
+      Object.values((await call<McpServer>('GET', `/mcp/${name}`)).body.env ?? {})[0];
+
+    it('a skipped server keeps its credential and its projects, and is not listed as moving a secret', async () => {
+      const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' }).id;
+      await load(snippet('fake-real-credential-0001'), { project: 'shop' });
+      const again = await load(
+        snippet('YOUR_TRACKER_TOKEN', { ...docs, broken: { command: '', env: { A_TOKEN: 'x1' } } }),
+      );
+      expect(again.created).toEqual(['docs']);
+      expect(again.skipped.map((s) => s.name)).toEqual(['tracker', 'broken']);
+      expect(again.secrets).toEqual([{ server: 'docs', field: 'env.DOCS_TOKEN', secret: 'MCP_DOCS_DOCS_TOKEN' }]);
+      expect(vault.reveal(SECRET)).toBe('fake-real-credential-0001');
+      expect(vault.list().map((s) => [s.name, s.project_ids])).toEqual([
+        ['MCP_DOCS_DOCS_TOKEN', []],
+        [SECRET, [shop]],
+      ]);
+    });
+
+    it('replace rotates the secret the import created; it keeps its projects', async () => {
+      const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' }).id;
+      await load(snippet('fake-real-credential-0001'), { project: 'shop' });
+      const next = await load(snippet('fake-real-credential-0002'), { replace: true });
+      expect(next.secrets.map((s) => s.secret)).toEqual([SECRET]);
+      expect(vault.reveal(SECRET)).toBe('fake-real-credential-0002');
+      expect(vault.list().map((s) => [s.name, s.project_ids])).toEqual([[SECRET, [shop]]]);
+    });
+
+    it('a secret made by hand is never overwritten: preview and import name a new one', async () => {
+      const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' }).id;
+      vault.put({ name: SECRET, value: 'fake-made-by-hand-0001', project_ids: [shop] }); // secret-scan: allow (fake)
+      const text = snippet('fake-from-snippet-0001');
+      const preview = await load(text, { dry_run: true });
+      expect(preview.secrets.map((s) => s.secret)).toEqual([`${SECRET}_2`]);
+      expect(vault.list()).toHaveLength(1);
+      const done = await load(text);
+      expect({ servers: done.servers, secrets: done.secrets }).toEqual({
+        servers: preview.servers,
+        secrets: preview.secrets,
+      });
+      expect(await tokenOf('tracker')).toBe(`{{secret:${SECRET}_2}}`);
+      expect(vault.reveal(SECRET)).toBe('fake-made-by-hand-0001');
+      expect(vault.get(SECRET)!.project_ids).toEqual([shop]);
+      expect(vault.reveal(`${SECRET}_2`)).toBe('fake-from-snippet-0001');
+    });
+
+    it('two keys and two servers never share a new name; a server named twice counts once', async () => {
+      const text = JSON.stringify({
+        a: { url: 'https://a.example.com/mcp', headers: { 'X-Token': 'fake-a-1', X_Token: 'fake-a-2' } },
+        'a-x': { command: 'x', env: { TOKEN: 'fake-a-3' } },
+        A: { command: 'y' },
+      });
+      const preview = await load(text, { dry_run: true });
+      expect(preview.secrets.map((s) => s.secret)).toEqual(['MCP_A_X_TOKEN', 'MCP_A_X_TOKEN_2', 'MCP_A_X_TOKEN_3']);
+      expect(preview.skipped).toEqual([{ name: 'a', reason: 'named twice in the snippet (the first one counts)' }]);
+      const done = await load(text);
+      expect(done.secrets).toEqual(preview.secrets);
+      expect(done.secrets.map((s) => vault.reveal(s.secret))).toEqual(['fake-a-1', 'fake-a-2', 'fake-a-3']);
+    });
+
+    it('only the owner stores values: a global controller gets 403 and nothing is imported; without values it may', async () => {
+      const ctl = new TokenService({ repos: db.repos }).create({ scope: 'controller:global' }).secret;
+      const asCtl = async (text: string) => {
+        const auth = { authorization: `Bearer ${ctl}` };
+        const body = { text, dry_run: false };
+        const first = await call<{ error?: { details?: { inbox_item_id?: string } } }>(
+          'POST',
+          '/mcp/import',
+          body,
+          auth,
+        );
+        const id = first.body.error?.details?.inbox_item_id;
+        if (!id) return first.status;
+        await call('POST', `/inbox/${id}/answer`, { option: 'approve' });
+        return (await call('POST', '/mcp/import', body, { ...auth, 'x-vibem-confirm': id })).status;
+      };
+      const plain = { plain: { command: 'plain-mcp', env: { HOST: 'example.com' } } };
+      expect(await asCtl(JSON.stringify({ ...plain, ...docs }))).toBe(403);
+      expect(vault.list()).toEqual([]);
+      expect((await call('GET', '/mcp/plain')).status).toBe(404);
+      expect(await asCtl(JSON.stringify(plain))).toBe(200);
+      expect((await call('GET', '/mcp/plain')).status).toBe(200);
+    });
+  });
+
+  describe('values the vault already knows (VM-2870)', () => {
+    const KNOWN = 'fake-known-credential-0001'; // secret-scan: allow (fake)
+    const NAME = 'MCP_TRACKER_TRACKER_TOKEN';
+    const load = (servers: object | string, opts: object = {}, headers: Record<string, string> = {}) =>
+      call<McpImportResult>(
+        'POST',
+        '/mcp/import',
+        {
+          text: typeof servers === 'string' ? servers : JSON.stringify({ mcpServers: servers }),
+          dry_run: false,
+          ...opts,
+        },
+        headers,
+      );
+    const tracker = { tracker: { command: 'tracker-mcp', env: { TRACKER_TOKEN: KNOWN } } };
+
+    it('the same snippet again with replace keeps the credential', async () => {
+      expect((await load(tracker)).body.created).toEqual(['tracker']);
+      const again = await load(tracker, { replace: true });
+      expect(again.body.created).toEqual(['tracker']);
+      expect(again.text).not.toContain(KNOWN);
+      expect(vault.reveal(NAME)).toBe(KNOWN);
+      const toml = `[mcp_servers.docs]\nurl = "https://docs.example.com/mcp"\nhttp_headers = { X-Team = "${KNOWN}" }\n`;
+      expect((await load(toml)).body.secrets).toEqual([
+        { server: 'docs', field: 'headers.X-Team', secret: 'MCP_DOCS_X_TEAM' },
+      ]);
+      expect(vault.reveal('MCP_DOCS_X_TEAM')).toBe(KNOWN);
+    });
+
+    it('is a secret under any key, and nowhere else in the catalog or the answer', async () => {
+      vault.put({ name: 'OTHER', value: KNOWN, project_ids: [] });
+      const res = await load({
+        a: { command: 'a-mcp', env: { WORKSPACE: KNOWN } },
+        b: { type: 'http', url: `https://b.example.com/${KNOWN}` },
+        [`${KNOWN} x`]: { command: 'c' },
+        d: { type: KNOWN },
+        e: { command: 'e-mcp', env: { MIXED: '${HOST}/' + KNOWN } },
+      });
+      expect(res.text).not.toContain(KNOWN);
+      expect(res.body.created).toEqual(['a']);
+      expect(res.body.servers[0]).toMatchObject({ env: { WORKSPACE: '{{secret:MCP_A_WORKSPACE}}' } });
+      expect(vault.reveal('MCP_A_WORKSPACE')).toBe(KNOWN);
+      expect(res.body.skipped.map((s) => s.name)).toEqual(['[REDACTED] x', 'd', 'b', 'e']);
+      expect(res.body.skipped[3]!.reason).toMatch(/^env\.MIXED would hold \[REDACTED\]/);
+      expect((await call('GET', '/mcp')).text).not.toContain(KNOWN);
+    });
+
+    it('a server that would hold [REDACTED] in its url, args, command, tools or a key is skipped (VM-2903)', async () => {
+      vault.put({ name: 'OTHER', value: KNOWN, project_ids: [] });
+      const servers = {
+        url: { type: 'http', url: `https://mcp.example.com/${KNOWN}` },
+        args: { command: 'x', args: ['--key', KNOWN], env: { MIXED: '${HOST}/' + KNOWN } },
+        command: { command: `/opt/${KNOWN}/x` },
+        env: { command: 'x', env: { [KNOWN]: '1' } },
+        fine: { command: 'x', args: ['--stdio'] },
+      };
+      for (const dry_run of [true, false]) {
+        const res = await load(servers, { dry_run });
+        expect(res.text).not.toContain(KNOWN);
+        expect(res.body.servers.map((s) => s.name)).toEqual(['fine']);
+        const why = 'would hold [REDACTED]: a stored secret works only as an env or header value';
+        expect(res.body.skipped).toEqual([
+          { name: 'url', reason: `url ${why}` },
+          { name: 'args', reason: expect.stringMatching(/^env\.MIXED would hold .*; args would hold /) },
+          { name: 'command', reason: `command ${why}` },
+          { name: 'env', reason: `an env name ${why}` },
+        ]);
+      }
+      const toml = `[mcp_servers.tools]\ncommand = "x"\nenabled_tools = ["${KNOWN}"]\n`;
+      expect((await load(toml)).body.skipped[0]!.reason).toMatch(/^tool_allowlist would hold/);
+      expect((await call('GET', '/mcp')).text).not.toContain('[REDACTED]');
+    });
+
+    it('a snippet that does not parse does not quote it', async () => {
+      vault.put({ name: 'OTHER', value: KNOWN, project_ids: [] });
+      for (const text of [`{"mcpServers": ${KNOWN}}`, `[mcp_servers.x]\ncommand = ${KNOWN}\n`]) {
+        const res = await load(text);
+        expect(res.status).toBe(400);
+        expect(res.text).not.toContain(KNOWN.slice(0, 10));
+      }
+    });
+
+    it('a controller’s call shows and stores it nowhere', async () => {
+      vault.put({ name: 'OTHER', value: KNOWN, project_ids: [] });
+      const ctl = new TokenService({ repos: db.repos }).create({ scope: 'controller:global' }).secret;
+      const res = await load(tracker, {}, { authorization: `Bearer ${ctl}` });
+      expect(res.text).not.toContain(KNOWN);
+      expect(JSON.stringify(db.repos.inbox.list({}))).not.toContain(KNOWN);
+      expect(vault.list().map((s) => s.name)).toEqual(['OTHER']);
+    });
   });
 
   it('parses Codex config.toml blocks (env tables, env_vars, bearer token var, enabled_tools)', () => {

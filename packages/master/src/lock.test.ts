@@ -1,5 +1,6 @@
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MasterLock, MasterLockError } from './lock.js';
@@ -88,5 +89,63 @@ describe('single-master lock (task 179)', () => {
     const t = new Date(Date.now() - 60_000);
     await utimes(join(dir, 'master.lock'), t, t);
     await lock({ host: 'me' }).acquire();
+  });
+});
+
+// VM-2383 (found by VM-2222): after a power cut the lock stays, and when another process or thread has the old pid after
+// the boot, the master refused to start on every systemd restart although the lock had had no heartbeat for hours.
+describe('a lock left by a power cut whose pid another process has now (VM-2383)', () => {
+  /** Some unrelated daemon that has the old master's pid after the reboot. */
+  let other: ChildProcess;
+  beforeEach(() => {
+    other = spawn('sleep', ['60'], { stdio: 'ignore' });
+  });
+  afterEach(() => {
+    other.kill('SIGKILL');
+  });
+  const file = () => join(dir, 'master.lock');
+  /** A master start; its clock runs through the 35 s wait without sleeping. `beats`: the holder touches the lock. */
+  async function start(opts: { beats?: boolean; bootId?: string } = {}) {
+    let waited = 0;
+    const l = new MasterLock({
+      file: file(),
+      now: () => Date.now() + waited,
+      sleep: async (ms) => {
+        waited += ms;
+        const t = new Date(Date.now() + waited);
+        if (opts.beats) await utimes(file(), t, t);
+      },
+      ...(opts.bootId ? { bootId: opts.bootId } : {}),
+    });
+    locks.push(l);
+    return l.acquire().then(
+      () => 'started',
+      (e: Error) => e.message,
+    );
+  }
+  const left = (ageMs: number, more: object = {}) =>
+    writeLock({ pid: other.pid, host: hostname(), started_at: 'x', ...more }, ageMs);
+
+  it('is taken over: no heartbeat for two hours', async () => {
+    await left(2 * 3_600_000);
+    expect(await start()).toBe('started');
+  });
+
+  it('is taken over when it is from another boot, also by a wrong clock (a lock from the future)', async () => {
+    await left(-3_600_000, { boot_id: 'before' });
+    expect(await start({ bootId: 'after' })).toBe('started');
+    expect(JSON.parse(await readFile(file(), 'utf8'))).toMatchObject({ pid: process.pid, boot_id: 'after' });
+  });
+
+  it('a holder that beats is refused, whatever the first look says (a machine that just woke up)', async () => {
+    await left(0);
+    expect(await start({ beats: true })).toMatch(/another master is using this data/);
+    await left(2 * 3_600_000, { boot_id: 'before' });
+    expect(await start({ beats: true, bootId: 'after' })).toMatch(/another master is using this data/);
+  });
+
+  it('a holder of this boot that missed some beats is refused', async () => {
+    await left(120_000, { boot_id: 'now' });
+    expect(await start({ bootId: 'now' })).toMatch(/another master is using this data/);
   });
 });

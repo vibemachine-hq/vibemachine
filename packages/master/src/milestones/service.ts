@@ -84,10 +84,7 @@ export class MilestoneService {
     );
     if (fields.length === 0) return this.view(m);
     return this.atomic(() => {
-      const values = Object.fromEntries(fields.map((f) => [f, patch[f]]));
-      // New acceptance criteria need a new check.
-      if (fields.includes('acceptance') && m.checked) Object.assign(values, { checked: null });
-      const updated = this.repos.milestones.update(m.id, values) ?? m;
+      const updated = this.write(m, Object.fromEntries(fields.map((f) => [f, patch[f]])));
       this.opts.events?.publish({
         type: 'milestone.updated',
         project_id: m.project_id,
@@ -96,6 +93,41 @@ export class MilestoneService {
         data: { id: m.id, fields },
       });
       return this.view(this.refresh(updated.id, actor) ?? updated);
+    });
+  }
+
+  /** Stores changed fields; new acceptance criteria need a new check. */
+  private write(m: Milestone, values: Partial<Pick<Milestone, 'title' | 'acceptance' | 'order'>>): Milestone {
+    const recheck =
+      (m.checked || m.failed_check) &&
+      values.acceptance &&
+      JSON.stringify(values.acceptance) !== JSON.stringify(m.acceptance);
+    const cleared = recheck ? { checked: null, failed_check: null } : {};
+    return this.repos.milestones.update(m.id, { ...values, ...cleared }) ?? m;
+  }
+
+  /**
+   * Puts the fields of an earlier version back (history revert and undo) by the rules of an edit (VM-2408). `announced`
+   * gets the event's seq before the status is derived again.
+   */
+  restore(
+    m: Milestone,
+    values: Partial<Pick<Milestone, 'title' | 'acceptance' | 'order'>>,
+    actor: string,
+    why: string,
+    announced: (seq: number) => void,
+  ): void {
+    this.atomic(() => {
+      this.write(m, values);
+      const ev = this.opts.events?.publish({
+        type: 'milestone.updated',
+        project_id: m.project_id,
+        actor,
+        summary: `milestone ${m.key} ${why}`,
+        data: { id: m.id, fields: Object.keys(values), reverted: true },
+      });
+      if (ev) announced(ev.seq);
+      this.refresh(m.id, actor);
     });
   }
 
@@ -112,13 +144,14 @@ export class MilestoneService {
     });
   }
 
-  /** Records the result of an acceptance check: passed → `checked` set; failed → cleared (with the note). */
+  /** Records the result of an acceptance check: passed → `checked`, failed → `failed_check`; the other is cleared. */
   check(m: Milestone, input: MilestoneCheck, actor: string): MilestoneView {
     return this.atomic(() => {
-      const checked = input.passed
-        ? { at: new Date(this.now()).toISOString(), by: actor, note: input.note ?? null }
-        : null;
-      this.repos.milestones.update(m.id, { checked });
+      const result = { at: new Date(this.now()).toISOString(), by: actor, note: input.note ?? null };
+      this.repos.milestones.update(m.id, {
+        checked: input.passed ? result : null,
+        failed_check: input.passed ? null : result,
+      });
       this.opts.events?.publish({
         type: 'milestone.checked',
         project_id: m.project_id,
@@ -150,7 +183,7 @@ export class MilestoneService {
       summary:
         status === 'done'
           ? `milestone ${m.key} done: ${m.title}`
-          : `milestone ${m.key} reopened (${c.open} open task${c.open === 1 ? '' : 's'}${m.checked ? '' : ', acceptance not checked'})`,
+          : `milestone ${m.key} reopened (${c.open} open task${c.open === 1 ? '' : 's'}${m.checked ? '' : m.failed_check ? ', acceptance check failed' : ', acceptance not checked'})`,
       data: { id: m.id, key: m.key, progress: c },
     });
     return updated;

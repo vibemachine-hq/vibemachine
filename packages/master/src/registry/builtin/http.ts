@@ -119,7 +119,7 @@ async function serve(request: FastifyRequest, reply: FastifyReply, deps: Builtin
       case 'upload':
         return await upload(request, reply, deps.store, name, ref, url);
       case 'blob':
-        return await blob(request, reply, deps.store, name, ref);
+        return await blob(request, reply, deps.store, access, name, ref);
     }
   } catch (err) {
     body?.resume();
@@ -185,7 +185,9 @@ async function manifest(
     case 'GET':
     case 'HEAD': {
       const found = await store.manifest(name, ref);
-      if (!found) throw new RegistryError(404, 'MANIFEST_UNKNOWN', `manifest ${ref} not found in ${name}`);
+      if (!found || (asksToSkip(request, access, name) && !store.renewManifest(name, found.digest))) {
+        throw new RegistryError(404, 'MANIFEST_UNKNOWN', `manifest ${ref} not found in ${name}`);
+      }
       reply
         .headers(API_VERSION)
         .header('content-type', found.mediaType)
@@ -323,11 +325,25 @@ async function upload(
   }
 }
 
-async function blob(request: FastifyRequest, reply: FastifyReply, store: RegistryStore, name: string, digest: string) {
+/**
+ * Whether the request is a push asking what it can skip (VM-2444): Docker and BuildKit send a HEAD for each blob and
+ * manifest first. What they find is renewed, so that a garbage collection before their manifest arrives keeps it.
+ */
+const asksToSkip = (request: FastifyRequest, access: RegistryAccess, name: string): boolean =>
+  request.method === 'HEAD' && access.can(name, 'push');
+
+async function blob(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  store: RegistryStore,
+  access: RegistryAccess,
+  name: string,
+  digest: string,
+) {
   switch (request.method) {
     case 'GET':
     case 'HEAD': {
-      const size = await store.blobSize(name, digest);
+      const size = await store.blobSize(name, digest, { renewed: asksToSkip(request, access, name) });
       if (size === null) throw new RegistryError(404, 'BLOB_UNKNOWN', `blob ${digest} not found in ${name}`);
       reply
         .headers(API_VERSION)

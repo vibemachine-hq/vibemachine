@@ -345,6 +345,49 @@ describe('MetricsCollector (task 31)', () => {
     await c.collect();
     expect(calls).toBe(2);
   });
+
+  it('keeps the last report when a measurement fails and logs it once until one succeeds (VM-2433)', async () => {
+    let t = Date.parse('2026-11-25T10:00:00Z');
+    let fail = false;
+    const logs: string[] = [];
+    const c = new MetricsCollector({
+      probe: fakeProbe({ files: {} }),
+      now: () => t,
+      diskEveryMs: 60_000,
+      log: (m) => logs.push(m),
+      diskUsage: () =>
+        fail
+          ? Promise.reject(new Error('measuring /d/cache took longer than 1800 s'))
+          : Promise.resolve({
+              measured_at: 'first',
+              images_mb: 1,
+              caches_mb: 2,
+              workspaces_mb: 3,
+              total_mb: 6,
+              runs: { R1: 3 },
+            }),
+    });
+    const beat = async () => {
+      t += 61_000;
+      await c.collect();
+      await c.diskSettled();
+      return c.collect();
+    };
+    await beat();
+    fail = true;
+    await beat();
+    const hb = await beat();
+    expect(hb.disk_usage?.total_mb).toBe(6);
+    expect(hb.run_disk_mb).toEqual({ R1: 3 });
+    expect(logs).toEqual([
+      'disk usage not measured (the one of first stays): measuring /d/cache took longer than 1800 s',
+    ]);
+    fail = false;
+    await beat();
+    fail = true;
+    await beat();
+    expect(logs).toHaveLength(2);
+  });
 });
 
 describe('memory PSI (VM-1317)', () => {

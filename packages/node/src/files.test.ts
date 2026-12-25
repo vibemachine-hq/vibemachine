@@ -1,11 +1,11 @@
 // Node file browser (task 167): tree/read/search/diff at a ref of the node's browse copy and in a live worktree.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import type { FilesDiff, FilesRead, FilesRequest, FilesSearch, FilesTree } from '@vibem/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FileBrowser, sniff } from './files.js';
+import { FileBrowser, hostGitBytes, sniff } from './files.js';
 
 let root: string;
 let src: string;
@@ -202,6 +202,44 @@ describe('FileBrowser in a live worktree', () => {
     expect(s.matches).toEqual([{ path: 'notes.txt', line: 1, text: 'scratch tax notes' }]);
   });
 
+  it('names outside ASCII come as they are in the patch and the search hits (VM-2810, VM-2484)', async () => {
+    const name = 'довга папка/файл № 1.md';
+    mkdirSync(join(ws, 'довга папка'));
+    writeFileSync(join(ws, name), 'cyrillic needle\n');
+    git(ws, 'add', '-N', '--', name);
+    const d = (await browser().handle(live({ op: 'diff' }))) as FilesDiff;
+    expect(d.files).toContainEqual({ path: name, status: 'A', additions: 1, deletions: 0 });
+    expect(d.patch).toContain(`diff --git a/${name} b/${name}\n`);
+    const s = (await browser().handle(live({ op: 'search', query: 'cyrillic needle' }))) as FilesSearch;
+    expect(s.matches).toEqual([{ path: name, line: 1, text: 'cyrillic needle' }]);
+    git(ws, 'rm', '-q', '-r', '-f', '--', 'довга папка');
+  });
+
+  it('a search hit names a file that opens, whatever its name (VM-2484)', async () => {
+    const names = ['Übersicht.md', 'a "b"\t:7:c\\d.md', 'two\nlines.md'];
+    for (const n of names) writeFileSync(join(ws, n), 'first\nodd needle: 2:3\n');
+    git(ws, 'add', '-A');
+    git(ws, 'commit', '-q', '-m', 'odd names');
+    git(ws, 'push', '-q', 'origin', 'HEAD:refs/heads/odd');
+    git(join(root, 'nodews', 'shop', 'browse', 'app.git'), 'fetch', '-q', 'origin');
+    try {
+      for (const source of [{ session: SESSION }, { ref: 'odd' }]) {
+        const s = (await browser().handle(ref({ op: 'search', query: 'odd needle', source }))) as FilesSearch;
+        expect(s.truncated).toBe(false);
+        expect(s.matches.map((m) => m.path).sort()).toEqual([...names].sort());
+        for (const m of s.matches) {
+          expect(m).toMatchObject({ line: 2, text: 'odd needle: 2:3' });
+          const file = (await browser().handle(ref({ op: 'read', path: m.path, source }))) as FilesRead;
+          expect(file.content).toContain('odd needle');
+        }
+      }
+    } finally {
+      git(ws, 'reset', '-q', '--mixed', mainSha);
+      for (const n of names) rmSync(join(ws, n));
+      git(src, 'branch', '-q', '-D', 'odd');
+    }
+  });
+
   it('diff vs the session base includes uncommitted and untracked changes', async () => {
     const d = (await browser().handle(live({ op: 'diff' }))) as FilesDiff;
     expect(d).toMatchObject({ base: mainSha, head: 'worktree' });
@@ -216,6 +254,54 @@ describe('FileBrowser in a live worktree', () => {
     await expect(browser().handle(ref({ source: { session: '01M8000000000000000000GONE' } }))).rejects.toMatchObject({
       code: 'not_found',
     });
+  });
+});
+
+describe('a git that did not finish (VM-2484)', () => {
+  /** Runs `fn` with a `git` first in PATH that runs `script` and then the real git. */
+  async function withGit<T>(script: string, fn: () => Promise<T>): Promise<T> {
+    const path = process.env.PATH!;
+    const bin = mkdtempSync(join(root, 'bin-'));
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script}\nPATH='${path}' exec git "$@"\n`);
+    chmodSync(join(bin, 'git'), 0o755);
+    process.env.PATH = `${bin}${delimiter}${path}`;
+    try {
+      return await fn();
+    } finally {
+      process.env.PATH = path;
+    }
+  }
+  /** As the kernel does when memory is short. */
+  const killed = (sub: string) => `for a in "$@"; do [ "$a" = ${sub} ] && kill -KILL $$; done`;
+
+  it.each([
+    ['grep', live({ op: 'search', query: 'tax' })],
+    ['ls-files', live({})],
+    ['diff', live({ op: 'diff' })],
+    // Their refusal is an answer (unknown ref, no such file, no common history); a killed git is none.
+    ['rev-parse', ref({})],
+    ['rev-parse', live({ op: 'diff', base: 'main' })],
+    ['cat-file', ref({ op: 'read', path: 'README.md' })],
+    ['merge-base', ref({ op: 'diff', source: { ref: 'feature' }, base: 'main' })],
+  ])('killed git %s: an error with the reason, no empty answer', async (sub, req) => {
+    await withGit(killed(sub), () =>
+      expect(browser().handle(req)).rejects.toMatchObject({
+        code: 'git_failed',
+        message: expect.stringContaining('SIGKILL') as string,
+      }),
+    );
+  });
+
+  it('a git that cannot start is an error', async () => {
+    await expect(hostGitBytes(['status'], join(root, 'gone'))).rejects.toMatchObject({
+      code: 'git_failed',
+      message: expect.stringContaining('could not start') as string,
+    });
+  });
+
+  it('output over the size limit is cut, not refused', async () => {
+    const out = await withGit('exec head -c 70000000 /dev/zero', () => hostGitBytes(['ls-files'], root));
+    expect(out.length).toBe(64 * 1024 * 1024);
   });
 });
 

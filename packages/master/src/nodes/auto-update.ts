@@ -7,7 +7,15 @@
  * build has none — VibeMachine images are never built on nodes (VM-1581). Pure: the caller passes the master's build
  * and the node's hello. Applying an update is part B (VM-439) and the trigger part C (VM-440).
  */
-import { JOB_TERMINAL, nodeSetting, publishedImage, type Job, type Node, type NodeAutoUpdate } from '@vibem/shared';
+import {
+  JOB_TERMINAL,
+  PROTOCOL_VERSION,
+  nodeSetting,
+  publishedImage,
+  type Job,
+  type Node,
+  type NodeAutoUpdate,
+} from '@vibem/shared';
 
 export interface MasterBuild {
   version: string;
@@ -51,12 +59,22 @@ export interface AutoUpdateInput {
   node: Pick<Node, 'arch' | 'vibem_version' | 'settings'>;
   /** Connected with a hello; `commit` from it (null = unknown: built from sources or an older node). */
   live: { commit: string | null } | null;
+  /** Not connected because the master refused its protocol ({@link refusedForProtocol}); `commit` from that hello. */
+  refused?: { proto: number; commit: string | null } | null;
   master: MasterBuild;
 }
 
-export function autoUpdateState({ node, live, master }: AutoUpdateInput): NodeAutoUpdate {
+/**
+ * The mismatch of a node that is out of service only for its protocol (VM-2320): the `node.update` job reaches it on its
+ * next connect. Null for a node someone else cordoned: that cordon keeps its reason, and the node stays as it is.
+ */
+export function refusedForProtocol<T>(node: Pick<Node, 'status' | 'cordon_reason'>, mismatch: T | null): T | null {
+  return node.status === 'cordoned' && node.cordon_reason === 'protocol_mismatch' ? mismatch : null;
+}
+
+export function autoUpdateState({ node, live, refused, master }: AutoUpdateInput): NodeAutoUpdate {
   const channel = nodeSetting(node.settings ?? {}, 'maintenance.auto_update');
-  const current = { version: node.vibem_version, commit: live?.commit ?? null };
+  const current = { version: node.vibem_version, commit: (live ?? refused)?.commit ?? null };
   const none = (reason: string): NodeAutoUpdate => ({
     channel,
     current,
@@ -88,7 +106,14 @@ export function autoUpdateState({ node, live, master }: AutoUpdateInput): NodeAu
     update_available,
     reason,
   });
-  if (!live) return at('not connected', false);
+  if (!live && !refused) return at('not connected', false);
+  // Only the `node.update` job of `follow_master` reaches a refused node (VM-2320); the others need a connection.
+  if (!live && channel !== 'follow_master') {
+    return at(
+      `refused for its protocol ${refused!.proto} (the master speaks ${PROTOCOL_VERSION}): update it by hand`,
+      false,
+    );
+  }
   // The commit is the build: a nightly master's version is not the one its nodes report (VM-1616).
   if (current.commit && sameCommit(current.commit, target.commit)) return at('up to date', false);
   const from = current.commit ? `${current.version} (${short(current.commit)})` : `${current.version} (build unknown)`;

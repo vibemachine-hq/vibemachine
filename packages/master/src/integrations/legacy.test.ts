@@ -206,6 +206,21 @@ describe('integrations migration (VM-819)', () => {
     r.gitProviders.rename('hub', 'github');
     r.events.append({ type: 'git_provider.renamed', actor: 'owner', data: { from: 'hub', name: 'github' } });
     const hubId = r.integrations.byName('hub')!.id;
+    const git = (integration: string) => ({
+      name: integration,
+      target: { git: { action: 'check_ci', integration, ref: 'main' } },
+    });
+    const pipeline = r.pipelines.create({
+      project_id: null,
+      name: 'ci',
+      created_by: 'owner',
+      triggers: [],
+      rules: {},
+      vars: {},
+      secrets: [],
+      rollback_steps: [],
+      steps: [git('hub'), git('gitea-lab')],
+    } as never);
     r.accounts.delete(r.accounts.getByName('max-1')!.id);
     r.gitProviders.setDefault('gitea-lab');
     const report = syncLegacyIntegrations(db);
@@ -217,6 +232,7 @@ describe('integrations migration (VM-819)', () => {
       settings: { note: 'kept' },
     });
     expect(r.integrations.byName('github')!.id).toBe(hubId);
+    expect(r.pipelines.get(pipeline.id)!.steps.map((s) => s.target.git?.integration)).toEqual(['github', 'gitea-lab']);
     expect(roles(db).repo_host).toBe('gitea-lab');
     expect(roles(db).notify).toEqual(['webpush']); // channels unchanged: the owner's role stays
     // Removed by the owner: not recreated while the legacy record is unchanged.

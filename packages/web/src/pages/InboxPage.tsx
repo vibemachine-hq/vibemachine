@@ -10,19 +10,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Account,
-  InboxBulkResult,
   InboxItem,
   MessageAttachment,
   InboxStatus,
+  InboxTaskRef,
   InboxType,
   Node,
   Project,
+  PipelineRunDetail,
   UiMode,
-  Urgency,
 } from '@vibem/shared';
 import {
   CONTROLLER_REQUEST_CAUSE_LABELS,
   CONTROLLER_REQUEST_CAUSES,
+  hideMarkers,
   type ControllerRequestCause,
 } from '@vibem/shared/light';
 import {
@@ -45,45 +46,56 @@ import {
 } from 'lucide-react';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { ReportBody } from './inbox/ReportBody.js';
-import { SHEET_LABEL, SHEET_ROW, Sheet } from '../ui/Sheet.js';
+import { SHEET_FIELD, SHEET_LABEL, SHEET_ROW, Sheet } from '../ui/Sheet.js';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useLiveSearchParams } from '../ui/searchParams.js';
-import { GlossaryTerm } from '../ui/Glossary.js';
-import { api, ApiError, errorMessage } from '../lib/api.js';
+import { glossaryDescription } from '../ui/Glossary.js';
+import { api, ApiError, errorMessage, isNotFound } from '../lib/api.js';
 import { listInboxAll, type InboxList } from '../lib/inbox.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { Markdown } from '../transcript/markdown.js';
-import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
+import { ago, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
 import { DayDivider } from '../ui/DayDivider.js';
-import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
-import { ExpertOnly, OnDemand, useKitMode, usePlain } from '../ui/simple.js';
-import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
+import { shortcutKey } from '../ui/shortcutKey.js';
+import { Card, Chip, EmptyState, Note, SCROLL_FADE, StatusPill, toneVar, QueryLoadError } from '../ui/kit.js';
+import { OnDemand, useKitMode } from '../ui/simple.js';
+import { ROW, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, EntityLink, type EntityRef } from '../ui/EntityLink.js';
 import { useAllProjects, useProjects } from '../ui/projects.js';
 import { useComposerKeys } from '../ui/composerKeys.js';
+import { afterSend } from '../ui/drafts.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Segmented } from './controls.js';
 import { SkipMasterRelease } from './settings/MasterUpdateCard.js';
-import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
+import { hasTested, OwnerCheckAnswer, OwnerChecklist, ownerCheckParts, TestedBox } from './OwnerCheck.js';
 import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
 import { UiShots } from './board/UiShots.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
-import { FyiBundle, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
-import { cardControls, DOUBLE_KEY_MS, ignoresKey, isNegativeOption, needsDoubleKey } from './inbox/answers.js';
+import { FyiBundle, isLone, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
+import {
+  cardControls,
+  DOUBLE_KEY_MS,
+  ignoresKey,
+  isNegativeOption,
+  needsDoubleKey,
+  recommendedOf,
+} from './inbox/answers.js';
 import { ReasonDialog, type ReasonSend } from './inbox/ReasonDialog.js';
+import { ownerCheckTask } from './inbox/reasons.js';
 import { BulkBar, GroupSelectBox, SelectBox, useSelection } from './inbox/BulkBar.js';
 import { DiscussPanel, SuggestionStrip } from './inbox/DiscussPanel.js';
 import { controllerName, type SuggestionView } from './inbox/discuss.js';
-import { AnsweredRow, CardAnswers, UndoToast } from './inbox/CardAnswers.js';
+import { AnsweredRow, DefaultMark, RecommendedMark, UndoToast, useCardOutOfView } from './inbox/CardAnswers.js';
+import { edgeTone, healthOutcome, ItemCard, Pills, untilText, type ProjectInfo } from './inbox/ItemCard.js';
 import { swipeActions, type SwipeAction } from './inbox/swipe.js';
 import { SwipeRow } from './inbox/SwipeRow.js';
 import { useHeldAnswers, type HeldAnswer, type HeldAnswers } from './inbox/pending.js';
-import { useHeldBulk } from './inbox/bulk-pending.js';
+import { useHeldBulk, type BulkOutcome } from './inbox/bulk-pending.js';
 import {
   COLLAPSED_STORAGE,
   fyiAck,
@@ -181,104 +193,21 @@ export function optionLetter(index: number): string {
   return index >= 0 && index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
 }
 
-/** Colour of the type pill: approvals and blocked orange, questions/decisions blue, proposals yellow, limits red. */
-export function typeTone(type: InboxType): Tone {
-  switch (type) {
-    case 'approval':
-    case 'blocked':
-    case 'owner_task':
-      return 'ac';
-    // Updates (task VM-486), the morning digest (task VM-200) and notices (task VM-882) are calm information, never
-    // red: failures are `health` items.
-    case 'question':
-    case 'decision':
-    case 'update':
-    case 'digest':
-    case 'report':
-    case 'notice':
-      return 'blue';
-    case 'proposal':
-      return 'yellow';
-    case 'limit':
-    case 'health':
-      return 'red';
-    default:
-      return 'gray';
-  }
-}
-
-/** Colour of the card's left edge: urgent items red, else the type colour. */
-export function edgeTone(type: InboxType, urgency: Urgency): Tone {
-  return urgency === 'urgent' ? 'red' : typeTone(type);
-}
-
-export function typeLabel(type: InboxType): string {
-  // Health items (task VM-125) read as "System health".
-  if (type === 'health') return 'system health';
-  // `vibem assume` items (task VM-97) read as "agent decision".
-  if (type === 'assumption') return 'agent decision';
-  // The updates digest and the summary of automatic updates (task VM-486).
-  if (type === 'update') return 'updates';
-  // The morning digest item (task VM-200).
-  if (type === 'digest') return 'morning digest';
-  // The weekly project report (task VM-1778).
-  if (type === 'report') return 'weekly report';
-  return type.replace(/_/g, ' ');
-}
-
 /**
- * How a system health item's episode ended (task VM-145): the "Recovered after <duration>" line the health helper
- * appends when the check passes again, or the owner's mute while it lasts. Null for other items and open episodes.
- */
-export type HealthOutcome =
-  | { kind: 'recovered'; after: string }
-  | { kind: 'muted'; until: string }
-  | { kind: 'acknowledged'; by: string }
-  | { kind: 'expired' };
-export function healthOutcome(
-  item: Pick<InboxItem, 'type' | 'status' | 'context' | 'muted_until'> & Partial<Pick<InboxItem, 'answer'>>,
-  now = Date.now(),
-): HealthOutcome | null {
-  if (item.type !== 'health') return null;
-  // "Got it" (task VM-447): acknowledged by the owner (its quiet period is not a mute); one-shot items expire.
-  if (item.status === 'resolved' && item.answer?.option === 'acknowledged') {
-    return { kind: 'acknowledged', by: item.answer.by };
-  }
-  if (item.status === 'resolved' && item.answer?.option === 'expired') return { kind: 'expired' };
-  if (item.muted_until && Date.parse(item.muted_until) > now) return { kind: 'muted', until: item.muted_until };
-  if (item.status === 'open') return null;
-  const all = [...item.context.matchAll(/(?:^|\n)Recovered after ([^:.\n]+)/g)];
-  const after = all.at(-1)?.[1]?.trim();
-  return after ? { kind: 'recovered', after } : null;
-}
-
-/** When a mute ends: the time today, else `3 Dec, 14:05`. */
-export function untilText(iso: string, now = Date.now()): string {
-  if (sameDay(iso, new Date(now).toISOString())) return clock(iso);
-  return new Date(iso).toLocaleString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
-}
-
-/**
- * The words before an item's auto-resolve time (VM-612): "default applies at 11:57" today, "default applies 4 Dec,
- * 11:57" on another day (the time itself is `untilText`, as on agent decisions: a bare clock read as already past).
+ * The words before an item's auto-resolve time (VM-612): "auto-answers at 11:57" today, "auto-answers 4 Dec, 11:57" on
+ * another day (the time itself is `untilText`, as on agent decisions: a bare clock read as already past). The closed
+ * card's foot line says it the same way (VM-2759); an item without options closes itself.
  */
 export function autoResolveLead(
   type: InboxItem['type'],
   iso: string,
   now = Date.now(),
   mode: UiMode = 'expert',
+  hasDefault = true,
 ): string {
   const at = sameDay(iso, new Date(now).toISOString()) ? 'at ' : '';
-  // Simple mode (VM-2202): plain words, "OK'd automatically …", "Suggested answer is used at …".
-  if (mode === 'simple') return type === 'assumption' ? `OK'd automatically ${at}` : `Suggested answer is used ${at}`;
-  if (type === 'assumption') return 'confirms itself ';
-  return `default applies ${at}`;
+  if (type === 'assumption') return mode === 'simple' ? `OK'd automatically ${at}` : 'confirms itself ';
+  return hasDefault ? `auto-answers ${at}` : `resolves itself ${at}`;
 }
 
 /** Self-test checks with one reading per object (`account.<id>`, `tls.<name>`; doctor/checks.ts). */
@@ -372,7 +301,8 @@ export function answerDestination(
   }
   if (item.blocking && tasks > 0) return `Your answer unblocks the ${linked}; the next run gets it with the task.`;
   if (item.default_option && tasks > 0) {
-    return `The agent assumed the default for the ${linked}. Answering with the default resolves it; any other answer creates a "Revisit assumption" task.`;
+    const label = item.options?.find((o) => o.key === item.default_option)?.label;
+    return `The agent went on with ${label ? `"${label}"` : 'the default'} for the ${linked}. That answer resolves it; any other creates a "Revisit assumption" task.`;
   }
   if (item.run_id) return 'Your answer goes back to the run that asked.';
   return item.project_id
@@ -528,7 +458,21 @@ function useInboxMutations() {
 }
 
 /** "Got it" on a health item, and "Got it for all N like this" when its check family has more open items (VM-447). */
-function GotIt({ item, similar, mutations }: { item: InboxItem; similar: InboxItem[]; mutations: Mutations }) {
+function GotIt({
+  item,
+  similar,
+  mutations,
+  primary = false,
+  children,
+}: {
+  item: InboxItem;
+  similar: InboxItem[];
+  mutations: Mutations;
+  /** The opened card's main action (VM-2759). */
+  primary?: boolean;
+  /** More actions in the same row. */
+  children?: ReactNode;
+}) {
   const { ack } = mutations;
   const pending = ack.isPending && ack.variables?.includes(item.id) === true;
   const others = similar.filter((i) => i.id !== item.id);
@@ -539,11 +483,16 @@ function GotIt({ item, similar, mutations }: { item: InboxItem; similar: InboxIt
           type="button"
           disabled={pending}
           onClick={() => ack.mutate([item.id])}
-          // Secondary, as on the Dashboard (VM-624): orange is for the one primary action, not every health row.
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s1 px-3 text-[13px] font-semibold text-tx hover:bg-s2 disabled:opacity-50 max-md:h-11 max-md:flex-1 max-md:justify-center"
+          // Secondary in lists, as on the Dashboard (VM-624): orange is for the one primary action, not every health row.
+          className={`inline-flex items-center gap-1.5 rounded-md border px-3 text-[13px] font-semibold disabled:opacity-50 max-md:justify-center ${
+            primary
+              ? 'h-8 border-ac bg-ac text-ac-tx hover:bg-ac2 max-md:h-12 max-md:w-full'
+              : 'h-8 border-bd bg-s1 text-tx hover:bg-s2 max-md:h-11 max-md:flex-1'
+          }`}
         >
           <Check size={14} aria-hidden /> {pending ? 'Acknowledging…' : 'Got it'}
         </button>
+        {children}
         {others.length ? (
           <button
             type="button"
@@ -842,6 +791,17 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   // Type chip counts: the loaded items of the view (Needs me / FYI) and the other filters.
   const typeCount = (t: InboxType) =>
     view === 'open' && known ? loaded.filter((i) => i.type === t && passes(i, { ...f, type: null })).length : undefined;
+  // A chip shows when it has items or is chosen (VM-2760). Answered and Archive load the chosen type only, or a first
+  // page: there the other chips stay.
+  const typeShown = (t: InboxType) =>
+    t === type ||
+    (known &&
+      (view === 'open'
+        ? (typeCount(t) ?? 0) > 0
+        : type !== null || hasMore || loaded.some((i) => i.type === t && passes(i, f))));
+  const shownTypes = typesOf(show)
+    .map((set_) => set_.filter(typeShown))
+    .filter((set_) => set_.length > 0);
   // New items wait while the pointer is over the list and fade in (VM-691).
   const live = useLiveList(
     list.data ? loaded.filter((i) => passes(i, f)) : undefined,
@@ -881,7 +841,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   const selectable = view === 'open' ? items.filter((i) => i.status === 'open') : [];
   const selection = useSelection(selectable.map((i) => i.id));
   // A confirmed bulk action is held for its undo window (VM-1055); its result arrives afterwards.
-  const [bulkResult, setBulkResult] = useState<InboxBulkResult | null>(null);
+  const [bulkResult, setBulkResult] = useState<BulkOutcome | null>(null);
   const bulk = useHeldBulk((r) => {
     setBulkResult(r);
     // What failed is selected again for Retry.
@@ -892,6 +852,8 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   /** Undo / Retry of a card's answered row: its single answer, or its place in the held bulk batch. */
   const answersOf = (id: string): HeldAnswers =>
     answers.held.has(id) ? answers : { ...answers, undo: bulk.undoItem, retry: bulk.retry };
+  // The card carries its Undo; the toast is for a card out of view, and for a held bulk batch (VM-2760).
+  const answeredOutOfView = useCardOutOfView(answers.latest?.id ?? null);
   const openIds = (list: readonly InboxItem[]) => list.filter((i) => i.status === 'open').map((i) => i.id);
   useSelectKey(selection, view === 'open');
   const filtered =
@@ -899,7 +861,10 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   const bundling = show === 'all' && view === 'open';
   // Phones (VM-1631, design VM-1598 §4): one toolbar row (Needs me · FYI · All + Filters); the rest in a sheet.
   const phone = useMediaQuery(PHONE_QUERY);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  // The phone's sheet and simple mode's desktop row open on their own: an open row is no reason for the sheet to pop up
+  // when the mode or the width changes (VM-2504).
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [filterRow, setFilterRow] = useState(false);
   // Simple mode (VM-2202): no type chips, header counts or Select; sort and status sit behind the Filter button at
   // every width (a sheet on phones, a row under the toolbar on desktops).
   const simple = useKitMode() === 'simple';
@@ -965,11 +930,13 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     );
   };
 
-  const card = (item: InboxItem) =>
+  /** `lone`: the only item of its task, the card names the task itself (VM-2760). */
+  const card = (item: InboxItem, lone = false) =>
     item.id === selectedId ? (
       <ExpandedCard
         key={item.id}
         item={item}
+        lone={lone}
         projectName={projectName}
         projectInfo={(id) => projectInfo(id, item.project)}
         onClose={() => set('item', null)}
@@ -982,6 +949,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         key={item.id}
         item={item}
         selected={false}
+        task={lone ? (item.tasks?.[0] ?? null) : null}
         onSelect={() => set('item', item.id)}
         held={heldOf(item.id)}
         focused={focused === item.id}
@@ -1014,23 +982,31 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         {...(view === 'open' ? { onLongPress: () => selection.toggle(item.id) } : {})}
       />
     );
-  // In selection mode each open card gets its checkbox (task VM-933).
-  const pickable = (item: InboxItem) =>
-    selection.selecting && item.status === 'open' ? (
-      <div key={item.id} className="flex min-w-0 items-start gap-1" data-testid="bulk-row">
-        <SelectBox
-          state={selection.selected.has(item.id) ? 'all' : 'none'}
-          label={`Select ${item.title}`}
-          onChange={() => selection.toggle(item.id)}
-        />
-        <div className="min-w-0 flex-1">{card(item)}</div>
+  // In selection mode each open card gets its checkbox (task VM-933). The wrappers are there without it too: a card that
+  // remounts loses the note typed in it, and the finger lifted after the long press opens it (VM-2911).
+  const pickable = (item: InboxItem, lone = false) => {
+    if (item.status !== 'open') return card(item, lone);
+    const picking = selection.selecting;
+    return (
+      <div
+        key={item.id}
+        className={picking ? 'flex min-w-0 items-start gap-1' : 'min-w-0'}
+        {...(picking ? { 'data-testid': 'bulk-row' } : {})}
+      >
+        {picking ? (
+          <SelectBox
+            state={selection.selected.has(item.id) ? 'all' : 'none'}
+            label={`Select ${item.title}`}
+            onChange={() => selection.toggle(item.id)}
+          />
+        ) : null}
+        <div className="min-w-0 flex-1">{card(item, lone)}</div>
       </div>
-    ) : (
-      card(item)
     );
-  const cards = (list: readonly InboxItem[]) =>
+  };
+  const cards = (list: readonly InboxItem[], lone = false) =>
     groupRows(list).map((row) => {
-      if (row.kind === 'item') return pickable(row.item);
+      if (row.kind === 'item') return pickable(row.item, lone);
       // Related questions of one run (task VM-927): one head, each question its own card.
       const first = row.items[0] as InboxItem;
       return (
@@ -1042,7 +1018,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           {...questionGroupProject(projectInfo(first.project_id, first.project))}
           items={row.items}
         >
-          {row.items.map(pickable)}
+          {row.items.map((i) => pickable(i, lone))}
         </QuestionGroup>
       );
     });
@@ -1105,7 +1081,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   );
   const typeChips = (
     <>
-      {typesOf(show).map((set_, i) => (
+      {shownTypes.map((set_, i) => (
         <Fragment key={i}>
           {i > 0 ? <span className="mx-1 h-5 w-px shrink-0 bg-bd" aria-hidden /> : null}
           {set_.map((t) => (
@@ -1118,8 +1094,12 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               {t === 'report' ? (
                 <CalendarRange size={13} aria-hidden="true" style={{ color: toneVar('blue') }} />
               ) : null}
-              <span className="whitespace-nowrap">
-                {t === 'owner_task' ? <GlossaryTerm term="owner check">Owner checks</GlossaryTerm> : typeChipLabel(t)}
+              {/* The chip is one button: the term's explanation is its tooltip, not a hint button inside it (VM-2678). */}
+              <span
+                className="whitespace-nowrap"
+                title={t === 'owner_task' ? glossaryDescription('owner check') : undefined}
+              >
+                {typeChipLabel(t)}
               </span>
             </Chip>
           ))}
@@ -1128,71 +1108,85 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     </>
   );
 
+  // Nothing open and nothing filtered (VM-2742): no counts, views, project, sort or types. The status stays: it is the
+  // way to the answered and archived items.
+  const blank = known && items.length === 0 && view === 'open' && !filtered;
+
   return (
     // `w-full`: inside the project page's flex column (task VM-1027) an auto-margin item would shrink to its content
     // (up to 1240 px, wider than a phone) instead of filling the column.
     <div data-inbox-page className="mx-auto flex w-full max-w-[1240px] min-w-0 flex-col gap-3">
       {/* Phones: the counts live in the toolbar and Select in the Filters sheet; the head stays only for what it alone
-          carries (the stale pill, the project inbox's OK all). */}
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:hidden max-md:has-[[data-keep]]:flex">
-        <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2 max-md:hidden" aria-live="polite">
-          {simple ? null : !known ? (
-            <span data-testid="count-unknown">{list.isError ? 'Could not load the inbox' : 'Loading the inbox…'}</span>
-          ) : view === 'open' ? (
-            <>
-              <span data-testid="count-needs" title={TO_ANSWER_HINT}>
-                <span className="font-mono text-[20px] font-semibold" style={{ color: toneVar('ac') }}>
-                  {counts.needs}
+          carries (the project inbox's OK all, the count of Answered / Archive); stale items are in the sheet (VM-2760). */}
+      {blank ? null : (
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:hidden max-md:has-[[data-keep]]:flex">
+          <p
+            // Answered and Archive say so on phones too: their status select is in the sheet.
+            className={`flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2 ${view === 'open' ? 'max-md:hidden' : ''}`}
+            aria-live="polite"
+            {...(view === 'open' ? {} : { 'data-keep': '' })}
+          >
+            {simple && view === 'open' ? null : !known ? (
+              <span data-testid="count-unknown">
+                {list.isError ? 'Could not load the inbox' : 'Loading the inbox…'}
+              </span>
+            ) : view === 'open' ? (
+              <>
+                <span data-testid="count-needs" title={TO_ANSWER_HINT}>
+                  <span className="font-mono text-[20px] font-semibold" style={{ color: toneVar('ac') }}>
+                    {counts.needs}
+                  </span>
+                  {' to answer'}
                 </span>
-                {' to answer'}
-              </span>
-              <span data-testid="count-fyi">
-                <span className="font-mono text-[20px] font-semibold text-tx">{counts.fyi}</span>
-                {' FYI'}
-              </span>
-              <span data-testid="count-urgent">
-                <span
-                  className="font-mono text-[20px] font-semibold"
-                  style={{ color: counts.urgent ? toneVar('red') : undefined }}
-                >
-                  {counts.urgent}
+                <span data-testid="count-fyi">
+                  <span className="font-mono text-[20px] font-semibold text-tx">{counts.fyi}</span>
+                  {' FYI'}
                 </span>
-                {' urgent'}
+                <span data-testid="count-urgent">
+                  <span
+                    className="font-mono text-[20px] font-semibold"
+                    style={{ color: counts.urgent ? toneVar('red') : undefined }}
+                  >
+                    {counts.urgent}
+                  </span>
+                  {' urgent'}
+                </span>
+              </>
+            ) : (
+              <span>
+                <span className="font-mono text-[20px] font-semibold text-tx">{`${loaded.length}${hasMore ? '+' : ''}`}</span>
+                {` ${INBOX_VIEWS[view].counter}`}
               </span>
-            </>
-          ) : (
-            <span>
-              <span className="font-mono text-[20px] font-semibold text-tx">{`${loaded.length}${hasMore ? '+' : ''}`}</span>
-              {` ${INBOX_VIEWS[view].counter}`}
-            </span>
-          )}
-        </p>
-        <span className="flex flex-wrap items-center gap-2">
-          {stale > 0 ? (
-            <span data-keep>
-              <StalePill count={stale} project={project} mutations={mutations} />
-            </span>
-          ) : null}
-          {selectable.length && !selection.selecting && !simple ? (
-            <span className="max-md:hidden">
-              <Button onClick={selection.start} title="Select cards for a bulk action (x on a focused card)">
-                <ListChecks size={14} aria-hidden /> Select
-              </Button>
-            </span>
-          ) : null}
-          {single ? (
-            <OkAllKeep>
-              {okAllButton(
-                single.tasks.flatMap((t) => t.fyi),
-                (n) => `OK all ${n} FYI`,
-              )}
-            </OkAllKeep>
-          ) : null}
-        </span>
-      </header>
+            )}
+          </p>
+          <span className="flex flex-wrap items-center gap-2">
+            {stale > 0 && !phone ? <StalePill count={stale} project={project} mutations={mutations} /> : null}
+            {selectable.length && !selection.selecting && !simple ? (
+              <span className="max-md:hidden">
+                <Button onClick={selection.start} title="Select cards for a bulk action (x on a focused card)">
+                  <ListChecks size={14} aria-hidden /> Select
+                </Button>
+              </span>
+            ) : null}
+            {single ? (
+              <OkAllKeep>
+                {okAllButton(
+                  single.tasks.flatMap((t) => t.fyi),
+                  (n) => `OK all ${n} FYI`,
+                )}
+              </OkAllKeep>
+            ) : null}
+          </span>
+        </header>
+      )}
 
       {/* Toolbar (design VM-928 `InboxToolbar`): view, project, sort, status, then the type chips of the view. */}
-      {phone ? (
+      {blank ? (
+        <div className="flex items-center justify-end gap-2" role="group" aria-label="Inbox filters">
+          <span className="text-[12px] text-tx3">Status</span>
+          {statusSelect}
+        </div>
+      ) : phone ? (
         <div className="flex min-w-0 items-center gap-2" role="group" aria-label="Inbox filters">
           <div className="min-w-0 flex-1">
             <Segmented
@@ -1209,7 +1203,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
             type="button"
             aria-haspopup="dialog"
             aria-label={filterCount ? `Filter and sort (${filterCount} on)` : 'Filter and sort'}
-            onClick={() => setFiltersOpen(true)}
+            onClick={() => setSheetOpen(true)}
             className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2"
           >
             <SlidersHorizontal size={16} aria-hidden="true" />
@@ -1238,12 +1232,12 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               {scope ? null : projectSelect}
               <button
                 type="button"
-                aria-expanded={filtersOpen}
+                aria-expanded={filterRow}
                 aria-controls="inbox-filter-row"
                 aria-label={sortStatusCount ? `Filter and sort (${sortStatusCount} on)` : 'Filter and sort'}
-                onClick={() => setFiltersOpen((o) => !o)}
+                onClick={() => setFilterRow((o) => !o)}
                 className={`relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 ${
-                  filtersOpen ? 'border-tx3 bg-s2 text-tx' : 'border-bd text-tx2'
+                  filterRow ? 'border-tx3 bg-s2 text-tx' : 'border-bd text-tx2'
                 }`}
               >
                 <SlidersHorizontal size={14} aria-hidden="true" /> Filter
@@ -1255,7 +1249,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               </button>
             </div>
           </div>
-          {filtersOpen ? (
+          {filterRow ? (
             <div
               id="inbox-filter-row"
               className="flex min-w-0 flex-wrap items-center justify-end gap-2"
@@ -1289,16 +1283,18 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               {statusSelect}
             </div>
           </div>
-          <div
-            className={`flex min-w-0 items-center gap-1.5 md:flex-wrap max-md:overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}
-            role="group"
-            aria-label="Types"
-          >
-            {typeChips}
-          </div>
+          {shownTypes.length ? (
+            <div
+              className={`flex min-w-0 items-center gap-1.5 md:flex-wrap max-md:overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}
+              role="group"
+              aria-label="Types"
+            >
+              {typeChips}
+            </div>
+          ) : null}
         </>
       )}
-      {filtersOpen && (phone || !simple) ? (
+      {phone && sheetOpen ? (
         <Sheet
           title="Filter and sort"
           label="Filter and sort"
@@ -1307,7 +1303,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               Reset
             </button>
           }
-          onClose={() => setFiltersOpen(false)}
+          onClose={() => setSheetOpen(false)}
         >
           <div className="flex flex-col gap-3 px-4 pb-3">
             {scope ? null : (
@@ -1320,7 +1316,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               <span className={SHEET_FIELD}>Status</span>
               {statusSelect}
             </div>
-            {simple ? null : (
+            {simple || !shownTypes.length ? null : (
               <div className="flex flex-col gap-1">
                 <span className={SHEET_FIELD}>Type</span>
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Types">
@@ -1332,6 +1328,12 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               <span className={SHEET_FIELD}>Sort</span>
               {sortSelect}
             </div>
+            {stale > 0 ? (
+              <div className="flex flex-col gap-1">
+                <span className={SHEET_FIELD}>Nobody needs them any more</span>
+                <StalePill count={stale} project={project} mutations={mutations} />
+              </div>
+            ) : null}
           </div>
           {selectable.length && !selection.selecting && !simple ? (
             <>
@@ -1340,7 +1342,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                 type="button"
                 className={SHEET_ROW}
                 onClick={() => {
-                  setFiltersOpen(false);
+                  setSheetOpen(false);
                   selection.start();
                 }}
               >
@@ -1352,8 +1354,9 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         </Sheet>
       ) : null}
 
-      {/* The filter line (design VM-928 artboard 02): what is filtered, each removable, and Clear filters. */}
-      {filtered || view !== 'open' ? (
+      {/* The filter line (design VM-928 artboard 02): what is filtered, each removable, and Clear filters. The status is
+          not in it: its select says it (VM-2760). */}
+      {filtered ? (
         <div
           className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-tx3"
           role="group"
@@ -1377,11 +1380,6 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                 ? 'Platform'
                 : ((projects.data ?? []).find((p) => p.slug === projectFilter || p.id === projectFilter)?.name ??
                   projectFilter)}
-            </FilterTag>
-          ) : null}
-          {view !== 'open' ? (
-            <FilterTag label="Clear the status filter" onClick={() => set('status', null)}>
-              {INBOX_VIEWS[view].label}
             </FilterTag>
           ) : null}
           {focus ? (
@@ -1413,7 +1411,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           <span className="min-w-0 break-words">Your filters hide this card; it is shown anyway.</span>
           <button
             type="button"
-            className="font-semibold text-ac hover:underline max-md:min-h-11"
+            className="font-semibold text-blue hover:underline max-md:min-h-11"
             onClick={() =>
               setParams(
                 (prev) => {
@@ -1450,18 +1448,9 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
             </Card>
           ) : list.isError ? (
             <Card>
-              <Note tone="red">
-                Could not load the inbox: {errorMessage(list.error)}{' '}
-                <button
-                  type="button"
-                  className="font-semibold text-ac hover:underline"
-                  onClick={() => void list.refetch()}
-                >
-                  Retry
-                </button>
-              </Note>
+              <QueryLoadError what="the inbox" q={list} />
             </Card>
-          ) : items.length === 0 && view === 'open' && !filtered ? (
+          ) : blank ? (
             <EmptyState
               title={
                 scope ? `${scope.name} needs nothing from you right now` : 'Agents need nothing from you right now'
@@ -1529,7 +1518,8 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                       open={phone || pg === single || open}
                       onToggle={() => flip(pg.key, open)}
                       check={
-                        selection.selecting ? (
+                        // One box per card, a group's only for a real group (VM-2760).
+                        selection.selecting && ids.length > 1 ? (
                           <GroupSelectBox
                             ids={openIds(pg.tasks.flatMap((t) => [...t.needs, ...t.fyi]))}
                             selected={selection.selected}
@@ -1556,7 +1546,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                             key={tg.key}
                             group={tg}
                             platform={pg.projectId === null}
-                            line={phone ? name : null}
+                            flat={phone}
                             open={tOpen}
                             onToggle={() => flip(tg.key, tOpen)}
                             check={
@@ -1570,8 +1560,8 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                               ) : null
                             }
                           >
-                            {cards(tg.needs)}
-                            {cards(loose)}
+                            {cards(tg.needs, isLone(tg))}
+                            {cards(loose, isLone(tg))}
                             {bundled.length > 1 ? (
                               <>
                                 <FyiBundle
@@ -1591,7 +1581,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                                 {shown ? cards(bundled) : null}
                               </>
                             ) : (
-                              cards(bundled)
+                              cards(bundled, isLone(tg))
                             )}
                           </TaskGroupView>
                         );
@@ -1627,7 +1617,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
       </div>
       {/* A held bulk batch (VM-1055) takes the toast; single answers come back once it is sent or undone. */}
       <UndoToast
-        held={bulk.toast ?? answers.latest}
+        held={bulk.toast ?? (answeredOutOfView ? answers.latest : null)}
         onUndo={(id) => (id === 'bulk' ? bulk.undo() : answers.undo(id))}
         onRetry={(id) => (id === 'bulk' ? bulk.retry() : answers.retry(id))}
         onDismiss={(id) => (id === 'bulk' ? bulk.dismiss() : answers.dismiss(id))}
@@ -1656,7 +1646,7 @@ function useSelectKey(selection: ReturnType<typeof useSelection>, enabled: boole
         ref.current.stop();
         return;
       }
-      if (e.key.toLowerCase() !== 'x') return;
+      if (shortcutKey(e) !== 'x') return;
       const card = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>('[data-inbox-card]');
       const id = card?.getAttribute('data-inbox-card');
       if (!id) return;
@@ -1682,7 +1672,7 @@ function useInboxKeys(answers: HeldAnswers) {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || ignoresKey(e)) return;
-      const key = e.key.toLowerCase();
+      const key = shortcutKey(e);
       if (key === 'u') {
         const latest = undoRef.current.latest;
         if (latest) {
@@ -1745,8 +1735,6 @@ function useInboxKeys(answers: HeldAnswers) {
 }
 
 /** A removable filter tag of the filter line. */
-/** A field label inside the Filters sheet's padded body (the sheet's group label without its own padding). */
-const SHEET_FIELD = 'text-[11px] font-semibold tracking-[0.06em] text-tx3 uppercase';
 
 /** The project inbox's OK all in the head; marked so the head stays on phones (`data-keep`) only when it shows. */
 function OkAllKeep({ children }: { children: ReactNode }) {
@@ -1801,6 +1789,7 @@ export function typeChipLabel(t: InboxType): string {
 /** The selected card, expanded in place (design VM-928: no detail pane; deep links open it in its group). */
 function ExpandedCard({
   item,
+  lone,
   projectName,
   projectInfo,
   onClose,
@@ -1809,6 +1798,8 @@ function ExpandedCard({
   onDiscuss,
 }: {
   item: InboxItem;
+  /** No row above names the item's task (VM-2760). */
+  lone: boolean;
   projectName: (id: string | null, ref?: InboxItem['project']) => string;
   projectInfo: (id: string | null) => ProjectInfo | null;
   onClose: () => void;
@@ -1826,6 +1817,7 @@ function ExpandedCard({
       <InboxDetail
         id={item.id}
         fallback={item}
+        lone={lone}
         projectName={(id) => projectName(id, item.project)}
         projectInfo={projectInfo}
         onBack={onClose}
@@ -1839,112 +1831,9 @@ function ExpandedCard({
 
 // ── List card ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function Pills({
-  item,
-  project,
-  projectLink = null,
-}: {
-  item: InboxItem;
-  project?: string;
-  /** The project's page (VM-2160): the expanded card only; a list card's pills sit inside its open button. */
-  projectLink?: ProjectInfo | null;
-}) {
-  const outcome = healthOutcome(item);
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-tx3">
-      <Pill tone={typeTone(item.type)}>
-        {item.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
-        {item.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
-        {item.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
-        {item.type === 'report' ? <CalendarRange size={12} aria-hidden="true" /> : null}
-        {typeLabel(item.type)}
-      </Pill>
-      {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
-      {item.urgency === 'low' ? (
-        <ExpertOnly>
-          <Pill tone="gray">low</Pill>
-        </ExpertOnly>
-      ) : null}
-      {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
-      {item.status === 'open' && item.stale_reason ? (
-        <Pill tone="gray" title={`Stale: ${item.stale_reason}`}>
-          stale
-        </Pill>
-      ) : null}
-      {item.status === 'open' && item.handled_by ? (
-        <Pill
-          tone="tx2"
-          title="The Controller is doing this check (inbox.owner_checks: controller first); it comes back to you only if it needs you"
-        >
-          with the Controller
-        </Pill>
-      ) : null}
-      {outcome?.kind === 'recovered' ? (
-        <Pill tone="green" title="The check passed again and the item resolved itself">
-          {`recovered after ${outcome.after}`}
-        </Pill>
-      ) : outcome?.kind === 'acknowledged' ? (
-        <Pill tone="tx2" title="You resolved it with Got it; the check stays quiet until it recovers (at most 24 h)">
-          <Check size={12} aria-hidden="true" />
-          {`acknowledged by ${outcome.by}`}
-        </Pill>
-      ) : outcome?.kind === 'expired' ? (
-        <Pill tone="gray" title="A one-shot report nobody answered: resolved after 7 days">
-          expired
-        </Pill>
-      ) : outcome?.kind === 'muted' ? (
-        <Pill tone="gray" title={`Muted until ${fullTime(outcome.until)}`}>
-          <BellOff size={12} aria-hidden="true" />
-          {`muted until ${untilText(outcome.until)}`}
-        </Pill>
-      ) : item.status !== 'open' ? (
-        <Pill tone="tx2">{item.status}</Pill>
-      ) : null}
-      {(item.tasks?.length ?? 0) > 1 ? (
-        <span
-          className="rounded border border-bd px-1 font-mono text-[11px] text-tx2"
-          title={item
-            .tasks!.slice(1)
-            .map((t) => `${t.key} ${t.title}`)
-            .join('\n')}
-        >
-          {`+${item.tasks!.length - 1} task${item.tasks!.length > 2 ? 's' : ''}`}
-        </span>
-      ) : null}
-      <span className="flex min-w-0 flex-1 basis-32 items-center gap-1 md:justify-end">
-        {project ? (
-          <>
-            {projectLink ? (
-              <EntityLink
-                to={{ kind: 'project', slug: projectLink.slug, internal: projectLink.internal }}
-                exists={projectLink.exists}
-                className={`min-w-0 break-words [overflow-wrap:anywhere] ${ENTITY_HIT}`}
-                title={project}
-              >
-                {project}
-              </EntityLink>
-            ) : (
-              <span className="min-w-0 truncate" title={project}>
-                {project}
-              </span>
-            )}
-            <span aria-hidden>·</span>
-          </>
-        ) : null}
-        <time
-          dateTime={item.created_at}
-          title={new Date(item.created_at).toLocaleString()}
-          className="shrink-0 font-mono whitespace-nowrap"
-        >
-          {ago(item.created_at)}
-        </time>
-      </span>
-    </div>
-  );
-}
-
 function InboxCard({
   item,
+  task = null,
   selected,
   onSelect,
   held = null,
@@ -1963,6 +1852,8 @@ function InboxCard({
   selecting = false,
 }: {
   item: InboxItem;
+  /** The card's first line (VM-2760): the task it is about, when no row above names it. */
+  task?: InboxTaskRef | null;
   selected: boolean;
   onSelect: () => void;
   /** Phone (VM-935): a long press selects the card for bulk actions. */
@@ -1991,10 +1882,10 @@ function InboxCard({
   const infoActions = item.type === 'node' && item.status === 'open';
   // One-click answer controls on the card (task VM-930); the option line stays for items answered expanded.
   const answerable = !!onAnswer && cardControls(item).layout !== 'none';
-  // Simple mode (VM-2202): an FYI card's option line ("Read [default]") and a digest's reference chips are left out;
-  // the card opens on click and the open digest shows its chips.
+  // A closed digest or report is its title and Open (VM-2760): the open card shows the items it names and its options.
+  const digest = item.type === 'digest' || item.type === 'report';
+  // Simple mode (VM-2202): an FYI card's option line ("Read [default]") and the reference chips are left out.
   const simple = useKitMode() === 'simple';
-  const plain = usePlain();
   // Phone gestures (VM-935): swipe right = recommended / OK / Got it, left = the reason sheet of the negative option.
   const swipe = onAnswer ? swipeActions(item) : { right: null, left: null };
   const [reasonKey, setReasonKey] = useState<string | null>(null);
@@ -2016,7 +1907,12 @@ function InboxCard({
             : { background: 'color-mix(in srgb, var(--green) 6%, var(--s1))' }
         }
       >
-        <AnsweredRow held={held} onUndo={() => answers.undo(item.id)} onRetry={() => answers.retry(item.id)} />
+        <AnsweredRow
+          held={held}
+          task={task?.key ?? null}
+          onUndo={() => answers.undo(item.id)}
+          onRetry={() => answers.retry(item.id)}
+        />
       </article>
     );
   }
@@ -2027,103 +1923,135 @@ function InboxCard({
       onLongPress={item.status === 'open' && onLongPress ? onLongPress : null}
       disabled={selecting}
     >
-      <article
-        {...rowProps()}
-        id={`inbox-item-${item.id}`}
-        data-inbox-card={item.id}
-        {...(needsDoubleKey(item) ? { 'data-double-key': '' } : {})}
-        className={`${ROW} ${fresh ? 'vm-fade-in' : ''} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
-          selected ? 'border-tx3 bg-s2' : 'border-bd'
-        }${item.status === 'open' && item.stale_reason ? ' border-dashed' : ''}${
-          focused || discussing ? ' ring-2 ring-[var(--ac)] ring-offset-1 ring-offset-[var(--bg)]' : ''
-        } relative`}
-        style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
-      >
-        {onDiscuss ? (
-          // Discuss with the controller beside the list (task VM-932, key `c`).
-          <button
-            type="button"
-            data-discuss=""
-            aria-label="Discuss this card"
-            title="Discuss with the controller (c)"
-            aria-pressed={discussing}
-            onClick={onDiscuss}
-            className={`absolute top-1.5 right-1.5 z-[1] grid size-8 place-items-center rounded-md hover:bg-s3 hover:text-tx max-md:size-11 ${
-              discussing ? 'text-ac' : 'text-tx3'
-            }`}
-          >
-            <MessageSquare size={15} aria-hidden />
-          </button>
-        ) : null}
-        <RowButton
-          onClick={onSelect}
-          aria-current={selected ? 'true' : undefined}
-          className={`flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-start hover:bg-s2 max-md:min-h-12 ${
-            onDiscuss ? 'pr-11 max-md:pr-14' : ''
-          }`}
-        >
-          <Pills item={item} />
-          <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
-          {item.status === 'open' && item.stale_reason ? (
-            <span className="text-[12px] break-words text-tx3" data-testid="stale-reason">
-              {`Stale: ${item.stale_reason}`}
-            </span>
-          ) : null}
-          {item.refs?.length && !simple ? <RefChips refs={item.refs} /> : null}
-          {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
-          {item.options.length > 0 && !infoActions && !answerable && !(simple && isFyi(item.type)) ? (
-            <span data-testid="option-line" className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
-              {item.options.map((o, i) => (
-                <span key={o.key} className="min-w-0 break-words">
-                  {/* A lone option needs no letter ("A OK" read like a typo, task 349). */}
-                  {item.options.length > 1 ? <span className="font-mono text-tx3">{optionLetter(i)} </span> : null}
-                  {o.label}
-                  {o.key === item.default_option ? (
-                    <span className="ml-1 rounded border border-ac px-1 text-[10px] font-bold text-ac">
-                      {plain('default')}
-                    </span>
-                  ) : null}
-                  {o.key === item.recommended_option ? <RecommendedBadge /> : null}
+      <ItemCard
+        item={item}
+        frame={{
+          ...rowProps(),
+          id: `inbox-item-${item.id}`,
+          'data-inbox-card': item.id,
+          ...(needsDoubleKey(item) ? { 'data-double-key': '' } : {}),
+          className: `${ROW} ${fresh ? 'vm-fade-in' : ''} ${selected ? 'border-tx3 bg-s2' : 'border-bd bg-s1'}${
+            item.status === 'open' && item.stale_reason ? ' border-dashed' : ''
+          }${focused || discussing ? ' ring-2 ring-[var(--ac)] ring-offset-1 ring-offset-[var(--bg)]' : ''}`,
+        }}
+        onOpen={onSelect}
+        current={selected}
+        cornerRoom={onDiscuss ? 'pr-11 max-md:pr-14' : ''}
+        corner={
+          onDiscuss ? (
+            // Discuss with the controller beside the list (task VM-932, key `c`).
+            <button
+              type="button"
+              data-discuss=""
+              aria-label="Discuss this card"
+              title="Discuss with the controller (c)"
+              aria-pressed={discussing}
+              onClick={onDiscuss}
+              className={`absolute top-1.5 right-1.5 z-[1] grid size-8 place-items-center rounded-md hover:bg-s3 hover:text-tx max-md:size-11 ${
+                discussing ? 'text-ac' : 'text-tx3'
+              }`}
+            >
+              <MessageSquare size={15} aria-hidden />
+            </button>
+          ) : null
+        }
+        pills={
+          task ? (
+            <span className="flex w-full min-w-0 flex-col gap-1.5 @min-[640px]:flex-row @min-[640px]:items-center @min-[640px]:gap-3">
+              <span
+                className="flex min-w-0 items-center gap-2 text-[12px] text-tx2 @min-[640px]:flex-1"
+                data-testid="card-task"
+              >
+                <span className="shrink-0 font-mono">{task.key}</span>
+                {/* An owner check's title is the task's own (VM-2813): the key is enough here. */}
+                {ownerCheckTask(item) ? null : (
+                  <span className="min-w-0 truncate" title={task.title}>
+                    {task.title}
+                  </span>
+                )}
+                <span className="shrink-0">
+                  <StatusPill status={task.status} />
                 </span>
-              ))}
+              </span>
+              <span className="min-w-0 @min-[640px]:shrink-0">
+                <Pills item={item} beside />
+              </span>
             </span>
-          ) : null}
-        </RowButton>
-        {isUpdateDigest(item) ? (
-          <div className="px-3 pb-2.5">
-            <UpdateAll />
-          </div>
+          ) : (
+            <Pills item={item} />
+          )
+        }
+        actions={
+          <>
+            {digest ? (
+              <div className="px-3 pb-2.5">
+                <button
+                  type="button"
+                  onClick={onSelect}
+                  className="inline-flex h-8 items-center rounded-md border border-bd bg-s1 px-3 text-[13px] hover:bg-s2 max-md:h-11 max-md:w-full max-md:justify-center"
+                >
+                  Open
+                </button>
+              </div>
+            ) : null}
+            {isUpdateDigest(item) ? (
+              <div className="px-3 pb-2.5">
+                <UpdateAll />
+              </div>
+            ) : null}
+            {isMasterUpdateItem(item) ? (
+              <div className="px-3 pb-2.5">
+                <SkipMasterRelease />
+              </div>
+            ) : null}
+            {item.type === 'health' && item.status === 'open' ? (
+              <div className="px-3 pb-2.5" data-testid="got-it">
+                <GotIt item={item} similar={similar} mutations={mutations} />
+              </div>
+            ) : null}
+            {infoActions ? (
+              <div className="px-3 pb-2.5" data-testid="info-actions">
+                <InfoActions item={item} mutations={mutations} />
+              </div>
+            ) : null}
+            {onApplySuggestion && onDiscuss ? (
+              <SuggestionStrip item={item} name={controller} onApply={onApplySuggestion} onOpen={onDiscuss} />
+            ) : null}
+          </>
+        }
+        answers={
+          answerable
+            ? {
+                focused,
+                armed,
+                onAnswer,
+                onWords: onSelect,
+                reasonRequest: reasonKey,
+                onReasonClosed: () => setReasonKey(null),
+              }
+            : undefined
+        }
+      >
+        {item.status === 'open' && item.stale_reason ? (
+          <span className="text-[12px] break-words text-tx3" data-testid="stale-reason">
+            {`Stale: ${item.stale_reason}`}
+          </span>
         ) : null}
-        {isMasterUpdateItem(item) ? (
-          <div className="px-3 pb-2.5">
-            <SkipMasterRelease />
-          </div>
+        {item.refs?.length && !simple && !digest ? <RefChips refs={item.refs} /> : null}
+        {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
+        {item.options.length > 0 && !infoActions && !answerable && !digest && !(simple && isFyi(item.type)) ? (
+          <span data-testid="option-line" className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
+            {item.options.map((o, i) => (
+              <span key={o.key} className="min-w-0 break-words">
+                {/* A lone option needs no letter ("A OK" read like a typo, task 349). */}
+                {item.options.length > 1 ? <span className="font-mono text-tx3">{optionLetter(i)} </span> : null}
+                {o.label}
+                <OptionMark item={item} option={o.key} />
+              </span>
+            ))}
+          </span>
         ) : null}
-        {item.type === 'health' && item.status === 'open' ? (
-          <div className="px-3 pb-2.5" data-testid="got-it">
-            <GotIt item={item} similar={similar} mutations={mutations} />
-          </div>
-        ) : null}
-        {infoActions ? (
-          <div className="px-3 pb-2.5" data-testid="info-actions">
-            <InfoActions item={item} mutations={mutations} />
-          </div>
-        ) : null}
-        {onApplySuggestion && onDiscuss ? (
-          <SuggestionStrip item={item} name={controller} onApply={onApplySuggestion} onOpen={onDiscuss} />
-        ) : null}
-        {answerable && onAnswer ? (
-          <CardAnswers
-            item={item}
-            focused={focused}
-            armed={armed}
-            onAnswer={onAnswer}
-            onWords={onSelect}
-            reasonRequest={reasonKey}
-            onReasonClosed={() => setReasonKey(null)}
-          />
-        ) : null}
-      </article>
+      </ItemCard>
     </SwipeRow>
   );
 }
@@ -2162,7 +2090,7 @@ function RefChips({ refs }: { refs: NonNullable<InboxItem['refs']> }) {
 function StalePill({ count, project, mutations }: { count: number; project: string | null; mutations: Mutations }) {
   const clear = mutations.clearStale;
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px]" data-testid="stale-pill">
+    <div className="flex flex-wrap items-center gap-2 text-[12px]" data-testid="stale-pill">
       <span
         className="inline-flex h-7 items-center gap-1.5 rounded-full border border-dashed border-tx3 px-2.5 text-tx2 max-md:h-11 max-md:px-3.5"
         title="Items nobody needs any more: their tasks are done or cancelled, the run that asked ended, or the same question was answered elsewhere"
@@ -2172,7 +2100,7 @@ function StalePill({ count, project, mutations }: { count: number; project: stri
           type="button"
           disabled={clear.isPending}
           onClick={() => clear.mutate(project)}
-          className="ml-1 font-semibold text-ac hover:underline disabled:opacity-60"
+          className="ml-1 font-semibold text-blue hover:underline disabled:opacity-60"
         >
           {clear.isPending ? 'Clearing…' : 'Clear'}
         </button>
@@ -2186,19 +2114,26 @@ function StalePill({ count, project, mutations }: { count: number; project: stri
   );
 }
 
-/** The asker's recommended option (task VM-927; the full card look is VM-930's). */
-function RecommendedBadge() {
-  return (
-    <span
-      className="ml-1 shrink-0 rounded bg-ac px-1 text-[10px] font-bold whitespace-nowrap text-ac-tx"
-      title="The agent recommends this option"
-    >
-      ★ recommended
-    </span>
-  );
-}
-
 // ── Option buttons ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** "Recommended" on the recommended option, "default" on another one that applies when nobody answers (VM-2759). */
+function OptionMark({ item, option }: { item: InboxItem; option: string }) {
+  const recommended = recommendedOf(item);
+  if (option === recommended) {
+    return (
+      <>
+        {' '}
+        <RecommendedMark />
+      </>
+    );
+  }
+  return option === item.default_option ? (
+    <>
+      {' '}
+      <DefaultMark />
+    </>
+  ) : null;
+}
 
 function OptionButtons({
   item,
@@ -2212,11 +2147,10 @@ function OptionButtons({
   disabled?: boolean;
 }) {
   const approval = item.type === 'approval';
-  const plain = usePlain();
   return (
     <div className={approval ? 'grid grid-cols-2 gap-2' : 'flex flex-col gap-2'} role="group" aria-label="Options">
       {item.options.map((o, i) => {
-        const isDefault = o.key === item.default_option;
+        const recommended = o.key === recommendedOf(item);
         const primary = approval && isPrimaryOption(item, o.key);
         const picked = selected === o.key;
         return (
@@ -2231,7 +2165,7 @@ function OptionButtons({
                 ? 'justify-center border-ac bg-ac font-semibold text-ac-tx hover:bg-ac2'
                 : picked
                   ? 'border-tx3 bg-s3'
-                  : isDefault
+                  : recommended
                     ? 'border-ac bg-s2 hover:bg-s3'
                     : 'border-bd bg-s2 hover:bg-s3'
             }${approval && !primary ? ' justify-center' : ''}`}
@@ -2247,19 +2181,16 @@ function OptionButtons({
               </>
             ) : (
               <>
-                <span className="grid size-6 shrink-0 place-items-center rounded bg-s3 font-mono text-[12px] font-semibold">
-                  {optionLetter(i)}
-                </span>
+                {item.options.length > 1 ? (
+                  <span className="grid size-6 shrink-0 place-items-center rounded bg-s3 font-mono text-[12px] font-semibold">
+                    {optionLetter(i)}
+                  </span>
+                ) : null}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="font-medium break-words">{o.label}</span>
                   {o.description ? <span className="text-[12px] break-words text-tx2">{o.description}</span> : null}
                 </span>
-                {isDefault ? (
-                  <span className="shrink-0 rounded border border-ac px-1 text-[10px] font-bold text-ac">
-                    {plain('default')}
-                  </span>
-                ) : null}
-                {o.key === item.recommended_option ? <RecommendedBadge /> : null}
+                <OptionMark item={item} option={o.key} />
               </>
             )}
           </button>
@@ -2274,6 +2205,7 @@ function OptionButtons({
 function InboxDetail({
   id,
   fallback,
+  lone,
   projectName,
   projectInfo,
   onBack,
@@ -2283,6 +2215,7 @@ function InboxDetail({
 }: {
   id: string;
   fallback: InboxItem | undefined;
+  lone: boolean;
   projectName: (id: string | null) => string;
   projectInfo: (id: string | null) => ProjectInfo | null;
   onBack: () => void;
@@ -2311,7 +2244,7 @@ function InboxDetail({
     return (
       <div className="relative">
         {back}
-        <Card>{q.isError ? <Note tone="red">{errorMessage(q.error)}</Note> : <Note>Loading the item…</Note>}</Card>
+        <Card>{q.isError ? <QueryLoadError what="the item" q={q} /> : <Note>Loading the item…</Note>}</Card>
       </div>
     );
   }
@@ -2321,6 +2254,7 @@ function InboxDetail({
       <DetailCard
         key={item.id}
         item={item}
+        lone={lone}
         project={projectName(item.project_id)}
         info={projectInfo(item.project_id)}
         mutations={mutations}
@@ -2331,9 +2265,6 @@ function InboxDetail({
   );
 }
 
-/** An item's project as a link target (VM-2160): slug, the internal project, deleted = `exists: false`. */
-type ProjectInfo = { slug: string; internal: boolean; exists: boolean };
-
 /** QuestionGroup's project link props (VM-2160). */
 function questionGroupProject(info: ProjectInfo | null) {
   return info ? { slug: info.slug, internal: info.internal, projectExists: info.exists } : {};
@@ -2343,6 +2274,47 @@ function questionGroupProject(info: ProjectInfo | null) {
 function runRef(info: ProjectInfo | null, id: string): EntityRef | null {
   if (!info) return null;
   return { kind: 'run', project: info.slug, id, ...(info.internal ? { mode: 'controller' } : {}) };
+}
+
+/** The pipeline run an approval card waits for (`dedup_key` `pipeline-run:<id>`, VM-2727); null on other items. */
+export function pipelineRunOf(item: Pick<InboxItem, 'gate' | 'dedup_key'>): string | null {
+  const m = item.gate === 'pipeline' ? /^pipeline-run:([0-9A-HJKMNP-TV-Z]{26})$/.exec(item.dedup_key ?? '') : null;
+  return m ? m[1]! : null;
+}
+
+/** The pipeline and the run of an approval card as links; a run that is gone is plain text. */
+function PipelineOfCard({ runId, item, info }: { runId: string; item: InboxItem; info: ProjectInfo | null }) {
+  // The same cache entry as the run's page (`runKey` in pipelines/PipelineRuns.tsx).
+  const run = useQuery({
+    queryKey: ['pipelines', 'run', runId],
+    queryFn: async () => (await api.ops.getPipelineRun({ params: { id: runId } })) as PipelineRunDetail,
+  });
+  // The master titles the card `Run pipeline <name>?`: the name until (or without) the run.
+  const name = run.data?.pipeline_name ?? /^Run pipeline (\S+)\?$/.exec(item.title)?.[1];
+  if (!name) return null;
+  const exists = item.project_id === null || !!info?.exists;
+  const project = item.project_id === null ? null : info?.slug;
+  return (
+    <span className="min-w-0 break-words" data-testid="pipeline-of-card">
+      pipeline{' '}
+      <EntityLink
+        to={{ kind: 'pipeline', project, name }}
+        exists={exists}
+        className={`font-mono text-tx2 ${ENTITY_HIT}`}
+      >
+        {name}
+      </EntityLink>
+      {' · run '}
+      <EntityLink
+        to={{ kind: 'pipeline', project, name, run: runId }}
+        exists={exists && !isNotFound(run.error)}
+        className={`font-mono text-tx2 ${ENTITY_HIT}`}
+        title={runId}
+      >
+        {runId.slice(-8).toLowerCase()}
+      </EntityLink>
+    </span>
+  );
 }
 
 /** `created_by` with a run id (`run:<id>`) as a link to that run (VM-2160); anything else as text. */
@@ -2360,10 +2332,11 @@ function CreatedBy({ by, info }: { by: string; info: ProjectInfo | null }) {
   );
 }
 
-function Section({ label, children }: { label: string; children: ReactNode }) {
+/** A part of the opened card; without a label when its one control says it all (VM-2759). */
+function Section({ label, children }: { label?: string | undefined; children: ReactNode }) {
   return (
     <section className="flex min-w-0 flex-col gap-2 border-t border-bd px-4 py-3">
-      <h3 className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">{label}</h3>
+      {label ? <h3 className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">{label}</h3> : null}
       {children}
     </section>
   );
@@ -2458,7 +2431,7 @@ function SecretSection({ itemId }: { itemId: string }) {
       ) : secret.isPending ? (
         <p className="text-[13px] text-tx3">Loading…</p>
       ) : secret.isError ? (
-        <Note tone="red">{errorMessage(secret.error)}</Note>
+        <QueryLoadError what="the line" q={secret} />
       ) : (
         <div className="flex flex-col gap-3">
           {secret.data.entries.map((e) => (
@@ -2483,6 +2456,7 @@ function ProvisionSection({ itemId }: { itemId: string }) {
 
 function DetailCard({
   item,
+  lone,
   project,
   info,
   mutations,
@@ -2490,6 +2464,8 @@ function DetailCard({
   onDiscuss,
 }: {
   item: InboxItem;
+  /** No row above names the item's task: an owner check's title starts with its key (VM-2813). */
+  lone: boolean;
   project: string;
   /** The project's link (VM-2160); null = a global item. */
   info: ProjectInfo | null;
@@ -2510,8 +2486,7 @@ function DetailCard({
   const [reply, setReply] = useState('');
   // An auto-resolved (`expired`) item stays reviewable (SPEC §17.24): the owner can still answer it.
   const open = item.status === 'open';
-  // Simple mode (VM-2202): no gate, actor, run id or keyboard hint; the answering mechanics on demand; the digest's
-  // reference chips here instead of on its list card; no empty thread (Discuss starts a conversation).
+  // Simple mode (VM-2202): no gate, actor, run id or keyboard hint; the answering mechanics on demand.
   const simple = useKitMode() === 'simple';
   const reviewing = item.status === 'expired' && item.options.length > 0 && item.type !== 'approval';
   const answerable = open || reviewing;
@@ -2520,14 +2495,18 @@ function DetailCard({
   const dangerMode = danger.data?.active.some((a) => a.switch === 'danger_mode') ?? false;
   const busy = answer.isPending || resolve.isPending;
   const canAnswer = (option !== null || text.trim() !== '') && !(needsText(item, option) && !text.trim());
+  // The master's machine markers are not for people (VM-2608).
+  const context = hideMarkers(item.context);
+  const pipelineRun = pipelineRunOf(item);
   // Owner checks (task VM-139): the steps as a checklist, Done / Failed with a note.
-  const ownerCheck = item.type === 'owner_task' ? ownerCheckParts(item.context) : null;
+  const ownerCheck = item.type === 'owner_task' ? ownerCheckParts(context) : null;
+  const checkTask = ownerCheckTask(item);
 
   const submit = (key: string | null) => {
     const t = text.trim();
     answer.mutate(
       { id: item.id, ...(key ? { option: key } : {}), ...(t ? { text: t } : {}) },
-      { onSuccess: () => setText('') },
+      { onSuccess: () => setText((now) => afterSend(now, t)) },
     );
   };
   // Task 529: Enter answers (with the picked option, if any) by default.
@@ -2569,8 +2548,28 @@ function DetailCard({
   const approval = item.type === 'approval' && !textFirst;
   // Answer stays for what an option click cannot send: a free-text answer and an option that needs a text.
   const showAnswer = showsAnswerButton(item, option, text);
+  const answerHeading = reviewing
+    ? 'Review'
+    : item.options.length > 1
+      ? 'Options'
+      : item.options.length === 1
+        ? undefined
+        : 'Answer';
   const slug = info?.slug;
   const controllerPath = slug ? `/projects/${slug}/controller` : '/controller';
+  // Beside the list (VM-932; VM-1117: the answer form's one still left the inbox); the thread shows once it has a message.
+  const discussButton = (
+    <button
+      type="button"
+      disabled={discuss.isPending}
+      onClick={() =>
+        onDiscuss ? onDiscuss() : discuss.mutate(item.id, { onSuccess: () => void navigate(controllerPath) })
+      }
+      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 max-md:h-12 max-md:flex-1 max-md:justify-center"
+    >
+      <MessageSquare size={14} aria-hidden /> Discuss
+    </button>
+  );
   // Action errors show right under the buttons (on a phone the card bottom is below the fold, task 430).
   const actionError = [answer, resolve, discuss, take].find((m) => m.isError)?.error;
   const error = message.isError ? message.error : open || item.status === 'answered' ? null : actionError;
@@ -2601,7 +2600,26 @@ function DetailCard({
       >
         <Pills item={item} project={project} projectLink={info} />
         <h2 className="text-[16px] leading-snug font-[650] break-words">
-          <TaskKeyText text={item.title} />
+          {checkTask ? (
+            // The task is named once (VM-2813): its key here only where no row above has it.
+            <>
+              {lone ? <span className="font-mono text-[14px] text-tx2">{`${item.tasks![0]!.key} `}</span> : null}
+              {slug ? (
+                <EntityLink
+                  to={{ kind: 'task', project: slug, key: item.tasks![0]!.key }}
+                  exists={info?.exists ?? true}
+                  className={ENTITY_HIT}
+                  title={`Open ${item.tasks![0]!.key}`}
+                >
+                  {checkTask}
+                </EntityLink>
+              ) : (
+                checkTask
+              )}
+            </>
+          ) : (
+            <TaskKeyText text={item.title} />
+          )}
         </h2>
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-tx3">
           {item.gate && !simple ? (
@@ -2622,12 +2640,12 @@ function DetailCard({
             <Link
               to={`/inbox?cause=${item.cause}`}
               className="hover:underline"
-              title="Why the run needed the controller (task VM-888); the other requests of this cause"
+              title="Why the run needed the controller; the other requests of this cause"
             >
               cause <span className="text-tx2">{CONTROLLER_REQUEST_CAUSE_LABELS[item.cause]}</span>
             </Link>
           ) : null}
-          {item.tasks?.length && slug ? (
+          {checkTask ? null : item.tasks?.length && slug ? (
             <span className="min-w-0 break-words" data-testid="linked-tasks">
               {item.tasks.length === 1 ? 'task' : 'tasks'}{' '}
               {item.tasks.map((t, i) => (
@@ -2643,6 +2661,8 @@ function DetailCard({
                   </EntityLink>
                 </Fragment>
               ))}
+              {/* The list has no row that names a single item's task (VM-2760). */}
+              {item.tasks.length === 1 ? ` ${item.tasks[0]!.title}` : null}
             </span>
           ) : item.task_ids.length ? (
             <span>{item.task_ids.length === 1 ? '1 linked task' : `${item.task_ids.length} linked tasks`}</span>
@@ -2661,14 +2681,21 @@ function DetailCard({
               </EntityLink>
             </span>
           ) : null}
-          {simple ? null : (
+          {pipelineRun ? <PipelineOfCard runId={pipelineRun} item={item} info={info} /> : null}
+          {simple || pipelineRun ? null : (
             <span className="min-w-0 break-words" data-testid="created-by">
               by <CreatedBy by={item.created_by} info={info} />
             </span>
           )}
           {open && item.auto_resolve_at ? (
             <span title={fullTime(item.auto_resolve_at)}>
-              {autoResolveLead(item.type, item.auto_resolve_at, Date.now(), simple ? 'simple' : 'expert')}
+              {autoResolveLead(
+                item.type,
+                item.auto_resolve_at,
+                Date.now(),
+                simple ? 'simple' : 'expert',
+                item.default_option !== null,
+              )}
               <span className="font-mono text-tx2">{untilText(item.auto_resolve_at)}</span>
             </span>
           ) : null}
@@ -2685,6 +2712,11 @@ function DetailCard({
 
       {open && item.has_owner_value ? <SecretSection itemId={item.id} /> : null}
 
+      {ownerCheck && hasTested(ownerCheck) ? (
+        <Section>
+          <TestedBox parts={ownerCheck} />
+        </Section>
+      ) : null}
       {ownerCheck ? (
         <Section label="Steps">
           <OwnerChecklist item={item} parts={ownerCheck} />
@@ -2693,32 +2725,32 @@ function DetailCard({
         // A variants review (VM-504): markdown built by the master (a section per variant).
         <Section label="Context">
           <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words max-md:max-h-none max-md:text-[14px]">
-            <Markdown text={item.context} breaks />
+            <Markdown text={context} breaks />
           </div>
         </Section>
       ) : item.type === 'report' ? (
         // The weekly project report (task VM-1778): markdown built by code, the week's UI screenshots as thumbnails.
         <Section label="Report">
-          <ReportBody context={item.context} />
+          <ReportBody context={context} />
         </Section>
       ) : item.type === 'digest' ? (
         // The morning digest (task VM-200) is markdown built by code: sections, lists and links into the app.
         <Section label="Summary">
           <div className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] max-md:text-[14px]" data-testid="digest-body">
-            <Markdown text={item.context} breaks />
+            <Markdown text={context} breaks />
           </div>
         </Section>
-      ) : item.context.trim() ? (
+      ) : context ? (
         <Section label="Context">
           {/* Contexts are Markdown (bold, code, links, lists; VM-572); a design review's screenshot links are left
               out, the gallery below shows them. */}
           <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words max-md:max-h-none max-md:text-[14px]">
-            <Markdown text={isDesignReview(item) ? withoutScreenshotLinks(item.context) : item.context} breaks />
+            <Markdown text={isDesignReview(item) ? withoutScreenshotLinks(context) : context} breaks />
           </div>
         </Section>
       ) : null}
 
-      {simple && item.refs?.length ? (
+      {item.refs?.length ? (
         <Section label="Mentioned items">
           <RefChips refs={item.refs} />
         </Section>
@@ -2754,7 +2786,7 @@ function DetailCard({
           </p>
           <p className="text-[12px] text-tx3">
             by {item.answer.by} ·{' '}
-            <time dateTime={item.answer.at} title={new Date(item.answer.at).toLocaleString()}>
+            <time dateTime={item.answer.at} title={fullTime(item.answer.at)}>
               {ago(item.answer.at)}
             </time>
           </p>
@@ -2773,15 +2805,6 @@ function DetailCard({
       {isMasterUpdateItem(item) ? (
         <Section label="VibeMachine release">
           <SkipMasterRelease />
-        </Section>
-      ) : null}
-      {open && item.type === 'health' ? (
-        <Section label="Got it">
-          <GotIt item={item} similar={similar} mutations={mutations} />
-          <p className="text-[12px] text-tx3">
-            Resolves it as acknowledged by you. The check stays quiet until it recovers (at most 24 h); then a new item
-            comes only if it fails again.
-          </p>
         </Section>
       ) : null}
       {open && ownerCheck ? (
@@ -2803,16 +2826,7 @@ function DetailCard({
                 <ShieldAlert size={14} aria-hidden /> Take this check
               </button>
             ) : null}
-            <button
-              type="button"
-              disabled={discuss.isPending}
-              onClick={() =>
-                onDiscuss ? onDiscuss() : discuss.mutate(item.id, { onSuccess: () => void navigate(controllerPath) })
-              }
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 max-md:h-12 max-md:flex-1 max-md:justify-center"
-            >
-              <MessageSquare size={14} aria-hidden /> Discuss
-            </button>
+            {discussButton}
             <button
               type="button"
               disabled={busy}
@@ -2824,8 +2838,34 @@ function DetailCard({
           </div>
           {actionError ? <ActionError error={actionError} /> : null}
         </Section>
+      ) : open && item.type === 'health' ? (
+        // One decision, one row (VM-2759): no answer box and no Dismiss; fixes the check offers (VM-948) stand above.
+        <section
+          className="flex min-w-0 flex-col gap-2 border-t border-bd px-4 py-3"
+          data-testid="health-actions"
+          aria-label="Actions"
+        >
+          {item.options.length ? <OptionButtons item={item} onPick={pick} disabled={busy} /> : null}
+          <GotIt item={item} similar={similar} mutations={mutations} primary>
+            {item.dedup_key ? <MuteFor item={item} mutations={mutations} /> : null}
+            {discussButton}
+          </GotIt>
+          {actionError ? <ActionError error={actionError} /> : null}
+          <OnDemand always label="What Got it and Mute do" className="text-[12px]">
+            <p className="text-[12px] text-tx3">
+              Got it resolves the item as acknowledged by you. The check stays quiet until it recovers (at most 24 h);
+              then a new item comes only if it fails again.
+              {item.dedup_key ? (
+                <>
+                  {' '}
+                  Mute resolves it too: <CheckName item={item} /> raises no new item (and no push) until the mute ends.
+                </>
+              ) : null}
+            </p>
+          </OnDemand>
+        </section>
       ) : answerable ? (
-        <Section label={reviewing ? 'Review' : item.options.length ? 'Options' : 'Answer'}>
+        <Section label={answerHeading}>
           {reviewing ? (
             <p className="text-[12px] text-tx3">
               {item.type === 'assumption'
@@ -2898,17 +2938,7 @@ function DetailCard({
                 <Send size={14} aria-hidden /> {answer.isPending ? 'Answering…' : 'Answer'}
               </button>
             ) : null}
-            <button
-              type="button"
-              disabled={discuss.isPending}
-              // Beside the list like the owner-check form's Discuss (VM-932; VM-1117: this one still left the inbox).
-              onClick={() =>
-                onDiscuss ? onDiscuss() : discuss.mutate(item.id, { onSuccess: () => void navigate(controllerPath) })
-              }
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 max-md:h-12 max-md:flex-1 max-md:justify-center"
-            >
-              <MessageSquare size={14} aria-hidden /> Discuss
-            </button>
+            {discussButton}
             <button
               type="button"
               disabled={busy}
@@ -2919,8 +2949,8 @@ function DetailCard({
             </button>
           </div>
           {actionError ? <ActionError error={actionError} /> : null}
-          {/* Simple mode (VM-2202): the mechanics behind a fold, the same under every question. */}
-          <OnDemand label="How answering works" className="text-[12px]">
+          {/* The mechanics behind a fold, the same under every question (VM-2202; expert mode too, VM-2759). */}
+          <OnDemand always label="How answering works" className="text-[12px]">
             <p className="text-[12px] text-tx3" data-testid="answer-hint">
               {answerDestination(item, controllersMayApprove(danger.data, item.project_id))}{' '}
               {/* Only where option buttons are shown (VM-376); approvals have Approve / Reject, health items none. */}
@@ -2958,11 +2988,11 @@ function DetailCard({
         </p>
       ) : null}
 
-      {item.type === 'health' && item.dedup_key ? <MuteSection item={item} mutations={mutations} /> : null}
+      {!open && item.type === 'health' && item.dedup_key ? <MuteSection item={item} mutations={mutations} /> : null}
 
-      {simple && item.thread.length === 0 ? null : (
+      {/* Discuss starts a thread; an empty one is not shown (VM-2759). */}
+      {item.thread.length === 0 ? null : (
         <Section label={`Thread (${item.thread.length})`}>
-          {item.thread.length === 0 ? <p className="text-[12px] text-tx3">No messages yet.</p> : null}
           <ol className="flex flex-col gap-2">
             {item.thread.map((m, i) => (
               <Fragment key={`${m.at}-${i}`}>
@@ -2991,7 +3021,8 @@ function DetailCard({
             onSubmit={(e) => {
               e.preventDefault();
               const t = reply.trim();
-              if (t) message.mutate({ id: item.id, text: t }, { onSuccess: () => setReply('') });
+              if (t)
+                message.mutate({ id: item.id, text: t }, { onSuccess: () => setReply((now) => afterSend(now, t)) });
             }}
           >
             <input
@@ -3016,12 +3047,56 @@ function DetailCard({
   );
 }
 
+/** A health item's check by its title; the raw key is a tooltip in expert mode only (VM-2759). */
+function CheckName({ item }: { item: InboxItem }) {
+  const simple = useKitMode() === 'simple';
+  return (
+    <span
+      className="font-semibold break-words text-tx2"
+      data-testid="check-name"
+      {...(simple || !item.dedup_key ? {} : { title: item.dedup_key })}
+    >
+      {item.title}
+    </span>
+  );
+}
+
 /**
- * Mute the item's check (task VM-145): resolves the item, and code raises no new item for the same check until the
- * mute ends; while muted, Unmute lifts it.
+ * "Mute for [1 day]" (task VM-145): resolves an open item, and code raises no new item for the same check until the
+ * mute ends.
  */
-function MuteSection({ item, mutations }: { item: InboxItem; mutations: Mutations }) {
+function MuteFor({ item, mutations }: { item: InboxItem; mutations: Mutations }) {
   const [minutes, setMinutes] = useState<number>(MUTE_CHOICES[2].minutes);
+  const { mute } = mutations;
+  const pending = mute.isPending && mute.variables?.id === item.id;
+  return (
+    <span className="inline-flex h-8 items-stretch overflow-hidden rounded-md border border-bd bg-s2 text-[13px] max-md:h-12 max-md:grow">
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => mute.mutate({ id: item.id, minutes })}
+        className="inline-flex items-center gap-1.5 pr-1.5 pl-3 whitespace-nowrap hover:bg-s3 disabled:opacity-50 max-md:flex-1 max-md:justify-center"
+      >
+        <BellOff size={14} aria-hidden="true" /> {pending ? 'Muting…' : 'Mute for'}
+      </button>
+      <select
+        aria-label="Mute period"
+        value={minutes}
+        onChange={(e) => setMinutes(Number(e.target.value))}
+        className="shrink-0 border-0 border-l border-bd bg-s1 px-2 text-tx"
+      >
+        {MUTE_CHOICES.map((c) => (
+          <option key={c.minutes} value={c.minutes}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
+/** Mute on a health item that is closed: how long its check is muted with Unmute, else {@link MuteFor}. */
+function MuteSection({ item, mutations }: { item: InboxItem; mutations: Mutations }) {
   const { mute } = mutations;
   const outcome = healthOutcome(item);
   const muted = outcome?.kind === 'muted' ? outcome.until : null;
@@ -3048,33 +3123,10 @@ function MuteSection({ item, mutations }: { item: InboxItem; mutations: Mutation
       ) : (
         <>
           <p className="text-[12px] text-tx3">
-            {item.status === 'open' ? 'Resolves this item; the' : 'The'} check{' '}
-            <span className="font-mono break-all text-tx2">{item.dedup_key}</span> raises no new item (and no push)
-            until the mute ends.
+            <CheckName item={item} /> raises no new item (and no push) until the mute ends.
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1.5 text-[12px] text-tx2 max-md:w-full">
-              <span>For</span>
-              <select
-                value={minutes}
-                onChange={(e) => setMinutes(Number(e.target.value))}
-                className="h-8 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-12 max-md:flex-1"
-              >
-                {MUTE_CHOICES.map((c) => (
-                  <option key={c.minutes} value={c.minutes}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              className={btn}
-              disabled={pending}
-              onClick={() => mute.mutate({ id: item.id, minutes })}
-            >
-              <BellOff size={14} aria-hidden="true" /> {pending ? 'Muting…' : 'Mute'}
-            </button>
+            <MuteFor item={item} mutations={mutations} />
           </div>
         </>
       )}

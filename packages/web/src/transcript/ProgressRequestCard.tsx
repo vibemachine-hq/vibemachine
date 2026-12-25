@@ -15,7 +15,8 @@ import { Activity, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
-import { useNow } from '../ui/activity.js';
+import { useNow } from '../lib/pageClock.js';
+import { messageFullTime, messageTime } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
 import { chatRequestsKey, ChatRequestDone, RequestShell } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
@@ -37,6 +38,30 @@ export function elapsedS(s: Pick<ChatProgressStatus, 'created_at' | 'started_at'
   const from = Date.parse(s.started_at ?? s.created_at);
   const to = s.ended_at ? Date.parse(s.ended_at) : now;
   return Math.max(0, Math.round((to - from) / 1000));
+}
+
+/** A log line's leading machine time (`2026-12-23T01:07:16.314Z`) and the rest; no time = the line as it is. */
+export function splitLogLine(line: string): { at: string | null; text: string } {
+  const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))\s+(.*)$/s.exec(line);
+  return m && !Number.isNaN(Date.parse(m[1]!)) ? { at: m[1]!, text: m[2]! } : { at: null, text: line };
+}
+
+/** One log line, its time as on the chat's messages (`01:07:16`, the day in the tooltip; VM-2762). */
+function LogLine({ line, last }: { line: string; last: boolean }) {
+  const { at, text } = splitLogLine(line);
+  return (
+    <>
+      {at ? (
+        <>
+          <time dateTime={at} title={messageFullTime(at)}>
+            {messageTime(at)}
+          </time>
+          {'  '}
+        </>
+      ) : null}
+      {last ? text : `${text}\n`}
+    </>
+  );
 }
 
 export function ProgressRequestCard({ request }: { request: ChatRequest }) {
@@ -89,7 +114,8 @@ function LiveProgress({
       request={request}
       title={title}
       state={request.state}
-      icon={<Activity size={13} className="shrink-0 text-ac" aria-hidden="true" />}
+      lead={finished ? 'Watched for' : 'Watching for'}
+      icon={<Activity size={13} className="shrink-0" aria-hidden="true" />}
     >
       <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2">
         <Pill tone="tx2">{spec.ref.type === 'job' ? 'Job' : 'Run'}</Pill>
@@ -129,7 +155,9 @@ function LiveProgress({
           aria-label="Last log lines"
           className="mt-2 max-h-[220px] overflow-auto rounded-md border border-bd bg-s2 px-2 py-1 font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap text-tx2 [overflow-wrap:anywhere]"
         >
-          {s.log.join('\n')}
+          {s.log.map((line, i) => (
+            <LogLine key={i} line={line} last={i === s.log.length - 1} />
+          ))}
         </pre>
       ) : s && !s.ended ? (
         <p className="mt-2 text-[12px] text-tx3">No log lines yet.</p>

@@ -15,7 +15,6 @@ import {
   runGpusText,
   runKey,
   runReasonText,
-  phoneTaskStrip,
   RunTaskStrip,
   setupRetryLines,
   softStopText,
@@ -23,6 +22,7 @@ import {
 } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 import { NODES_KEYS } from '../NodesPage.js';
+import { StatusRegistry } from '../../ui/StatusStrip.js';
 
 const P = '01JPROJ0000000000000000001';
 const R = '01JRUN00000000000000ABCDEF';
@@ -81,7 +81,8 @@ const ended = {
   },
 } as unknown as Run;
 
-function render(path: string, setup?: (c: QueryClient) => void) {
+/** `strip`: inside the phone frame, whose status strip takes the page's status lines. */
+function render(path: string, setup?: (c: QueryClient) => void, strip = false) {
   const c = new QueryClient();
   c.setQueryData(projectKey('shop'), project);
   c.setQueryData(runKey(R), run);
@@ -125,11 +126,13 @@ function render(path: string, setup?: (c: QueryClient) => void) {
   setup?.(c);
   return renderToString(
     <QueryClientProvider client={c}>
-      <StaticRouter location={path}>
-        <Routes>
-          <Route path="/projects/:slug/*" element={<ProjectPage />} />
-        </Routes>
-      </StaticRouter>
+      <StatusRegistry.Provider value={strip ? { set: () => undefined } : null}>
+        <StaticRouter location={path}>
+          <Routes>
+            <Route path="/projects/:slug/*" element={<ProjectPage />} />
+          </Routes>
+        </StaticRouter>
+      </StatusRegistry.Provider>
     </QueryClientProvider>,
   );
 }
@@ -142,7 +145,7 @@ describe('run view (tasks 65, 66)', () => {
     expect(html).toContain('in 48k · out 9.6k');
     // Task 382: labelled facts, read-only banner of a loop-driven live run, right column.
     expect(html).toContain('aria-label="Run facts"');
-    expect(html).toContain('Read-only:');
+    expect(html).toContain('Read only.');
     expect(html).toContain('aria-label="Run context"');
     expect(html).toContain('$0.96');
     expect(html).toContain('aria-label="Transcript"');
@@ -284,32 +287,40 @@ describe('a live run on a node that stopped reporting (VM-1233)', () => {
     ]);
   };
 
-  it('the header says node offline in red, the steer hint and banner say the note cannot reach the agent now', () => {
+  it('the header says node offline in red, the steer hint that Send waits; the banner does not repeat it (VM-2743)', () => {
     const html = render(`/projects/shop/runs/${R}`, withNode('unreachable', 7));
     const header = html.slice(0, html.indexOf('aria-label="Run view"'));
     expect(header).toContain('data-testid="run-node-down"');
     expect(header).toContain('node offline');
     expect(header).toContain('node pi5-master unreachable · last seen 7 min ago');
-    expect(html).toContain('once node pi5-master reports again');
-    expect(html).not.toContain('(the agent reads it at its next turn)');
-    expect(html).toContain('Node pi5-master is offline: write the note now, Send works once the node reports again');
+    expect(html).toContain('Write the note now, Send works once the node reports again');
+    // One hint line: the note stands instead of the keys.
+    expect(html).not.toContain('>Enter sends');
+    expect(html.split('unreachable · last seen').length - 1).toBeLessThanOrEqual(2); // the line and the pill's title
   });
 
-  it('the Live tab transcript shows the node offline mark, not the pulsing live dot (VM-1346)', () => {
+  it('phones: the status strip says it, the header does not repeat it (VM-2969)', () => {
+    const html = render(`/projects/shop/runs/${R}`, withNode('unreachable', 7), true);
+    expect(html).toContain('aria-label="Run view"');
+    expect(html).not.toContain('run-node-down');
+    expect(html).not.toContain('node offline');
+  });
+
+  it('the Live tab transcript drops the pulsing live dot (VM-1346)', () => {
     const live = render(`/projects/shop/runs/${R}?tab=live`, withNode('unreachable', 7));
     expect(live).toContain('aria-label="Run monitor"');
-    expect(live).toContain('data-testid="transcript-offline"');
+    expect(live).not.toMatch(/animate-pulse[^>]*><\/span> (<!-- -->)?live/);
     const online = render(`/projects/shop/runs/${R}?tab=live`, withNode('online', 0));
     expect(online).toContain('aria-label="Run monitor"');
-    expect(online).not.toContain('data-testid="transcript-offline"');
+    expect(online).toMatch(/animate-pulse[^>]*><\/span> (<!-- -->)?live/);
   });
 
   it('a reporting node changes nothing', () => {
     const html = render(`/projects/shop/runs/${R}`, withNode('online', 0));
     expect(html).not.toContain('run-node-down');
     expect(html).not.toContain('node offline');
-    expect(html).toContain('(the agent reads it at its next turn)');
-    expect(html).toContain('Delivered at the agent&#x27;s next turn');
+    expect(html).toContain('A note below reaches the agent at its next turn.');
+    expect(html).toContain('>Enter sends');
   });
 });
 
@@ -349,16 +360,16 @@ describe('empty transcript of a failed or lost run (VM-1234)', () => {
 });
 
 describe('the run page fits 1280×800 (VM-1235)', () => {
-  it('the project header is compact on a run page: one-line name, no plain scheduler line', () => {
+  it('the project header above a run is one row: no name, one status line, its details closed (VM-2756)', () => {
     const runPage = render(`/projects/shop/runs/${R}`);
     const head = runPage.slice(
       runPage.indexOf('data-testid="project-head"'),
       runPage.indexOf('aria-label="Project sections"'),
     );
-    expect(head).toMatch(/<h2 title="Shop" class="min-w-0 truncate font-\[650\]">/);
+    expect(head).not.toContain('<h2');
+    expect(head).toContain('aria-label="Rename project"');
+    expect(head).not.toContain('data-testid="project-status-details"');
     expect(runPage).not.toContain('data-testid="project-scheduler-line"');
-    const runs = render('/projects/shop/runs');
-    expect(runs).toMatch(/<h2 title="Shop" class="inline font-\[650\] whitespace-normal break-words">/);
   });
 });
 
@@ -381,9 +392,7 @@ describe('the live run keeps its transcript room at 1280×800 (VM-1235, attempt 
   it("the steer composer's hint keeps one line from lg, its full text in the title", () => {
     const html = render(`/projects/shop/runs/${R}`);
     const hint = html.slice(html.indexOf('data-testid="composer-hint"'));
-    expect(hint).toMatch(
-      /^data-testid="composer-hint" title="Delivered at the agent&#x27;s next turn[^"]* · Enter sends/,
-    );
+    expect(hint).toMatch(/^data-testid="composer-hint" title="Enter sends/);
     expect(hint).toMatch(/^[^>]*lg:whitespace-nowrap/);
     expect(hint).toContain('lg:truncate');
   });
@@ -557,9 +566,10 @@ describe('the task above the transcript below lg (VM-2207)', () => {
   const T = '01JTASK0000000000000000003';
   it('the run page shows the task key as a board link, its title and status in a strip hidden from lg up', () => {
     const html = render(`/projects/shop/runs/${R}`, (c) => {
-      c.setQueryData(runKey(R), { ...run, task_ids: [T] });
+      c.setQueryData(runKey(R), { ...run, task_ids: [T, `${T.slice(0, -1)}4`] });
       c.setQueryData(taskKey(T), { id: T, key: 'SHO-9', title: 'Checkout totals', status: 'in_progress' });
     });
+    expect(html).toContain('+1 more');
     const at = html.indexOf('data-testid="run-task-strip"');
     expect(at).toBeGreaterThan(-1);
     const strip = html.slice(html.lastIndexOf('<section', at), html.indexOf('</section>', at));
@@ -568,43 +578,17 @@ describe('the task above the transcript below lg (VM-2207)', () => {
     expect(strip).toContain('SHO-9');
     expect(strip).toContain('Checkout totals');
     expect(strip).toMatch(/in.progress/i);
-    // Before the transcript, and the side column's Task card stays as it was (hidden below lg).
+    // Before the transcript, and the side column's Tasks card stays as it was (hidden below lg).
     expect(at).toBeLessThan(html.indexOf('aria-label="Run context"'));
     expect(html).toContain('max-lg:hidden');
   });
 
-  it('phones get the task in the header row beside the actions, so the live transcript keeps its height (VM-2215)', () => {
-    const html = renderToString(
-      <QueryClientProvider client={new QueryClient()}>
-        <StaticRouter location="/">
-          <RunTaskStrip run={{ task_ids: [T] }} project={{ slug: 'shop' }} phone />
-        </StaticRouter>
-      </QueryClientProvider>,
-    );
-    expect(html).toContain('data-testid="run-task-strip-phone"');
-    expect(html).toContain('md:hidden');
-    // Only on phones (no hidden second copy of the title on wide screens: e2e getByText stayed unique), only with a
-    // task, and not when simple mode's heading names the task already.
-    expect(phoneTaskStrip(true, false, { task_ids: [T] })).toBe(true);
-    expect(phoneTaskStrip(false, false, { task_ids: [T] })).toBe(false);
-    expect(phoneTaskStrip(true, true, { task_ids: [T] })).toBe(false);
-    expect(phoneTaskStrip(true, false, { task_ids: [] })).toBe(false);
-    // A page rendered without a phone query (server render, wide screens) holds no phone strip; the column's strip
-    // shows from md to lg only.
-    const page = render(`/projects/shop/runs/${R}`, (c) => {
-      c.setQueryData(runKey(R), { ...run, task_ids: [T] });
-      c.setQueryData(taskKey(T), { id: T, key: 'SHO-9', title: 'Checkout totals', status: 'in_progress' });
-    });
-    expect(page).not.toContain('data-testid="run-task-strip-phone"');
-    const column = page.indexOf('data-testid="run-task-strip"');
-    expect(page.slice(page.lastIndexOf('<section', column), column)).toContain('max-md:hidden lg:hidden');
-  });
-
-  it('a run without a task gets no strip', () => {
+  it('a run with no task or one (the heading names it, VM-2743) gets no strip', () => {
     const html = renderToString(
       <QueryClientProvider client={new QueryClient()}>
         <StaticRouter location="/">
           <RunTaskStrip run={{ task_ids: [] }} project={{ slug: 'shop' }} />
+          <RunTaskStrip run={{ task_ids: [T] }} project={{ slug: 'shop' }} />
         </StaticRouter>
       </QueryClientProvider>,
     );

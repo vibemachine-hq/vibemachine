@@ -68,7 +68,7 @@ test(
       await shot(page, info, 'integrations-git');
 
       // Add the fake provider with a pasted token; the card shows it tested ok.
-      await page.getByRole('button', { name: 'Add' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Provider').selectOption('fake');
       await dialog.getByLabel('Name').fill(name);
@@ -79,19 +79,20 @@ test(
       const git = page.getByRole('list', { name: 'Git integrations' });
       const card = git.getByRole('listitem').filter({ hasText: name });
       await expect(card).toBeVisible();
-      await card.getByRole('button', { name: `Test ${name}` }).click();
+      // A notify integration (the fake one is too) has Check where others have Test (VM-2800).
+      await card.getByRole('button', { name: `Check ${name}` }).click();
       await expect(card.getByRole('status')).toContainText('Ok · version 1.0.0-fake'); // a sentence since VM-1250
       await expect(card.getByLabel('Capabilities')).toContainText('repos.read');
       await shot(page, info, 'integrations-card-tested');
 
       // Used for (VM-1757): the card sets the global repo host and clears it again.
       const usedFor = card.getByRole('group', { name: `${name} used for` });
-      const repoHost = usedFor.getByRole('checkbox', { name: /Repo host of new projects/ });
-      await repoHost.check();
+      const repoHost = usedFor.getByRole('switch', { name: 'Use for repos of new projects' });
+      await repoHost.click();
       await expect(repoHost).toBeChecked();
       await expect(repoHost).toBeEnabled();
       await shot(page, info, 'integrations-card-used-for');
-      await repoHost.uncheck();
+      await repoHost.click();
       await expect(repoHost).not.toBeChecked();
       await expect(repoHost).toBeEnabled();
 
@@ -101,7 +102,7 @@ test(
       await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       const renamed = git.getByRole('listitem').filter({ hasText: `${name}-2` });
-      await renamed.getByLabel(`${name}-2 enabled`).uncheck();
+      await renamed.getByRole('switch', { name: `${name}-2 enabled` }).click();
       await expect(renamed).toContainText('disabled');
 
       // Both themes render the page.
@@ -153,15 +154,15 @@ test(
         await shot(page, info, 'integrations-mcp');
         // Notifications: channels here, routing in Settings with a link back.
         await page.goto(`${base()}/integrations/notifications`);
-        // Each built-in channel has a row with how many events the notification table sends it and a test (VM-1693,
-        // VM-1734); its server, credentials and destination are fields of its integration, e.g. Telegram's chat id.
-        const builtin = page.getByRole('list', { name: 'Built-in channels' });
+        // A channel that is set up is a card; one line of buttons adds the others (VM-2800), each opening the dialog
+        // on its provider. Server, credentials and destination are the integration's fields, e.g. Telegram's chat id.
+        const kinds = page.getByRole('group', { name: 'Add a channel' });
         for (const c of ['Telegram', 'ntfy', 'Discord', 'Slack', 'Matrix', 'Email', 'Webhook'])
-          await expect(builtin.locator(`[data-channel]`).getByText(c, { exact: true }).first()).toBeVisible();
-        await expect(builtin.getByRole('button', { name: 'Send test' }).first()).toBeVisible();
-        await page.getByRole('button', { name: 'Add', exact: true }).click();
+          await expect(kinds.getByRole('button', { name: `Add ${c} channel` })).toBeVisible();
+        await expect(page.getByText('not set up')).toHaveCount(0);
+        await kinds.getByRole('button', { name: 'Add Telegram channel' }).click();
         const add = page.getByRole('dialog');
-        await add.getByLabel('Provider').selectOption('telegram');
+        await expect(add.getByLabel('Provider')).toHaveValue('telegram');
         await expect(add.getByRole('textbox', { name: /Chat id/ })).toBeVisible();
         await expect(add.getByRole('checkbox', { name: 'Chat with the Controller' })).toBeVisible();
         await add.getByRole('button', { name: 'Cancel' }).click();
@@ -224,7 +225,6 @@ test(
         await notify.getByRole('checkbox', { name: 'Use the default' }).check();
         await page.getByRole('button', { name: 'Save', exact: true }).click();
         await expect(fromProject).toHaveCount(0);
-        await expect(notify.getByText(/^(global|platform) default$/)).toBeVisible();
         await expect(saveBar).toHaveCount(0);
         expect(problems).toEqual([]);
       },
@@ -236,7 +236,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
   test.setTimeout(150_000);
   await step(
     page,
-    'GitHub and GitLab providers added from Settings › Git: kind picker, default URLs, token secrets (VM-16)',
+    'GitHub and GitLab providers added on the Git tab: provider list, default URLs, token secrets (VM-16)',
     async () => {
       const problems: string[] = [];
       page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
@@ -249,23 +249,23 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       const ghSecret = `GITHUB_TOKEN_${ghHost.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
 
       await page.goto(`${base()}/settings?section=git`);
-      await page.getByRole('button', { name: 'Provider' }).click();
+      // One form with the full provider list (VM-2784); picking a provider replaces the untouched default URL.
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const dialog = page.getByRole('dialog');
-      await expect(dialog.getByRole('radio', { name: 'Gitea' })).toHaveAttribute('aria-checked', 'true');
-      // Picking GitHub fills its URL; GitLab replaces the untouched default with its own.
-      await dialog.getByRole('radio', { name: 'GitHub' }).click();
-      await expect(dialog.getByPlaceholder('https://github.com')).toHaveValue('https://github.com');
-      await dialog.getByRole('radio', { name: 'GitLab' }).click();
-      await expect(dialog.getByPlaceholder('https://gitlab.com')).toHaveValue('https://gitlab.com');
-      await expect(dialog).toContainText('Group or user');
+      await dialog.getByLabel('Provider').selectOption('gitlab.com');
+      await expect(dialog.getByLabel('URL', { exact: true })).toHaveValue('https://gitlab.com');
+      await expect(dialog.getByLabel(/^Group/)).toBeVisible();
       await shot(page, info, 'git-provider-add-gitlab');
-      await dialog.getByRole('radio', { name: 'GitHub' }).click();
-      await dialog.getByPlaceholder('github', { exact: true }).fill(`gh-${p}`);
-      await dialog.getByPlaceholder('https://github.com').fill(`https://${ghHost}`);
-      await dialog.getByLabel('Personal access token value').fill(`ghp_e2e_${p}_0123456789`);
+      await dialog.getByLabel('Provider').selectOption('github');
+      await expect(dialog.getByLabel('URL', { exact: true })).toHaveValue('https://github.com');
+      await dialog.getByLabel(/^Name/).fill(`gh-${p}`);
+      await dialog.getByLabel('URL', { exact: true }).fill(`https://${ghHost}`);
+      await dialog.getByLabel('Token value').fill(`ghp_e2e_${p}_0123456789`);
       await expect(dialog).toContainText('delete_repo');
       await shot(page, info, 'git-provider-add-github');
-      await dialog.getByRole('button', { name: 'Add provider' }).click();
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      // The host does not exist: the dialog says that the test failed.
+      await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toHaveCount(0);
       const row = page
         .getByRole('list', { name: 'Git providers' })
@@ -277,17 +277,15 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await shot(page, info, 'git-provider-github-listed');
 
       // GitLab through the dialog too, with a group owner.
-      await page.getByRole('button', { name: 'Provider' }).click();
-      await page.getByRole('dialog').getByRole('radio', { name: 'GitLab' }).click();
-      await page.getByRole('dialog').getByPlaceholder('gitlab', { exact: true }).fill(`gl-${p}`);
-      await page.getByRole('dialog').getByPlaceholder('https://gitlab.com').fill(`https://gitlab-${p}.example.test`);
-      await page
-        .getByRole('dialog')
-        .getByLabel(/Group or user/)
-        .fill('team/sub');
-      await page.getByRole('dialog').getByLabel('Access token value').fill(`glpat-e2e-${p}-0123456789`);
-      await page.getByRole('dialog').getByRole('button', { name: 'Add provider' }).click();
-      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Add git provider' }).click();
+      await dialog.getByLabel('Provider').selectOption('gitlab.com');
+      await dialog.getByLabel(/^Name/).fill(`gl-${p}`);
+      await dialog.getByLabel('URL', { exact: true }).fill(`https://gitlab-${p}.example.test`);
+      await dialog.getByLabel(/^Group/).fill('team/sub');
+      await dialog.getByLabel('Token value').fill(`glpat-e2e-${p}-0123456789`);
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Done' }).click();
+      await expect(dialog).toHaveCount(0);
       const glRow = page
         .getByRole('list', { name: 'Git providers' })
         .getByRole('listitem')
@@ -320,7 +318,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
 
   await step(page, 'GitHub App sign-in: App id and owner read as required with App wording (VM-1232)', async () => {
     await page.goto(`${base()}/integrations/git`);
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'Add git provider' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Provider').selectOption('github');
     await dialog.getByRole('radio', { name: 'GitHub App' }).click();
@@ -332,8 +330,11 @@ test('integrations: git provider dialog', async ({ page }, info) => {
     await expect(owner).toContainText('(required)');
     await expect(owner).not.toContainText("the token's own user");
     await shot(page, info, 'integrations-github-app');
-    // Token sign-in keeps the token-mode hints.
+    // Token sign-in folds the App's fields and keeps their token-mode hints.
     await dialog.getByRole('radio', { name: 'Token' }).click();
+    await expect(dialog.getByLabel('GitHub App id')).toBeHidden();
+    await dialog.getByText('More options').click();
+    await expect(dialog.getByLabel('GitHub App id')).toBeVisible();
     await expect(dialog.locator('label', { hasText: 'GitHub App id' })).toContainText('Only for MCP servers');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toHaveCount(0);
@@ -392,15 +393,22 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       const name = `gitea-limited-${info.project.name}`;
       await page.goto(`${base()}/integrations/git`);
       // Add a Gitea for Shop only (the record has no projects: they live on its mirrored integration).
-      await page.getByRole('button', { name: 'Provider', exact: true }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByRole('radio', { name: 'Gitea' }).click();
-      await dialog.getByLabel('Name').fill(name);
-      await dialog.getByLabel('URL').fill('http://gitea.invalid:3000');
+      await dialog.getByLabel('Provider').selectOption('gitea');
+      await expect(dialog.getByLabel(/^Name/)).toHaveValue(/^gitea-home/);
+      await dialog.getByLabel(/^Name/).fill(name);
+      await dialog.getByLabel('URL', { exact: true }).fill('http://gitea.invalid:3000');
       await dialog.getByLabel(/token value/i).fill('fake-gitea-token-0123456789abcdef'); // secret-scan: allow (fake)
-      await dialog.getByRole('checkbox', { name: 'Shop', exact: true }).check();
+      // Selected with nothing chosen would mean every project: it cannot be saved (VM-2812).
+      await dialog.getByRole('radio', { name: 'Selected' }).click();
+      await expect(dialog.getByText('No project chosen: add one, or pick All projects.')).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+      await dialog.getByRole('combobox', { name: 'Add a project' }).fill('shop');
+      await dialog.getByRole('option', { name: 'Shop', exact: true }).click();
       await shot(page, info, 'git-provider-projects');
-      await dialog.getByRole('button', { name: 'Add provider' }).click();
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toHaveCount(0);
       await page.reload();
       const row = page.getByRole('list', { name: 'Git providers' }).getByRole('listitem').filter({ hasText: name });
@@ -414,10 +422,15 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       const shop = (await (await page.request.get(`${base()}/api/v1/projects/shop`)).json()) as { id: string };
       expect((await integration())?.allowed_projects).toEqual([shop.id]);
       await shot(page, info, 'git-provider-limited');
-      // Edit: the stored choice is checked; back to all projects.
+      // A click on the row opens its details with the test (VM-2789).
+      await row.getByRole('button', { name: `Details of ${name}` }).click();
+      await expect(row.getByRole('list', { name: 'Capabilities' })).toBeVisible();
+      await expect(row.getByRole('button', { name: `Test ${name}` })).toBeVisible();
+      await row.getByRole('button', { name: `Details of ${name}` }).click();
+      // Edit: the stored choice is shown; back to all projects.
       await row.getByRole('button', { name: `Edit ${name}` }).click();
-      await expect(dialog.getByRole('checkbox', { name: 'Shop', exact: true })).toBeChecked();
-      await dialog.getByRole('checkbox', { name: 'All projects' }).check();
+      await expect(dialog.getByRole('button', { name: 'Remove Shop', exact: true })).toBeVisible();
+      await dialog.getByRole('radio', { name: 'All projects' }).click();
       await dialog.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await page.reload();

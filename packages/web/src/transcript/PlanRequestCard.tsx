@@ -20,6 +20,7 @@ import { AREA, Button, INPUT } from '../pages/controls.js';
 import { Pill } from '../ui/kit.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
+import { useRequestDraft } from './requestDraft.js';
 
 /** One item's state in the window. */
 export interface PlanItemState {
@@ -138,7 +139,7 @@ function resultText(r: PlanItemResult | undefined): string {
 
 function PendingPlan({ request, spec }: { request: ChatRequest; spec: ChatRequestPlanSpec }) {
   const { answer, dismiss, busy, error } = useRequestActions(request);
-  const [state, setState] = useState(() => initialPlan(spec));
+  const [state, setState] = useRequestDraft(request.id, () => initialPlan(spec));
   const selected = spec.items.filter((i) => state[i.id]?.checked).length;
   const invalid = invalidItems(spec, state);
   const set = (id: string, next: PlanItemState) => setState((s) => ({ ...s, [id]: next }));
@@ -147,7 +148,7 @@ function PendingPlan({ request, spec }: { request: ChatRequest; spec: ChatReques
     <RequestShell
       request={request}
       title={spec.title}
-      icon={<ListTodo size={13} className="shrink-0 text-ac" aria-hidden="true" />}
+      icon={<ListTodo size={13} className="shrink-0" aria-hidden="true" />}
     >
       {spec.text ? <Markdown text={spec.text} className="mt-1 text-[13px]" /> : null}
       <form
@@ -160,7 +161,7 @@ function PendingPlan({ request, spec }: { request: ChatRequest; spec: ChatReques
         <div className="flex items-center gap-2 text-[12px] text-tx3">
           <button
             type="button"
-            className="text-ac hover:underline disabled:opacity-60 max-md:min-h-11"
+            className="text-blue hover:underline disabled:opacity-60 max-md:min-h-11"
             disabled={busy}
             onClick={() =>
               setState((s) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, { ...v, checked: !all }])))
@@ -253,7 +254,7 @@ function PlanItemRow({
             {state.checked ? (
               <button
                 type="button"
-                className="shrink-0 text-[12px] text-ac hover:underline disabled:opacity-60 max-md:min-h-11"
+                className="shrink-0 text-[12px] text-blue hover:underline disabled:opacity-60 max-md:min-h-11"
                 aria-expanded={editing}
                 aria-label={`${editing ? 'Done editing' : 'Edit'} ${item.title}`}
                 disabled={disabled}

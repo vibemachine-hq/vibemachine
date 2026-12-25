@@ -3,6 +3,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EXAMPLE_RUN_ID } from '@vibem/shared';
 import pino from 'pino';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
@@ -24,6 +25,8 @@ afterEach(async () => {
 const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: gitEnv }).trim();
+/** A push to the branch of the n-th run (a real run id: others are no run branch, VM-2932). */
+const runRef = (n: string) => `HEAD:refs/heads/vibem/run-${EXAMPLE_RUN_ID.slice(0, -1)}${n}`;
 
 describe('BuiltinGitProvider (task 322)', () => {
   it('creates repos, commits files without a worktree, merges, protects and issues scoped tokens', async () => {
@@ -281,6 +284,32 @@ const agit = (cwd: string, ...args: string[]) =>
   });
 
 describe('built-in git over smart HTTP (task 322)', () => {
+  it('a project made on the loopback address follows the master to its LAN address at the next start (VM-2906)', async () => {
+    const mdb = memoryDb();
+    const start = (over: Record<string, string>) =>
+      buildApp({
+        env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: join(tmp, 'data'), ...over }),
+        logger: pino({ level: 'silent' }),
+        db: mdb,
+        tokens,
+      });
+    const tokens = new TokenService({ repos: mdb.repos });
+    const headers = { authorization: `Bearer ${tokens.create({ scope: 'owner' }).secret}` };
+    const remotes = () => mdb.repos.repos.listAll().map((r) => r.remote);
+    let app = await start({});
+    try {
+      const made = await app.inject({ method: 'POST', url: '/api/v1/projects', headers, payload: { name: 'Shop' } });
+      expect(made.statusCode).toBe(201);
+      expect(remotes()).toEqual(['http://127.0.0.1:3100/git/shop-workspace.git']);
+      await app.close();
+      app = await start({ VIBEM_RUN_MASTER_URL: 'http://192.0.2.10:3100' });
+      expect(remotes()).toEqual(['http://192.0.2.10:3100/git/shop-workspace.git']);
+    } finally {
+      await app.close();
+      mdb.close();
+    }
+  });
+
   it('a fresh install hosts project repos; owner and scoped tokens clone/push within their grants; main is protected', async () => {
     // The git base URL names the port, so each attempt builds its own master; EADDRINUSE (another worker took the
     // port between the check and the bind, test session 40) retries on the next free one (VM-730).
@@ -361,8 +390,8 @@ describe('built-in git over smart HTTP (task 322)', () => {
         '-m',
         'run work',
       );
-      expect((await agit(work, 'push', url(read.token), 'HEAD:refs/heads/vibem/run-1')).ok).toBe(false); // read-only
-      expect((await agit(work, 'push', url(push.token), 'HEAD:refs/heads/vibem/run-1')).ok).toBe(true);
+      expect((await agit(work, 'push', url(read.token), runRef('1'))).ok).toBe(false); // read-only
+      expect((await agit(work, 'push', url(push.token), runRef('1'))).ok).toBe(true);
       // Task 505: a second, overlapping run of the project gets its own push token; neither replaces the other, and
       // ending one run revokes only its own.
       const push2 = await provider.issueScopedToken({
@@ -371,11 +400,11 @@ describe('built-in git over smart HTTP (task 322)', () => {
         tokenName: runGitTokenNames('run2').push,
         scope: 'write',
       });
-      expect((await agit(work, 'push', url(push.token), 'HEAD:refs/heads/vibem/run-1b')).ok).toBe(true);
-      expect((await agit(work, 'push', url(push2.token), 'HEAD:refs/heads/vibem/run-2')).ok).toBe(true);
+      expect((await agit(work, 'push', url(push.token), runRef('3'))).ok).toBe(true);
+      expect((await agit(work, 'push', url(push2.token), runRef('2'))).ok).toBe(true);
       await provider.revokeScopedTokens('alpha', [runGitTokenNames('run2').read, runGitTokenNames('run2').push]);
-      expect((await agit(work, 'push', url(push2.token), 'HEAD:refs/heads/vibem/run-2b')).ok).toBe(false);
-      expect((await agit(work, 'push', url(push.token), 'HEAD:refs/heads/vibem/run-1c')).ok).toBe(true);
+      expect((await agit(work, 'push', url(push2.token), runRef('4'))).ok).toBe(false);
+      expect((await agit(work, 'push', url(push.token), runRef('5'))).ok).toBe(true);
       const denied = await agit(work, 'push', url(push.token), 'HEAD:refs/heads/main');
       expect(denied.ok).toBe(false);
       expect(denied.out).toContain('main is protected');

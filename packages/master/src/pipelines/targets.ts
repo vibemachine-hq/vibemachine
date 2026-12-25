@@ -23,6 +23,13 @@ export interface PipelineStepContext {
   env: Readonly<Record<string, string>>;
   /** Outputs of earlier steps by step name (HTTP placeholders `{{steps.s.outputs.k}}`). */
   outputs: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * Records the commits a checkout of this run got (`run.commits`, VM-2476): the first one of a repo counts, every
+   * later node step, a resume after a restart and a rerun check out the same.
+   */
+  recordCommits(commits: Readonly<Record<string, string>>): void;
+  /** What the run's deploy steps replaced, for its rollback steps (VM-2264): kept with the run over a master restart. */
+  replaced: ReplacedRecords;
   /** Plain value of a vault secret the pipeline may use (`key_secret`, header `{secret}`); registered for redaction. */
   secret(name: string): string;
   /** Aborted on the step's timeout (`reason` 'timeout'), on cancel ('cancel') and master shutdown ('shutdown'). */
@@ -36,6 +43,24 @@ export interface PipelineStepContext {
    * an http answer) redacts first: a cut secret is no longer recognised (VM-1272).
    */
   redact(text: string): string;
+}
+
+/** Per target (`scope`): object → the version it had before the run (VM-2264). */
+export interface ReplacedRecords {
+  /** undefined: no step of the run recorded this scope; an empty map: one did and replaced nothing. */
+  get(scope: string): ReadonlyMap<string, string> | undefined;
+  /** The first version kept of an object stays. */
+  keep(scope: string, values: Iterable<readonly [string, string]>): void;
+}
+
+/**
+ * For a rollback step without a record: whether a main step on the same target succeeded in this run (or in the run a
+ * rerun copied it from). Deploying the step's own files would then put the new version there again (VM-2264).
+ */
+export function deployedInRun(ctx: PipelineStepContext, same: (target: PipelineStep['target']) => boolean): boolean {
+  return ctx.pipeline.steps.some(
+    (s) => same(s.target) && ctx.run.steps.some((r) => r.phase === 'main' && r.name === s.name && r.exit_code === 0),
+  );
 }
 
 export interface PipelineStepResult {
@@ -77,6 +102,11 @@ export interface PipelineTargetRunner {
   run(ctx: PipelineStepContext): Promise<PipelineStepResult>;
   /** The run ended: remove what its steps shared (a node checkout). */
   cleanup?(runId: string): Promise<void>;
+  /**
+   * The master started: ends what steps of the process before it left behind (VM-2440). Called once, before any step
+   * runs; it finds the leftovers before its first await.
+   */
+  recover?(): Promise<void>;
   /** Problems of a step only the target knows (at save, beside the schema and the service's checks); none = []. */
   validate?(step: PipelineStep, pipeline: PipelineTargetPipeline): string[];
   /**

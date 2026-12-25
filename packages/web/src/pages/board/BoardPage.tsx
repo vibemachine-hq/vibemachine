@@ -14,6 +14,7 @@ import { GlossaryTerm } from '../../ui/Glossary.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   InboxItem,
+  LaneView,
   MilestoneView,
   Project,
   Run,
@@ -43,11 +44,13 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -62,22 +65,43 @@ import { ago, plural } from '../../ui/format.js';
 import { SortCell, statusRank, useTableSort } from '../../ui/sort.js';
 import { runProfileSet } from '@vibem/shared';
 import { RunProfileBadge } from '../../ui/RunProfile.js';
-import { Card, Chip, EmptyState, LoadError, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
+import {
+  Card,
+  Chip,
+  EmptyState,
+  LoadError,
+  Pill,
+  QueryRefreshError,
+  StatusPill,
+  statusTone,
+  toneVar,
+} from '../../ui/kit.js';
+import { BoardSkeleton, Skeleton } from '../../ui/Skeleton.js';
 import { useFillHeight } from '../../ui/fill.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../../ui/Sheet.js';
 import { LANDSCAPE_QUERY, PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
-import { Segmented } from '../controls.js';
-import { milestonesKey } from '../ProjectsPage.js';
+import { Button, Segmented } from '../controls.js';
+import { milestonesQuery } from '../ProjectsPage.js';
 import { NotePrompt, TaskDrawer } from './TaskDrawer.js';
 import { AttachmentCounts, useTaskAttachmentCounts } from './TaskAttachments.js';
 import { CostMark, TaskCostIndex, useTaskCostIndex } from './TaskCost.js';
 import { shortRun } from '../runs/model.js';
 import { useRunNames } from '../runs/RunsPage.js';
+import { inTrash } from '../ProjectTrash.js';
 import { TaskFormDialog } from './TaskForm.js';
-import { heldIndex, runPath, startOffer, StartedNote, StartRunContext, StartRunDialog } from './StartRun.js';
+import { FollowupNote, Followups, useFollowups } from './Later.js';
+import {
+  heldIndex,
+  runPath,
+  START_RUN_LABEL,
+  startOffer,
+  StartedNote,
+  StartRunContext,
+  StartRunDialog,
+} from './StartRun.js';
 import {
   LaneBadge,
   LaneContext,
@@ -103,6 +127,7 @@ import {
   clearedFilters,
   columnOfStatus,
   cardMeta,
+  heldByIndex,
   columnViews,
   DEFAULT_PREFS,
   DONE_DAYS,
@@ -113,6 +138,7 @@ import {
   matchesFilter,
   moveTargets,
   landingIndex,
+  actOnTask,
   moveTask,
   neighbourZone,
   ownerWaits,
@@ -130,6 +156,7 @@ import {
   TASK_MODES,
   TASK_TYPES,
   taskFlags,
+  type Flag,
   toggleCollapsed,
   upsert,
   waitingAge,
@@ -143,8 +170,16 @@ import {
   type Zone,
 } from './model.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { plainTerm } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
+import { useDismiss } from '../../ui/useDismiss.js';
+import { useLongPress } from '../../ui/longPress.js';
+import { useMe } from '../../auth/AuthGate.js';
+import { SelectBox } from '../inbox/BulkBar.js';
+import { checkState } from '../inbox/bulk.js';
+import { bulkRefusal, rangeIds, stillShown, type Outcome } from './bulkTasks.js';
+import { TaskBulkBar, useBulkStep } from './TaskBulkBar.js';
 
 export type BoardView = 'kanban' | 'list' | 'lanes';
 
@@ -179,16 +214,7 @@ export function useBoardTasks(projectId: string) {
 }
 
 export function useMilestones(projectId: string) {
-  return useQuery({
-    queryKey: milestonesKey(projectId),
-    queryFn: async () =>
-      (
-        (await api.ops.listMilestones({ params: { id: projectId }, query: { limit: 100 } as never })) as {
-          items: MilestoneView[];
-        }
-      ).items,
-    staleTime: 60_000,
-  });
+  return useQuery(milestonesQuery(projectId));
 }
 
 /** Task type → why no node runs its mode (task VM-770): ready cards of those types say so, with a link to the nodes. */
@@ -203,6 +229,9 @@ export function modeNowhereIndex(status: SchedulerStatus | undefined, projectId:
   }
   return out;
 }
+
+/** Task id → how many dependencies still hold it (VM-2606). */
+const HeldBy = createContext<ReadonlyMap<string, number>>(new Map());
 
 /** Task id → its wait for the owner (task VM-339): cards tinted, with the note line and the inbox item's link. */
 const OwnerWaits = createContext<ReadonlyMap<string, OwnerWait>>(new Map());
@@ -232,7 +261,9 @@ export function movedText(key: string, column: string): string {
 export function useMoveTask(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ task, to, note }: { task: Task; to: TaskStatus; note?: string }) => moveTask(task, to, note),
+    /** `action`: the one the owner confirmed, whatever the task's status is by now; else the one that leads to `to`. */
+    mutationFn: ({ task, to, note, action }: { task: Task; to: TaskStatus; note?: string; action?: TaskAction }) =>
+      action ? actOnTask(task, action, note) : moveTask(task, to, note),
     onMutate: async ({ task, to }) => {
       await client.cancelQueries({ queryKey: boardKey(projectId) });
       const before = client.getQueryData<Task[]>(boardKey(projectId));
@@ -247,10 +278,14 @@ export function useMoveTask(projectId: string) {
   });
 }
 
-/** Column set, density and collapsed columns, remembered in localStorage (`vm-board`). */
-function useBoardPrefs(): [BoardPrefs, (p: BoardPrefs) => void] {
+/**
+ * Column set, density and collapsed columns, remembered in localStorage (`vm-board`). A change names only its own
+ * fields, so what simple mode shows instead of the stored choice is never saved over it (VM-2503).
+ */
+function useBoardPrefs(): [BoardPrefs, (change: Partial<BoardPrefs>) => void] {
   const [prefs, setPrefs] = useState(() => parsePrefs(globalThis.localStorage?.getItem(PREFS_KEY)));
-  const save = (p: BoardPrefs) => {
+  const save = (change: Partial<BoardPrefs>) => {
+    const p = { ...prefs, ...change };
     setPrefs(p);
     try {
       globalThis.localStorage?.setItem(PREFS_KEY, JSON.stringify(p));
@@ -308,6 +343,9 @@ export function BoardPage({
   const tasks = useBoardTasks(project.id);
   const milestones = useMilestones(project.id);
   const move = useMoveTask(project.id);
+  // The move of the note dialog (`pending`): its error shows there, and the dialog closes once it went through (VM-2721).
+  const noted = useMoveTask(project.id);
+  const moveError = move.error ?? (pending ? null : noted.error);
   const projects = useProjectMap();
 
   const set = (key: string, value: string | null) => {
@@ -323,14 +361,20 @@ export function BoardPage({
   };
   // `?new=1` (command palette "Create task in …", task 385) opens the new-task form once.
   const wantsNew = params.get('new') === '1';
+  // A project in the trash takes no new tasks (VM-2600); the line above the tabs says so.
+  const trashed = inTrash(project);
   useEffect(() => {
     if (!wantsNew) return;
-    setForm({ task: null });
+    if (!trashed) setForm({ task: null });
     set('new', null);
     // `set` is recreated every render; the effect only reacts to the flag.
   }, [wantsNew]);
   const all = tasks.data ?? [];
   const shown = all.filter((t) => matchesFilter(t, filter));
+  // Nothing to search, filter or count yet (VM-2742): the view switch and the message with its + Task are enough. A
+  // filter a link brought keeps the toolbar, so it can be cleared.
+  const bare = tasks.data?.length === 0 && !filter.q && activeFilters(filter, new Map()).length === 0;
+  const onNew = trashed ? null : () => setForm({ task: null });
   const open = openKey ? all.find((t) => t.key === openKey || t.id === openKey) : undefined;
   const ms = [...(milestones.data ?? [])].sort((a, b) => a.order - b.order);
   const msKey = new Map(ms.map((m) => [m.id, m.key]));
@@ -351,8 +395,10 @@ export function BoardPage({
   const attachmentCounts = useTaskAttachmentCounts(project.id);
   const taskCosts = useTaskCostIndex(project.id);
   const waits = useOwnerWaits(project.id, all);
+  const followups = useFollowups(project.id);
   const scheduler = useSchedulerStatus();
   const nowhere = modeNowhereIndex(scheduler.data, project.id);
+  const heldBy = useMemo(() => heldByIndex(tasks.data ?? []), [tasks.data]);
   const drop = (task: Task, zone: Zone) => {
     const m = dropFor(task, zone);
     if (m === null) return;
@@ -361,14 +407,26 @@ export function BoardPage({
       return;
     }
     setRefusal(null);
-    if (m.note) setPending({ task, to: zone.target, label: zone.label, action: m.action });
-    else moveTo(task, zone.target, zone.label);
-  };
-  const moveTo = (task: Task, to: TaskStatus, label: string, note?: string) => {
+    noted.reset();
+    if (m.note) {
+      if (!move.isPending) move.reset();
+      setPending({ task, to: zone.target, label: zone.label, action: m.action });
+      return;
+    }
     setMoved('');
-    move.mutate(
-      { task, to, ...(note !== undefined ? { note } : {}) },
-      { onSuccess: () => setMoved(movedText(task.key, label)) },
+    move.mutate({ task, to: zone.target }, { onSuccess: () => setMoved(movedText(task.key, zone.label)) });
+  };
+  const moveWithNote = ({ task, to, label, action }: NonNullable<typeof pending>, note: string) => {
+    setMoved('');
+    noted.mutate(
+      // The task as the board has it now: after a stale version the next press goes through.
+      { task: all.find((t) => t.id === task.id) ?? task, to, note, action },
+      {
+        onSuccess: () => {
+          setPending(null);
+          setMoved(movedText(task.key, label));
+        },
+      },
     );
   };
 
@@ -384,240 +442,250 @@ export function BoardPage({
     <LaneContext.Provider value={laneIndex(openLanes)}>
       <LiveRuns.Provider value={liveRuns}>
         <OwnerWaits.Provider value={waits}>
-          <ModeNowhere.Provider value={nowhere}>
-            <AttachmentCounts.Provider value={attachmentCounts}>
-              <TaskCostIndex.Provider value={taskCosts}>
-                <StartRunContext.Provider value={startRun}>
-                  <div className="flex flex-col gap-3 land:gap-2 max-md:gap-2">
-                    <Toolbar
-                      lanes={
-                        view === 'lanes' || simple ? null : (
+          <Followups.Provider value={followups}>
+            <HeldBy.Provider value={heldBy}>
+              <ModeNowhere.Provider value={nowhere}>
+                <AttachmentCounts.Provider value={attachmentCounts}>
+                  <TaskCostIndex.Provider value={taskCosts}>
+                    <StartRunContext.Provider value={startRun}>
+                      <div className="flex flex-col gap-3 land:gap-2 max-md:gap-2">
+                        <Toolbar
+                          lanes={
+                            view === 'lanes' || simple ? null : (
+                              <LanesPanel
+                                project={project}
+                                lanes={openLanes}
+                                maxLanes={maxLanes}
+                                runs={runs.data ?? []}
+                                tasks={all}
+                              />
+                            )
+                          }
+                          viewExtra={view === 'lanes' ? lanesBar : null}
+                          view={view}
+                          filter={filter}
+                          set={set}
+                          clear={clearFilters}
+                          milestones={ms}
+                          labels={allLabels(all)}
+                          cycles={allCycles(all)}
+                          known={tasks.data !== undefined}
+                          count={shown.length}
+                          total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
+                          stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
+                          prefs={prefs}
+                          setPrefs={setPrefs}
+                          onNew={onNew}
+                          bare={bare}
+                        />
+                        {view === 'lanes' ? (
+                          // Board › Lanes has its lane controls on top (VM-1442), then the filter chips.
+                          <>
+                            {/* Phones keep the lane controls in the View sheet (VM-1633). */}
+                            {short ? null : lanesBar}
+                            <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                              <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
+                            </div>
+                          </>
+                        ) : short ? (
+                          // Phones (VM-1628): the lanes strip is in the Filters sheet; filters that are on stay as chips.
+                          <div
+                            className="flex flex-wrap items-center gap-2 empty:hidden"
+                            data-testid="board-filter-chips"
+                          >
+                            <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
+                          </div>
+                        ) : simple || bare ? (
+                          // Simple mode (VM-1779): no lanes strip, only the filters that are on.
+                          <div
+                            className="flex flex-wrap items-center gap-2 empty:hidden"
+                            data-testid="board-filter-chips"
+                          >
+                            <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
+                          </div>
+                        ) : (
                           <LanesPanel
                             project={project}
                             lanes={openLanes}
-                            known={lanes.data !== undefined}
                             maxLanes={maxLanes}
                             runs={runs.data ?? []}
                             tasks={all}
-                            milestones={ms}
-                          />
-                        )
-                      }
-                      viewExtra={view === 'lanes' ? lanesBar : null}
-                      view={view}
-                      filter={filter}
-                      set={set}
-                      clear={clearFilters}
-                      milestones={ms}
-                      labels={allLabels(all)}
-                      cycles={allCycles(all)}
-                      known={tasks.data !== undefined}
-                      count={shown.length}
-                      total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
-                      stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
-                      prefs={prefs}
-                      setPrefs={setPrefs}
-                      onNew={() => setForm({ task: null })}
-                    />
-                    {view === 'lanes' ? (
-                      // Board › Lanes has its lane controls on top (VM-1442), then the filter chips.
-                      <>
-                        {/* Phones keep the lane controls in the View sheet (VM-1633). */}
-                        {short ? null : lanesBar}
-                        <div className="flex flex-wrap items-center gap-2 empty:hidden">
-                          <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
-                        </div>
-                      </>
-                    ) : short ? (
-                      // Phones (VM-1628): the lanes strip is in the Filters sheet; filters that are on stay as chips.
-                      <div className="flex flex-wrap items-center gap-2 empty:hidden" data-testid="board-filter-chips">
-                        <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
-                      </div>
-                    ) : simple ? (
-                      // Simple mode (VM-1779): no lanes strip, only the filters that are on.
-                      <div className="flex flex-wrap items-center gap-2 empty:hidden" data-testid="board-filter-chips">
-                        <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
-                      </div>
-                    ) : (
-                      <LanesPanel
-                        project={project}
-                        lanes={openLanes}
-                        known={lanes.data !== undefined}
-                        maxLanes={maxLanes}
-                        runs={runs.data ?? []}
-                        tasks={all}
-                        milestones={ms}
-                        chips={<FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />}
-                      />
-                    )}
-                    {refusal ? (
-                      <p role="alert" className="text-[13px] text-red">
-                        {refusal}
-                      </p>
-                    ) : move.error ? (
-                      <p role="alert" className="text-[13px] text-red">
-                        {errorMessage(move.error)}
-                      </p>
-                    ) : null}
-                    <p role="status" aria-live="polite" className="sr-only" data-testid="board-moved">
-                      {moved}
-                    </p>
-                    {started ? <StartedNote project={project} run={started} /> : null}
-                    {tasks.error && !tasks.data ? (
-                      <LoadError
-                        what="the tasks"
-                        error={tasks.error}
-                        retrying={tasks.isFetching}
-                        onRetry={() => void tasks.refetch()}
-                      />
-                    ) : tasks.error ? (
-                      <Note tone="red">{errorMessage(tasks.error)}</Note>
-                    ) : tasks.isPending ? (
-                      <Note>Loading tasks…</Note>
-                    ) : all.length === 0 ? (
-                      <EmptyState title="No tasks yet">
-                        Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to
-                        plan the work.
-                      </EmptyState>
-                    ) : view === 'lanes' ? (
-                      <>
-                        {shown.length === 0 ? (
-                          <EmptyState title="No task matches">Try other filters.</EmptyState>
-                        ) : (
-                          <SwimlaneBoard
-                            project={project}
-                            lanes={openLanes}
-                            tasks={shown}
-                            allTasks={all}
-                            runs={runs.data ?? []}
-                            onOpen={(t) => set('task', t.key)}
-                            only={params.get('lane')}
-                            allHref={(() => {
-                              const p = new URLSearchParams(params);
-                              p.delete('lane');
-                              return `?${p.toString()}`;
-                            })()}
-                            settingsHref={(l) => {
-                              const p = new URLSearchParams(params);
-                              p.set('lane_settings', l.key);
-                              return `?${p.toString()}`;
-                            }}
-                            taskHref={(key) => {
-                              const p = new URLSearchParams(params);
-                              p.set('task', key);
-                              return `?${p.toString()}`;
-                            }}
+                            chips={<FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />}
                           />
                         )}
-                        {lanesFooter}
-                        <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
-                      </>
-                    ) : view === 'kanban' ? (
-                      <Kanban
-                        tasks={shown}
-                        filter={filter}
-                        prefs={prefs}
-                        setPrefs={setPrefs}
-                        msKey={msKey}
-                        projectName={projectName}
-                        onOpen={(t) => set('task', t.key)}
-                        onDrop={drop}
-                      />
-                    ) : shown.length === 0 ? (
-                      <EmptyState title="No task matches">Try other filters.</EmptyState>
-                    ) : (
-                      <TaskList
-                        tasks={shown}
-                        msKey={msKey}
-                        projectName={projectName}
-                        onOpen={(t) => set('task', t.key)}
-                      />
-                    )}
-                    {openKey ? (
-                      <TaskDrawer
-                        project={project}
-                        taskRef={openKey}
-                        listed={open}
-                        all={all}
-                        milestones={ms}
-                        onClose={() => set('task', null)}
-                        onOpen={(key) => set('task', key)}
-                        onEdit={(t) => setForm({ task: t })}
-                      />
-                    ) : null}
-                    {form ? (
-                      <TaskFormDialog
-                        project={project}
-                        task={form.task}
-                        all={all}
-                        milestones={ms}
-                        onClose={() => setForm(null)}
-                        onSaved={(t) => {
-                          setForm(null);
-                          set('task', t.key);
-                        }}
-                      />
-                    ) : null}
-                    {startFor ? (
-                      <StartRunDialog
-                        project={project}
-                        task={startFor}
-                        onClose={() => setStartFor(null)}
-                        onStarted={(r) => {
-                          setStartFor(null);
-                          setStarted(r);
-                        }}
-                      />
-                    ) : null}
-                    {pending ? (
-                      <NotePrompt
-                        task={pending.task}
-                        action={pending.action}
-                        onCancel={() => setPending(null)}
-                        onConfirm={(note) => {
-                          moveTo(pending.task, pending.to, pending.label, note);
-                          setPending(null);
-                        }}
-                      />
-                    ) : null}
-                  </div>
-                </StartRunContext.Provider>
-              </TaskCostIndex.Provider>
-            </AttachmentCounts.Provider>
-          </ModeNowhere.Provider>
+                        {refusal ? (
+                          <p role="alert" className="text-[13px] text-red">
+                            {refusal}
+                          </p>
+                        ) : moveError ? (
+                          <p role="alert" className="text-[13px] text-red">
+                            {errorMessage(moveError)}
+                          </p>
+                        ) : null}
+                        <p role="status" aria-live="polite" className="sr-only" data-testid="board-moved">
+                          {moved}
+                        </p>
+                        {started ? <StartedNote project={project} run={started} /> : null}
+                        <QueryRefreshError what="the tasks" q={tasks} />
+                        {tasks.error && !tasks.data ? (
+                          <LoadError
+                            what="the tasks"
+                            error={tasks.error}
+                            retrying={tasks.isFetching}
+                            onRetry={() => void tasks.refetch()}
+                          />
+                        ) : tasks.isPending ? (
+                          view === 'list' ? (
+                            <Skeleton cards={[6]} />
+                          ) : (
+                            <BoardSkeleton />
+                          )
+                        ) : all.length === 0 && view !== 'list' ? (
+                          <NoTasksYet onNew={onNew} inMessage={bare} />
+                        ) : view === 'lanes' ? (
+                          <>
+                            {shown.length === 0 ? (
+                              <EmptyState title="No task matches">Try other filters.</EmptyState>
+                            ) : (
+                              <SwimlaneBoard
+                                project={project}
+                                lanes={openLanes}
+                                tasks={shown}
+                                allTasks={all}
+                                runs={runs.data ?? []}
+                                renderCard={(t, flags) => (
+                                  <TaskCard
+                                    task={t}
+                                    msKey={msKey}
+                                    projectName={projectName}
+                                    density="compact"
+                                    flags={flags}
+                                    onOpen={() => set('task', t.key)}
+                                  />
+                                )}
+                                only={params.get('lane')}
+                                allHref={(() => {
+                                  const p = new URLSearchParams(params);
+                                  p.delete('lane');
+                                  return `?${p.toString()}`;
+                                })()}
+                                settingsHref={(l) => {
+                                  const p = new URLSearchParams(params);
+                                  p.set('lane_settings', l.key);
+                                  return `?${p.toString()}`;
+                                }}
+                                taskHref={(key) => {
+                                  const p = new URLSearchParams(params);
+                                  p.set('task', key);
+                                  return `?${p.toString()}`;
+                                }}
+                              />
+                            )}
+                            {lanesFooter}
+                            <RunsByLane project={project} lanes={openLanes} runs={runs.data ?? []} tasks={all} />
+                          </>
+                        ) : view === 'kanban' ? (
+                          <Kanban
+                            tasks={shown}
+                            filter={filter}
+                            prefs={prefs}
+                            setPrefs={setPrefs}
+                            msKey={msKey}
+                            projectName={projectName}
+                            onOpen={(t) => set('task', t.key)}
+                            onDrop={drop}
+                          />
+                        ) : (
+                          <TaskList
+                            project={project}
+                            tasks={shown}
+                            milestones={ms}
+                            labels={allLabels(all)}
+                            lanes={openLanes}
+                            msKey={msKey}
+                            projectName={projectName}
+                            onOpen={(t) => set('task', t.key)}
+                            empty={
+                              all.length ? (
+                                <EmptyState title="No task matches">Try other filters.</EmptyState>
+                              ) : (
+                                <NoTasksYet onNew={onNew} inMessage={bare} />
+                              )
+                            }
+                          />
+                        )}
+                        {openKey ? (
+                          <TaskDrawer
+                            project={project}
+                            taskRef={openKey}
+                            listed={open}
+                            all={all}
+                            milestones={ms}
+                            onClose={() => set('task', null)}
+                            onOpen={(key) => set('task', key)}
+                            onEdit={(t) => setForm({ task: t })}
+                          />
+                        ) : null}
+                        {form ? (
+                          <TaskFormDialog
+                            project={project}
+                            task={form.task}
+                            all={all}
+                            milestones={ms}
+                            onClose={() => setForm(null)}
+                            onSaved={(t) => {
+                              setForm(null);
+                              set('task', t.key);
+                            }}
+                          />
+                        ) : null}
+                        {startFor ? (
+                          <StartRunDialog
+                            project={project}
+                            task={startFor}
+                            onClose={() => setStartFor(null)}
+                            onStarted={(r) => {
+                              setStartFor(null);
+                              setStarted(r);
+                            }}
+                          />
+                        ) : null}
+                        {pending ? (
+                          <NotePrompt
+                            task={pending.task}
+                            action={pending.action}
+                            busy={noted.isPending}
+                            error={noted.error ? errorMessage(noted.error) : null}
+                            onCancel={() => {
+                              setPending(null);
+                              if (!noted.isPending) noted.reset();
+                            }}
+                            onConfirm={(note) => moveWithNote(pending, note)}
+                          />
+                        ) : null}
+                      </div>
+                    </StartRunContext.Provider>
+                  </TaskCostIndex.Provider>
+                </AttachmentCounts.Provider>
+              </ModeNowhere.Provider>
+            </HeldBy.Provider>
+          </Followups.Provider>
         </OwnerWaits.Provider>
       </LiveRuns.Provider>
     </LaneContext.Provider>
   );
 }
 
-/** Closes a popover on Escape and on a pointer down outside `root` (dialogs opened from it are not "outside"). */
-function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    if (!open) return;
-    const onEvent = (e: Event) => {
-      if (e.type === 'keydown' && (e as globalThis.KeyboardEvent).key !== 'Escape') return;
-      if (e.type === 'pointerdown' && root.current?.contains(e.target as Node)) return;
-      close();
-    };
-    window.addEventListener('pointerdown', onEvent);
-    window.addEventListener('keydown', onEvent);
-    return () => {
-      window.removeEventListener('pointerdown', onEvent);
-      window.removeEventListener('keydown', onEvent);
-    };
-    // `close` is recreated every render; the listeners only follow `open`.
-  }, [open]);
-}
-
 /**
  * The board toolbar, one row (VM-1441): view switch · search · Filters (with the count of active ones) · task count ·
  * Board settings · + Task. The filter selects and toggles live in the Filters popover; the active ones show as
- * removable chips under the row (`FilterChips`). Phones: a full-width view switch, then search with icon buttons.
+ * removable chips under the row (`FilterChips`). The search keeps 180 px (VM-2746): below 1280 px the count goes (the
+ * columns show it), below 900 px Filters and View are icons, and a row still too narrow wraps. Phones: a full-width view switch, then search with icon buttons.
  */
 function Toolbar({
   lanes,
   viewExtra,
+  bare,
   view,
   filter,
   set,
@@ -648,12 +716,15 @@ function Toolbar({
   /** Blocked + waiting tasks (the chip's count). */
   stuck: number;
   prefs: BoardPrefs;
-  setPrefs: (p: BoardPrefs) => void;
-  onNew: () => void;
+  setPrefs: (change: Partial<BoardPrefs>) => void;
+  /** Null = no + Task (a project in the trash). */
+  onNew: (() => void) | null;
   /** The lanes strip: in the Filters sheet on phones (VM-1628). */
   lanes: ReactNode;
   /** Board › Lanes' lane controls: in the View sheet on phones (VM-1633). */
   viewExtra?: ReactNode;
+  /** A board without tasks (VM-2742): only the view switch. */
+  bare: boolean;
 }) {
   // No number before the tasks loaded (VM-2087): the list below says Loading… or why it failed.
   const countText = !known ? '' : count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
@@ -666,56 +737,62 @@ function Toolbar({
     // One 40 px row on phones (design VM-1598 §2): View ▾ · search with the count · Filters · +.
     return (
       <div className="flex min-w-0 items-center gap-2" data-testid="board-toolbar">
-        <ViewSheetButton view={view} set={set} prefs={prefs} setPrefs={setPrefs} extra={viewExtra} />
-        <label className="relative flex min-w-0 flex-1 items-center">
-          <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search tasks"
-            placeholder="Search"
-            value={filter.q}
-            onChange={(e) => set('q', e.target.value)}
-            className="h-11 w-full rounded-md border border-bd bg-s1 pr-8 pl-8 text-[13px] text-tx placeholder:text-tx3"
-          />
-          {/* Keep the compact count visible; its title and screen-reader text explain the number. */}
-          <span
-            className="pointer-events-none absolute right-2.5 font-mono text-[12px] text-tx3"
-            aria-hidden="true"
-            title={countText}
-          >
-            {!known ? '' : count === total ? total : `${count}/${total}`}
-          </span>
-          <span className="sr-only">{countText}</span>
-        </label>
-        <FiltersButton
-          filter={filter}
-          set={set}
-          clear={clear}
-          milestones={milestones}
-          labels={labels}
-          cycles={cycles}
-          stuck={stuck}
-          extra={
-            <>
-              {lanes ? <div className="flex min-w-0 flex-col gap-2 empty:hidden">{lanes}</div> : null}
-              {view === 'kanban' && !simple ? <ColumnSetting prefs={prefs} setPrefs={setPrefs} /> : null}
-            </>
-          }
-        />
-        <button
-          type="button"
-          onClick={onNew}
-          title="New task"
-          aria-label="Task"
-          className="inline-flex size-11 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2"
-        >
-          <Plus size={16} aria-hidden="true" />
-        </button>
+        <ViewSheetButton view={view} set={set} prefs={prefs} setPrefs={setPrefs} extra={viewExtra} bare={bare} />
+        {bare ? null : (
+          <>
+            <label className="relative flex min-w-0 flex-1 items-center">
+              <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search tasks"
+                placeholder="Search"
+                value={filter.q}
+                onChange={(e) => set('q', e.target.value)}
+                className="h-11 w-full rounded-md border border-bd bg-s1 pr-8 pl-8 text-[13px] text-tx placeholder:text-tx3"
+              />
+              {/* Keep the compact count visible; its title and screen-reader text explain the number. */}
+              <span
+                className="pointer-events-none absolute right-2.5 font-mono text-[12px] text-tx3"
+                aria-hidden="true"
+                title={countText}
+              >
+                {!known ? '' : count === total ? total : `${count}/${total}`}
+              </span>
+              <span className="sr-only">{countText}</span>
+            </label>
+            <FiltersButton
+              filter={filter}
+              set={set}
+              clear={clear}
+              milestones={milestones}
+              labels={labels}
+              cycles={cycles}
+              stuck={stuck}
+              extra={
+                <>
+                  {lanes ? <div className="flex min-w-0 flex-col gap-2 empty:hidden">{lanes}</div> : null}
+                  {view === 'kanban' && !simple ? <ColumnSetting prefs={prefs} setPrefs={setPrefs} /> : null}
+                </>
+              }
+            />
+            {onNew ? (
+              <button
+                type="button"
+                onClick={onNew}
+                title="New task"
+                aria-label="Task"
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2"
+              >
+                <Plus size={16} aria-hidden="true" />
+              </button>
+            ) : null}
+          </>
+        )}
       </div>
     );
   }
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2" data-testid="board-toolbar">
       <div className="max-md:basis-full">
         <Segmented<BoardTabView>
           label="View"
@@ -726,42 +803,49 @@ function Toolbar({
           fill
         />
       </div>
-      <label className="relative flex min-w-0 flex-1 items-center sm:max-w-[280px]">
-        <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
-        <input
-          type="search"
-          aria-label="Search tasks"
-          placeholder="Search key, title, text"
-          value={filter.q}
-          onChange={(e) => set('q', e.target.value)}
-          className="h-8 w-full rounded-md border border-bd bg-s1 pr-2 pl-8 text-[12px] text-tx placeholder:text-tx3 max-md:h-10 max-md:pr-20"
-        />
-        {/* Phones: the count sits inside the search box, so the row keeps its icon buttons (VM-424, VM-1441). */}
-        <span className="pointer-events-none absolute right-2.5 text-[12px] text-tx3 md:hidden" aria-hidden="true">
-          {countText}
-        </span>
-      </label>
-      <FiltersButton
-        filter={filter}
-        set={set}
-        clear={clear}
-        milestones={milestones}
-        labels={labels}
-        cycles={cycles}
-        stuck={stuck}
-      />
-      <span className="text-[12px] whitespace-nowrap text-tx3 max-md:sr-only">{countText}</span>
-      <span className="grow max-md:hidden" />
-      {view === 'kanban' && !simple ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
-      <button
-        type="button"
-        onClick={onNew}
-        title="New task"
-        className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:size-10 max-md:px-0"
-      >
-        <Plus size={14} aria-hidden="true" />
-        <span className="max-md:sr-only">Task</span>
-      </button>
+      {/* One group: it wraps as a whole, so no button ends up alone at the left of a second row. */}
+      {bare ? null : (
+        <div className="flex min-w-min flex-1 items-center gap-2">
+          <label className="relative flex min-w-[180px] flex-[99_1_0%] items-center min-[900px]:max-w-[280px]">
+            <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search tasks"
+              placeholder="Search key, title, text"
+              value={filter.q}
+              onChange={(e) => set('q', e.target.value)}
+              className="h-8 w-full rounded-md border border-bd bg-s1 pr-2 pl-8 text-[12px] text-tx placeholder:text-tx3 max-md:h-10 max-md:pr-20"
+            />
+            {/* Phones: the count sits inside the search box, so the row keeps its icon buttons (VM-424, VM-1441). */}
+            <span className="pointer-events-none absolute right-2.5 text-[12px] text-tx3 md:hidden" aria-hidden="true">
+              {countText}
+            </span>
+          </label>
+          <FiltersButton
+            filter={filter}
+            set={set}
+            clear={clear}
+            milestones={milestones}
+            labels={labels}
+            cycles={cycles}
+            stuck={stuck}
+          />
+          <span className="text-[12px] whitespace-nowrap text-tx3 max-xl:sr-only">{countText}</span>
+          <span className="grow max-[900px]:hidden" />
+          {view === 'kanban' && !simple ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
+          {onNew ? (
+            <button
+              type="button"
+              onClick={onNew}
+              title="New task"
+              className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:size-10 max-md:px-0"
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span className="max-md:sr-only">Task</span>
+            </button>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -804,12 +888,12 @@ function FiltersButton({
         aria-controls="board-filters"
         onClick={() => setOpen(!open)}
         title="Filters"
-        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 max-md:h-11 max-md:min-w-11 max-md:justify-center ${
+        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 max-[900px]:min-w-8 max-[900px]:justify-center max-[900px]:px-2 max-md:h-11 max-md:min-w-11 ${
           active ? 'border-ac text-tx' : 'border-bd text-tx2'
         }`}
       >
         <Filter size={14} aria-hidden="true" />
-        <span className="max-md:sr-only">Filters</span>
+        <span className="max-[900px]:sr-only">Filters</span>
         {active ? <span className="font-mono text-tx3">{active}</span> : null}
       </button>
       {/* z-[45]: above the task drawer (z-40, VM-2097), which hid half of the filters while a task was open. */}
@@ -820,7 +904,9 @@ function FiltersButton({
           aria-label="Filters"
           style={sheet}
           className={`z-[45] flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
-            isPhone ? 'fixed inset-x-3 overflow-y-auto overscroll-contain' : 'absolute left-0 mt-1 w-72'
+            isPhone
+              ? 'fixed inset-x-3 overflow-y-auto overscroll-contain'
+              : 'absolute left-0 mt-1 w-72 max-xl:right-0 max-xl:left-auto'
           }`}
         >
           <FiltersPanel
@@ -1112,12 +1198,15 @@ function ViewSheetButton({
   prefs,
   setPrefs,
   extra,
+  bare,
 }: {
   view: BoardView;
   set: (key: string, value: string | null) => void;
   prefs: BoardPrefs;
-  setPrefs: (p: BoardPrefs) => void;
+  setPrefs: (change: Partial<BoardPrefs>) => void;
   extra?: ReactNode;
+  /** No cards yet: nothing about their density and moves. */
+  bare: boolean;
 }) {
   const views = useBoardViews(view);
   const simple = useSimple();
@@ -1163,23 +1252,25 @@ function ViewSheetButton({
               {extra}
             </div>
           ) : null}
-          <div className="flex flex-col gap-1.5 px-4 pt-3">
-            {simple ? null : (
-              <>
-                <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Cards</span>
-                <Segmented<Density>
-                  label="Card density"
-                  value={prefs.density}
-                  options={['comfortable', 'compact']}
-                  labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
-                  onChange={(density) => setPrefs({ ...prefs, density })}
-                />
-              </>
-            )}
-            <p className="text-[12px] text-tx3" data-testid="board-move-hint">
-              Move a card by holding it and dragging it onto a status chip above the board, or with its ⋮ menu.
-            </p>
-          </div>
+          {bare ? null : (
+            <div className="flex flex-col gap-1.5 px-4 pt-3">
+              {simple ? null : (
+                <>
+                  <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Cards</span>
+                  <Segmented<Density>
+                    label="Card density"
+                    value={prefs.density}
+                    options={['comfortable', 'compact']}
+                    labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
+                    onChange={(density) => setPrefs({ density })}
+                  />
+                </>
+              )}
+              <p className="text-[12px] text-tx3" data-testid="board-move-hint">
+                Move a card by holding it and dragging it onto a status chip above the board, or with its ⋮ menu.
+              </p>
+            </div>
+          )}
         </Sheet>
       ) : null}
     </>
@@ -1187,7 +1278,7 @@ function ViewSheetButton({
 }
 
 /** The Kanban's column set (Simple / Classic): Board settings on desktops, the Filters sheet on phones. */
-function ColumnSetting({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: BoardPrefs) => void }) {
+function ColumnSetting({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (change: Partial<BoardPrefs>) => void }) {
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Columns</span>
@@ -1196,7 +1287,7 @@ function ColumnSetting({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
         value={prefs.columns}
         options={['simple', 'classic']}
         labels={{ simple: 'Simple', classic: 'Classic' }}
-        onChange={(columns) => setPrefs({ ...prefs, columns })}
+        onChange={(columns) => setPrefs({ columns })}
       />
       <span className="text-[12px] text-tx3">
         {prefs.columns === 'simple'
@@ -1207,7 +1298,7 @@ function ColumnSetting({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
   );
 }
 
-function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: BoardPrefs) => void }) {
+function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (change: Partial<BoardPrefs>) => void }) {
   const [open, setOpen] = useState(false);
   const isPhone = useMediaQuery(PHONE_QUERY);
   const sheet = usePhoneSheetStyle(isPhone && open);
@@ -1221,10 +1312,10 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         title="Board settings"
-        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-md:size-10 max-md:px-0"
+        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-[900px]:w-8 max-[900px]:px-0"
       >
         <SlidersHorizontal size={14} aria-hidden="true" />
-        <span className="max-md:sr-only">Board</span>
+        <span className="max-[900px]:sr-only">View</span>
       </button>
       {open ? (
         <div
@@ -1242,7 +1333,7 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
               value={prefs.columns}
               options={['simple', 'classic']}
               labels={{ simple: 'Simple', classic: 'Classic' }}
-              onChange={(columns) => setPrefs({ ...prefs, columns })}
+              onChange={(columns) => setPrefs({ columns })}
             />
             <span className="text-[12px] text-tx3">
               {prefs.columns === 'simple'
@@ -1257,13 +1348,13 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
               value={prefs.density}
               options={['comfortable', 'compact']}
               labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
-              onChange={(density) => setPrefs({ ...prefs, density })}
+              onChange={(density) => setPrefs({ density })}
             />
           </div>
           {prefs.collapsed.length ? (
             <button
               type="button"
-              onClick={() => setPrefs({ ...prefs, collapsed: [] })}
+              onClick={() => setPrefs({ collapsed: [] })}
               className="h-8 self-start rounded-md px-1 text-[12px] text-blue hover:underline"
             >
               {`Expand ${prefs.collapsed.length} collapsed column${prefs.collapsed.length === 1 ? '' : 's'}`}
@@ -1294,7 +1385,7 @@ function Kanban({
   tasks: Task[];
   filter: BoardFilter;
   prefs: BoardPrefs;
-  setPrefs: (p: BoardPrefs) => void;
+  setPrefs: (change: Partial<BoardPrefs>) => void;
   msKey: Map<string, string>;
   projectName: (id: string) => string | undefined;
   onOpen: (t: Task) => void;
@@ -1327,7 +1418,8 @@ function Kanban({
     : all;
   const [chosen, setChosen] = useState<string | null>(null);
   const active = phoneColumn(views, chosen);
-  const inView = useGroupInView(isPhone, views.map((v) => v.column.id).join('|'));
+  const marked = useGroupInView(isPhone, views.map((v) => v.column.id).join('|')) ?? active;
+  const tabs = useMarkedTabInView(marked);
   const zones = new Map(zonesOf(columns).map((z) => [z.id, z]));
   // Phones (VM-1629): the card's ⋮ and a long press released on the spot open its Move/Run sheet.
   const [menuFor, setMenuFor] = useState<Task | null>(null);
@@ -1390,6 +1482,7 @@ function Kanban({
       className="flex min-h-60 flex-col gap-2"
     >
       <div
+        ref={tabs}
         role="tablist"
         aria-label="Board columns"
         // The page's sticky line on phones (VM-1627): the column tabs stay at the top of #main (inside its 12 px
@@ -1401,8 +1494,8 @@ function Kanban({
             key={v.column.id}
             type="button"
             role="tab"
-            aria-selected={v.column.id === (inView ?? active)}
-            tabIndex={rovingTabIndex(views, i, (x) => x.column.id === (inView ?? active))}
+            aria-selected={v.column.id === marked}
+            tabIndex={rovingTabIndex(views, i, (x) => x.column.id === marked)}
             onClick={() => {
               setChosen(v.column.id);
               if (v.column.target === 'done' && phoneDone === 'folded') setPhoneDone('latest');
@@ -1416,8 +1509,8 @@ function Kanban({
             }}
             // Phones show one column: a card dragged onto a tab moves to that column.
             data-drop-zone={v.column.id}
-            className={`inline-flex h-11 min-w-0 max-md:rounded-md flex-1 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-[12px] whitespace-nowrap ${
-              v.column.id === (inView ?? active) ? 'bg-s3 font-semibold text-tx' : 'text-tx2'
+            className={`inline-flex h-11 min-w-max max-md:rounded-md flex-1 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-[12px] whitespace-nowrap ${
+              v.column.id === marked ? 'bg-s3 font-semibold text-tx' : 'text-tx2'
             } ${
               dragging && dnd.drag?.hit?.zone === v.column.id && dropFor(dragging, v.column)?.ok
                 ? 'bg-ac/15 outline-2 outline-ac'
@@ -1444,7 +1537,7 @@ function Kanban({
             phoneDone={isPhone && v.column.target === 'done' ? phoneDone : null}
             setPhoneDone={setPhoneDone}
             collapsed={!isPhone && prefs.collapsed.includes(v.column.id)}
-            onToggle={() => setPrefs(toggleCollapsed(prefs, v.column.id))}
+            onToggle={() => setPrefs({ collapsed: toggleCollapsed(prefs.collapsed, v.column.id) })}
             dragging={dragging}
             hit={dnd.drag?.hit ?? null}
             placeholderHeight={Math.min(dnd.drag?.height ?? 40, 96)}
@@ -1537,6 +1630,19 @@ function useGroupInView(on: boolean, key: string): string | null {
   return on ? id : null;
 }
 
+/** Phones: more column tabs than fit (Classic) scroll sideways; the marked one is kept in view. The page never moves. */
+function useMarkedTabInView(marked: string | undefined): RefObject<HTMLDivElement | null> {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const tab = row.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!row.current || !tab) return;
+    const [r, t] = [row.current.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (t.left < r.left) row.current.scrollLeft -= r.left - t.left;
+    else if (t.right > r.right) row.current.scrollLeft += t.right - r.right;
+  }, [marked]);
+  return row;
+}
+
 /** Column geometry of the desktop board (px): `md:min-w-[200px]`, the collapsed `w-11`, `gap-3`. */
 const COLUMN_MIN = 200;
 const COLLAPSED_W = 44;
@@ -1627,6 +1733,8 @@ function Column({
     <section
       aria-label={`${column.label} (${count})`}
       data-column={column.id}
+      // The whole column takes a card (VM-2723): beside its zones the nearest one gets it.
+      data-drop-area
       className={`flex min-h-0 min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full max-md:shrink-0 max-md:scroll-mt-12 max-md:rounded-none max-md:border-0 max-md:bg-transparent md:min-w-[200px] [[data-wrapped]>&]:h-[min(560px,70vh)] md:flex-[1_1_200px] ${over ? 'border-ac' : 'border-bd'}`}
     >
       {/* Phones (VM-1628): one column of groups, each under a plain one-line header. */}
@@ -1824,7 +1932,7 @@ function DropZone({
 }
 
 /**
- * DESIGN TaskCard: key, priority, source tag, title, flags, meta line (comfortable) or one line (compact). The whole
+ * DESIGN TaskCard: key, priority, lane, title, flags, meta line (comfortable) or one line (compact). The whole
  * card opens the drawer; the "Move to…" button keeps its own behaviour. Drag with the pointer (long-press on touch) or
  * Alt+Arrow keys.
  */
@@ -1841,6 +1949,7 @@ export function TaskCard({
   onMove,
   phone = false,
   onMenu,
+  flags = taskFlags(task),
 }: {
   task: Task;
   msKey: Map<string, string>;
@@ -1858,10 +1967,11 @@ export function TaskCard({
   /** Alt+Arrow handler; returns true when it handled the key. */
   onKeyMove?: (e: KeyboardEvent) => boolean;
   onMove?: (to: TaskStatus) => void;
+  /** The badges; default: the Kanban's. */
+  flags?: Flag[];
 }) {
-  const flags = taskFlags(task);
   // What the card shows in this interface mode (VM-2199): simple mode drops the run tuning and provenance.
-  const meta = cardMeta(task, useSimple() ? 'simple' : 'expert');
+  const meta = cardMeta(task, useSimple() ? 'simple' : 'expert', useContext(HeldBy).get(task.id));
   // The task's own run profile (VM-1913); a lane's shows on its header.
   const profile = meta.profile && runProfileSet(task.run_profile) ? task.run_profile : null;
   const ms = task.milestone_id ? msKey.get(task.milestone_id) : undefined;
@@ -1872,6 +1982,7 @@ export function TaskCard({
   const anyCost = useContext(TaskCostIndex).get(task.id);
   const cost = meta.cost === 'always' || anyCost?.outlier ? anyCost : undefined;
   const wait = useContext(OwnerWaits).get(task.id);
+  const followup = useContext(Followups).get(task.id);
   const live = useContext(LiveRuns).get(task.id);
   const nowhereText = useContext(ModeNowhere).get(task.type);
   const nowhere = meta.modeNowhere ? nowhereText : undefined;
@@ -1969,12 +2080,14 @@ export function TaskCard({
             {live ? <LiveMark live={live} links={false} /> : null}
           </div>
           {wait ? <OwnerWaitNote wait={wait} compact /> : null}
+          {followup ? <FollowupNote followup={followup} compact /> : null}
           {nowhere && task.status === 'ready' ? <ModeNowhereNote text={nowhere} compact /> : null}
         </>
       ) : (
         <>
-          <div className="flex min-w-0 items-center gap-1.5">
-            {/* The key never wraps or shrinks (VM-354): the source tag yields first. */}
+          {/* Compact badges wrap in a narrow column (a swimlane's at 768 px) instead of leaving the card (VM-2750). */}
+          <div className={`flex min-w-0 items-center gap-1.5 ${compact ? 'flex-wrap' : ''}`}>
+            {/* The key never wraps or shrinks (VM-354). */}
             <span data-task-key className="shrink-0 font-mono text-[11px] whitespace-nowrap text-tx3">
               {task.key}
             </span>
@@ -1989,13 +2102,8 @@ export function TaskCard({
                   {f.label}
                 </Pill>
               ))
-            ) : lane || !meta.source ? (
-              // With a lane badge the head row has no room for the tag (VM-424: it was cut to 'o…'); it moves to the meta.
-              <span className="ml-auto" />
             ) : (
-              <span className="ml-auto min-w-0 truncate">
-                <SourceTag source={task.source} projectName={projectName} />
-              </span>
+              <span className="ml-auto" />
             )}
             {onMove ? <MoveMenu task={task} onMove={onMove} className={compact ? 'ml-auto' : ''} /> : null}
           </div>
@@ -2015,10 +2123,11 @@ export function TaskCard({
             </div>
           ) : null}
           {!compact ? (
-            <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
+            <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3 empty:hidden">
               {live ? <LiveMark live={live} /> : null}
               {profile ? <RunProfileBadge profile={profile} /> : null}
-              {lane && meta.source ? (
+              {/* Only when it is not the owner, always here (owner decision, VM-2751). */}
+              {meta.source && task.source !== 'owner' ? (
                 <span data-testid="card-source">
                   <SourceTag source={task.source} projectName={projectName} tag={false} />
                 </span>
@@ -2049,6 +2158,7 @@ export function TaskCard({
             </div>
           ) : null}
           {wait ? <OwnerWaitNote wait={wait} compact={compact} /> : null}
+          {followup ? <FollowupNote followup={followup} compact={compact} /> : null}
           {nowhere && task.status === 'ready' ? <ModeNowhereNote text={nowhere} compact={compact} /> : null}
         </>
       )}
@@ -2068,6 +2178,7 @@ export function LiveMark({
   const slug = useParams<{ slug: string }>().slug;
   // Simple mode (VM-2199): "working" links the run; no run mode, run id or node name.
   const simple = useSimple();
+  const mode = simple ? 'simple' : 'expert';
   const runLink = (
     <EntityLink to={links && slug ? { kind: 'run', project: slug, id: run.id, mode: run.mode } : null}>
       {simple ? 'working' : `${run.mode} ${shortRun(run.id)}`}
@@ -2081,8 +2192,8 @@ export function LiveMark({
       className={`inline-flex min-w-0 items-center gap-1 font-mono text-[11px] ${down ? 'text-red' : 'text-ac'}`}
       title={
         down
-          ? `${run.mode} ${shortRun(run.id)} is ${run.status}, but its ${nodeDownText(down)}`
-          : `${run.mode} ${shortRun(run.id)} is ${run.status} on ${node}`
+          ? `${plainTerm(run.mode, mode)} ${shortRun(run.id)} is ${run.status}, but its ${nodeDownText(down, mode)}`
+          : `${plainTerm(run.mode, mode)} ${shortRun(run.id)} is ${run.status} on ${node}`
       }
     >
       <span
@@ -2093,7 +2204,7 @@ export function LiveMark({
       <span className="min-w-0 truncate">
         {down ? (
           <>
-            {simple ? 'machine offline · ' : 'node offline · '}
+            {`${plainTerm('node offline', mode)} · `}
             {runLink}
           </>
         ) : simple ? (
@@ -2149,7 +2260,7 @@ function OwnerWaitNote({ wait, compact = false }: { wait: OwnerWait; compact?: b
 
 /**
  * The ⋮ menu of a card or list row: "Move to…" every legal destination (the same status actions a drop runs; cards
- * only) and Start run… / the run holding the task (task VM-499); keyboard and touch friendly.
+ * only) and Start a run… / the run holding the task (task VM-499); keyboard and touch friendly.
  */
 const MENU_ITEM =
   'flex h-8 w-full items-center gap-2 px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11';
@@ -2312,7 +2423,7 @@ function MoveMenu({
                   className={`${MENU_ITEM} disabled:cursor-not-allowed disabled:opacity-50`}
                 >
                   <Play size={12} aria-hidden="true" className="shrink-0 text-blue" />
-                  Start run…
+                  {START_RUN_LABEL}
                 </button>
               )}
               {offer.kind === 'refused' ? <p className="px-3 pb-1.5 text-[12px] text-tx3">{offer.reason}</p> : null}
@@ -2381,7 +2492,7 @@ function MoveSheet({
               className={`${SHEET_ROW} disabled:cursor-not-allowed disabled:opacity-50`}
             >
               <Play size={14} aria-hidden="true" className="shrink-0 text-blue" />
-              Start run…
+              {START_RUN_LABEL}
             </button>
           )}
           {offer.kind === 'refused' ? <p className="px-4 pb-1.5 text-[12px] text-tx3">{offer.reason}</p> : null}
@@ -2396,16 +2507,104 @@ function MoveSheet({
   );
 }
 
+/** `onNew` null: a project in the trash. `inMessage`: the toolbar has no + Task, so the message has it. */
+function NoTasksYet({ onNew, inMessage }: { onNew: (() => void) | null; inMessage: boolean }) {
+  if (!onNew) return <EmptyState title="No tasks" />;
+  return (
+    <EmptyState
+      title="No tasks yet"
+      action={
+        inMessage ? (
+          <Button kind="primary" onClick={onNew}>
+            <Plus size={14} aria-hidden="true" /> Task
+          </Button>
+        ) : null
+      }
+    >
+      Add the first one, or ask the project controller to plan the work.
+    </EmptyState>
+  );
+}
+
+/** The selected rows of the list, what a changed filter took out of them, and the last step's result (VM-2825). */
+function useTaskSelection(shown: readonly string[]) {
+  const [state, setState] = useState<{ selected: ReadonlySet<string>; hidden: number; outcome: Outcome | null }>({
+    selected: new Set(),
+    hidden: 0,
+    outcome: null,
+  });
+  /** The last ticked row: where a Shift range starts. */
+  const anchor = useRef<string | null>(null);
+  const key = shown.join(',');
+  useEffect(() => {
+    setState((s) => {
+      const { kept, hidden } = stillShown(s.selected, shown);
+      return hidden ? { ...s, selected: kept, hidden } : s;
+    });
+  }, [key]);
+  const clear = () => {
+    anchor.current = null;
+    setState({ selected: new Set(), hidden: 0, outcome: null });
+  };
+  const live = useRef(clear);
+  live.current = clear;
+  const active = state.selected.size > 0;
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // What is open on top closes first; Escape in the search field empties that.
+      if (document.querySelector('[role="dialog"],[role="menu"],[aria-label="Task details"]')) return;
+      if ((e.target as Element | null)?.matches?.('input:not([type="checkbox"]),textarea,select')) return;
+      live.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active]);
+  return {
+    ...state,
+    clear,
+    all: (on: boolean) => setState({ selected: new Set(on ? shown : []), hidden: 0, outcome: null }),
+    toggle: (id: string, shift: boolean) => {
+      const range = shift ? rangeIds(shown, anchor.current, id) : [id];
+      anchor.current = id;
+      setState((s) => {
+        const selected = new Set(s.selected);
+        const on = !selected.has(id);
+        for (const x of range) {
+          if (on) selected.add(x);
+          else selected.delete(x);
+        }
+        return { selected, hidden: 0, outcome: null };
+      });
+    },
+    /** A step ended: only what it refused stays selected. */
+    done: (outcome: Outcome) => setState({ selected: new Set(outcome.refused.map((r) => r.id)), hidden: 0, outcome }),
+  };
+}
+
+/** The list view: sortable rows, each with a check box for changing several tasks at once (VM-2825). */
 function TaskList({
+  project,
   tasks,
+  milestones,
+  labels,
+  lanes,
   msKey,
   projectName,
   onOpen,
+  empty,
 }: {
+  project: Project;
   tasks: Task[];
+  milestones: MilestoneView[];
+  labels: string[];
+  lanes: LaneView[];
   msKey: Map<string, string>;
   projectName: (id: string) => string | undefined;
   onOpen: (t: Task) => void;
+  /** In place of the rows when there are none; the bar stays (the result of a delete). */
+  empty: ReactNode;
 }) {
   // The milestone column only when a listed task has one (VM-424: a column of '—' said nothing).
   const withMs = tasks.some((t) => t.milestone_id && msKey.has(t.milestone_id));
@@ -2415,6 +2614,7 @@ function TaskList({
   const slug = useParams<{ slug: string }>().slug;
   const laneOf = useContext(LaneContext);
   const waits = useContext(OwnerWaits);
+  const followups = useContext(Followups);
   const lives = useContext(LiveRuns);
   // Sortable columns (VM-1015): default newest update first; status by its meaningful order.
   const table = useTableSort<Task>({
@@ -2427,93 +2627,179 @@ function TaskList({
     time: { value: (t) => t.updated_at, first: 'desc' },
   });
   const sortProps = { sort: table.sort, onSort: table.toggle };
+  const rows = table.sorted(tasks);
+  const ids = rows.map((t) => t.id);
+  const pick = useTaskSelection(ids);
+  const step = useBulkStep(project, pick.done);
+  const refusal = bulkRefusal(useMe().data?.scope);
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const selecting = pick.selected.size > 0;
+  const press = useLongPress<string>((id) => {
+    navigator.vibrate?.(20);
+    // The click of this press goes to whatever is under the finger by then, also to the bar that just opened.
+    const eat = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('click', eat, { capture: true, once: true });
+    window.addEventListener('pointerdown', () => window.removeEventListener('click', eat, true), {
+      capture: true,
+      once: true,
+    });
+    pick.toggle(id, false);
+  });
+  /** Phones: a long press starts the selection; from then on a tap on a row ticks it instead of opening the task. */
+  const onRowClick = (e: ReactMouseEvent<HTMLElement>, id: string) => {
+    if (!isPhone || !selecting) return;
+    if ((e.target as Element).closest('[data-testid="bulk-check"],[aria-haspopup],[role="menu"]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pick.toggle(id, false);
+  };
+  const bar = (
+    <TaskBulkBar
+      selected={rows.filter((t) => pick.selected.has(t.id))}
+      shown={rows.length}
+      hidden={pick.hidden}
+      outcome={pick.outcome}
+      busy={step.isPending}
+      refusal={refusal}
+      milestones={milestones}
+      labels={labels}
+      lanes={lanes}
+      onStep={(s) => step.mutate({ step: s, tasks: rows.filter((t) => pick.selected.has(t.id)), lanes })}
+      onUndo={() => pick.outcome?.undo && step.mutate({ undo: pick.outcome })}
+      onAll={() => pick.all(true)}
+      onClose={pick.clear}
+    />
+  );
+  if (!rows.length) {
+    return (
+      <>
+        {empty}
+        {bar}
+      </>
+    );
+  }
   return (
-    <Card>
-      <div
-        className={`${grid} border-b border-bd py-2 pr-12 pl-4 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden`}
-      >
-        <SortCell label="Key" k="key" {...sortProps} />
-        <SortCell label="Title" k="title" {...sortProps} />
-        <SortCell label="Status" k="status" {...sortProps} />
-        <SortCell label="Prio" k="prio" {...sortProps} />
-        {withMs ? <SortCell label="Milestone" k="milestone" {...sortProps} /> : null}
-        <SortCell label="Source" k="source" {...sortProps} />
-        <SortCell className="text-right" label="Updated" k="time" right {...sortProps} />
-      </div>
-      <ul className="divide-y divide-bd">
-        {table.sorted(tasks).map((t) => {
-          const flags = taskFlags(t).filter((f) => f.label !== t.status);
-          const lane = laneOf.get(t.id);
-          const wait = waits.get(t.id);
-          const live = lives.get(t.id);
-          return (
-            <li key={t.id} className={wait ? 'relative border-l-[3px] border-l-yellow bg-yellow/10' : 'relative'}>
-              {/* The row pattern (task 534, VM-2158): the key opens the task, a click on the row's plain text forwards to
+    <>
+      <Card className={pick.outcome ? 'max-md:mb-64' : selecting ? 'max-md:mb-44' : ''}>
+        <div className="flex items-center border-b border-bd pl-1 max-lg:hidden">
+          <SelectBox
+            state={checkState(ids, pick.selected)}
+            label={`Select all ${rows.length} shown tasks`}
+            onChange={(on) => pick.all(on)}
+          />
+          <div
+            className={`${grid} min-w-0 flex-1 py-2 pr-12 pl-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase`}
+          >
+            <SortCell label="Key" k="key" {...sortProps} />
+            <SortCell label="Title" k="title" {...sortProps} />
+            <SortCell label="Status" k="status" {...sortProps} />
+            <SortCell label="Prio" k="prio" {...sortProps} />
+            {withMs ? <SortCell label="Milestone" k="milestone" {...sortProps} /> : null}
+            <SortCell label="Source" k="source" {...sortProps} />
+            <SortCell className="text-right" label="Updated" k="time" right {...sortProps} />
+          </div>
+        </div>
+        <ul className="divide-y divide-bd">
+          {rows.map((t) => {
+            const flags = taskFlags(t).filter((f) => f.label !== t.status);
+            const lane = laneOf.get(t.id);
+            const wait = waits.get(t.id);
+            const followup = followups.get(t.id);
+            const live = lives.get(t.id);
+            return (
+              <li key={t.id} className={wait ? 'relative border-l-[3px] border-l-yellow bg-yellow/10' : 'relative'}>
+                {/* The row pattern (task 534, VM-2158): the key opens the task, a click on the row's plain text forwards to
                   it, and the milestone, source and live run inside are links of their own. */}
-              <div {...rowProps()} className={`${ROW} flex min-w-0 items-center`}>
                 <div
-                  className={`${grid} min-w-0 flex-1 py-2.5 pl-4 text-start text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
+                  {...rowProps()}
+                  {...press.bind(t.id)}
+                  onClickCapture={(e) => onRowClick(e, t.id)}
+                  // The phone's own long-press menu would cover the selection.
+                  onContextMenu={(e) => press.fired() && e.preventDefault()}
+                  className={`${ROW} flex min-w-0 items-center max-md:select-none max-md:[-webkit-touch-callout:none] md:pl-1 ${
+                    pick.selected.has(t.id) ? 'bg-s2' : ''
+                  }`}
                 >
-                  <RowButton
-                    onClick={() => onOpen(t)}
-                    aria-label={`${t.key} ${t.title}`}
-                    className="justify-self-start text-start font-mono text-[12px] text-tx3 max-lg:order-1"
+                  <span className={selecting ? '' : 'max-md:hidden'}>
+                    <SelectBox
+                      state={pick.selected.has(t.id) ? 'all' : 'none'}
+                      label={`Select ${t.key}`}
+                      onChange={(_, shift) => pick.toggle(t.id, shift)}
+                    />
+                  </span>
+                  <div
+                    className={`${grid} min-w-0 flex-1 py-2.5 pl-2 ${selecting ? '' : 'max-md:pl-4'} text-start text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
                   >
-                    {t.key}
-                  </RowButton>
-                  <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">
-                    <span className="line-clamp-2 break-words">{t.title}</span>
-                    {flags.length || lane || live ? (
-                      <span className="mt-0.5 flex flex-wrap items-center gap-1">
-                        {lane ? <LaneBadge lane={lane} /> : null}
-                        {live ? <LiveMark live={live} /> : null}
-                        {flags.map((f) => (
-                          <Pill key={f.label} tone={f.tone}>
-                            {f.label}
-                          </Pill>
-                        ))}
+                    <RowButton
+                      onClick={() => onOpen(t)}
+                      aria-label={`${t.key} ${t.title}`}
+                      className="justify-self-start text-start font-mono text-[12px] text-tx3 max-lg:order-1"
+                    >
+                      {t.key}
+                    </RowButton>
+                    <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">
+                      <span className="line-clamp-2 break-words">{t.title}</span>
+                      {flags.length || lane || live ? (
+                        <span className="mt-0.5 flex flex-wrap items-center gap-1">
+                          {lane ? <LaneBadge lane={lane} /> : null}
+                          {live ? <LiveMark live={live} /> : null}
+                          {flags.map((f) => (
+                            <Pill key={f.label} tone={f.tone}>
+                              {f.label}
+                            </Pill>
+                          ))}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="max-lg:order-2 max-lg:justify-self-end">
+                      <StatusPill status={t.status} />
+                    </span>
+                    <span className="max-lg:order-4">
+                      <Pill tone={priorityTone(t.priority)} mono>
+                        {`P${t.priority}`}
+                      </Pill>
+                    </span>
+                    {withMs ? (
+                      <span className="truncate font-mono text-[12px] text-tx3 max-lg:hidden">
+                        {t.milestone_id && msKey.get(t.milestone_id) ? (
+                          <EntityLink to={slug ? { kind: 'milestone', project: slug, id: t.milestone_id } : null}>
+                            {msKey.get(t.milestone_id)}
+                          </EntityLink>
+                        ) : (
+                          '—'
+                        )}
                       </span>
                     ) : null}
-                  </span>
-                  <span className="max-lg:order-2 max-lg:justify-self-end">
-                    <StatusPill status={t.status} />
-                  </span>
-                  <span className="max-lg:order-4">
-                    <Pill tone={priorityTone(t.priority)} mono>
-                      {`P${t.priority}`}
-                    </Pill>
-                  </span>
-                  {withMs ? (
-                    <span className="truncate font-mono text-[12px] text-tx3 max-lg:hidden">
-                      {t.milestone_id && msKey.get(t.milestone_id) ? (
-                        <EntityLink to={slug ? { kind: 'milestone', project: slug, id: t.milestone_id } : null}>
-                          {msKey.get(t.milestone_id)}
-                        </EntityLink>
-                      ) : (
-                        '—'
-                      )}
+                    <span className="min-w-0 truncate max-lg:hidden">
+                      <SourceTag source={t.source} projectName={projectName} />
                     </span>
-                  ) : null}
-                  <span className="min-w-0 truncate max-lg:hidden">
-                    <SourceTag source={t.source} projectName={projectName} />
-                  </span>
-                  <span className="text-right text-[12px] text-tx3 max-lg:order-5 max-lg:text-right">
-                    {ago(t.updated_at)}
+                    <span className="text-right text-[12px] text-tx3 max-lg:order-5 max-lg:text-right">
+                      {ago(t.updated_at)}
+                    </span>
+                  </div>
+                  <span className="flex w-12 shrink-0 justify-center">
+                    <MoveMenu task={t} className="" />
                   </span>
                 </div>
-                <span className="flex w-12 shrink-0 justify-center">
-                  <MoveMenu task={t} className="" />
-                </span>
-              </div>
-              {wait ? (
-                <div className="px-4 pb-2.5 -mt-1">
-                  <OwnerWaitNote wait={wait} />
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-    </Card>
+                {wait ? (
+                  <div className="px-4 pb-2.5 -mt-1">
+                    <OwnerWaitNote wait={wait} />
+                  </div>
+                ) : null}
+                {followup ? (
+                  <div className="px-4 pb-2.5 -mt-1">
+                    <FollowupNote followup={followup} />
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+      {bar}
+    </>
   );
 }

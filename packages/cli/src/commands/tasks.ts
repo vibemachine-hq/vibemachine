@@ -56,8 +56,12 @@ const taskAttachOpt = {
 /** Names of the files attached to a task itself (task VM-150); none when the master is older. */
 async function taskFileNames(ctx: Context, taskId: string): Promise<string[]> {
   try {
-    const list = await ctx.call('listTaskAttachments', { params: { id: taskId }, query: { limit: 100 } });
-    // The API lists newest first; show them in the order they were attached.
+    const list = await ctx.call('listTaskAttachments', {
+      params: { id: taskId },
+      query: { filter: { run_id: 'null' }, limit: 500 },
+    });
+    // Only its own: a page with the runs' files would leave out the owner's (VM-2720). The API lists newest first; show
+    // them in the order they were attached.
     return list.items
       .filter((a) => a.run_id === null)
       .map((a) => a.name)
@@ -193,6 +197,15 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     // Space-separated: a brace glob holds commas (`packages/{web,cli}/**`).
     ['paths', t.paths?.length ? t.paths.join(' ') : undefined],
     ['verification', t.verification ?? undefined],
+    // VM-2736: only when the task says so itself; else its type decides.
+    [
+      'test run',
+      t.test_verification == null
+        ? ''
+        : t.test_verification
+          ? 'always'
+          : 'if needed (none when only documents changed)',
+    ],
     ['milestone', k(t.milestone_id)],
     ['parent', k(t.parent_id)],
     ['lane', t.lane ? laneText(t.lane) : undefined],
@@ -234,7 +247,7 @@ const milestoneLine = (m: MilestoneView) =>
     m.status,
     m.progress ? `${m.progress.done}/${m.progress.total - m.progress.cancelled} done` : undefined,
     m.title !== undefined ? oneLine(m.title, 80) : undefined,
-    m.checked ? 'checked' : undefined,
+    m.checked ? 'checked' : m.failed_check ? 'check failed' : undefined,
   );
 const milestoneDetail = (m: MilestoneView) =>
   detail([
@@ -247,6 +260,10 @@ const milestoneDetail = (m: MilestoneView) =>
       `${m.progress.done} done, ${m.progress.open} open, ${m.progress.cancelled} cancelled (${m.progress.total} total)`,
     ],
     ['checked', m.checked ? line(m.checked.at, `by ${m.checked.by}`, m.checked.note ?? '') : undefined],
+    [
+      'check failed',
+      m.failed_check ? line(m.failed_check.at, `by ${m.failed_check.by}`, m.failed_check.note ?? '') : undefined,
+    ],
     ['version', m.version],
     ['acceptance', m.acceptance.length ? m.acceptance.map((a) => `- ${a}`).join('\n') : undefined],
   ]);
@@ -304,6 +321,7 @@ const projectOpt = {
 
 const TYPES = ['feature', 'bug', 'chore', 'research', 'design', 'test', 'merge', 'request'] as const;
 const MODES = ['dev', 'test', 'any'] as const;
+const TEST_RUNS = ['always', 'if-needed', 'by-type'] as const;
 const STATUSES = [
   'backlog',
   'ready',
@@ -336,6 +354,12 @@ const taskFieldOptions: Record<string, OptionSpec> = {
     value: '<text>',
     description:
       "extra checks on top of the standard verification, e.g. 'run scripts/cluster-it.sh' (runs report each; none clears)",
+  },
+  'test-run': {
+    type: 'string',
+    value: `<${TEST_RUNS.join('|')}>`,
+    description:
+      'test run after review: if-needed = none when only documents changed; by-type = its type decides (default)',
   },
   mode: { type: 'string', value: '<dev|test|any>', description: 'which runs may take it' },
   milestone: { type: 'string', value: '<M1|ulid>', description: 'milestone' },
@@ -396,6 +420,8 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
   }
   const verify = ctx.str('verify');
   if (verify !== undefined) body.verification = verify.trim() === 'none' ? null : verify;
+  const testRun = oneOf(ctx, 'test-run', TEST_RUNS);
+  if (testRun) body.test_verification = testRun === 'by-type' ? null : testRun === 'always';
   const mode = oneOf(ctx, 'mode', MODES);
   if (mode) body.mode = mode;
   const milestone = ctx.str('milestone');
@@ -474,7 +500,7 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
           'no-browser': {
             type: 'boolean' as const,
             description:
-              'verify a UI task without a browser check (test runs, task VM-161); -m gives the reason, shown to the owner',
+              'verify a UI task without a browser check (tasks VM-161, VM-2826); -m gives the reason, kept in the history',
           },
         }
       : {}),
@@ -519,7 +545,7 @@ async function uiShotsReminder(ctx: Context, key: string, plan: Plan): Promise<v
       query: { task: key, fields: 'id,name', limit: 200 } as never,
     });
     if ((shots.items as { name: string }[]).some((a) => parseUiShot(a.name))) return;
-    ctx.io.err(
+    ctx.err(
       `${key}: the diff changes web UI files (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? `, +${ui.length - 3}` : ''}) ` +
         `but the task has no before/after screenshots: attach them with vibem artifact add <file> --task ${key} ` +
         `--shot before|after --width 1280|390 --screen <screen> (skip when no screen looks different)`,
@@ -556,8 +582,8 @@ async function reviewWithMerge(ctx: Context, key: string, note: string | undefin
     key,
     attempts,
     noMerge: ctx.flag('no-merge'),
-    out: (l) => ctx.io.err(l),
-    err: (l) => ctx.io.err(l),
+    out: (l) => ctx.err(l),
+    err: (l) => ctx.err(l),
     review: async (integrate) => {
       try {
         const t = await ctx.call('reviewTask', {
@@ -578,7 +604,7 @@ async function reviewWithMerge(ctx: Context, key: string, note: string | undefin
   if (last) {
     const t: Task & { required_checks?: RequiredChecksAnswer } = last;
     ctx.print(t, () => [taskLine(t)]);
-    for (const l of requiredChecksLines(t.required_checks)) ctx.io.err(l);
+    for (const l of requiredChecksLines(t.required_checks)) ctx.err(l);
   }
   return code;
 }
@@ -1083,7 +1109,7 @@ export const taskCommands: Command[] = [
       { name: 'key', required: true },
       { name: 'text', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const text = (await textArg(ctx, ctx.arg('text'))) as string;
       if (!text.trim()) throw new UsageError('empty text', ctx.command);
@@ -1098,9 +1124,21 @@ export const taskCommands: Command[] = [
       'undo your own last write on a task (restores the version before it as a new version); refused when someone ' +
       "else wrote since — their changes are the project controller's to revert",
     args: [{ name: 'key', required: true }],
+    options: {
+      preview: { type: 'boolean', description: 'only show what it would put back (task VM-2826)' },
+    },
     write: true,
     async run(ctx) {
       const key = ctx.arg('key') as string;
+      if (ctx.flag('preview')) {
+        const p = await ctx.call('previewTaskRevert', { params: { id: key } });
+        ctx.print(p, () => [
+          `your last write on ${key.toUpperCase()} (now v${p.version}) would go back to v${p.restores}`,
+          ...p.changes.map((c) => `  ${c.field}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`),
+          ...(p.kept.length ? [`  stays as it is: ${p.kept.join(', ')}`] : []),
+        ]);
+        return;
+      }
       const h = await ctx.call('revertTask', { params: { id: key } });
       ctx.print(h, () => [`reverted your last write on ${key.toUpperCase()} → now v${h.version}`]);
     },
@@ -1211,7 +1249,7 @@ export const taskCommands: Command[] = [
           'more holds checked in the same batch (merged together, the commands once): the same report for each (VM-1707)',
       },
     },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const result = ctx.arg('result');
       if (result !== 'passed' && result !== 'failed') {
@@ -1262,7 +1300,7 @@ export const taskCommands: Command[] = [
     summary: "write this run's summary before it ends (runs; text, - for stdin or @file)",
     args: [{ name: 'text', required: true }],
     options: { run: { type: 'string', value: '<run-id>', description: 'the run (default $VIBEM_RUN_ID)' } },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const run = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
       if (!run) throw new UsageError('no run: pass --run or run inside a run ($VIBEM_RUN_ID)', ctx.command);
@@ -1287,7 +1325,7 @@ export const taskCommands: Command[] = [
       },
       run: { type: 'string', value: '<run-id>', description: 'the run (default $VIBEM_RUN_ID)' },
     },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const result = ctx.arg('result');
       if (result !== 'pass' && result !== 'fail') throw new UsageError('the verdict is pass or fail', ctx.command);
@@ -1393,6 +1431,7 @@ export const taskCommands: Command[] = [
     path: ['milestone', 'check'],
     summary: 'record the acceptance check: --passed or --failed [-m note] (test runs, owner, controllers)',
     args: [{ name: 'milestone', required: true }],
+    write: true,
     options: {
       project: projectOpt,
       passed: { type: 'boolean', description: 'the acceptance holds' },
@@ -1405,7 +1444,10 @@ export const taskCommands: Command[] = [
       if (ctx.flag('passed') === ctx.flag('failed')) {
         throw new UsageError('pass exactly one of --passed or --failed', ctx.command);
       }
-      const note = await textArg(ctx, ctx.str('message'));
+      if (ctx.str('note') !== undefined && ctx.str('message') !== undefined) {
+        throw new UsageError('-m and --note both given: use -m', ctx.command);
+      }
+      const note = await textArg(ctx, ctx.str('message') ?? ctx.str('note'));
       const m = await ctx.call('checkMilestone', {
         params: { id: ctx.project(), mid: ctx.arg('milestone') as string },
         body: { passed: ctx.flag('passed'), ...(note !== undefined ? { note } : {}) },
@@ -1518,6 +1560,25 @@ export const taskCommands: Command[] = [
     },
   },
   {
+    path: ['history', 'actors'],
+    summary: 'who changed something since a time (the actors `history undo` takes)',
+    options: {
+      since: { type: 'string', value: '<iso|10m|2h|1d>', description: 'start of the range (required)' },
+      until: { type: 'string', value: '<iso|10m|2h|1d>', description: 'end of the range (default now)' },
+    },
+    async run(ctx) {
+      const since = timeArg(ctx, 'since');
+      if (!since) throw new UsageError('missing --since', ctx.command);
+      const until = timeArg(ctx, 'until');
+      const res = await ctx.call('getHistoryActors', { query: { since, ...(until ? { until } : {}) } });
+      ctx.print(res, () =>
+        res.items.length
+          ? res.items.map((a) => line(a.actor, `${a.changes} change${a.changes === 1 ? '' : 's'}`, a.last_at))
+          : ['nobody changed anything in this range'],
+      );
+    },
+  },
+  {
     path: ['history', 'undo'],
     summary: "undo an actor's changes since a time (preview unless --apply)",
     options: {
@@ -1526,6 +1587,13 @@ export const taskCommands: Command[] = [
       until: { type: 'string', value: '<iso|10m|2h|1d>', description: 'end of the range (default now)' },
       yes: { type: 'boolean', description: 'confirm dangerous permission grants in restored config (owner only)' },
       apply: { type: 'boolean', description: 'apply the plan (default: preview only)' },
+      plan: {
+        type: 'string',
+        value: '<plan>',
+        description:
+          'with --apply: undo exactly what the preview that printed this plan showed, nothing recorded after it; ' +
+          'without it --apply takes everything in the range now',
+      },
     },
     async run(ctx) {
       const actor = ctx.str('actor');
@@ -1533,16 +1601,30 @@ export const taskCommands: Command[] = [
       if (!actor) throw new UsageError('missing --actor', ctx.command);
       if (!since) throw new UsageError('missing --since', ctx.command);
       const until = timeArg(ctx, 'until');
-      const res = await ctx.call('undoHistory', {
-        body: {
-          actor,
-          since,
-          ...(until ? { until } : {}),
-          dry_run: !ctx.flag('apply'),
-          ...(ctx.flag('yes') ? { confirm_danger: true } : {}),
-        },
-      });
-      ctx.print(res, () => {
+      const plan = ctx.str('plan');
+      if (plan !== undefined && !ctx.flag('apply')) throw new UsageError('--plan belongs to --apply', ctx.command);
+      if (plan !== undefined && !/^\d+\.[0-9a-f]+$/.test(plan)) {
+        throw new UsageError('--plan takes the plan a preview printed', ctx.command);
+      }
+      const res = await ctx
+        .call('undoHistory', {
+          body: {
+            actor,
+            since,
+            ...(until ? { until } : {}),
+            dry_run: !ctx.flag('apply'),
+            ...(ctx.flag('yes') ? { confirm_danger: true } : {}),
+            ...(plan !== undefined ? { plan } : {}),
+          },
+        })
+        .catch((err: unknown) => {
+          const reason = err instanceof ApiError && (err.details as { reason?: unknown } | undefined)?.reason;
+          if (!(err instanceof ApiError) || reason !== 'plan_changed') throw err;
+          const text = `${err.message}: preview again (without --plan and --apply) and apply the new plan`;
+          throw new ApiError(err.status, err.code, text, err.details);
+        });
+      // The range as absolute times: a relative one (10m) would be another range when the plan is applied.
+      ctx.print({ ...res, since, ...(until ? { until } : {}) }, () => {
         const lines = res.items.map((i) =>
           line(
             i.action,
@@ -1555,7 +1637,16 @@ export const taskCommands: Command[] = [
           ),
         );
         if (lines.length === 0) lines.push(`nothing to undo for ${clean(actor)}`);
-        else if (res.dry_run) lines.push('(preview; run again with --apply)');
+        else if (res.dry_run) {
+          const who = /^[\w:.@-]+$/.test(actor) ? actor : `'${clean(actor).replaceAll("'", `'\\''`)}'`;
+          const range = `--since ${since}${until ? ` --until ${until}` : ''}`;
+          const yes = ctx.flag('yes') ? ' --yes' : '';
+          lines.push(
+            line(`plan ${res.plan}`, `since ${since}`, until && `until ${until}`),
+            '(preview; to undo exactly this, run:)',
+            `vibem history undo --actor ${who} ${range} --plan ${res.plan} --apply${yes}`,
+          );
+        }
         return lines;
       });
     },

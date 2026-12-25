@@ -1,14 +1,15 @@
 /**
  * Project export and import in the web UI (task VM-773; API and CLI: VM-23, SPEC §17.16). Project settings › General
- * gets an Export card (artifact manifest and finished runs with transcripts as options; downloads
- * `<slug>.vibem-project.json`); the Projects page's New menu opens Import: pick an archive (plain JSON or the CLI's
+ * ends with an Export line whose dialog has the options (artifact manifest, finished runs with transcripts; downloads
+ * `<slug>.vibem-project.json`; VM-2778); the Projects page's New menu opens Import: pick an archive (plain JSON or the CLI's
  * gzip-compressed `.json.gz`), optionally rename it or set its key prefix, check it (a dry run lists the repos, what is
- * missing on this master and what is adapted), then import and open the new project. VM-1487: the Export card picks
+ * missing on this master and what is adapted), then import and open the new project. VM-1487: the Export dialog picks
  * parts; Import can go into an existing project (config merged or replaced, the dry run lists the config changes).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   PROJECT_ARCHIVE_PARTS,
+  type GitProviderEntry,
   type Project,
   type ProjectArchive,
   type ProjectArchivePart,
@@ -18,16 +19,20 @@ import { useState, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { formatSize } from '../../ui/attachmentsModel.js';
-import { Card, CardHeader, Pill } from '../../ui/kit.js';
+import { ActionRow, Pill } from '../../ui/kit.js';
 import { PROJECTS_KEY, useProjects } from '../../ui/projects.js';
+import { useGitProviders } from '../../ui/git.js';
+import { ExpertOnly } from '../../ui/simple.js';
 import { Button, Dialog, INPUT } from '../controls.js';
+import { providerLabel } from '../repos/MoveProvider.js';
+import { fullTime } from '../../ui/format.js';
 
 const LABEL = 'flex flex-col gap-1 text-[12px] text-tx2';
 /** The master's body limit of `POST /projects/import`. */
 export const IMPORT_MAX_BYTES = 64 * 1024 * 1024;
 
 /** `tasks 12 · milestones 2 · …` (non-zero counts in the archive's order). */
-/** What a project archive holds, in the words of the Export card (VM-1257: environments are gone, VM-991). */
+/** What a project archive holds, in the words of the Export dialog (VM-1257: environments are gone, VM-991). */
 export const ARCHIVE_CONTENTS =
   'config, repos, tasks, milestones, lanes, memory, prompts with their versions, skills, MCP servers, automations, ' +
   'runbooks, schedules, pause points, task notes, pipelines, waiting follow-ups, pull request and issue links and history';
@@ -39,7 +44,7 @@ export function countsText(counts: Record<string, number>): string {
   return parts.join(' · ') || 'nothing but the project';
 }
 
-/** The parts an export can pick (VM-1487), in the Export card's words. */
+/** The parts an export can pick (VM-1487), in the Export dialog's words. */
 export const PART_LABELS: Record<ProjectArchivePart, string> = {
   settings: 'Settings (config, runbooks, schedules)',
   prompts: 'Prompts',
@@ -94,8 +99,21 @@ export function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Project settings › General: Export (task VM-773). */
-export function ExportProjectCard({ project }: { project: Project }) {
+/** Project settings › General: the Export line at the end of the page (VM-773, VM-2778); its dialog has the parts. */
+export function ExportProjectRow({ project }: { project: Project }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <ActionRow
+      title="Export"
+      text="The project as one file, to import on another master or into another project."
+      action={<Button onClick={() => setOpen(true)}>Export…</Button>}
+    >
+      {open ? <ExportProjectDialog project={project} onClose={() => setOpen(false)} /> : null}
+    </ActionRow>
+  );
+}
+
+export function ExportProjectDialog({ project, onClose }: { project: Project; onClose: () => void }) {
   const [artifacts, setArtifacts] = useState(false);
   const [transcripts, setTranscripts] = useState(false);
   const [repos, setRepos] = useState(false);
@@ -133,9 +151,20 @@ export function ExportProjectCard({ project }: { project: Project }) {
       ),
   });
   return (
-    <Card>
-      <CardHeader title="Export" />
-      <div className="flex flex-col gap-2 px-4 py-3 text-[13px]">
+    <Dialog
+      title={`Export ${project.name}`}
+      size="wide"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Close</Button>
+          <Button kind="primary" disabled={run.isPending || parts.size === 0} onClick={() => run.mutate()}>
+            {run.isPending ? 'Exporting…' : subset ? 'Export parts' : 'Export project'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
         {/* What the exporter really writes (VM-1257; SPEC §17.44, master projects/export.ts). */}
         <p className="max-w-[72ch] text-tx2">
           The project as one file — {ARCHIVE_CONTENTS} — to import on another master or into another project (Projects ›
@@ -176,11 +205,6 @@ export function ExportProjectCard({ project }: { project: Project }) {
             <input type="checkbox" checked={repos} onChange={(e) => setRepos(e.target.checked)} />
             Repo history (git bundles)
           </label>
-          <span className="ml-auto">
-            <Button disabled={run.isPending || parts.size === 0} onClick={() => run.mutate()}>
-              {run.isPending ? 'Exporting…' : subset ? 'Export parts' : 'Export project'}
-            </Button>
-          </span>
         </div>
         {run.error ? (
           <p className="text-red" role="alert">
@@ -192,7 +216,7 @@ export function ExportProjectCard({ project }: { project: Project }) {
           </p>
         ) : null}
       </div>
-    </Card>
+    </Dialog>
   );
 }
 
@@ -277,6 +301,93 @@ export function ImportPlan({ result }: { result: ProjectImportResult }) {
   );
 }
 
+/** The archive's repos that a new project gets: name and archived remote. */
+export function archiveRepos(archive: ProjectArchive): { name: string; remote: string }[] {
+  return (archive.entities?.repos ?? []).flatMap((r) =>
+    typeof r.name === 'string' ? [{ name: r.name, remote: typeof r.remote === 'string' ? r.remote : '' }] : [],
+  );
+}
+
+/** The import's `git_provider` and `remotes` (VM-2832): only what was chosen; an empty address keeps the default. */
+export function importGit(provider: string, remotes: Readonly<Record<string, string>>) {
+  const given = Object.entries(remotes)
+    .map(([repo, url]) => [repo, url.trim()] as const)
+    .filter(([, url]) => url);
+  return {
+    ...(provider ? { git_provider: provider } : {}),
+    ...(given.length ? { remotes: Object.fromEntries(given) } : {}),
+  };
+}
+
+/** Provider and address per repo of an import (VM-2832), for repos that live elsewhere now. */
+export function ImportGitFields({
+  providers,
+  repos,
+  provider,
+  remotes,
+  onProvider,
+  onRemote,
+}: {
+  providers: readonly GitProviderEntry[];
+  repos: readonly { name: string; remote: string }[];
+  provider: string;
+  remotes: Readonly<Record<string, string>>;
+  onProvider: (name: string) => void;
+  onRemote: (repo: string, url: string) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3" data-testid="import-git">
+      <label className={LABEL}>
+        Git provider
+        <select className={INPUT} value={provider} onChange={(e) => onProvider(e.target.value)}>
+          <option value="">Automatic (archived, else default)</option>
+          {providers.map((g) => (
+            <option key={g.name} value={g.name}>
+              {providerLabel(g)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {repos.length ? (
+        <fieldset className="flex min-w-0 flex-col gap-2">
+          <legend className="mb-1 text-[12px] text-tx2">
+            Repo addresses. Fill in only those whose history is at another address now.
+          </legend>
+          {repos.map((r) => (
+            <label key={r.name} className={LABEL}>
+              <span className="font-mono [overflow-wrap:anywhere]">{r.name}</span>
+              <input
+                className={`${INPUT} font-mono`}
+                aria-label={`Address of ${r.name}`}
+                value={remotes[r.name] ?? ''}
+                placeholder={r.remote || 'https://… or ssh'}
+                autoCapitalize="off"
+                spellCheck={false}
+                onChange={(e) => onRemote(r.name, e.target.value)}
+              />
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+    </div>
+  );
+}
+
+/** A dry run's result with what it was checked for. */
+export interface CheckedArchive {
+  archive: ProjectArchive;
+  key: string;
+  result: ProjectImportResult;
+}
+
+/** The plan to show: a dry run holds only for the archive and the choices (`key`) it was made with (VM-2677). */
+export function planFor(checked: CheckedArchive | null, archive: ProjectArchive | undefined, key: string) {
+  return checked && checked.archive === archive && checked.key === key ? checked.result : null;
+}
+
+/** A plan that appears below the fields is brought into sight (phones). */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
+
 /** Projects › New › Import an archive (task VM-773). */
 export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -285,23 +396,36 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
   const [fileError, setFileError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [prefix, setPrefix] = useState('');
-  const [plan, setPlan] = useState<ProjectImportResult | null>(null);
+  // Where the repos live from now on (VM-2832): the provider ('' = the master's choice) and an address per repo.
+  const [provider, setProvider] = useState('');
+  const [remotes, setRemotes] = useState<Record<string, string>>({});
+  const providers = useGitProviders();
+  const [checked, setChecked] = useState<CheckedArchive | null>(null);
   // Into an existing project (VM-1487): its slug, and how the archived config meets its own.
   const [into, setInto] = useState('');
   const [settings, setSettings] = useState<'merge' | 'replace'>('merge');
   const projects = useProjects();
   // The Controller's workspace (VM-1542) goes into this master's internal project: no name, no prefix.
   const internal = Boolean(file?.archive.source.internal);
-  const body = (dry: boolean) => ({
-    archive: file!.archive,
+  const options = {
     ...(name.trim() && !internal && !into ? { name: name.trim() } : {}),
     ...(prefix.trim() && !internal && !into ? { key_prefix: prefix.trim().toUpperCase() } : {}),
     ...(into && !internal ? { into, settings } : {}),
-    ...(dry ? { dry_run: true } : {}),
-  });
+    // An existing project keeps its provider and repos; so does the Controller.
+    ...(internal || into ? {} : importGit(provider, remotes)),
+  };
+  const body = (dry: boolean) => ({ archive: file!.archive, ...options, ...(dry ? { dry_run: true } : {}) });
+  const key = JSON.stringify(options);
+  const plan = planFor(checked, file?.archive, key); // after a change the archive is checked again
   const check = useMutation({
-    mutationFn: () => api.ops.importProject({ body: body(true) as never }) as Promise<ProjectImportResult>,
-    onSuccess: setPlan,
+    // What an earlier import failed with says nothing about this check (VM-2677).
+    onMutate: () => run.reset(),
+    mutationFn: async () => {
+      const { archive } = file!;
+      const result = (await api.ops.importProject({ body: body(true) as never })) as ProjectImportResult;
+      return { archive, key, result };
+    },
+    onSuccess: setChecked,
   });
   const run = useMutation({
     mutationFn: () => api.ops.importProject({ body: body(false) as never }) as Promise<ProjectImportResult>,
@@ -315,7 +439,14 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
   const pick = async (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     setFile(null);
-    setPlan(null);
+    setChecked(null);
+    // Another archive starts from its own values: nothing chosen for the one before stays (VM-2677).
+    setName('');
+    setPrefix('');
+    setInto('');
+    setSettings('merge');
+    setProvider('');
+    setRemotes({});
     setFileError(null);
     check.reset();
     run.reset();
@@ -333,7 +464,8 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
     }
   };
   const busy = check.isPending || run.isPending;
-  const error = check.error ?? run.error;
+  // With a plan on screen its check passed: only the import itself can have failed.
+  const error = plan ? run.error : (check.error ?? run.error);
   const source = file?.archive.source;
   return (
     <Dialog
@@ -362,8 +494,12 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
     >
       <div className="flex flex-col gap-3">
         <p className="text-[13px] text-tx2">
-          A project archive from Project settings › Export or <code className="font-mono">vibem project export</code> (
-          <span className="font-mono">.json</span> or <span className="font-mono">.json.gz</span>). It becomes a new
+          A project archive from Project settings › Export
+          <ExpertOnly>
+            {' '}
+            or <code className="font-mono">vibem project export</code>
+          </ExpertOnly>{' '}
+          (<span className="font-mono">.json</span> or <span className="font-mono">.json.gz</span>). It becomes a new
           project here, or goes into an existing one: its config merges (or is replaced), what it has already stays.
         </p>
         <label className={LABEL}>
@@ -383,7 +519,7 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
         {file && source ? (
           <p className="text-[12px] text-tx3">
             <span className="font-mono text-tx2">{source.slug}</span> ({source.key_prefix}) exported{' '}
-            {new Date(file.archive.exported_at).toLocaleString()} from VibeMachine {source.version}
+            {fullTime(file.archive.exported_at)} from VibeMachine {source.version}
           </p>
         ) : null}
         {internal ? (
@@ -401,7 +537,6 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
                 value={into}
                 onChange={(e) => {
                   setInto(e.target.value);
-                  setPlan(null);
                 }}
               >
                 <option value="">a new project</option>
@@ -422,7 +557,6 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
                   value={settings}
                   onChange={(e) => {
                     setSettings(e.target.value as 'merge' | 'replace');
-                    setPlan(null);
                   }}
                 >
                   <option value="merge">merge</option>
@@ -442,7 +576,6 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
                 maxLength={100}
                 onChange={(e) => {
                   setName(e.target.value);
-                  setPlan(null);
                 }}
               />
             </label>
@@ -455,13 +588,28 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
                 placeholder={source?.key_prefix ?? 'auto'}
                 onChange={(e) => {
                   setPrefix(e.target.value);
-                  setPlan(null);
                 }}
               />
             </label>
           </div>
         ) : null}
-        {plan ? <ImportPlan result={plan} /> : null}
+        {file && !internal && !into ? (
+          <ExpertOnly>
+            <ImportGitFields
+              providers={providers.data ?? []}
+              repos={archiveRepos(file.archive)}
+              provider={provider}
+              remotes={remotes}
+              onProvider={setProvider}
+              onRemote={(repo, url) => setRemotes((r) => ({ ...r, [repo]: url }))}
+            />
+          </ExpertOnly>
+        ) : null}
+        {plan ? (
+          <div ref={intoView}>
+            <ImportPlan result={plan} />
+          </div>
+        ) : null}
         {error ? (
           <p className="text-[13px] text-red" role="alert">
             {errorMessage(error)}

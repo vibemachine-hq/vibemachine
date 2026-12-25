@@ -39,13 +39,15 @@ describe('git ops through a migrated git integration (VM-821)', () => {
       remote: 'https://gitea.example.com/vibem/shop-app.git',
     });
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
-    const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 6), redactor: new Redactor() });
+    const redactor = new Redactor();
+    const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 6), redactor });
     integrations = new IntegrationService({
       repos: mdb.repos,
       registry: new ExtensionRegistry(),
       vault,
       inline: new InlineSecrets(vault, events),
       events,
+      redact: (text, own, mask) => redactor.redactString(text, own, mask), // as app.ts wires it
     });
     const created = integrations.create(
       {
@@ -93,11 +95,37 @@ describe('git ops through a migrated git integration (VM-821)', () => {
       ['ci.checks', true],
       ['repo.rulesets', true],
       ['ci.dispatch', false],
+      ['pr.comment', false],
       ['issue.comment', false],
     ]);
     const res = await ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run');
     expect(res.result).toEqual([expect.objectContaining({ number: 4, title: 'Bug' })]);
     expect(git.calls).toContain('listIssues:shop-app');
+  });
+
+  it('an answer arrives whole, with the secrets in its texts removed (VM-2449)', async () => {
+    const hex = 'ab12'.repeat(10); // secret-scan: allow (fake)
+    const issue = {
+      number: 4,
+      title: 'Bug',
+      body: 'run `docker run -e "DEPLOY_TOKEN=abcdefgh" app`', // secret-scan: allow (fake)
+      url: 'https://ci.example.com',
+      author: 'dev@example.com',
+      token: hex,
+      sha: hex,
+      labels: ['fake-gitea-token-for-ops'],
+      state: 'open',
+    };
+    git.issues.set('shop-app', [issue as never]);
+    const call = () => ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run');
+    const { token: _t, labels: _l, body: _b, ...kept } = issue;
+    const [got] = (await call()).result as Record<string, unknown>[];
+    expect(got).toMatchObject({ ...kept, body: 'run `docker run -e "DEPLOY_TOKEN=[REDACTED]" app`', labels: ['***'] });
+    // A name-bound secret is still known by its key; the same digits elsewhere are a commit.
+    expect(got!.token).toBe('[REDACTED]');
+    // The size limit counts what is sent.
+    git.issues.set('shop-app', [{ ...issue, body: 'x'.repeat(600_000) } as never]);
+    await expect(call()).rejects.toMatchObject({ details: { reason: 'result_too_large' } });
   });
 
   it('is not usable once the project uses another git provider (and no role names it)', () => {
@@ -185,6 +213,42 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     expect(((await call({ state: 'closed' })).result as { title: string }[]).map((p) => p.title)).toEqual(['One']);
     expect(((await call({ state: 'all', limit: '2' })).result as unknown[]).length).toBe(2);
     await expect(call({ state: 'merged' })).rejects.toMatchObject({ statusCode: 400 });
+    // Pages (VM-2839).
+    expect(
+      ((await call({ state: 'all', limit: 2, page: 2 })).result as { number: number }[]).map((p) => p.number),
+    ).toEqual([1]);
+    await expect(call({ page: 0 })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('issue.list pages by state and reads no more than it needs; pr.comment goes to the pull request (VM-2839)', async () => {
+    const issue = git.issues.get('shop-app')![0]!;
+    git.issues.set(
+      'shop-app',
+      [9, 8, 7, 6, 5].map((number) => ({
+        ...issue,
+        number,
+        state: number === 8 ? ('closed' as const) : ('open' as const),
+      })),
+    );
+    const asked: unknown[] = [];
+    const list = git.listIssues.bind(git);
+    git.listIssues = (repo, opts) => (asked.push(opts), list(repo, opts));
+    const call = async (args: Record<string, string | number>) =>
+      (
+        (await ops.call('home', 'issue.list', { args: { repo: 'app', ...args } }, { grant: run }, 'run')).result as {
+          number: number;
+        }[]
+      ).map((i) => i.number);
+    expect(await call({ state: 'open', limit: 2 })).toEqual([9, 7]);
+    expect(await call({ state: 'open', limit: 2, page: 2 })).toEqual([6, 5]);
+    expect(await call({ state: 'closed', limit: 2 })).toEqual([8]);
+    expect(await call({})).toEqual([9, 8, 7, 6, 5]);
+    expect(asked).toEqual([{ state: 'open', max: 2 }, { state: 'open', max: 4 }, { state: 'closed', max: 2 }, {}]);
+    await expect(call({ state: 'merged' })).rejects.toMatchObject({ statusCode: 400 });
+
+    const comment = gitOps(() => git).find((o) => o.name === 'pr.comment')!;
+    await comment.run({} as never, { number: 3, body: 'Looks good' }, { repo: 'shop-app' });
+    expect(git.calls.at(-1)).toBe('commentPullRequest:shop-app#3');
   });
 
   it('issue.get answers one issue, null when missing (VM-1056)', async () => {
@@ -244,11 +308,14 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     ]);
     const t = { repo: 'shop-app' };
     await byName('ci.runs').run({} as never, { workflow: 'nightly.yml', limit: 3 }, t);
+    await byName('ci.runs').run({} as never, { limit: 20, page: 2 }, t);
+    expect(() => byName('ci.runs').run({} as never, { page: 0 }, t)).toThrow('page starts at 1');
     await byName('ci.run').run({} as never, { id: '42' }, t);
     await byName('ci.dispatch').run({} as never, { workflow: 'nightly.yml', inputs: '{"force":true}' }, t);
     await byName('ci.dispatch').run({} as never, { workflow: 'nightly.yml', ref: 'main' }, t);
     expect(calls).toEqual([
       ['ciRuns', 'shop-app', { workflow: 'nightly.yml', limit: 3 }],
+      ['ciRuns', 'shop-app', { limit: 20, page: 2 }],
       ['ciRun', 'shop-app', '42'],
       ['dispatch', 'shop-app', { workflow: 'nightly.yml', ref: 'develop', inputs: { force: 'true' } }],
       ['dispatch', 'shop-app', { workflow: 'nightly.yml', ref: 'main' }],

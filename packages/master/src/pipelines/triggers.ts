@@ -11,6 +11,7 @@
  * - **Webhooks**: `POST /pipelines/:id/hooks` signed with HMAC-SHA256 of the body (`X-VibeMachine-Signature`, the key
  *   is the trigger's vault secret); the JSON body becomes `VIBEM_TRIGGER_JSON`; `X-VibeMachine-Delivery` dedupes.
  * - **Loop guard** `max_per_hour` (10): more fires in a rolling hour are skipped and reported once (a health item).
+ * - A project that is archived, done or in the trash starts nothing (VM-2423); what it missed is not made up for later.
  * - Windows and approval are applied by the executor when it creates the run.
  */
 import { randomUUID } from 'node:crypto';
@@ -30,7 +31,7 @@ import type { EventBus } from '../events/index.js';
 import type { OutboxConsumer } from '../events/outbox.js';
 import { HealthItems } from '../inbox/health.js';
 import type { PipelineRunService } from './executor.js';
-import { dueSlot, verifyWebhookSignature } from './rules.js';
+import { closedProject, dueSlot, verifyWebhookSignature } from './rules.js';
 import { matchingTrigger, triggerLookups } from './service.js';
 
 export const PIPELINE_CONSUMER = 'pipelines';
@@ -40,7 +41,7 @@ export const PIPELINE_HOOK_MAX_BYTES = 64 * 1024;
 const DEFAULT_MAX_PER_HOUR = 10;
 
 export interface PipelineTriggerDeps {
-  repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'inbox' | 'repos' | 'milestones'>;
+  repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'inbox' | 'repos' | 'milestones' | 'projects'>;
   runs: PipelineRunService;
   /** Webhook keys by vault name. */
   secrets?: {
@@ -57,7 +58,7 @@ export interface PipelineTriggerDeps {
 
 export type FireResult =
   | { outcome: 'run'; run: PipelineRun }
-  | { outcome: 'duplicate' | 'conditions' | 'throttled' | 'disabled'; run?: undefined };
+  | { outcome: 'duplicate' | 'conditions' | 'throttled' | 'disabled' | 'project_closed'; run?: undefined };
 
 const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null);
 
@@ -149,13 +150,17 @@ export class PipelineTriggers {
   }
 
   /**
-   * One fire: dedupe, conditions (events only), the loop guard, then a run under the pipeline's rules (the executor
+   * One fire: dedupe, the project's status, conditions (events only), the loop guard, then a run under the pipeline's rules (the executor
    * applies concurrency, windows and approval).
    */
   fire(p: Pipeline, key: string, trigger: PipelineRunTrigger, ctx?: AutomationContext): FireResult {
     const repo = this.deps.repos.pipelineRuns;
     if (!p.enabled) return { outcome: 'disabled' };
     const at = this.iso();
+    // Recorded like a run: a schedule slot or a redelivery of that time must not fire once the project is back.
+    if (closedProject(this.deps.repos, p.project_id)) {
+      return repo.fire(p.id, key, 'project_closed', at) ? { outcome: 'project_closed' } : { outcome: 'duplicate' };
+    }
     const cond = p.rules.if ?? {};
     if (ctx && Object.keys(cond).length && !whenMatches({ events: [ctx.type], if: cond as JsonObject } as never, ctx)) {
       return repo.fire(p.id, key, 'conditions', at) ? { outcome: 'conditions' } : { outcome: 'duplicate' };
@@ -199,7 +204,7 @@ export class PipelineTriggers {
 
   // ── schedules ──────────────────────────────────────────────────────────────
 
-  /** Fires the schedule triggers that are due (the newest missed slot only), then queues runs whose window opened. */
+  /** Fires the schedule triggers that are due (the newest missed slot only), then moves the waiting runs on. */
   tick(): { fired: number; windows: number } {
     let fired = 0;
     const now = this.now();

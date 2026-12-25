@@ -4,8 +4,9 @@ import { chatRequestMessage, type RunInputList, type RunInputRecord } from '@vib
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { deliveryKey, mergeByTime, ownerBlocks } from './owner.js';
-import { QueuedInputs, queuedOf } from './QueuedInputs.js';
+import { QueuedInputs, QueuedItem, queuedHint, queuedOf, queueRows } from './QueuedInputs.js';
 import type { Block } from './model.js';
+import { OwnerEditProvider } from './ownerEdit.js';
 import { TranscriptView } from './Transcript.js';
 
 const ev = (id: string, ts: string, text: string, input_id?: string) => ({
@@ -26,6 +27,8 @@ const rec = (id: string, state: RunInputRecord['state'], extra: Partial<RunInput
   drop_reason: null,
   ...extra,
 });
+
+const running = { id: 'R1', status: 'running', mode: 'chat', provider: 'claude', session_ref: 'S1' } as const;
 
 describe('ownerBlocks with delivery (task VM-173)', () => {
   it('queued left out, delivered at its delivery time with the final text, dropped marked; old events unchanged', () => {
@@ -119,13 +122,55 @@ describe('ownerBlocks with delivery (task VM-173)', () => {
   });
 });
 
+// VM-2631: a session that ended has no queue; what it never got must not look delivered.
+describe('ownerBlocks of an ended session (VM-2631)', () => {
+  const typed = (type: string, id: string, ts: string, data: Record<string, unknown>) => ({
+    ...ev(id, ts, ''),
+    type,
+    data,
+  });
+  const sent = [
+    typed('run.input', 'E1', '2026-12-01T10:01:00.000Z', { text: 'got it', input_id: 'I1', state: 'queued' }),
+    typed('run.input.delivered', 'E2', '2026-12-01T10:02:00.000Z', {
+      input_id: 'I1',
+      delivered_at: '2026-12-01T10:02:00.000Z',
+    }),
+    typed('run.input', 'E3', '2026-12-01T10:03:00.000Z', { text: 'live', input_id: 'I2', state: 'delivered' }),
+    typed('run.input', 'E4', '2026-12-01T10:04:00.000Z', { text: 'waiting', input_id: 'I3', state: 'queued' }),
+  ];
+  const states = (...args: Parameters<typeof ownerBlocks>) =>
+    ownerBlocks(...args).map((b) => (b.type === 'owner' ? [b.text, b.dropped ?? null] : null));
+
+  it('after a reload (events only) the dropped message says why, one without any outcome too', () => {
+    const drop = typed('run.input.dropped', 'E5', '2026-12-01T10:05:00.000Z', { input_id: 'I3', reason: 'no room' });
+    expect(states([...sent, drop], undefined, true).at(-1)).toEqual(['waiting', 'no room']);
+    expect(states(sent, undefined, true)).toEqual([
+      ['got it', null],
+      ['live', null],
+      ['waiting', 'session ended'],
+    ]);
+    // A wake-up that failed put a message back that had counted as delivered.
+    const back = typed('run.input.requeued', 'E6', '2026-12-01T10:06:00.000Z', { input_id: 'I2' });
+    expect(states([...sent, back], undefined, true)[1]).toEqual(['live', 'session ended']);
+  });
+
+  it('a record read before the end that still says queued does not hide it; a sleeping session leaves it queued', () => {
+    const records = [rec('I3', 'queued', { text: 'waiting' })];
+    expect(states(sent, records, true).at(-1)).toEqual(['waiting', 'session ended']);
+    expect(states(sent, records)).toEqual([
+      ['got it', null],
+      ['live', null],
+    ]);
+  });
+});
+
 describe('QueuedInputs (task VM-173)', () => {
-  const render = (data: RunInputList, live = true) => {
+  const render = (data: RunInputList, run: Parameters<typeof QueuedInputs>[0]['run'] = running) => {
     const client = new QueryClient();
     client.setQueryData(deliveryKey('R1'), data);
     return renderToString(
       <QueryClientProvider client={client}>
-        <QueuedInputs runId="R1" live={live} />
+        <QueuedInputs run={run} />
       </QueryClientProvider>,
     );
   };
@@ -156,8 +201,41 @@ describe('QueuedInputs (task VM-173)', () => {
     expect(html.match(/aria-label="Remove queued message"/g)).toHaveLength(2);
     expect(html).not.toContain('text I1');
     expect(render({ busy: false, items: [rec('I1', 'delivered')] })).toBe('');
-    expect(render(data, false)).toBe('');
+    expect(render(data, { ...running, status: 'succeeded' })).toBe('');
     expect(queuedOf(data.items).map((i) => i.id)).toEqual(['I2', 'I3']);
+  });
+
+  it('says that a waiting /compact goes in on its own, only for the command of a Claude session (VM-2871)', () => {
+    const list = (...texts: string[]): RunInputList => ({
+      busy: true,
+      items: texts.map((text, i) => rec(`I${i}`, 'queued', { text })),
+    });
+    const own = 'these 3 go in, in order, when its turn ends, with /compact on its own.';
+    const together = 'these 3 go in as one message, in order, when its turn ends.';
+    expect(render(list('one', '/compact keep the plan', 'two'))).toContain(own);
+    expect(render(list('one', 'two', '/compact'))).toContain(own);
+    expect(render(list('one', 'two', 'three'))).toContain(together);
+    expect(render(list('one', '/compacted logs', 'then /compact'))).toContain(together);
+    expect(render(list('one', '/compact', 'two'), { ...running, provider: 'codex' })).toContain(together);
+    const idle = { ...running, status: 'idle' } as const;
+    expect(render(list('one', '/compact'), idle)).toContain(
+      'these 2 go in, in order and with /compact on its own, when it wakes',
+    );
+    expect(render(list('one', 'two'), idle)).toContain('these 2 go in, in order, when it wakes');
+  });
+
+  it('a sleeping session keeps its waiting messages with Edit and Remove and says what they wait for (VM-2631)', () => {
+    const data: RunInputList = { busy: false, items: [rec('I2', 'queued', { text: 'Keep YouTube.' })] };
+    const idle = { ...running, status: 'idle' } as const;
+    const html = render(data, idle);
+    expect(html).toContain('Keep YouTube.');
+    expect(html).toContain('aria-label="Edit queued message"');
+    expect(html).toContain('aria-label="Remove queued message"');
+    expect(html).toContain('the session sleeps; it goes in when the session wakes');
+    expect(queuedHint({ ...idle, session_ref: null }, ['a'])).toMatch(/can't wake; start a new chat for it/);
+    expect(queuedHint({ ...idle, session_ref: null, mode: 'controller' }, ['a', 'b'])).toMatch(
+      /starts a new one without them/,
+    );
   });
 });
 
@@ -179,7 +257,7 @@ describe('a queued answer to a chat request (task VM-1417)', () => {
     client.setQueryData(deliveryKey('R1'), { busy: true, items: [rec('I1', 'queued', { text })] });
     const html = renderToString(
       <QueryClientProvider client={client}>
-        <QueuedInputs runId="R1" live />
+        <QueuedInputs run={running} />
       </QueryClientProvider>,
     );
     expect(html).toContain(`data-queued-answer="${id}"`);
@@ -191,5 +269,65 @@ describe('a queued answer to a chat request (task VM-1417)', () => {
     expect(html.replace(/<pre[\s\S]*?<\/pre>/g, '')).not.toContain('```json');
     expect(html).not.toContain('aria-label="Edit queued message"');
     expect(html).toContain('aria-label="Remove queued message"');
+  });
+});
+
+describe('a message that leaves the queue while it is edited (VM-2659)', () => {
+  const item = rec('I2', 'queued', { text: 'old text' });
+  const edits = { I2: { item, text: 'new text' } };
+  const rows = (items: RunInputRecord[] | undefined, live = true, e: Parameters<typeof queueRows>[3] = edits) =>
+    queueRows('R1', live, items, e).map((r) => [r.item.id, r.gone]);
+
+  it('keeps its row, in its place, and says what became of it', () => {
+    const later = rec('I3', 'queued', { created_at: '2026-12-01T10:01:00.000Z' });
+    expect(rows([item, later])).toEqual([
+      ['I2', null],
+      ['I3', null],
+    ]);
+    expect(rows([{ ...item, state: 'delivered' }, later])).toEqual([
+      ['I2', expect.stringContaining('went to the agent')],
+      ['I3', null],
+    ]);
+    expect(rows([{ ...item, state: 'dropped', drop_reason: 'cancelled' }])[0]![1]).toContain('was removed');
+    expect(rows([{ ...item, state: 'dropped', drop_reason: 'session ended' }])[0]![1]).toContain('session ended');
+    // The session is over, its last read still calls the message queued.
+    expect(rows([item], false)[0]![1]).toContain('session ended');
+    // A fresh session that never had it; a list that is not read yet says nothing.
+    expect(rows([])[0]![1]).toContain('left the queue');
+    expect(rows(undefined)).toEqual([['I2', null]]);
+  });
+
+  it('an edit that changed nothing goes with its message', () => {
+    const sent = [{ ...item, state: 'delivered' as const }];
+    expect(rows(sent, true, { I2: { item, text: ' old text ' } })).toEqual([]);
+    expect(rows(sent, true, { I2: { item, text: ' ' } })).toEqual([]);
+  });
+
+  it('offers a new message, an edit of the sent one when that is allowed, and Discard instead of Save', () => {
+    const html = (inputId: string | null, onSend?: () => Promise<unknown>) =>
+      renderToString(
+        <QueryClientProvider client={new QueryClient()}>
+          <OwnerEditProvider value={{ inputId, editing: null, start: () => undefined }}>
+            <QueuedItem
+              item={item}
+              requests={[]}
+              editing="new text"
+              setEditing={() => undefined}
+              gone="It went."
+              {...(onSend ? { onSend } : {})}
+            />
+          </OwnerEditProvider>
+        </QueryClientProvider>,
+      );
+    const all = html('I2', async () => undefined);
+    expect(all).toContain('It went. Your text is still here.');
+    expect(all).toMatch(/<textarea[^>]*>new text</);
+    for (const b of ['Discard', 'Edit the sent message', 'Send as new message'])
+      expect(all).toContain(`>${b}</button>`);
+    expect(all).not.toContain('>Save</button>');
+    const closed = html(null);
+    expect(closed).not.toContain('Edit the sent message');
+    expect(closed).not.toContain('Send as new message');
+    expect(closed).toContain('>Discard</button>');
   });
 });

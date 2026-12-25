@@ -12,6 +12,7 @@ import { HttpError } from '../errors.js';
 import { attachmentData, validateAttachments, type AttachmentSources } from '../runs/attachments.js';
 import { mbLabel, UPLOAD_MB, type UploadStore } from '../runs/uploads.js';
 import { actorOf } from './actor.js';
+import { attachmentHeader } from './files.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -181,14 +182,19 @@ export async function registerArtifactRoutes(
       .header('content-security-policy', "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
       .header('cache-control', 'private, max-age=3600')
       .header('etag', `"${a.sha256}"`)
-      .header('content-disposition', `${active ? 'attachment' : 'inline'}; filename="${a.name.replace(/"/g, '')}"`);
+      .header('content-disposition', dispositionOf(a.name, active ? 'attachment' : 'inline'));
     return reply.send(data) as never;
   });
-  registerRoute(api, routes.deleteArtifact, deps, async ({ params, principal }) => {
+  registerRoute(api, routes.deleteArtifact, deps, async ({ params, ifMatch, principal }) => {
     // Controllers remove (and so replace) artifacts of their own project only (task VM-344); others get a 404.
-    await artifacts.delete(params.id, actorOf(principal), own(principal?.grant));
+    await artifacts.delete(params.id, actorOf(principal), own(principal?.grant), ifMatch);
     return { ok: true as const };
   });
+}
+
+/** An ASCII name needs no second form; another one goes as UTF-8 too: a header takes no such character (VM-2648). */
+function dispositionOf(name: string, kind: 'attachment' | 'inline'): string {
+  return /^[\x20-\x7e]*$/.test(name) ? `${kind}; filename="${name.replace(/"/g, '')}"` : attachmentHeader(name, kind);
 }
 
 async function* emptyBody(): AsyncIterable<Uint8Array> {}

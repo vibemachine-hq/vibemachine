@@ -10,6 +10,10 @@
  * lifetime is not used). The token lives only in this process's memory under a random ref, so the revoke
  * (`DELETE /installation/token`, authenticated as the token itself) works until the master restarts; after that the
  * token simply expires within the hour.
+ *
+ * The owner names the installation; the id found for it is only remembered (VM-2315). An App that is uninstalled and
+ * installed again gets a new installation, so a 404 for a remembered id looks it up again and tries once more, Test
+ * always looks it up, and a cached token GitHub refuses is dropped. An `app_installation_id` the owner set is kept.
  */
 import { createHash, createPrivateKey, randomBytes, sign } from 'node:crypto';
 import type { IntegrationConfig, RunToken, RunTokenMinter, RunTokenRequest } from '@vibem/shared';
@@ -96,7 +100,7 @@ export class GitHubAppTokens implements RunTokenMinter {
   constructor(private readonly opts: GitHubAppOptions) {}
 
   /** Installation tokens of `app` integrations by App, installation and key (memory only; VM-1159). */
-  private readonly cached = new Map<string, { token: string; expires: number }>();
+  private readonly cached = new Map<string, { token: string; expires: number; installation: string }>();
   /** Installation ids found by owner lookup, by App and owner. */
   private readonly installations = new Map<string, string>();
 
@@ -120,16 +124,55 @@ export class GitHubAppTokens implements RunTokenMinter {
     return (this.opts.now ?? Date.now)();
   }
 
-  /** The installation id: `app_installation_id`, else looked up on the owner (once per App and owner). */
-  private async installationId(base: string, jwt: string, cfg: IntegrationConfig): Promise<string> {
+  /**
+   * The installation id: `app_installation_id`, else looked up on the owner and remembered per App and owner. `gone` is
+   * a remembered id GitHub no longer knows, `fresh` always looks it up; when the id changed, the tokens of the old
+   * installation are forgotten.
+   */
+  private async installationId(
+    base: string,
+    jwt: string,
+    cfg: IntegrationConfig,
+    opts: { gone?: string; fresh?: boolean } = {},
+  ): Promise<string> {
     const set = text(cfg.settings.app_installation_id);
     if (set) return set;
     const key = `${base} ${text(cfg.settings.app_id)} ${text(cfg.settings.owner)}`;
     const known = this.installations.get(key);
-    if (known) return known;
+    // Another call may have replaced the id that is gone already.
+    if (known && !opts.fresh && known !== opts.gone) return known;
     const id = await this.installation(base, jwt, cfg);
     this.installations.set(key, id);
+    if (known && known !== id) {
+      for (const [k, t] of this.cached) if (t.installation === known) this.cached.delete(k);
+    }
     return id;
+  }
+
+  /** Asks for a token of the config's installation; a remembered installation GitHub answers 404 for is looked up again. */
+  private async accessToken(base: string, cfg: IntegrationConfig, body?: unknown) {
+    const jwt = this.jwt(cfg);
+    const ask = (id: string) =>
+      this.call(base, 'POST', `/app/installations/${encodeURIComponent(id)}/access_tokens`, jwt, body);
+    let installation = await this.installationId(base, jwt, cfg);
+    let res = await ask(installation);
+    if (res.status === 404) {
+      const current = await this.installationId(base, jwt, cfg, { gone: installation });
+      if (current !== installation) {
+        installation = current;
+        res = await ask(installation);
+      }
+    }
+    return { installation, res };
+  }
+
+  /**
+   * GitHub refused this installation token (401: the App was uninstalled, or the token revoked): it is not reused.
+   * True when it was a cached one, so a new token may work.
+   */
+  forgetToken(token: string): boolean {
+    for (const [k, t] of this.cached) if (t.token === token) return this.cached.delete(k);
+    return false;
   }
 
   /**
@@ -146,7 +189,7 @@ export class GitHubAppTokens implements RunTokenMinter {
     if (app.status !== 200) {
       throw new Error(`GitHub answered ${app.status} for /app${app.message ? `: ${app.message}` : ''}`);
     }
-    const id = await this.installationId(base, jwt, cfg);
+    const id = await this.installationId(base, jwt, cfg, { fresh: true });
     const res = await this.call(base, 'GET', `/app/installations/${encodeURIComponent(id)}`, jwt);
     if (res.status === 404) throw new Error(`the GitHub App has no installation ${id}`);
     if (res.status !== 200) {
@@ -181,14 +224,7 @@ export class GitHubAppTokens implements RunTokenMinter {
     const cacheKey = `${base} ${text(cfg.settings.app_id)} ${text(cfg.settings.app_installation_id) ?? text(cfg.settings.owner)} ${keyHash}`;
     const hit = this.cached.get(cacheKey);
     if (hit && hit.expires - 5 * 60_000 > this.now()) return hit.token;
-    const jwt = this.jwt(cfg);
-    const installation = await this.installationId(base, jwt, cfg);
-    const res = await this.call(
-      base,
-      'POST',
-      `/app/installations/${encodeURIComponent(installation)}/access_tokens`,
-      jwt,
-    );
+    const { installation, res } = await this.accessToken(base, cfg);
     const body = res.body as { token?: string; expires_at?: string } | undefined;
     if (res.status === 401) throw new AppAuthError('GitHub rejected the App JWT (401): wrong app_id or private key');
     if (res.status !== 201 || !body?.token) {
@@ -198,6 +234,7 @@ export class GitHubAppTokens implements RunTokenMinter {
     this.cached.set(cacheKey, {
       token: body.token,
       expires: Number.isFinite(expires) ? expires : this.now() + 3_600_000,
+      installation,
     });
     return body.token;
   }
@@ -208,19 +245,11 @@ export class GitHubAppTokens implements RunTokenMinter {
     if (req.repos.length === 0)
       throw new Error('the run has no repo on this GitHub integration: nothing to scope a token to');
     const base = this.opts.apiBase(cfg.url);
-    const jwt = this.jwt(cfg);
-    const installation = await this.installationId(base, jwt, cfg);
     const level = req.write ? 'write' : 'read';
-    const res = await this.call(
-      base,
-      'POST',
-      `/app/installations/${encodeURIComponent(installation)}/access_tokens`,
-      jwt,
-      {
-        repositories: req.repos,
-        permissions: { contents: level, issues: level, pull_requests: level, metadata: 'read' },
-      },
-    );
+    const { installation, res } = await this.accessToken(base, cfg, {
+      repositories: req.repos,
+      permissions: { contents: level, issues: level, pull_requests: level, metadata: 'read' },
+    });
     const body = res.body as { token?: string; expires_at?: string } | undefined;
     if (res.status !== 201 || !body?.token) {
       throw new Error(`GitHub refused an installation token (${res.status}${res.message ? `: ${res.message}` : ''})`);

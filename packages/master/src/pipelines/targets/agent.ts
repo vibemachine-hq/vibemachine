@@ -6,7 +6,7 @@
  * of the mode's task loop. The run reports `vibem verdict pass|fail -m <why>`; the step waits for the run to end and
  * succeeds on a `pass` verdict only (`fail`, no verdict, a failed or stopped run fail it). The run id, the verdict and
  * the run's summary go into the step log; outputs `run_id` and `verdict`. An abort (timeout, cancel, shutdown) stops
- * the run. Chat mode and global pipelines are refused at save (a run belongs to a project).
+ * the run, and so does the next start of a master that crashed (VM-2440). Chat mode and global pipelines are refused at save (a run belongs to a project).
  *
  * Token cap (VM-1191): a step without `token_cap`, or above config `pipelines.agent.max_token_cap`, is skipped with a
  * note (the pipeline goes on); so is a step whose account (the one the run would get) has less headroom left in its
@@ -38,6 +38,8 @@ export interface AgentTargetOptions {
   /** Starts the step's run (RunService.start with `pipelineStep`, actor `pipeline`); throws when it cannot start. */
   start(projectId: string, mode: WorkMode, step: RunPipelineStep): Promise<Run>;
   get(runId: string): Run | undefined;
+  /** Every agent step run that has not ended (`pipeline_step` set). */
+  active(): Run[];
   /** Stops a run the step no longer waits for (timeout, cancel, shutdown, its token cap). */
   stop(runId: string, why: string): Promise<void>;
   /** The run's summary (`vibem summary`, else the generated one); null without one. */
@@ -158,6 +160,20 @@ export class AgentTarget implements PipelineTargetRunner {
       });
     }
     return checks;
+  }
+
+  /**
+   * After a master crash nobody waits for the runs of its agent steps any more (VM-2440): no token cap, no timeout, and
+   * a rerun or the resumed step starts a second one. They are stopped, like after a shutdown.
+   */
+  async recover(): Promise<void> {
+    await Promise.allSettled(
+      this.opts
+        .active()
+        .map((run) =>
+          this.opts.stop(run.id, `pipeline step ${run.pipeline_step?.step}: interrupted by a master restart`),
+        ),
+    );
   }
 
   async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {

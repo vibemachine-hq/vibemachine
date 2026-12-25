@@ -38,10 +38,12 @@ import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { matchesWorkflow, WORKFLOW_RUN_EVENT } from '../git/ci-workflow-runs.js';
 import { lineFingerprint } from '../git/ssh.js';
+import { integrationByName } from '../integrations/by-name.js';
 import { looksSecret } from '../mcp/service.js';
 import { nextWindowStart } from './rules.js';
 import type { PipelineTargets } from './targets.js';
 import { dockerEndpoint, dockerHostOf } from './targets/docker.js';
+import { placeholderTexts } from './targets/git.js';
 
 /** Who calls: the actor for events, the project a token is confined to, and its kind. */
 export interface PipelineCaller {
@@ -236,7 +238,7 @@ export class PipelineService {
       approval: def.approval ?? row.approval,
       runs_may_run: def.runs_may_run ?? row.runs_may_run,
     };
-    this.validate(next);
+    this.validate(next, row.triggers);
     const { project_id: _p, created_by: _c, ...update } = next;
     const updated = this.repo.update(row.id, update)!;
     if (updated.version !== row.version)
@@ -248,7 +250,7 @@ export class PipelineService {
 
   /** The engine of a docker step's integration (VM-1157): its ssh:// host and port take pins like an inline url. */
   private readonly integrationUrl = (ref: string): string | null =>
-    dockerHostOf((this.deps.repos.integrations.byName(ref) ?? this.deps.repos.integrations.get(ref))?.settings);
+    dockerHostOf((integrationByName(this.deps.repos, ref) ?? this.deps.repos.integrations.get(ref))?.settings);
 
   /**
    * The host key the pipeline's current definition pins for host:port (its ssh and ssh:// docker steps), or null:
@@ -303,9 +305,10 @@ export class PipelineService {
     }
   }
 
-  delete(ref: string, projectRef: string | undefined, caller: PipelineCaller): { ok: true } {
+  delete(ref: string, projectRef: string | undefined, caller: PipelineCaller, ifMatch?: number[]): { ok: true } {
     const row = this.get(ref, projectRef, caller);
     assertMayWritePipeline(caller, row.project_id);
+    checkVersion(row, ifMatch);
     // Its triggers stop with it; runs still waiting or running are cancelled. Ended runs and their logs stay (VM-2100).
     this.deps.runs?.()?.cancelActive(row.id, caller.actor, `pipeline ${row.name} was deleted`);
     this.repo.delete(row.id);
@@ -357,17 +360,21 @@ export class PipelineService {
 
   // ── validation ─────────────────────────────────────────────────────────────
 
-  /** Every problem of a definition, or nothing; throws one 400 with all of them. */
-  validate(p: PipelineInput): void {
+  /**
+   * Every problem of a definition, or nothing; throws one 400 with all of them. `before` = the saved triggers of a
+   * pipeline being changed: a milestone (any repo of a global pipeline) they already name may be gone by now without
+   * blocking other changes; the dry-run still reports it.
+   */
+  validate(p: PipelineInput, before: readonly PipelineTrigger[] = []): void {
     const reasons: string[] = [];
-    const problems = this.problems(p, reasons);
+    const problems = this.problems(p, reasons, before);
     if (problems.length) {
       throw HttpError.badRequest(problems.join('; '), { problems, ...(reasons[0] ? { reason: reasons[0] } : {}) });
     }
   }
 
   /** `reasons` collects the machine reasons of external secret ref problems (VM-1218). */
-  problems(p: PipelineInput, reasons: string[] = []): string[] {
+  problems(p: PipelineInput, reasons: string[] = [], before: readonly PipelineTrigger[] = []): string[] {
     const out: string[] = [];
     const { repos } = this.deps;
     const projectRepos = p.project_id ? repos.repos.list(p.project_id).map((r) => r.name) : [];
@@ -378,7 +385,7 @@ export class PipelineService {
       // value is read when a run starts.
       const ext = parseExternalSecretRef(name);
       if (ext) {
-        const row = repos.integrations.byName(ext.integration);
+        const row = integrationByName(repos, ext.integration);
         if (!row) {
           out.push(`${where}: ${name}: no integration named ${ext.integration}`);
           reasons.push('unknown_reference');
@@ -404,7 +411,7 @@ export class PipelineService {
       }
     };
     const checkIntegration = (name: string, where: string, kind?: 'deploy') => {
-      const row = repos.integrations.byName(name);
+      const row = integrationByName(repos, name);
       if (!row) out.push(`${where}: integration ${name} not found`);
       else if (!row.enabled) out.push(`${where}: integration ${name} is disabled`);
       else if (kind && !row.kinds.includes(kind)) out.push(`${where}: integration ${name} has no ${kind} role`);
@@ -430,7 +437,11 @@ export class PipelineService {
     });
 
     // Triggers.
-    p.triggers.forEach((t, i) => out.push(...this.triggerProblems(t, `triggers[${i}]`, p, projectRepos, checkSecret)));
+    p.triggers.forEach((t, i) => {
+      const where = `triggers[${i}]`;
+      out.push(...this.triggerProblems(t, where, p, projectRepos, checkSecret));
+      out.push(...this.triggerNameProblems(t, where, p.project_id, before));
+    });
 
     // Steps.
     const names = new Set<string>();
@@ -460,6 +471,36 @@ export class PipelineService {
       outputsFrom.add(s.name);
     }
     return out;
+  }
+
+  /**
+   * A trigger naming a milestone that does not exist never fires (VM-2702); nor does a global pipeline's naming a repo
+   * no project has (a project pipeline's repo is checked in `triggerProblems`).
+   */
+  private triggerNameProblems(
+    t: PipelineTrigger,
+    where: string,
+    projectId: string | null,
+    before: readonly PipelineTrigger[],
+  ): string[] {
+    const { repos } = this.deps;
+    const projectIds = () => (projectId ? [projectId] : repos.projects.list().map((x) => x.id));
+    if ((t.type === 'task' || t.type === 'milestone_done') && t.milestone) {
+      const ref = t.milestone;
+      if (before.some((b) => (b.type === 'task' || b.type === 'milestone_done') && b.milestone === ref)) return [];
+      if (projectIds().some((id) => repos.milestones.list(id).some((m) => milestoneNamed(ref, m)))) return [];
+      if (!projectId) return [`${where}.milestone: no project has a milestone ${ref}`];
+      const keys = repos.milestones.list(projectId).map((m) => m.key);
+      return [`${where}.milestone: the project has no milestone ${ref} (it has ${keys.join(', ') || 'none'})`];
+    }
+    if ((t.type === 'merge' || t.type === 'tag') && t.repo && !projectId) {
+      const ref = t.repo;
+      if (before.some((b) => (b.type === 'merge' || b.type === 'tag') && b.repo === ref)) return [];
+      if (!projectIds().some((id) => repos.repos.getByName(id, ref))) {
+        return [`${where}.repo: no project has a repo ${ref}`];
+      }
+    }
+    return [];
   }
 
   private triggerProblems(
@@ -587,9 +628,8 @@ export class PipelineService {
       if (g.repo && p.project_id && !projectRepos.includes(g.repo)) {
         out.push(`${w}.repo: the project has no repo ${g.repo} (it has ${projectRepos.join(', ') || 'none'})`);
       }
-      for (const k of ['from', 'into', 'name', 'ref', 'message'] as const) {
-        const v = g[k];
-        if (v !== undefined) out.push(...this.placeholderProblems(v, `${w}.${k}`, p, visible));
+      for (const [field, text] of placeholderTexts(g)) {
+        out.push(...this.placeholderProblems(text, `${w}.${field}`, p, visible));
       }
     }
     if (t.agent) {
@@ -742,7 +782,7 @@ export class PipelineService {
     const out: PipelineCheck[] = [];
     const t = s.target;
     const integration = (name: string) => {
-      const r = this.deps.repos.integrations.byName(name);
+      const r = integrationByName(this.deps.repos, name);
       if (!r) return;
       const state = r.health.state;
       out.push({
@@ -865,7 +905,7 @@ export function eventMergeTo(repos: Pick<Repositories, 'repos'>, ctx: Automation
 export interface TriggerLookups {
   /** The pushed repo's `merge_to` (`eventMergeTo`), for `merge` triggers without `branch`. */
   mergeTo?: (ctx: AutomationContext) => string | undefined;
-  /** A milestone by id, for `task` triggers with `milestone` (VM-2020). */
+  /** A milestone by id, for `task` (VM-2020) and `milestone_done` (VM-2702) triggers with `milestone`. */
   milestone?: (id: string) => { id: string; key: string; title: string } | undefined;
 }
 
@@ -920,7 +960,8 @@ export function matchingTrigger(p: Pipeline, ctx: AutomationContext, lookups: Tr
  * `lookups.mergeTo` resolves the pushed repo's `merge_to` (`eventMergeTo`); a push fires a `merge` trigger without
  * `branch` only on that branch (or `data.merge_to` when the event carries one), never on a hard-coded `main`.
  * A `task` trigger's `milestone` (key, title or id) is compared with the task's `milestone_id` through
- * `lookups.milestone` (VM-2020); a task without a milestone never matches it.
+ * `lookups.milestone` (VM-2020); a task without a milestone never matches it. A `milestone_done` trigger's `milestone`
+ * is compared the same way with the milestone of the event (VM-2702).
  */
 export function triggerMatches(t: PipelineTrigger, ctx: AutomationContext, lookups: TriggerLookups = {}): boolean {
   const data = (ctx.data ?? {}) as Record<string, unknown>;
@@ -939,7 +980,9 @@ export function triggerMatches(t: PipelineTrigger, ctx: AutomationContext, looku
       return true;
     }
     case 'milestone_done':
-      return ctx.type === 'milestone.done' && (!t.milestone || [data.key, data.title, data.id].includes(t.milestone));
+      return (
+        ctx.type === 'milestone.done' && (!t.milestone || doneMilestoneMatches(t.milestone, data, lookups.milestone))
+      );
     case 'merge': {
       if (ctx.type !== 'run.merged' && ctx.type !== 'repo.pushed') return false;
       if (ctx.type === 'run.merged') {
@@ -982,7 +1025,26 @@ export function triggerMatches(t: PipelineTrigger, ctx: AutomationContext, looku
   }
 }
 
-/** A task trigger's `milestone` (key, case-insensitive, title or id) names the task's milestone. */
+/** A trigger's `milestone` names this milestone: its key or title (any case), or its id. */
+function milestoneNamed(ref: string, m: { id?: string; key?: string; title?: string }): boolean {
+  const name = ref.trim().toLowerCase();
+  return [m.id, m.key, m.title].some((v) => v !== undefined && v.trim().toLowerCase() === name);
+}
+
+/** The finished milestone of a `milestone.done` event, whose data has its id and key but no title. */
+function doneMilestoneMatches(
+  ref: string,
+  data: Record<string, unknown>,
+  milestone: TriggerLookups['milestone'],
+): boolean {
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  const id = str(data.id);
+  if (milestoneNamed(ref, { id, key: str(data.key), title: str(data.title) })) return true;
+  const m = id ? milestone?.(id) : undefined;
+  return !!m && milestoneNamed(ref, m);
+}
+
+/** A task trigger's `milestone` names the task's milestone. */
 function taskMilestoneMatches(
   ref: string,
   milestoneId: string | undefined,
@@ -991,7 +1053,7 @@ function taskMilestoneMatches(
   if (!milestoneId) return false;
   if (ref === milestoneId) return true;
   const m = milestone?.(milestoneId);
-  return !!m && (m.key.toUpperCase() === ref.toUpperCase() || m.title === ref);
+  return !!m && milestoneNamed(ref, m);
 }
 
 function globMatch(pattern: string, text: string): boolean {

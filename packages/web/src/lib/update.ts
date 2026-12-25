@@ -5,14 +5,16 @@
  *
  * - Different and the owner is not mid-edit: the page reloads itself (same URL, so route, drawer and filters survive;
  *   the main column's scroll is restored).
- * - Mid-edit (a dialog or edit scope the owner typed in, a composer with text or attachments, a focused field with
- *   typed text, a save/send/upload in flight, or an explicit `holdReload()`): the banner "VibeMachine was updated —
+ * - Mid-edit (a dialog or edit scope the owner typed in, a composer with text or attachments, a text area with typed
+ *   text, a focused field with typed text, a save/send/upload in flight, an editor on a page that says so with
+ *   `useHoldReload()` (VM-2682), or an explicit `holdReload()`): the banner "VibeMachine was updated —
  *   Reload" shows instead and the page reloads by itself once the edit ends.
  * - At most one automatic reload per new build id (sessionStorage): when the id still differs afterwards (a cache in
  *   between), only the banner stays.
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
+import { TypedText } from '../ui/typedText.js';
 
 /** This bundle's build id; null in tests and `dev` in the Vite dev server (both never reload). */
 export const WEB_BUILD: string | null = (import.meta.env.VIBEM_WEB_BUILD as string | undefined) ?? null;
@@ -118,16 +120,33 @@ export class UpdateWatcher {
 const dirtyScopes = new Set<Element>();
 /** Text fields the owner typed in. */
 const typedFields = new WeakSet<Element>();
+/**
+ * Text areas anywhere on a page (a task note, a memory entry): typed text counts also without the focus (VM-2682).
+ * Editors that keep their fields after a save know better whether something is unsaved: they use `useHoldReload` and
+ * mark the fields `data-edit-tracked`.
+ */
+let typedAreas = new TypedText();
 let holds = 0;
 let tracking = false;
 
 const SCOPE = '[role="dialog"], [data-edit-scope]';
 const TOGGLES = 'input, select, textarea, [role="switch"], [role="checkbox"], [role="radio"], [aria-pressed]';
 
+function textArea(target: EventTarget | null): HTMLTextAreaElement | null {
+  return target instanceof HTMLTextAreaElement && !target.closest('[data-edit-tracked]') ? target : null;
+}
+
+function onStart(e: Event): void {
+  const area = textArea(e.target);
+  if (area) typedAreas.start(area);
+}
+
 function onInput(e: Event): void {
   const el = e.target;
   if (!(el instanceof Element)) return;
   typedFields.add(el);
+  const area = textArea(el);
+  if (area) typedAreas.input(area);
   const scope = el.closest(SCOPE);
   if (scope) dirtyScopes.add(scope);
 }
@@ -144,6 +163,8 @@ function onClick(e: Event): void {
 export function trackEdits(doc: Document = document): void {
   if (tracking) return;
   tracking = true;
+  doc.addEventListener('focusin', onStart, true);
+  doc.addEventListener('beforeinput', onStart, true);
   doc.addEventListener('input', onInput, true);
   doc.addEventListener('change', onInput, true);
   doc.addEventListener('click', onClick, true);
@@ -158,6 +179,11 @@ export function holdReload(): () => void {
     released = true;
     holds--;
   };
+}
+
+/** Holds automatic reloads while an editor on a page (no dialog) has unsaved changes; the banner shows meanwhile. */
+export function useHoldReload(unsaved: boolean): void {
+  useEffect(() => (unsaved ? holdReload() : undefined), [unsaved]);
 }
 
 function editableValue(el: Element): string {
@@ -176,6 +202,7 @@ export function editInProgress(doc: Document, client: Pick<QueryClient, 'isMutat
   }
   // Composers mark themselves while they hold text or attachments (`Composer`).
   if (doc.querySelector('[data-edit-pending]')) return true;
+  if (typedAreas.holdsText()) return true;
   const active = doc.activeElement;
   if (active && typedFields.has(active) && editableValue(active).trim() !== '') return true;
   return false;
@@ -184,6 +211,7 @@ export function editInProgress(doc: Document, client: Pick<QueryClient, 'isMutat
 /** For tests: forget tracked edits. */
 export function resetEditTracking(): void {
   dirtyScopes.clear();
+  typedAreas = new TypedText();
   holds = 0;
 }
 

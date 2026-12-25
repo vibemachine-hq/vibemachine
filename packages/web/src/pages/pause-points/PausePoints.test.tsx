@@ -1,15 +1,24 @@
 // Pause points in the UI (task VM-175): matching a drawer's task/milestone to a pending point, "Pause after this" or
 // the set point with Remove, and the pending list under the project header.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { PausePoint } from '@vibem/shared';
+import type { PausePoint, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { ME_KEY } from '../../auth/AuthGate.js';
+import { ApiError } from '../../lib/api.js';
+import { renderBothModes } from '../../ui/renderModes.js';
+import { boardKey } from '../board/model.js';
+import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import {
+  allowable,
+  AllowPicker,
+  allowText,
   DrainingLine,
   isDraining,
   isPending,
   PauseAfter,
+  PauseAfterCycleDialog,
   pausePointsKey,
   PendingPausePoints,
   pointFor,
@@ -116,5 +125,91 @@ describe('pause points UI', () => {
     expect(render([cycle], <PendingPausePoints projectId={P} />)).toBe('');
     expect(render([{ ...cycle, waiting: [] }], <DrainingLine projectId={P} />)).toContain('Nothing left in flight');
     expect(render([point({})], <DrainingLine projectId={P} />)).toBe('');
+  });
+});
+
+describe('what may still run (VM-2846)', () => {
+  const task = (n: number, over: Partial<Task> = {}) =>
+    ({
+      id: `01M8TASK00000000000000000${n}`,
+      key: `VM-${n}`,
+      title: `Task ${n}`,
+      status: 'ready',
+      milestone_id: null,
+      ...over,
+    }) as Task;
+  const target = { kind: 'task', id: T1, key: 'VM-1', status: 'ready' } as const;
+  const tasks = [task(1), task(2), task(3, { milestone_id: M5 }), task(4, { status: 'done' })];
+
+  it('offers the open tasks besides the target, its milestone and the chosen ones', () => {
+    expect(allowable(tasks, target, []).map((t) => t.key)).toEqual(['VM-2', 'VM-3']);
+    expect(allowable(tasks, target, ['VM-2']).map((t) => t.key)).toEqual(['VM-3']);
+    const milestone = { kind: 'milestone', id: M5, key: 'M5', done: false } as const;
+    expect(allowable(tasks, milestone, []).map((t) => t.key)).toEqual(['VM-1', 'VM-2']);
+  });
+
+  it('names the tasks by key and counts the ones it does not know', () => {
+    expect(allowText([T2], tasks)).toBe('VM-2');
+    expect(allowText([T2, 'gone'], tasks)).toBe('VM-2 and 1 more');
+    expect(allowText(['gone'], tasks)).toBe('1 other task');
+  });
+
+  it('the picker lists the chosen tasks with Remove, and says when there is nothing to add', () => {
+    const picker = (list: Task[], value: string[]) => {
+      const qc = new QueryClient();
+      qc.setQueryData(boardKey(P), list);
+      return renderToString(
+        <QueryClientProvider client={qc}>
+          <AllowPicker projectId={P} target={target} value={value} onChange={() => {}} />
+        </QueryClientProvider>,
+      );
+    };
+    expect(picker([], [])).toContain('No other open task');
+    const html = picker(tasks, ['VM-2']);
+    expect(html).toContain('aria-label="Remove VM-2"');
+    expect(html).toContain('VM-3 · Task 3');
+    expect(html).not.toContain('VM-4 · Task 4');
+  });
+
+  it('the strip says what a focus lets through, in expert mode only', () => {
+    const html = renderBothModes(<PendingPausePoints projectId={P} />, {
+      seed: (qc) => {
+        qc.setQueryData(pausePointsKey(P), [point({ focus: true, allow: [T2] })]);
+        qc.setQueryData(boardKey(P), tasks);
+      },
+    });
+    expect(html.expert).toContain('may still run: VM-2');
+    expect(html.simple).not.toContain('may still run');
+  });
+
+  it('the draining line says whether fixes still run', () => {
+    const line = (fixups: 'leave' | 'include') =>
+      renderBothModes(<DrainingLine projectId={P} />, {
+        seed: (qc) =>
+          qc.setQueryData(pausePointsKey(P), [point({ trigger: { kind: 'cycle', task_ids: [T1], fixups } })]),
+      });
+    expect(line('include').expert).toContain('fixes of this cycle’s tasks');
+    expect(line('leave').expert).toContain('fixes wait until after the pause');
+    expect(line('leave').simple).not.toContain('May still start');
+  });
+
+  it('Pause after cycle asks about fixes; a refusal and a missing right show in the dialog', () => {
+    const dialog = (error: unknown, scope: string) => {
+      const qc = new QueryClient();
+      qc.setQueryData(ME_KEY, { scope });
+      return renderToString(
+        <QueryClientProvider client={qc}>
+          <PauseAfterCycleDialog pending={false} error={error} onPause={() => {}} onClose={() => {}} />
+        </QueryClientProvider>,
+      );
+    };
+    const html = dialog(null, 'owner');
+    expect(html).toContain('Leave it for after the pause');
+    expect(html).toContain('Fix it before the pause');
+    expect(html).not.toContain(NOT_ALLOWED);
+    expect(dialog(new ApiError(409, 'conflict', 'the project is already draining'), 'owner')).toContain(
+      'already draining',
+    );
+    expect(dialog(null, 'run')).toContain(NOT_ALLOWED);
   });
 });

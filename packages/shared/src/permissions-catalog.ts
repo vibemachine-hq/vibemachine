@@ -187,6 +187,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   diagnosis: {
     read: ctl('Read failure diagnoses', { read: true }),
     report: ctl('Record the outcome of a failure diagnosis'),
+    send: owner('Send a held failure diagnosis to its controller'),
   },
   runs: {
     read_own: all('Read its own run, log and transcript', { read: true }),
@@ -226,8 +227,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     push_own: all('Push its own run branch'),
     push_other: owner('Push main, other branches or tags'),
     force: owner('Force-push or delete refs', {
-      unenforced:
-        'the git proxy refuses force pushes and deletions from every run (VM-806); granting this does not lift it yet',
+      unenforced: 'the git proxy refuses force pushes and deletions from every run; granting this does not lift it yet',
     }),
   },
   repos: {
@@ -344,7 +344,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     promote: gc('Promote a workshop to a product'),
     export: owner('Export the project or save it as a template'),
     trash: owner('Restore or purge the project from the trash'),
-    admin: owner('Import projects; create and delete templates'),
+    admin: owner('Import projects; create, change and delete templates'),
   },
   system: {
     read: gc('Read the doctor, master history and preview settings', { read: true }),

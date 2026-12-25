@@ -1,11 +1,12 @@
 // Node auto-update, part C (task VM-440): when a node is updated, how success and failure end, with a real in-memory
 // database and a fake node channel.
-import type { Job } from '@vibem/shared';
+import { PROTOCOL_VERSION, TEST_NODE_LABEL, type Job } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../db/index.js';
 import { memoryDb } from '../../test/db.js';
 import { autoUpdateState, withUpdateJob } from './auto-update.js';
 import { AUTO_UPDATE_PENDING_MS, AUTO_UPDATE_RETRY_MS, NodeAutoUpdater, autoUpdateKey } from './auto-updater.js';
+import type { ProtocolMismatch } from './service.js';
 
 const C_OLD = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const C_NEW = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -17,6 +18,7 @@ const T0 = Date.parse('2026-12-02T03:00:00.000Z');
 let mdb: MasterDatabase;
 let now: number;
 let live: Map<string, { commit: string | null }>;
+let refused: Map<string, ProtocolMismatch>;
 let calls: { nodeId: string; input: Record<string, unknown> }[];
 let answer: () => Promise<unknown>;
 let events: { type: string; summary: string }[];
@@ -26,6 +28,7 @@ beforeEach(() => {
   mdb = memoryDb();
   now = T0;
   live = new Map();
+  refused = new Map();
   calls = [];
   events = [];
   answer = () => Promise.resolve({ container: 'vibem-node', from_image: 'a', to_image: IMAGE, helper: 'h' });
@@ -34,6 +37,7 @@ beforeEach(() => {
     nodes: {
       liveBuild: (id) => live.get(id) ?? null,
       connected: (id) => live.has(id),
+      mismatchOf: (id) => refused.get(id) ?? null,
       selfUpdate: (nodeId, input) => {
         calls.push({ nodeId, input: input as unknown as Record<string, unknown> });
         return answer() as never;
@@ -83,6 +87,7 @@ describe('NodeAutoUpdater (VM-440)', () => {
       nodes: {
         liveBuild: (id) => live.get(id) ?? null,
         connected: (id) => live.has(id),
+        mismatchOf: (id) => refused.get(id) ?? null,
         selfUpdate: (nodeId, input) => {
           calls.push({ nodeId, input: input as unknown as Record<string, unknown> });
           return answer() as never;
@@ -172,6 +177,7 @@ describe('follow_master (VM-1593)', () => {
       nodes: {
         liveBuild: (id) => live.get(id) ?? null,
         connected: (id) => live.has(id),
+        mismatchOf: (id) => refused.get(id) ?? null,
         selfUpdate: () => Promise.reject(new Error('follow_master never self-updates directly')),
       },
       build: () => ({ ...build, dirty: false, release: false, image: IMAGE }),
@@ -244,6 +250,40 @@ describe('follow_master (VM-1593)', () => {
     mdb.repos.nodes.update(n.id, { vibem_version: '0.4.1' });
     await follower.tick(TZ);
     expect(jobs).toHaveLength(3); // up to date
+  });
+
+  it('a node refused for its protocol gets the job too (VM-2320); off, latest and an owner cordon do not', async () => {
+    const refuse = (name: string, settings: Record<string, unknown>, reason: 'protocol_mismatch' | 'owner') => {
+      const n = node(name, settings);
+      live.delete(n.id);
+      refused.set(n.id, {
+        proto: PROTOCOL_VERSION - 2,
+        vibem_version: '0.3.0',
+        commit: C_OLD,
+        arch: 'arm64',
+        at: new Date(now).toISOString(),
+      });
+      mdb.repos.nodes.setState(n.id, { status: 'cordoned', cordon_reason: reason });
+      return n;
+    };
+    const n = refuse('refused', {}, 'protocol_mismatch');
+    refuse('owner', {}, 'owner');
+    refuse('off', { 'maintenance.auto_update': 'off' }, 'protocol_mismatch');
+    refuse('latest', { 'maintenance.auto_update': 'latest' }, 'protocol_mismatch');
+    const testMachine = refuse('test', {}, 'protocol_mismatch');
+    mdb.repos.nodes.update(testMachine.id, { labels: { [TEST_NODE_LABEL]: 'run' } });
+    await follower.tick(TZ);
+    expect(jobs.map((j) => j.node_id)).toEqual([n.id]);
+    // The update stays the job's: the cordon is lifted by the node's compatible hello.
+    expect(mdb.repos.nodes.get(n.id)).toMatchObject({ status: 'cordoned', cordon_reason: 'protocol_mismatch' });
+    finish('failed');
+    await follower.tick(TZ);
+    expect(jobs).toHaveLength(1);
+    // Before the refused hello of this master process the node is only gone.
+    refused.clear();
+    build = { version: '0.4.1', commit: 'c'.repeat(40) };
+    await follower.tick(TZ);
+    expect(jobs).toHaveLength(1);
   });
 
   it('the node view: the job is the update in flight, a failed one blocks the build (behind)', () => {

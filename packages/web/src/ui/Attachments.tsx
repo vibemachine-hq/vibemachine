@@ -6,7 +6,16 @@
  */
 import type { MessageAttachment } from '@vibem/shared';
 import { FileText, ImagePlus, Paperclip, PenLine, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ClipboardEvent,
+  type DragEvent,
+} from 'react';
 import {
   DEFAULT_ATTACHMENT_LIMITS,
   draftsProblem,
@@ -20,8 +29,18 @@ import {
   type Uploader,
 } from './attachmentsModel.js';
 import { AnnotateDialog } from './AnnotateDialog.js';
-import { idbStore, type DraftAttachmentStore } from './drafts.js';
+import { idbStore, isSentFile, registerComposer, type DraftAttachmentStore } from './drafts.js';
 import { useGlobalEffectiveConfig } from './slots.js';
+import {
+  applyUploads,
+  cancelUpload,
+  restoreDrafts,
+  subscribeUploads,
+  trackUpload,
+  uploadedDraft,
+  uploading,
+  uploadsVersion,
+} from './uploads.js';
 
 export interface ComposerAttachments {
   drafts: AttachmentDraft[];
@@ -33,6 +52,7 @@ export interface ComposerAttachments {
   /** Over the count/total limits: the message cannot be sent like this. */
   problem: string | null;
   add(files: readonly File[], pasted?: boolean): Promise<void>;
+  /** Takes a file out of the message; an upload still running is cancelled (VM-2636). */
   remove(id: string): void;
   /**
    * Replaces an image with its annotated version (VM-1004): the PNG goes through the same preparation (limits,
@@ -41,6 +61,8 @@ export interface ComposerAttachments {
   replace(id: string, file: File): Promise<void>;
   clear(): void;
   payload(): MessageAttachment[];
+  /** The ids of what `payload` sends, for `draftSent`. */
+  ids(): string[];
   /** For the composer's textarea/input: pasted files become attachments, pasted text stays text. */
   onPaste(e: ClipboardEvent): void;
   /** Opens the file picker (the paperclip) of the composer's buttons; false when none is shown (`/attach`, VM-80). */
@@ -63,7 +85,8 @@ const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('
 /** The composer's attachments with the owner's limits (config `attachments`). */
 /**
  * `draftKey` (task VM-83): the composer's draft target — pending attachments are kept in IndexedDB under it and come
- * back after a reload; when they cannot be kept, a notice says so (the text draft is unaffected).
+ * back after a reload; when they cannot be kept, a notice says so (the text draft is unaffected). An upload goes on
+ * while another page is open; one that a reload cut off is reported like a failed upload (VM-2635).
  */
 export function useComposerAttachments(
   draftKey: string | null = null,
@@ -77,6 +100,25 @@ export function useComposerAttachments(
   const [error, setError] = useState<string | null>(null);
   // The key whose stored attachments are loaded: nothing is written before (it would overwrite them with []).
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  // Counts the swaps of this target's stored attachments (VM-2527): each loads them again.
+  const [swaps, setSwaps] = useState(0);
+  useEffect(
+    () =>
+      registerComposer({
+        flush: () => undefined, // saved at once, see below
+        reload: (targets, part) => {
+          if (part === 'attachments' && draftKey && targets.includes(draftKey)) setSwaps((n) => n + 1);
+        },
+        sent: (to, message) => {
+          if (to !== draftKey) return;
+          setDrafts((prev) => (message.files.length ? prev.filter((d) => !message.files.includes(d.id)) : prev));
+          setError(null);
+        },
+      }),
+    [draftKey],
+  );
+  // A problem belongs to the message it came up in, not to the next chat shown here.
+  useEffect(() => setError(null), [draftKey]);
   useEffect(() => {
     if (!draftKey || !store) return;
     let live = true;
@@ -84,8 +126,9 @@ export function useComposerAttachments(
     store.get(draftKey).then(
       (saved) => {
         if (!live) return;
-        // An upload cut off by the reload left no file on the master: only finished drafts come back.
-        setDrafts((saved ?? []).filter((d) => d.data !== undefined || d.upload_id !== undefined));
+        const restored = restoreDrafts((saved ?? []).filter((d) => !isSentFile(d.id)));
+        setDrafts(restored.drafts);
+        if (restored.lost) setError(restored.lost);
         setLoadedKey(draftKey);
       },
       () => live && setLoadedKey(draftKey),
@@ -93,7 +136,7 @@ export function useComposerAttachments(
     return () => {
       live = false;
     };
-  }, [draftKey, store]);
+  }, [draftKey, store, swaps]);
   useEffect(() => {
     if (!draftKey || !store || loadedKey !== draftKey) return;
     // Attachments change rarely (add, remove, send): saved at once, so leaving the page right after loses nothing.
@@ -103,6 +146,16 @@ export function useComposerAttachments(
       ),
     );
   }, [drafts, draftKey, loadedKey, store]);
+  // Progress and results of the uploads, also of those started before this composer was opened (VM-2635).
+  const uploadsAt = useSyncExternalStore(subscribeUploads, uploadsVersion, uploadsVersion);
+  const loaded = !draftKey || !store || loadedKey === draftKey;
+  useEffect(() => {
+    if (!loaded) return;
+    const next = applyUploads(drafts);
+    if (next.drafts === drafts) return;
+    setDrafts(next.drafts);
+    if (next.failed.length) setError((prev) => [prev, ...next.failed].filter(Boolean).join(' '));
+  }, [drafts, uploadsAt, loaded]);
   const [pending, setPending] = useState(0);
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
@@ -122,29 +175,15 @@ export function useComposerAttachments(
         try {
           const draft = await prepareFile(file, limits, pasted);
           setDrafts((prev) => [...prev, draft]);
-          if (draft.progress !== undefined && draft.upload_id === undefined) {
+          if (uploading(draft)) {
             // Uploaded at once with progress (task VM-2106); a failure removes the chip and says why.
-            setPending((n) => n + 1);
             uploads.push(
-              upload(file, draft.name, (fraction) =>
-                setDrafts((prev) => prev.map((d) => (d.id === draft.id ? { ...d, progress: fraction } : d))),
-              )
-                .then(
-                  (res) => {
-                    setDrafts((prev) =>
-                      prev.map((d) =>
-                        d.id === draft.id ? { ...d, upload_id: res.id, size: res.size, progress: undefined } : d,
-                      ),
-                    );
-                  },
-                  (err: unknown) => {
-                    setDrafts((prev) => prev.filter((d) => d.id !== draft.id));
-                    setError((prev) =>
-                      [prev, err instanceof Error ? err.message : String(err)].filter(Boolean).join(' '),
-                    );
-                  },
-                )
-                .finally(() => setPending((n) => n - 1)),
+              trackUpload(draft.id, (onProgress, signal) => upload(file, draft.name, onProgress, signal)).then(
+                async (res) => {
+                  // The composer may be gone: the stored draft gets the upload too, for after a reload.
+                  if (res) await store?.update(draft.id, (d) => uploadedDraft(d, res)).catch(() => undefined);
+                },
+              ),
             );
           }
         } catch (err) {
@@ -156,17 +195,20 @@ export function useComposerAttachments(
       if (problems.length) setError(problems.join(' '));
       await Promise.all(uploads);
     },
-    [limits, upload],
+    [limits, upload, store],
   );
 
   return {
     drafts,
     limits,
-    busy: pending > 0,
+    busy: pending > 0 || drafts.some(uploading),
     error,
     problem: draftsProblem(drafts, limits),
     add,
-    remove: (id) => setDrafts((prev) => prev.filter((d) => d.id !== id)),
+    remove: (id) => {
+      cancelUpload(id);
+      setDrafts((prev) => prev.filter((d) => d.id !== id));
+    },
     replace: async (id, file) => {
       // Annotation is for images, which always travel inline.
       const next = await prepareFile(file, limits);
@@ -174,10 +216,12 @@ export function useComposerAttachments(
       setDrafts((prev) => prev.map((d) => (d.id === id ? annotated : d)));
     },
     clear: () => {
+      for (const d of drafts) cancelUpload(d.id);
       setDrafts([]);
       setError(null);
     },
     payload: () => toPayload(drafts),
+    ids: () => drafts.map((d) => d.id),
     onPaste: (e) => {
       const files = filesOf(e.clipboardData);
       if (files.length === 0) return;
@@ -375,9 +419,6 @@ export function AttachmentTray({ att }: { att: ComposerAttachments }) {
     </div>
   );
 }
-
-/** A large file still on its way to the master (task VM-2106). */
-const uploading = (d: AttachmentDraft) => d.progress !== undefined && d.upload_id === undefined;
 
 /** Drop hint over a composer while a file is dragged onto it. */
 export function DropOverlay({ att }: { att: ComposerAttachments }) {

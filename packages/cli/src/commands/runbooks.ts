@@ -1,6 +1,6 @@
 // Runbook commands (SPEC §17.34, API.md "Runbooks"; task 456): repeatable procedures of a project, run as a chat.
 import type { Runbook, RunbookInput, RunbookPatch, ServiceReservation } from '@vibem/shared';
-import { UsageError, type Command, type OptionSpec } from '../command.js';
+import { UsageError, numberOf, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { idOrName } from './by-name.js';
 import { detail, line } from '../output.js';
@@ -52,7 +52,7 @@ export function reservation(ctx: Pick<Context, 'str' | 'command'>): ServiceReser
   ] as const) {
     const v = ctx.str(flag);
     if (v === undefined) continue;
-    const n = Number(v);
+    const n = numberOf(v);
     if (!Number.isFinite(n) || n < 0 || (key !== 'cpus' && !Number.isInteger(n))) {
       throw new UsageError(
         `--${flag}: expected a ${key === 'cpus' ? 'number' : 'whole number'}, got ${v}`,
@@ -177,7 +177,7 @@ export const runbookCommands: Command[] = [
     summary:
       'save a runbook: --steps <text|-|@file> [--input name[=default]] [--tool t] [--device d] [--reserve-memory MB] [--reserve-pids n] [--expect text] [--on-device d]',
     args: [{ name: 'name', required: true }],
-    write: true,
+    write: 'unversioned',
     options: { project: projectOpt, ...FIELD_OPTIONS },
     async run(ctx) {
       const steps = await text(ctx, ctx.str('steps'));
@@ -227,7 +227,10 @@ export const runbookCommands: Command[] = [
       if (ins) body.inputs = ins;
       const tools = ctx.strs('tool');
       const devices = ctx.strs('device');
-      if (tools.length || devices.length) body.requires = { tools, devices };
+      // Only the list that was given: the master keeps the `requires` keys a patch leaves out (VM-2385).
+      if (tools.length || devices.length) {
+        body.requires = { ...(tools.length ? { tools } : {}), ...(devices.length ? { devices } : {}) };
+      }
       const reserve = reservation(ctx);
       if (reserve && ctx.flag('no-reserve')) {
         throw new UsageError('--reserve-* and --no-reserve exclude each other', ctx.command);
@@ -252,6 +255,7 @@ export const runbookCommands: Command[] = [
     path: ['runbook', 'rm'],
     summary: 'remove a runbook (its past runs and summaries stay)',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       const res = await ctx.call('deleteRunbook', { params: { id: await idOrName(ctx, 'runbook') } });
       ctx.print(res, () => [`removed ${ctx.arg('id') as string}`]);

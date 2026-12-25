@@ -25,6 +25,9 @@ export function registerHistoryRoutes(
   registerRoute(api, routes.diffHistory, deps, ({ query, principal }) =>
     history.diff(query.entity, query.id, query.from, query.to, grantOf(principal)),
   );
+  registerRoute(api, routes.getHistoryActors, deps, ({ query, principal }) =>
+    history.actors(query.since, query.until, grantOf(principal)),
+  );
   registerRoute(api, routes.revertHistory, deps, ({ body, principal, ifMatch }) =>
     history.revert(
       body.entity,
@@ -37,8 +40,12 @@ export function registerHistoryRoutes(
     ),
   );
   // A caller's own last write on a task (task VM-886): runs too, limited to versions they wrote.
-  registerRoute(api, routes.revertTask, deps, ({ params, principal }) =>
-    history.revertOwn(params.id, grantOf(principal), tasks.actorFor(grantOf(principal), actorOf(principal))),
+  // `If-Match` (VM-2826): only the change the preview showed is undone.
+  registerRoute(api, routes.revertTask, deps, ({ params, principal, ifMatch }) =>
+    history.revertOwn(params.id, grantOf(principal), tasks.actorFor(grantOf(principal), actorOf(principal)), ifMatch),
+  );
+  registerRoute(api, routes.previewTaskRevert, deps, ({ params, principal }) =>
+    history.revertOwnPreview(params.id, grantOf(principal), tasks.actorFor(grantOf(principal), actorOf(principal))),
   );
   registerRoute(api, routes.undoHistory, deps, ({ body, principal }) =>
     history.undo(body, grantOf(principal), tasks.actorFor(grantOf(principal), actorOf(principal))),

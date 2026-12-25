@@ -31,6 +31,7 @@ import {
   sleepAfterMinutes,
   warnBefore,
 } from './dispatch.js';
+import { measuredMemory } from './memory-stats.js';
 import { RunLogService } from './run-log.js';
 import { RunService } from './service.js';
 
@@ -702,24 +703,6 @@ describe('NodeRunDispatcher', () => {
     expect(seg(1400, true)).toMatchObject({ peak_memory_mb: 1400, oom: true });
     // A lighter later segment keeps the highest peak and the OOM.
     expect(seg(300)).toMatchObject({ peak_memory_mb: 1400, oom: true, limit_mb: 3072 });
-    // A work run's single exit is stored as reported (no merge with anything earlier).
-    const dev = mkRun({
-      status: 'running',
-      resources_used: { peak_memory_mb: 5000, limit_mb: 4096, oom: true },
-    } as never);
-    dispatcher.onExit(nodeId, {
-      type: 'run.exit',
-      run_id: dev.id,
-      outcome: 'succeeded',
-      reason: 'done',
-      exit_code: 0,
-      oom: false,
-      killed: false,
-      at: '2026-12-06T10:00:00.000Z',
-      peak_memory_mb: 700,
-      limit_mb: 4096,
-    });
-    expect(mdb.repos.runs.get(dev.id)!.resources_used).toMatchObject({ peak_memory_mb: 700, oom: false });
   });
 
   it('a push the node refused for a huge file or core dump raises one inbox item and notes the handoff (VM-675)', async () => {
@@ -773,6 +756,25 @@ describe('NodeRunDispatcher', () => {
     expect(second).toHaveLength(1);
     expect(second[0]!.context).toContain('- workspace: push refused');
     expect(second[0]!.context).not.toContain('remote: rejected');
+  });
+
+  it('a push refused for Git LFS files says so, not "huge file" (VM-2410)', () => {
+    const run = mkRun({ status: 'running' } as never);
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: '2026-11-25T18:05:00.000Z',
+      outcome: 'succeeded',
+      reason: 'agent finished',
+      git_errors: ['workspace: push refused: the contents of model.bin (Git LFS) are not on the remote: no git-lfs.'],
+    });
+    const [item] = mdb.repos.inbox.list({ type: 'health' }).filter((i) => i.dedup_key === `push-refused:${run.id}`);
+    expect(item!.title).toMatch(/refused: its Git LFS files are not on the remote$/);
+    expect(item!.context).toContain('model.bin (Git LFS)');
+    expect(item!.context).not.toContain('huge');
   });
 
   it('path guard (VM-112): a research run that changed paths outside write_paths is refused, never merged', () => {
@@ -1328,6 +1330,30 @@ describe('work runs kept on a usage limit (VM-1677)', () => {
     const blind = mdb.repos.runs.update(mkRun().id, { status: 'running' } as never) as Run;
     exit(blind.id, { session_kept: true });
     expect(mdb.repos.runs.get(blind.id)).toMatchObject({ status: 'limited' });
+  });
+
+  it('a run resumed after a limit keeps the highest peaks and any OOM of its parts (VM-2436)', async () => {
+    runs.setDispatcher(dispatcher);
+    const limitedThenResumed = async () => {
+      const run = mdb.repos.runs.update(mkRun().id, { status: 'running', session_ref: 'S1' } as never) as Run;
+      const first = { peak_memory_mb: 6000, limit_mb: 8192, pids_peak: 900, pids_limit: 4096, pids_refused: 2 };
+      exit(run.id, { ...first, oom: true, session_kept: true });
+      expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'idle', resources_used: { ...first, oom: true } });
+      await runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'The usage limit reset; go on.', 'system');
+      mdb.repos.runs.update(run.id, { status: 'running' });
+      // The last part is short, in a new container measured from zero.
+      const last = { peak_memory_mb: 300, limit_mb: 8192, pids_peak: 40, pids_limit: 2048, pids_refused: 0 };
+      exit(run.id, { ...last, outcome: 'succeeded', reason: 'done', exit_code: 0 });
+      return mdb.repos.runs.get(run.id)!;
+    };
+    expect(await limitedThenResumed()).toMatchObject({
+      status: 'succeeded',
+      resources_used: { peak_memory_mb: 6000, oom: true, pids_peak: 900, pids_limit: 2048, pids_refused: 2 },
+    });
+    // The default limit of the mode covers what such runs needed (VM-974).
+    for (let i = 0; i < 4; i++) await limitedThenResumed();
+    const measured = measuredMemory(mdb.repos.runs.list({ project_id: project.id }), 'dev');
+    expect(measured?.limit_mb).toBeGreaterThanOrEqual(6000);
   });
 
   it('RunService.resumeLimited: the same session on its account, or moved with the old node login named', async () => {
@@ -2090,6 +2116,91 @@ describe('NodeRunDispatcher git (task 269)', () => {
   });
 });
 
+describe('work the node keeps after a failed push (VM-2283)', () => {
+  const exit = (run: Run, extra: object = {}) =>
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      outcome: 'succeeded',
+      reason: 'agent finished',
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: new Date().toISOString(),
+      git_errors: ['workspace: connection refused'],
+      work_kept: true,
+      ...extra,
+    });
+  const at = (run: Run) => (mdb.repos.runs.get(run.id) as Run).stamps?.work_kept;
+
+  it('marks the run, so its node may fetch credentials, and says so in the end reason', () => {
+    const run = mkRun({ status: 'running' });
+    exit(run);
+    expect(at(run)).toBeDefined();
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({
+      status: 'succeeded',
+      reason: expect.stringMatching(/connection refused; the node keeps the work/) as string,
+    });
+    const clean = mkRun({ status: 'running' });
+    exit(clean, { git_errors: undefined, work_kept: undefined });
+    expect(at(clean)).toBeUndefined();
+  });
+
+  it('for a run ended while its node was away only until an exit of it was handled', () => {
+    const away = mkRun({ status: 'stopped' });
+    exit(away);
+    expect(at(away)).toBeDefined();
+    const handled = mkRun({ status: 'running' });
+    exit(handled, { work_kept: undefined, limit_mb: 1024 });
+    exit(handled);
+    expect(at(handled)).toBeUndefined();
+  });
+
+  it('for a sleeping session until a later turn pushed it; a failed wake-up changes nothing (VM-2869)', () => {
+    const chat = mkRun({ status: 'running', mode: 'chat', session_ref: 'S1' } as never);
+    exit(chat, { outcome: 'idle' });
+    expect(at(chat)).toBeDefined();
+    expect(mdb.repos.runs.get(chat.id)?.reason).toContain('pushes it after the next turn or when the session ends');
+    const wake = () => mdb.repos.runs.update(chat.id, { status: 'starting' });
+    wake();
+    exit(chat, { outcome: 'idle', resume_failed: true, git_errors: undefined, work_kept: undefined });
+    expect(at(chat)).toBeDefined();
+    wake();
+    exit(chat, { outcome: 'idle', git_errors: undefined, work_kept: undefined });
+    expect(at(chat)).toBeUndefined();
+  });
+
+  it('for a session its node restart cut off mid-turn, not for one that was only waking up (VM-2961)', () => {
+    const [chat, waking] = (['running', 'starting'] as const).map(
+      (status) => mdb.repos.runs.update(mkRun({ mode: 'chat' }).id, { status, session_ref: 'S1' } as never) as Run,
+    ) as [Run, Run];
+    dispatcher.onNodeSessions(nodeId, []);
+    expect([chat, waking].map((r) => mdb.repos.runs.get(r.id)?.status)).toEqual(['idle', 'idle']);
+    expect(at(chat)).toBeDefined();
+    expect(at(waking)).toBeUndefined();
+    // Its next turn pushes the work.
+    mdb.repos.runs.update(chat.id, { status: 'running' });
+    exit(chat, { outcome: 'idle', git_errors: undefined, work_kept: undefined });
+    expect(at(chat)).toBeUndefined();
+  });
+
+  it('a node that comes back hears that such a session ended meanwhile (VM-2869)', () => {
+    const ended = (daysAgo: number, stamps: Partial<NonNullable<Run['stamps']>>) => {
+      const { id } = mkRun({ status: 'stopped', mode: 'chat' } as never);
+      const ended_at = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+      return mdb.repos.runs.update(id, { reason: 'stopped by owner', ended_at, stamps } as never) as Run;
+    };
+    const kept = { work_kept: { at: new Date().toISOString() } };
+    const away = ended(1, kept);
+    ended(1, {}); // everything is pushed
+    ended(8, kept); // its node gets no credentials any more
+    const stop = vi.spyOn(dispatcher, 'stop').mockResolvedValue(true);
+    dispatcher.onNodeSessions(nodeId, []);
+    expect(stop.mock.calls.map(([r, why]) => [r.id, why])).toEqual([[away.id, 'stopped by owner']]);
+    stop.mockRestore();
+  });
+});
+
 describe('NodeRunDispatcher.onNodeSessions (task 269)', () => {
   it('ends the active runs a (re)connected node no longer has as lost; live and other nodes untouched', () => {
     const otherNode = mdb.repos.nodes.create({ name: 'x86', url: 'http://x86', arch: 'amd64' } as never).id;
@@ -2468,7 +2579,11 @@ describe('NodeRunDispatcher task files (task VM-150)', () => {
       taskFiles: (t) => {
         asked.push(t.key);
         return Promise.resolve({
-          files: [file('101500-badge.png', 'image', 'image/png'), file('101501-cart.log', 'file', 'text/plain')],
+          files: [
+            file('101500-badge.png', 'image', 'image/png'),
+            file('101501-cart.log', 'file', 'text/plain'),
+            file('101502-Договор.pdf', 'file', 'application/pdf'),
+          ],
           skipped: 1,
         });
       },
@@ -2479,12 +2594,15 @@ describe('NodeRunDispatcher task files (task VM-150)', () => {
     expect(msg.attachments!.map((a) => [a.path, a.kind])).toEqual([
       [`attachments/task-${task.key}/101500-badge.png`, 'image'],
       [`attachments/task-${task.key}/101501-cart.log`, 'file'],
+      [expect.stringMatching(/\/101502-[0-9a-f]{8}\.pdf$/), 'file'],
     ]);
     expect(msg.prompt).toContain(`## Files attached to ${task.key}`);
     expect(msg.prompt).toContain(
       `- attachments/task-${task.key}/101500-badge.png (image/png, 2 KB) — also sent to you as an image`,
     );
     expect(msg.prompt).toContain(`- attachments/task-${task.key}/101501-cart.log (text/plain, 2 KB)`);
+    // A name the path cannot carry is told beside it (VM-2648).
+    expect(msg.prompt).toMatch(/101502-[0-9a-f]{8}\.pdf \(application\/pdf, 2 KB\) — named "101502-Договор\.pdf"/);
     expect(msg.prompt).toContain('One more file is attached but over the attachment limits');
     expect(msg.prompt).toContain(`\`vibem task files ${task.key}\``);
     // The files follow the task block in the prompt.

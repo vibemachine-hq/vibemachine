@@ -64,6 +64,8 @@ export interface DiagnosisServiceOptions {
   events?: EventBus;
   /** A notice to the owner (`InboxService.notice`). */
   notice: (projectId: string, text: string, taskIds: string[]) => InboxItem;
+  /** Closes a notice nobody needs to read any more (`InboxService.resolve`). */
+  closeNotice: (item: InboxItem, actor: string) => void;
   /** A message to the project controller (`RunService.controllerSend`). */
   sendProject?: (project: Project, text: string) => Promise<unknown>;
   /** A message to the global controller (`GlobalController.say`). */
@@ -121,7 +123,9 @@ export class DiagnosisService {
   failureOf(e: EventEnvelope): Failure | null {
     const row = (e.type === 'activity' ? e.data : e) as unknown as Partial<ActivityEvent> & { data?: JsonObject };
     const type = row.type;
-    if (type === 'run.ended') return this.runFailure(row.data as { run?: Run; oom_retry?: { retry?: boolean } });
+    // `run.oom_retry_failed`: the retry that `run.ended` announced could not start (VM-2480).
+    if (type === 'run.ended' || type === 'run.oom_retry_failed')
+      return this.runFailure(row.data as { run?: Run; oom_retry?: { retry?: boolean } });
     if (type === 'run.merge_conflict' || type === 'run.merge_failed') {
       return this.mergeFailure(type, row.project_id ?? null, row.run_id ?? null, row.data as MergeData);
     }
@@ -262,7 +266,7 @@ export class DiagnosisService {
       .filter((d) => d.status !== 'held').length;
     const controller = f.target === 'global' ? this.opts.sendGlobal : this.opts.sendProject;
     // The global controller's own failure is never sent to it (it would diagnose itself in a loop): the owner gets it.
-    const selfFailure = f.target === 'global' && f.project.internal === true && f.facts.mode === 'controller';
+    const selfFailure = isSelfFailure(f, f.project);
     const why =
       cfg.auto_diagnose === 'notify'
         ? null
@@ -330,11 +334,57 @@ export class DiagnosisService {
     return d;
   }
 
-  /** The controller's outcome: recorded, and one notice line for the owner (a held one's notice gets it too). */
+  /**
+   * The owner sends a held diagnosis to its controller (VM-2828), past the hourly limit and `notify`. Its notice ("not
+   * sent to a controller") closes; the outcome comes back as a new one.
+   */
+  async send(id: string, actor: string): Promise<Diagnosis> {
+    const d = this.get(id);
+    if (d.status !== 'held') throw HttpError.conflict(`the diagnosis is ${d.status}, not held`, { reason: 'not_held' });
+    const project = this.repos.projects.get(d.project_id) as Project | undefined;
+    if (!project || project.status === 'deleted') throw HttpError.notFound('project not found');
+    if (isSelfFailure(d, project)) {
+      throw HttpError.conflict('the Controller itself failed: it cannot diagnose its own failure', {
+        reason: 'controller_failed',
+      });
+    }
+    const { sendProject, sendGlobal } = this.opts;
+    const deliver =
+      d.target === 'global'
+        ? sendGlobal && ((text: string) => sendGlobal(text))
+        : sendProject && ((text: string) => sendProject(project, text));
+    if (!deliver) throw HttpError.conflict('there is no controller to send it to', { reason: 'no_controller' });
+    // Marked first, so a second click meanwhile does not send it twice; a refused message puts it back.
+    const sent = this.repos.diagnoses.update(d.id, { status: 'sent' }) ?? d;
+    try {
+      await deliver(requestMessage(sent, project));
+    } catch (err) {
+      if (this.repos.diagnoses.get(d.id)?.status === 'sent') this.repos.diagnoses.update(d.id, { status: 'held' });
+      throw err;
+    }
+    const now = this.repos.diagnoses.get(d.id) ?? sent;
+    // An outcome reported meanwhile is in that notice: then it stays for the owner to read.
+    if (now.status === 'sent') this.closeOpenNotice(d, actor);
+    this.publish('diagnosis.opened', now, `failure sent for diagnosis by ${actor}: ${now.title}`);
+    return now;
+  }
+
+  /** Closes the diagnosis' notice when it is still open; whether there was one. */
+  private closeOpenNotice(d: Diagnosis, actor: string): boolean {
+    const item = d.notice_id ? this.repos.inbox.get(d.notice_id) : undefined;
+    if (item?.status !== 'open') return false;
+    this.opts.closeNotice(item, actor);
+    return true;
+  }
+
+  /**
+   * The outcome: recorded, and one notice line for the owner (a held one's notice gets it too). The owner's own outcome
+   * (VM-2828) needs no notice: the open one takes the line and closes.
+   */
   report(id: string, input: DiagnosisOutcomeRequest, actor: string): Diagnosis {
     const d = this.get(id);
     const at = new Date(this.now()).toISOString();
-    const ref = input.ref?.trim() || null;
+    const ref = this.refKey(input.ref);
     let updated =
       this.repos.diagnoses.update(d.id, {
         status: 'done',
@@ -347,12 +397,24 @@ export class DiagnosisService {
     const previous = updated.notice_id ? this.repos.inbox.get(updated.notice_id) : undefined;
     if (previous && previous.status === 'open') {
       this.repos.inbox.update(previous.id, { title: line.split('\n')[0]!, context: line });
-    } else {
+      if (actor === 'owner') this.closeOpenNotice(updated, actor);
+    } else if (actor !== 'owner') {
       const notice = this.opts.notice(d.project_id, line, this.taskIds(d.project_id, d.facts, ref));
       updated = this.repos.diagnoses.update(d.id, { notice_id: notice.id }) ?? updated;
     }
     this.publish('diagnosis.done', updated, `failure diagnosed by ${actor}: ${updated.title}`);
     return updated;
+  }
+
+  /** The key of the task an outcome names (of any project: a bug may be filed elsewhere); 400 when there is none (VM-2930). */
+  private refKey(ref: string | undefined): string | null {
+    const given = ref?.trim();
+    if (!given) return null;
+    const task = this.repos.tasks.resolve(given);
+    if (!task) {
+      throw HttpError.badRequest(`There is no task ${given}: name an existing task or leave it out.`, { field: 'ref' });
+    }
+    return task.key;
   }
 
   private taskIds(projectId: string, facts: DiagnosisFacts, ref: string | null = null): string[] {
@@ -374,6 +436,11 @@ export class DiagnosisService {
       } as never,
     });
   }
+}
+
+/** A failure of the global controller itself: it never diagnoses those. */
+function isSelfFailure(f: Pick<Failure, 'target' | 'facts'>, project: Project): boolean {
+  return f.target === 'global' && project.internal === true && f.facts.mode === 'controller';
 }
 
 interface MergeData {

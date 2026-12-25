@@ -4,6 +4,7 @@ import type { Automation, AutomationAction, AutomationExecution, AutomationPatch
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
+import { checkActionOptions } from './given-options.js';
 
 const ACTIONS = ['create_task', 'inbox', 'start_run', 'webhook'] as const;
 /** Built-in rule templates (VM-27; `AUTOMATION_TEMPLATES` in @vibem/shared, kept here so the CLI loads no zod). */
@@ -72,15 +73,25 @@ function conditions(ctx: Context): Record<string, unknown> | undefined {
   return out;
 }
 
+/** The options each action reads. */
+const ACTION_TAKES: Record<(typeof ACTIONS)[number], readonly string[]> = {
+  create_task: ['title', 'text', 'priority'],
+  inbox: ['title', 'text', 'urgency'],
+  start_run: ['mode'],
+  webhook: ['url', 'secret'],
+};
+
 function action(ctx: Context, required: boolean): AutomationAction | undefined {
   const kind = ctx.str('do');
   if (kind === undefined) {
     if (required) throw new UsageError(`--do is required (${ACTIONS.join(', ')})`, ctx.command);
+    checkActionOptions(ctx, ACTION_TAKES);
     return undefined;
   }
   if (!(ACTIONS as readonly string[]).includes(kind)) {
     throw new UsageError(`--do must be one of ${ACTIONS.join(', ')}`, ctx.command);
   }
+  checkActionOptions(ctx, ACTION_TAKES);
   const title = ctx.str('title');
   const text = ctx.str('text');
   switch (kind) {
@@ -181,7 +192,7 @@ export const automationCommands: Command[] = [
     path: ['automation', 'add'],
     summary: 'add a rule: --on <event> [--if path=value] --do <action> [action options]',
     args: [{ name: 'name', required: false }],
-    write: true,
+    write: 'unversioned',
     options: {
       project: { type: 'string', value: '<slug>', description: 'project (default: a global rule)' },
       disabled: { type: 'boolean', description: 'create it disabled' },
@@ -245,6 +256,7 @@ export const automationCommands: Command[] = [
     path: ['automation', 'rm'],
     summary: 'remove a rule and its execution log',
     args: [{ name: 'id', required: true }],
+    write: true,
     async run(ctx) {
       const res = await ctx.call('deleteAutomation', { params: { id: ctx.arg('id') as string } });
       ctx.print(res, () => [`removed ${ctx.arg('id') as string}`]);

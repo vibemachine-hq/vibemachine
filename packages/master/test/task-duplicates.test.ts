@@ -2,7 +2,7 @@
 import type { Project, Task, TaskBulkResult } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -199,4 +199,14 @@ describe('red tests filed twice: similar_tasks (VM-1898)', () => {
     mdb.repos.tasks.update(fix.id, { done_at: new Date(Date.now() - 80 * 3600_000).toISOString() } as never);
     await add(red, runToken());
   });
+});
+
+it('a confirmed create without an open lane does not read every task of the project (VM-2940)', async () => {
+  await add({ title: 'Fix the login bug' });
+  const list = vi.spyOn(mdb.repos.tasks, 'list');
+  await add({ title: 'Fix the login bug', allow_duplicate: true });
+  expect(list).not.toHaveBeenCalled();
+  // The spy sees the reads the gate still needs.
+  expect((await create({ title: 'Fix the login bug' })).status).toBe(409);
+  expect(list).toHaveBeenCalled();
 });

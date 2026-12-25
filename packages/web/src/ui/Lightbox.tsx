@@ -32,7 +32,7 @@ export function Lightbox({
   const close = useRef<HTMLButtonElement>(null);
   const modalRoot = useRef<HTMLDivElement>(null);
   // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
-  useModal(modalRoot);
+  useModal(modalRoot, { onBack: onClose });
   const count = images.length;
   const current = images[Math.min(index, count - 1)];
   useEffect(() => {

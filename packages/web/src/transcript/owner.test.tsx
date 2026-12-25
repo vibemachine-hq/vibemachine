@@ -1,9 +1,9 @@
 // VM-1150: an answer to a chat request is an answer row (who, when, per-item lines), never its raw JSON.
-import { chatRequestDismissedMessage, chatRequestMessage, type ChatRequest } from '@vibem/shared';
+import { chatRequestDismissedMessage, chatRequestMessage, type ActivityEvent, type ChatRequest } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Block } from './model.js';
-import { linkAnswers, ownerBlocks, turnAfter } from './owner.js';
+import { INPUTS_NEW_PAGE, INPUTS_PAGE, linkAnswers, loadInputs, ownerBlocks, turnAfter } from './owner.js';
 import { TranscriptView } from './Transcript.js';
 
 const ID = '01M9841QFTFPR8PNW6DTQHQ0VP';
@@ -93,5 +93,44 @@ describe('turnAfter (VM-2234)', () => {
     expect(turnAfter(ev(['text'], 'R2'), 'R1')).toBeNull();
     expect(turnAfter(ev(['text'], 'R1', 'run.log'), 'R1')).toBeNull();
     expect(turnAfter({ type: 'run.event' }, 'R1')).toBeNull();
+  });
+});
+
+describe('loadInputs (VM-2695)', () => {
+  /** A log of `n` messages behind a cursor-paged endpoint, newest first. */
+  const server = (n: number) => {
+    const log = Array.from({ length: n }, (_, i) => event({ text: `m${i}` }, `E${i}`) as unknown as ActivityEvent);
+    const asked: { limit: number; cursor?: string }[] = [];
+    return {
+      log,
+      asked,
+      fetch: async (q: { limit: number; cursor?: string }) => {
+        asked.push(q);
+        const end = q.cursor ? Number(q.cursor) : log.length;
+        const start = Math.max(0, end - q.limit);
+        return { items: log.slice(start, end).reverse(), next_cursor: start > 0 ? String(start) : null };
+      },
+    };
+  };
+
+  it('reads every page of a long session, so its first message stays', async () => {
+    const s = server(2 * INPUTS_PAGE + 30);
+    const all = await loadInputs(s.fetch);
+    expect(all.map((e) => e.id)).toEqual(s.log.map((e) => e.id).reverse());
+    expect(s.asked).toHaveLength(3);
+    expect(ownerBlocks(all)).toHaveLength(s.log.length);
+  });
+
+  it('with an earlier read it fetches only what is new, also when that is more than a page', async () => {
+    const s = server(700);
+    const known = await loadInputs(s.fetch);
+    s.asked.length = 0;
+    s.log.push(event({ text: 'new' }, 'N1') as unknown as ActivityEvent);
+    const one = await loadInputs(s.fetch, known);
+    expect(s.asked).toEqual([{ limit: INPUTS_NEW_PAGE }]);
+    expect(one.map((e) => e.id)).toEqual(['N1', ...known.map((e) => e.id)]);
+    for (let i = 0; i < 80; i++) s.log.push(event({ text: 'x' }, `X${i}`) as unknown as ActivityEvent);
+    const more = await loadInputs(s.fetch, one);
+    expect(more.map((e) => e.id)).toEqual(s.log.map((e) => e.id).reverse());
   });
 });

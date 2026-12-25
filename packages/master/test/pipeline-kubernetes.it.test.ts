@@ -205,7 +205,6 @@ kubectl -n ${HELM_NS} create rolebinding deployer --clusterrole=admin --user=dep
     expect(back.log).toContain('deleted deployment.apps/extra, which this run created');
     expect(await rolledOut(NS, 'web')).toBe('v1');
     expect(await exists(NS, 'extra')).toBe(false);
-    await target.cleanup(id);
   }, 600_000);
 
   it('installs and upgrades a Helm chart and rolls back to the release before the run (token)', async () => {
@@ -220,7 +219,6 @@ kubectl -n ${HELM_NS} create rolebinding deployer --clusterrole=admin --user=dep
     expect(removed.exit_code, removed.log).toBe(0);
     expect(removed.log).toContain('uninstalled release shop, which this run installed');
     expect(await exists(HELM_NS, 'shop')).toBe(false);
-    await target.cleanup(fresh);
 
     expect((await run(helm, '01JRUNH2000000000000000000')).exit_code).toBe(0);
     const id = '01JRUNH3000000000000000000';
@@ -237,6 +235,5 @@ kubectl -n ${HELM_NS} create rolebinding deployer --clusterrole=admin --user=dep
     expect(back.exit_code, back.log).toBe(0);
     expect(back.log).toContain('release shop back at revision 1');
     expect(await rolledOut(HELM_NS, 'shop')).toBe('v1');
-    await target.cleanup(id);
   }, 600_000);
 });

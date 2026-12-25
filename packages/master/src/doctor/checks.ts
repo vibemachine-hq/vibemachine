@@ -5,7 +5,9 @@
  * `fail` with the error, never an exception out of the run.
  */
 import type { Account, DoctorAction, DoctorCheck, DoctorStatus, Node } from '@vibem/shared';
+import { nodeDockerState, nodeTakesHostRuns } from '@vibem/shared';
 import { plural } from '@vibem/shared/light';
+import { MANIFEST_FILE } from '../backups/snapshot.js';
 
 export interface DoctorFs {
   /** Size and free space of the filesystem holding `path`. */
@@ -14,6 +16,8 @@ export interface DoctorFs {
   stat(path: string): { mode: number; uid: number } | null;
   /** Files and subdirectories of a directory with their modification times (empty when it does not exist). */
   list(dir: string): { name: string; mtime_ms: number }[];
+  /** A text file's content, or null when it cannot be read. */
+  read(path: string): string | null;
 }
 
 export interface DoctorDeps {
@@ -211,14 +215,29 @@ const disk: DoctorCheckDef = {
   },
 };
 
+/** Whether the backup directory holds the database (a manifest without one: chosen parts only, VM-1530). */
+function holdsDatabase(fs: DoctorFs, path: string): boolean {
+  try {
+    return !!(JSON.parse(fs.read(`${path}/${MANIFEST_FILE}`) ?? 'null') as { db?: unknown } | null)?.db;
+  } catch {
+    return false;
+  }
+}
+
 const backups: DoctorCheckDef = {
   id: 'backups',
   title: 'Backups',
   run: ({ dataDir, backupsDir, backupSchedule, fs, now }) => {
     if (!dataDir || !fs) return [];
     const dir = backupsDir?.() ?? `${dataDir}/backups`;
-    // Full backups (task VM-6) and the database copies taken before migrations.
-    const files = fs.list(dir).filter((f) => /\.(db|sqlite3?)$/.test(f.name) || /^vibem-backup-[0-9TZ]+$/.test(f.name));
+    // Backups (task VM-6) and the database copies taken before migrations; only what holds the database counts, a
+    // master cannot be restored from the rest (VM-2384).
+    const found = fs.list(dir).filter((f) => /\.(db|sqlite3?)$/.test(f.name) || /^vibem-backup-[0-9TZ]+$/.test(f.name));
+    const files = found.filter((f) => !f.name.startsWith('vibem-backup-') || holdsDatabase(fs, `${dir}/${f.name}`));
+    const without = found.length - files.length;
+    const none = without
+      ? `no backup with the database in ${dir} yet (${without} without it)`
+      : `no backup in ${dir} yet`;
     const fix =
       'Take one now with `vibem backup` (or `vibem-master backup` in the master container); scheduled backups follow ' +
       'config `backups.interval_hours`. Keep a copy off the data disk (`backups.path`).';
@@ -234,14 +253,12 @@ const backups: DoctorCheckDef = {
       const hours = schedule?.interval_hours ?? null;
       const since = schedule ? (schedule.setup_at ? Date.parse(schedule.setup_at) : now()) : null;
       if (hours !== null && since !== null && now() - since < hours * HOUR)
-        return [
-          ok('backups', backups.title, `no backup in ${dir} yet; the first scheduled one is due within ${hours} h`),
-        ];
-      return [bad('warn', 'backups', backups.title, `no backup in ${dir} yet`, fix, take)];
+        return [ok('backups', backups.title, `${none}; the first scheduled one is due within ${hours} h`)];
+      return [bad('warn', 'backups', backups.title, none, fix, take)];
     }
     const newest = files.reduce((a, b) => (b.mtime_ms > a.mtime_ms ? b : a));
     const age = now() - newest.mtime_ms;
-    const detail = `newest backup ${newest.name}, ${ago(age)} old (${files.length} in total)`;
+    const detail = `newest backup ${newest.name}, ${ago(age)} old (${files.length} in total${without ? `, ${without} more without the database` : ''})`;
     if (age > BACKUP_MAX_AGE_DAYS * DAY) return [bad('warn', 'backups', backups.title, detail, fix, take)];
     return [ok('backups', backups.title, detail)];
   },
@@ -354,24 +371,28 @@ export function nodeConnection(
 /**
  * The `node.runtime` result of a node from its last heartbeat (SPEC §17.37 "container runtime", task VM-30): the node
  * reports `docker_ok` per heartbeat; null when it does not say or is offline. Shared with `DoctorService.state()`,
- * which applies it to the stored report so the node page never shows a stale "Docker is running" (task VM-605).
+ * which applies it to the stored report so the node page never shows a stale "Docker is running" (task VM-605). A node
+ * without Docker that takes host runs is ok (VM-2705).
  */
 export function nodeRuntime(
-  n: Pick<Node, 'id' | 'name' | 'status' | 'last_heartbeat'>,
+  n: Pick<Node, 'id' | 'name' | 'status' | 'last_heartbeat' | 'settings'>,
   at: Partial<Result> = { scope: 'node', node_id: n.id, node_name: n.name },
 ): Result | null {
-  const dockerOk = n.status === 'unreachable' ? undefined : n.last_heartbeat?.docker_ok;
-  if (dockerOk === false) {
+  const docker = n.status === 'unreachable' ? 'unknown' : nodeDockerState(n);
+  if (docker === 'host_only') {
+    return ok('node.runtime', 'Container runtime', `${n.name} has no Docker: its runs use the host runtime`, at);
+  }
+  if (docker === 'down') {
     return bad(
       'fail',
       'node.runtime',
       'Container runtime',
-      `Docker on ${n.name} is not running (runs cannot start there)`,
+      `Docker on ${n.name} is not running (${nodeTakesHostRuns(n) ? 'container runs' : 'runs'} cannot start there)`,
       `Start Docker on the machine: \`systemctl restart docker\` (logs: \`journalctl -u docker -n 100\`), or Diagnose with controller.`,
       at,
     );
   }
-  return dockerOk ? ok('node.runtime', 'Container runtime', `Docker on ${n.name} is running`, at) : null;
+  return docker === 'ok' ? ok('node.runtime', 'Container runtime', `Docker on ${n.name} is running`, at) : null;
 }
 
 const nodes: DoctorCheckDef = {
@@ -484,7 +505,7 @@ const accounts: DoctorCheckDef = {
           id,
           title,
           `${a.name} is invalid (its login no longer works)`,
-          `Log in again: Settings → Accounts → ${a.name} → Log in (or \`vibem account login ${a.name}\`).`,
+          `Log in again: Integrations → AI → ${a.name} → Log in (or \`vibem account login ${a.name}\`).`,
           a.secret
             ? act(
                 'replace_credential',
@@ -503,7 +524,7 @@ const accounts: DoctorCheckDef = {
       // A vault credential that is gone (VM-1247): runs that use it fail at the session env. Node logins still work.
       if (a.secret && secretExists && !secretExists(a.secret)) {
         const fix =
-          `Store the credential again: Settings → Accounts → ${a.name} → Re-login, or \`vibem secret set ${a.secret}\`` +
+          `Store the credential again: Integrations → AI → ${a.name} → Re-login, or \`vibem secret set ${a.secret}\`` +
           ` (or point the account at another secret: \`vibem account set ${a.name} --secret <NAME>\`).`;
         const store = act(
           'replace_credential',

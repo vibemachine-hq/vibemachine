@@ -8,25 +8,27 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { MessageAttachment, Node, PermissionsView, Project, Run, RunGitStatus, Task } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
-import { useDraft } from '../../ui/drafts.js';
+import { draftSent, useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
 import { ChevronLeft, ChevronRight, Lock, MessageSquare, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { ApiError, api, errorMessage, isNotFound } from '../../lib/api.js';
+import { api, ApiError, errorMessage, isNotFound } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
-import { ago, fullTime, tokens, usd } from '../../ui/format.js';
+import { ago, clock, fullTime, tokens, usd } from '../../ui/format.js';
 import {
   Card,
   CardHeader,
   EmptyState,
   ModePill,
-  Note,
+  QueryRefreshError,
   RunPlacePills,
   RunStatusPill,
   StatusPill,
+  QueryLoadError,
 } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { taskKey } from '../board/model.js';
 import { Segmented } from '../controls.js';
 import {
@@ -36,6 +38,7 @@ import {
   deadlineText,
   LIVE_STATUSES,
   oomRetries,
+  oomRetryQuery,
   peakMemoryText,
   runDuration,
   shortRun,
@@ -55,7 +58,10 @@ import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useRunLimit } from './RunLive.js';
 import { RunLogView, useRunLog } from './RunLog.js';
 import { DiagnoseButton } from '../settings/DiagnoseButton.js';
-import { FinishingNote, runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
+import { GuardHoldBanner } from './GuardHold.js';
+import { RunMenu } from './RunPush.js';
+import { TestMachinesCard } from '../TestMachinesList.js';
+import { FinishingNote, runKey, StopButton, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
 import { EntityLink } from '../../ui/EntityLink.js';
@@ -63,23 +69,25 @@ import { nodeDownText } from '../../ui/nodeDown.js';
 import { usePageStatus, useStatusStripOn } from '../../ui/StatusStrip.js';
 import { STATUS_ORDER } from '../../ui/status.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
-import { BackgroundList, isOpen, LeftoverLine, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
+import { BackgroundList, isOpen, LeftoverLine, useRunActivity, WaitingLine } from '../../ui/activity.js';
+import { useNow } from '../../lib/pageClock.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { runHref } from '../../ui/projects.js';
 import { inOtherProject, OwnProjectRedirect } from '../OwnProject.js';
 
 export { runKey, StopButton } from './RunStop.js';
+import { plainTerm, useKitMode } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
+import { CiBranchLink } from '../repos/Ci.js';
 import { runTabs, runViewParts, splitRunFacts, type RunTab, type RunViewParts } from './model.js';
 
 /** The run that retried this one after an OOM kill (task VM-322): looked up only for runs killed for memory. */
 function useOomRetry(run: Run | undefined): Run | undefined {
   const killed = run?.status === 'failed' && /^oom\b/i.test(run.reason ?? '');
   const q = useQuery({
-    queryKey: ['runs', 'oom-retry', run?.id],
+    queryKey: ['runs', 'oom-retry', run?.id, run?.ended_at],
     enabled: killed,
-    queryFn: async () =>
-      (await api.ops.listRuns({ query: { project: run!.project_id, limit: 25 } as never })).items as Run[],
+    queryFn: async () => (await api.ops.listRuns({ query: oomRetryQuery(run!) as never })).items as Run[],
   });
   return run ? oomRetries(q.data ?? []).get(run.id) : undefined;
 }
@@ -114,7 +122,11 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   // Simple mode (VM-2201): essentials first; the Log tab is expert only, so a failed run opens on its transcript.
   const mode = useSimple() ? 'simple' : 'expert';
   const parts = runViewParts(mode);
-  const fallback: RunTab = mode === 'expert' && failedLike && (log.data?.items.length ?? 0) > 0 ? 'log' : 'transcript';
+  // A log that could not be read opens too: it says so, with Retry (VM-2628).
+  // Fetched, not `isError`: the Log tab's own refetch is pending again, and leaving the tab for it would loop.
+  const logFailed = log.isFetched && !log.data;
+  const fallback: RunTab =
+    mode === 'expert' && failedLike && (logFailed || (log.data?.items.length ?? 0) > 0) ? 'log' : 'transcript';
   // `live` is a tab of active runs only: an ended run's `?tab=live` (an old link) shows the default tab (VM-374).
   const liveTab = raw === 'live' && !!q.data && LIVE_STATUSES.has(q.data.status);
   const tab: RunTab =
@@ -134,9 +146,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   if (inOtherProject(project, q.data)) {
     return <OwnProjectRedirect owner={q.data!.project_id} what="This run" hrefOf={(p) => runHref(p, runId)} />;
   }
-  if (q.error) {
-    // A malformed id in the URL (400 on the params) is as missing as an unknown one.
-    const missing = isNotFound(q.error) || (q.error instanceof ApiError && q.error.status === 400);
+  // A malformed id in the URL (400 on the params) is as missing as an unknown one.
+  const missing = isNotFound(q.error) || (q.error instanceof ApiError && q.error.status === 400);
+  if (q.error && (!q.data || missing)) {
     return (
       <EmptyState title={missing ? 'Run not found' : 'Run not loaded'}>
         {/* The title already says "not found"; the body says what is there instead of repeating it (VM-413). */}
@@ -145,7 +157,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             There is no run “<span className="font-mono text-[12px] break-all">{runId}</span>” in {project.name}.
           </>
         ) : (
-          errorMessage(q.error)
+          <QueryLoadError what="the run" q={q} />
         )}{' '}
         <Link className="text-blue hover:underline" to={back}>
           Runs of {project.name}
@@ -153,17 +165,17 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
       </EmptyState>
     );
   }
-  if (!q.data || (failedLike && !raw && log.isPending)) return <Note>Loading…</Note>;
+  if (!q.data || (failedLike && !raw && !log.isFetched)) return <Skeleton cards={[1, 6]} />;
   const run = q.data;
   const live = LIVE_STATUSES.has(run.status);
   // An active run whose node stopped reporting (VM-608/683, VM-1233): red marks in the header, no pulsing "live".
   const down = names.nodeDown(run);
-  const banner =
-    live && !run.takeover && !inStrip ? <ReadOnlyBanner run={run} down={down} simple={mode === 'simple'} /> : null;
   // A taken-over run is idle: its terminal opens on the kept worktree (task 490).
   const terminal = parts.terminal && (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
   const takeover = parts.takeover && canTakeover(run);
+  const banner = live && !run.takeover && !inStrip ? <ReadOnlyBanner run={run} takeover={takeover} /> : null;
   const session = sessionLink(run, project);
+  const menu = parts.manage && live;
   const setTab = (t: RunTab) => {
     setParams(
       (prev) => {
@@ -177,8 +189,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   };
   return (
     <div className="flex min-w-0 flex-col gap-3 max-md:gap-2">
+      <QueryRefreshError what="this run" q={q} />
       <header className="flex flex-col gap-1.5 max-md:gap-1">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-md:gap-y-1">
           <Link
             to={back}
             aria-label="All runs"
@@ -186,11 +199,17 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           >
             <ChevronLeft size={16} />
           </Link>
-          {parts.taskHeading && run.task_ids[0] ? (
-            <RunTaskHeading taskId={run.task_ids[0]} more={run.task_ids.length - 1} run={run} />
+          {run.task_ids[0] ? (
+            <RunTaskHeading
+              taskId={run.task_ids[0]}
+              more={run.task_ids.length - 1}
+              run={run}
+              board={`/projects/${encodeURIComponent(project.slug)}/board`}
+            />
           ) : (
-            <h2 className="font-mono text-[15px] font-semibold" title={run.id}>
-              {shortRun(run.id)}
+            <h2 className="flex min-w-0 items-baseline gap-2 text-[15px] font-semibold">
+              {runHeadingText(run.mode)}
+              <RunIdMark id={run.id} />
             </h2>
           )}
           <GlossaryTerm term="run mode">
@@ -198,7 +217,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           </GlossaryTerm>
           {parts.lane && lane ? <LaneBadge lane={lane} hint /> : null}
           <RunStatusPill status={run.status} />
-          <NodeDownPill node={down} />
+          {/* Phones: the status strip says it; the pill would push the actions onto a line of their own (VM-2969). */}
+          {inStrip ? null : <NodeDownPill node={down} />}
           {run.takeover ? <StatusPill status="takeover" /> : null}
           <RunPlacePills run={run} />
           <OomRetryPills run={run} retry={retry} />
@@ -211,6 +231,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           session ||
           isTakenOver(run) ||
           takeover ||
+          menu ||
           (canStop(run) && tab !== 'live') ? (
             <span className="ml-auto flex flex-wrap items-center gap-2 max-md:ml-0">
               {isFailedLike(run.status) ? <DiagnoseButton subject={{ kind: 'run', id: run.id }} /> : null}
@@ -241,26 +262,22 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
                   {canStop(run) && tab !== 'live' ? <StopButton run={run} /> : null}
                 </>
               )}
+              {menu ? <RunMenu run={run} /> : null}
             </span>
           ) : null}
-          {/* Phones (VM-2215): the task sits in this row, beside the actions when they leave room, so the live
-              transcript keeps its height (VM-1632); simple mode's heading already names it (VM-2201). Rendered on
-              phones only, so wider screens hold no hidden second copy of the task title. */}
-          {phoneTaskStrip(phone, parts.taskHeading, run) ? <RunTaskStrip run={run} project={project} phone /> : null}
         </div>
         <PhoneFacts on={phone} run={run} project={project} names={names} bare={mode === 'simple'}>
           <RunMeta run={run} names={names} mode={mode} />
           {run.started_at ? <TimeBar run={run} project={project} source={parts.limitSource} /> : null}
           {run.started_at ? <ContextBar run={run} project={project} /> : null}
         </PhoneFacts>
-        {inStrip ? (
-          <RunStatus run={run} down={down} readOnly={live && !run.takeover} simple={mode === 'simple'} />
-        ) : null}
+        {inStrip ? <RunStatus run={run} down={down} readOnly={live && !run.takeover} /> : null}
         {down && !inStrip ? (
           <p data-testid="run-node-down-text" className="pl-10 text-[12px] break-words text-red max-md:pl-0">
-            <GlossaryText>{`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}</GlossaryText>
+            <GlossaryText>{`${nodeDownText(down, mode)}: nothing new arrives from the agent until the ${plainTerm('node', mode)} reports again`}</GlossaryText>
           </p>
         ) : null}
+        <GuardHoldBanner run={run} />
         <FinishingNote run={run} readOnly={!canStop(run)} />
         {run.reason || run.stamps?.soft_stop ? (
           <p data-testid="run-reason" className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">
@@ -298,7 +315,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           run={run}
           project={project}
           steer={canSteer(run) && !run.takeover ? <SteerBox run={run} down={down} /> : null}
-          stop={canStop(run) ? <StopControls run={run} /> : null}
+          stop={canStop(run) ? <StopButton run={run} label="Stop…" /> : null}
           offline={!!down}
         />
       ) : tab === 'transcript' ? (
@@ -313,6 +330,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
               key={run.id}
               runId={run.id}
               live={live}
+              ended={!live && run.status !== 'idle'}
               offline={!!down}
               lean={parts.leanTranscript}
               // A live transcript follows its end inside its own box (VM-399): opening the run never scrolls the run
@@ -340,11 +358,38 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   );
 }
 
+/** The short run id, small and grey behind the heading. */
+function RunIdMark({ id }: { id: string }) {
+  return (
+    <span className="shrink-0 font-mono text-[12px] font-normal text-tx3" title={id}>
+      {shortRun(id)}
+    </span>
+  );
+}
+
+const SESSION_MODES: ReadonlySet<Run['mode']> = new Set(['controller', 'chat']);
+
+/** The heading of a run without a task (VM-2743): its mode in words, "Controller session", "Test run". */
+export function runHeadingText(mode: Run['mode']): string {
+  return `${mode.charAt(0).toUpperCase()}${mode.slice(1)} ${SESSION_MODES.has(mode) ? 'session' : 'run'}`;
+}
+
 /**
- * Simple mode's run heading (VM-2201): what the run works on — the first task's key and title (and "+N more"), the short
- * run id after it; the id alone until the task loads or when it is not found.
+ * The run's heading (VM-2201, in both modes since VM-2743): what the run works on — the first task's key and title (at
+ * most two lines, a link to the task) and "+N more", the short run id after it; the id alone until the task loads or
+ * when it is not found.
  */
-function RunTaskHeading({ taskId, more, run }: { taskId: string; more: number; run: Pick<Run, 'id'> }) {
+function RunTaskHeading({
+  taskId,
+  more,
+  run,
+  board,
+}: {
+  taskId: string;
+  more: number;
+  run: Pick<Run, 'id'>;
+  board: string;
+}) {
   const q = useQuery({
     queryKey: taskKey(taskId),
     queryFn: () => api.ops.getTask({ params: { id: taskId } }) as Promise<Task>,
@@ -352,16 +397,22 @@ function RunTaskHeading({ taskId, more, run }: { taskId: string; more: number; r
   });
   const t = q.data;
   return (
-    <h2 className="flex min-w-0 items-baseline gap-2 text-[15px] font-semibold" data-testid="run-task-heading">
+    <h2
+      // Phones: beside the back arrow, the pills on the next line.
+      className="flex min-w-0 items-baseline gap-2 text-[15px] font-semibold max-md:flex-1 max-md:basis-[calc(100%-3rem)]"
+      data-testid="run-task-heading"
+    >
       {t ? (
-        <span className="min-w-0 break-words">
+        <Link
+          to={`${board}?task=${encodeURIComponent(t.key)}`}
+          title={t.title}
+          className="line-clamp-2 min-w-0 break-words hover:underline"
+        >
           <span className="font-mono text-[13px] text-tx3">{t.key}</span> {t.title}
-          {more > 0 ? <span className="ml-1.5 text-[12px] font-normal text-tx3">{`+${more} more`}</span> : null}
-        </span>
+        </Link>
       ) : null}
-      <span className={t ? 'shrink-0 font-mono text-[12px] font-normal text-tx3' : 'font-mono'} title={run.id}>
-        {shortRun(run.id)}
-      </span>
+      {t && more > 0 ? <span className="shrink-0 text-[12px] font-normal text-tx3">{`+${more} more`}</span> : null}
+      <RunIdMark id={run.id} />
     </h2>
   );
 }
@@ -399,22 +450,18 @@ function RunActivityBlock({ run }: { run: Run }) {
  * Transcript tab as below the Live tab's box (task 365). Phones pin it above the bottom nav (VM-623, task 355).
  */
 function SteerBox({ run, down }: { run: Run; down: Node | null }) {
-  const [text, setText] = useDraft(`steer:${run.id}`);
-  const att = useComposerAttachments(`steer:${run.id}`);
-  const steer = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, (body) =>
-    api.ops.steerRun({ params: { id: run.id }, body }),
-  );
+  const target = `steer:${run.id}`;
+  const [text, setText] = useDraft(target);
+  const att = useComposerAttachments(target);
+  const steer = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, async (body) => {
+    const files = att.ids();
+    const updated = await api.ops.steerRun({ params: { id: run.id }, body });
+    void draftSent(target, { text: body.text, files });
+    return updated;
+  });
   const send = () => {
     const attachments = att.payload();
-    steer.mutate(
-      { text: text.trim(), ...(attachments.length ? { attachments } : {}) },
-      {
-        onSuccess: () => {
-          setText('');
-          att.clear();
-        },
-      },
-    );
+    steer.mutate({ text: text.trim(), ...(attachments.length ? { attachments } : {}) });
   };
   return (
     // Phone: the shell's main keeps 76 px for the bottom nav below the sticky box; a page-coloured shadow fills that
@@ -422,6 +469,7 @@ function SteerBox({ run, down }: { run: Run; down: Node | null }) {
     <Composer
       className="border-t border-bd bg-bg pt-2 pb-1 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:shadow-[0_28px_0_0_var(--bg)]"
       label="Steer"
+      running
       value={text}
       onChange={setText}
       onSend={send}
@@ -431,11 +479,8 @@ function SteerBox({ run, down }: { run: Run; down: Node | null }) {
       rows={1}
       maxLength={4000}
       placeholder="Send a note to the running agent"
-      note={
-        down
-          ? `Node ${down.name} is offline: write the note now, Send works once the node reports again`
-          : "Delivered at the agent's next turn as an owner note — no takeover"
-      }
+      // Instead of the key hint, never beside it (VM-2743); that a note waits for the next turn says the banner.
+      note={down ? 'Write the note now, Send works once the node reports again' : undefined}
       // The run page fits 1280×800 (VM-1235): the hint keeps one line beside the side column.
       oneLineHint
       error={steer.error ? errorMessage(steer.error) : null}
@@ -645,10 +690,10 @@ function TimeBar({ run, project, source: showSource = true }: { run: Run; projec
 }
 
 /**
- * DESIGN §4 `ReadOnlyBanner`: blue tint + lock. It names Take over only when the header offers it (VM-372); before
- * the agent's session has started it says when Take over becomes available.
+ * DESIGN §4 `ReadOnlyBanner`: blue tint + lock, one sentence (VM-2743); Take over is its link when the header offers it
+ * (VM-372). A node that is offline is said in the header.
  */
-function ReadOnlyBanner({ run, down, simple = false }: { run: Run; down: Node | null; simple?: boolean }) {
+function ReadOnlyBanner({ run, takeover }: { run: Run; takeover: boolean }) {
   return (
     <p
       data-testid="read-only-banner"
@@ -656,51 +701,26 @@ function ReadOnlyBanner({ run, down, simple = false }: { run: Run; down: Node | 
     >
       <Lock size={13} className="mt-0.5 shrink-0 text-blue" aria-hidden="true" />
       <span>
-        <b className="font-semibold text-tx">Read-only:</b> {readOnlyText(run, down, simple)}
+        <b className="font-semibold text-tx">Read only.</b> {readOnlyText(run)}
+        {takeover ? (
+          <>
+            {' '}
+            <TakeoverButton run={run} link />
+          </>
+        ) : null}
       </span>
     </p>
   );
 }
 
-/** The read-only banner's words after "Read-only:". */
-export function readOnlyText(run: Run, down: Pick<Node, 'name'> | null, simple = false): string {
-  // Simple mode (VM-2201): no Take over (it is expert only), plain words.
-  if (simple) {
-    return `the project runs this automatically. Send a note below to steer it ${
-      down
-        ? `once the machine ${down.name} is back (it is offline: a note cannot reach the agent now).`
-        : '(the agent reads it at its next step).'
-    }`;
-  }
-  const takeover = canTakeover(run);
-  const work = ['dev', 'test', 'merge'].includes(run.mode);
-  return `this run is driven by the project loop. Send a note below to steer it ${
-    down
-      ? `once node ${down.name} reports again (it is offline: a note cannot reach the agent now)`
-      : '(the agent reads it at its next turn)'
-  }${
-    takeover
-      ? ', or Take over to continue its session yourself.'
-      : work && run.status !== 'running'
-        ? '. Take over becomes available once the run is running and its agent session has started.'
-        : work
-          ? '. Take over becomes available once the agent session has started.'
-          : '.'
-  }`;
+/** The read-only banner's words after "Read only.": there is a note field only once the agent can read one. */
+export function readOnlyText(run: Run): string {
+  return canSteer(run) ? 'A note below reaches the agent at its next turn.' : 'The project loop drives this run.';
 }
 
 /** The run's items in the phone status strip (VM-1626): its node offline, read-only. */
-function RunStatus({
-  run,
-  down,
-  readOnly,
-  simple = false,
-}: {
-  run: Run;
-  down: Node | null;
-  readOnly: boolean;
-  simple?: boolean;
-}) {
+function RunStatus({ run, down, readOnly }: { run: Run; down: Node | null; readOnly: boolean }) {
+  const mode = useKitMode();
   usePageStatus(`run:${run.id}`, [
     ...(down
       ? [
@@ -708,9 +728,13 @@ function RunStatus({
             key: 'run-node',
             tone: 'red' as const,
             short: `${down.name} offline`,
-            text: `${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`,
+            text: `${nodeDownText(down, mode)}: nothing new arrives from the agent until the ${plainTerm('node', mode)} reports again`,
             order: STATUS_ORDER.node,
-            action: { kind: 'link' as const, label: 'Open node', to: `/nodes/${encodeURIComponent(down.id)}` },
+            action: {
+              kind: 'link' as const,
+              label: `Open ${plainTerm('node', mode)}`,
+              to: `/nodes/${encodeURIComponent(down.id)}`,
+            },
           },
         ]
       : []),
@@ -719,8 +743,8 @@ function RunStatus({
           {
             key: 'run-read-only',
             tone: 'blue' as const,
-            short: 'Read-only',
-            text: `Read-only: ${readOnlyText(run, down, simple)}`,
+            short: 'Read only',
+            text: `Read only. ${readOnlyText(run)}`,
             order: STATUS_ORDER.readOnly,
           },
         ]
@@ -817,42 +841,18 @@ export function noTaskText(mode: Run['mode']): string {
 }
 
 /**
- * The run's tasks above the transcript below the `lg` breakpoint (VM-2207), where the side column with the Task card is
- * hidden: key (a link to the board), title and status. Nothing for a run without a task (its mode says why on wide
- * screens only; the header already names the mode).
+ * The tasks of a run with several, above the transcript from `md` to `lg` (VM-2207), where the side column with the
+ * Tasks card is hidden: key (a link to the board), title and status. One task is the page's heading (VM-2743); phones
+ * read the others in "+N more" and on the board.
  */
-/**
- * Whether the header row shows the phone task strip (VM-2215): only where the phone query matches (not merely hidden
- * by CSS, which left a second copy of the title in the DOM on wide screens), for a run with a task, and not when
- * simple mode's heading names the task already (VM-2201).
- */
-export function phoneTaskStrip(phone: boolean, taskHeading: boolean, run: Pick<Run, 'task_ids'>): boolean {
-  return phone && run.task_ids.length > 0 && !taskHeading;
-}
-
-export function RunTaskStrip({
-  run,
-  project,
-  phone = false,
-}: {
-  run: Pick<Run, 'task_ids'>;
-  project: Pick<Project, 'slug'>;
-  /**
-   * Phones (VM-2215): the strip in the header's row, which it fills beside the actions (a line of its own when they
-   * leave no room); the transcript column's strip then shows from `md` to `lg` only.
-   */
-  phone?: boolean;
-}) {
-  if (run.task_ids.length === 0) return null;
+export function RunTaskStrip({ run, project }: { run: Pick<Run, 'task_ids'>; project: Pick<Project, 'slug'> }) {
+  if (run.task_ids.length < 2) return null;
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
   return (
     <section
-      className={`flex min-w-0 flex-col rounded-md border border-bd bg-s1 px-2 ${
-        // As tall as the actions beside it (44 px with the border), so the row does not grow.
-        phone ? 'flex-1 basis-40 md:hidden [&_a]:min-h-[42px] [&_a]:py-0' : 'py-1 max-md:hidden lg:hidden'
-      }`}
-      aria-label={run.task_ids.length > 1 ? 'Tasks' : 'Task'}
-      data-testid={phone ? 'run-task-strip-phone' : 'run-task-strip'}
+      className="flex min-w-0 flex-col rounded-md border border-bd bg-s1 px-2 py-1 max-md:hidden lg:hidden"
+      aria-label="Tasks"
+      data-testid="run-task-strip"
     >
       <ul className="flex min-w-0 flex-col gap-0.5">
         {run.task_ids.map((id) => (
@@ -884,21 +884,24 @@ function RunSide({
   return (
     <aside className="flex min-w-0 flex-col gap-3 max-lg:hidden" aria-label="Run context">
       {top}
-      <Card>
-        <CardHeader title={run.task_ids.length > 1 ? 'Tasks' : 'Task'} />
-        {run.task_ids.length === 0 ? (
-          <p className="px-4 py-3 text-[12px] text-tx3">{noTaskText(run.mode)}</p>
-        ) : (
-          <ul className="flex flex-col gap-0.5 px-3 py-2">
-            {run.task_ids.map((id) => (
-              <li key={id}>
-                <TaskChip id={id} board={board} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-      {parts.branches ? <RunBranches run={run} /> : null}
+      {/* One task is the page's heading already (VM-2743). */}
+      {run.task_ids.length === 1 ? null : (
+        <Card>
+          <CardHeader title={run.task_ids.length > 1 ? 'Tasks' : 'Task'} />
+          {run.task_ids.length === 0 ? (
+            <p className="px-4 py-3 text-[12px] text-tx3">{noTaskText(run.mode)}</p>
+          ) : (
+            <ul className="flex flex-col gap-0.5 px-3 py-2">
+              {run.task_ids.map((id) => (
+                <li key={id}>
+                  <TaskChip id={id} board={board} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+      {parts.branches ? <RunBranches run={run} project={project} /> : null}
     </aside>
   );
 }
@@ -908,7 +911,7 @@ function RunSide({
  * pushed sha with newer local commits after it. A running run's node is asked through `GET /runs/:id/git` (it freezes
  * the run briefly, so the card polls slowly: the master answers from its last read within 20 s).
  */
-function RunBranches({ run }: { run: Run }) {
+function RunBranches({ run, project }: { run: Run; project: Project }) {
   const running = run.status === 'running';
   const q = useQuery({
     queryKey: ['run', run.id, 'git', run.status],
@@ -936,6 +939,7 @@ function RunBranches({ run }: { run: Run }) {
                 <span className="min-w-0 truncate font-mono text-tx2" title={l.branch}>
                   {l.branch}
                 </span>
+                <CiBranchLink project={project} repo={l.repo} branch={l.branch} />
               </span>
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[11.5px]">
                 {l.parts.map((p, i) => (
@@ -1033,8 +1037,8 @@ function RunPermissions({ run }: { run: Run }) {
           {q.isPending ? (
             '…'
           ) : q.error ? (
-            <span role="alert" className="text-red">
-              {errorMessage(q.error)}
+            <span className="-mx-4 -my-3 block">
+              <QueryLoadError what="the permissions" q={q} />
             </span>
           ) : changed.length === 0 ? (
             'Shipped defaults'
@@ -1121,8 +1125,7 @@ export function softStopText(run: Pick<Run, 'status'> & Partial<Pick<Run, 'stamp
   const soft = run.stamps?.soft_stop;
   if (!soft) return null;
   if (run.status === 'running' || run.status === 'starting') {
-    const at = new Date(soft.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-    return `stopping (${soft.kind}) at ${at}: asked to commit and hand off — ${soft.reason}`;
+    return `stopping (${soft.kind}) at ${clock(soft.until)}: asked to commit and hand off — ${soft.reason}`;
   }
   const n = run.commits?.length ?? 0;
   const saved = `${n} ${n === 1 ? 'commit' : 'commits'} saved`;
@@ -1148,6 +1151,7 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
   const branches = Object.entries(run.branches ?? {});
   const s = run.stamps;
   const none = noUsage(run);
+  const manage = runViewParts(useSimple() ? 'simple' : 'expert').manage;
   return (
     <div className="grid grid-cols-2 gap-3 max-lg:grid-cols-1">
       <Card>
@@ -1189,12 +1193,13 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
           <dl className="border-t border-bd py-1.5">
             {branches.map(([repo, branch]) => (
               <Row key={repo} label={`branch · ${repo}`}>
-                <span className={mono}>{branch}</span>
+                <span className={mono}>{branch}</span> <CiBranchLink project={project} repo={repo} branch={branch} />
               </Row>
             ))}
           </dl>
         ) : null}
       </Card>
+      {manage && LIVE_STATUSES.has(run.status) ? <TestMachinesCard scope={{ run: run.id }} /> : null}
       <Card>
         <CardHeader title="Usage" />
         <dl className="py-2">
@@ -1348,7 +1353,12 @@ export function TaskChip({ id, board }: { id: string; board: string }) {
     staleTime: 60_000,
   });
   const t = q.data;
-  if (!t) return <span className={`text-tx3 ${mono}`}>{q.error ? `${id} (not found)` : id}</span>;
+  if (!t)
+    return (
+      <span className={`text-tx3 ${mono}`} title={q.error ? errorMessage(q.error) : undefined}>
+        {!q.error ? id : isNotFound(q.error) ? `${id} (not found)` : `${id} (not loaded)`}
+      </span>
+    );
   return (
     <Link
       to={`${board}?task=${encodeURIComponent(t.key)}`}

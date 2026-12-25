@@ -433,6 +433,21 @@ describe('AccountService.syncNodeLogins (heartbeat accounts)', () => {
   });
 });
 
+describe('AccountService.nodeLoginsWiped (VM-2830)', () => {
+  it('the wiped accounts leave the node and forget the state of their login there; others stay', () => {
+    const [pi, deck] = [node('pi'), node('deck')];
+    const a = svc.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' }, 'owner');
+    const held = svc.create({ provider: 'claude', name: 'claude-oauth', kind: 'subscription' }, 'owner');
+    for (const n of [pi, deck]) svc.syncNodeLogins(n.id, ['codex/codex-pi', `claude/${held.id}`]);
+    const ok = { state: 'ok', reason: null, last_ok_at: '2026-12-24T00:00:00.000Z', last_login_at: null };
+    mdb.repos.accounts.update(a.id, { node_states: { [pi.id]: ok, [deck.id]: ok } } as never);
+    svc.nodeLoginsWiped(pi.id, ['codex-pi', 'someone-unknown']);
+    expect(svc.load(a.id).nodes).toEqual([deck.id]);
+    expect(Object.keys(svc.load(a.id).node_states)).toEqual([deck.id]);
+    expect(svc.load(held.id).nodes).toEqual([pi.id, deck.id]);
+  });
+});
+
 describe('AccountService plans (VM-970)', () => {
   it("a node's login reports the plan; the owner's wins and null hands it back to the provider", () => {
     const pi = node('pi');
@@ -646,6 +661,29 @@ describe('AccountService on/off switch (VM-739)', () => {
     expect(svc.load(a.id)).toMatchObject({ enabled: false, state: 'limited' });
     svc.update(svc.load(b.id), { enabled: true }, 'owner');
     expect(svc.select(q)?.id).toBe(b.id);
+  });
+});
+
+describe('telemetry of an account in use keeps its version (VM-2571)', () => {
+  it('usage, ended runs, provider windows and accepted logins do not bump it; a limit and an edit do', () => {
+    const acc = vaultAccount('claude-v');
+    const version = svc.load(acc.id).version;
+    const usage = { input: 10, output: 5, cache_read: 0, cache_write: 0, cost_usd: 0.01 };
+    svc.recordUsage(acc.id, '2026-11-25T12:00:00.000Z', usage);
+    svc.countRun({ account_id: acc.id, started_at: '2026-11-25T12:00:00.000Z' });
+    expect(svc.load(acc.id).usage_windows.five_hour).toMatchObject({ input: 10, output: 5, runs: 1 });
+    svc.recordProviderLimits(acc.id, [{ name: 'five_hour', utilization: 0.2, status: 'allowed' }]);
+    svc.markChecked(acc.id);
+    svc.recordLoginCheck(acc.id, 'n1', { status: 'ok' } as never);
+    const used = svc.load(acc.id);
+    expect(used.provider_limits!.windows).toHaveLength(1);
+    expect(used.checked_at).not.toBeNull();
+    expect(used.node_states['n1']).toMatchObject({ state: 'ok' });
+    expect(used.version).toBe(version);
+    svc.observe(runOf(acc.id), { kind: 'limit', message: 'x', reason: 'usage', resetAt: '2026-11-25T15:00:00.000Z' });
+    const limited = svc.load(acc.id);
+    expect(limited.version).toBeGreaterThan(version);
+    expect(svc.update(limited, { name: 'claude-w' }, 'owner').version).toBe(limited.version + 1);
   });
 });
 

@@ -5,7 +5,17 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { NodeUpdateBanner, NodeUpdateCard, UpdatePill, updateSummary } from './NodeUpdateCard.js';
+import {
+  NodeUpdateBanner,
+  NodeUpdateCard,
+  runsWarning,
+  updateBody,
+  UpdatePill,
+  updateRuns,
+  updateSummary,
+  UpdateWaits,
+  waitingRuns,
+} from './NodeUpdateCard.js';
 
 type U = NonNullable<Node['update']>;
 const base: U = {
@@ -55,6 +65,52 @@ describe('node update UI (task VM-464)', () => {
     expect(banner).toContain('Update node');
     expect(render(<NodeUpdateBanner node={node(running)} />)).toContain('Open job');
     expect(render(<NodeUpdateBanner node={node(base)} />)).toBe('');
+  });
+
+  it('the dialog says what happens to the active runs with and without Force (VM-2570)', () => {
+    expect(runsWarning(1, false)).toBe('1 run is active on this node: the update waits for it to end.');
+    expect(runsWarning(1, true)).toBe(
+      '1 run is active on this node: the update stops it and its unfinished work is lost.',
+    );
+    expect(runsWarning(2, false)).toBe('2 runs are active on this node: the update waits for them to end.');
+    expect(runsWarning(2, true)).toContain('the update stops them and their unfinished work is lost');
+    expect(runsWarning(2, false, 1)).toBe('2 other runs are active on this node: the update waits for them to end.');
+    expect(runsWarning(0, true)).toBeNull();
+    // Runs the restarted node re-adopts are neither waited for nor lost; ids no longer active do not count.
+    const busy = {
+      ...node(base),
+      runs_resources: { active_runs: 2, runs: [{ run_id: 'A' }, { run_id: 'B' }] },
+      last_heartbeat: { adoptable_runs: ['A', 'ENDED'] },
+    } as unknown as Node;
+    expect(updateRuns(busy)).toEqual({ stopped: 1, kept: 1 });
+    expect(updateRuns(node(base))).toEqual({ stopped: 0, kept: 0 });
+    // "Update anyway" without Force still updates, and waits.
+    expect(updateBody(false, false)).toEqual({ reinstall: true });
+    expect(updateBody(true, false)).toEqual({});
+    expect(updateBody(false, true)).toEqual({ force: true });
+  });
+
+  it('an update that waits lists its runs and offers to start at once (VM-2830)', () => {
+    const run = (run_id: string, task_key: string | null) => ({ run_id, project_id: 'P1', mode: 'dev', task_key });
+    const busy = {
+      ...node(base),
+      runs_resources: { active_runs: 2, runs: [run('01RUNA', 'S-7'), run('01RUNB', null)] },
+      last_heartbeat: { adoptable_runs: ['01RUNB'] },
+    } as unknown as Node;
+    const job = (status: string, percent: number) => ({ status, progress: { percent, message: '' } }) as never;
+    expect(waitingRuns(busy, job('running', 20)).map((r) => r.run_id)).toEqual(['01RUNA']);
+    for (const j of [job('running', 40), job('queued', 0), job('failed', 20), undefined])
+      expect(waitingRuns(busy, j)).toEqual([]);
+    const html = render(<UpdateWaits node={busy} runs={waitingRuns(busy, job('running', 20))} />);
+    expect(html.replaceAll('<!-- -->', '')).toContain('Waits for 1 run to end:');
+    expect(html).toContain('S-7');
+    expect(html).toMatch(/>dev run [^<]*runa</);
+    expect(html).not.toContain('run run');
+    expect(html).toContain('Start at once…');
+    expect(render(<UpdateWaits node={busy} runs={[]} />)).toBe('');
+    expect(updateBody(true, false, true)).toEqual({ finish: true });
+    expect(updateBody(false, false, true)).toEqual({ reinstall: true, finish: true });
+    expect(updateBody(true, true, true)).toEqual({ force: true });
   });
 
   it('System card: the state and the button; none for the master’s own node', () => {

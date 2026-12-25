@@ -96,6 +96,8 @@ export const ProjectArchiveBundle = named(
     bytes: z.int().nonnegative(),
     /** The bundle, base64. */
     data: z.string(),
+    /** The repo's Git LFS contents (VM-2901), base64, named by their SHA-256; absent = none. */
+    lfs: z.array(z.object({ oid: z.string().regex(/^[0-9a-f]{64}$/), data: z.string() })).optional(),
   }),
 );
 export type ProjectArchiveBundle = z.infer<typeof ProjectArchiveBundle>;

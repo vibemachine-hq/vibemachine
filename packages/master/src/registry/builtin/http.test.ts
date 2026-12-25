@@ -2,7 +2,7 @@
 // with the conformance cases Docker and BuildKit rely on (pull, push monolithic/chunked/streamed, mount, index,
 // HEAD sizes, ranges, delete, tags paging, auth) plus storage garbage collection.
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -409,5 +409,30 @@ describe('built-in registry: in-process fetch, usage and garbage collection', ()
       layers: { digest: string }[];
     };
     expect((await req(`/v2/ns/app/blobs/${blob.layers[0]!.digest}`)).status).toBe(200);
+  });
+
+  it('a HEAD of a push keeps what it found from the collection, a reader does not (VM-2444)', async () => {
+    const layer = Buffer.from('skipped layer');
+    const img = await pushImage('gc/skip', 'v1', layer);
+    const paths = [`/v2/gc/skip/blobs/${sha(layer)}`, `/v2/gc/skip/manifests/${img.digest}`];
+    const pull = basic(tokens.mint({ sub: 'reader', repos: ['*'], actions: ['pull'], ttlMs: 60_000 }));
+    const root = join(dir, 'registry');
+    const collectAfter = async (method: string, authorization: string) => {
+      const past = new Date(Date.now() - 2 * 3_600_000);
+      for (const f of readdirSync(root, { recursive: true }) as string[]) utimesSync(join(root, f), past, past);
+      for (const p of paths) {
+        const res = await req(p, { method, headers: { authorization } });
+        expect(res.status).toBe(200);
+        await res.arrayBuffer();
+      }
+      await store.collect();
+      return Promise.all(paths.map(async (p) => (await req(p, { method: 'HEAD' })).status));
+    };
+    expect((await req('/v2/gc/skip/manifests/v1', { method: 'DELETE' })).status).toBe(202);
+    expect(await collectAfter('HEAD', basic(NODE))).toEqual([200, 200]);
+    expect(await collectAfter('HEAD', pull)).toEqual([404, 404]);
+    await pushImage('gc/skip', 'v1', layer);
+    expect((await req('/v2/gc/skip/manifests/v1', { method: 'DELETE' })).status).toBe(202);
+    expect(await collectAfter('GET', basic(OWNER))).toEqual([404, 404]);
   });
 });

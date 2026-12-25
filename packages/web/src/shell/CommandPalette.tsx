@@ -1,14 +1,15 @@
 /**
  * Command palette (task 72, DESIGN §4 CommandPalette): a modal over the scrim with a query field and one listbox of
- * two groups — "Jump to" (nav sections and projects by name) and "Search results" (top 5 of `GET /search`, debounced
- * 200 ms, plus "All results" → `/search?q=`). ↑↓ move, ↵ opens, Esc closes. The shell opens it (Ctrl K) with
- * `open`/`onClose`; on phones it is full-width near the top.
+ * groups. With a query: "Jump to" (nav sections and projects by name), "Actions" and "Search results" (top 5 of
+ * `GET /search`, debounced 200 ms, plus "All results" → `/search?q=`). Without one (VM-2771): the actions of the project
+ * of the moment, the recent projects, then the pages. ↑↓ move, ↵ opens, Esc or × closes. The shell opens it (Ctrl K)
+ * with `open`/`onClose`; on phones it is full-width near the top, without the keyboard hints.
  *
- * Task 385: an "Actions" group between them — Run now / Pause / Resume / Create task… for the project you are in (or
+ * Task 385: the "Actions" group — Run now / Pause / Resume / Create task… for the project you are in (or
  * the projects the query names) and New project / New workshop; Tab moves to the next group.
  */
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
-import type { OwnerPreferences, Project, Run, SearchHit } from '@vibem/shared';
+import type { Project, Run, SearchHit } from '@vibem/shared';
 import {
   CornerDownLeft,
   FolderKanban,
@@ -20,18 +21,30 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useModal } from '../ui/useModal.js';
 import { useLocation, useNavigate } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { Highlighted, fetchSearch, hitHref, searchHref, searchTypeTone, useDebounced } from '../pages/SearchPage.js';
+import {
+  HitLabels,
+  Highlighted,
+  fetchSearch,
+  hitHref,
+  searchHref,
+  searchTypeTone,
+  snippetAdds,
+  useDebounced,
+} from '../pages/SearchPage.js';
 import { ErrorLine, Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
-import { PREFERENCES_KEY, usePins, useSetPinned } from '../ui/pins.js';
+import { recentProjects, useChangePins, usePins } from '../ui/pins.js';
 import { NAV_TARGETS } from './nav.js';
+import { projectSlugOf } from './projectSlug.js';
 import { platformHref, projectHref, searchSettings } from '../ui/settingsSearchModel.js';
+import { isImeKey } from '../ui/ime.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -49,7 +62,7 @@ export interface JumpTarget {
   /** Stable id (`nav:/inbox`, `project:<id>`). */
   id: string;
   label: string;
-  /** Section or project slug shown on the right. */
+  /** Shown on the right: a project's slug, whose setting it is; empty for a page. */
   hint: string;
   href: string;
   kind: 'nav' | 'project' | 'setting';
@@ -77,7 +90,7 @@ export function settingJumps(q: string, projectSlug: string | null, max = PALETT
 
 export function jumpTargets(projects: readonly { id: string; slug: string; name: string }[]): JumpTarget[] {
   return [
-    ...NAV_TARGETS.map((n) => ({ id: `nav:${n.to}`, label: n.label, hint: 'Go to', href: n.to, kind: 'nav' as const })),
+    ...NAV_TARGETS.map((n) => ({ id: `nav:${n.to}`, label: n.label, hint: '', href: n.to, kind: 'nav' as const })),
     ...projects.map((p) => ({
       id: `project:${p.id}`,
       label: p.name,
@@ -111,11 +124,24 @@ export function rankJumps(targets: readonly JumpTarget[], q: string, max = PALET
     .map((x) => x.t);
 }
 
+/** Recent projects shown without a query. */
+export const PALETTE_RECENT = 3;
+
+/** The recently opened projects (`recent`: ids, newest first) as jump targets, without the open one. */
+export function recentJumps(
+  projects: readonly { id: string; slug: string; name: string }[],
+  recent: readonly string[],
+  currentSlug: string | null,
+): JumpTarget[] {
+  const known = recent.flatMap((id) => projects.find((p) => p.id === id && p.slug !== currentSlug) ?? []);
+  return jumpTargets(known.slice(0, PALETTE_RECENT)).filter((t) => t.kind === 'project');
+}
+
 /** Palette actions (task 385). `run`/`pause`/`resume` call the API; the others navigate to `href`. */
 export interface PaletteAction {
   id: string;
   label: string;
-  /** Right-hand hint: the project slug, "page" (opens a page) or "dialog" (opens a dialog; task VM-382). */
+  /** Right-hand hint: the project slug or "dialog" (opens a dialog; task VM-382). */
   hint: string;
   href: string;
   do?: { op: 'run' | 'pause' | 'resume' | 'pin' | 'unpin'; project: Pick<Project, 'id' | 'slug'> };
@@ -231,7 +257,27 @@ function actionsOf(
 const ALL_VERBS: readonly ProjectVerb[] = ['run', 'pause', 'resume', 'task', 'pin', 'unpin'];
 
 /**
- * Actions for the query: the open project's (no query); all actions of the first projects the query matches; actions
+ * Actions without a query (VM-2771): those of the open project; elsewhere Create task and Run now of the project opened
+ * last, or New project / New workshop when there is none. Create task leads: the first option is the preselected one, and
+ * Ctrl K, Enter must not start or pause anything.
+ */
+export function startActions(
+  projects: readonly Pick<Project, 'id' | 'slug' | 'name' | 'status'>[],
+  currentSlug: string | null,
+  recent: readonly string[],
+  pinned: readonly string[] = [],
+): PaletteAction[] {
+  const open = projects.find((p) => p.slug === currentSlug);
+  const last = recent
+    .map((id) => projects.find((p) => p.id === id))
+    .find((p) => p && (p.status === 'active' || p.status === 'paused'));
+  const list = open ? actionsOf(open, ALL_VERBS, pinned) : last ? actionsOf(last, ['run', 'resume', 'task']) : [];
+  if (!list.length) return GLOBAL_ACTIONS;
+  return [...list.filter((a) => !a.do), ...list.filter((a) => a.do)];
+}
+
+/**
+ * Actions for the query (without one: {@link startActions}): all actions of the first projects the query matches; actions
  * whose verb the query names (`pause`, `run now`, `create task` → for the open project, else the first projects that
  * have them; `pause shop` → for the projects matching `shop`); then global actions whose label matches. Run now and
  * Pause need an active project, Resume a paused one.
@@ -251,7 +297,7 @@ export function paletteActions(
       .slice(0, ACTION_PROJECTS)
       .map((t) => projects.find((p) => `project:${p.id}` === t.id)!);
   const current = projects.filter((p) => p.slug === currentSlug);
-  if (!needle) return current.flatMap((p) => projectActions(p, ALL_VERBS));
+  if (!needle) return [];
 
   const out: PaletteAction[] = [];
   const seen = new Set<string>();
@@ -293,29 +339,63 @@ export type PaletteOption =
   | { kind: 'hit'; id: string; href: string; hit: SearchHit }
   | { kind: 'all'; id: string; href: string; q: string };
 
-/** The flat option list in display order: jumps, search hits, then "All results" when there is a query. */
-export function paletteOptions(
+export interface PaletteGroup {
+  label: 'Actions' | 'Recent projects' | 'Pages' | 'Jump to' | 'Search results';
+  options: PaletteOption[];
+}
+
+const jumpOptions = (jumps: readonly JumpTarget[]): PaletteOption[] =>
+  jumps.map((t) => ({ kind: 'jump', id: t.id, href: t.href, target: t }));
+const actionOptions = (actions: readonly PaletteAction[]): PaletteOption[] =>
+  actions.map((a) => ({ kind: 'action', id: a.id, href: a.href, action: a }));
+
+/** The groups without a query (VM-2771): what to do now first, the pages last. Empty groups are left out. */
+export function startGroups(
+  actions: readonly PaletteAction[],
+  recent: readonly JumpTarget[],
+  pages: readonly JumpTarget[],
+): PaletteGroup[] {
+  const groups: PaletteGroup[] = [
+    { label: 'Actions', options: actionOptions(actions) },
+    { label: 'Recent projects', options: jumpOptions(recent) },
+    { label: 'Pages', options: jumpOptions(pages) },
+  ];
+  return groups.filter((g) => g.options.length);
+}
+
+/** The groups for a query: jumps, actions, then the search hits with "All results" (always there). */
+export function queryGroups(
   jumps: readonly JumpTarget[],
   hits: readonly SearchHit[],
   q: string,
   slugOf: (id: string) => string | undefined,
   actions: readonly PaletteAction[] = [],
-): PaletteOption[] {
+): PaletteGroup[] {
   const query = q.trim();
-  return [
-    ...jumps.map((t) => ({ kind: 'jump' as const, id: t.id, href: t.href, target: t })),
-    ...actions.map((a) => ({ kind: 'action' as const, id: a.id, href: a.href, action: a })),
-    ...hits
-      .slice(0, PALETTE_HITS)
-      .map((h) => ({ kind: 'hit' as const, id: `hit:${h.type}:${h.id}`, href: hitHref(h, slugOf), hit: h })),
-    ...(query ? [{ kind: 'all' as const, id: 'all', href: searchHref(query), q: query }] : []),
+  const groups: PaletteGroup[] = [
+    { label: 'Jump to', options: jumpOptions(jumps) },
+    { label: 'Actions', options: actionOptions(actions) },
+    {
+      label: 'Search results',
+      options: [
+        ...hits
+          .slice(0, PALETTE_HITS)
+          .map((h) => ({ kind: 'hit' as const, id: `hit:${h.type}:${h.id}`, href: hitHref(h, slugOf), hit: h })),
+        { kind: 'all', id: 'all', href: searchHref(query), q: query },
+      ],
+    },
   ];
+  return groups.filter((g) => g.options.length);
 }
 
-/** First option of the next (or previous) group after `active`, wrapping (Tab / Shift+Tab). */
-export function nextGroupStart(options: readonly Pick<PaletteOption, 'kind'>[], active: number, dir: 1 | -1): number {
-  const group = (k: PaletteOption['kind']) => (k === 'jump' ? 0 : k === 'action' ? 1 : 2);
-  const starts = options.flatMap((o, i) => (i === 0 || group(options[i - 1]!.kind) !== group(o.kind) ? [i] : []));
+/** Index of each group's first option in the flat list. */
+export function groupStarts(groups: readonly { options: readonly unknown[] }[]): number[] {
+  let at = 0;
+  return groups.map((g) => (at += g.options.length) - g.options.length);
+}
+
+/** First option of the next (or previous) group after `active`, wrapping (Tab / Shift+Tab); -1 without groups. */
+export function nextGroupStart(starts: readonly number[], active: number, dir: 1 | -1): number {
   if (starts.length === 0) return -1;
   const at = starts.reduce((acc, s, i) => (s <= Math.max(0, active) ? i : acc), 0);
   return starts[(at + dir + starts.length) % starts.length]!;
@@ -357,7 +437,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   useEffect(() => input.current?.focus(), []);
   const modalRoot = useRef<HTMLDivElement>(null);
   // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
-  useModal(modalRoot);
+  useModal(modalRoot, { onBack: onClose });
 
   const projects = useProjects();
   const slugOf = (id: string) => projects.data?.find((p) => p.id === id)?.slug;
@@ -370,19 +450,26 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   const hits = search.data ?? [];
 
   const { pathname } = useLocation();
-  const currentSlug = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
-  const jumps = [
-    ...rankJumps(jumpTargets(projects.data ?? []), text),
-    ...settingJumps(text, currentSlug ? decodeURIComponent(currentSlug) : null),
-  ];
+  const currentSlug = projectSlugOf(pathname);
   const pins = usePins();
-  const actions = paletteActions(
-    projects.data ?? [],
-    text,
-    currentSlug ? decodeURIComponent(currentSlug) : null,
-    pins.pinned,
-  );
-  const options = paletteOptions(jumps, debounced && text.trim() ? hits : [], text, slugOf, actions);
+  const [recent] = useState(() => recentProjects());
+  const list = projects.data ?? [];
+  const groups = text.trim()
+    ? queryGroups(
+        [...rankJumps(jumpTargets(list), text), ...settingJumps(text, currentSlug)],
+        debounced ? hits : [],
+        text,
+        slugOf,
+        paletteActions(list, text, currentSlug, pins.pinned),
+      )
+    : startGroups(
+        // Not before the projects are known: 'New project' would be there first and then change into other actions.
+        projects.isPending ? [] : startActions(list, currentSlug, recent, pins.pinned),
+        recentJumps(list, recent, currentSlug),
+        rankJumps(jumpTargets(list), ''),
+      );
+  const starts = groupStarts(groups);
+  const options = groups.flatMap((g) => g.options);
   const current = active >= 0 && active < options.length ? active : options.length ? 0 : -1;
 
   useEffect(() => {
@@ -391,17 +478,12 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   }, [current]);
 
   const qc = useQueryClient();
-  const setPinned = useSetPinned();
+  const changePins = useChangePins();
   const act = useMutation({
     mutationFn: async (a: NonNullable<PaletteAction['do']>) => {
       const params = { id: a.project.id };
       if (a.op === 'pin' || a.op === 'unpin') {
-        const now = qc.getQueryData<OwnerPreferences>(PREFERENCES_KEY)?.pinned_projects ?? pins.pinned;
-        await setPinned.mutateAsync(
-          a.op === 'pin'
-            ? [...now.filter((id) => id !== a.project.id), a.project.id]
-            : now.filter((id) => id !== a.project.id),
-        );
+        await changePins.mutateAsync({ op: a.op, id: a.project.id });
         return null;
       }
       if (a.op === 'run') return (await api.ops.startRun({ params, body: {} })) as Run;
@@ -429,13 +511,14 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (isImeKey(e)) return; // the input method's own keys: Enter accepts its word (VM-2651)
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       setActive(moveActive(current, e.key === 'ArrowDown' ? 1 : -1, options.length));
     } else if (e.key === 'Tab' && options.length) {
-      // Tab: first option of the next group (Jump to → Actions → Search results), wrapping.
+      // Tab: first option of the next group, wrapping.
       e.preventDefault();
-      setActive(nextGroupStart(options, current, e.shiftKey ? -1 : 1));
+      setActive(nextGroupStart(starts, current, e.shiftKey ? -1 : 1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
       go(options[current]);
@@ -446,9 +529,6 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
     }
   };
 
-  const jumpCount = jumps.length;
-  const actionCount = actions.length;
-  const hitOptions = options.filter((o) => o.kind !== 'jump' && o.kind !== 'action');
   const searching = debounced.length > 0 && (search.isFetching || debounced !== text.trim());
 
   const renderOption = (o: PaletteOption, i: number) => {
@@ -477,7 +557,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
             </span>
           </>
         ) : null}
-        {selected ? <CornerDownLeft size={14} aria-hidden className="shrink-0 text-tx3" /> : null}
+        {selected ? <CornerDownLeft size={14} aria-hidden className="shrink-0 text-tx3 max-md:hidden" /> : null}
       </li>
     );
   };
@@ -518,61 +598,57 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
               setActive(0);
             }}
             placeholder="Jump to a page or project, or search…"
-            className="h-12 w-full min-w-0 bg-transparent pr-4 pl-11 text-[15px] text-tx outline-none placeholder:text-tx3"
+            className="h-12 w-full min-w-0 bg-transparent pr-12 pl-11 text-[15px] text-tx outline-none placeholder:text-tx3"
           />
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            // Its own Enter presses it; the dialog's opens the selected row.
+            onKeyDown={(e) => (e.key === 'Enter' ? e.stopPropagation() : undefined)}
+            className="absolute top-1/2 right-0.5 flex size-11 -translate-y-1/2 items-center justify-center text-tx3 hover:text-tx"
+          >
+            <X size={16} aria-hidden />
+          </button>
         </div>
 
         <ul id={listId} role="listbox" aria-label="Results" className="min-h-0 flex-1 overflow-y-auto p-2">
-          {jumpCount ? (
-            <li role="presentation">
-              <GroupLabel>Jump to</GroupLabel>
-              <ul role="group" aria-label="Jump to">
-                {options.slice(0, jumpCount).map((o, i) => renderOption(o, i))}
-              </ul>
-            </li>
-          ) : null}
-          {actionCount ? (
-            <li role="presentation" className={jumpCount ? 'mt-2' : ''}>
-              <GroupLabel>Actions</GroupLabel>
-              <ul role="group" aria-label="Actions">
-                {options.slice(jumpCount, jumpCount + actionCount).map((o, i) => renderOption(o, jumpCount + i))}
-              </ul>
-            </li>
-          ) : null}
-          {text.trim() ? (
-            <li role="presentation" className={jumpCount || actionCount ? 'mt-2' : ''}>
+          {groups.map((g, n) => (
+            <li key={g.label} role="presentation" className={n ? 'mt-2' : ''}>
               <GroupLabel>
-                Search results
-                {searching ? <span className="ml-2 font-normal tracking-normal normal-case">searching…</span> : null}
+                {g.label}
+                {g.label === 'Search results' && searching ? (
+                  <span className="ml-2 font-normal tracking-normal normal-case">searching…</span>
+                ) : null}
               </GroupLabel>
-              <ul role="group" aria-label="Search results">
-                {hitOptions.map((o, i) => renderOption(o, jumpCount + actionCount + i))}
+              <ul role="group" aria-label={g.label}>
+                {g.options.map((o, i) => renderOption(o, starts[n]! + i))}
               </ul>
-              {search.isError ? (
+              {g.label !== 'Search results' ? null : search.isError ? (
                 <ErrorLine className="px-3 py-1.5 text-[12px]">{`Search failed: ${errorMessage(search.error)}`}</ErrorLine>
               ) : !searching && search.data && hits.length === 0 ? (
                 <p className="px-3 py-1.5 text-[12px] text-tx3">No matching tasks, inbox items or memory.</p>
               ) : null}
             </li>
-          ) : null}
-          {!options.length ? (
-            <li role="presentation" className="px-3 py-3 text-[13px] text-tx3">
-              Nothing matches.
-            </li>
-          ) : null}
+          ))}
         </ul>
 
-        <footer className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-bd px-4 py-2 text-[11px] text-tx3">
-          <span>
+        {/* Phones have no keyboard to hint at (VM-2771): there the row shows only what went wrong. */}
+        <footer
+          className={`flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-bd px-4 py-2 text-[11px] text-tx3 ${
+            act.error ? '' : 'max-md:hidden'
+          }`}
+        >
+          <span className="max-md:hidden">
             <Kbd>↑</Kbd> <Kbd>↓</Kbd> navigate
           </span>
-          <span>
+          <span className="max-md:hidden">
             <Kbd>↵</Kbd> open
           </span>
-          <span>
+          <span className="max-md:hidden">
             <Kbd>Tab</Kbd> next group
           </span>
-          <span>
+          <span className="max-md:hidden">
             <Kbd>Esc</Kbd> close
           </span>
           {act.error ? (
@@ -626,9 +702,9 @@ function JumpRow({ target }: { target: JumpTarget }) {
     <>
       <Icon size={14} aria-hidden className="shrink-0 text-tx3" />
       <span className="min-w-0 flex-1 truncate text-tx">{target.label}</span>
-      <span className="shrink-0 truncate font-mono text-[11px] text-tx3 max-md:hidden">
-        {target.kind === 'nav' ? 'page' : target.hint}
-      </span>
+      {target.hint ? (
+        <span className="shrink-0 truncate font-mono text-[11px] text-tx3 max-md:hidden">{target.hint}</span>
+      ) : null}
     </>
   );
 }
@@ -641,7 +717,8 @@ function HitRow({ hit }: { hit: SearchHit }) {
         {hit.key ? <span className="shrink-0 font-mono text-[11px] text-tx3">{hit.key}</span> : null}
         <span className="min-w-0 truncate text-tx">{hit.title}</span>
       </span>
-      {hit.snippet ? <Highlighted snippet={hit.snippet} className="truncate text-[12px] text-tx3" /> : null}
+      {snippetAdds(hit) ? <Highlighted snippet={hit.snippet} className="truncate text-[12px] text-tx3" /> : null}
+      <HitLabels labels={hit.labels} />
     </span>
   );
 }

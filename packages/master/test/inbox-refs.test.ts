@@ -204,4 +204,51 @@ describe('inbox items naming other inbox items (task VM-1074)', () => {
     );
     expect(item.context).not.toContain(kept.key);
   });
+
+  it('names items of its own project to a run and a project controller, global ones to the owner (VM-2343)', async () => {
+    const plan = mdb.repos.inbox.create({
+      project_id: null,
+      type: 'question',
+      title: 'Which plan?',
+      context: 'x',
+      options: [{ key: 'a', label: 'Yes' }],
+      created_by: 'controller:global',
+    } as never);
+    expect((await call('POST', `/inbox/${plan.id}/answer`, { option: 'a', text: 'The small one.' })).status).toBe(200);
+    const done = await answered();
+    const text = (r: { body: unknown }) => JSON.stringify(r.body);
+    const global = tokens.create({ scope: 'controller:global' }).secret;
+    for (const bearer of [runToken('dev'), tokens.create({ scope: `controller:${project.id}` }).secret]) {
+      const made = await call<InboxItem>(
+        'POST',
+        '/inbox',
+        question('Next?', `After ${plan.id} and ${done.id}.`),
+        bearer,
+      );
+      expect(made.status, text(made)).toBe(201);
+      const refs = async (reader: string) =>
+        (await call<InboxItem>('GET', `/inbox/${made.body.id}`, undefined, reader)).body.refs?.map((r) => r.id);
+      expect(await refs(bearer)).toEqual([done.id]);
+      expect(await refs(owner)).toEqual([plan.id, done.id]);
+      expect(await refs(global)).toEqual([plan.id, done.id]);
+      const list = await call('GET', `/inbox?project=${project.slug}`, undefined, bearer);
+      expect(list.status).toBe(200);
+      expect(text(list)).not.toContain('small one');
+      const asked = await call('POST', '/inbox', question('Then?', `Please answer ${plan.id}.`), bearer);
+      expect(text(asked)).not.toContain('small one');
+    }
+    const task = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'Player' })).body;
+    mdb.repos.tasks.update(task.id, { status: 'review' });
+    const check = await call(
+      'POST',
+      `/tasks/${task.key}/wait-owner`,
+      { steps: `Please answer ${plan.id}.`, ...EV },
+      runToken('test'),
+    );
+    expect(text(check)).not.toContain('small one');
+    // The global controller reads global items: it is told the answer.
+    const told = await call('POST', '/inbox', question('Then?', `Please answer ${plan.id}.`), global);
+    expect(told.status).toBe(409);
+    expect(text(told)).toContain('small one');
+  });
 });

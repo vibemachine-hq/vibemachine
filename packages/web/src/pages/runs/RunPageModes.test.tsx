@@ -13,7 +13,7 @@ import { taskKey } from '../board/model.js';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { NODES_KEYS } from '../NodesPage.js';
 import { runTabs, runViewParts, runsListKey, splitRunFacts } from './model.js';
-import { phoneTaskStrip, readOnlyText, runKey } from './RunPage.js';
+import { readOnlyText, runHeadingText, runKey } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -105,8 +105,8 @@ describe('run view deciders per mode (VM-2201)', () => {
   });
 
   it('parts: expert keeps everything, simple drops lane, Terminal, Take over, Branches and the limit source', () => {
-    expect(Object.values(runViewParts('expert')).filter(Boolean)).toHaveLength(5);
-    expect(runViewParts('expert')).toMatchObject({ leanTranscript: false, taskHeading: false });
+    expect(Object.values(runViewParts('expert')).filter(Boolean)).toHaveLength(6);
+    expect(runViewParts('expert')).toMatchObject({ leanTranscript: false });
     expect(runViewParts('simple')).toEqual({
       lane: false,
       terminal: false,
@@ -114,7 +114,7 @@ describe('run view deciders per mode (VM-2201)', () => {
       branches: false,
       limitSource: false,
       leanTranscript: true,
-      taskHeading: true,
+      manage: false,
     });
   });
 
@@ -127,10 +127,14 @@ describe('run view deciders per mode (VM-2201)', () => {
     });
   });
 
-  it('the read-only words never name Take over in simple mode', () => {
-    expect(readOnlyText(live, null)).toContain('Take over');
-    expect(readOnlyText(live, null, true)).not.toContain('Take over');
-    expect(readOnlyText(live, { name: 'pi5' }, true)).toContain('machine pi5 is back');
+  it('the read-only words are one sentence and speak of a note only when there is a field for it (VM-2743)', () => {
+    expect(readOnlyText(live)).toBe('A note below reaches the agent at its next turn.');
+    expect(readOnlyText({ ...live, status: 'queued' })).not.toContain('note');
+  });
+
+  it('a run without a task is named by its mode in words (VM-2743)', () => {
+    expect(runHeadingText('controller')).toBe('Controller session');
+    expect(runHeadingText('test')).toBe('Test run');
   });
 });
 
@@ -138,10 +142,14 @@ describe('run page per mode (VM-2201)', () => {
   it('a live run: simple leads with the task, hides Terminal / Take over / Live / Log / Branches, folds facts', () => {
     const { simple, expert } = page(R);
     // Header.
-    expect(expert).toContain('run 00abcdef');
-    expect(simple).toContain('data-testid="run-task-heading"');
-    expect(simple).toContain('Cart badge shows the item count');
-    expect(expert).not.toContain('data-testid="run-task-heading"');
+    for (const html of [simple, expert]) {
+      expect(html).toContain('run 00abcdef');
+      expect(html).toContain('data-testid="run-task-heading"');
+      // The one task is the heading; no Task card or strip repeats it (VM-2743).
+      expect(html).toContain('title="Cart badge shows the item count"');
+      expect(html).not.toContain('>Task</');
+      expect(html).not.toContain('data-testid="run-task-strip"');
+    }
     for (const s of ['>Terminal<', '>Take over<']) {
       expect(expert, s).toContain(s);
       expect(simple, s).not.toContain(s);
@@ -166,12 +174,6 @@ describe('run page per mode (VM-2201)', () => {
     expect(simple).not.toMatch(/data-testid="read-only-banner"[^]*?Take over[^]*?<\/p>/);
   });
 
-  it('phones: the header row names the task in expert mode; simple mode leads with it already (VM-2215)', () => {
-    const withTask = { task_ids: [T] };
-    expect(phoneTaskStrip(true, runViewParts('expert').taskHeading, withTask)).toBe(true);
-    expect(phoneTaskStrip(true, runViewParts('simple').taskHeading, withTask)).toBe(false);
-  });
-
   it('an ended run: no Log tab in simple mode, no Branches card; expert keeps both', () => {
     const { simple, expert } = page(E);
     expect(tabs(expert)).toEqual(['Transcript', 'Log', 'Artifacts', 'Details']);
@@ -185,7 +187,7 @@ describe('run page per mode (VM-2201)', () => {
 });
 
 describe('lean run transcript (VM-2201)', () => {
-  it('drops the Tools chip, Expand all, the stats line, the session line and per-turn usage rows', () => {
+  it('drops the Tools chip, Expand all, the session line and per-turn usage rows', () => {
     const { items, facts } = claudeFixture();
     const blocks = buildBlocks(items, facts);
     const expert = renderToString(<TranscriptView blocks={blocks} />);
@@ -194,7 +196,8 @@ describe('lean run transcript (VM-2201)', () => {
       expect(expert, s).toContain(s);
       expect(simple, s).not.toContain(s);
     }
-    expect(expert).toMatch(/\d+ msg · /);
+    // The chips count and the facts have the tokens: no stats line in either mode (VM-2743).
+    expect(expert).not.toMatch(/\d+ msg · /);
     expect(simple).not.toMatch(/\d+ msg · /);
     // The conversation and the tool calls stay (collapsed), with All / Messages / Problems.
     expect(simple).toContain('pineapple');

@@ -152,13 +152,11 @@ describe.skipIf(!machine)('pipeline portainer steps against Portainer CE (VM-850
     expect(back.exit_code, back.log).toBe(0);
     expect(back.log).toContain('which this run created');
     expect(await stackFile()).toBeNull();
-    await target.cleanup(id);
   }, 300_000);
 
   it('deploys, and the rollback after a failed deploy puts the previous version back', async () => {
     const first = await run(compose('v1'), '01JRUNB0000000000000000000');
     expect(first.exit_code, first.log).toBe(0);
-    await target.cleanup('01JRUNB0000000000000000000');
 
     const id = '01JRUNC0000000000000000000';
     const v2 = await run(compose('v2'), id);
@@ -174,6 +172,5 @@ describe.skipIf(!machine)('pipeline portainer steps against Portainer CE (VM-850
     expect(back.log).toContain('rolling back stack vibem-pt-shop to the version before this run');
     expect(await stackFile()).toBe(compose('v1'));
     expect(await runningVersion()).toBe('v1');
-    await target.cleanup(id);
   }, 600_000);
 });

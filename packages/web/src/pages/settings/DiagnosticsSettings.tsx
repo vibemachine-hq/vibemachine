@@ -10,21 +10,30 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { type Tone, Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { CheckAction, CheckActionDialog, checkAgain, DOCTOR_KEY, type DialogAction } from './CheckAction.js';
 import { DiagnoseButton } from './DiagnoseButton.js';
 import { CodeText } from '../../ui/CodeText.js';
+import { ExpertOnly } from '../../ui/simple.js';
+import { DatabaseCard } from './DatabaseCard.js';
+import { DatabaseMaintenanceCard } from './DatabaseMaintenanceCard.js';
 import { GitProxyCard } from './GitProxyCard.js';
+import { MasterHistoryCard } from './MasterHistoryCard.js';
 import { MASTER_LOG_ID, MasterLogCard } from './MasterLogCard.js';
 
 export { DOCTOR_KEY };
+
+/** A self-test under way (the daily one, one of another tab) is read again until its report is there (VM-2672). */
+export const doctorPoll = (state: Pick<DoctorState, 'running'> | undefined): number | false =>
+  state?.running ? 3_000 : false;
 
 export function useDoctor() {
   return useQuery({
     queryKey: DOCTOR_KEY,
     queryFn: () => api.ops.getDoctor({}) as Promise<DoctorState>,
     staleTime: 30_000,
+    refetchInterval: (q) => doctorPoll(q.state.data),
   });
 }
 
@@ -146,11 +155,19 @@ function RunButton({ run, running }: { run: ReturnType<typeof useRunDoctor>; run
   );
 }
 
-/** The self-test report, then the master's log: it shows also when the self-test cannot be read. */
+/**
+ * The self-test report; in expert mode database maintenance (VM-2835) and the closed database statistics and master
+ * memory (VM-2790); the master's log. All but the report show also when the self-test cannot be read.
+ */
 export function DiagnosticsSettings() {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <SelfTestReport />
+      <ExpertOnly>
+        <DatabaseMaintenanceCard />
+        <DatabaseCard />
+        <MasterHistoryCard />
+      </ExpertOnly>
       <MasterLogCard />
     </div>
   );
@@ -159,7 +176,7 @@ export function DiagnosticsSettings() {
 function SelfTestReport() {
   const q = useDoctor();
   const run = useRunDoctor();
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error) return <QueryLoadError what="the self-test" q={q} />;
   if (!q.data) return <Note>Loading…</Note>;
   const { report, running } = q.data;
   return (
@@ -220,11 +237,19 @@ function SelfTestReport() {
 }
 
 /** The node's own checks from the last self-test (node page). */
-export function NodeChecksCard({ nodeId }: { nodeId: string }) {
+export function NodeChecksCard({
+  nodeId,
+  hide,
+}: {
+  nodeId: string;
+  /** A check the page already shows elsewhere (the lost connection in the node's banner, VM-2786). */
+  hide?: string | undefined;
+}) {
   const q = useDoctor();
   const run = useRunDoctor();
   const report = q.data?.report;
-  const checks = report?.checks.filter((c) => c.node_id === nodeId) ?? [];
+  const all = report?.checks.filter((c) => c.node_id === nodeId) ?? [];
+  const checks = all.filter((c) => c.id !== hide);
   return (
     <Card>
       <CardHeader
@@ -236,13 +261,19 @@ export function NodeChecksCard({ nodeId }: { nodeId: string }) {
         }
       />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the self-test" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : checks.length ? (
         <CheckList checks={checks} />
       ) : (
-        <Note>{report ? 'The last self-test has no checks for this node yet.' : 'No self-test yet.'}</Note>
+        <Note>
+          {all.length
+            ? 'The other checks need the node to be connected.'
+            : report
+              ? 'The last self-test has no checks for this node yet.'
+              : 'No self-test yet.'}
+        </Note>
       )}
       <div className="flex flex-wrap items-center gap-2 border-t border-bd px-4 py-2">
         <RunButton run={run} running={q.data?.running ?? false} />

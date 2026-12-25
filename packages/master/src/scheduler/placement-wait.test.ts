@@ -54,7 +54,7 @@ const waitHooks: NonNullable<SchedulerOptions['placementWait']> = {
     }),
   resolve: (p, stream, why) => void health().resolve(placementWaitKey(p.id, stream), why),
   sweep: (live) => {
-    for (const i of health().openWith(PLACEMENT_WAIT_PREFIX)) {
+    for (const i of health().episodesWith(PLACEMENT_WAIT_PREFIX)) {
       if (!live.has(i.dedup_key!)) health().resolve(i.dedup_key!, 'the work no longer waits for a node');
     }
   },
@@ -237,6 +237,91 @@ describe('stuck placement items (VM-948)', () => {
     const s = scheduler();
     await s.tick();
     expect(open()).toEqual([]);
+  });
+});
+
+describe('other projects take the last slot (VM-2309): the episode of work the pass did not try goes on', () => {
+  /** A controller session holds most of the node's memory (no cluster slot): runs of `heavy` do not fit beside it, small
+   * ones of `other`, which goes first and has no work yet, do. */
+  const world = () => {
+    mdb.repos.config.put({ cluster: { max_parallel_runs: 1 } } as never);
+    const pi = node('pi', { resources: { allocatable: { memory_mb: 32_768 } } });
+    mdb.repos.runs.create({
+      project_id: project('holder').id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      node_id: pi.id,
+      resources: { requests: { cpus: 1, memory_mb: 20_480, disk_gb: 1, pids: 64 }, limits: {} },
+    } as never);
+    const memory = { memory_mb: 16_384 };
+    const heavy: Project = mdb.repos.projects.create({
+      slug: 'heavy',
+      name: 'heavy',
+      priority: 5,
+      config_overrides: { resources: { requests: memory, limits: memory } },
+    } as never);
+    const other: Project = mdb.repos.projects.create({ slug: 'other', name: 'other', priority: 1 } as never);
+    const task = work(heavy, 'train the model');
+    return { heavy, other, task };
+  };
+  const work = (p: Project, title: string) =>
+    mdb.repos.tasks.create({ project_id: p.id, title, status: 'ready' } as never);
+  const endRuns = (p: Project) => {
+    for (const r of mdb.repos.runs.list({ project_id: p.id })) {
+      if (r.status === 'queued') runs.end(r as Run, 'succeeded', 'done', 'test');
+    }
+    for (const t of mdb.repos.tasks.list(p.id)) mdb.repos.tasks.update(t.id, { status: 'done' } as never);
+  };
+
+  it('an open item stays until its work is gone', async () => {
+    const { other, task } = world();
+    const s = scheduler();
+    await s.tick();
+    now += 16 * MIN;
+    await s.tick();
+    expect(open()).toHaveLength(1);
+    work(other, 'small fix');
+    now += MIN;
+    expect((await s.tick()).started.map((r) => r.project)).toEqual(['other']);
+    expect(items().map((i) => i.status)).toEqual(['open']);
+    expect(items()[0]!.context).not.toContain('Recovered');
+    // A slot is free again and the work is gone: now it resolves.
+    endRuns(other);
+    mdb.repos.tasks.update(task.id, { status: 'done' } as never);
+    now += MIN;
+    await s.tick();
+    expect(open()).toEqual([]);
+  });
+
+  it('the item is raised although other projects took the slot in between', async () => {
+    const { other } = world();
+    const s = scheduler();
+    for (let i = 0; i < 3; i++) {
+      await s.tick();
+      now += 5 * MIN;
+      work(other, `fix ${i}`);
+      expect((await s.tick()).started.map((r) => r.project)).toEqual(['other']);
+      now += 5 * MIN;
+      endRuns(other);
+    }
+    expect(items().map((i) => i.title)).toEqual(['Dev runs wait for a node in heavy']);
+  });
+
+  it('after a master restart the sweep waits for a pass that tried every stream', async () => {
+    const { heavy, other } = world();
+    health().raise({ key: placementWaitKey(heavy.id, { mode: 'dev' }), title: 'waits', context: 'waits' });
+    health().raise({ key: placementWaitKey(heavy.id, { mode: 'merge' }), title: 'old', context: 'old' });
+    work(other, 'small fix');
+    const s = scheduler();
+    expect((await s.tick()).started.map((r) => r.project)).toEqual(['other']);
+    expect(open()).toHaveLength(2);
+    endRuns(other);
+    now += MIN;
+    await s.tick();
+    expect(open().map((i) => i.title)).toEqual(['waits']);
   });
 });
 

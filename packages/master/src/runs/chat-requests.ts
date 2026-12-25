@@ -82,6 +82,7 @@ import type { ChatData } from './chat-data.js';
 import type { ChatLogins } from './chat-logins.js';
 import { FOLLOW_UP_TRIGGER_TYPES, storedTypeOf, type ChatFollowUps } from './chat-follow-ups.js';
 import type { ChatSecrets } from './chat-secrets.js';
+import { refreshPending } from './service.js';
 
 /** The request a delivered message is about (VM-1150): `data.chat_request_id` / `data.chat_request_kind` of its input. */
 export interface ChatRequestLink {
@@ -95,8 +96,12 @@ const linkOf = (req: Pick<ChatRequest, 'id' | 'kind'>): ChatRequestLink => ({
 });
 
 export interface ChatRequestDeps {
-  /** `artifacts`: the files of a `files` card (VM-1414); without it `files` requests are refused. */
-  repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'> & Partial<Pick<Repositories, 'artifacts'>>;
+  /**
+   * `artifacts`: the files of a `files` card (VM-1414); without it `files` requests are refused. `controllerChats`: the
+   * global controller's chats (VM-2120), to tell which are closed.
+   */
+  repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'> &
+    Partial<Pick<Repositories, 'artifacts' | 'controllerChats'>>;
   /**
    * Delivers a message to the session of a request and returns the run it went to: the session itself while it is
    * open (running, idle = sleeping, starting), else — for a controller — the project's current controller session.
@@ -123,7 +128,7 @@ export interface ChatRequestDeps {
   /** Datasets of tables and charts (VM-1003); without it a `dataset` reference is refused (inline rows work). */
   data?: Pick<ChatData, 'checkDataset' | 'resolve'>;
   /** Follow-ups (VM-1002); without it `follow_up` requests are refused. */
-  followUps?: Pick<ChatFollowUps, 'checkSpec' | 'outcome' | 'firesAt'>;
+  followUps?: Pick<ChatFollowUps, 'checkSpec' | 'outcome' | 'firesAt' | 'rerun'>;
   /** Login cards (VM-1005); without it `login` requests are refused. */
   logins?: Pick<ChatLogins, 'checkSpec' | 'start' | 'finish' | 'stop'>;
   /** Where a delivery that failed after an applied action is reported. */
@@ -256,8 +261,8 @@ export class ChatRequests {
 
   /**
    * `GET /runs/:id/chat-requests`, oldest first. A controller session also gets the waiting follow-ups of the
-   * project's other controller sessions (VM-1002): they fire into it, so its chat lists them with Cancel; and the
-   * pending requests of its ended ones (VM-1265): their answers go into the current session, so the chat shows them as
+   * other controller sessions of its chat (VM-1002): they fire into it, so its chat lists them with Cancel; and the
+   * pending requests of the ended ones (VM-1265): their answers go into the current session, so the chat shows them as
    * waiting instead of hiding them in an earlier session's transcript.
    */
   list(runId: string, grant: Grant | undefined, states?: string): { items: ChatRequest[] } {
@@ -272,8 +277,8 @@ export class ChatRequests {
   }
 
   /**
-   * `GET /runs/:id/follow-ups` (VM-1413): the pending follow-ups of a session's chat (a controller's has its project's
-   * other controller sessions' too, like {@link list}) with the condition in words, oldest first. `all`: also every
+   * `GET /runs/:id/follow-ups` (VM-1413): the pending follow-ups of a session's chat (a controller's has those
+   * of its chat's other sessions too, like {@link list}) with the condition in words, oldest first. `all`: also every
    * controller session's the caller may see — the owner and the global controller every project's, a project
    * controller its project's.
    */
@@ -353,8 +358,9 @@ export class ChatRequests {
   }
 
   /**
-   * Waiting follow-ups of the other controller sessions of a controller's project, and the other pending requests of
-   * its ended controller sessions (VM-1265; tables and charts are answered at once and never wait).
+   * Waiting follow-ups of the other sessions of a controller's chat, and the other pending requests of its ended
+   * sessions (VM-1265; tables and charts are answered at once and never wait). A project controller has one chat; each
+   * chat of the global controller has its own requests (VM-2374), those of a closed chat are the main chat's.
    */
   private inherited(run: Run): ChatRequest[] {
     if (run.mode !== 'controller') return [];
@@ -364,13 +370,20 @@ export class ChatRequests {
       for (const req of this.deps.repos.chatRequests.listPending(kind)) {
         if (req.project_id !== run.project_id || req.run_id === run.id) continue;
         const from = this.deps.repos.runs.get(req.run_id) as Run | undefined;
-        if (from?.mode !== 'controller') continue;
+        if (from?.mode !== 'controller' || this.answerChat(from) !== (run.chat_id ?? null)) continue;
         if (kind !== 'follow_up' && !TERMINAL_RUN_STATUSES.has(from.status)) continue;
         const settled = this.settle(req, from);
         if (settled.state === 'pending') out.push(settled);
       }
     }
     return out;
+  }
+
+  /** The chat the answers of a controller session's requests go to: its own, the main one (null) once that is closed. */
+  private answerChat(run: Run): string | null {
+    if (!run.chat_id) return null;
+    const chat = this.deps.repos.controllerChats?.get(run.chat_id);
+    return chat && !chat.closed_at ? chat.id : null;
   }
 
   /**
@@ -1005,8 +1018,17 @@ export class ChatRequests {
       // Expiry and the end of a chat first; settle() tells the session of an expired follow-up.
       if (this.settle(req, run).state !== 'pending') return;
       const spec = req.spec as ChatRequestFollowUpSpec;
-      const outcome = this.deps.followUps.outcome(spec, req.created_at, run.project_id);
+      let outcome = this.deps.followUps.outcome(spec, req.created_at, run.project_id);
       if (!outcome) return;
+      if (outcome.recorded_run) {
+        // A CI run recorded before the follow-up may be running again (VM-2893): that attempt is the awaited one. At
+        // the expiry the session gets what is known.
+        const rerun = await this.deps.followUps.rerun(outcome);
+        if (rerun && Date.parse(req.expires_at) > this.now()) return;
+        // The host may just have reported a newer attempt.
+        outcome = this.deps.followUps.outcome(spec, req.created_at, run.project_id) ?? outcome;
+        if (rerun === 'running') outcome = { ...outcome, note: `${outcome.note}; it is still being run again` };
+      }
       const value: ChatRequestFollowUpAnswer = {
         fired_at: new Date(this.now()).toISOString(),
         met: outcome.met,
@@ -1135,12 +1157,24 @@ export class ChatRequests {
 
   // ── helpers ──────────────────────────────────────────────────────────────
 
+  /**
+   * Whether a follow-up past its expiry has something to fire (VM-2377): its time came before the expiry, or its event
+   * is there, while the master was down. It stays pending, so the next check fires it instead of calling it expired.
+   */
+  private followUpDue(req: ChatRequest, run: Run): boolean {
+    if (req.kind !== 'follow_up' || !this.deps.followUps) return false;
+    const spec = req.spec as ChatRequestFollowUpSpec;
+    const at = this.deps.followUps.firesAt(spec);
+    if (at !== null && at > Date.parse(req.expires_at)) return false;
+    return this.deps.followUps.outcome(spec, req.created_at, run.project_id) !== null;
+  }
+
   /** Applies expiry and the end of a chat to a pending request (stored, so it happens once). */
   private settle(req: ChatRequest, run: Run): ChatRequest {
     if (req.state !== 'pending') return req;
     let state: ChatRequestState | null = null;
     let summary = '';
-    if (Date.parse(req.expires_at) <= this.now()) {
+    if (Date.parse(req.expires_at) <= this.now() && !this.followUpDue(req, run)) {
       state = 'expired';
       summary = 'expired unanswered';
     } else if (run.mode === 'chat' && TERMINAL_RUN_STATUSES.has(run.status)) {
@@ -1290,9 +1324,12 @@ export class ChatRequests {
   }
 }
 
-/** Whether the session a request belongs to can still take a message itself. */
+/**
+ * Whether the session a request belongs to can still take a message itself. One being refreshed is over, though its
+ * node has not confirmed it yet (VM-2363).
+ */
 export function sessionOpen(run: Run): boolean {
-  return OPEN.has(run.status);
+  return OPEN.has(run.status) && !refreshPending(run);
 }
 
 function parseStates(raw: string): ChatRequestState[] {

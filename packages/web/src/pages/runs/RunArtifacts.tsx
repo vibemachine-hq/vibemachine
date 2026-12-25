@@ -8,15 +8,25 @@ import { useQuery } from '@tanstack/react-query';
 import type { Artifact, Project, Run } from '@vibem/shared';
 import { Columns2, ExternalLink, X } from 'lucide-react';
 import { useState } from 'react';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { SortTh, useTableSort } from '../../ui/sort.js';
-import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  EmptyState,
+  Note,
+  Pill,
+  QueryRefreshError,
+  type Tone,
+  QueryLoadError,
+} from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { fileSize } from '../workbench/model.js';
 import { ImageCompare } from '../workbench/FileViewer.js';
 import { parseJunit, testTime, type JunitReport } from './junit.js';
 import { LIVE_STATUSES, shortRun } from './model.js';
+import { BAR_INPUT } from '../../ui/fields.js';
 
 export const runArtifactsKey = (runId: string) => ['artifacts', 'run', runId] as const;
 export const projectScreenshotsKey = (projectId: string) => ['artifacts', 'screenshots', projectId] as const;
@@ -87,23 +97,17 @@ const kindLabel = (k: Artifact['kind']) => k.replace('_', ' ');
 
 export function RunArtifacts({ run, project }: { run: Run; project: Project }) {
   const q = useRunArtifacts(run.id);
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <QueryLoadError what="the artifacts" q={q} />;
   if (!q.data) return <Note>Loading…</Note>;
   const items = q.data;
   if (items.length === 0) {
     return (
       <EmptyState title="No artifacts">
-        {run.mode === 'chat' || run.mode === 'controller' ? (
-          // A session's owner cannot add artifacts with the CLI; say what would appear (VM-623).
-          `Files and screenshots this ${run.mode === 'chat' ? 'chat' : 'controller session'} uploads appear here.`
-        ) : (
-          <>
-            {LIVE_STATUSES.has(run.status)
-              ? 'Screenshots, test reports and logs the run uploads appear here. Runs add them with '
-              : 'This run uploaded no screenshots, test reports or logs. Runs add them with '}
-            <code className="font-mono text-[12px]">vibem artifact add</code>.
-          </>
-        )}
+        {run.mode === 'chat' || run.mode === 'controller'
+          ? `Files and screenshots this ${run.mode === 'chat' ? 'chat' : 'controller session'} uploads appear here.`
+          : LIVE_STATUSES.has(run.status)
+            ? 'Screenshots, test reports and logs the run uploads appear here.'
+            : 'This run uploaded no screenshots, test reports or logs.'}
       </EmptyState>
     );
   }
@@ -111,6 +115,7 @@ export function RunArtifacts({ run, project }: { run: Run; project: Project }) {
   const shots = screenshotsOf(items);
   return (
     <div className="flex min-w-0 flex-col gap-3">
+      <QueryRefreshError what="the artifacts" q={q} />
       {reports.map((a) => (
         <TestReportCard key={a.id} artifact={a} />
       ))}
@@ -146,7 +151,7 @@ function TestReportCard({ artifact }: { artifact: Artifact }) {
         }
       />
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the test report" q={q} />
       ) : report === undefined ? (
         <Note>Loading…</Note>
       ) : report === null ? (
@@ -194,7 +199,7 @@ export function TestReport({ report: r }: { report: JunitReport }) {
           <col className="w-[72px] max-md:w-[60px]" />
         </colgroup>
         <thead>
-          <tr className="border-b border-bd text-start text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+          <tr className="border-b border-bd text-[11px] font-semibold tracking-wide text-tx3 uppercase">
             <th className="py-1.5 pr-2">Suite</th>
             <th className="px-1 text-right" title="Passed">
               <span className="max-md:hidden">Passed</span>
@@ -295,7 +300,7 @@ function ArtifactsTable({ items: all }: { items: readonly Artifact[] }) {
           <col className="w-[80px]" />
         </colgroup>
         <thead>
-          <tr className="border-b border-bd text-start text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+          <tr className="border-b border-bd text-[11px] font-semibold tracking-wide text-tx3 uppercase">
             <SortTh className="py-1.5 pr-2 pl-4" label="Artifact" k="name" {...sortProps} />
             <SortTh className="px-2" label="Kind" k="kind" {...sortProps} />
             <SortTh className="px-2 text-right" label="Size" k="size" right {...sortProps} />
@@ -404,7 +409,7 @@ function ScreenshotGallery({ run, project, shots }: { run: Run; project: Project
                     aria-label="Compare with run"
                     value={against ?? ''}
                     onChange={(e) => setAgainst(e.target.value || null)}
-                    className="h-8 max-w-[240px] min-w-0 rounded-md border border-bd bg-bg px-2 text-[12px] text-tx max-md:h-11"
+                    className={`${BAR_INPUT} max-w-[240px]`}
                   >
                     <option value="">Compare with run…</option>
                     {candidates.map((c) => (

@@ -1,12 +1,12 @@
 /**
- * Stopping a run (task 66; split controls task 382): `StopButton` (one button, dialog offers every kind) for the
- * header, and `StopControls` (Finish and stop · Stop gracefully · Kill, each confirmed) for the Live control bar.
+ * Stopping a run (task 66): `StopButton`, one button whose dialog offers every kind, in the header and in the Live
+ * control bar (VM-2807).
  * "Finish and stop" (VM-1713): the run finishes its current task, takes no new one, then ends; `FinishingNote` shows
  * the pending request with its Cancel.
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Run } from '@vibem/shared';
-import { CircleStop, Square, Zap } from 'lucide-react';
+import { CircleStop, Square } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { Button, Dialog } from '../controls.js';
@@ -53,16 +53,21 @@ export function useRunAction<B>(run: Run, call: (body: B) => Promise<unknown>) {
 }
 
 /** Stop: graceful (interrupt + grace period) or Kill at once, confirmed in a dialog. */
-export function StopButton({ run }: { run: Run }) {
+export function StopButton({ run, label = 'Stop' }: { run: Run; label?: string }) {
   const [open, setOpen] = useState(false);
   const stop = useRunAction<StopBody>(run, (body) => api.ops.stopRun({ params: { id: run.id }, body }));
   const queued = run.status === 'queued';
   const finish = canFinish(run);
+  // Opens clean: the error of an earlier try is not one of this dialog (VM-2679).
+  const show = () => {
+    if (!stop.isPending) stop.reset();
+    setOpen(true);
+  };
   return (
     <>
-      <Button kind="danger" onClick={() => setOpen(true)}>
+      <Button kind="danger" onClick={show}>
         <Square size={12} aria-hidden="true" />
-        Stop
+        {label}
       </Button>
       {open ? (
         <Dialog
@@ -111,65 +116,6 @@ export function StopButton({ run }: { run: Run }) {
               </p>
             </>
           )}
-          {stop.error ? <ErrorLine className="mt-2">{errorMessage(stop.error)}</ErrorLine> : null}
-        </Dialog>
-      ) : null}
-    </>
-  );
-}
-
-/** Live control bar: "Stop gracefully" and "Kill" as separate buttons, each with its own confirmation. */
-export function StopControls({ run }: { run: Run }) {
-  const [asking, setAsking] = useState<'finish' | 'stop' | 'kill' | null>(null);
-  const stop = useRunAction<StopBody>(run, (body) => api.ops.stopRun({ params: { id: run.id }, body }));
-  const close = () => setAsking(null);
-  const title =
-    asking === 'kill'
-      ? `Kill ${shortRun(run.id)}?`
-      : asking === 'finish'
-        ? `Finish and stop ${shortRun(run.id)}?`
-        : `Stop ${shortRun(run.id)} gracefully?`;
-  return (
-    <>
-      {canFinish(run) ? (
-        <Button label="Finish and stop" onClick={() => setAsking('finish')}>
-          <CircleStop size={12} aria-hidden="true" /> Finish and stop
-        </Button>
-      ) : null}
-      <Button label="Stop gracefully" onClick={() => setAsking('stop')}>
-        <Square size={12} aria-hidden="true" /> Stop gracefully
-      </Button>
-      <Button kind="danger" label="Kill run" onClick={() => setAsking('kill')}>
-        <Zap size={12} aria-hidden="true" /> Kill
-      </Button>
-      {asking ? (
-        <Dialog
-          title={title}
-          onClose={close}
-          actions={
-            <>
-              <Button onClick={close}>Cancel</Button>
-              <Button
-                kind={asking === 'kill' ? 'danger' : 'primary'}
-                disabled={stop.isPending}
-                onClick={() =>
-                  stop.mutate(asking === 'finish' ? { finish: true } : { kill: asking === 'kill' }, {
-                    onSuccess: close,
-                  })
-                }
-              >
-                {asking === 'kill' ? 'Kill now' : asking === 'finish' ? 'Finish and stop' : 'Stop gracefully'}
-              </Button>
-            </>
-          }
-        >
-          <p>
-            {asking === 'kill'
-              ? 'Kill ends the container at once; uncommitted work is lost.'
-              : asking === 'finish'
-                ? FINISH_HELP
-                : 'The agent is interrupted and gets a grace period to commit and hand off.'}
-          </p>
           {stop.error ? <ErrorLine className="mt-2">{errorMessage(stop.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}

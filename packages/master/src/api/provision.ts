@@ -12,6 +12,7 @@ import type { InboxService } from '../inbox/service.js';
 import { actorOf } from './actor.js';
 import { sendProvisionTokenToInbox, viaOwnerInbox } from './token-inbox.js';
 import { pageList } from './list.js';
+import { requestAddress } from '../nodes/bootstrap-url.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /** `POST /nodes/provision-tokens` (owner and global controller; SPEC §17.36, tasks 420/VM-437). */
@@ -27,7 +28,7 @@ export function registerProvisionApi(
     const actor = actorOf(principal);
     const ownerInbox = inbox?.();
     const toInbox = viaOwnerInbox(principal, ownerInbox);
-    const created = provision.create(body, actor, request.headers.host);
+    const created = provision.create(body, actor, requestAddress(request));
     events?.publish({
       type: 'node.provision_token',
       actor,

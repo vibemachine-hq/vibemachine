@@ -1,6 +1,6 @@
 // Run start refusals in plain words (VM-1850): what is wrong, what to do and where.
 import { describe, expect, it } from 'vitest';
-import { plainRefusal } from './runRefusal.js';
+import { plainRefusal, refusalText } from './runRefusal.js';
 
 describe('plainRefusal (VM-1850)', () => {
   const nope = (why: string) => `no node can take the run: pi: ${why}`;
@@ -54,5 +54,35 @@ describe('plainRefusal (VM-1850)', () => {
     expect(plainRefusal(null)).toBeNull();
     expect(plainRefusal('task VM-1 waits: account c (task VM-1 run profile) cannot take the run')).toBeNull();
     expect(plainRefusal(nope('memory: needs 4096 MB, 1024 MB free'))).toBeNull();
+  });
+});
+
+describe('refusalText (VM-2977)', () => {
+  const simple = (m: string) => refusalText(m, 'simple');
+
+  it('simple mode: no machine, offline instead of unreachable or not connected', () => {
+    expect(simple('No node can take the run: pi5-master: unreachable.')).toBe(
+      'No machine can take the run: pi5-master is offline.',
+    );
+    expect(simple('no node can take the run: pi: not connected; deck: unreachable')).toBe(
+      'No machine can take the run: pi and deck are offline.',
+    );
+    expect(simple('No nodes have joined this master.')).toBe('No machine has joined yet.');
+  });
+
+  it('several reasons keep their details; names and keys with node in them stay', () => {
+    expect(
+      simple(
+        'No node can take the run: node-1: unreachable; node: dev runs not allowed (node setting runtime.allowed_modes); c: no usable claude account (a not usable on this node or project).',
+      ),
+    ).toBe(
+      'No machine can take the run: node-1: offline; node: dev runs not allowed (machine setting runtime.allowed_modes); c: no usable claude account (a not usable on this machine or project).',
+    );
+  });
+
+  it('expert mode and other messages stay as they are', () => {
+    const m = 'No node can take the run: pi: unreachable.';
+    expect(refusalText(m, 'expert')).toBe(m);
+    expect(simple('Lane B is closed.')).toBe('Lane B is closed.');
   });
 });

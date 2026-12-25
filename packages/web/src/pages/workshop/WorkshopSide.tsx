@@ -1,17 +1,17 @@
 /**
  * Right column of a workshop's Chat tab (VM-712, DESIGN `Workshop`): `RunbookCard`s (Run now, schedule or "on demand",
- * ask | auto when scheduled, last run), the attached repos (fetched at the start of every chat, SPEC §17.34 — with the
+ * ask | auto when scheduled, last run once it ran), the attached repos (fetched at the start of every chat, SPEC §17.34 — with the
  * head and time of the newest fetch from `run.repos_fetched`, VM-772; the newest chat's start when none is recorded)
- * and the newest chat summaries.
+ * and, exported for the page to place, the newest chat summaries.
  */
 import { useQuery } from '@tanstack/react-query';
 import type { ActivityEvent, Memory, Project, Repo, Run, Runbook, Schedule } from '@vibem/shared';
 import { GitBranch, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, Note, Pill } from '../../ui/kit.js';
+import { Card, Note, QueryLoadError, Pill } from '../../ui/kit.js';
 import { OnDemand, useKitMode } from '../../ui/simple.js';
 import { reposKey } from '../repos/ReposPage.js';
 import { latestFetches, reposFetchedOf, type RepoFetchInfo, type ReposFetched } from './wake.js';
@@ -23,7 +23,6 @@ import {
   runbookSchedules,
   scheduleSummary,
   useProjectSchedules,
-  useRunbookEvents,
   useRunbookList,
 } from './RunbooksPage.js';
 
@@ -48,7 +47,6 @@ export function WorkshopSide({ project }: { project: Project }) {
     <aside aria-label="Workshop" className="flex min-w-0 flex-col gap-3">
       <RunbooksSection project={project} />
       <ReposSection project={project} />
-      <SummariesSection project={project} />
     </aside>
   );
 }
@@ -58,7 +56,7 @@ function Section({ title, action, children }: { title: string; action?: ReactNod
     <Card className="min-w-0">
       <section aria-label={title} className="flex min-w-0 flex-col text-[13px]">
         <div className="flex min-h-10 items-center gap-2 border-b border-bd px-3.5 py-2">
-          <h2 className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">{title}</h2>
+          <h2 className="text-[13px] font-semibold">{title}</h2>
           <span className="ml-auto" />
           {action}
         </div>
@@ -68,12 +66,11 @@ function Section({ title, action, children }: { title: string; action?: ReactNod
   );
 }
 
-const LINK = 'text-[12px] text-blue hover:underline max-md:inline-flex max-md:min-h-10 max-md:items-center';
+const LINK = 'text-[12px] text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center';
 
 function RunbooksSection({ project }: { project: Project }) {
   const list = useRunbookList(project.id);
   const schedules = useProjectSchedules(project.id);
-  useRunbookEvents(project.id);
   const base = `/projects/${encodeURIComponent(project.slug)}`;
   const items = list.data ?? [];
   return (
@@ -81,13 +78,13 @@ function RunbooksSection({ project }: { project: Project }) {
       title="Runbooks"
       action={
         <Link to={`${base}/runbooks`} className={`${LINK} inline-flex items-center gap-1`}>
-          <Plus size={12} aria-hidden="true" />
+          {items.length ? null : <Plus size={12} aria-hidden="true" />}
           {items.length ? 'Manage' : 'Add'}
         </Link>
       }
     >
       {list.error ? (
-        <Note tone="red">{errorMessage(list.error)}</Note>
+        <QueryLoadError what="the runbooks" q={list} />
       ) : list.isPending ? (
         <Note>Loading…</Note>
       ) : items.length === 0 ? (
@@ -128,7 +125,7 @@ function SideRunbook({
     >
       <div className="flex min-w-0 items-start gap-2">
         <span className="min-w-0 flex-1 font-[600] break-words">{rb.name}</span>
-        <RunbookRunNow project={project} runbook={rb} small />
+        <RunbookRunNow project={project} runbook={rb} />
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx3">
         <span className="min-w-0 break-words">
@@ -143,7 +140,7 @@ function SideRunbook({
           </span>
         ) : null}
       </div>
-      {simple ? null : (
+      {simple || !rb.last_run_id ? null : (
         <div className="text-[12px] text-tx3">
           last run <RunbookLastRun project={project} runbook={rb} />
         </div>
@@ -185,7 +182,7 @@ function ReposSection({ project }: { project: Project }) {
       }
     >
       {repos.error ? (
-        <Note tone="red">{errorMessage(repos.error)}</Note>
+        <QueryLoadError what="the repositories" q={repos} />
       ) : repos.isPending ? (
         <Note>Loading…</Note>
       ) : attached.length === 0 ? (
@@ -249,7 +246,7 @@ function RepoFetchLine({
   );
 }
 
-function SummariesSection({ project }: { project: Project }) {
+export function SummariesSection({ project }: { project: Project }) {
   const q = useQuery({
     queryKey: chatSummariesKey(project.id),
     queryFn: async () =>
@@ -272,7 +269,7 @@ function SummariesSection({ project }: { project: Project }) {
       }
     >
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the chat summaries" q={q} />
       ) : q.isPending ? (
         <Note>Loading…</Note>
       ) : items.length === 0 ? (

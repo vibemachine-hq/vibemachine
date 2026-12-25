@@ -21,11 +21,12 @@ import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows, type ConfigRow } from '../
 import {
   ConfigSaveBar,
   ConfigSectionPanel,
+  overrideBadge,
   SettingsSubNav,
   useConfigEditing,
   type ConfigEditing,
 } from '../../ui/ConfigEditor.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { Secrets, SettingsHeader, Tokens } from './VaultSettings.js';
 import { NOTIFICATION_CARD_KEYS, NotificationsSettings } from './NotificationsSettings.js';
@@ -45,7 +46,6 @@ import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { AutomationsPanel } from '../automations/AutomationsPanel.js';
 import { SchedulesSection } from '../automations/SchedulesSection.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
-import { ConfigLoadError } from './ConfigLoadError.js';
 import { RulesPanel } from '../prompts/RulesPanel.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { TemplatesSettings } from '../templates/Templates.js';
@@ -224,6 +224,7 @@ export function GlobalSettings() {
     next.delete('advanced');
     next.delete('view');
     next.delete('tool');
+    next.delete('role');
     const search = next.toString();
     void navigate({ pathname: k === 'general' ? '/settings' : `/settings/${k}`, search: search ? `?${search}` : '' });
   };
@@ -231,6 +232,8 @@ export function GlobalSettings() {
   // The page header carries the section's primary action (task 386).
   const [adding, setAdding] = useState(false);
   const [creating, setCreating] = useState(false);
+  // Phones fold the search into an icon; a query handed over by a project page (`?q=`) opens it (VM-2779).
+  const [searching, setSearching] = useState(() => !!params.get('q'));
   const action =
     section === 'secrets' ? (
       <Button kind="primary" onClick={() => setAdding(true)}>
@@ -252,23 +255,22 @@ export function GlobalSettings() {
             onChange={go}
             history={GLOBAL_HISTORY_HREF}
             phoneSelect
+            phoneAction={section === 'secrets' || section === 'tokens' ? action : null}
+            phoneSearch={{ open: searching, onToggle: () => setSearching((o) => !o) }}
             simpleKeys={SIMPLE_SECTIONS}
             items={SETTINGS_NAV.map((n) => ({
               ...n,
-              ...(n.key === 'general' && overrides && !plainNav ? { badgeText: overrideCount(overrides) } : {}),
-              badge:
-                n.key === 'general' && overrides && !plainNav ? (
-                  // Labelled, not a bare number (VM-732).
-                  <span className="text-[11px] text-tx2" title="Settings changed from their defaults">
-                    {overrideCount(overrides)}
-                  </span>
-                ) : LATER[n.key] ? (
-                  <span className="text-[11px] text-tx3">soon</span>
-                ) : undefined,
+              ...(LATER[n.key] ? { badge: <span className="text-[11px] text-tx3">soon</span> } : {}),
+              ...(n.key === 'general' && !plainNav
+                ? overrideBadge(overrides, 'Settings changed from their defaults')
+                : {}),
             }))}
           />
           <div className="flex min-w-0 flex-1 flex-col gap-3">
-            <SettingsSearch valueOf={(p) => configValue(rows, editing, p)} />
+            <SettingsSearch
+              valueOf={(p) => configValue(rows, editing, p)}
+              phone={{ open: searching, onClose: () => setSearching(false) }}
+            />
             <SettingsHeader
               section={
                 section === 'tools' && view !== 'tools'
@@ -279,7 +281,7 @@ export function GlobalSettings() {
             />
             <UnknownSectionNote shown={SETTINGS_NAV.find((n) => n.key === section)!.label} />
             {NEEDS_CONFIG.includes(section) && doc.error && !doc.data ? (
-              <ConfigLoadError error={doc.error} retrying={doc.isFetching} onRetry={() => void doc.refetch()} />
+              <QueryLoadError what="the settings" q={doc} />
             ) : NEEDS_CONFIG.includes(section) && !doc.data ? (
               <Note>Loading…</Note>
             ) : section === 'general' ? (
@@ -304,7 +306,7 @@ export function GlobalSettings() {
                   rows={rows}
                   editing={editing}
                   keyName="notifications"
-                  title="Other notification keys"
+                  title="Reports and alerts"
                   exclude={[...NOTIFICATION_CARD_KEYS, ...SCHEDULE_TIME_KEYS]}
                 />
               </>
@@ -316,7 +318,7 @@ export function GlobalSettings() {
             ) : section === 'skills' ? (
               <SkillsPanel project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
             ) : section === 'prompts' ? (
-              <PromptBuilder project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
+              <PromptBuilder project={null} doc={doc.data} />
             ) : section === 'rules' ? (
               <RulesPanel project={null} />
             ) : section === 'templates' ? (
@@ -353,7 +355,16 @@ export function GlobalSettings() {
   );
 }
 
-/** The key table of one config group beside the explain panel. */
+/** The rows of one config group. */
+export const configGroupRows = (rows: readonly ConfigRow[], keyName: string): ConfigRow[] =>
+  sectionRows(
+    rows,
+    GLOBAL_CONFIG_SECTIONS.find((x) => x.key === keyName)!,
+    GLOBAL_CONFIG_SECTIONS,
+    DEDICATED_PREFIXES,
+  );
+
+/** The key table of one config group. */
 export function ConfigGroup({
   rows,
   editing,
@@ -372,8 +383,7 @@ export function ConfigGroup({
   return (
     <ConfigSectionPanel
       title={title ?? s.label}
-      hint="Global overrides apply to every project"
-      rows={sectionRows(rows, s, GLOBAL_CONFIG_SECTIONS, DEDICATED_PREFIXES).filter(
+      rows={configGroupRows(rows, keyName).filter(
         (r) => !exclude.some((p) => r.path === p || r.path.startsWith(`${p}.`)),
       )}
       allRows={rows}
@@ -385,6 +395,3 @@ export function ConfigGroup({
 
 /** Keys with their own settings section (MCP, Prompt builder, Skills): not repeated under Other (task 355). */
 const DEDICATED_PREFIXES = ['mcp', 'prompt_builder', 'skills'] as const;
-
-/** `1 override` / `3 overrides` (VM-732). */
-export const overrideCount = (n: number) => `${n} override${n === 1 ? '' : 's'}`;

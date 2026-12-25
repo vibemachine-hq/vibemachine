@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `duplicate_of` text REFERENCES tasks(id) ON DELETE set null;

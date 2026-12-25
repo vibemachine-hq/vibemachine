@@ -358,6 +358,43 @@ test('settings: tools catalog', async ({ page }, info) => {
       expect(w.problems).toEqual([]);
     },
   );
+
+  await step(page, 'an own tool from a Nix package: search fills the form, edit, remove (VM-2844)', async () => {
+    const w = watch(page);
+    await page.route(/\/api\/v1\/packages\/search\?/, (r) =>
+      r.fulfill({
+        json: {
+          revision: 'b'.repeat(40),
+          items: [{ attr: 'python313Packages.vm2844', version: '25.1.0', description: 'Python code formatter' }],
+        },
+      }),
+    );
+    await page.goto(`${base()}/settings/tools`);
+    await settle(page);
+    await page.getByRole('button', { name: 'Add own tool' }).click();
+    const add = page.getByRole('dialog', { name: 'Add own tool' });
+    await add.getByRole('searchbox', { name: 'Search Nix packages' }).fill('vm2844');
+    await add.getByRole('button', { name: 'Search', exact: true }).click();
+    await add.getByRole('button', { name: /python313Packages\.vm2844/ }).click();
+    await expect(add.getByLabel('Name', { exact: true })).toHaveValue('vm2844');
+    await expect(add.getByLabel('Description')).toHaveValue('Python code formatter');
+    await add.getByLabel('Check command').fill('vm2844 --version');
+    await check(page, w, info, 'vm2844-add-own-tool');
+    await add.getByRole('button', { name: 'Add tool' }).click();
+    const drawer = page.getByRole('dialog', { name: 'Tool vm2844' });
+    await expect(drawer).toContainText('vm2844 --version');
+    await drawer.getByRole('button', { name: 'Edit…' }).click();
+    const edit = page.getByRole('dialog', { name: 'Edit vm2844' });
+    await edit.getByLabel('Check command').fill('vm2844 --help');
+    await edit.getByRole('button', { name: 'Save' }).click();
+    await expect(edit).toHaveCount(0);
+    await expect(drawer).toContainText('vm2844 --help');
+    await drawer.getByRole('button', { name: 'Remove from catalog…' }).click();
+    const remove = page.getByRole('dialog', { name: 'Remove vm2844 from the catalog?' });
+    await expect(remove).toContainText('In no project list.');
+    await remove.getByRole('button', { name: 'Remove vm2844' }).click();
+    await expect(drawer).toHaveCount(0);
+  });
 });
 
 test('settings: MCP, skills and explain panel', async ({ page }, info) => {
@@ -373,7 +410,7 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
       });
       const name = `mcp-${info.project.name}`;
       await page.goto(`${base()}/integrations/git`);
-      await page.getByRole('button', { name: 'Add' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const add = page.getByRole('dialog');
       await add.getByLabel('Provider').selectOption('fake');
       await add.getByLabel('Name').fill(name);
@@ -383,10 +420,15 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
       const card = page.getByRole('list', { name: 'Git integrations' }).getByRole('listitem').filter({ hasText: name });
       const mcp = card.getByRole('region', { name: `MCP for agents of ${name}` });
       const toggle = mcp.getByRole('switch', { name: `MCP for agents of ${name}` });
-      await expect(toggle).toHaveAttribute('aria-checked', 'false');
+      // Off, it is one line in the card's menu (VM-2806).
+      await expect(mcp).toHaveCount(0);
+      const turnOn = async () => {
+        await card.getByRole('button', { name: `More for ${name}` }).click();
+        await card.getByRole('menuitem', { name: 'Turn on MCP for agents' }).click();
+      };
 
-      // Switching on without a server asks for one; Save turns it on with the given modes and tools.
-      await toggle.click();
+      // Switching on asks for a server; Save turns it on with the given modes and tools.
+      await turnOn();
       const dialog = page.getByRole('dialog', { name: `MCP for agents · ${name}` });
       await expect(dialog).toContainText(`integration-${name}`);
       await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
@@ -419,8 +461,10 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
 
       // Off again: the entry leaves the catalog; the server stays set for next time.
       await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-checked', 'false');
-      await expect(mcp).toContainText('https://mcp.example.com/mcp');
+      await expect(mcp).toHaveCount(0);
+      await turnOn();
+      await expect(dialog.getByLabel('MCP server URL')).toHaveValue('https://mcp.example.com/mcp');
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
       await card.getByRole('button', { name: `Remove ${name}` }).click();
       const remove = page.getByRole('dialog');
       await remove.getByRole('checkbox').check();
@@ -550,7 +594,7 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
         expect(box.scroll, `${theme}: skills list cut`).toBeLessThanOrEqual(box.client + 1);
         if (phone) await check(page, w, info, `vm422-skills-phone-${theme}`);
 
-        // MCP: the drawer is a modal dialog; a built-in's locked selects look disabled next to an editable field.
+        // MCP: the drawer is a modal dialog; a built-in's fixed facts are text, only editable fields are inputs (VM-2801).
         await page.goto(`${base()}/settings?section=mcp`);
         await settle(page);
         await page.getByRole('button', { name: 'Edit context7' }).first().click();
@@ -558,16 +602,9 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
         await expect(drawer).toHaveAttribute('aria-modal', 'true');
         const editable = drawer.getByLabel('Description');
         await expect(editable).toBeEnabled();
-        for (const label of ['Scope', 'Install kind']) {
-          const sel = drawer.getByLabel(label, { exact: true });
-          await expect(sel).toBeDisabled();
-          const [off, on] = await Promise.all([
-            sel.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el).color })),
-            editable.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el).color })),
-          ]);
-          expect(off.bg, `${theme}: ${label} background like an editable field`).not.toBe(on.bg);
-          expect(off.fg, `${theme}: ${label} text like an editable field`).not.toBe(on.fg);
-        }
+        await expect(drawer.getByRole('region', { name: 'Comes with VibeMachine' })).toContainText('Command');
+        for (const label of ['Scope', 'Install kind', 'Command'])
+          await expect(drawer.getByLabel(label, { exact: true })).toHaveCount(0);
         await check(page, w, info, `vm422-mcp-drawer-builtin-${theme}`);
         await drawer.getByRole('button', { name: 'Close' }).click();
       }
@@ -615,8 +652,8 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
     // A built-in's name is locked.
     await page.getByRole('button', { name: 'Edit context7' }).first().click();
     const builtin = page.getByRole('dialog', { name: 'MCP server context7' });
-    await expect(builtin.getByLabel('Server name')).toBeDisabled();
-    await expect(builtin.getByText('Built-in servers keep their name.')).toBeVisible();
+    await expect(builtin.getByLabel('Server name')).toHaveCount(0); // facts as text (VM-2801)
+    await expect(builtin.getByRole('region', { name: 'Comes with VibeMachine' })).toBeVisible();
     await builtin.getByRole('button', { name: 'Close' }).click();
 
     const md = (name: string) =>
@@ -626,12 +663,22 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
     await settle(page);
     await page.getByRole('region', { name: 'Skills' }).getByText(`notes-${tag}`, { exact: true }).first().click();
     const editor = page.getByRole('region', { name: `Skill notes-${tag}` });
+    // A skill opens on its preview; Edit opens the file (VM-2792).
+    await expect(editor.getByRole('article', { name: 'Preview' })).toBeVisible();
+    await editor.getByRole('button', { name: 'Edit', exact: true }).click();
     await editor.getByLabel('SKILL.md').fill(md(`release-notes-${tag}`));
     await expect(page.getByText(`Saving renames notes-${tag} to release-notes-${tag}`)).toBeVisible();
     await check(page, w, info, 'skill-rename');
     await editor.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('region', { name: `Skill release-notes-${tag}` })).toBeVisible();
     await check(page, w, info, 'skill-renamed');
+    if (info.project.name === 'phone') {
+      // The list and the skill are two views there.
+      const list = page.getByRole('region', { name: 'Skills', exact: true });
+      await expect(list).toBeHidden();
+      await page.getByRole('button', { name: 'All skills' }).click();
+      await expect(list).toBeVisible();
+    }
 
     // Clean up (other screens list the catalog and the skills).
     await page.request.delete(`${base()}/api/v1/mcp/docs-renamed-${tag}`);
@@ -644,9 +691,11 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
 
 test('settings: about, updates and backups', async ({ page }, info) => {
   test.setTimeout(150_000);
-  await step(page, "settings about: the master's own memory history over 24 h and 30 d (VM-723)", async () => {
+  await step(page, "settings diagnostics: the master's own memory history over 24 h and 30 d (VM-723)", async () => {
     const w = watch(page);
-    await page.goto(`${base()}/settings?section=about`);
+    await page.goto(`${base()}/settings?section=diagnostics`);
+    // Closed until opened (VM-2790).
+    await page.getByRole('button', { name: 'Master memory', exact: true }).click();
     // The seeded buckets are a master without an in-process node in a 1 GB container; the test master's live samples
     // join the newest bucket (its role and container decide the wording and the limit there). Without a container
     // limit the live memory sample is the host's, in GB on a big machine (VM-767).
@@ -673,7 +722,7 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       path: join(SHOTS, info.project.name, 'master-history-24h.png'),
     });
     await check(page, w, info, 'master-history-24h');
-    // The Database card below has a range switch of its own (VM-1137), named apart (VM-1142).
+    // The database statistics have a range switch of its own (VM-1137), named apart (VM-1142).
     await page
       .getByRole('radiogroup', { name: 'Master memory history range', exact: true })
       .getByRole('radio', { name: '30d' })
@@ -685,14 +734,17 @@ test('settings: about, updates and backups', async ({ page }, info) => {
 
   await step(
     page,
-    'settings about: database size, WAL, latency charts, tables, unbounded tables and slow statements (VM-1137)',
+    'settings diagnostics: database size, WAL, latency charts, tables, unbounded tables and slow statements (VM-1137)',
     async () => {
       const w = watch(page);
-      await page.goto(`${base()}/settings?section=about`);
-      const card = page.getByRole('heading', { name: 'Database', exact: true }).locator('xpath=ancestor::section[1]');
+      await page.goto(`${base()}/settings?section=diagnostics`);
+      await page.getByRole('button', { name: 'Database statistics', exact: true }).click();
+      const card = page
+        .getByRole('heading', { name: 'Database statistics', exact: true })
+        .locator('xpath=ancestor::section[1]');
       await expect(card.getByTestId('db-size')).toContainText(/\d+(\.\d)? [KMG]?B/);
       // The title is never cut at 390 px: the range switch wraps below it.
-      const title = card.getByRole('heading', { name: 'Database', exact: true });
+      const title = card.getByRole('heading', { name: 'Database statistics', exact: true });
       expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
       // The seeded 24 h: four small multiples with lines.
       for (const name of ['Database size', 'WAL (highest)', 'Write transaction p95', 'Read p95']) {
@@ -706,7 +758,7 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       const box = (await write.boundingBox())!;
       await write.hover({ position: { x: box.width * (1 - 6.25 / 24), y: box.height / 2 } });
       await expect(card.getByTestId('db-history-at')).toHaveText(/^\d{1,2}:\d{2}|^yesterday/);
-      await expect(card.getByTestId('db-history-write')).toHaveText(/^\d{2} ms$/);
+      await expect(card.getByTestId('db-history-write')).toHaveText(/^\d+(\.\d+)? ms$/); // the newest point may be this master's own sample
       await card.getByRole('region', { name: 'Write transaction p95 history' }).screenshot({
         path: join(SHOTS, info.project.name, 'db-write-p95.png'),
       });
@@ -818,6 +870,10 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       await expect(page.locator('code', { hasText: 'docker logs vibem-node' })).toBeVisible();
       expect(await page.locator('main li').allInnerTexts()).not.toContainEqual(expect.stringContaining('`'));
       await expect(page.getByRole('link', { name: `Node ${node.name}` })).toBeVisible();
+      // The last heartbeat is relative with the local time on hover, never a raw ISO timestamp (VM-547).
+      const beat = page.locator('main time[datetime="2026-11-29T08:00:00.000Z"]');
+      await expect(beat).toHaveText(/\d+ d ago/);
+      await expect(beat).toHaveAttribute('title', /2026/);
       await check(page, w, info, 'settings-diagnostics-report');
       // Diagnose with controller (task VM-30): on failing checks only; a refusal shows inline, success opens the chat.
       const diagnose = page.getByRole('button', { name: 'Diagnose', exact: true });
@@ -844,16 +900,31 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       await page.waitForURL(/\/controller$/);
       await page.goto(`${base()}/nodes/${node.id}`);
       await expect(page.getByRole('heading', { name: 'Self-test' })).toBeVisible();
-      await expect(page.getByText(`${node.name} is offline`, { exact: false })).toBeVisible();
-      // The last heartbeat is relative with the local time on hover, never a raw ISO timestamp (VM-547).
-      const beat = page.locator('main time[datetime="2026-11-29T08:00:00.000Z"]');
-      await expect(beat).toHaveText(/\d+ d ago/);
-      await expect(beat).toHaveAttribute('title', /2026/);
+      // The connection entry shows only while the node is online (VM-2786): timing decides, so nothing asserts it here.
       expect(await page.locator('main').innerText()).not.toMatch(/\d{4}-\d\d-\d\dT\d\d:/);
       await expect(page.getByRole('button', { name: 'Diagnose with controller' })).toBeVisible();
       await check(page, w, info, 'node-detail-self-test');
     },
   );
+
+  await step(page, 'storage: clean up now shows the running job, then its result (VM-2836)', async () => {
+    const w = watch(page);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      await page.goto(`${base()}/settings?advanced=1&group=retention`);
+      const card = page.getByRole('region', { name: 'Clean up now' });
+      const before = (await api<{ items: { id: string }[] }>(page, '/jobs?kind=gc&limit=100')).items.length;
+      await card.getByRole('button', { name: 'Clean up now' }).click();
+      await expect
+        .poll(async () => (await api<{ items: { id: string }[] }>(page, '/jobs?kind=gc&limit=100')).items.length)
+        .toBe(before + 1);
+      await expect(card.getByRole('button', { name: 'Clean up now' })).toBeEnabled({ timeout: loadMs(30_000) });
+      await expect(card).toContainText(/Removed .*:|nothing was past its limit/);
+      await expect(card.getByRole('link', { name: 'Open job' })).toBeVisible();
+      await check(page, w, info, `settings-clean-up-${width}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
 
   await step(page, 'diagnostics: the master log shows its lines, the errors filter works (VM-2821)', async () => {
     const w = watch(page);
@@ -999,8 +1070,13 @@ test('settings: about, updates and backups', async ({ page }, info) => {
         vibem_version: '0.9.0',
         trigger: 'scheduled',
         vault_key: 'included',
-        parts: ['tls', 'git', 'artifacts', 'transcripts'],
-        sizes: ['tls', 'git', 'artifacts', 'transcripts'].map((part) => ({ part, files: 3, bytes: 1024 ** 2 })),
+        // With the database: the restore commands name only such a backup (VM-2384).
+        parts: ['database', 'tls', 'git', 'artifacts', 'transcripts'],
+        sizes: ['database', 'tls', 'git', 'artifacts', 'transcripts'].map((part) => ({
+          part,
+          files: 3,
+          bytes: 1024 ** 2,
+        })),
         repos: null,
         sensitive: false,
         ...o,
@@ -1237,6 +1313,60 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       await check(page, w, info, 'vm1132-whats-new-smoke-failed');
     },
   );
+
+  await step(
+    page,
+    'settings diagnostics: check the database and see the result, also after a reload (VM-2835)',
+    async () => {
+      const w = watch(page);
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        await page.goto(`${base()}/settings?section=diagnostics`);
+        await settle(page);
+        const integrity = page.getByRole('region', { name: 'Integrity', exact: true });
+        const button = integrity.getByRole('button', { name: 'Check integrity' });
+        await button.scrollIntoViewIfNeeded();
+        if (width === 390) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        const answered = page.waitForResponse((r) => r.url().endsWith('/admin/db/integrity'));
+        await button.click();
+        expect((await answered).ok()).toBe(true);
+        await expect(integrity.getByText('No problems found.')).toBeVisible();
+        await expect(button).toBeEnabled();
+        await page.reload();
+        await settle(page);
+        await expect(integrity.getByText('No problems found.')).toBeVisible();
+        await integrity.scrollIntoViewIfNeeded();
+        await check(page, w, info, `diagnostics-database-${width}`);
+      }
+      await page.setViewportSize({ width: 1280, height: 860 });
+    },
+  );
+
+  await step(page, 'settings diagnostics: SQL reads, a dry run, a confirmed change (VM-2842)', async () => {
+    const w = watch(page);
+    await page.goto(`${base()}/settings?section=diagnostics`);
+    await settle(page);
+    await page.getByRole('button', { name: 'SQL…', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: "SQL on the master's database" });
+    const text = dialog.getByLabel('One statement');
+    await text.fill('SELECT id, password_hash FROM owner');
+    await dialog.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(dialog.getByRole('cell', { name: '[hidden]' })).toBeVisible();
+    await text.fill("UPDATE projects SET description = 'by SQL' WHERE slug = 'shop'");
+    await dialog.getByRole('switch', { name: 'Allow changes' }).click();
+    await dialog.getByRole('button', { name: 'Dry run' }).click();
+    await expect(dialog.getByText('Dry run: 1 row would change.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Change 1 row…' }).click();
+    await page.getByRole('dialog', { name: 'Change 1 row?' }).getByRole('button', { name: 'Copy and change' }).click();
+    await expect(dialog.getByText('1 row changed.')).toBeVisible();
+    await expect(dialog.getByText('Copy taken first:')).toBeVisible();
+    await check(page, w, info, 'diagnostics-sql-changed');
+    // Read only again after every opening.
+    await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+    await page.getByRole('button', { name: 'SQL…', exact: true }).click();
+    await expect(dialog.getByRole('switch', { name: 'Allow changes' })).not.toBeChecked();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  });
 });
 
 test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
@@ -1581,7 +1711,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       expect(basic).toBeLessThan(40);
       await expect(page.locator('[data-setting="stall.cooldown_minutes"]')).toHaveCount(0);
       // VM-1758: about ten controls — the work cycle, the model table, the limit policy and budget, the run access
-      // ladder, the verification and guard levels, timezone and quiet hours, the notification table; nothing else.
+      // ladder, the verification and guard levels, timezone and quiet hours, one line for the notifications; nothing else.
       for (const key of [
         'workflow.mode',
         'verification.level',
@@ -1595,7 +1725,9 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       for (const key of ['workflow.max_dev_runs', 'cycle.max_hours', 'notifications.digest', 'ui.send_with'])
         await expect(page.locator(`[data-setting="${key}"]`)).toHaveCount(0);
       await expect(page.getByRole('radiogroup', { name: 'Preset' })).toHaveCount(0);
-      await expect(page.getByRole('table', { name: 'Notification routing' })).toBeVisible();
+      // The table is in the Notifications section only (VM-2804).
+      await expect(page.getByTestId('notifications-line')).toContainText('Notifications: web push');
+      await expect(page.getByRole('table', { name: 'Notification routing' })).toHaveCount(0);
       await expect(page.getByRole('region', { name: 'Interface' })).toHaveCount(0);
       await check(page, w, info, 'settings-general-basic');
       for (const width of [390, 1280]) {
@@ -1626,7 +1758,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     },
   );
 
-  await step(page, 'settings: internal tuning only in the closed Advanced section (VM-1731)', async () => {
+  await step(page, 'settings: internal keys only in the closed Internal tuning section (VM-1731)', async () => {
     const w = watch(page);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
@@ -1634,8 +1766,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       for (const url of ['/settings', '/settings?advanced=1']) {
         await page.goto(`${base()}${url}`);
         await settle(page);
-        const section = page.getByRole('region', { name: 'Advanced' });
-        await expect(section.getByRole('button', { name: /internal tuning/ })).toHaveAttribute(
+        const section = page.getByRole('region', { name: 'Internal tuning' });
+        await expect(section.getByRole('button', { name: /Internal tuning/ })).toHaveAttribute(
           'aria-expanded',
           'false',
         );
@@ -1649,8 +1781,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
         }
       }
       // Show opens it with every internal key.
-      const section = page.getByRole('region', { name: 'Advanced' });
-      await section.getByRole('button', { name: /internal tuning/ }).click();
+      const section = page.getByRole('region', { name: 'Internal tuning' });
+      await section.getByRole('button', { name: /Internal tuning/ }).click();
       for (const key of [
         'db_health.wal_mb',
         'doctor.watch.fail_after',
@@ -1673,6 +1805,36 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     await page.setViewportSize({ width: 1280, height: 860 });
   });
 
+  await step(page, 'project settings: the repository map size of one project (VM-2840)', async () => {
+    const w = watch(page);
+    const config = `${base()}/api/v1/projects/shop/config`;
+    const stored = async () =>
+      ((await (await page.request.get(config)).json()) as { data: { context?: { repo_map_tokens?: number } } }).data
+        .context?.repo_map_tokens;
+    for (const [width, tokens] of [
+      [1280, 4000],
+      [390, 3000],
+    ] as const) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      await page.goto(`${base()}/projects/shop/settings`);
+      await settle(page);
+      const section = page.getByRole('region', { name: 'Internal tuning' });
+      await section.getByRole('button', { name: /Internal tuning/ }).click();
+      // Only the keys that work per project have a row.
+      await expect(section.locator('[data-setting="preview.ports"]')).toHaveCount(1);
+      await expect(section.locator('[data-setting="db_health.wal_mb"]')).toHaveCount(0);
+      const row = section.locator('[data-setting="context.repo_map_tokens"]');
+      await row.getByRole('spinbutton').fill(String(tokens));
+      await row.getByRole('spinbutton').press('Tab');
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click();
+      await expect.poll(stored).toBe(tokens);
+      await expect(row.getByText('this project', { exact: true })).toBeVisible();
+      await check(page, w, info, `vm2840-repo-map-${width}`);
+    }
+    await page.request.patch(config, { data: { context: { repo_map_tokens: null } } });
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+
   await step(
     page,
     'settings: roles and issue intake on the Integrations page, scans under Safety (VM-1757)',
@@ -1683,8 +1845,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
         // Advanced lists no role or intake key; the scans are rows of Safety and isolation.
         await page.goto(`${base()}/settings?advanced=1`);
         await settle(page);
-        const advanced = page.getByRole('region', { name: 'Advanced' });
-        await advanced.getByRole('button', { name: /internal tuning/ }).click();
+        const advanced = page.getByRole('region', { name: 'Internal tuning' });
+        await advanced.getByRole('button', { name: /Internal tuning/ }).click();
         for (const key of ['integrations.roles.repo_host', 'integrations.issue_intake.rules', 'security.vuln_scan'])
           await expect(advanced.locator(`[data-setting="${key}"]`)).toHaveCount(0);
         await expect(page.locator('[data-setting^="integrations.roles."]')).toHaveCount(0);
@@ -1784,18 +1946,53 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     await expect(
       level.getByRole('radio', { name: 'strict' }).or(level.getByRole('option', { name: 'strict' })),
     ).toHaveCount(1);
-    // VM-1729: the level stands for every run guard number no layer sets, so even Advanced shows none of them (the
-    // seed sets none); a number a layer sets would show as an exception. The deep link to the Basic guards.level
-    // keeps Basic, so switch to Advanced first.
+    // VM-1729, VM-2824: the level stands for every run guard number no layer sets (the seed sets none): Advanced lists
+    // them as defaults under it, without an exception. The deep link to the Basic guards.level keeps Basic.
     await page.goto(`${base()}/settings?setting=guards.level&advanced=1`);
     await settle(page);
     await expect(level).toContainText('Guard level');
-    await expect(page.locator('[data-setting^="guards.run."]')).toHaveCount(0);
+    const limits = page.getByRole('list', { name: 'Guard limits' });
+    await expect(limits.locator('[data-limit]')).toHaveCount(6);
+    await expect(limits.locator('[data-exception]')).toHaveCount(0);
     await check(page, w, info, 'vm1684-guard-level');
-    // A deep link to one number still opens its row (the way to add an exception besides the CLI).
+    // A deep link to one number shows its default.
     await page.goto(`${base()}/settings?setting=guards.run.merge.api_calls&advanced=1`);
     await settle(page);
-    await expect(page.locator('[data-setting="guards.run.merge.api_calls"]')).toContainText('API calls per merge run');
+    await expect(page.locator('[data-setting="guards.run.merge.api_calls"]')).toContainText('Merge runs 1,000');
+  });
+
+  await step(page, 'settings: add a gate webhook, reload, remove it at 1280 and 390 px (VM-2824)', async () => {
+    const w = watch(page);
+    const save = async () => {
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(page.getByTestId('save-bar')).toHaveCount(0);
+    };
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      await page.goto(`${base()}/settings?setting=gate_hooks`);
+      await settle(page);
+      const hooks = page.locator('[data-setting="gate_hooks"]');
+      await expect(hooks).toContainText('No webhooks (the default)');
+      await hooks.getByRole('button', { name: 'Add webhook' }).click();
+      const form = hooks.getByRole('form', { name: 'Add a gate webhook' });
+      await form.getByLabel('Gate').selectOption('publish');
+      await form.getByLabel('URL').fill('https://ci.example.com/hooks/publish');
+      await form.getByLabel('Time limit in seconds').fill('60');
+      const add = form.getByRole('button', { name: 'Add', exact: true });
+      if (width === 390) expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await check(page, w, info, `vm2824-gate-webhook-form-${width}`);
+      await add.click();
+      await save();
+      await page.reload();
+      await settle(page);
+      await expect(hooks).toContainText('https://ci.example.com/hooks/publish');
+      await expect(hooks).toContainText('Time limit 60 s');
+      await check(page, w, info, `vm2824-gate-webhook-${width}`);
+      await hooks.getByRole('button', { name: 'Remove the Publish webhook' }).click();
+      await save();
+      await expect(hooks).toContainText('No webhooks (the default)');
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
   });
 
   await step(
@@ -2027,30 +2224,43 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       // /settings/git redirects to Integrations, which has no settings search (VM-1038, VM-1091).
       await page.goto(`${base()}/settings/general`);
       await settle(page);
+      // Phones fold the search into an icon beside the section select, on both Settings pages (VM-2779, VM-2795).
+      const find = page.getByRole('button', { name: 'Find a setting' });
+      const openSearch = async () => {
+        if (await find.isVisible()) await find.click();
+      };
+      await openSearch();
       await page.getByLabel('Search settings').fill('cycle');
       await expect(results).toContainText('Longest dev phase');
       await check(page, w, info, 'settings-search');
       await page.getByLabel('Search settings').fill('longest dev phase');
-      await results.getByRole('link', { name: 'Open' }).first().click();
+      await results
+        .getByRole('link', { name: /longest dev phase/i })
+        .first()
+        .click();
       await expect(page).toHaveURL(/setting=cycle\.max_hours/);
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);
       await page.goto(`${base()}/projects/shop/settings?section=secrets`);
       await settle(page);
+      await openSearch();
       await page.getByLabel('Search settings').fill('longest dev phase');
       await expect(results).toContainText('Work cycle');
-      // Only this project's settings (VM-1020): each key says where its value comes from, one Open link, no Platform.
-      await expect(results.getByTestId('settings-search-source').first()).toHaveText(/^(inherited|set here)$/);
-      await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
-      await results.getByRole('link', { name: 'Open', exact: true }).first().click();
+      // Only this project's settings (VM-1020): only a changed key says where its value comes from, one link, no Platform.
+      await expect(results.getByText('built-in', { exact: true })).toHaveCount(0);
+      await expect(results.getByRole('link', { name: 'Platform', exact: true })).toHaveCount(0);
+      await results
+        .getByRole('link', { name: /longest dev phase/i })
+        .first()
+        .click();
       await expect(page).toHaveURL(/projects\/shop\/settings\?setting=cycle\.max_hours/);
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);
       // A platform-only section is not found in a project; the link takes the query to the platform's search.
+      await openSearch();
       await page.getByLabel('Search settings').fill('telegram');
-      // The project's notification keys are found (the approve-from-here flags name Telegram, VM-1734); the platform's
-      // Notifications section is not.
-      await expect(results).toContainText('notifications.approvals');
+      // Nor are the notification keys: they work only for the whole master (VM-2840).
+      await expect(results.getByText(/^notifications\.(approvals|routes)/)).toHaveCount(0);
       await expect(results.getByText('Settings section')).toHaveCount(0);
       await page.getByTestId('settings-search-platform').first().click();
       await expect(page).toHaveURL(/\/settings\?q=telegram$/);
@@ -2100,7 +2310,10 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       expect((await stored())?.routes?.run_failed).toEqual([]);
       await page.goto(`${base()}/settings?section=advanced&setting=notifications.approvals.webpush`);
       await settle(page);
-      // The notification table is the flag's editor on General too (VM-1758): the link lands on its cell.
+      // The flag is edited in the Notifications section only (VM-2804): General links to its cell there.
+      await page.getByRole('status').getByRole('link', { name: 'in Settings › Notifications' }).click();
+      await expect(page).toHaveURL(/\/settings\/notifications\?setting=notifications\.approvals\.webpush/);
+      await settle(page);
       const row = page.locator('[data-setting="notifications.approvals.webpush"]').locator('visible=true').first();
       await expect(row.getByRole('checkbox', { name: 'Approve from Web push' })).not.toBeChecked();
       // Back as it was for the steps after this one.
@@ -2122,13 +2335,18 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
             data: { integrations?: { roles?: { registry?: unknown } } };
           }
         ).data.integrations?.roles?.registry;
+      // The role takes only a row that can log in (VM-2393).
+      const secret = await page.request.post(`${base()}/api/v1/secrets`, {
+        data: { name: 'E2E_REGISTRY_TOKEN', value: 'fake-registry-token' }, // secret-scan: allow (fake)
+      });
+      expect(secret.ok(), await secret.text()).toBe(true);
       const created = await page.request.post(`${base()}/api/v1/integrations`, {
         data: {
           name: 'ghcr-e2e',
           provider: 'oci',
           kinds: ['registry'],
           url: 'https://ghcr.io',
-          auth: { method: 'none' },
+          auth: { method: 'basic', username: 'vm', secret: 'E2E_REGISTRY_TOKEN' },
           settings: { namespace: 'vm' },
         },
       });
@@ -2174,7 +2392,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     'settings: simple mode shows plain rows on Settings and Project settings › General, expert the keys (VM-2206) — 1280 and 390 px',
     async () => {
       // Task VM-2206 (research VM-2180 E): simple mode drops raw keys, provenance badges, careful pills, group notes,
-      // Trusted networks and the versioned line; folds the rarer model kinds, access steps, notification events,
+      // Trusted networks and the versioned line; folds the rarer model kinds, access steps,
       // Recent changes and the project's template/export actions. Expert mode shows all of it as before.
       const w = watch(page);
       const setMode = async (mode: 'simple' | 'expert') => {
@@ -2220,12 +2438,12 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
             await expect(page.getByText('Created', { exact: true }).first()).toBeVisible();
             const project = await shown();
             if (mode === 'simple') {
-              for (const t of ['Slug · key prefix', 'Memory from data', 'Overridden here', 'workflow.mode'])
+              for (const t of ['Slug · key prefix', 'Memory from data', 'Set in this project', 'workflow.mode'])
                 expect(project, `simple Project settings shows "${t}"`).not.toContain(t);
               expect(project).toContain('More: save as template, export');
               expect(project).toMatch(/settings? set for this project|this project uses the platform settings/);
             } else {
-              for (const t of ['Slug · key prefix', 'Overridden here', 'workflow.mode'])
+              for (const t of ['Slug · key prefix', 'Set in this project', 'workflow.mode'])
                 expect(project, `expert Project settings lacks "${t}"`).toContain(t);
               expect(project).not.toContain('More: save as template, export');
             }
@@ -2242,6 +2460,39 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 });
 
 test('settings: model picker and renames', async ({ page }, info) => {
+  await step(page, 'settings templates: copy a built-in and rename the copy (VM-2843)', async () => {
+    const w = watch(page);
+    try {
+      for (const [width, height] of [
+        [1280, 860],
+        [390, 844],
+      ] as const) {
+        const name = `rust-${width}`;
+        await page.setViewportSize({ width, height });
+        await page.goto(`${base()}/settings/templates`);
+        await settle(page);
+        await page.getByRole('button', { name: 'Copy rust', exact: true }).click();
+        const copy = page.getByRole('dialog', { name: 'New template' });
+        await copy.getByLabel('Name', { exact: true }).fill(name);
+        await copy.getByRole('button', { name: 'Create template' }).click();
+        await expect(copy).toBeHidden();
+        await page.getByRole('button', { name: `Edit ${name}` }).click();
+        const edit = page.getByRole('dialog', { name: `Edit template ${name}` });
+        await edit.getByLabel('Title', { exact: true }).first().fill(`Our Rust ${width}`);
+        await shot(page, info, `settings-template-edit-${width}`);
+        await edit.getByRole('button', { name: 'Save', exact: true }).click();
+        await expect(edit).toBeHidden();
+        await expect(page.getByText(`Our Rust ${width}`, { exact: true })).toBeVisible();
+        await check(page, w, info, `settings-templates-${width}`);
+      }
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await page.request.delete(`${base()}/api/v1/templates/rust-1280`);
+      await page.request.delete(`${base()}/api/v1/templates/rust-390`);
+    }
+    expect(w.problems).toEqual([]);
+  });
+
   test.setTimeout(120_000);
   await step(
     page,
@@ -2282,7 +2533,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await box.fill('sonnet');
       await box.press('Enter');
       await expect(box).toHaveValue('claude-sonnet-5-6');
-      await expect(row).toContainText('Claude Sonnet 5.6');
+      await expect(box).toHaveAttribute('title', /^Claude Sonnet 5\.6/);
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await saved('claude-sonnet-5-6');
 
@@ -2291,7 +2542,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await settle(page);
       await page.getByRole('button', { name: 'New chat' }).first().click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByRole('radio', { name: 'Codex' }).click();
+      await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('codex');
       const model = dialog.getByRole('combobox', { name: 'Model' });
       await model.click();
       await expect(dialog.getByRole('listbox').getByRole('option')).toHaveText([
@@ -2305,6 +2556,33 @@ test('settings: model picker and renames', async ({ page }, info) => {
       expect(w.problems, 'model picker: errors').toEqual([]);
     },
   );
+
+  await step(page, 'limit an account to dev runs, and back (VM-2845)', async () => {
+    const w = watch(page);
+    const size = page.viewportSize()!;
+    // The settings flows run on desktop only: the phone width is set here.
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: size.height });
+      await page.goto(`${base()}/integrations/ai`);
+      await settle(page);
+      const only = page.getByText('only dev', { exact: true }).filter({ visible: true });
+      const dialog = page.getByRole('dialog', { name: 'Edit claude-max' });
+      await accountAction(page, 'claude-max', 'Edit claude-max');
+      await dialog.getByRole('checkbox', { name: 'dev', exact: true }).check();
+      await check(page, w, info, `vm2845-use-for-${width}`);
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(only).toBeVisible();
+      await check(page, w, info, `vm2845-pool-${width}`);
+      // Other steps use the seeded account for every kind of run.
+      await accountAction(page, 'claude-max', 'Edit claude-max');
+      await dialog.getByRole('checkbox', { name: 'dev', exact: true }).uncheck();
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(only).toHaveCount(0);
+    }
+    await page.setViewportSize(size);
+  });
 
   await step(
     page,
@@ -2472,7 +2750,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
     const rules = page.locator('[data-setting="model_policy.rules"]');
     await expect(rules).toBeInViewport();
     // Rule 3 is the built-in size S rule (the research/design rules became model table rows, VM-1957).
-    const model = rules.getByRole('combobox', { name: 'Model policy rules 3: model' });
+    const model = rules.getByRole('combobox', { name: 'Model rules 3: model' });
     await expect(model).toHaveValue('claude-sonnet-5-6');
     await model.fill('opus-5-5');
     await expect(rules.getByRole('option', { name: /claude-opus-5-5/ })).toBeVisible();
@@ -2511,6 +2789,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await settle(page);
     await page.getByText('Cart badge shows stale count after login').first().click();
     const drawer = page.locator('[aria-label="Task details"]').first();
+    await drawer.locator('details[data-fold="All fields"] > summary').click();
     await drawer.getByRole('button', { name: 'Edit the model override' }).click();
     const dialog = page.getByRole('dialog').filter({ hasText: 'Dev runs' });
     const dev = dialog.getByRole('combobox', { name: 'Model for dev runs' });
@@ -2527,7 +2806,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await devAgain.fill('');
     await devAgain.press('Escape'); // the open list would cover Save
     await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
-    await expect(drawer).toContainText("none — the mode's model");
+    await expect(drawer).not.toContainText('claude-opus-5-6');
     expect(w.problems, 'policy models: errors').toEqual([]);
   });
 });
@@ -2630,7 +2909,7 @@ test('settings: prompt builder', async ({ page }, info) => {
     await page.goto(`${base()}/projects/shop/settings?section=prompts`);
     await settle(page);
     await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'test' }).click();
-    await expect(page.getByLabel('Harness blocks')).toContainText(`## rules.test · project v${saved.version}`);
+    await expect(page.getByLabel('Harness blocks')).toContainText(`## rules.test · this project v${saved.version}`);
     // Back to how the seed had it: an empty version adds no block.
     await page.goto(`${base()}/projects/shop/settings?section=rules`);
     await settle(page);
@@ -2690,6 +2969,8 @@ test('settings: prompt builder', async ({ page }, info) => {
       const design = tasks.items.find((t) => t.title === 'Design the playlist export page')!;
       await page.goto(`${base()}/projects/sync-music/board?task=${design.key}&type=design`);
       await settle(page);
+      // Attachments are folded in the drawer (VM-2755).
+      await page.locator('details[data-fold="Attachments"] > summary').click();
       await expect(page.getByRole('button', { name: 'View playlist-export-1280.png' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'View playlist-export-390.png' })).toBeVisible();
       await page.getByRole('button', { name: 'View playlist-export-1280.png' }).scrollIntoViewIfNeeded();

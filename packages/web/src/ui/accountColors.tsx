@@ -4,7 +4,20 @@
  * colour keeps ≥ 3:1 on the light and the dark surfaces (as a dot or bar) and carries black or white text at ≥ 4.5:1
  * (as a chip background). Shown beside the account's name, never alone.
  */
-import type { CSSProperties, KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { useBackCloses } from './backClose.js';
+import { popoverPlace } from './TaskRef.js';
 
 export const ACCOUNT_PALETTE: readonly string[] = [
   '#C64C8D',
@@ -189,5 +202,138 @@ export function AccountColorPicker({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * The account's colour as one square with "Change" (VM-2802): the 64 swatches open in a popover. Arrow keys try colours
+ * with it open; a click, Enter, Escape, Back or a press beside it closes it.
+ */
+export function AccountColorField({
+  value,
+  onChange,
+  usedBy,
+}: {
+  value: number;
+  onChange: (index: number) => void;
+  usedBy?: ReadonlyMap<number, readonly string[]>;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const close = useCallback((refocus: boolean) => {
+    setOpen(false);
+    if (refocus) button.current?.focus();
+  }, []);
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-label={`Change colour (now ${value})`}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex h-9 shrink-0 items-center gap-2 rounded-md border border-bd bg-s2 px-2.5 text-[13px] text-tx hover:bg-s3 max-md:h-11"
+      >
+        <span
+          aria-hidden="true"
+          data-account-color={value}
+          className="size-4 rounded"
+          style={{ background: accountColor(value) }}
+        />
+        Change
+      </button>
+      {open ? (
+        <ColorPopover id={id} anchor={button} value={value} onChange={onChange} usedBy={usedBy} onClose={close} />
+      ) : null}
+    </>
+  );
+}
+
+const POPOVER_WIDTH = 320;
+
+function ColorPopover({
+  id,
+  anchor,
+  value,
+  onChange,
+  usedBy,
+  onClose,
+}: {
+  id: string;
+  anchor: RefObject<HTMLButtonElement | null>;
+  value: number;
+  onChange: (index: number) => void;
+  usedBy: ReadonlyMap<number, readonly string[]> | undefined;
+  /** `refocus`: the focus goes back to the button. */
+  onClose: (refocus: boolean) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  useBackCloses(true, () => onClose(true));
+  useLayoutEffect(() => {
+    const update = () => {
+      const a = anchor.current?.getBoundingClientRect();
+      const height = box.current?.offsetHeight;
+      if (!a || height === undefined) return;
+      const { left, top } = popoverPlace(
+        a,
+        { width: POPOVER_WIDTH, height },
+        { width: innerWidth, height: innerHeight },
+      );
+      // A low window (a phone in landscape) has room neither below nor above: over the button then.
+      setPlace({ left, top: Math.max(8, Math.min(top, innerHeight - 8 - height)) });
+    };
+    update();
+    box.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+    addEventListener('resize', update);
+    addEventListener('scroll', update, true);
+    return () => {
+      removeEventListener('resize', update);
+      removeEventListener('scroll', update, true);
+    };
+  }, [anchor]);
+  useEffect(() => {
+    // Capture phase: Escape closes only the popover, not the dialog around it.
+    const key = (e: globalThis.KeyboardEvent) => {
+      // Tab goes on from the button, as if the popover stood right behind it.
+      if (e.key === 'Tab') onClose(true);
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      onClose(true);
+    };
+    const outside = (e: Event) => {
+      const t = e.target as Node;
+      if (!box.current?.contains(t) && !anchor.current?.contains(t)) onClose(false);
+    };
+    addEventListener('keydown', key, true);
+    addEventListener('pointerdown', outside);
+    addEventListener('focusin', outside);
+    return () => {
+      removeEventListener('keydown', key, true);
+      removeEventListener('pointerdown', outside);
+      removeEventListener('focusin', outside);
+    };
+  }, [anchor, onClose]);
+  // Inside the dialog (everything outside a modal is inert), but not in its scrolling body, which would cut it off.
+  const host = anchor.current?.closest('[role="dialog"]') ?? document.body;
+  return createPortal(
+    <div
+      ref={box}
+      id={id}
+      role="group"
+      aria-label="Account colours"
+      onClick={(e) => {
+        if ((e.target as Element).closest('[role="radio"]')) onClose(true);
+      }}
+      style={{ width: POPOVER_WIDTH, left: place?.left ?? -9999, top: place?.top ?? 0 }}
+      className="fixed z-50 flex max-h-[calc(100dvh-16px)] flex-col gap-2 overflow-y-auto rounded-lg border border-bd bg-s1 p-3 text-[12px] text-tx3 shadow-xl"
+    >
+      <AccountColorPicker value={value} onChange={onChange} {...(usedBy ? { usedBy } : {})} />
+      <p>Shown beside the name on runs, limits and usage. A dot marks colours other accounts use.</p>
+    </div>,
+    host,
   );
 }

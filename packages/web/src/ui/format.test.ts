@@ -7,9 +7,16 @@ import {
   plural,
   readableSummary,
   sameDay,
+  shortDay,
   shortId,
   splitIds,
 } from './format.js';
+
+it('shortDay names the year only when it is another one (VM-2692)', () => {
+  const now = new Date(2026, 11, 24, 12).getTime();
+  expect(shortDay(new Date(2026, 11, 2, 9).toISOString(), now)).toBe('2 Dec');
+  expect(shortDay(new Date(2025, 11, 2, 9).toISOString(), now)).toBe('2 Dec 2025');
+});
 
 describe('readableSummary (task 342)', () => {
   it('turns ISO timestamps into a local day and clock time', () => {

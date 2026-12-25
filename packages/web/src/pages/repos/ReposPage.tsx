@@ -12,17 +12,19 @@ import {
   type GitAccountReissue,
   type GitWebhookInstallResult,
   type Project,
+  type ProjectIntegrations,
   type Repo,
   type Secret,
   type SecretInput,
 } from '@vibem/shared';
+import { isSshRemoteUrl } from '@vibem/shared/light';
 import { ChevronDown, ChevronRight, Copy, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { ApiError, api, errorField, errorMessage } from '../../lib/api.js';
+import { api, errorMessage, ApiError, errorField } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { ErrorLine, Pill, Card, CardHeader, EmptyState, Note, QueryLoadError } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
@@ -31,18 +33,33 @@ import { repoNameFromUrl } from '../FirstProjectFields.js';
 import { RepoAccess } from './RepoAccess.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
 import {
+  DEFAULT_RUN_BRANCH,
+  hasCredential,
   integrationBlock,
+  issueSyncBlock,
+  pushRuleProblems,
+  remoteHint,
+  remoteProblem,
   repoBody,
+  repoDefaults,
   repoForm,
   repoHosting,
   REPO_ROLE_HINT,
   WEBHOOK_KINDS,
   WEBHOOK_PING_WAIT_S,
   webhookPingText,
+  type PushRuleField,
   type RepoForm,
+  withRemote,
 } from './model.js';
+import { CiSection } from './Ci.js';
 import { ReviewsCard } from './Reviews.js';
+import { BlockingRuleNote, BranchRules } from './BranchRules.js';
+import { projectRolesKey } from '../integrations/model.js';
+import { MoveProvider } from './MoveProvider.js';
 import { MirrorsSection } from './Mirrors.js';
+import { PushRules } from './PushRules.js';
+import { ExpertOnly } from '../../ui/simple.js';
 import { useMe } from '../../auth/AuthGate.js';
 
 export const reposKey = (projectId: string) => ['repos', 'list', projectId] as const;
@@ -89,7 +106,11 @@ function ProviderLine({ project }: { project: Project }) {
   const g = useProjectGitProvider(project);
   if (!g) return null;
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2" aria-label="Git provider">
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2"
+      aria-label="Git provider"
+      role="group"
+    >
       <span className="text-tx3">provider</span>
       <span className="font-semibold text-tx">{GIT_KIND_LABEL[g.kind] ?? g.kind}</span>
       {g.name && g.name !== g.kind ? <span className="font-mono text-tx3">{g.name}</span> : null}
@@ -103,7 +124,10 @@ function ProviderLine({ project }: { project: Project }) {
       <Link to="/integrations/git" className="text-blue hover:underline">
         Integrations › Git
       </Link>
-    </p>
+      <ExpertOnly>
+        <MoveProvider project={project} />
+      </ExpertOnly>
+    </div>
   );
 }
 
@@ -218,7 +242,7 @@ function WebhooksLine({ project }: { project: Project }) {
   });
   if (!g || !WEBHOOK_KINDS.has(g.kind)) return null;
   const r = install.data;
-  const ping = r ? webhookPingText(r.ping, r.url) : null;
+  const ping = r ? webhookPingText(r, g.kind) : null;
   const baseErr = base.trim() && !/^https?:\/\/[^\s/@]+(?:\/[^\s@]*)?$/.test(base.trim()) ? 'An http(s) URL.' : null;
   return (
     <div className="flex min-w-0 flex-col gap-1.5 text-[12px] text-tx2" aria-label="Webhooks">
@@ -345,7 +369,7 @@ export function ReposPage({ project }: { project: Project }) {
         </div>
       ) : null}
       {q.error ? (
-        <Note tone="red">{errorMessage(q.error)}</Note>
+        <QueryLoadError what="the repositories" q={q} />
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : repos.length === 0 ? (
@@ -373,11 +397,13 @@ export function ReposPage({ project }: { project: Project }) {
           </ul>
         </Card>
       )}
-      <DeployKeyCard project={project} usesSsh={repos.some((r) => isSsh(r.remote))} />
+      <ExpertOnly>{q.data ? <CiSection project={project} repos={repos} /> : null}</ExpertOnly>
+      <DeployKeyCard project={project} usesSsh={repos.some((r) => isSshRemoteUrl(r.remote))} />
       {editing ? (
         <RepoDialog
           project={project}
           repo={editing.repo}
+          workspace={repos.find((r) => r.role === 'workspace')}
           onClose={(saved) => {
             setEditing(null);
             setWarned(saved?.warnings?.length ? saved : null);
@@ -438,10 +464,6 @@ export function ownedRepoSecrets(repo: Repo, slug: string, secrets: readonly Sec
   });
 }
 
-function isSsh(remote: string): boolean {
-  return /^ssh:\/\//i.test(remote) || /^[^/@\s]+@[^:\s]+:/.test(remote);
-}
-
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-2 text-[13px]">
@@ -475,86 +497,117 @@ function RepoRow({
   const owner = useMe().data?.scope === 'owner';
   const integration = r.role === 'reference' || r.readonly ? null : INTEGRATION_LABELS[r.integration];
   const mirrors = `${r.mirrors.length ? r.mirrors.length : 'no'} mirror${r.mirrors.length === 1 ? '' : 's'}`;
+  const branches = r.default_branch === r.merge_to ? r.merge_to : `${r.default_branch} → ${r.merge_to}`;
   return (
     <li className="flex min-w-0 flex-col" aria-label={`Repo ${r.name}`}>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px] max-md:grid-cols-[minmax(0,1fr)_auto] max-md:px-3">
-        {/* A long name wraps and the pills follow it, never cutting it (VM-711). */}
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="min-w-0 font-semibold [overflow-wrap:anywhere]" title={r.name}>
-            {r.name}
-          </span>
-          <Pill tone={ROLE_TONE[r.role]}>{r.role}</Pill>
-          {r.readonly ? <Pill tone="tx3">read-only</Pill> : null}
-          <Pill tone={hosting.generic ? 'tx2' : 'teal'} title={hosting.features}>
-            {hosting.label}
-          </Pill>
-        </span>
-        <span className="min-w-0 max-md:col-start-1 max-md:row-start-2">
-          {r.remote ? (
-            <span className={`${mono} block text-tx [overflow-wrap:anywhere]`} title={r.remote}>
-              <UrlText url={r.remote} />
+      {/* Stacked by the width of the list, not of the window: beside the settings menu it is narrow on a tablet (VM-2793).
+          Not on the whole card: a container traps the fixed mirror dialogs of an open row in older browsers. */}
+      <div className="@container min-w-0">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px] max-md:px-3 @min-[640px]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.1fr)_auto]">
+          {/* A long name wraps and the pills follow it, never cutting it (VM-711). */}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="min-w-0 font-semibold [overflow-wrap:anywhere]" title={r.name}>
+              {r.name}
             </span>
-          ) : (
-            <span className="text-[12px] text-tx3">none (local only)</span>
-          )}
-        </span>
-        <span className="flex min-w-0 flex-col text-[12px] text-tx2 max-md:col-start-1 max-md:row-start-3">
-          <span className={mono}>{`${r.default_branch} → ${r.merge_to} · path ${r.path}`}</span>
-          <span className="text-tx3">{[integration, mirrors].filter(Boolean).join(' · ')}</span>
-        </span>
-        <span className="flex shrink-0 items-center justify-end gap-1 max-md:col-start-2 max-md:row-start-1">
-          <Button label={`Edit ${r.name}`} onClick={onEdit}>
-            <Pencil size={13} aria-hidden="true" />
-          </Button>
-          {/* The master refuses to remove the workspace repo (a project has exactly one, task VM-411). */}
-          {r.role === 'workspace' ? null : (
-            <Button kind="danger" label={`Remove ${r.name}`} onClick={onRemove}>
-              <Trash2 size={13} aria-hidden="true" />
+            <Pill tone={ROLE_TONE[r.role]}>{r.role}</Pill>
+            {r.readonly ? <Pill tone="tx3">read-only</Pill> : null}
+            {hosting.generic ? null : (
+              <Pill tone="teal" title={hosting.features}>
+                {hosting.label}
+              </Pill>
+            )}
+          </span>
+          <span className="min-w-0 @max-[640px]:col-span-2 @max-[640px]:row-start-2">
+            {r.remote ? (
+              <span
+                className={`${mono} block text-tx [overflow-wrap:anywhere] @max-[640px]:truncate @max-[640px]:[&>span]:inline`}
+                title={r.remote}
+              >
+                <UrlText url={r.remote} />
+              </span>
+            ) : (
+              <span className="text-[12px] text-tx3">none (local only)</span>
+            )}
+          </span>
+          <span className="flex min-w-0 flex-col text-[12px] text-tx2 @max-[640px]:col-span-2 @max-[640px]:row-start-3">
+            <span className={`${mono} [overflow-wrap:anywhere]`}>
+              {r.path === r.name ? branches : `${branches} · path ${r.path}`}
+            </span>
+            <span className="text-tx3">{[integration, mirrors].filter(Boolean).join(' · ')}</span>
+          </span>
+          <span className="flex shrink-0 items-center justify-end gap-1 @max-[640px]:col-start-2 @max-[640px]:row-start-1">
+            <Button label={`Edit ${r.name}`} onClick={onEdit}>
+              <Pencil size={13} aria-hidden="true" />
             </Button>
-          )}
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={`repo-${r.id}`}
-            aria-label={`Details of ${r.name}`}
-            title="Run branches, credential, push rules, integration, mirrors"
-            onClick={onToggle}
-            className="inline-flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-          >
-            {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
-          </button>
-        </span>
+            {/* The master refuses to remove the workspace repo (a project has exactly one, task VM-411). */}
+            {r.role === 'workspace' ? null : (
+              <Button kind="danger" label={`Remove ${r.name}`} onClick={onRemove}>
+                <Trash2 size={13} aria-hidden="true" />
+              </Button>
+            )}
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={`repo-${r.id}`}
+              aria-label={`Details of ${r.name}`}
+              title="Run branches, credential, push rules, integration, mirrors"
+              onClick={onToggle}
+              className="inline-flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+            >
+              {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
+            </button>
+          </span>
+        </div>
       </div>
       {open ? (
         <div id={`repo-${r.id}`} className="flex min-w-0 flex-col border-t border-bd bg-s2/40">
-          <dl className="flex flex-col gap-1.5 px-4 py-3">
-            <Field label="Run branches">
-              <span className={mono}>{r.agent_branch_pattern}</span>
-            </Field>
-            {r.credential ? (
-              <Field label="Credential">
-                <Pill tone="yellow" mono wrap>
-                  {r.credential}
-                </Pill>
+          <div className="@container">
+            <dl className="flex flex-col gap-1.5 px-4 py-3">
+              {/* The stacked row cuts a long address to one line; here it is whole. */}
+              {r.remote ? (
+                <div className="@min-[640px]:hidden">
+                  <Field label="Address">
+                    <span className={`${mono} [overflow-wrap:anywhere]`}>
+                      <UrlText url={r.remote} />
+                    </span>
+                  </Field>
+                </div>
+              ) : null}
+              {hosting.generic ? (
+                <Field label="Hosting">
+                  <Pill tone="tx2">{hosting.label}</Pill>
+                  <span className="mt-0.5 block text-[12px] text-tx3">{hosting.features}</span>
+                </Field>
+              ) : null}
+              <Field label="Run branches">
+                <span className={mono}>{r.agent_branch_pattern}</span>
               </Field>
-            ) : null}
-            {r.push_allow.length || r.push_deny.length ? (
-              <Field label="Push">
-                <span className={mono}>
-                  {[
-                    r.push_allow.length ? `allow ${r.push_allow.join(', ')}` : '',
-                    r.push_deny.length ? `deny ${r.push_deny.join(', ')}` : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </span>
-              </Field>
-            ) : null}
-          </dl>
+              {r.credential ? (
+                <Field label="Credential">
+                  <Pill tone="yellow" mono wrap>
+                    {r.credential}
+                  </Pill>
+                </Field>
+              ) : null}
+              {r.push_allow.length || r.push_deny.length ? (
+                <Field label="Push remotes">
+                  <span className={mono}>
+                    {[
+                      r.push_allow.length ? `allow ${r.push_allow.join(', ')}` : '',
+                      r.push_deny.length ? `deny ${r.push_deny.join(', ')}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </Field>
+              ) : null}
+            </dl>
+          </div>
           {r.remote && owner ? (
             <RepoAccess key={`${r.remote} ${autoTest ? r.version : 0}`} repo={r} project={project} auto={autoTest} />
           ) : null}
           {r.role === 'reference' || r.readonly ? null : <IntegrationField repo={r} project={project} />}
+          <BlockingRuleNote repo={r} project={project} />
           <MirrorsSection repo={r} project={project} owner={owner} />
         </div>
       ) : null}
@@ -572,10 +625,15 @@ const INTEGRATION_LABELS = { direct: 'direct', pull_request: 'pull request' } as
 function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }) {
   const qc = useQueryClient();
   const block = integrationBlock(r, useProjectGitProvider(project));
+  const tracker = useQuery({
+    queryKey: projectRolesKey(project.id),
+    queryFn: () => api.ops.getProjectIntegrations({ params: { id: project.id } }) as Promise<ProjectIntegrations>,
+  }).data?.issue_tracker;
+  const syncBlock = issueSyncBlock(r, block, !!tracker);
   const save = useMutation({
     mutationFn: (body: { integration?: Repo['integration']; issue_sync?: boolean }) =>
       api.ops.updateRepo({ params: { id: project.id, repo: r.id }, body: body as never }, { ifVersion: r.version }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repos'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['repos'] }),
   });
   const error =
     save.error instanceof ApiError && save.error.code === 'version_conflict'
@@ -593,7 +651,8 @@ function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }
           value={r.integration}
           options={['direct', 'pull_request'] as const}
           labels={INTEGRATION_LABELS}
-          disabled={save.isPending || (block !== null && !pr)}
+          saving={save.isPending}
+          disabled={block !== null && !pr}
           onChange={(v) => save.mutate({ integration: v })}
         />
       </div>
@@ -602,12 +661,15 @@ function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }
           type="checkbox"
           className="mt-0.5"
           checked={r.issue_sync}
-          disabled={save.isPending || (block !== null && !r.issue_sync)}
+          disabled={save.isPending || (syncBlock !== null && !r.issue_sync)}
           onChange={(e) => save.mutate({ issue_sync: e.target.checked })}
         />
         <span className="min-w-0">
           Sync issues ⇄ tasks
-          <span className="block text-[11px] text-tx3">New issues become tasks; finished tasks close their issue.</span>
+          <span className="block text-[11px] text-tx3">
+            {tracker ? `Issues come from ${tracker.name}. ` : ''}New issues become tasks; finished tasks close their
+            issue.
+          </span>
         </span>
       </label>
       <p className="text-[12px] text-tx3 sm:pl-[122px]">
@@ -654,31 +716,45 @@ function Labeled({
  * Roles the Add dialog offers: the workspace repo only comes from project creation (exactly one per project; the
  * server refuses adding another), so it is never offered here (task 346).
  */
-/** Title of the note after a save that came back with warnings (VM-69 remote checks, VM-1380 dropped credential). */
+/** Title of the note after a save that came back with warnings (VM-69 remote checks, VM-1380 dropped credential, VM-2312 links). */
 export function savedWarningTitle(repo: Pick<Repo, 'name' | 'warnings'>): string {
-  return (repo.warnings ?? []).some((w) => w.code !== 'credential_dropped')
-    ? `${repo.name} is saved; its remote is not ready yet`
-    : `${repo.name} is saved; its credential was removed`;
+  const codes = new Set((repo.warnings ?? []).map((w) => w.code));
+  const removed = [
+    ...(codes.delete('credential_dropped') ? ['credential'] : []),
+    ...(codes.delete('links_dropped') ? ['old pull request and issue links'] : []),
+  ];
+  if (codes.size || !removed.length) return `${repo.name} is saved; its remote is not ready yet`;
+  return `${repo.name} is saved; its ${removed.join(' and ')} ${removed[0] === 'credential' && removed.length === 1 ? 'was' : 'were'} removed`;
 }
 
 export const ADDABLE_ROLES = ['code', 'reference'] as const;
 
 /** Repo dialog fields that show a refusal at their input (VM-2096). */
 const REPO_FIELDS = new Set(['name', 'remote', 'default_branch', 'merge_to', 'path']);
+/** The same for the push rules, which only show in expert mode (VM-2831). */
+const PUSH_FIELDS = new Set<string>(['push_allow', 'push_deny', 'agent_branch_pattern'] satisfies PushRuleField[]);
 
-function RepoDialog({
+export function RepoDialog({
   project,
   repo,
+  workspace,
   onClose,
 }: {
   project: Project;
   repo: Repo | null;
+  /** The project's workspace repo: its branch pattern names the run branches of every repo. */
+  workspace?: Repo | undefined;
   onClose: (saved?: Repo) => void;
 }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<RepoForm>(repoForm(repo));
   const set = <K extends keyof RepoForm>(k: K, v: RepoForm[K]) => setForm((f) => ({ ...f, [k]: v }));
   const body = repoBody(form, repo);
+  const scope = useMe().data?.scope;
+  const problems = repo ? pushRuleProblems(form, repo) : {};
+  const defaults = repoDefaults(form);
+  const noRemote = remoteProblem(form, repo);
+  const hosts = useProjectGitProvider(project)?.capabilities.repos ?? true;
   const save = useMutation({
     mutationFn: () =>
       repo
@@ -693,13 +769,9 @@ function RepoDialog({
       onClose(saved as Repo);
     },
   });
-  const ssh = isSsh(form.remote);
-  const credentialChange = (v: SecretInput | null) => {
-    if (v === null) set('credentialValue', '');
-    else if (typeof v === 'string') setForm((f) => ({ ...f, credential: v, credentialValue: '' }));
-    else if ('secret' in v) setForm((f) => ({ ...f, credential: v.secret, credentialValue: '' }));
-    else set('credentialValue', v.value);
-  };
+  const ssh = isSshRemoteUrl(form.remote);
+  const credentialChange = (v: SecretInput | null) => set('credentialInput', v);
+  const removeCredential = () => setForm((f) => ({ ...f, credential: '', credentialInput: null }));
   const error =
     save.error instanceof ApiError && save.error.code === 'version_conflict'
       ? 'The repo changed meanwhile — close and open it again.'
@@ -709,6 +781,7 @@ function RepoDialog({
   // The refused field (VM-2096) gets the reason under its input, not only at the dialog's end (far below on a phone).
   const refused = error ? errorField(save.error) : null;
   const shownAt = refused && (refused !== 'name' || !repo) && REPO_FIELDS.has(refused) ? refused : null;
+  const pushRefused = refused && repo && PUSH_FIELDS.has(refused) ? (refused as PushRuleField) : null;
   const at = (field: string) =>
     shownAt === field ? (
       <span role="alert" className="block text-[12px] text-red">
@@ -717,6 +790,7 @@ function RepoDialog({
     ) : null;
   return (
     <Dialog
+      size="form"
       title={repo ? `Edit ${repo.name}` : 'Add a repository'}
       onClose={() => onClose()}
       actions={
@@ -724,7 +798,13 @@ function RepoDialog({
           <Button onClick={() => onClose()}>Cancel</Button>
           <Button
             kind="primary"
-            disabled={!form.name.trim() || save.isPending || (repo !== null && Object.keys(body).length === 0)}
+            disabled={
+              !form.name.trim() ||
+              noRemote !== null ||
+              save.isPending ||
+              Object.keys(problems).length > 0 ||
+              (repo !== null && Object.keys(body).length === 0)
+            }
             onClick={() => save.mutate()}
           >
             {repo ? 'Save' : 'Add'}
@@ -752,20 +832,23 @@ function RepoDialog({
             </Labeled>
           </>
         )}
-        <Labeled
-          label="Remote"
-          hint="Empty = a repo hosted by the git provider. http(s) or ssh URL, or gitea:owner/repo."
-        >
+        <Labeled label="Remote" hint={remoteHint(form, repo, hosts)}>
           <input
             aria-label="Remote"
             autoComplete="off"
             value={form.remote}
-            onChange={(e) => set('remote', e.target.value)}
+            onChange={(e) => setForm((f) => withRemote(f, e.target.value))}
             placeholder="e.g. https://github.com/me/app.git"
-            aria-invalid={shownAt === 'remote' || undefined}
+            aria-invalid={shownAt === 'remote' || (repo && noRemote) ? true : undefined}
             className={`${input} font-mono`}
           />
-          {at('remote')}
+          {repo && noRemote ? (
+            <span role="alert" className="block text-[12px] [overflow-wrap:anywhere] text-red">
+              {noRemote}
+            </span>
+          ) : (
+            at('remote')
+          )}
         </Labeled>
         <label className="flex items-center gap-2 text-[13px]">
           <input type="checkbox" checked={form.readonly} onChange={(e) => set('readonly', e.target.checked)} />
@@ -778,7 +861,7 @@ function RepoDialog({
               autoComplete="off"
               value={form.default_branch}
               onChange={(e) => set('default_branch', e.target.value)}
-              placeholder="default: main"
+              placeholder={`default: ${defaults.default_branch}`}
               aria-invalid={shownAt === 'default_branch' || undefined}
               className={`${input} font-mono`}
             />
@@ -790,7 +873,7 @@ function RepoDialog({
               autoComplete="off"
               value={form.merge_to}
               onChange={(e) => set('merge_to', e.target.value)}
-              placeholder={`default: ${form.default_branch.trim() || 'main'}`}
+              placeholder={`default: ${defaults.merge_to}`}
               aria-invalid={shownAt === 'merge_to' || undefined}
               className={`${input} font-mono`}
             />
@@ -802,7 +885,7 @@ function RepoDialog({
             aria-label="Path"
             value={form.path}
             onChange={(e) => set('path', e.target.value)}
-            placeholder={`default: ${form.name || 'the repo name'}` /* the master defaults the path to the name */}
+            placeholder={`default: ${defaults.path || 'the repo name'}`}
             aria-invalid={shownAt === 'path' || undefined}
             className={`${input} font-mono`}
           />
@@ -814,15 +897,13 @@ function RepoDialog({
               remote={form.remote.trim()}
               keyName={repoSshKeyName(project.slug, form.name.trim() || repoNameFromUrl(form.remote))}
               current={form.credential || null}
-              value={form.credentialValue ? { value: form.credentialValue } : null}
+              value={form.credentialInput}
               onChange={credentialChange}
               withoutKey="runs and merges use the project deploy key (SSH deploy key below), and fail to clone until it is added on the remote."
             />
-            {form.credential ? (
+            {hasCredential(form) ? (
               <span>
-                <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialValue: '' }))}>
-                  Remove key
-                </Button>
+                <Button onClick={removeCredential}>Remove key</Button>
               </span>
             ) : null}
           </div>
@@ -831,21 +912,34 @@ function RepoDialog({
             <SecretField
               label="Credential"
               current={form.credential || null}
-              value={form.credentialValue ? { value: form.credentialValue } : null}
+              value={form.credentialInput}
               placeholder="Paste user:password or a token"
               hint="For generic http(s) remotes: user:password or a token. Only the node uses it."
               onChange={credentialChange}
             />
-            {form.credential ? (
+            {hasCredential(form) ? (
               <span>
-                <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialValue: '' }))}>
-                  Remove credential
-                </Button>
+                <Button onClick={removeCredential}>Remove credential</Button>
               </span>
             ) : null}
           </div>
         )}
-        {error && !shownAt ? <ErrorLine>{error}</ErrorLine> : null}
+        {repo ? (
+          <ExpertOnly>
+            <PushRules
+              repo={repo}
+              form={form}
+              set={set}
+              workspacePattern={
+                repo.role === 'workspace' ? null : (workspace?.agent_branch_pattern ?? DEFAULT_RUN_BRANCH)
+              }
+              problems={pushRefused && error ? { [pushRefused]: error, ...problems } : problems}
+              refused={scope && scope !== 'owner' ? 'Only the owner changes what runs may push.' : null}
+            />
+            <BranchRules project={project} repo={repo} />
+          </ExpertOnly>
+        ) : null}
+        {error && !shownAt && !pushRefused ? <ErrorLine>{error}</ErrorLine> : null}
       </div>
     </Dialog>
   );
@@ -853,7 +947,9 @@ function RepoDialog({
 
 function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolean }) {
   const qc = useQueryClient();
-  const [show, setShow] = useState(usesSsh);
+  // Not the initial state: the repos may still be loading then (VM-2625).
+  const [opened, setOpened] = useState(false);
+  const show = usesSsh || opened;
   const [rotating, setRotating] = useState(false);
   const [copied, copy, resetCopied] = useCopied();
   const key = useQuery({
@@ -885,7 +981,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
             <p className="min-w-0 flex-1 text-[13px] text-tx2">
               For ssh remotes: add this project&apos;s public key to the remote (write access for pushes).
             </p>
-            <Button onClick={() => setShow(true)}>Show key</Button>
+            <Button onClick={() => setOpened(true)}>Show key</Button>
           </div>
         ) : key.error ? (
           <ErrorLine className="text-[13px]">{errorMessage(key.error)}</ErrorLine>

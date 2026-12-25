@@ -4,6 +4,7 @@ import type { Account, InboxItem, Node, Run, SchedulerStatus } from '@vibem/shar
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { ME_KEY } from '../auth/AuthGate.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { needsMeKey } from './needs-me/model.js';
 import {
@@ -15,10 +16,14 @@ import {
   inboxTone,
   liveWindow,
   nodesCardInSimple,
+  nothingToCount,
+  offlineRunsNote,
   runKpi,
+  runsText,
   runProgress,
   topItems,
 } from './DashboardPage.js';
+import { SCHEDULER_KEY } from '../ui/scheduler.js';
 import { nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { renderBothModes } from '../ui/renderModes.js';
 
@@ -128,7 +133,7 @@ describe('DashboardPage (task 61)', () => {
       ...over,
     }) as unknown as Node;
 
-  it('a live run card on an unreachable node carries a node warning (VM-608)', () => {
+  it('a live run card on an unreachable node is marked node offline; what it means stands once, in the Status card (VM-608, VM-2748)', () => {
     const down = pi5({ status: 'unreachable', last_heartbeat: { at: iso(7 * 60_000) } as Node['last_heartbeat'] });
     expect(runNodeDown(run({}), down)).toBe(true);
     expect(runNodeDown(run({}), pi5())).toBe(false);
@@ -141,15 +146,32 @@ describe('DashboardPage (task 61)', () => {
       c.setQueryData(DASH_KEYS.nodes, [node]);
     };
     const html = render(fill(down));
-    expect(html).toContain('aria-label="node unreachable"');
-    // The node's name links to its page (VM-2163).
-    expect(html).toMatch(
-      /Node(<!-- -->)? <a [^>]*data-entity="node" href="\/nodes\/[^"]+"[^>]*>pi5-master<\/a> unreachable · last seen 7 min ago/,
-    );
+    expect(html).toMatch(/title="node pi5-master unreachable · last seen 7 min ago"[^>]*>node offline</);
+    expect(html).not.toContain('lost if it does not come back');
     expect(html).toContain('background:var(--tx3)');
     const healthy = render(fill(pi5()));
-    expect(healthy).not.toContain('aria-label="node unreachable"');
+    expect(healthy).not.toContain('>node offline<');
     expect(healthy).toContain('background:var(--blue)');
+    const cause = { node_id: down.id };
+    expect(offlineRunsNote(cause, [run({}), run({ id: 'R2' })], [down])).toBe(
+      'its 2 live runs are lost if it does not come back',
+    );
+    expect(offlineRunsNote(cause, [run({})], [pi5()])).toBeNull();
+    expect(offlineRunsNote({ node_id: null }, [run({})], [down])).toBeNull();
+  });
+
+  it("a live run's time bar takes the limit fixed at its start, not today's global one (VM-2731)", () => {
+    const label = (over: Partial<Run>) =>
+      /time used: [^"]+/.exec(
+        render((c) => {
+          c.setQueryData(DASH_KEYS.runs, [run({ started_at: iso(130 * 60_000), ...over })]);
+          c.setQueryData(DASH_KEYS.config, { modes: { dev: { max_run_minutes: 120 } } });
+        }),
+      )?.[0];
+    const stamps = { max_run_minutes: 480 } as Run['stamps'];
+    expect(label({ stamps })).toBe('time used: 130 of 480 min');
+    expect(label({ stamps, control: { max_run_minutes: 200 } as Run['control'] })).toBe('time used: 130 of 200 min');
+    expect(label({})).toBe('time used: 130 of 120 min');
   });
 
   it('a node with a problem shows it on the Nodes card (VM-608)', () => {
@@ -214,7 +236,7 @@ describe('DashboardPage (task 61)', () => {
     });
     expect(html).toContain('Tasks done today');
     // Slots = min(cluster cap 2, ready nodes' max_runs 3) — the same number as the Nodes summary (task 398).
-    expect(html).toMatch(/1(<!-- -->)?<span[^>]*>\/(<!-- -->)?2<\/span>/);
+    expect(html).toContain('1 of 2 slots');
     expect(html).toContain('120k');
     expect(html).toContain('Shop');
     expect(html).toContain('>dev<');
@@ -242,11 +264,10 @@ describe('DashboardPage (task 61)', () => {
         } as unknown as Node,
       ]);
     });
-    // The two runs sit on the unreachable node: named apart, not counted as running in slots (VM-609).
-    // Short, and the line wraps instead of being cut at 1280 px (VM-1817); the title names them in full.
-    expect(html).toContain('running · no node ready · 2 away</span>');
-    expect(html).toMatch(/line-clamp-2[^"]*"><span title="Work runs outside/);
-    expect(html).toContain('title="Work runs outside the counted slots: 2 on unreachable nodes"');
+    // The number is the Live runs card's (VM-2748); the two runs sit on the offline node, named apart (VM-609). The
+    // line wraps instead of being cut at 1280 px (VM-1817).
+    expect(html).toMatch(/>Runs<\/div><div[^>]*>2<\/div>/);
+    expect(html).toMatch(/line-clamp-2[^"]*"><span>no node ready · 2 on an offline node<\/span>/);
     expect(html).not.toContain('/0');
   });
 
@@ -276,6 +297,7 @@ describe('DashboardPage (task 61)', () => {
       c.setQueryData(DASH_KEYS.inbox, []);
       c.setQueryData(DASH_KEYS.nodes, []);
       c.setQueryData(DASH_KEYS.accounts, []);
+      c.setQueryData(needsMeKey, { items: [], count: 0, acceptable: 0 });
     });
     expect(html).toContain('Nothing running: no node has joined yet.');
     expect(html).toContain('Nothing waits for you.');
@@ -284,6 +306,28 @@ describe('DashboardPage (task 61)', () => {
     // VM-409: the empty Nodes and Accounts cards offer their one next action.
     expect(html).toMatch(/<button[^>]*>.*?Add node<\/button>/);
     expect(html).toMatch(/<button[^>]*>.*?Add account<\/button>/);
+  });
+});
+
+describe('until the first run the checklist leads (VM-2817)', () => {
+  it('the empty accounts and nodes cards leave their buttons to it; without it they keep them', () => {
+    const html = (runAt: string | null) =>
+      render((c) => {
+        c.setQueryData(ME_KEY, { authenticated: true, first_run: { run_at: runAt } });
+        c.setQueryData(DASH_KEYS.nodes, []);
+        c.setQueryData(DASH_KEYS.accounts, []);
+      });
+    expect(html(null)).not.toMatch(/Add node<\/button>|Add account<\/button>/);
+    expect(html(iso(0))).toMatch(/Add node<\/button>/);
+    expect(html(iso(0))).toMatch(/Add account<\/button>/);
+  });
+
+  it('the tiles stay away while all are 0; a failed read is not a 0', () => {
+    const zero = { value: 0, error: null };
+    expect(nothingToCount([zero, zero])).toBe(true);
+    expect(nothingToCount([zero, { value: undefined, error: null }])).toBe(true);
+    expect(nothingToCount([zero, { value: 2, error: null }])).toBe(false);
+    expect(nothingToCount([zero, { value: undefined, error: new Error('x') }])).toBe(false);
   });
 });
 
@@ -308,12 +352,30 @@ describe('missing data is not a fact (VM-2086)', () => {
     expect(kpi(html, 'Needs you')).toContain('not loaded: Permission denied.');
     expect(kpi(html, 'Runs')).toMatch(/font-semibold">–<\/div>/);
     expect(html).not.toContain('owner actions');
-    expect(html).not.toContain('running · no node ready');
+    expect(html).not.toContain('no node ready');
     expect(html).toContain('Status unknown');
     // The phone line: no "0 need you", no "0 running".
     expect(html).not.toMatch(/>0<\/b> need you/);
     expect(html).toMatch(/>–<\/b> need you/);
-    expect(html).toMatch(/>–<\/b> running/);
+    expect(html).toMatch(/>–<\/b> live/);
+  });
+
+  it('a failed card names what failed with Retry; a page whose reads all failed says so once (VM-2738)', () => {
+    const page = (keys: readonly (readonly unknown[])[], fill: (c: QueryClient) => void = () => {}) =>
+      render((c) => {
+        c.setDefaultOptions({ queries: { retryOnMount: false } });
+        for (const k of keys) {
+          failed(c, k);
+          c.getQueryCache().find({ queryKey: k })!.setState({ errorUpdateCount: 1 });
+        }
+        fill(c);
+      });
+    const one = page([DASH_KEYS.runs], (c) => c.setQueryData(DASH_KEYS.nodes, []));
+    expect(one).toContain('Could not load the live runs: Permission denied.');
+    expect(one).not.toContain('Could not load the dashboard');
+    const all = page([...Object.values(DASH_KEYS), needsMeKey]);
+    expect(all).toContain('Could not load the dashboard: Permission denied.');
+    expect(all).toMatch(/Could not load the dashboard.*?<div class="hidden">/s);
   });
 
   it('while loading: dashes and "loading…", no status strip either way', () => {
@@ -352,7 +414,41 @@ describe('missing data is not a fact (VM-2086)', () => {
     expect(html).toContain('Real question');
     expect(html).not.toContain('Stale question');
     expect(html).not.toContain('Morning digest');
-    expect(html).toMatch(/href="\/needs-me"[^>]*>3<!-- --> open/);
+    expect(html).toMatch(/href="\/needs-me"[^>]*>3 open/);
+  });
+});
+
+describe('Needs you lists what waits in a chat (VM-2732)', () => {
+  const request = {
+    source: 'chat_request',
+    id: 'C1',
+    project: { id: 'P1', slug: 'shop', name: 'Shop', internal: false },
+    kind: 'chat:questions',
+    title: 'Which release first?',
+    urgency: 'normal',
+    blocking: false,
+    created_at: iso(60_000),
+    blocks: [{ type: 'session', id: 'R1', label: 'Chat', status: 'running', mode: 'chat' }],
+  };
+  const page = (inbox: InboxItem[], items: unknown[] | null) =>
+    render((c) => {
+      c.setQueryData(DASH_KEYS.inbox, inbox);
+      if (items) c.setQueryData(needsMeKey, { items, count: items.length, acceptable: 0 });
+    });
+
+  it('the request alone, and beside inbox items', () => {
+    const alone = page([], [request]);
+    expect(alone).toContain('Which release first?');
+    expect(alone).toContain('href="/projects/shop/chats/R1"');
+    expect(alone).not.toContain('Nothing waits for you.');
+    const both = page([item({ title: 'Which database?', created_at: iso(120_000) })], [request]);
+    expect(both.indexOf('Which database?')).toBeGreaterThan(-1);
+    expect(both.indexOf('Which release first?')).toBeGreaterThan(both.indexOf('Which database?'));
+  });
+
+  it('says that nothing waits only once the queue is known', () => {
+    expect(page([], null)).not.toContain('Nothing waits for you.');
+    expect(page([], [])).toContain('Nothing waits for you.');
   });
 });
 
@@ -409,7 +505,18 @@ describe('Runs KPI copy (task 432)', () => {
     expect(sessionsNote(0)).toBe('');
     expect(sessionsNote(1)).toBe(' · 1 session');
     expect(sessionsNote(3)).toBe(' · 3 sessions');
-    expect(`running / slots${sessionsNote(1)}`.length).toBeLessThanOrEqual(28);
+  });
+
+  it('names the slots in use, then each kind of run outside them (VM-2748)', () => {
+    const k = { running: 2, waiting: 0, sessions: 1, unreachable: 0, cordoned: 0 };
+    expect(runsText(k, 3)).toBe('2 of 3 slots · 1 session');
+    expect(runsText({ ...k, running: 3 }, 1)).toBe('1 of 1 slots · 2 over the limit · 1 session');
+    expect(runsText({ ...k, running: 0, unreachable: 3 }, 0)).toBe('no node ready · 3 on an offline node · 1 session');
+    expect(runsText({ ...k, waiting: 1, cordoned: 1 }, 4)).toBe(
+      '2 of 4 slots · 1 starting or queued · 1 on a cordoned node · 1 session',
+    );
+    expect(runsText(k, undefined)).toBe('2 of – slots · 1 session');
+    expect(runsText({ ...k, unreachable: 1 }, 3, true)).toBe('at most 3 at once · 1 on an offline machine');
   });
 });
 
@@ -497,5 +604,37 @@ describe('Dashboard in both modes (VM-2204)', () => {
       expect(html).toContain('pi5');
       expect(html).toContain('claude-max');
     }
+  });
+});
+
+describe('the cards appear together (VM-2739)', () => {
+  /** Whether the cards are held back behind the grey rows. */
+  const held = (html: string) => {
+    const rows = html.includes('data-testid="dashboard-loading"');
+    expect(html.includes('<div class="hidden">')).toBe(rows);
+    return rows;
+  };
+  const answers: [readonly unknown[], unknown][] = [
+    [DASH_KEYS.runs, []],
+    [DASH_KEYS.inbox, []],
+    [DASH_KEYS.nodes, []],
+    [DASH_KEYS.accounts, []],
+    [DASH_KEYS.config, {}],
+    [needsMeKey, { items: [], count: 0 }],
+    [SCHEDULER_KEY, { setting: 'on', locked_by: null, projects: [] }],
+    [PROJECTS_KEY, []],
+  ];
+
+  it('grey rows while any read of the first screen is on its way, whichever it is', () => {
+    expect(held(render(() => undefined))).toBe(true);
+    for (const [missing] of answers)
+      expect(
+        held(render((c) => answers.forEach(([k, v]) => k !== missing && c.setQueryData(k, v)))),
+        String(missing),
+      ).toBe(true);
+  });
+
+  it('all cards at once when they answered, also on the way back to the page', () => {
+    expect(held(render((c) => answers.forEach(([k, v]) => c.setQueryData(k, v))))).toBe(false);
   });
 });

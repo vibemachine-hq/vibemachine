@@ -364,7 +364,7 @@ describe('stale (VM-1595)', () => {
 describe('project state', () => {
   it('is one document: PUT replaces it (history kept as superseded entries), runs read it', async () => {
     const empty = await call<ProjectState>('GET', '/projects/sync-music/state');
-    expect(empty.body).toEqual({ body: '', updated_at: null });
+    expect(empty.body).toEqual({ body: '', updated_at: null, version: 1 });
     const put = await call<ProjectState>('PUT', '/projects/sync-music/state', { body: '# State\nM1 in progress' }, ctl);
     expect(put.status).toBe(200);
     expect(put.body.body).toBe('# State\nM1 in progress');
@@ -384,6 +384,28 @@ describe('project state', () => {
     expect((await call('PUT', '/projects/sync-music/state', { body: 'x'.repeat(16_385) })).status).toBe(400);
   });
 
+  it('If-Match refuses to replace a state somebody else wrote meanwhile and answers with it (VM-2576)', async () => {
+    const url = '/projects/sync-music/state';
+    const put = (body: string, version?: number) =>
+      call<ProjectState>('PUT', url, { body }, owner, version ? { 'if-match': `"${version}"` } : {});
+    const empty = (await call<ProjectState>('GET', url)).body;
+    const first = await put('one', empty.version);
+    expect(first.status).toBe(200);
+    // The same text again is still another write.
+    const second = await put('one', first.body.version);
+    expect(second.body.version).not.toBe(first.body.version);
+    const stale = await call<ErrorBody>('PUT', url, { body: 'mine' }, owner, { 'if-match': `"${first.body.version}"` });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error).toMatchObject({ code: 'version_conflict', details: { current: second.body } });
+    expect((await call<ProjectState>('GET', url)).body).toEqual(second.body);
+    // An edited entry is a changed state too.
+    const entry = (await list('?kind=state')).items[0]!;
+    await call('PATCH', `/memory/${entry.id}`, { body: 'edited' });
+    expect((await put('mine', second.body.version)).status).toBe(409);
+    // Without If-Match the write applies.
+    expect((await put('mine')).status).toBe(200);
+  });
+
   // Bug 198 (testing session 2026-11-25 #10): POST …/memory with kind `state` is a second way to set the state
   // document that skips the 16 384-character cap and lets runs replace the state (PUT /state is O C only).
   it('POST memory kind=state honours the state cap and the run read-only rule (task 198)', async () => {
@@ -401,6 +423,35 @@ describe('project state', () => {
     expect(state.status).toBe(201);
     const patched = await call('PATCH', `/memory/${state.body.id}`, { body: 'z'.repeat(16_385) });
     expect(patched.status).toBe(400);
+  });
+
+  it('only a new state replaces the state: every supersede path refuses another entry (VM-2340)', async () => {
+    await call('PUT', '/projects/sync-music/state', { body: 'Phase 2: the checkout.' }, ctl);
+    const stateId = (await list('?kind=state')).items[0]!.id;
+    const fact = await add({ kind: 'fact', title: 't', body: 'b' });
+    const other = await add({ kind: 'fact', title: 'replaced', body: 'b' });
+    for (const bearer of [runToken(), ctl, owner]) {
+      const created = await call<ErrorBody>(
+        'POST',
+        '/projects/sync-music/memory',
+        { kind: 'fact', title: 'not saved', body: 'b', supersedes: [other.id, stateId] },
+        bearer,
+      );
+      expect(created.status).toBe(400);
+      expect(created.body.error.message).toContain('replaced only by a new state');
+      // All or none: the other entry of the list stays current too.
+      const later = await call('POST', `/memory/${fact.id}/supersede`, { ids: [other.id, stateId] }, bearer);
+      expect(later.status).toBe(400);
+    }
+    expect((await call('PATCH', `/memory/${stateId}`, { superseded_by: fact.id }, ctl)).status).toBe(400);
+    expect(mdb.repos.memory.get(other.id)!.superseded_by).toBeNull();
+    expect(await titles('?kind=fact')).not.toContain('not saved');
+    const read = () => call<ProjectState>('GET', '/projects/sync-music/state');
+    expect((await read()).body.body).toBe('Phase 2: the checkout.');
+    // A new state may name the one it replaces.
+    await add({ kind: 'state', title: 's', body: 'Phase 3', supersedes: stateId }, ctl);
+    expect((await read()).body.body).toBe('Phase 3');
+    expect(mdb.repos.memory.get(stateId)!.superseded_by).not.toBeNull();
   });
 });
 

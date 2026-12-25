@@ -8,7 +8,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Tag } from '../controls.js';
 import { configValue } from '../settings/GeneralSettings.js';
@@ -19,8 +19,13 @@ import { packageApprovals } from './packages-model.js';
 export const liveProjects = (ps: readonly Project[] | undefined) =>
   (ps ?? []).filter((p) => !p.internal && p.status !== 'archived' && p.status !== 'deleted');
 
-/** The live projects (not internal, not archived) with their tool lists, as far as loaded. */
-export function useProjectLists(): { project: Project; entries: ToolList['entries']; error?: unknown }[] {
+/** The live projects (not internal, not archived) with their tool lists; `loaded` = the list was read. */
+export function useProjectLists(): {
+  project: Project;
+  entries: ToolList['entries'];
+  loaded: boolean;
+  error?: unknown;
+}[] {
   const projects = useProjects();
   const live = liveProjects(projects.data);
   const lists = useQueries({
@@ -30,7 +35,12 @@ export function useProjectLists(): { project: Project; entries: ToolList['entrie
       retry: false,
     })),
   });
-  return live.map((p, i) => ({ project: p, entries: lists[i]?.data?.entries ?? [], error: lists[i]?.error }));
+  return live.map((p, i) => ({
+    project: p,
+    entries: lists[i]?.data?.entries ?? [],
+    loaded: !!lists[i]?.data,
+    error: lists[i]?.error,
+  }));
 }
 
 export function ProjectsOverview({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
@@ -50,7 +60,7 @@ export function ProjectsOverview({ rows, editing }: { rows: readonly ConfigRow[]
           node; tools and MCP servers install on a node before a run of the project starts there.
         </p>
         {projects.error ? (
-          <Note tone="red">{errorMessage(projects.error)}</Note>
+          <QueryLoadError what="the projects" q={projects} />
         ) : !projects.data ? (
           <Note>Loading…</Note>
         ) : lists.length === 0 ? (

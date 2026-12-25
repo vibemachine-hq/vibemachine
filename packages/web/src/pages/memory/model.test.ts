@@ -6,9 +6,13 @@ import {
   kindsOfSelect,
   ALL_KINDS,
   allKinds,
+  cleanUpBody,
+  expired,
+  expiryDay,
+  optionsOf,
+  successorForm,
   DEFAULT_KINDS,
   formOf,
-  hiddenKinds,
   listedKinds,
   memoryListKey,
   memoryListQuery,
@@ -31,6 +35,7 @@ const m = {
   task_ids: [],
   source: 'owner',
   superseded_by: null,
+  superseded_at: null,
 } as unknown as Memory;
 
 describe('memory model (task 69)', () => {
@@ -64,7 +69,6 @@ describe('memory model (task 69)', () => {
     expect(plain).toMatchObject({ kinds: [...DEFAULT_KINDS], chosen: false });
     // The state is the pinned row: the list asks for decisions and facts.
     expect(memoryListQuery(plain)).toEqual({ limit: 50, filter: { kind: 'decision,fact' } });
-    expect(hiddenKinds(plain)).toEqual(['run_summary', 'note']);
     const search = parseMemoryFilter(new URLSearchParams('q=vat'));
     expect(search.kinds).toEqual([...ALL_KINDS]);
     expect(memoryListQuery(search)).toEqual({
@@ -97,13 +101,57 @@ describe('memory model (task 69)', () => {
 
   it('an edit patches only changed fields', () => {
     const f = formOf(m);
-    expect(f).toEqual({ kind: 'decision', title: 'Use SQLite', body: 'Because.', tags: 'db, storage' });
+    expect(f).toEqual({
+      kind: 'decision',
+      title: 'Use SQLite',
+      body: 'Because.',
+      tags: 'db, storage',
+      lane: '',
+      until: '',
+      untilTask: '',
+    });
     expect(patchOf(m, f)).toEqual({});
     expect(patchOf(m, { ...f, title: ' Use SQLite (WAL) ', tags: 'db' })).toEqual({
       title: 'Use SQLite (WAL)',
       tags: ['db'],
     });
     expect(formOf({ ...m, kind: 'run_summary' } as Memory).kind).toBe('decision');
+  });
+});
+
+describe('lane and expiry (VM-2837)', () => {
+  const now = Date.parse('2026-12-24T12:00:00.000Z');
+  const ending = { ...m, lane_id: 'L1', until: '2026-12-31T23:59:59.999Z', until_task_id: null } as unknown as Memory;
+  it('the form holds the day; an edit sends only what changed, null takes it away', () => {
+    const f = formOf(ending);
+    expect(f).toMatchObject({ lane: 'L1', until: '2026-12-31', untilTask: '' });
+    expect(patchOf(ending, f)).toEqual({});
+    expect(patchOf(ending, { ...f, lane: '', until: '' })).toEqual({ lane: null, until: null });
+    expect(patchOf(ending, { ...f, until: '', untilTask: ' SH-12 ' })).toEqual({ until: 'SH-12' });
+    expect(optionsOf(f)).toEqual({ lane: 'L1', until: '2026-12-31' });
+    expect(optionsOf(formOf(null))).toEqual({});
+  });
+  it('a new version keeps the lane and an expiry to come, not one that has passed', () => {
+    expect(successorForm(ending, now)).toMatchObject({ lane: 'L1', until: '2026-12-31' });
+    const past = { ...ending, until: '2026-12-01T23:59:59.999Z' } as Memory;
+    expect(expired(past, now)).toBe(true);
+    expect(expired(ending, now)).toBe(false);
+    expect(successorForm(past, now)).toMatchObject({ lane: 'L1', until: '' });
+    expect(expiryDay(past.until!)).toBe('1 Dec 2026');
+  });
+});
+
+describe('clean-up request (VM-2837)', () => {
+  it('sends only what is chosen; days outside the range ask nothing', () => {
+    expect(cleanUpBody({ kind: 'note', days: '', retired: false })).toEqual({ kind: 'note' });
+    expect(cleanUpBody({ kind: 'note', days: ' 30 ', retired: true })).toEqual({
+      kind: 'note',
+      older_than_days: 30,
+      stale: true,
+    });
+    for (const days of ['0', '-1', '1.5', '3651', 'x']) {
+      expect(cleanUpBody({ kind: 'note', days, retired: true }), days).toBeNull();
+    }
   });
 });
 

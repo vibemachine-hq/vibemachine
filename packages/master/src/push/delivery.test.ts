@@ -41,10 +41,10 @@ describe('delivery results of channels (VM-2188)', () => {
       onDelivery: (channel, outcome) => reports.push([channel, outcome]),
     });
     push.ntfy = {
-      configured: () => ({}),
+      setUp: () => true,
       send: () => Promise.reject(new Error('ntfy answered 403 forbidden')),
     } as never;
-    push.telegram = { configured: () => ({}), send: () => Promise.resolve() } as never;
+    push.telegram = { setUp: () => true, send: () => Promise.resolve() } as never;
     push.integrations = { configured: () => true, send: () => Promise.resolve() } as never;
     await push.onEvent(urgent);
     await settle();
@@ -70,7 +70,7 @@ describe('delivery results of channels (VM-2188)', () => {
         throw new Error('db closed');
       },
     });
-    push.telegram = { configured: () => ({}), send: () => Promise.resolve() } as never;
+    push.telegram = { setUp: () => true, send: () => Promise.resolve() } as never;
     await push.onEvent(urgent);
     await settle();
     expect(errors.map((e) => (e as Error).message)).toEqual(['db closed']);

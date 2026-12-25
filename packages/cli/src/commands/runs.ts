@@ -36,8 +36,9 @@ import { readAttachments } from '../attachments.js';
 import { attachmentUploader } from '../raw.js';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { projectOpt, textArg } from './inbox.js';
-import { detail, line, oneLine } from '../output.js';
+import { clean, detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
 const globalControllerOpt = { type: 'boolean', description: 'the global controller' } as const;
@@ -274,7 +275,7 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
 
 /** One normalised event as a readable line (text messages keep their line breaks). */
 export function eventLine(seq: number, ev: Ev): string {
-  const s = (k: string) => (typeof ev[k] === 'string' ? (ev[k] as string) : '');
+  const s = (k: string) => (typeof ev[k] === 'string' ? clean(ev[k]) : '');
   switch (ev.kind) {
     case 'session':
       return `#${seq} session ${s('sessionId')}`;
@@ -807,7 +808,7 @@ export const runCommands: Command[] = [
       },
       'cancel-finish': { type: 'boolean', description: 'lift a pending --finish: the run carries on' },
     },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const picked = ['kill', 'finish', 'cancel-finish'].filter((f) => ctx.flag(f));
       if (picked.length > 1) {
@@ -831,7 +832,7 @@ export const runCommands: Command[] = [
     summary:
       'take over a running dev/test/merge run: the agent stops, the session is kept and the loop pauses; talk with `vibem run say <id>`',
     args: [{ name: 'id', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const r = await ctx.call('takeoverRun', { params: { id: ctx.arg('id') as string } });
       ctx.print(r, () => [`${r.id} taken over — vibem run say ${r.id} "…" · vibem run release ${r.id} when done`]);
@@ -841,7 +842,7 @@ export const runCommands: Command[] = [
     path: ['run', 'release'],
     summary: 'release a taken-over run: the session ends, its commits merge, the loop resumes',
     args: [{ name: 'id', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const r = await ctx.call('releaseRun', { params: { id: ctx.arg('id') as string } });
       ctx.print(r, () => [`${r.id} released (${r.status}) — the project loop resumes`]);
@@ -855,7 +856,7 @@ export const runCommands: Command[] = [
       { name: 'id', required: true },
       { name: 'text', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const body = await messageOf(ctx, ctx.arg('text'));
       const r = await ctx.call('steerRun', { params: { id: ctx.arg('id') as string }, body });
@@ -868,7 +869,7 @@ export const runCommands: Command[] = [
     summary:
       "message the project's pinned controller, or the global controller with --global / one of its chats with --chat (starts or resumes its session)",
     args: [{ name: 'text', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const body = await messageOf(ctx, ctx.arg('text'));
       const r = globalOf(ctx)
@@ -902,7 +903,7 @@ export const runCommands: Command[] = [
       task: { type: 'string', multiple: true, value: '<KEY>', description: 'a task it is about (repeatable)' },
       run: { type: 'string', value: '<id>', description: 'the run (default $VIBEM_RUN_ID)' },
     },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const id = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
       if (!id) throw new UsageError('no run: run inside a run ($VIBEM_RUN_ID) or give --run', ctx.command);
@@ -916,7 +917,7 @@ export const runCommands: Command[] = [
       }
       // Task VM-888: the cause is how run requests are measured; one sent without it counts as `other`.
       if (cause === undefined) {
-        ctx.io.err(`vibem: no --cause given, counted as other (${CONTROLLER_REQUEST_CAUSES.join('|')})`);
+        ctx.err(`vibem: no --cause given, counted as other (${CONTROLLER_REQUEST_CAUSES.join('|')})`);
       }
       const details = await textArg(ctx, ctx.str('details'));
       const r = await ctx.call('requestController', {
@@ -967,7 +968,7 @@ export const runCommands: Command[] = [
     summary:
       'start a manual chat in the project on its own vibem/chat-<id> branch, merged when it ends; then `vibem run say|log|stop <id>`, list with `vibem run ls --mode chat`',
     args: [{ name: 'text', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const body: Record<string, unknown> = { ...(await messageOf(ctx, ctx.arg('text'))) };
       for (const k of ['provider', 'model', 'effort', 'node']) {
@@ -994,7 +995,6 @@ export const runCommands: Command[] = [
     path: ['controller', 'chat', 'ls'],
     summary:
       "the global controller's open chats (VM-2117): id, main, state (working / active / sleeping), last activity, title",
-    list: true,
     async run(ctx) {
       const r = await ctx.call('getControllerChats', {});
       ctx.print(r, () => [
@@ -1010,14 +1010,20 @@ export const runCommands: Command[] = [
       title: { type: 'string', value: '<title>', description: 'its title (default: the first line of the text)' },
     },
     args: [{ name: 'text', required: false }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const text = ctx.arg('text') ? await textArg(ctx, ctx.arg('text')) : undefined;
       const title = ctx.str('title');
       const c = await ctx.call('createControllerChat', {
         body: { ...(title ? { title } : {}), ...(text?.trim() ? { text } : {}) },
       });
-      ctx.print(c, () => [`${c.id} chat "${c.title}" open — vibem controller say --chat ${c.id} "…"`]);
+      const held = !!text?.trim() && !c.run_id && !c.last_run_id;
+      ctx.print(c, () => [
+        `${c.id} chat "${c.title}" open — vibem controller say --chat ${c.id} "…"`,
+        ...(held
+          ? ['the controller is at its usage limit: the message waits in the chat and goes in after the reset']
+          : []),
+      ]);
     },
   },
   {
@@ -1027,7 +1033,7 @@ export const runCommands: Command[] = [
       { name: 'chat', required: true },
       { name: 'title', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const chat = (await chatOf(ctx, ctx.arg('chat') as string)).chat;
       const c = await ctx.call('patchControllerChat', {
@@ -1042,7 +1048,7 @@ export const runCommands: Command[] = [
     summary:
       'make one of the chats the main chat (inbox cards, health items and notices land there); the former main chat stays open and can be closed then',
     args: [{ name: 'chat', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const chat = (await chatOf(ctx, ctx.arg('chat') as string)).chat;
       const c = await ctx.call('patchControllerChat', { params: { chat }, body: { main: true } });
@@ -1054,7 +1060,7 @@ export const runCommands: Command[] = [
     summary:
       "close one of the global controller's chats: its session ends after a summary; the main chat cannot be closed",
     args: [{ name: 'chat', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const chat = (await chatOf(ctx, ctx.arg('chat') as string)).chat;
       const c = await ctx.call('closeControllerChat', { params: { chat } });
@@ -1066,7 +1072,7 @@ export const runCommands: Command[] = [
     options: { project: projectOpt, global: globalControllerOpt, chat: chatOpt },
     summary:
       "end the controller's session after a summary (open items, decisions, last messages); the next message starts a fresh one",
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const r = globalOf(ctx)
         ? await ctx.call('refreshGlobalController', { query: (await chatQuery(ctx)) ?? {} })
@@ -1079,7 +1085,7 @@ export const runCommands: Command[] = [
     options: { project: projectOpt, global: globalControllerOpt, chat: chatOpt },
     summary:
       "put the controller's session to sleep after its current turn (task VM-957): its container goes and frees the node, the session is kept and the next message wakes it",
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const current = globalOf(ctx)
         ? await ctx.call('getGlobalController', { query: (await chatQuery(ctx)) ?? {} })
@@ -1097,7 +1103,7 @@ export const runCommands: Command[] = [
     options: { project: projectOpt, global: globalControllerOpt, chat: chatOpt, instructions: instructionsOpt },
     summary:
       "compact the controller's session in place (same session, shorter context); unlike refresh it does not start a new one",
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const instructions = ctx.str('instructions');
       const body = instructions ? { instructions } : {};
@@ -1112,7 +1118,7 @@ export const runCommands: Command[] = [
     summary: 'compact a controller/chat session in place (Claude /compact); an idle session is resumed with it',
     options: { instructions: instructionsOpt },
     args: [{ name: 'id', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const instructions = ctx.str('instructions');
       const r = await ctx.call('compactRun', {
@@ -1130,7 +1136,7 @@ export const runCommands: Command[] = [
       { name: 'id', required: true },
       { name: 'text', required: true },
     ],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const body = await messageOf(ctx, ctx.arg('text'));
       const r = await ctx.call('inputRun', { params: { id: ctx.arg('id') as string }, body });
@@ -1145,7 +1151,7 @@ export const runCommands: Command[] = [
       "push on demand: the node pushes this run's branch of every writable repo now (committed work only, never " +
       'force; at most once a minute); post-run git still pushes and merges at the end',
     args: [{ name: 'id', required: false }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const id = (ctx.arg('id') as string | undefined) ?? ctx.io.env.VIBEM_RUN_ID;
       if (!id) throw new UsageError('no run: give its id or run inside a run ($VIBEM_RUN_ID)', ctx.command);
@@ -1169,7 +1175,7 @@ export const runCommands: Command[] = [
     options: {
       message: { type: 'string', short: 'm', value: '<reason>', description: 'why (e.g. "36 findings in the audit")' },
     },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const id = ctx.io.env.VIBEM_RUN_ID;
       if (!id) throw new UsageError('only inside a run ($VIBEM_RUN_ID): a run raises its own guard', ctx.command);
@@ -1191,7 +1197,7 @@ export const runCommands: Command[] = [
     options: {
       message: { type: 'string', short: 'm', value: '<reason>', description: 'why (shown on the run and its card)' },
     },
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const id = ctx.arg('run') as string;
       const decision = ctx.arg('decision');
@@ -1229,7 +1235,7 @@ export const runCommands: Command[] = [
     summary:
       'put a controller or chat session to sleep after its current turn (task VM-957): its container goes and frees the node, the session is kept and the next message (vibem run say) wakes it',
     args: [{ name: 'id', required: true }],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const r = await ctx.call('controlRun', { params: { id: ctx.arg('id') as string }, body: { action: 'sleep' } });
       ctx.print(r, () => [sleepLine(r)]);
@@ -1493,15 +1499,16 @@ async function systemLog(ctx: Context, id: string): Promise<void> {
   };
   show(log.items);
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const patient = outlast(ctx.io);
   for (;;) {
-    const run = await ctx.call('getRun', { params: { id } });
+    const run = await patient(() => ctx.call('getRun', { params: { id } }));
     // A work run kept idle on a usage limit resumes later (VM-1794): it has not ended.
     const ended = runEnded(run);
-    show((await fetchLog()).items);
+    show((await patient(fetchLog)).items);
     // The end step comes last (merge entries may follow shortly after for merged runs: one more poll).
     if (ended) {
       await sleep(SYSTEM_LOG_POLL_MS);
-      show((await fetchLog()).items);
+      show((await patient(fetchLog)).items);
       return;
     }
     await sleep(SYSTEM_LOG_POLL_MS);
@@ -1523,9 +1530,9 @@ export function stopLine(r: Run): string {
       (f.delivered === false ? ' — the session takes no live input: its next `vibem next` tells it' : '')
     );
   }
-  // A stop that reached no node (VM-2014): it waits for the node to reconnect, then the node stops the session.
+  // A stop no node took (VM-2014, VM-2288): sent again when the node is back and every 30 s, then it stops the session.
   if (r.stamps?.stop_pending && (r.status === 'running' || r.status === 'starting')) {
-    return `${r.id} stopping: the node is not connected; the stop is sent when it is back`;
+    return `${r.id} stopping: the node is not connected or did not answer; the stop is sent again`;
   }
   return `${r.id} ${r.status === 'running' || r.status === 'starting' ? 'stopping (the node stops the session)' : runState(r)}`;
 }
@@ -1541,7 +1548,7 @@ function controlCommand(
     path,
     summary,
     args: [{ name: 'id', required: true }, ...extraArgs],
-    write: true,
+    write: 'unversioned',
     async run(ctx) {
       const action = body(ctx);
       if (action.action === 'kill' && !(Number.isInteger(action.pid) && action.pid > 1)) {

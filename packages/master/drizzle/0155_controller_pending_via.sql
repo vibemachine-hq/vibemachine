@@ -1,0 +1,1 @@
+ALTER TABLE `controller_pending` ADD `via` text;

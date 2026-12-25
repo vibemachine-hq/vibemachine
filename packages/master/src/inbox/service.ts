@@ -72,6 +72,7 @@ const GLOBAL_ACTOR = 'controller:global';
 import { staleReason, twinTitle } from './stale.js';
 import { hookOf } from '../gates/service.js';
 import { PermissionService } from '../auth/permissions.js';
+import { runSeesItem, seesProjectInbox } from '../events/read-rights.js';
 
 export interface InboxServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
@@ -195,11 +196,7 @@ export class InboxService {
    * runs their own items and task-linked ones.
    */
   seesProject(grant: Grant | null, projectId: string | null): boolean {
-    const subject = this.permissions.subjectOf(grant);
-    const hit = this.permissions.override(subject, 'inbox.read_project', projectId);
-    if (hit) return hit.allowed;
-    if (grant?.kind !== 'run') return true;
-    return subject ? this.permissions.resolve(subject, 'inbox.read_project', projectId).value === 'allow' : false;
+    return seesProjectInbox(this.permissions, grant, projectId);
   }
 
   /** Starts the periodic auto-resolve sweep (SPEC §17.24). */
@@ -521,7 +518,7 @@ export class InboxService {
     // backlog (`vibem task show`); answering stays limited to their own items (`load`).
     // A config layer may widen this to the whole project (`inbox.read_project`, VM-898).
     if (grant?.kind === 'run' && !this.seesProject(grant, own)) {
-      items = items.filter((i) => i.run_id === grant.run || i.task_ids.length > 0);
+      items = items.filter((i) => runSeesItem(grant.run, i));
     }
     if (query.mine) items = items.filter((i) => i.created_by === actor);
     return items;
@@ -569,7 +566,12 @@ export class InboxService {
     if (input.type === 'approval' && input.gate !== undefined) this.checkGate(input.gate, projectId);
     // Never ask the owner to answer what is answered already (VM-1074): runs and controllers get the answer instead.
     if (kind !== 'owner') {
-      refuseAnsweredAsk(`${input.title}\n${input.context ?? ''}`, projectId, inboxRefLookup(this.repos));
+      refuseAnsweredAsk(
+        `${input.title}\n${input.context ?? ''}`,
+        projectId,
+        inboxRefLookup(this.repos),
+        own !== null || kind === 'run',
+      );
     }
     const options = input.options ?? [];
     if (new Set(options.map((o) => o.key)).size !== options.length) {
@@ -1083,9 +1085,10 @@ export class InboxService {
                   : 'design changes requested',
             );
     } else if (item.type === 'approval' && item.gate === null) {
-      // Owner review of a verified task (task verify flow): approve → done, anything else → back to ready.
+      // Owner review of a verified task (task verify flow): approve → done, anything else → back to ready;
+      // a text without an option too: the card's default only marks its button (VM-2496).
+      const approve = answer.option === 'approve';
       for (const t of linked.filter((x) => x.status === 'verified')) {
-        const approve = answer.option === 'approve' || (answer.option === null && item.default_option === 'approve');
         this.opts.tasks.act(t, approve ? 'done' : 'reject', system, text ?? undefined);
       }
       updated = this.resolveSilently(updated, who.actor, 'approval decided');
@@ -1477,6 +1480,17 @@ export class InboxService {
   }
 
   /**
+   * The bulk route asks for `inbox.answer` only; "Got it" on a health item has capabilities of its own (VM-2350). A
+   * config layer's explicit deny (or `ask`) of either refuses the item; the shipped default leaves the bulk call as is.
+   */
+  private checkBulkAcknowledge(grant: Grant | null, item: InboxItem): void {
+    const subject = this.permissions.subjectOf(grant);
+    for (const capability of ['inbox.acknowledge', 'inbox.acknowledge_many']) {
+      this.permissions.overrideFor(subject, capability, item.project_id);
+    }
+  }
+
+  /**
    * Bulk actions (task VM-933, `POST /inbox/bulk`): one action on many items, each applied on its own (one failure
    * does not undo the others) through the same path as the single-item call, so each item gets its own activity event;
    * one `inbox.bulk` event records the whole call with per-item outcomes. What applies to which item is `bulkStep`:
@@ -1514,6 +1528,14 @@ export class InboxService {
       if (step.outcome === 'skip') {
         results.push({ ...base, outcome: 'skipped', option: null, message: step.why, code: null });
         continue;
+      }
+      if (step.how === 'acknowledge') {
+        try {
+          this.checkBulkAcknowledge(grant, item);
+        } catch (err) {
+          results.push(fail(id, item, err));
+          continue;
+        }
       }
       if (dry) {
         results.push({ ...base, outcome: 'applied', option: step.option, message: null, code: null });

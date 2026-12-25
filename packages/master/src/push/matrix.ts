@@ -8,12 +8,13 @@ import type { IntegrationAdapter, IntegrationConfig, InboxItem } from '@vibem/sh
 import type { Repositories } from '../db/index.js';
 import { MatrixIntegrationAdapter } from '../integrations/notify-matrix.js';
 import { notificationSettings } from './answer-links.js';
-import { channelSettings } from './channel-rows.js';
+import { channelConfig } from './channel-rows.js';
+import { ChannelSecrets, type ChannelVault, type SecretReader } from './channel-secrets.js';
 import type { PushUrgency } from './webpush.js';
 
 export interface MatrixDeps {
   repos: Pick<Repositories, 'config' | 'integrations'>;
-  vault?: { get(name: string): unknown; reveal(name: string): string };
+  vault?: ChannelVault;
   /** The `matrix` integration adapter (default: one over fetch). */
   adapter?: IntegrationAdapter;
 }
@@ -27,46 +28,39 @@ const URGENCY: Record<PushUrgency, 'low' | 'normal' | 'high'> = {
 
 export class MatrixChannel {
   private readonly adapter: IntegrationAdapter;
+  private readonly secrets: ChannelSecrets;
 
   constructor(private readonly deps: MatrixDeps) {
+    this.secrets = new ChannelSecrets(deps.vault);
     this.adapter = deps.adapter?.facets?.notify ? deps.adapter : new MatrixIntegrationAdapter();
   }
 
-  /** Homeserver, token and room while the channel is set up (all three set, the secret readable). */
-  configured(): { homeserver: string; token: string; room: string; uiUrl: string | null } | null {
-    const n = notificationSettings(this.deps.repos);
-    const m = channelSettings(this.deps.repos, 'matrix');
-    if (!m.homeserver || !m.token_secret || !m.room) return null;
-    if (!this.deps.vault?.get(m.token_secret)) return null;
-    try {
-      const token = this.deps.vault.reveal(m.token_secret);
-      return { homeserver: m.homeserver, token, room: m.room, uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null };
-    } catch {
-      return null;
-    }
+  /** The adapter config of the channel's row while it is set up (homeserver, token and room set, the secret readable). */
+  configured(): { cfg: IntegrationConfig; uiUrl: string | null } | null {
+    return this.build(this.secrets.value);
   }
 
-  private config(c: { homeserver: string; token: string; room: string }): IntegrationConfig {
-    return {
-      id: 'notifications.matrix',
-      name: 'matrix',
-      provider: 'matrix',
-      kinds: ['notify'],
-      url: c.homeserver,
-      settings: { room: c.room },
-      auth: { method: 'token', username: null, secret: c.token, extra: {} },
-    };
+  /** Whether the channel is set up; an external secret ref (VM-852) counts without being read (VM-2879). */
+  setUp(): boolean {
+    return this.build(this.secrets.present) !== null;
   }
+
+  private readonly build = (read: SecretReader): { cfg: IntegrationConfig; uiUrl: string | null } | null => {
+    const cfg = channelConfig(this.deps.repos, read, 'matrix');
+    if (!cfg?.url || !cfg.auth.secret || !(cfg.settings.room || cfg.settings.room_id)) return null;
+    return { cfg, uiUrl: notificationSettings(this.deps.repos).ui_url?.replace(/\/+$/, '') ?? null };
+  };
 
   /** Posts a notification; an inbox item lists its options and links to the item. Throws on API errors. */
   async send(
     n: { title: string; body: string; url: string; urgency: PushUrgency; tag?: string },
     item?: InboxItem,
   ): Promise<void> {
-    const c = this.configured();
+    const loaded = this.secrets.load(this.build);
+    const c = loaded instanceof Promise ? await loaded : loaded;
     if (!c) return;
     const open = item && item.status === 'open' && item.options.length > 0;
-    await this.adapter.facets!.notify!(this.config(c)).send({
+    await this.adapter.facets!.notify!(c.cfg).send({
       key: item?.id ?? n.tag ?? n.url,
       title: n.title,
       body: n.body,
@@ -83,7 +77,7 @@ export class MatrixChannel {
 
   /** `POST /notifications/matrix/test`. */
   async test(): Promise<{ ok: boolean; error: string | null }> {
-    if (!this.configured()) {
+    if (!this.setUp()) {
       return {
         ok: false,
         error: 'Matrix is not set up: set the homeserver, the access token secret and the room, and enable the channel',

@@ -14,6 +14,7 @@ const SECRET_NAMES = new Set([
   // Project templates (VM-777): a webhook rule's secret name, never a value.
   'createTemplate .bundle.automations[].then|3.secret',
   'saveProjectTemplate .bundle.automations[].then|3.secret',
+  'updateTemplate .bundle.automations[].then|3.secret',
   // `importMcp .servers[].env{}|2.secret` is a vault secret name or an external ref (VM-1217): a union the walker does
   // not report as a string field; never a value.
   'importMcp .secrets[].secret',

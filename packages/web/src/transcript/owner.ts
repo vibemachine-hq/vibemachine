@@ -3,7 +3,7 @@
  * blocks, merged by time with the provider's blocks. Used by the controller/chat view and the Run page (Transcript and
  * Live tabs, e.g. after a takeover).
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 import {
   CHAT_REQUEST_KINDS,
@@ -30,6 +30,10 @@ interface InputFacts {
   deliveredAt?: string;
   group?: string;
   cancelled?: boolean;
+  /** Why the session never got it (`run.input.dropped`, not by its sender). */
+  dropped?: string;
+  /** It was held when it was sent, or waited again after a wake-up that failed. */
+  held?: boolean;
   /** Replaced by this edited message (task VM-1415). */
   supersededBy?: string;
 }
@@ -42,7 +46,10 @@ function factsOf(
     const id = typeof e.data.input_id === 'string' ? e.data.input_id : null;
     if (!id || e.type === undefined) continue;
     const f = out.get(id) ?? {};
-    if (e.type === 'run.input' && typeof e.data.group === 'string') f.group = e.data.group;
+    if (e.type === 'run.input') {
+      if (typeof e.data.group === 'string') f.group = e.data.group;
+      if (e.data.state === 'queued') f.held = true;
+    } else if (e.type === 'run.input.requeued') f.held = true;
     else if (e.type === 'run.input.updated' && typeof e.data.text === 'string') {
       // The list comes newest first: the latest edit wins whatever the order.
       if (!f.textAt || e.ts > f.textAt) {
@@ -52,8 +59,10 @@ function factsOf(
     } else if (e.type === 'run.input.delivered') {
       if (typeof e.data.delivered_at === 'string') f.deliveredAt = e.data.delivered_at;
       if (typeof e.data.group === 'string') f.group = e.data.group;
-    } else if (e.type === 'run.input.dropped' && e.data.reason === 'cancelled') f.cancelled = true;
-    else if (e.type === 'run.input.superseded' && typeof e.data.by === 'string') f.supersededBy = e.data.by;
+    } else if (e.type === 'run.input.dropped') {
+      if (e.data.reason === 'cancelled') f.cancelled = true;
+      else f.dropped = typeof e.data.reason === 'string' ? e.data.reason : 'session ended';
+    } else if (e.type === 'run.input.superseded' && typeof e.data.by === 'string') f.supersededBy = e.data.by;
     out.set(id, f);
   }
   return out;
@@ -68,10 +77,13 @@ function factsOf(
  * delivered (task VM-299); they fill in for the records when those are gone.
  * Task VM-1416: a message its sender cancelled while queued is gone from the chat, and queued messages the session got
  * together as one input are one bubble of several parts.
+ * `ended` (VM-2631): the session is over and has no queue any more, so a message that waited and has no delivery is
+ * marked as not delivered, also when a record read before the end still calls it queued.
  */
 export function ownerBlocks(
   events: readonly (Pick<ActivityEvent, 'id' | 'ts' | 'actor' | 'data'> & { type?: string })[],
   delivery?: readonly RunInputRecord[],
+  ended = false,
 ): Block[] {
   const byId = new Map((delivery ?? []).map((r) => [r.id, r]));
   const facts = factsOf(events);
@@ -80,7 +92,8 @@ export function ownerBlocks(
   for (const e of events) {
     if (e.type !== undefined && e.type !== 'run.input') continue;
     const id = typeof e.data.input_id === 'string' ? e.data.input_id : null;
-    const r = id ? byId.get(id) : undefined;
+    const record = id ? byId.get(id) : undefined;
+    const r = ended && record?.state === 'queued' ? undefined : record;
     const f = (id ? facts.get(id) : undefined) ?? {};
     if (r?.state === 'queued') continue;
     if (r ? r.state === 'dropped' && r.drop_reason === 'cancelled' : f.cancelled) continue;
@@ -88,6 +101,11 @@ export function ownerBlocks(
     const sent = editedMessageOf(r ? r.text : (f.text ?? (typeof e.data.text === 'string' ? e.data.text : '')));
     const text = sent.text;
     const answer = answerOf(text, e.data);
+    const dropped = r
+      ? r.state === 'dropped'
+        ? (r.drop_reason ?? 'not delivered')
+        : undefined
+      : (f.dropped ?? (ended && f.held && !f.deliveredAt ? 'session ended' : undefined));
     const deliveredAt = r ? (r.state === 'delivered' ? r.delivered_at : null) : (f.deliveredAt ?? null);
     const block: OwnerBlock = {
       type: 'owner' as const,
@@ -102,7 +120,7 @@ export function ownerBlocks(
       ...(f.supersededBy ? { supersededBy: f.supersededBy } : {}),
       ...(typeof e.data.resumed_from === 'string' ? { resumedFrom: e.data.resumed_from } : {}),
       ...(answer ? { answer } : {}),
-      ...(r?.state === 'dropped' ? { dropped: r.drop_reason ?? 'not delivered' } : {}),
+      ...(dropped ? { dropped } : {}),
       ...(Array.isArray(e.data.attachments) ? { attachments: attachmentsOf(e.data.attachments) } : {}),
     };
     const group = r?.group ?? f.group;
@@ -265,16 +283,57 @@ export function mergeByTime(blocks: readonly Block[], owner: readonly Block[]): 
   return out;
 }
 
+/** One page of a session's `run.input*` events, newest first (injected in tests). */
+export type FetchInputs = (q: {
+  limit: number;
+  cursor?: string;
+}) => Promise<{ items: ActivityEvent[]; next_cursor: string | null }>;
+
+/** Page sizes of {@link loadInputs}: a whole session, and what is new since the last read. */
+export const INPUTS_PAGE = 500;
+export const INPUTS_NEW_PAGE = 50;
+
+/**
+ * Every `run.input*` event of a session, newest first, page by page (VM-2695: the newest 200 alone dropped the owner's
+ * first messages of a long chat while the answers stayed). The log only grows, so with an earlier complete read
+ * (`known`) it stops at the first event of that one: a new message costs one small page, not the whole session.
+ */
+export async function loadInputs(fetch: FetchInputs, known: readonly ActivityEvent[] = []): Promise<ActivityEvent[]> {
+  const seen = new Set(known.map((e) => e.id));
+  const out: ActivityEvent[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await fetch({
+      limit: known.length && !cursor ? INPUTS_NEW_PAGE : INPUTS_PAGE,
+      ...(cursor ? { cursor } : {}),
+    });
+    const at = page.items.findIndex((e) => seen.has(e.id));
+    if (at >= 0) return [...out, ...page.items.slice(0, at), ...known];
+    out.push(...page.items);
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor);
+  return out;
+}
+
+/** The query of a session's messages, shared by the chats and the Run page. */
+export function ownerInputsQuery(qc: QueryClient, runId: string) {
+  return {
+    queryKey: inputsKey(runId),
+    queryFn: () =>
+      loadInputs(
+        (q) => api.ops.listActivity({ query: { run: runId, type: 'run.input', ...q } }) as ReturnType<FetchInputs>,
+        qc.getQueryData<ActivityEvent[]>(inputsKey(runId)),
+      ),
+  };
+}
+
 /** `run.input` events of a run, refreshed when a new one arrives on the event stream. */
 export function useOwnerInputs(runId: string) {
   const qc = useQueryClient();
   useEventListener((e) => {
-    // The live event carries no run id at the top level: any owner message refreshes the (small) list.
-    if (e.type === 'run.input') void qc.invalidateQueries({ queryKey: inputsKey(runId) });
+    // The live event carries no run id at the top level: any owner message refreshes the list, and so does what
+    // became of it (dropped with its session, VM-2631).
+    if (e.type.startsWith('run.input')) void qc.invalidateQueries({ queryKey: inputsKey(runId) });
   });
-  return useQuery({
-    queryKey: inputsKey(runId),
-    queryFn: async () =>
-      (await api.ops.listActivity({ query: { run: runId, type: 'run.input', limit: 200 } })).items as ActivityEvent[],
-  });
+  return useQuery(ownerInputsQuery(qc, runId));
 }

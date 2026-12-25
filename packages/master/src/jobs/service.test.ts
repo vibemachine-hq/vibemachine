@@ -6,7 +6,7 @@ import type { Job } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createMasterDatabase, type MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/index.js';
-import { JOB_LOG_LIMIT, JobDeferred, JobService, prefixedLogLines } from './service.js';
+import { JOB_LOG_HEAD, JOB_LOG_LIMIT, JobDeferred, JobService, prefixedLogLines } from './service.js';
 
 let t: number;
 const clock = () => t;
@@ -155,7 +155,9 @@ describe('a fake long job', () => {
     t += 1;
     jobs.tick();
     await jobs.idle();
-    expect(get(job.id)).toMatchObject({ status: 'succeeded', attempts: 3, result: { ok: true } });
+    // The errors of the failed attempts are over; they stay readable in the log (VM-2432).
+    expect(get(job.id)).toMatchObject({ status: 'succeeded', attempts: 3, result: { ok: true }, error: null });
+    expect(db.repos.jobs.logs(job.id).map((l) => l.line)).toContain('attempt 2 failed: boom 2; retry in 4 s');
     expect(events(job.id).filter((e) => e === 'job.updated:retry_scheduled')).toHaveLength(2);
   });
 
@@ -201,16 +203,92 @@ describe('a fake long job', () => {
     expect(get(job.id).status).toBe('queued');
   });
 
-  it('caps the log per job', async () => {
-    jobs.register('fake', ({ log }) => {
-      for (let i = 0; i < JOB_LOG_LIMIT + 50; i++) log(`line ${i}`);
-      return Promise.resolve();
+  describe('a long log (VM-2907)', () => {
+    const LEFT_OUT = /^… (\d+) lines left out here/;
+    const logOf = (id: string) => {
+      const lines = db.repos.jobs.logs(id);
+      const markers = lines.filter((l) => l.attempt === 0 && LEFT_OUT.test(l.line));
+      return { lines, markers, leftOut: Number(LEFT_OUT.exec(markers[0]?.line ?? '')?.[1] ?? 0) };
+    };
+
+    it('keeps its first and its newest lines and says how many are missing between them', async () => {
+      jobs.register('fake', ({ log }) => {
+        for (let i = 0; i < 3000; i++) log(`line ${i}`);
+        return Promise.reject(new Error('boom'));
+      });
+      const job = enqueue('fake', { max_attempts: 1 });
+      await jobs.drain();
+      const { lines, markers, leftOut } = logOf(job.id);
+      expect(lines.length).toBeLessThanOrEqual(JOB_LOG_LIMIT + 1);
+      expect(lines[1]!.line).toBe('line 0');
+      expect(lines.at(-2)!.line).toBe('line 2999');
+      expect(lines.at(-1)!.line).toContain('boom');
+      expect(markers).toHaveLength(1);
+      expect(lines.indexOf(markers[0]!)).toBe(JOB_LOG_HEAD);
+      // Every line is there or counted, and the tail has no hole.
+      const kept = lines.flatMap((l) => (/^line \d+$/.test(l.line) ? [Number(l.line.slice(5))] : []));
+      expect(kept.length + leftOut).toBe(3000);
+      const tail = kept.slice(JOB_LOG_HEAD - 1);
+      expect(tail).toEqual(tail.map((_, i) => 3000 - tail.length + i));
     });
-    const job = enqueue();
-    await jobs.drain();
-    const lines = db.repos.jobs.logs(job.id);
-    expect(lines.length).toBeLessThanOrEqual(JOB_LOG_LIMIT + 2);
-    expect(lines.some((l) => l.line.includes('log truncated'))).toBe(true);
+
+    it('a log of exactly the limit loses nothing', async () => {
+      jobs.register('fake', ({ log }) => {
+        for (let i = 0; i < JOB_LOG_LIMIT - 1; i++) log(`line ${i}`); // + 'attempt 1/1 started'
+        return Promise.resolve();
+      });
+      const job = enqueue('fake', { max_attempts: 1 });
+      await jobs.drain();
+      expect(logOf(job.id).markers).toEqual([]);
+      expect(logOf(job.id).lines).toHaveLength(JOB_LOG_LIMIT + 1);
+    });
+
+    it('a second attempt logs its own lines; output that looks like the note is not taken for it', async () => {
+      jobs.register('fake', ({ log, attempt }) => {
+        for (let i = 0; i < 2500; i++) log(attempt === 1 ? '… 9999 lines left out here' : `second ${i}`);
+        return attempt === 1 ? Promise.reject(new Error('boom')) : Promise.resolve();
+      });
+      const job = enqueue('fake', { max_attempts: 2 });
+      await jobs.drain();
+      t += 5000;
+      await jobs.drain();
+      const { lines, markers, leftOut } = logOf(job.id);
+      expect(lines.at(-1)!.line).toBe('attempt 2 succeeded');
+      expect(lines.at(-2)).toMatchObject({ attempt: 2, line: 'second 2499' });
+      expect(lines.length).toBeLessThanOrEqual(JOB_LOG_LIMIT + 1);
+      expect(markers).toHaveLength(1);
+      // 5000 lines of output, two starts, one failure and the end.
+      expect(lines.length - 1 + leftOut).toBe(5004);
+    });
+
+    it('a follower reading `seq > last` gets each line once; one that fell behind reads what it missed', async () => {
+      const quick: string[] = [];
+      const slow: string[] = [];
+      jobs.register('fake', ({ log, job }) => {
+        const follow = (seen: string[]) => {
+          let last = 0;
+          return () => {
+            for (const l of db.repos.jobs.logs(job.id).filter((x) => x.seq > last)) {
+              last = l.seq;
+              seen.push(l.line);
+            }
+          };
+        };
+        const [readQuick, readSlow] = [follow(quick), follow(slow)];
+        for (let i = 0; i < 6000; i++) {
+          log(`line ${i}`);
+          if (i % 50 === 49) readQuick();
+          if (i % 3000 === 2999) readSlow();
+        }
+        return Promise.resolve();
+      });
+      enqueue();
+      await jobs.drain();
+      expect(quick.slice(1)).toEqual(Array.from({ length: 6000 }, (_, i) => `line ${i}`));
+      expect(new Set(slow).size).toBe(slow.length);
+      expect(slow.filter((l) => LEFT_OUT.test(l))).toHaveLength(2);
+      expect(slow.at(-1)).toBe('line 5999');
+    });
   });
 });
 
@@ -305,6 +383,53 @@ describe('worker timers', () => {
     timers.at(-1)?.fn();
     await svc.idle();
     expect(get(job.id).status).toBe('succeeded');
+    await svc.stop();
+  });
+
+  it('sleeps while the only slot is taken, also once the retry time of another job has passed (VM-2420)', async () => {
+    let armed: { fn: () => void; at: number } | undefined;
+    const svc = new JobService({
+      db,
+      now: clock,
+      backoff: { base_ms: 2000, max_ms: 60_000 },
+      timers: {
+        set: (fn, ms) => (armed = { fn, at: t + ms }),
+        clear: (h) => {
+          if (armed === h) armed = undefined;
+        },
+      },
+    });
+    /** Moves the clock and fires the due timer; returns how often it fired (at most 1000). */
+    const advance = (ms: number) => {
+      t += ms;
+      let fired = 0;
+      while (armed && armed.at <= t && fired < 1000) {
+        const { fn } = armed;
+        armed = undefined;
+        fn();
+        fired++;
+      }
+      return fired;
+    };
+    const g = gate();
+    let tries = 0;
+    svc.register('flaky', () => (++tries === 1 ? Promise.reject(new Error('x')) : Promise.resolve()));
+    svc.register('long', () => g.released);
+    svc.start();
+    const flaky = svc.enqueue({ kind: 'flaky', scope: 'global', created_by: 'owner' }).job;
+    advance(0);
+    await svc.idle(); // the first attempt failed: retry in 2 s
+    const long = svc.enqueue({ kind: 'long', scope: 'global', created_by: 'owner' }).job;
+    advance(0);
+    expect(get(long.id).status).toBe('running');
+    expect(advance(3000)).toBe(0);
+    expect(get(flaky.id).status).toBe('queued');
+    // The end of the long job arms the timer again: the overdue retry starts at once.
+    g.release();
+    await svc.idle();
+    expect(advance(0)).toBe(1);
+    await svc.idle();
+    expect(get(flaky.id).status).toBe('succeeded');
     await svc.stop();
   });
 });

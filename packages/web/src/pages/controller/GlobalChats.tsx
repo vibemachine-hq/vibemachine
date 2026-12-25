@@ -1,23 +1,25 @@
 /**
  * The Controller's chats (VM-2117, master VM-2120): up to 5 conversations with the Controller at once, each its
  * own session and history; memory, inbox and workspace are shared. Desktop: a 248 px list beside the open conversation
- * (`?chat=<id>`, none = the main chat) — title, state (working / active / sleeping), last activity and an unread dot;
- * the main chat is marked as the one where inbox cards, health items and notices land. Phones: a switcher and New above
- * the conversation. The open chat's bar renames it, makes it the main chat or closes it (the main chat cannot be
- * closed). New chat is disabled with the reason at the limit.
+ * (`?chat=<id>`, none = the main chat) — title over up to two lines, under it the state in the words of the open chat's
+ * bar and the last activity, an unread dot; a star marks the main chat, where inbox cards, health items and notices
+ * land. Phones: a switcher and New above the conversation, which has no title row there. The open chat's ⋯ menu
+ * renames it, makes it the main chat or closes it (the main chat cannot be closed; VM-2766). New chat is disabled with
+ * the reason at the limit.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MAIN_CONTROLLER_CHAT, type ControllerChat, type ControllerChatList } from '@vibem/shared';
-import { Inbox, Pencil, Plus, Star, X } from 'lucide-react';
+import { MAIN_CONTROLLER_CHAT, type ControllerChat, type ControllerChatList, type UiMode } from '@vibem/shared';
+import { Pencil, Plus, Star, X } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
 import { ago } from '../../ui/format.js';
-import { ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
-import { ExpertOnly, usePlain } from '../../ui/simple.js';
-import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
+import { ErrorLine, Note, Pill, RunStatusPill, runStatusWord, QueryLoadError } from '../../ui/kit.js';
+import { ExpertOnly, useKitMode } from '../../ui/simple.js';
+import { DRAFT_DOT_CLASS, swapDrafts, useHasDraft } from '../../ui/drafts.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
+import type { SessionMenuItem } from './SessionMenu.js';
 
 export const globalChatsKey = ['controller', 'global', 'chats'] as const;
 
@@ -29,24 +31,8 @@ export const globalChatHref = (id: string) =>
 export const globalChatDraft = (id: string) =>
   id === MAIN_CONTROLLER_CHAT ? 'controller:global' : `controller:global:${id}`;
 
-/** A chat's state in the list: working (a turn runs), active, sleeping, starting, ended or no session yet. */
-export function chatState(c: Pick<ControllerChat, 'status' | 'working'>): { label: string; tone: Tone } {
-  if (c.working) return { label: 'working', tone: 'blue' };
-  switch (c.status) {
-    case 'running':
-      return { label: 'active', tone: 'green' };
-    case 'idle':
-      return { label: 'sleeping', tone: 'gray' };
-    case 'queued':
-    case 'starting':
-      return { label: 'starting', tone: 'blue' };
-    case null:
-    case undefined:
-      return { label: 'no session', tone: 'tx3' };
-    default:
-      return { label: c.status, tone: 'tx3' };
-  }
-}
+const NO_SESSION = 'no session';
+const MAIN_HINT = 'The main chat: inbox cards, health items and notices land here';
 
 /** Why New chat is disabled, or null: the open chats are at the limit (the main one included). */
 export function newChatBlocked(list: Pick<ControllerChatList, 'items' | 'limit'> | undefined): string | null {
@@ -132,50 +118,43 @@ function UnreadDot() {
   return <span className="size-2 shrink-0 rounded-full bg-ac" title="New activity" aria-label="(unread)" />;
 }
 
-function DraftDot({ id }: { id: string }) {
-  return useHasDraft(globalChatDraft(id)) ? (
-    <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" />
-  ) : null;
+function MainStar({ className = '' }: { className?: string }) {
+  return (
+    <span role="img" aria-label="Main chat" title={MAIN_HINT} className={`shrink-0 text-ac ${className}`}>
+      <Star size={12} aria-hidden="true" />
+    </span>
+  );
 }
 
 function ChatItem({ chat, open, unread }: { chat: ControllerChat; open: boolean; unread: boolean }) {
-  const state = chatState(chat);
-  // Simple mode (VM-2203): plain state words; the star alone marks the main chat.
-  const plain = usePlain();
+  const draft = useHasDraft(globalChatDraft(chat.id));
   return (
     <li>
       <Link
         to={globalChatHref(chat.id)}
         aria-current={open ? 'page' : undefined}
         data-chat={chat.id}
-        className={`flex min-w-0 flex-col gap-0.5 px-4 py-2 hover:bg-s2 max-md:py-3 ${open ? 'bg-s2' : ''}`}
+        className={`flex min-w-0 flex-col gap-1 px-4 py-2 hover:bg-s2 max-md:py-3 ${open ? 'bg-s2' : ''}`}
       >
-        <span className="flex min-w-0 items-center gap-2">
-          {chat.main ? <Star size={12} aria-hidden="true" className="shrink-0 text-ac" /> : null}
+        <span className="flex min-w-0 items-start gap-2">
+          {chat.main ? <MainStar className="mt-1" /> : null}
           <span
-            className={`min-w-0 flex-1 truncate text-[13px] text-tx ${unread ? 'font-[700]' : 'font-[550]'}`}
+            className={`line-clamp-2 min-w-0 flex-1 text-[13px] [overflow-wrap:anywhere] text-tx ${unread ? 'font-[700]' : 'font-[550]'}`}
             title={chat.title}
           >
             {chat.title}
           </span>
-          {unread ? <UnreadDot /> : null}
-          <DraftDot id={chat.id} />
-          <Pill tone={state.tone}>{plain(state.label)}</Pill>
+          {unread || draft ? (
+            <span className="mt-1.5 flex shrink-0 items-center gap-2">
+              {unread ? <UnreadDot /> : null}
+              {draft ? <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" /> : null}
+            </span>
+          ) : null}
         </span>
         <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
-          {chat.main ? (
-            <ExpertOnly>
-              <span
-                className="inline-flex min-w-0 items-center gap-1 truncate"
-                title="Inbox cards, health items and notices land in the main chat"
-              >
-                <Inbox size={12} aria-hidden="true" className="shrink-0" />
-                <span className="truncate">Main · inbox and notices</span>
-              </span>
-            </ExpertOnly>
-          ) : (
-            <span className="min-w-0 truncate">Chat</span>
-          )}
+          <span className="inline-flex shrink-0" title={chat.working ? 'Working on an answer' : undefined}>
+            {chat.status ? <RunStatusPill status={chat.status} /> : <Pill tone="tx3">{NO_SESSION}</Pill>}
+          </span>
           <span className="ml-auto shrink-0">{chat.last_activity_at ? ago(chat.last_activity_at) : 'no messages'}</span>
         </span>
       </Link>
@@ -184,9 +163,9 @@ function ChatItem({ chat, open, unread }: { chat: ControllerChat; open: boolean;
 }
 
 /** `<option>` text of a chat in the phone switcher. */
-function optionLabel(c: ControllerChat, unread: boolean, plain: (term: string) => string = (t) => t): string {
+function optionLabel(c: ControllerChat, unread: boolean, mode: UiMode): string {
   const title = c.title.length > 48 ? `${c.title.slice(0, 47)}…` : c.title;
-  return `${c.main ? '★ ' : ''}${title} · ${plain(chatState(c).label)}${unread ? ' · new' : ''}`;
+  return `${c.main ? '★ ' : ''}${title} · ${c.status ? runStatusWord(c.status, mode) : NO_SESSION}${unread ? ' · new' : ''}`;
 }
 
 /**
@@ -199,12 +178,13 @@ export function GlobalChats({
 }: {
   /** The open chat (`main` = the main chat). */
   chatId: string;
-  children: (chat: ControllerChat | undefined, bar: ReactNode) => ReactNode;
+  /** `title`: the open chat's title row; `actions`: rename, make main and close, for its ⋯ menu. */
+  children: (chat: ControllerChat | undefined, title: ReactNode, actions: SessionMenuItem[]) => ReactNode;
 }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { list, seen, promoted } = useGlobalChats(chatId);
-  const plain = usePlain();
+  const mode = useKitMode();
   const items = list.data?.items ?? [];
   const open = items.find((c) => c.id === chatId);
   const blocked = newChatBlocked(list.data);
@@ -214,6 +194,8 @@ export function GlobalChats({
     mutationFn: (id: string) => api.ops.patchControllerChat({ params: { chat: id }, body: { main: true } }),
     onSuccess: (_c, id) => {
       promoted(id);
+      // Unsent text and attachments stay with their conversation (VM-2527).
+      void swapDrafts(globalChatDraft(MAIN_CONTROLLER_CHAT), globalChatDraft(id));
       // The sessions swapped: every chat's cached session and history is stale.
       void qc.invalidateQueries({ queryKey: ['controller', 'global'] });
       void qc.invalidateQueries({ queryKey: ['runs', 'controller-history'] });
@@ -233,43 +215,42 @@ export function GlobalChats({
       <span>New</span>
     </Button>
   );
-  const bar = open ? (
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-      {open.main ? <Star size={14} aria-hidden="true" className="shrink-0 text-ac" /> : null}
+  const title = open ? (
+    <>
+      {open.main ? <MainStar /> : null}
       <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold" title={open.title}>
         {open.title}
       </h2>
-      {open.main ? (
-        <ExpertOnly>
-          <Pill tone="ac" title="Inbox cards, health items and notices land in this chat">
-            Main
-          </Pill>
-        </ExpertOnly>
-      ) : null}
-      <span className="flex shrink-0 items-center gap-1">
-        <Button onClick={() => setDialog('rename')} label="Rename chat" square title="Rename">
-          <Pencil size={14} aria-hidden="true" />
-        </Button>
-        {open.main ? null : (
-          <>
-            <Button
-              onClick={() => makeMain.mutate(open.id)}
-              disabled={makeMain.isPending}
-              label="Make main chat"
-              square
-              title="Make this the main chat: inbox cards, health items and notices land here"
-            >
-              <Star size={14} aria-hidden="true" />
-            </Button>
-            <Button onClick={() => setDialog('close')} label="Close chat" square title="Close this chat">
-              <X size={14} aria-hidden="true" />
-            </Button>
-          </>
-        )}
-      </span>
-      {makeMain.error ? <ErrorLine className="w-full text-[12px]">{errorMessage(makeMain.error)}</ErrorLine> : null}
-    </div>
+    </>
   ) : null;
+  const actions: SessionMenuItem[] = open
+    ? [
+        {
+          label: 'Rename chat',
+          icon: <Pencil size={14} />,
+          hint: 'Its name in the chat list',
+          onSelect: () => setDialog('rename'),
+        },
+        ...(open.main
+          ? []
+          : [
+              {
+                label: 'Make main chat',
+                icon: <Star size={14} />,
+                hint: 'Inbox cards, health items and notices land here',
+                disabled: makeMain.isPending,
+                onSelect: () => makeMain.mutate(open.id),
+              },
+              {
+                label: 'Close chat',
+                icon: <X size={14} />,
+                hint: 'Ends its session after a summary; it leaves the list',
+                danger: true,
+                onSelect: () => setDialog('close'),
+              },
+            ]),
+      ]
+    : [];
   return (
     <div className="grid min-w-0 grid-cols-[248px_minmax(0,1fr)] items-start gap-3 max-md:grid-cols-1">
       <nav
@@ -288,7 +269,7 @@ export function GlobalChats({
         </div>
         {blocked ? <p className="px-4 pt-2 text-[12px] text-tx3">{blocked}</p> : null}
         {list.error ? (
-          <Note tone="red">{errorMessage(list.error)}</Note>
+          <QueryLoadError what="the chats" q={list} />
         ) : list.isPending ? (
           <Note>Loading…</Note>
         ) : (
@@ -311,7 +292,7 @@ export function GlobalChats({
             {open ? null : <option value={chatId}>{`Chat ${chatId.slice(-6)}`}</option>}
             {items.map((c) => (
               <option key={c.id} value={c.id}>
-                {optionLabel(c, isUnread(c, seen, chatId), plain)}
+                {optionLabel(c, isUnread(c, seen, chatId), mode)}
               </option>
             ))}
           </select>
@@ -323,7 +304,8 @@ export function GlobalChats({
           {newButton()}
         </div>
         {blocked ? <p className="text-[12px] text-tx3 md:hidden">{blocked}</p> : null}
-        {children(open, bar)}
+        {makeMain.error ? <ErrorLine className="text-[12px]">{errorMessage(makeMain.error)}</ErrorLine> : null}
+        {children(open, title, actions)}
       </div>
       {dialog === 'new' ? <NewChatDialog onClose={() => setDialog(null)} onDone={refresh} /> : null}
       {dialog === 'rename' && open ? (
@@ -334,6 +316,7 @@ export function GlobalChats({
   );
 }
 
+/** The same order as a project's New chat (`ChatsPage`, VM-2770): message, the rest, one line about the chat. */
 function NewChatDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
@@ -351,36 +334,44 @@ function NewChatDialog({ onClose, onDone }: { onClose: () => void; onDone: () =>
   });
   return (
     <Dialog
-      title="New chat with the Controller"
+      title="New chat · Controller"
+      size="form"
       onClose={onClose}
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button kind="primary" onClick={() => create.mutate()} disabled={create.isPending}>
-            {text.trim() ? 'Start chat' : 'Open chat'}
+            Start chat
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-3 text-[13px]">
-        <p className="text-tx2">
-          A chat of its own: its own session and context. Memory, the inbox and the workspace are shared with the other
-          chats; inbox cards and notices keep landing in the main chat.
-        </p>
+      <div className="flex flex-col gap-3 text-[12px] text-tx2">
         <label className="flex flex-col gap-1">
-          <span className="text-tx2">Title (optional: the first line of the message)</span>
-          <input className={INPUT} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-tx2">First message (optional: starts the chat now)</span>
+          First message
           <textarea
+            autoFocus
             className={AREA}
-            rows={4}
+            rows={3}
             value={text}
             maxLength={20_000}
+            placeholder="What should the Controller do? Leave it empty to write later."
             onChange={(e) => setText(e.target.value)}
           />
         </label>
+        <label className="flex flex-col gap-1">
+          Title (optional)
+          <input
+            className={INPUT}
+            value={title}
+            maxLength={120}
+            placeholder="The first line of the message"
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </label>
+        <p className="text-tx3" title="Inbox cards and notices keep landing in the main chat.">
+          Its own session; memory, inbox and workspace are shared with the other chats.
+        </p>
         {create.error ? <ErrorLine className="text-[12px]">{errorMessage(create.error)}</ErrorLine> : null}
       </div>
     </Dialog>
@@ -416,7 +407,7 @@ function RenameDialog({ chat, onClose, onDone }: { chat: ControllerChat; onClose
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (title.trim()) rename.mutate();
+          if (title.trim() && title.trim() !== chat.title && !rename.isPending) rename.mutate();
         }}
         className="flex flex-col gap-2 text-[13px]"
       >

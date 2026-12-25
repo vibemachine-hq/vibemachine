@@ -124,7 +124,7 @@ describe('LimitedSessions (VM-1677)', () => {
       {
         id: 'r1',
         reason:
-          'usage limit: no claude account could resume the kept session within 36 h (claude-a limited until ' +
+          'usage limit: the kept session could not resume within 36 h: no claude account could resume it (claude-a limited until ' +
           '2026-12-19T10:00:00Z)',
       },
     ]);

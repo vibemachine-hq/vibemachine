@@ -1,18 +1,19 @@
 /**
- * Projects list (task 62, DESIGN §5 `Projects` / `ProjectsPhone`): counters, status chips, sort, a table on desktop
- * (name + priority, status, current task, milestone progress, last run, tokens today) and cards on phones; the
+ * Projects list (task 62, DESIGN §5 `Projects` / `ProjectsPhone`): status chips, sort, a table on desktop
+ * (name + priority, current task, milestone progress, last run, tokens today, actions) and cards on phones; the
  * New project dialog shares the guided setup's new or existing repository form, provider choice and templates.
  */
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
 import { deriveKeyPrefix, KEY_PREFIX_PATTERN, slugify, uniqueKeyPrefix, uniqueSlug } from '@vibem/shared/light';
-import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
+import { ChevronDown, MoreHorizontal, Pin, Plus } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isTopModal, useModal } from '../ui/useModal.js';
+import { useDiscardGuard } from './DiscardGuard.js';
 import { Link, useNavigate } from 'react-router';
 import { api, ApiError, errorField, errorMessage } from '../lib/api.js';
-import { ago, plural, tokens } from '../ui/format.js';
-import { Card, Chip, EmptyState, LoadError, ModePill, Note, StatusPill } from '../ui/kit.js';
+import { ago, tokens } from '../ui/format.js';
+import { Card, Chip, EmptyState, LoadError, ModePill, StatusPill } from '../ui/kit.js';
+import { Skeleton } from '../ui/Skeleton.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
 import {
   LATEST_RUNS_KEY,
@@ -21,19 +22,29 @@ import {
   reactivateLabel,
   useAllProjects,
   useProjects,
+  useTrash,
 } from '../ui/projects.js';
 import { usePins } from '../ui/pins.js';
+import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
+import { Sheet, SHEET_ROW } from '../ui/Sheet.js';
 import { useKitMode } from '../ui/simple.js';
+import { useMenuPlacement } from '../ui/useMenuPlacement.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
-import { TrashList, useTrash } from './settings/DeleteProject.js';
+import { loadMilestones } from './milestones/model.js';
+import { TrashList } from './settings/DeleteProject.js';
 import { DEFAULT_TEMPLATE_NAME } from './templates/Templates.js';
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
+import { ImportFolderDialog } from './projects/ImportFolder.js';
 import { ImportProjectDialog } from './projects/ProjectArchive.js';
 import { DormantPill, KindPill } from './workshop/WorkshopSummary.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { FirstProjectFields, firstProjectBody, remoteTestBody, type FirstProjectForm } from './FirstProjectFields.js';
 import { useRemoteCheck } from './repos/RemoteCheck.js';
+import { useBackCloses } from '../ui/backClose.js';
+import { INPUT } from '../ui/fields.js';
+import { Button } from './controls.js';
+import { DialogFrame } from '../ui/frames.js';
 
 export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
 export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
@@ -68,42 +79,45 @@ export function visibleProjects(
   return [...shown].sort((a, b) => pin(a) - pin(b) || order(a, b));
 }
 
-/** The list's columns: expert mode has six; simple mode (VM-2204) four, plus Milestone when a project has one. */
-export type ProjectColumn = 'project' | 'status' | 'task' | 'milestone' | 'run' | 'today';
+/**
+ * The list's columns: expert mode has six; simple mode (VM-2204) four, plus Milestone when a project has one. The
+ * status has no column: only a project that is not active says so, beside its key (VM-2753).
+ */
+export type ProjectColumn = 'project' | 'task' | 'milestone' | 'run' | 'today' | 'menu';
 export function projectColumns(simple: boolean, anyMilestone: boolean): ProjectColumn[] {
-  if (!simple) return ['project', 'status', 'task', 'milestone', 'run', 'today'];
-  return anyMilestone ? ['project', 'status', 'task', 'milestone', 'run'] : ['project', 'status', 'task', 'run'];
+  if (!simple) return ['project', 'task', 'milestone', 'run', 'today', 'menu'];
+  return anyMilestone ? ['project', 'task', 'milestone', 'run', 'menu'] : ['project', 'task', 'run', 'menu'];
 }
 
 /** The desktop grid of a column set (static class names, so Tailwind sees them; phones stack the row). */
 export function projectGrid(columns: readonly ProjectColumn[]): string {
+  // Last run has the room for mode, result and age on one line (VM-2753).
   if (columns.includes('today')) {
-    return 'grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.1fr)_64px]';
+    return 'grid-cols-[minmax(0,1.95fr)_minmax(0,1.85fr)_minmax(0,1.5fr)_minmax(0,1.95fr)_56px_32px]';
   }
   return columns.includes('milestone')
-    ? 'grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.1fr)]'
-    : 'grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1.1fr)]';
+    ? 'grid-cols-[minmax(0,1.8fr)_minmax(0,2.1fr)_minmax(0,1.5fr)_minmax(0,1.5fr)_32px]'
+    : 'grid-cols-[minmax(0,1.9fr)_minmax(0,2.4fr)_minmax(0,1.4fr)_32px]';
 }
 
-/** The status chips shown: every one in expert mode; in simple mode (VM-2204) only those with a project, and the active one. */
-export function shownFilters(
-  simple: boolean,
-  active: ProjectFilter,
-  count: (f: ProjectFilter) => number | undefined,
-): ProjectFilter[] {
-  if (!simple) return [...PROJECT_FILTERS];
+/** The status chips shown: All, the chosen one and those with a project (VM-2204, in both modes since VM-2753). */
+export function shownFilters(active: ProjectFilter, count: (f: ProjectFilter) => number | undefined): ProjectFilter[] {
   return PROJECT_FILTERS.filter((f) => f === 'all' || f === active || (count(f) ?? 0) > 0);
 }
+
+/** What an empty list says under each chip (VM-2753); the trash has its own list. */
+const EMPTY_FILTER: Record<Exclude<ProjectFilter, 'trash'>, { title: string; hint: string }> = {
+  all: { title: 'All projects are archived', hint: 'They are under Archived.' },
+  active: { title: 'No active projects', hint: 'Paused and done projects are under All.' },
+  paused: { title: 'No paused projects', hint: 'Projects you pause appear here.' },
+  done: { title: 'No done projects', hint: 'Projects marked as done appear here.' },
+  archived: { title: 'No archived projects', hint: 'Projects you archive appear here.' },
+};
 
 /** A project's milestones (the list rows and simple mode's column choice share the query). */
 export const milestonesQuery = (projectId: string) => ({
   queryKey: milestonesKey(projectId),
-  queryFn: async () =>
-    (
-      (await api.ops.listMilestones({ params: { id: projectId }, query: { limit: 100 } as never })) as {
-        items: MilestoneView[];
-      }
-    ).items,
+  queryFn: () => loadMilestones(projectId),
   staleTime: 60_000,
 });
 
@@ -137,7 +151,7 @@ function useProjectsPageData(projectIds: readonly string[] | undefined) {
     const id = (g.key as Record<string, string | null>).project_id;
     if (id) today.set(id, g.input + g.output);
   }
-  return { lastRun, today };
+  return { lastRun, today, runs, stats };
 }
 
 export function ProjectsPage() {
@@ -165,7 +179,7 @@ export function ProjectsPage() {
     );
   }, [params, setParams]);
   const projects = useProjects();
-  const { lastRun, today } = useProjectsPageData(projects.data?.map((p) => p.id));
+  const { lastRun, today, runs, stats } = useProjectsPageData(projects.data?.map((p) => p.id));
   const all = projects.data ?? [];
   const pins = usePins();
   const list = visibleProjects(all, filter, sort, pins.pinned);
@@ -203,47 +217,40 @@ export function ProjectsPage() {
 
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
-      <header className="flex flex-wrap items-center gap-3">
-        <p className="text-[13px] text-tx2" data-testid="projects-summary">
-          {projects.data
-            ? `${plural(all.length, 'project')} · ${count('active')} active · ${count('paused')} paused`
-            : projects.error
-              ? 'Could not load the projects'
-              : 'Loading projects…'}
-        </p>
-        <NewMenu onPick={setCreating} />
-      </header>
       <div className="flex flex-wrap items-center gap-1.5">
-        {shownFilters(simple, filter, count).map((f) => (
+        {shownFilters(filter, count).map((f) => (
           <Chip key={f} active={filter === f} onClick={() => set('status', f === 'all' ? null : f)} count={count(f)}>
             {f === 'all' ? 'All' : f[0]!.toUpperCase() + f.slice(1)}
           </Chip>
         ))}
-        {simple && !sorting && sort === 'priority' ? (
-          <button
-            type="button"
-            aria-expanded={false}
-            onClick={() => setSorting(true)}
-            className="ml-auto inline-flex h-8 items-center gap-1 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-md:h-11"
-          >
-            Sort
-          </button>
-        ) : (
-          <label className="ml-auto flex items-center gap-1.5 text-[12px] text-tx2">
-            Sort
-            <select
-              value={sort}
-              onChange={(e) => set('sort', e.target.value === 'priority' ? null : e.target.value)}
-              className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11"
+        <div className="ml-auto flex items-center gap-3">
+          {simple && !sorting && sort === 'priority' ? (
+            <button
+              type="button"
+              aria-expanded={false}
+              onClick={() => setSorting(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-md:h-11"
             >
-              {Object.entries(PROJECT_SORTS).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+              Sort
+            </button>
+          ) : (
+            <label className="flex items-center gap-1.5 text-[12px] text-tx2">
+              Sort
+              <select
+                value={sort}
+                onChange={(e) => set('sort', e.target.value === 'priority' ? null : e.target.value)}
+                className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11"
+              >
+                {Object.entries(PROJECT_SORTS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <NewMenu onPick={setCreating} />
+        </div>
       </div>
       {filter === 'trash' ? (
         <TrashList />
@@ -255,23 +262,26 @@ export function ProjectsPage() {
           onRetry={() => void projects.refetch()}
         />
       ) : projects.isPending ? (
-        <Note>Loading…</Note>
+        <Skeleton cards={[6]} />
       ) : list.length === 0 ? (
-        <EmptyState title={all.length === 0 ? 'No projects yet' : 'No project matches'}>
-          {all.length === 0 ? 'Create one with New, or describe it to the Controller.' : 'Try another status.'}
-        </EmptyState>
+        all.length === 0 && filter === 'all' ? (
+          <EmptyState title="No projects yet">Create one with New, or describe it to the Controller.</EmptyState>
+        ) : (
+          <EmptyState title={EMPTY_FILTER[filter].title}>{EMPTY_FILTER[filter].hint}</EmptyState>
+        )
       ) : (
         <Card>
           <div
-            role="row"
+            data-testid="projects-head"
             className={`grid ${grid} gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden`}
           >
             <span>Project</span>
-            <span>Status</span>
             <span>Current task</span>
             {columns.includes('milestone') ? <span>Milestone</span> : null}
             <span>Last run</span>
             {columns.includes('today') ? <span className="text-right">Today</span> : null}
+            {/* The menu's column has no name; the cell keeps header and rows on the same tracks. */}
+            <span />
           </div>
           <ul className="divide-y divide-bd">
             {list.map((p) => (
@@ -280,6 +290,8 @@ export function ProjectsPage() {
                 project={p}
                 lastRun={lastRun.get(p.id)}
                 today={today.get(p.id) ?? 0}
+                runs={runs}
+                stats={stats}
                 pinned={pins.isPinned(p.id)}
                 onTogglePin={() => pins.toggle(p.id)}
                 columns={columns}
@@ -290,16 +302,17 @@ export function ProjectsPage() {
       )}
       {creating === 'product' && <NewProjectDialog onClose={() => setCreating(null)} />}
       {creating === 'workshop' && <NewWorkshopDialog onClose={() => setCreating(null)} />}
+      {creating === 'folder' && <ImportFolderDialog onClose={() => setCreating(null)} />}
       {creating === 'import' && <ImportProjectDialog onClose={() => setCreating(null)} />}
     </div>
   );
 }
 
-type NewKind = 'product' | 'workshop' | 'import';
+type NewKind = 'product' | 'workshop' | 'folder' | 'import';
 
 /**
- * "+ New ▾" (task 331, DESIGN `NewWorkshop`): Product or Workshop, or a project archive from another master (VM-773);
- * importing a folder is a CLI command.
+ * "+ New ▾" (task 331, DESIGN `NewWorkshop`): Project or Workshop, a folder as a workshop (VM-2834), or a project
+ * archive from another master (VM-773).
  */
 function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
   const [open, setOpen] = useState(false);
@@ -317,6 +330,7 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  useBackCloses(open, () => setOpen(false));
   const item = (kind: NewKind, title: string, hint: string) => (
     <button
       type="button"
@@ -332,7 +346,7 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
     </button>
   );
   return (
-    <div ref={box} className="relative ml-auto">
+    <div ref={box} className="relative">
       <button
         type="button"
         aria-haspopup="menu"
@@ -344,10 +358,11 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
       </button>
       {open &&
         (simple ? (
-          // Simple mode (VM-2204): plain descriptions, the archive import under More options, no CLI hint.
+          // Simple mode (VM-2204): plain descriptions, the archive import under More options.
           <div role="menu" className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
-            {item('product', 'Product', 'Software project: agents plan, build and test it')}
+            {item('product', 'Project', 'Software project: agents plan, build and test it')}
             {item('workshop', 'Workshop', 'Chat workspace: ask an agent for one-off jobs')}
+            {item('folder', 'Import a folder', 'Your files become a workshop')}
             {more ? (
               item('import', 'Restore an exported project…', 'a project exported from another install')
             ) : (
@@ -364,16 +379,37 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
           </div>
         ) : (
           <div role="menu" className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
-            {item('product', 'Product', 'repos, backlog, autonomous loop')}
+            {item('product', 'Project', 'repos, backlog, autonomous loop')}
             {item('workshop', 'Workshop', 'chat-first, ad-hoc or rare work')}
+            {item('folder', 'Import a folder', 'your files as a workshop')}
             {item('import', 'Import an archive', 'a project exported from a master')}
-            <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">
-              Import a folder as a workshop:{' '}
-              <code className="font-mono text-tx2">vibem project import-folder &lt;folder&gt;</code>
-            </p>
           </div>
         ))}
     </div>
+  );
+}
+
+type RowRead = Pick<UseQueryResult, 'data' | 'error'>;
+
+/** In place of a value whose read has no answer (VM-2738): a grey bar while it is out, a dash with the reason once it failed. */
+function Unread({ q, bar = 'w-20' }: { q: RowRead; bar?: string }) {
+  if (!q.error) {
+    return (
+      <span data-testid="unread">
+        <span
+          aria-hidden="true"
+          className={`inline-block h-3 max-w-full animate-pulse rounded bg-s3 align-middle ${bar}`}
+        />
+        <span className="sr-only">Loading…</span>
+      </span>
+    );
+  }
+  const why = `Could not load: ${errorMessage(q.error)}`;
+  return (
+    <span title={why}>
+      <span aria-hidden="true">–</span>
+      <span className="sr-only">{why}</span>
+    </span>
   );
 }
 
@@ -381,6 +417,8 @@ function ProjectRow({
   project,
   lastRun,
   today,
+  runs,
+  stats,
   pinned,
   onTogglePin,
   columns = projectColumns(false, true),
@@ -388,6 +426,9 @@ function ProjectRow({
   project: Project;
   lastRun: Run | undefined;
   today: number;
+  /** The reads behind `lastRun` and `today`: without data the row knows neither. */
+  runs: RowRead;
+  stats: RowRead;
   pinned: boolean;
   onTogglePin: () => void;
   columns?: readonly ProjectColumn[];
@@ -415,12 +456,9 @@ function ProjectRow({
       <div className="min-w-0">
         {/* VM-384: the name has the room (up to two lines), the kind/dormant pills sit on the meta line. */}
         <div className="flex min-w-0 items-start gap-1.5">
-          <RowLink
-            to={href}
-            className="line-clamp-2 min-w-0 font-[650] [overflow-wrap:anywhere] hover:underline"
-            title={project.name}
-          >
-            {project.name}
+          <RowLink to={href} className="min-w-0 font-[650] hover:underline" title={project.name}>
+            {/* Clamped inside the link: a clamp on the link itself cuts its 44 px hit area (VM-2708). */}
+            <span className="line-clamp-2 [overflow-wrap:anywhere]">{project.name}</span>
           </RowLink>
           {pinned ? (
             <Pin size={12} fill="currentColor" className="mt-1 shrink-0 text-ac" aria-label="pinned" role="img" />
@@ -432,13 +470,10 @@ function ProjectRow({
               {project.key_prefix} · P{project.priority}
             </span>
           )}
+          {project.status === 'active' ? null : <StatusPill status={project.status} />}
           <KindPill kind={project.kind} />
           <DormantPill project={project} />
         </div>
-      </div>
-      <div className="flex items-center gap-1 max-lg:justify-self-end">
-        <StatusPill status={project.status} />
-        <RowMenu project={project} pinned={pinned} onTogglePin={onTogglePin} />
       </div>
       <div className="line-clamp-2 min-w-0 text-tx2 [overflow-wrap:anywhere] max-lg:col-span-2">
         {task.data ? (
@@ -451,12 +486,18 @@ function ProjectRow({
             {task.data.title}
           </>
         ) : (
-          <span className="text-tx3">{task.isPending ? '…' : 'no task in progress'}</span>
+          <span className="text-tx3">
+            {task.data === undefined ? <Unread q={task} bar="w-40" /> : 'no task in progress'}
+          </span>
         )}
       </div>
       {columns.includes('milestone') ? (
         <div className="min-w-0 max-lg:col-span-2">
-          {m ? <MilestoneBar m={m} /> : <span className="text-[12px] text-tx3">no milestone</span>}
+          {m ? (
+            <MilestoneBar m={m} />
+          ) : (
+            <span className="text-[12px] text-tx3">{ms.data ? 'no milestone' : <Unread q={ms} />}</span>
+          )}
         </div>
       ) : null}
       <div className="min-w-0 text-[12px] text-tx3">
@@ -464,41 +505,60 @@ function ProjectRow({
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             {simple ? null : <ModePill mode={lastRun.mode} />}
             <StatusPill status={lastRun.status} />
-            <span className="whitespace-nowrap lg:basis-full">
+            <span className="whitespace-nowrap">
               {ago(lastRun.ended_at ?? lastRun.started_at ?? lastRun.created_at)}
             </span>
           </div>
+        ) : runs.data === undefined ? (
+          <Unread q={runs} bar="w-32" />
         ) : (
           'no runs yet'
         )}
       </div>
       {columns.includes('today') ? (
         <div className="text-right font-mono text-[12px] text-tx2 max-lg:text-start">
-          {tokens(today)}
+          {stats.data === undefined ? <Unread q={stats} bar="w-9" /> : tokens(today)}
           <span className="text-tx3 lg:hidden"> tok today</span>
         </div>
       ) : null}
+      {/* At the row's right end; below lg in the corner beside the name. */}
+      <div className="justify-self-end max-lg:col-start-2 max-lg:row-start-1 max-lg:self-start">
+        <RowMenu project={project} pinned={pinned} onTogglePin={onTogglePin} />
+      </div>
     </li>
   );
 }
 
-/** The row's "⋯" menu (task 539): Pin / Unpin, Resume / Unarchive / Reopen (VM-2099), Open board, Settings. */
+/** The row's "⋯" menu (task 539): Pin / Unpin, Resume / Unarchive / Reopen (VM-2099), Open board, Settings; a bottom sheet on phones. */
 function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: boolean; onTogglePin: () => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const phone = useMediaQuery(PHONE_QUERY);
+  // The phone's sheet has its own focus, Escape, Back and outside click.
+  const listed = open && !phone;
+  const { button, menu, style } = useMenuPlacement(listed);
+  const placed = listed && style.visibility !== 'hidden';
   useEffect(() => {
-    if (!open) return;
-    box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    // A hidden entry takes no focus: only once the menu has its place.
+    if (placed) menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+  }, [placed, menu]);
+  useEffect(() => {
+    if (!listed) return;
     const close = (e: MouseEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      button.current?.focus();
+    };
     document.addEventListener('mousedown', close);
     document.addEventListener('keydown', esc);
     return () => {
       document.removeEventListener('mousedown', close);
       document.removeEventListener('keydown', esc);
     };
-  }, [open]);
+  }, [listed, button]);
+  useBackCloses(listed, () => setOpen(false));
   const qc = useQueryClient();
   const reactivate = project.kind === 'workshop' ? null : reactivateLabel(project.status);
   const resume = useMutation({
@@ -513,11 +573,27 @@ function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: b
     { label: 'Open board', run: () => void navigate(`${href}/board`) },
     { label: 'Settings', run: () => void navigate(`${href}/settings`) },
   ];
+  const entries = (className: string, role?: 'menuitem') =>
+    items.map((it) => (
+      <button
+        key={it.label}
+        type="button"
+        role={role}
+        onClick={() => {
+          setOpen(false);
+          it.run();
+        }}
+        className={className}
+      >
+        {it.label}
+      </button>
+    ));
   return (
     <div ref={box} className="relative shrink-0" data-row-stop="">
       <button
+        ref={button}
         type="button"
-        aria-haspopup="menu"
+        aria-haspopup={phone ? 'dialog' : 'menu'}
         aria-expanded={open}
         aria-label={`${project.name} actions`}
         onClick={() => setOpen((o) => !o)}
@@ -525,24 +601,24 @@ function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: b
       >
         <MoreHorizontal size={16} aria-hidden="true" />
       </button>
-      {open && (
-        <div role="menu" className="absolute right-0 z-30 mt-1 w-44 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
-          {items.map((it) => (
-            <button
-              key={it.label}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                it.run();
-              }}
-              className="flex h-9 w-full items-center px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
-            >
-              {it.label}
-            </button>
-          ))}
+      {listed ? (
+        <div
+          ref={menu}
+          role="menu"
+          style={style}
+          className="z-30 w-44 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
+        >
+          {entries(
+            'flex h-9 w-full items-center px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none',
+            'menuitem',
+          )}
         </div>
-      )}
+      ) : null}
+      {open && phone ? (
+        <Sheet title={project.name} label={`${project.name} actions`} onClose={() => setOpen(false)}>
+          {entries(SHEET_ROW)}
+        </Sheet>
+      ) : null}
       {resume.isError && !open ? (
         <p
           role="alert"
@@ -572,13 +648,14 @@ function MilestoneBar({ m }: { m: MilestoneView }) {
   );
 }
 
-/**
- * The hint under the new project's name: the folder and repos it will really get. A taken slug gets `-2`, `-3`, … on
- * the master (`uniqueSlug`, SPEC §4.2), and a project of the same name is named before Create (VM-2070).
- */
 /** A short slug stays on one line (no `shop-` / `2` split); a long one may break anywhere rather than overflow. */
 const slugWrap = (slug: string) => (slug.length <= 24 ? 'whitespace-nowrap' : 'break-all');
 
+/**
+ * The hint under the new project's name: the folder and repos it will really get. A taken slug gets `-2`, `-3`, … on
+ * the master (`uniqueSlug`, SPEC §4.2), and a project of the same name is named before Create (VM-2070), for an
+ * existing repository too (VM-2553). `projects` includes the trash: a project there keeps its slug.
+ */
 export function NewProjectNameHint({
   name,
   source,
@@ -586,21 +663,23 @@ export function NewProjectNameHint({
 }: {
   name: string;
   source: FirstProjectForm['source'];
-  projects: readonly Pick<Project, 'slug' | 'name'>[] | undefined;
+  projects: readonly (Pick<Project, 'slug' | 'name'> & Partial<Pick<Project, 'status'>>)[] | undefined;
 }) {
   const trimmed = name.trim();
-  if (source === 'existing') {
-    return <p className="mt-1.5 text-[12px] text-tx3">The repository will be attached to this project.</p>;
-  }
+  const attached = <p className="mt-1.5 text-[12px] text-tx3">The repository will be attached to this project.</p>;
   if (!trimmed) {
+    if (source === 'existing') return attached;
     return <p className="mt-1.5 text-[12px] text-tx3">Folder and repos are created automatically; rename any time.</p>;
   }
   const slugs = new Set((projects ?? []).map((p) => p.slug));
   const base = slugify(trimmed);
   const slug = uniqueSlug(base, (s) => slugs.has(s));
   const folded = trimmed.toLocaleLowerCase();
-  const sameName = (projects ?? []).find((p) => p.name.trim().toLocaleLowerCase() === folded);
+  const named = (projects ?? []).filter((p) => p.name.trim().toLocaleLowerCase() === folded);
+  // A live project of that name is the one to tell apart; the trash only explains a taken slug.
+  const sameName = named.find((p) => p.status !== 'deleted') ?? named[0];
   if (!sameName && slug === base) {
+    if (source === 'existing') return attached;
     return (
       <p className="mt-1.5 text-[12px] text-tx3">
         Folder and repos: <span className={`${slugWrap(slug)} font-mono text-tx2`}>{slug}</span> · created automatically
@@ -612,7 +691,7 @@ export function NewProjectNameHint({
     <p className="mt-1.5 text-[12px] text-yellow" role="status">
       {sameName ? (
         <>
-          A project named “{sameName.name}” already exists (
+          A project named “{sameName.name}” {sameName.status === 'deleted' ? 'is in the trash' : 'already exists'} (
           <span className={`${slugWrap(sameName.slug)} font-mono`}>{sameName.slug}</span>).{' '}
         </>
       ) : (
@@ -683,7 +762,7 @@ export function KeyPrefixField({
         onChange={(e) => onChange(e.target.value.toUpperCase())}
         // Left empty: back to the suggestion.
         onBlur={() => value === '' && onChange(null)}
-        className="h-10 w-full rounded-md border border-bd bg-bg px-3 font-mono text-[13px] text-tx aria-[invalid=true]:border-red max-md:h-11"
+        className={`${INPUT} font-mono`}
       />
       <p
         id="new-project-prefix-note"
@@ -712,21 +791,22 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const choices = (providers.data ?? []).filter((g) => g.kind !== 'none' || g.is_default);
   // Taken slugs and names (VM-2070): the internal project too, its slug is taken as well.
   const allProjects = useAllProjects();
+  // A project in the trash keeps its slug and key prefix until it is purged (VM-2553).
+  const trash = useTrash();
+  const taken = allProjects.data && [...allProjects.data, ...(trash.data ?? [])];
   const [provider, setProvider] = useState('');
   const simple = useKitMode() === 'simple';
   const [prefix, setPrefix] = useState<string | null>(null);
-  const prefixProblem = prefix ? keyPrefixProblem(prefix, allProjects.data) : null;
+  const prefixProblem = prefix ? keyPrefixProblem(prefix, taken) : null;
   const navigate = useNavigate();
   const client = useQueryClient();
   const projectBody = firstProjectBody(form);
-  const root = useRef<HTMLDivElement>(null);
-  // Tab stays inside, the page behind is inert, focus returns to 'New' on close (VM-2052).
-  useModal(root);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  // Typed text asks before it goes (VM-2715), as in the other forms.
+  const { requestClose, question } = useDiscardGuard({
+    dirty: [form.name, form.description, form.url, prefix].some((v) => !!v?.trim()),
+    what: 'the new project',
+    onClose,
+  });
   const create = useMutation({
     mutationFn: () =>
       api.ops.createProject({
@@ -736,47 +816,64 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           ...(prefix ? { key_prefix: prefix } : {}),
         } as never,
       }),
-    onSuccess: (p) => {
-      void client.invalidateQueries({ queryKey: PROJECTS_KEY });
-      onClose();
-      void navigate(`/projects/${encodeURIComponent(p.slug)}`);
-    },
+    onSuccess: () => void client.invalidateQueries({ queryKey: PROJECTS_KEY }),
   });
+  // Given to mutate(), not to the mutation: a dialog closed while creating no longer moves the page (VM-2552).
+  const openCreated = (p: Pick<Project, 'slug'>) => {
+    onClose();
+    void navigate(`/projects/${encodeURIComponent(p.slug)}`);
+  };
   const prefixRefused = keyPrefixError(create.error);
   // An existing repository is tested first (VM-2185); a failure asks for "Create anyway".
   const remote = useRemoteCheck(remoteTestBody(form), provider || undefined);
+  // A refusal at a field may be scrolled out of sight while the button stays in view (VM-2747): bring it back.
+  const checkBox = useRef<HTMLDivElement>(null);
+  const prefixBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (remote.blocked) checkBox.current?.scrollIntoView({ block: 'nearest' });
+  }, [remote.blocked]);
+  useEffect(() => {
+    if (prefixRefused) prefixBox.current?.scrollIntoView({ block: 'nearest' });
+  }, [prefixRefused]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if ('problem' in projectBody || prefixProblem || remote.pending || create.isPending) return;
-    void remote.gate().then((go) => go && create.mutate());
+    void remote.gate().then((go) => go && create.mutate(undefined, { onSuccess: openCreated }));
   };
   return (
-    <div
-      ref={root}
-      className="fixed inset-0 z-40 flex items-start justify-center p-4 pt-[12vh]"
-      style={{ background: 'var(--scrim)' }}
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <form
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="new-project-title"
+    <>
+      <DialogFrame
+        title="New project"
+        size="form"
+        anchor="top"
+        onClose={requestClose}
         onSubmit={submit}
-        className="max-h-full w-full max-w-[520px] overflow-y-auto rounded-lg border border-bd bg-s1 p-5 shadow-xl"
+        error={
+          create.error && !prefixRefused ? (
+            <p id="new-project-err" role="alert" className="shrink-0 border-t border-bd px-4 py-3 text-[13px] text-red">
+              {errorMessage(create.error)}
+            </p>
+          ) : null
+        }
+        actions={
+          <>
+            <Button onClick={requestClose}>Cancel</Button>
+            <Button
+              kind="primary"
+              type="submit"
+              disabled={'problem' in projectBody || prefixProblem !== null || create.isPending || remote.pending}
+            >
+              {create.isPending
+                ? 'Creating…'
+                : remote.pending
+                  ? 'Testing access…'
+                  : remote.blocked
+                    ? 'Create anyway'
+                    : 'Create project'}
+            </Button>
+          </>
+        }
       >
-        <div className="mb-4 flex items-center justify-between">
-          <h2 id="new-project-title" className="text-[16px] font-[650]">
-            New project
-          </h2>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2"
-          >
-            <X size={16} />
-          </button>
-        </div>
         <div className="flex flex-col gap-3">
           <FirstProjectFields
             form={form}
@@ -787,8 +884,8 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             intro={false}
             showSample={false}
             autoFocusName
-            remoteCheck={remote.view}
-            nameHint={<NewProjectNameHint name={form.name} source={form.source} projects={allProjects.data} />}
+            remoteCheck={remote.view ? <div ref={checkBox}>{remote.view}</div> : null}
+            nameHint={<NewProjectNameHint name={form.name} source={form.source} projects={taken} />}
           />
         </div>
         {choices.length > 1 ? (
@@ -797,7 +894,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             <select
               value={provider || (choices.find((g) => g.is_default)?.name ?? '')}
               onChange={(e) => setProvider(e.target.value)}
-              className="h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx"
+              className={INPUT}
             >
               {choices.map((g) => (
                 <option key={g.name} value={g.name}>
@@ -815,10 +912,10 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
               </span>
               More options
             </summary>
-            <div className="mt-1">
+            <div ref={prefixBox} className="mt-1">
               <KeyPrefixField
                 value={prefix}
-                suggested={suggestedKeyPrefix(form.name, allProjects.data)}
+                suggested={suggestedKeyPrefix(form.name, taken)}
                 error={prefixProblem ?? prefixRefused}
                 onChange={(v) => {
                   setPrefix(v);
@@ -835,34 +932,8 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </Link>{' '}
           and it plans the project and picks a template for you.
         </p>
-        {create.error && !prefixRefused ? (
-          <p id="new-project-err" role="alert" className="mt-3 text-[13px] text-red">
-            {errorMessage(create.error)}
-          </p>
-        ) : null}
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-9 rounded-md border border-bd px-3 text-[13px] text-tx2 hover:bg-s2"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={'problem' in projectBody || prefixProblem !== null || create.isPending || remote.pending}
-            className="h-9 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50"
-          >
-            {create.isPending
-              ? 'Creating…'
-              : remote.pending
-                ? 'Testing access…'
-                : remote.blocked
-                  ? 'Create anyway'
-                  : 'Create project'}
-          </button>
-        </div>
-      </form>
-    </div>
+      </DialogFrame>
+      {question}
+    </>
   );
 }

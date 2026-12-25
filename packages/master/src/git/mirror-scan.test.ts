@@ -54,6 +54,7 @@ function fakeGitleaks(report: (range: string) => unknown[] = () => [], version: 
   const calls: { range: string; config: string | null }[] = [];
   const runner: GitleaksRunner = {
     version: async () => version,
+    scanDir: async () => '[]',
     scan: async (_dir, range, config) => {
       calls.push({ range, config });
       return JSON.stringify(report(range));
@@ -159,6 +160,31 @@ describe('scanRange (VM-869)', () => {
         .map((f) => f.file)
         .sort(),
     ).toEqual(['big-old.bin', 'blob.bin']);
+  });
+
+  it('names every blob over the limit; accepting those findings accepts nothing else', async () => {
+    const files = Array.from({ length: 60 }, (_, i) => `video-${i}.bin`);
+    const first = await commit(Object.fromEntries(files.map((f) => [f, `${f} `.repeat(20)])));
+    const tip = await commit({ 'video-7.bin': 'small', 'late.bin': 'late '.repeat(40) });
+    const scan = (allow: string[]) =>
+      scanRange({
+        ...base,
+        maxBlobBytes: 100,
+        gitleaks: fakeGitleaks().runner,
+        repoDir: work,
+        tip,
+        exclude: [],
+        allow,
+      });
+    const { findings } = await scan([]);
+    // Named with the newest commit that touches the blob, like a removal.
+    const at = (f: string) => (f === 'video-7.bin' || f === 'late.bin' ? tip : first);
+    expect(findings.map((f) => f.fingerprint).sort()).toEqual(
+      [...files, 'late.bin'].map((f) => `${at(f)}:${f}:${RULE_BLOB_SIZE}`).sort(),
+    );
+    const [open, ...accepted] = findings.map((f) => f.fingerprint);
+    expect((await scan(accepted)).findings.map((f) => f.fingerprint)).toEqual([open]);
+    expect((await scan([open!, ...accepted])).status).toBe('clean');
   });
 
   it('allowlists (config, .gitleaksignore, once) drop findings; nothing new is clean', async () => {
@@ -272,6 +298,22 @@ describe('scanRange (VM-869)', () => {
     const scan = await scanRange({ ...base, gitleaks: hostGitleaks(), repoDir: bare, tip, exclude: [first] });
     expect(scan.findings).toEqual([expect.objectContaining({ kind: 'secret', file: 'plain.ts', commit: tip })]);
     expect(scan.allowed).toBe(1);
+  });
+
+  it('names paths as they are: letters, quotes and tabs git would quote (VM-2282)', async () => {
+    const first = await commit({ 'app.txt': 'one\n' });
+    await commit({ 'küche/.env': 'A=1\n' });
+    await commit({ 'größe.bin': Buffer.alloc(1024 * 1024 + 10, 2) });
+    const tip = await commit({ 'schlüssel/a"b.pem': 'x\n', 'tab\there/.env': 'B=1\n', '\nline/.env': 'C=1\n' });
+    const scan = await scanRange({ ...base, gitleaks: fakeGitleaks().runner, repoDir: work, tip, exclude: [first] });
+    const files = (rule: string) => scan.findings.filter((f) => f.rule === rule).map((f) => f.file);
+    // A name with control characters is shown on one line.
+    expect(files(RULE_DENIED_PATH).sort()).toEqual(
+      ['"\\nline/.env"', '"tab\\there/.env"', 'küche/.env', 'schlüssel/a"b.pem'].sort(),
+    );
+    expect(files(RULE_BLOB_SIZE)).toEqual(['größe.bin']);
+    const env = scan.findings.find((f) => f.file === 'küche/.env')!;
+    expect(env.fingerprint).toBe(`${git('-C', work, 'rev-parse', `${tip}~2`)}:küche/.env:${RULE_DENIED_PATH}`);
   });
 
   describe('merge commits (VM-2277)', () => {

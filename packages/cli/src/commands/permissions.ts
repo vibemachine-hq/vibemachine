@@ -266,7 +266,7 @@ export const permissionCommands: Command[] = [
         CAPABILITIES.some(
           (c) => c.danger && (path[0] === '*' || (c.group === path[0] && (path[1] === '*' || c.action === path[1]))),
         );
-      if (dangerous) ctx.io.err(DANGER_WARNING);
+      if (dangerous) ctx.err(DANGER_WARNING);
       if (dangerous && !ctx.flag('yes')) {
         throw new UsageError('a dangerous grant: add --yes to confirm (and --for 2h to let it expire)', ctx.command);
       }
@@ -299,7 +299,7 @@ export const permissionCommands: Command[] = [
         : await ctx.call('getProjectConfig', { params: { id: ctx.project() }, query: {} } as never);
       const current = (layer.data as { permissions?: Partial<Record<PermissionRole, PermissionRoleDoc>> })
         .permissions?.[r];
-      if (preset === 'full') ctx.io.err(DANGER_WARNING);
+      if (preset === 'full') ctx.err(DANGER_WARNING);
       if (preset === 'full' && !ctx.flag('yes')) {
         throw new UsageError('the full preset is dangerous: add --yes to confirm (and --for 2h)', ctx.command);
       }

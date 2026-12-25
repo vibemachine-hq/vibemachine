@@ -38,8 +38,11 @@ export interface Command {
   options?: Readonly<Record<string, OptionSpec>>;
   /** Adds the list flags (`--limit --cursor --all --fields --filter`). */
   list?: boolean;
-  /** Adds `--if-version <n>` (If-Match). */
-  write?: boolean;
+  /**
+   * A write: `true` adds `--if-version <n>` (If-Match); 'unversioned' = what it changes has no version to check, or the
+   * command checks it itself, so the option is refused as unknown (VM-2948).
+   */
+  write?: boolean | 'unversioned';
   /**
    * Adds the show flags (`--fields a,b`, `--field <name>`, task VM-808) applied by `ctx.print`; default: commands whose
    * last word is `show` or `get`.
@@ -126,6 +129,11 @@ export function isShow(cmd: Command): boolean {
   return !cmd.list && (last === 'show' || last === 'get');
 }
 
+/** A typed number, NaN for a blank value: `Number('')` is 0, so an unset shell variable would count as 0 (VM-2293). */
+export function numberOf(raw: string): number {
+  return raw.trim() === '' ? NaN : Number(raw);
+}
+
 export const WRITE_OPTIONS: Record<string, OptionSpec> = {
   'if-version': { type: 'string', value: '<n>', description: 'fail with a conflict unless the entity is at version n' },
 };
@@ -135,7 +143,7 @@ export function optionsOf(cmd: Command): Record<string, OptionSpec> {
     ...GLOBAL_OPTIONS,
     ...(cmd.list ? LIST_OPTIONS : {}),
     ...(isShow(cmd) ? SHOW_OPTIONS : {}),
-    ...(cmd.write ? WRITE_OPTIONS : {}),
+    ...(cmd.write === true ? WRITE_OPTIONS : {}),
     ...cmd.options,
   };
   const shortFree = (s: string) => !Object.values(all).some((o) => o.short === s);

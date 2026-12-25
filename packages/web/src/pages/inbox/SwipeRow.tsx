@@ -2,7 +2,7 @@
  * `SwipeRow` (task VM-935, design VM-928 artboard 11): the phone gestures of an inbox card. Touch (and pen) only — a
  * mouse never swipes. A horizontal drag moves the card over its under-layer (right: green, left: red, Open: neutral)
  * and arms at 40 % of the width; letting go armed runs the action. A vertical move is the page's scroll. A press held
- * still for `LONG_PRESS_MS` selects the card for bulk actions. The click that ends a swipe or a long press is
+ * still for `LONG_PRESS_MS` selects the card for bulk actions; text fields keep both for themselves. The click that ends a swipe or a long press is
  * swallowed, so the card does not open as well.
  */
 import { Check, ExternalLink, X } from 'lucide-react';
@@ -60,6 +60,15 @@ export function inOverlay(target: EventTarget | null): boolean {
   return !!el?.closest?.('[data-no-swipe], [aria-modal="true"]');
 }
 
+/**
+ * A text field in the card (a note, an answer) keeps the phone's own gestures (VM-2658): a held press opens its text
+ * menu, a drag moves the cursor or the selection.
+ */
+export function inTextField(target: EventTarget | null): boolean {
+  const el = target as { closest?: (s: string) => unknown } | null;
+  return !!el?.closest?.('textarea, input:not([type="checkbox"]):not([type="radio"]), [contenteditable="true"]');
+}
+
 export function SwipeRow({
   actions,
   onAction,
@@ -111,12 +120,12 @@ export function SwipeRow({
   };
 
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (inOverlay(e.target)) {
+    if (inOverlay(e.target) || inTextField(e.target)) {
       swallow.current = false;
       return;
     }
     if (e.pointerType === 'mouse' || !e.isPrimary) return;
-    // Buttons, fields and links inside the card keep their own taps; a long press still works on them.
+    // Buttons, checkboxes and links inside the card keep their own taps; a long press still works on them.
     const width = box.current?.getBoundingClientRect().width ?? 0;
     g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, width, pressed: false };
     swallow.current = false;
@@ -167,6 +176,8 @@ export function SwipeRow({
       if (action) onAction(action);
       return;
     }
+    // The click comes when the finger lifts, however long it was held (VM-2911).
+    if (cur.pressed) eatNextClick();
     reset();
   };
 

@@ -15,9 +15,13 @@ const repairLines = (r: DbRepairResult) => [r.what, `copy first: ${r.backup.path
 
 function sqlLines(r: DbSqlResult): string[] {
   if (!r.read_only) {
+    const more = [
+      ...(r.removed?.length ? [`deleted: ${r.removed.map((t) => `${t.table} ${t.rows}`).join(', ')}`] : []),
+      ...(r.cleared?.length ? [`references cleared in: ${r.cleared.join(', ')}`] : []),
+    ].map(clean);
     return r.dry_run
-      ? [`dry run (rolled back): ${r.changes} row(s) would change`]
-      : [`${r.changes} row(s) changed`, ...(r.backup ? [`copy first: ${r.backup.path}`] : [])];
+      ? [`dry run (rolled back): ${r.changes} row(s) would change`, ...more]
+      : [`${r.changes} row(s) changed`, ...more, ...(r.backup ? [`copy first: ${r.backup.path}`] : [])];
   }
   if (!r.columns.length) return ['ok'];
   return [
@@ -130,6 +134,18 @@ export const dbMaintenanceCommands: Command[] = [
       const list = await ctx.call('getDbBackups', {});
       ctx.print(list, () =>
         list.items.length ? list.items.map(backupLine) : [`no copies in ${list.dir || 'the backups directory'}`],
+      );
+    },
+  },
+  {
+    path: ['admin', 'db', 'last'],
+    summary: 'what each maintenance action last did since the master started',
+    async run(ctx) {
+      const last = await ctx.call('getDbMaintenanceLast', {});
+      ctx.print(last, () =>
+        Object.entries(last).map(([action, r]) =>
+          r ? line(action, r.at, `${r.ms} ms`, r.error ? `failed: ${r.error}` : 'done') : line(action, 'not run'),
+        ),
       );
     },
   },

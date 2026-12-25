@@ -39,7 +39,7 @@ import type {
   PipelineTargetRunner,
 } from '../targets.js';
 import type { NodeTarget } from './node.js';
-import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog, shellQuote } from './shell.js';
+import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog, shellQuote, unstopped } from './shell.js';
 import {
   CLOSED_BEFORE_LOGIN,
   HostKeys,
@@ -200,9 +200,10 @@ function settings(step: PipelineStep): DockerSettings {
   return t;
 }
 
+/** The run's record (`ctx.replaced`): container name → the first image it had, before any docker step replaced it. */
+const REPLACED = 'docker';
+
 export class DockerTarget implements PipelineTargetRunner {
-  /** Run → container name → the first image it had in this run (before any docker step replaced it). */
-  private readonly previous = new Map<string, Map<string, string>>();
   private readonly hostKeys: HostKeys;
 
   constructor(private readonly opts: DockerTargetOptions) {
@@ -388,7 +389,7 @@ export class DockerTarget implements PipelineTargetRunner {
         return {
           check: 'login',
           status: 'error',
-          detail: `logged in as ${who}, but docker could not reach its engine: ${why}. Fix: let ${endpoint.user} use Docker on the host (the docker group) and check that the engine runs`,
+          detail: `logged in as ${who}, but docker could not reach its engine: ${unstopped(why)}. Fix: let ${endpoint.user} use Docker on the host (the docker group) and check that the engine runs`,
         };
       }
       if (res.code === 127 || /docker: (?:command )?not found/i.test(res.stderr)) {
@@ -402,7 +403,7 @@ export class DockerTarget implements PipelineTargetRunner {
         return {
           check: 'login',
           status: 'error',
-          detail: `${endpoint.host} refused the login of ${endpoint.user} with key ${conn.key}: ${why}. Fix: add the key's public part to ~${endpoint.user}/.ssh/authorized_keys on the host, or check the user in the url`,
+          detail: `${endpoint.host} refused the login of ${endpoint.user} with key ${conn.key}: ${unstopped(why)}. Fix: add the key's public part to ~${endpoint.user}/.ssh/authorized_keys on the host, or check the user in the url`,
         };
       }
       if (SSH_UNREACHABLE.test(res.stderr) || CLOSED_BEFORE_LOGIN.test(res.stderr)) {
@@ -459,7 +460,7 @@ export class DockerTarget implements PipelineTargetRunner {
     return {
       check: 'login',
       status: 'error',
-      detail: `${endpoint.dockerHost} refused the TLS login: ${res.message}. Fix: check ca_secret, cert_secret and key_secret (the client certificate must be signed by the CA the engine trusts, the engine's by the CA given)`,
+      detail: `${endpoint.dockerHost} refused the TLS login: ${unstopped(res.message)}. Fix: check ca_secret, cert_secret and key_secret (the client certificate must be signed by the CA the engine trusts, the engine's by the CA given)`,
     };
   }
 
@@ -492,7 +493,7 @@ export class DockerTarget implements PipelineTargetRunner {
       env[ENV.knownHosts] = `${hostPattern(endpoint)} ${chosen.key}`;
     }
     // What earlier docker steps of this run replaced: the rollback's images.
-    const previous = this.previous.get(ctx.run.id) ?? new Map<string, string>();
+    const previous = ctx.replaced.get(REPLACED) ?? new Map<string, string>();
     for (const [name, image] of previous) env[`VIBEM_PREVIOUS_IMAGE_${containerEnvName(name)}`] = image;
     if (previous.size) {
       env.VIBEM_REPLACED_IMAGES = [...previous].map(([n, i]) => `${n}=${i}`).join(' ');
@@ -502,12 +503,12 @@ export class DockerTarget implements PipelineTargetRunner {
     const log = recordingLog((chunk) => ctx.log(chunk), env[RECORD_ENV]);
     // Recorded whatever the exit: a failed deploy is when the rollback needs them.
     const record = (replaced: string) => {
+      const images: [string, string][] = [];
       for (const pair of replaced.split(' ').filter(Boolean)) {
         const eq = pair.indexOf('=');
-        const name = pair.slice(0, eq);
-        if (eq > 0 && !previous.has(name)) previous.set(name, pair.slice(eq + 1));
+        if (eq > 0) images.push([pair.slice(0, eq), pair.slice(eq + 1)]);
       }
-      if (previous.size) this.previous.set(ctx.run.id, previous);
+      if (images.length) ctx.replaced.keep(REPLACED, images);
     };
     let res: PipelineStepResult;
     try {
@@ -537,7 +538,6 @@ export class DockerTarget implements PipelineTargetRunner {
   }
 
   cleanup(runId: string): Promise<void> {
-    this.previous.delete(runId);
     this.hostKeys.forgetRun(runId);
     return Promise.resolve();
   }

@@ -55,3 +55,37 @@ steps: [{name: s, target: {node: {}}, run: 'true'}]`,
   }
   expect({ status, runs: db.repos.pipelineRuns.list(p.id).length }).toEqual({ status: 409, runs: 1 });
 });
+
+it.each([
+  ["{type: tag, pattern: 'v*'}", 403],
+  ["{type: manual}, {type: tag, pattern: 'v*'}", 'started'],
+])('a run reruns what it may start by hand (VM-2344): triggers %s', (triggers, expected) => {
+  const run: PipelineCaller = { actor: 'run:01TESTRUN', project: projectId, kind: 'run' };
+  const controller: PipelineCaller = { actor: 'controller:shop', project: projectId, kind: 'controller' };
+  const yaml = `
+name: deploy
+runs_may_run: true
+triggers: [${triggers}]
+steps: [{name: s, target: {node: {}}, run: 'true'}]`;
+  const p: Pipeline = pipelines.create({ project: 'shop', yaml }, owner);
+  const first = runs.manual(p.id, {}, undefined, owner);
+  const end = (id: string) =>
+    db.repos.pipelineRuns.update(id, { status: 'failed', ended_at: new Date(NOW).toISOString() });
+  end(first.id);
+  const tried = (start: () => { id: string }) => {
+    try {
+      end(start().id);
+      return 'started';
+    } catch (err) {
+      return (err as { statusCode?: number }).statusCode;
+    }
+  };
+  const before = db.repos.pipelineRuns.list(p.id).length;
+  expect(tried(() => runs.manual(p.id, {}, undefined, run))).toBe(expected);
+  expect(tried(() => runs.rerun(first.id, undefined, run))).toBe(expected);
+  expect(db.repos.pipelineRuns.list(p.id)).toHaveLength(before + (expected === 'started' ? 2 : 0));
+  // Controllers start any, and a run may still cancel one.
+  expect(tried(() => runs.rerun(first.id, undefined, controller))).toBe('started');
+  const waiting = runs.rerun(first.id, undefined, controller);
+  expect(runs.cancel(waiting.id, run).status).toBe('cancelled');
+});

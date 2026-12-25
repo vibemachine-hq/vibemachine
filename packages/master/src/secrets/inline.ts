@@ -5,7 +5,14 @@
  * Users register a {@link SecretUseSource}, so the secrets list shows who uses each secret and removing a user can
  * offer to delete the auto-created secret it leaves unused.
  */
-import { SECRET_NAME_PATTERN, SETTINGS_META, type Secret, type SecretInput, type SecretUse } from '@vibem/shared';
+import {
+  parseExternalSecretRef,
+  SECRET_NAME_PATTERN,
+  SETTINGS_META,
+  type Secret,
+  type SecretInput,
+  type SecretUse,
+} from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { SecretVault } from './vault.js';
@@ -62,7 +69,11 @@ export function secretInputName(input: SecretInput): string | undefined {
 }
 
 export class InlineSecrets {
-  private readonly sources: { list: SecretUseSource; rename?: SecretRenameTarget }[] = [];
+  private readonly sources: {
+    list: SecretUseSource;
+    rename?: SecretRenameTarget;
+    external?: () => Iterable<string>;
+  }[] = [];
 
   constructor(
     private readonly vault: Pick<SecretVault, 'get' | 'put' | 'delete' | 'list'> & Partial<Pick<SecretVault, 'rename'>>,
@@ -71,9 +82,31 @@ export class InlineSecrets {
     private readonly renamedTo?: (name: string) => string | undefined,
   ) {}
 
-  /** Adds a kind of user to the `used_by` lists; with `rename`, its references follow a secret's rename. */
-  addSource(source: SecretUseSource, rename?: SecretRenameTarget): void {
-    this.sources.push({ list: source, ...(rename ? { rename } : {}) });
+  /**
+   * Adds a kind of user to the `used_by` lists; with `rename`, its references follow a secret's rename. `external`: the
+   * external refs it holds that its list leaves out; they follow the rename of their integration (VM-2322).
+   */
+  addSource(source: SecretUseSource, rename?: SecretRenameTarget, external?: () => Iterable<string>): void {
+    this.sources.push({ list: source, ...(rename ? { rename } : {}), ...(external ? { external } : {}) });
+  }
+
+  /**
+   * A secrets integration was renamed (VM-2322): every stored external ref `<from>:<mount>/<path>#<key>` names it by
+   * `to`. Call inside the rename's transaction. A new name no ref can hold (it has a space) leaves them as they are: they
+   * resolve through the former name.
+   */
+  renameIntegration(from: string, to: string): void {
+    for (const { list, rename, external } of this.sources) {
+      if (!rename) continue;
+      const refs = new Set<string>(external?.() ?? []);
+      for (const { secret } of list()) refs.add(secret);
+      for (const ref of refs) {
+        const named = parseExternalSecretRef(ref)?.integration;
+        if (named?.toLowerCase() !== from.toLowerCase()) continue;
+        const next = `${to}${ref.slice(named.length)}`;
+        if (parseExternalSecretRef(next)?.integration === to) rename(ref, next);
+      }
+    }
   }
 
   /** Every reference, by secret name. */
@@ -150,13 +183,14 @@ export class InlineSecrets {
     }
     const value = (input as { value: string }).value;
     const key = ownerKey(owner.kind, owner.id);
-    const current = owner.current ? this.vault.get(owner.current) : undefined;
-    const rotate = current?.created_for === key;
-    const name = rotate ? current.name : this.freeName(owner.suggest);
+    const rotate = this.rotates(owner);
+    const name = this.nameFor(owner);
     const stored = this.vault.put({
       name,
       value,
-      ...(rotate ? {} : { project_ids: owner.projectIds ?? [], created_for: key }),
+      // A rotated one is this owner's from now on (it may name the id the owner had on another master).
+      created_for: key,
+      ...(rotate ? {} : { project_ids: owner.projectIds ?? [] }),
     });
     this.events?.publish({
       type: 'secret.put',
@@ -165,6 +199,24 @@ export class InlineSecrets {
       data: { name: stored.name, created_for: key, rotated: rotate },
     });
     return name;
+  }
+
+  /**
+   * Whether a pasted value rotates the secret the field references: auto-created for this owner, or auto-created and
+   * used by this owner alone. The second covers a vault moved from another master, where `created_for` holds the id the
+   * integration or automation had there (VM-2458).
+   */
+  private rotates({ current, kind, id }: Pick<SecretOwner, 'kind' | 'id' | 'current'>): boolean {
+    if (!current) return false;
+    if (this.isCreatedFor(current, kind, id)) return true;
+    if (!this.vault.get(current)?.created_for) return false;
+    const users = this.uses().get(current) ?? [];
+    return users.length === 1 && users[0]!.kind === kind && users[0]!.id === id;
+  }
+
+  /** The secret a pasted value of `owner` is stored in: the rotated one, else a free name that is not in `taken`. */
+  nameFor(owner: Omit<SecretOwner, 'actor'>, taken?: ReadonlySet<string>): string {
+    return this.rotates(owner) ? owner.current! : this.freeName(owner.suggest, taken);
   }
 
   /** Whether `name` is a secret auto-created for the user `<kind>:<id>`. */
@@ -205,10 +257,10 @@ export class InlineSecrets {
   }
 
   /** A free secret name from `suggest` (`_2`, `_3`… when taken). */
-  private freeName(suggest: string): string {
+  private freeName(suggest: string, taken?: ReadonlySet<string>): string {
     const base = secretNameFrom(suggest);
     let candidate = base;
-    for (let i = 2; this.vault.get(candidate); i++) candidate = `${base}_${i}`;
+    for (let i = 2; this.vault.get(candidate) || taken?.has(candidate); i++) candidate = `${base}_${i}`;
     if (!SECRET_NAME_PATTERN.test(candidate)) throw new Error(`generated secret name is invalid: ${candidate}`);
     return candidate;
   }
@@ -265,6 +317,7 @@ export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = 
   '/api/v1/projects/:id/config': SECRET_SETTING_PATHS,
   '/api/v1/git/providers': ['token_secret'],
   '/api/v1/git/providers/:name': ['token_secret'],
+  '/api/v1/git/remote-access': ['credential'],
   '/api/v1/projects': ['repos.*.credential', 'repos.*.mirrors.*.credential'],
   '/api/v1/projects/:id/repos': ['credential', 'mirrors.*.credential'],
   '/api/v1/projects/:id/repos/:repo': ['credential', 'mirrors.*.credential'],
@@ -278,6 +331,12 @@ export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = 
   // The secret widget (VM-995): a value the owner pastes into a chat's secret window.
   '/api/v1/chat-requests/:id/answer': ['answer.secret'],
 };
+
+/**
+ * Text fields the owner pastes secrets into together with other text; the route takes the known values out itself, after
+ * parsing (VM-2870). Only for the owner: a controller's call may wait on a confirmation card, which stores and shows it.
+ */
+export const OWNER_SNIPPET_FIELDS: Readonly<Record<string, string>> = { '/api/v1/mcp/import': 'text' };
 
 const isValueInput = (v: unknown): v is { value: unknown } =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 1 && 'value' in v;

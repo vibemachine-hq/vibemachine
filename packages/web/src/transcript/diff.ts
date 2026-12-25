@@ -169,6 +169,27 @@ export function looksLikeDiff(text: string): boolean {
   return /^(diff --git |--- \S.*\n\+\+\+ \S)/m.test(text) && /^@@ /m.test(text);
 }
 
+const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+/** A name as git prints it: `"b/\320\264.md"` (C-style, UTF-8 bytes in octal) → `b/д.md`; an unquoted one as it is. */
+export function unquoteGitPath(name: string): string {
+  if (name.length < 2 || !name.startsWith('"') || !name.endsWith('"')) return name;
+  const bytes: number[] = [];
+  const utf8 = new TextEncoder();
+  for (const m of name.slice(1, -1).matchAll(/\\([0-7]{3})|\\(.)|[^\\]+/gs)) {
+    if (m[1]) bytes.push(parseInt(m[1], 8));
+    else if (m[2] && ESCAPES[m[2]] !== undefined) bytes.push(ESCAPES[m[2]]!);
+    else for (const b of utf8.encode(m[2] ?? m[0])) bytes.push(b);
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+/** The new name in a `diff --git` line (either name may be quoted), or null when the line is not one. */
+function gitHeaderPath(line: string): string | null {
+  const m = /^diff --git (?:"a\/.*"|a\/.*) ("b\/(?:[^"\\]|\\.)*"|b\/.*)$/.exec(line);
+  return m ? unquoteGitPath(m[1]!).slice(2) : null;
+}
+
 /**
  * Files of a unified diff; lines outside hunks are dropped, but git's header lines still set the status (`new file
  * mode` A, `deleted file mode` D) and mark binary changes, which have no `---`/`+++` lines (VM-693).
@@ -182,10 +203,10 @@ export function parseUnified(text: string): DiffFile[] {
     cur = null;
   };
   for (const line of text.split('\n')) {
-    const git = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
-    if (git) {
+    const git = gitHeaderPath(line);
+    if (git !== null) {
       done();
-      cur = { path: git[2]!, status: 'M', lines: [] };
+      cur = { path: git, status: 'M', lines: [] };
       inHunk = false;
       continue;
     }
@@ -197,12 +218,12 @@ export function parseUnified(text: string): DiffFile[] {
     if (line.startsWith('--- ') && !inHunk) {
       if (!cur) cur = { path: '', status: 'M', lines: [] };
       if (line.slice(4).trim() === '/dev/null') cur.status = 'A';
-      else if (!cur.path) cur.path = line.slice(4).replace(/^a\//, '').trim();
+      else if (!cur.path) cur.path = unquoteGitPath(line.slice(4).trim()).replace(/^a\//, '');
       continue;
     }
     if (line.startsWith('+++ ') && !inHunk) {
       if (!cur) cur = { path: '', status: 'M', lines: [] };
-      const p = line.slice(4).trim();
+      const p = unquoteGitPath(line.slice(4).trim());
       if (p === '/dev/null') cur.status = 'D';
       else cur.path = p.replace(/^b\//, '');
       continue;

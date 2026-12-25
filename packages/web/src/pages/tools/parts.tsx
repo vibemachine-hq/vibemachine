@@ -7,6 +7,7 @@ import type { InboxItem, Job, Node, NodeTools, PackagesOverview, Project, ToolCa
 import { Check, ChevronDown, Plus, Search, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { useEventListener } from '../../lib/events.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { Card, CardHeader, ErrorLine, Pill, toneVar } from '../../ui/kit.js';
 import { Button, INPUT } from '../controls.js';
@@ -31,6 +32,7 @@ import {
   packagesKey,
   shortRev,
 } from './packages-model.js';
+import { useBackCloses } from '../../ui/backClose.js';
 
 export function useCatalog() {
   return useQuery({ queryKey: TOOL_CATALOG_KEY, queryFn: () => api.ops.getToolCatalog() as Promise<ToolCatalog> });
@@ -63,8 +65,19 @@ export function useToolsRefresh() {
   };
 }
 
+/** Reads the nodes' tools again when an install pass of the every-node list is queued or ends (VM-2709). */
+export function useInstallPasses(): void {
+  const qc = useQueryClient();
+  useEventListener((e) => {
+    if (e.type !== 'job.created' && e.type !== 'job.finished') return;
+    const kind = (e.data as { job?: { kind?: unknown } } | undefined)?.job?.kind;
+    if (kind === 'tool_preinstall') void qc.invalidateQueries({ queryKey: ['tools', 'node'] });
+  });
+}
+
 /** The nodes and each ready node's tool dir; unreachable nodes have no entry (unknown). */
 export function useNodeStates() {
+  useInstallPasses();
   const nodes = useQuery({
     queryKey: NODES_KEYS.list,
     queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
@@ -92,7 +105,7 @@ export type NodeStates = ReturnType<typeof useNodeStates>;
 
 /** The cells of one catalog entry on every node. */
 export function cellsOf(
-  t: Pick<CatalogTool, 'name' | 'source' | 'package'>,
+  t: Pick<CatalogTool, 'name' | 'source' | 'package'> & Partial<Pick<CatalogTool, 'smoke'>>,
   states: NodeStates,
   packages: PackagesOverview | undefined,
   exclude: Record<string, string[]>,
@@ -133,7 +146,19 @@ export function NodeStatusDots({ cells }: { cells: readonly NodeCell[] }) {
   );
 }
 
-/** Version text + dots (`NodeVersions`). */
+/** The output of a failed install or check, scrolling in its own box. */
+export function CellLog({ label, log }: { label: string; log: string }) {
+  return (
+    <pre
+      aria-label={label}
+      className="max-h-60 min-w-0 basis-full overflow-auto rounded-md border border-bd bg-s2 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-tx2 [overflow-wrap:anywhere]"
+    >
+      {log}
+    </pre>
+  );
+}
+
+/** Version text + dots (`NodeVersions`); nothing for a tool installed nowhere that need not be (VM-2797). */
 export function NodeVersions({
   cells,
   wanted,
@@ -144,6 +169,7 @@ export function NodeVersions({
   source: string;
 }) {
   const s = versionSummary(cells, wanted, source);
+  if (!s.text) return null;
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span
@@ -280,9 +306,41 @@ async function waitForJob(id: string, signal: AbortSignal): Promise<void> {
   throw new Error('Building the package index takes too long — try again later.');
 }
 
+export interface NixPackage {
+  attr: string;
+  version: string;
+  description: string;
+}
 interface SearchResult {
   revision: string;
-  items: { attr: string; version: string; description: string }[];
+  items: NixPackage[];
+}
+
+/** The nixpkgs search for `q` (none while empty); waits for the index of the revision while the master builds it. */
+export function useNixSearch(q: string) {
+  const [building, setBuilding] = useState(false);
+  const res = useQuery({
+    queryKey: packageSearchKey(q),
+    queryFn: async ({ signal }) => {
+      const run = () => api.ops.searchPackages({ query: { q, limit: 20 } as never }) as Promise<SearchResult>;
+      try {
+        return await run();
+      } catch (err) {
+        const job = indexJobOf(err);
+        if (!job) throw err;
+        setBuilding(true);
+        try {
+          await waitForJob(job, signal);
+        } finally {
+          setBuilding(false);
+        }
+        return run();
+      }
+    },
+    enabled: q.length > 0,
+    retry: false,
+  });
+  return { res, building };
 }
 
 /** Where an Add of the search goes: the global list or a project's (id). */
@@ -323,29 +381,8 @@ export function NixSearch({
       setQ(initial);
     }
   }, [initial]);
-  const [building, setBuilding] = useState(false);
+  const { res, building } = useNixSearch(q);
   const [added, setAdded] = useState<Record<string, AddTarget>>({});
-  const res = useQuery({
-    queryKey: packageSearchKey(q),
-    queryFn: async ({ signal }) => {
-      const run = () => api.ops.searchPackages({ query: { q, limit: 20 } as never }) as Promise<SearchResult>;
-      try {
-        return await run();
-      } catch (err) {
-        const job = indexJobOf(err);
-        if (!job) throw err;
-        setBuilding(true);
-        try {
-          await waitForJob(job, signal);
-        } finally {
-          setBuilding(false);
-        }
-        return run();
-      }
-    },
-    enabled: q.length > 0,
-    retry: false,
-  });
   const change = useMutation({
     mutationFn: (v: { attr: string; target: AddTarget; undo?: boolean }) =>
       api.ops.editToolList({
@@ -498,6 +535,7 @@ function AddMenu({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  useBackCloses(open, () => setOpen(false));
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !ref.current?.contains(e.target as globalThis.Node) && setOpen(false);

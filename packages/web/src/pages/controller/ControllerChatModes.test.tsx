@@ -1,4 +1,5 @@
 // Simple mode's controller chat (VM-2203): the status bar and composer per mode. Expert mode keeps every element.
+import type { QueryClient } from '@tanstack/react-query';
 import type { Run } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { renderInMode } from '../../ui/renderModes.js';
@@ -17,7 +18,7 @@ const run = (over: Partial<Run>): Run =>
     ...over,
   }) as Run;
 
-const chat = (mode: 'simple' | 'expert', r: Run) =>
+const chat = (mode: 'simple' | 'expert', r: Run | null, seed?: (c: QueryClient) => void) =>
   renderInMode(
     <ControllerChat
       queryKey={['controller', 'p']}
@@ -34,18 +35,20 @@ const chat = (mode: 'simple' | 'expert', r: Run) =>
     {
       seed: (c) => {
         c.setQueryData(['controller', 'p'], r);
-        c.setQueryData(['runs', r.id, 'inputs'], []);
+        if (r) c.setQueryData(['runs', r.id, 'inputs'], []);
+        seed?.(c);
       },
     },
   );
 
 describe('controller chat per mode (VM-2203)', () => {
-  it('expert: meter, icon actions, model chip and key hint as before', () => {
+  it('expert: meter, model chip and key hint; the actions in the ⋯ menu (VM-2766)', () => {
     const html = chat('expert', run({}));
     expect(html).toContain('context');
-    expect(html).toContain('aria-label="Sleep"');
-    expect(html).toContain('aria-label="Fresh context"');
-    expect(html).toContain('aria-label="Compact"');
+    for (const a of ['Sleep', 'Fresh context', 'Compact', 'End chat', 'Expand all tool calls']) {
+      expect(html, a).not.toContain(`aria-label="${a}"`);
+    }
+    expect(html).toContain('aria-label="Session actions"');
     expect(html).toContain('Shift+Enter');
     expect(html).toMatch(/claude-sonnet-5-5<!-- -->|claude-sonnet-5-5</);
     expect(html).toContain('>running<');
@@ -61,6 +64,25 @@ describe('controller chat per mode (VM-2203)', () => {
     expect(html).not.toContain('claude-sonnet-5-5');
     expect(html).toContain('aria-label="Session actions"');
     expect(chat('expert', run({}))).toMatch(/Current context of this session/);
+  });
+
+  it('the internal name controller:<project> shows in expert mode only, with and without a session (VM-2528)', () => {
+    for (const r of [null, run({}), run({ status: 'stopped' })]) {
+      expect(chat('simple', r)).not.toContain('controller:shop');
+      expect(chat('expert', r)).toContain('>controller:shop<');
+    }
+    expect(chat('simple', null)).toContain('Your first message starts the session.');
+  });
+
+  it('its node is offline: every text, the screen-reader hint too, says machine in simple mode (VM-2980)', () => {
+    const html = (mode: 'simple' | 'expert') =>
+      chat(mode, run({ node_id: 'N1' }), (c) =>
+        c.setQueryData(['nodes', 'detail', 'N1'], { id: 'N1', name: 'pi', status: 'unreachable' }),
+      );
+    const hint = (h: string) => /<span class="sr-only" aria-live="polite">([^<]*)</.exec(h)?.[1];
+    expect(hint(html('simple'))).toBe('Machine pi is offline — your message waits until it is back.');
+    expect(html('simple')).not.toMatch(/\bnode\b/i);
+    expect(hint(html('expert'))).toBe('Node pi is not connected — messages reach the session once it is back.');
   });
 
   it('plain words in simple mode: idle, ended, earlier conversation; expert keeps sleeping and session', () => {

@@ -4,6 +4,8 @@
  * period lives in the URL: `range` (`today`, `24h`, `7d` default, `30d`, `custom`) and for custom `from`/`to`
  * (`YYYY-MM-DD`, local days, `to` included).
  */
+import type { QueryClient } from '@tanstack/react-query';
+import { createContext, useContext } from 'react';
 import { toneVar } from '../../ui/kit.js';
 
 export const USAGE_PERIODS = ['today', '24h', '7d', '30d', 'custom'] as const;
@@ -25,6 +27,8 @@ export const MAX_CUSTOM_DAYS = 366;
 
 export interface UsagePeriod {
   key: UsagePeriodKey;
+  /** Names the period while its window moves with the clock (see {@link UsageWindow}). */
+  id: string;
   /** ISO start. */
   since: string;
   /** ISO end; null = open up to now (the presets and today: new usage keeps arriving). */
@@ -33,7 +37,7 @@ export interface UsagePeriod {
   ms: number;
   /** Chart buckets. */
   by: 'hour' | 'day';
-  /** "7 days", "today", "Nov 1 – Nov 20". */
+  /** "7 days", "today", "1 Nov – 20 Nov". */
   label: string;
   /** Custom days as given (`YYYY-MM-DD`). */
   from: string;
@@ -83,6 +87,7 @@ export function periodOf(params: URLSearchParams, nowMs = Date.now()): UsagePeri
   if (key === 'today') {
     return {
       key,
+      id: key,
       since: new Date(today).toISOString(),
       until: null,
       ms: Math.max(MINUTE, now - today),
@@ -98,6 +103,7 @@ export function periodOf(params: URLSearchParams, nowMs = Date.now()): UsagePeri
     const sameYear = new Date(c.from).getFullYear() === new Date(now).getFullYear();
     return {
       key,
+      id: `custom ${dayKey(c.from)} ${dayKey(c.to)}`,
       since: new Date(c.from).toISOString(),
       until: new Date(until).toISOString(),
       ms: until - c.from,
@@ -113,6 +119,7 @@ export function periodOf(params: URLSearchParams, nowMs = Date.now()): UsagePeri
   const ms = PRESET_MS[key];
   return {
     key,
+    id: key,
     since: new Date(now - ms).toISOString(),
     until: null,
     ms,
@@ -141,9 +148,13 @@ export function customDays(from: string | null, to: string | null, now: number):
 }
 
 /** The period of the same length right before it (always closed). */
-export function previousOf(p: Pick<UsagePeriod, 'since' | 'ms'>): { since: string; until: string } {
+export function previousOf(p: Pick<UsagePeriod, 'since' | 'ms'> & { id?: string }): UsageWindow & { until: string } {
   const start = Date.parse(p.since);
-  return { since: new Date(start - p.ms).toISOString(), until: p.since };
+  return {
+    since: new Date(start - p.ms).toISOString(),
+    until: p.since,
+    ...(p.id ? { id: `before ${p.id}` } : {}),
+  };
 }
 
 /** "the previous 7 days", "the same hours yesterday", "the previous 20 days", "the previous hour". */
@@ -177,8 +188,16 @@ export function changeLabel(cur: number, prev: number): string | null {
 }
 
 /**
+ * Whether the previous period has anything to compare with (VM-2777). Without usage in it every change would read
+ * "new": the page says so once at its top and shows no changes.
+ */
+export const ComparableContext = createContext(true);
+export const useComparable = () => useContext(ComparableContext);
+
+/**
  * The change vs the previous period: an arrow, the percent and — when `good` says which way is better — green or
- * red; the previous value in the tooltip. Nothing while the previous period is loading.
+ * red; "new" is neither. The previous value is in the tooltip. Nothing while the previous period is loading or when it
+ * has no data at all.
  */
 export function Delta({
   cur,
@@ -195,7 +214,8 @@ export function Delta({
   /** "the previous 7 days". */
   vs: string;
 }) {
-  if (cur === null || cur === undefined || prev === null || prev === undefined) return null;
+  const comparable = useComparable();
+  if (!comparable || cur === null || cur === undefined || prev === null || prev === undefined) return null;
   const label = changeLabel(cur, prev);
   const title = `${format(prev)} in ${vs}`;
   if (label === null)
@@ -206,16 +226,17 @@ export function Delta({
     );
   const up = cur > prev;
   const flat = cur === prev || label === '±0%';
-  const tone = flat || !good ? 'tx3' : (good === 'up') === up ? 'green' : 'red';
+  const fresh = label === 'new';
+  const tone = flat || fresh || !good ? 'tx3' : (good === 'up') === up ? 'green' : 'red';
   return (
     <span
       className="font-mono text-[12px] font-normal whitespace-nowrap"
       style={{ color: toneVar(tone) }}
       title={title}
-      aria-label={`${label === 'new' ? 'new' : flat ? 'unchanged' : `${up ? 'up' : 'down'} ${label.slice(1)}`} vs ${vs} (${format(prev)})`}
+      aria-label={`${fresh ? 'new' : flat ? 'unchanged' : `${up ? 'up' : 'down'} ${label.slice(1)}`} vs ${vs} (${format(prev)})`}
       data-delta=""
     >
-      {`${flat ? '' : up ? '▲ ' : '▼ '}${label === 'new' ? 'new' : flat ? label : label.slice(1)}`}
+      {fresh || flat ? label : `${up ? '▲' : '▼'} ${label.slice(1)}`}
     </span>
   );
 }
@@ -224,6 +245,29 @@ export function Delta({
 export interface UsageWindow {
   since: string;
   until: string | null;
+  /** The same for every window of one period: 7 days starts a minute later each minute but stays "7d" (VM-2701). */
+  id?: string;
+}
+
+/**
+ * Query options that keep the numbers on screen when only the clock moved the window (VM-2701): its `since` is part of
+ * the query key, so every minute is a new query. It starts with the newest numbers of the same window, already stale:
+ * they are asked for again at once and stay when that fails (VM-2910; `placeholderData` would go with the error).
+ * `rest` is what else the query asks for: another period, project or grouping does not get them.
+ */
+export function movingWindow<T>(client: QueryClient, win: Pick<UsageWindow, 'id'>, ...rest: unknown[]) {
+  const usageWindow = win.id ? JSON.stringify([win.id, ...rest]) : null;
+  return {
+    meta: { usageWindow },
+    initialData: (): T | undefined => {
+      if (usageWindow === null) return undefined;
+      const same = client
+        .getQueryCache()
+        .findAll({ predicate: (q) => q.meta?.['usageWindow'] === usageWindow && q.state.data !== undefined });
+      return same.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as T | undefined;
+    },
+    initialDataUpdatedAt: 0,
+  };
 }
 
 /** `since` and — when closed — `until` for a query. */

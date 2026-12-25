@@ -1,7 +1,10 @@
+import type { FilesDiff } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
   ancestors,
   changedDirs,
+  diffBlocks,
+  withDiff,
   childrenOf,
   contentBytes,
   filesParams,
@@ -12,6 +15,7 @@ import {
   parseFilesState,
   shownRepo,
   sourceQuery,
+  sourceValue,
   uncommitted,
   viewerKind,
   type TreeEntry,
@@ -110,6 +114,29 @@ describe('workbench files model (task 168)', () => {
   });
 });
 
+describe('the tree and blocks of a diff (VM-2810)', () => {
+  it('statuses come from the diff, deleted files are added, files without a patch keep a block', () => {
+    const files: FilesDiff['files'] = [
+      { path: 'a.ts', status: 'M', additions: 1, deletions: 0 },
+      { path: 'd/gone.ts', status: 'D', additions: 0, deletions: 4 },
+    ];
+    const tree: TreeEntry[] = [
+      { path: 'a.ts', type: 'file', size: 1 },
+      { path: 'b.ts', type: 'file', size: 1, status: 'M' },
+    ];
+    expect(withDiff(tree, files).map((e) => [e.path, e.status])).toEqual([
+      ['a.ts', 'M'],
+      ['b.ts', undefined],
+      ['d/gone.ts', 'D'],
+    ]);
+    const patch = 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1 @@\n+x\n';
+    expect(diffBlocks({ files, patch }).map((f) => [f.path, f.status, f.lines.length, f.del])).toEqual([
+      ['a.ts', 'M', 2, 0],
+      ['d/gone.ts', 'D', 0, 4],
+    ]);
+  });
+});
+
 describe('viewer header helpers (VM-710)', () => {
   it('names the language, counts lines and splits the path', async () => {
     const { languageName, lineCount, splitPath } = await import('./model.js');
@@ -136,5 +163,22 @@ describe('shown repo (VM-694)', () => {
     expect(sourceQuery({ repo: shownRepo([code], null)?.name ?? null, run: null, ref: null })).toEqual({
       repo: 'storefront',
     });
+  });
+});
+
+describe('sourceValue', () => {
+  const branches = ['main', 'develop'];
+  const at = (s: { run?: string; ref?: string }, typing = false) =>
+    sourceValue({ run: s.run ?? null, ref: s.ref ?? null }, branches, typing);
+  it('shows the run, the listed branch or "other" for any other ref', () => {
+    expect(at({})).toBe('');
+    expect(at({ ref: 'develop' })).toBe('develop');
+    expect(at({ ref: 'v1.2' })).toBe('other');
+    expect(at({ run: '01R', ref: 'v1.2' })).toBe('run:01R');
+  });
+  it('stays on "other" while a ref is typed, whatever is shown (VM-2579)', () => {
+    expect(at({}, true)).toBe('other');
+    expect(at({ ref: 'develop' }, true)).toBe('other');
+    expect(at({ run: '01R' }, true)).toBe('other');
   });
 });

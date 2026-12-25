@@ -45,6 +45,41 @@ describe('ready check (VM-1750)', () => {
     expect(readySummary(items)).toBe('Ready');
   });
 
+  it('a machine without Docker is ready when its runs use the host runtime (VM-2705)', () => {
+    const hb = { docker_ok: false, runtimes: ['docker', 'host'] };
+    const mac = node({ name: 'mac', last_heartbeat: hb as never });
+    const items = readyChecks({ ...all, nodes: [mac] });
+    expect(items.find((i) => i.key === 'node')).toMatchObject({
+      state: 'ok',
+      detail: 'mac: ready, runs use the host runtime',
+    });
+    expect(canStart(items)).toBe(true);
+    // A container run cannot start there: the start names Docker, the node stays ready.
+    const refused = byKey({
+      ...all,
+      nodes: [mac],
+      preview: {
+        refused: {
+          code: 'no_node',
+          message: 'no node can take the run: mac: has no Docker (it takes host runtime runs only)',
+        },
+      },
+    });
+    expect(refused.node!.state).toBe('ok');
+    expect(refused.start).toMatchObject({ state: 'missing', fix: { href: '/nodes' } });
+    expect(refused.start!.detail).toMatch(/^This run needs Docker, and mac has none\./);
+  });
+
+  it('a node whose Docker stopped counts only for a host run placed on it (VM-2705)', () => {
+    const at = '2026-12-02T12:00:00.000Z';
+    const pi = node({
+      last_heartbeat: { docker_ok: false, docker_last_ok_at: at, runtimes: ['docker', 'host'] } as never,
+    });
+    expect(byKey({ ...all, nodes: [pi] }).node!.state).toBe('missing');
+    const host = { ...preview, runtime: 'host' } as RunPreview;
+    expect(byKey({ ...all, nodes: [pi], preview: host }).node!.state).toBe('ok');
+  });
+
   it('names each missing piece with its fix', () => {
     const none = byKey({ ...all, accounts: [], nodes: [], project: null, task: null, preview: undefined });
     expect(none.account).toMatchObject({ state: 'missing', fix: { kind: 'account' } });

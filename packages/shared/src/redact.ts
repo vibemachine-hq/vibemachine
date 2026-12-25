@@ -70,6 +70,21 @@ function valueForms(value: string): ValueForm[] {
   return [...new Set([value, once, twice])].map((text) => ({ text, length: value.length }));
 }
 
+const longestFirst = (a: ValueForm, b: ValueForm) => b.text.length - a.text.length;
+
+/**
+ * `text` with every value of at least `minLength` characters replaced by `mask`, longest value first: one that
+ * contains another is replaced whole. For code that knows its values and has no `Redactor`.
+ */
+export function maskValues(
+  text: string,
+  values: Iterable<string | null | undefined>,
+  { mask = REDACTED, minLength = 4 }: { mask?: string; minLength?: number } = {},
+): string {
+  const known = [...values].filter((v): v is string => !!v && v.length >= minLength);
+  return known.sort((a, b) => b.length - a.length).reduce((out, v) => out.split(v).join(mask), text);
+}
+
 /**
  * Redacts secrets from log records and other output: known secret keys, well-known token patterns and any exact
  * values registered with `addSecret` (e.g. values from the secrets vault).
@@ -90,12 +105,21 @@ export class Redactor {
   }
 
   private forms(): ValueForm[] {
-    return (this.sorted ??= [...this.values].flatMap(valueForms).sort((a, b) => b.text.length - a.text.length));
+    return (this.sorted ??= [...this.values].flatMap(valueForms).sort(longestFirst));
   }
 
-  redactString(input: string): string {
+  /**
+   * `own`: values the caller knows itself, replaced by `mask` in one pass with the registered ones. Masking them
+   * before or after this call would break up a longer value of the other set.
+   */
+  redactString(input: string, own: readonly string[] = [], mask = REDACTED): string {
     let out = input;
-    for (const { text } of this.forms()) if (out.includes(text)) out = out.split(text).join(REDACTED);
+    const ownForms = own.filter((v) => v.length >= 4).flatMap(valueForms);
+    // The sort is stable: a value in both sets gets the caller's mask.
+    const forms = ownForms.length ? [...ownForms, ...this.forms()].sort(longestFirst) : this.forms();
+    const masked = new Set(ownForms.map((f) => f.text));
+    for (const { text } of forms)
+      if (out.includes(text)) out = out.split(text).join(masked.has(text) ? mask : REDACTED);
     for (const pattern of SECRET_PATTERNS) {
       out = out.replace(pattern, (match, prefix: unknown) =>
         typeof prefix === 'string' && match.startsWith(prefix) ? `${prefix}${REDACTED}` : REDACTED,

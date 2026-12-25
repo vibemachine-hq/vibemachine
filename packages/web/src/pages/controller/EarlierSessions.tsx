@@ -9,20 +9,22 @@
  * answer goes into the current session — so they are listed above the current session, and the collapsed row counts
  * them, instead of hiding in a transcript behind "Show earlier session".
  */
-import { useQuery } from '@tanstack/react-query';
-import type { ChatRequest, Memory, Project, Run } from '@vibem/shared';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import type { ChatRequest, Memory, Project, Run, UiMode } from '@vibem/shared';
 import { History, MessageSquareMore } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
-import { useKitMode } from '../../ui/simple.js';
+import { nextCursor, pageItems, type ListPage } from '../../ui/LoadOlder.js';
+import { plainTerm, useKitMode } from '../../ui/simple.js';
 import { ChatRequestCard, useChatRequests } from '../../transcript/ChatRequestCard.js';
+import { fullTime } from '../../ui/format.js';
 
 /** Run statuses after which a controller session is over (master `ENDED_RUN_STATUSES`). */
 const ENDED: ReadonlySet<string> = new Set(['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited']);
 
 /** Why a session ended, for its divider: "Fresh context (by owner)", "Stopped", "Error: …". */
-export function sessionEndLabel(run: Pick<Run, 'status' | 'reason'>): string {
+export function sessionEndLabel(run: Pick<Run, 'status' | 'reason'>, mode: UiMode = 'expert'): string {
   const reason = run.reason?.trim() ?? '';
   const refreshed = /^refreshed\s*(?:\((.*)\))?/i.exec(reason);
   if (refreshed) return refreshed[1] ? `Fresh context (${refreshed[1]})` : 'Fresh context';
@@ -30,7 +32,7 @@ export function sessionEndLabel(run: Pick<Run, 'status' | 'reason'>): string {
     case 'failed':
       return `Error: ${reason || 'the session failed'}`;
     case 'lost':
-      return `Lost: ${reason || 'its node went away'}`;
+      return `Lost: ${reason || `its ${plainTerm('node', mode)} went away`}`;
     case 'limited':
       return `Usage limit${reason ? `: ${reason}` : ''}`;
     case 'stopped':
@@ -71,8 +73,12 @@ export function waitingEarlier(
   );
 }
 
-/** The collapsed row's label: how many sessions are hidden and how many requests in them still wait. */
-export function earlierLabel(more: number, waiting: number, simple = false): string {
+/**
+ * The collapsed row's label: how many sessions are hidden (`50+`: older ones are not loaded yet) and how many requests
+ * in them still wait.
+ */
+export function earlierLabel(hidden: number, waiting: number, simple = false, older = false): string {
+  const more = `${hidden}${older ? '+' : ''}`;
   const requests = waiting === 1 ? '1 request waiting' : `${waiting} requests waiting`;
   // Simple mode (VM-2203): the owner sees one conversation, not sessions.
   const what = simple ? 'Show earlier conversation' : 'Show earlier session';
@@ -83,20 +89,25 @@ export function earlierLabel(more: number, waiting: number, simple = false): str
  * The project's ended controller sessions before `currentId`, newest first (empty while loading or without a project).
  * The chat's hint asks it too (task VM-613): a page with earlier sessions has no "first message" any more.
  */
-export function useEarlierSessions(projectId: string | null, currentId: string | null, chat?: string | null): Run[] {
-  const runs = useQuery({
+export function useEarlierSessions(projectId: string | null, currentId: string | null, chat?: string | null) {
+  const runs = useInfiniteQuery({
     queryKey: ['runs', 'controller-history', projectId],
-    queryFn: async () =>
-      (await api.ops.listRuns({ query: { project: projectId!, mode: 'controller', limit: 50 } as never }))
-        .items as Run[],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      (await api.ops.listRuns({
+        query: {
+          project: projectId!,
+          mode: 'controller',
+          limit: 50,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        } as never,
+      })) as ListPage<Run>,
+    getNextPageParam: nextCursor,
     enabled: projectId !== null,
     staleTime: 30_000,
   });
-  return earlierSessions(runs.data ?? [], currentId, chat);
+  return { sessions: earlierSessions(pageItems(runs.data), currentId, chat), runs };
 }
-
-const when = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' }) : '';
 
 export function EarlierSessions({
   projectId,
@@ -120,7 +131,13 @@ export function EarlierSessions({
   useEffect(() => {
     if (shown > 0) requestAnimationFrame(() => revealed.current?.scrollIntoView({ block: 'start' }));
   }, [shown]);
-  const earlier = useEarlierSessions(projectId, currentId, chat);
+  const { sessions: earlier, runs } = useEarlierSessions(projectId, currentId, chat);
+  // Every loaded session is shown (or none is of this chat): the next click needs older ones (VM-2537).
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = runs;
+  const wantOlder = earlier.length <= shown && hasNextPage && !isFetching && !isFetchNextPageError;
+  useEffect(() => {
+    if (wantOlder) void fetchNextPage();
+  }, [wantOlder, fetchNextPage]);
   // A controller session's list holds the pending requests of the ended ones (VM-1265); without a current session the
   // newest ended one's list does.
   const requests = useChatRequests(currentId ?? earlier[0]?.id ?? null);
@@ -146,12 +163,16 @@ export function EarlierSessions({
             className="inline-flex items-center gap-1.5 rounded-full border border-bd bg-s2 px-3 py-1 text-[12px] text-tx2 hover:bg-s3 hover:text-tx"
           >
             <History size={13} aria-hidden="true" />
-            {earlierLabel(more, waiting.length, simple)}
+            {earlierLabel(more, waiting.length, simple, hasNextPage)}
           </button>
         </div>
       ) : null}
       {visible.map((r, i) => (
-        <section key={r.id} ref={i === 0 ? revealed : undefined} aria-label={`Earlier session ${when(r.started_at)}`}>
+        <section
+          key={r.id}
+          ref={i === 0 ? revealed : undefined}
+          aria-label={`Earlier session ${fullTime(r.started_at)}`}
+        >
           <Transcript run={r} />
           <SessionDivider run={r} projectId={projectId} />
         </section>
@@ -207,7 +228,7 @@ function SessionDivider({ run, projectId }: { run: Run; projectId: string }) {
     queryFn: () => api.ops.getProject({ params: { id: projectId } }) as Promise<Project>,
     staleTime: 60_000,
   });
-  const label = sessionEndLabel(run);
+  const label = sessionEndLabel(run, useKitMode());
   const error = run.status === 'failed' || run.status === 'lost';
   return (
     <div role="separator" aria-label={`Session ended: ${label}`} className="flex items-center gap-3 px-4 py-3">
@@ -217,10 +238,10 @@ function SessionDivider({ run, projectId }: { run: Run; projectId: string }) {
         {/^refreshed\b/i.test(run.reason ?? '') ? (
           <span className="text-tx3">— the next session starts from its summary</span>
         ) : null}
-        <span className="text-tx3">{when(run.ended_at)}</span>
+        <span className="text-tx3">{fullTime(run.ended_at)}</span>
         {summary.data && project.data ? (
           <Link
-            className="text-ac hover:underline"
+            className="text-blue hover:underline"
             to={`/projects/${project.data.slug}/memory?entry=${summary.data.id}`}
           >
             Summary

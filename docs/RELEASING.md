@@ -240,6 +240,10 @@ notes and assets replaced.
   scripts from `develop`, so a fix merged after the tag applies (VM-2219); the release files and notes are the tag's.
   Images always runs the tag's own scripts.
 
+A failed macOS bundle job (*Native bundle darwin (…)*) alone does not hold a release back (VM-2391): it goes out with the
+images and the Linux bundles, and the Release run shows a warning per missing bundle. To add them later, re-run the
+failed job of the Images run until it is green, then the Release run (*Re-run all jobs*, or the dispatch).
+
 Both set `latest` (the image tag and the GitHub Release) to this version: do not finish a stable release this way once a
 newer one is out.
 

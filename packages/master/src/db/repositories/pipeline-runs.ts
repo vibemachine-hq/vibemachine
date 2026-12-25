@@ -1,16 +1,16 @@
 import type { PipelineRun, PipelineRunStatus } from '@vibem/shared';
 import { and, count, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
-import { pipelineFires, pipelineRunLogs, pipelineRuns } from '../schema.js';
+import { pipelineFires, pipelineRunLogs, pipelineRunReplaced, pipelineRuns } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
 export type PipelineRunInput = Omit<
   PipelineRun,
-  'id' | 'version' | 'created_at' | 'started_at' | 'ended_at' | 'job_id' | 'error'
+  'id' | 'version' | 'created_at' | 'started_at' | 'ended_at' | 'job_id' | 'error' | 'commits'
 > &
-  Partial<Pick<PipelineRun, 'error' | 'ended_at' | 'started_at'>>;
+  Partial<Pick<PipelineRun, 'commits' | 'error' | 'ended_at' | 'started_at'>>;
 
 export type PipelineRunUpdate = Partial<
-  Pick<PipelineRun, 'status' | 'steps' | 'job_id' | 'error' | 'started_at' | 'ended_at'>
+  Pick<PipelineRun, 'status' | 'steps' | 'commits' | 'job_id' | 'error' | 'started_at' | 'ended_at'>
 >;
 
 /** Pipeline runs and their step logs (SPEC §17.45.5, task VM-988). */
@@ -19,7 +19,7 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
     create(input: PipelineRunInput): PipelineRun {
       return db
         .insert(pipelineRuns)
-        .values({ id: newId(), ...input, job_id: null, error: input.error ?? null, created_at: now() })
+        .values({ id: newId(), commits: {}, ...input, job_id: null, error: input.error ?? null, created_at: now() })
         .returning()
         .get();
     },
@@ -112,6 +112,24 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
     logs(runId: string): Record<string, string> {
       const rows = db.select().from(pipelineRunLogs).where(eq(pipelineRunLogs.run_id, runId)).all();
       return Object.fromEntries(rows.map((r) => [r.step, r.text]));
+    },
+
+    /** What the run's deploy steps replaced (VM-2264); the values are sealed (pipelines/replaced.ts). */
+    replaced(runId: string): { scope: string; name: string; value: string }[] {
+      return db
+        .select({ scope: pipelineRunReplaced.scope, name: pipelineRunReplaced.name, value: pipelineRunReplaced.value })
+        .from(pipelineRunReplaced)
+        .where(eq(pipelineRunReplaced.run_id, runId))
+        .all();
+    },
+
+    /** Adds to {@link replaced}; the first value of an object stays. */
+    keepReplaced(runId: string, rows: readonly { scope: string; name: string; value: string }[]): void {
+      if (!rows.length) return;
+      db.insert(pipelineRunReplaced)
+        .values(rows.map((r) => ({ ...r, run_id: runId })))
+        .onConflictDoNothing()
+        .run();
     },
 
     /**

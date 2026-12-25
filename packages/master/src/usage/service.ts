@@ -186,7 +186,16 @@ export class UsageService {
   }
 
   /**
-   * A new provider session started (Claude `init`, task VM-938): provisional usage of a turn that never got its result
+   * The provider reported its session. Claude does so at the start of every turn, and what a background subagent spent
+   * since the last result is part of the next one (VM-2329): only a new process (the node's mark) settles the
+   * provisional usage. Codex starts a process per turn.
+   */
+  sessionReported(run: Run, thread: string | null, newProcess: boolean): void {
+    if (newProcess || TOTALS_PROVIDERS.has(run.provider)) this.settleLive(run, thread);
+  }
+
+  /**
+   * A new provider process started (task VM-938): provisional usage of a turn that never got its result
    * (a killed or failed process) stays as the best figure there is; it is no longer replaced by a later result.
    * `thread` = the conversation up to now: for a provider with running totals (VM-2252) that usage is counted as part
    * of it, since the conversation's next total contains it.

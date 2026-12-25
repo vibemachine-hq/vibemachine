@@ -18,6 +18,7 @@ describe('integration health (VM-817)', () => {
   let adapter: FakeIntegrationAdapter;
   let notifier: FakeIntegrationAdapter;
   let service: IntegrationService;
+  let vault: SecretVault;
   let clock: number;
   let minutes: number;
 
@@ -29,7 +30,8 @@ describe('integration health (VM-817)', () => {
     notifier = new FakeIntegrationAdapter('fakenotify', ['notify']);
     const registry = new ExtensionRegistry().register('adapter', adapter).register('adapter', notifier);
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
-    const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 3), redactor: new Redactor() });
+    const redactor = new Redactor();
+    vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 3), redactor });
     service = new IntegrationService({
       repos: mdb.repos,
       registry,
@@ -37,6 +39,7 @@ describe('integration health (VM-817)', () => {
       inline: new InlineSecrets(vault, events),
       events,
       healthMinutes: () => minutes,
+      redact: (text, own, mask) => redactor.redactString(text, own, mask),
       now: () => clock,
     });
   });
@@ -54,6 +57,15 @@ describe('integration health (VM-817)', () => {
     );
   const openItems = () => mdb.repos.inbox.list({ status: 'open', type: 'health' });
   const healthEvents = () => mdb.repos.events.list({ type: 'integration.health', limit: 50 }).map((e) => e.data.state);
+
+  it('masks a vault value whole when it contains the credential of the integration (VM-2452)', async () => {
+    const hub = add();
+    const long = `Server=db;User=${TOKEN};Pw=fake-91`; // secret-scan: allow (fake)
+    vault.put({ name: 'ORDERS_DB', value: long });
+    adapter.healthQueue = [{ ok: false, error: `no login: ${long} with ${TOKEN}` }];
+    await service.checkHealth(hub.id);
+    expect(service.get(hub.id).health.error).toBe('no login: [REDACTED] with ***');
+  });
 
   it('degraded after one failure, failing with one item after two, resolved by the next success', async () => {
     const hub = add();
@@ -113,6 +125,42 @@ describe('integration health (VM-817)', () => {
     minutes = 0;
     clock += 60 * 60_000;
     expect(await service.healthTick()).toBe(0);
+  });
+
+  it('a provider without a test is not tested: no failure, however often it is tested (VM-2703)', async () => {
+    const host = service.create({ name: 'box', provider: 'ssh', url: 'https://box.example.com' }, 'owner');
+    for (let i = 0; i < 3; i++) {
+      expect(await service.test(host.id, 'owner')).toMatchObject({
+        ok: false,
+        not_tested: true,
+        error: 'not tested: VibeMachine has no connection test for provider ssh yet',
+      });
+    }
+    expect(service.get(host.id).health).toMatchObject({ state: 'unknown', failures: 0, error: null });
+    expect(openItems()).toHaveLength(0);
+    expect(healthEvents()).toEqual([]);
+  });
+
+  it('the periodic pass clears a failure recorded for a provider without a test (VM-2703)', async () => {
+    const hub = add();
+    adapter.healthQueue = [{ ok: false, revoked: true, error: 'no adapter for provider ssh on this master yet' }];
+    await service.checkHealth(hub.id);
+    expect(openItems()).toHaveLength(1);
+    mdb.repos.integrations.update(hub.id, { provider: 'ssh' });
+    expect(await service.healthTick()).toBe(0);
+    expect(service.get(hub.id).health).toMatchObject({ state: 'unknown', failures: 0, error: null });
+    expect(openItems()).toHaveLength(0);
+  });
+
+  it('a failing target that becomes unreachable from the master is unknown, its item resolved (VM-2703)', async () => {
+    const hub = add();
+    adapter.healthQueue = [
+      { ok: false, revoked: true, error: 'token refused' },
+      { ok: false, unchecked: true, error: 'only a node can reach it' },
+    ];
+    expect(await service.checkHealth(hub.id)).toMatchObject({ state: 'failing' });
+    expect(await service.checkHealth(hub.id)).toMatchObject({ state: 'unknown', failures: 0 });
+    expect(openItems()).toHaveLength(0);
   });
 
   it('disabling or removing a failing integration resolves its item', async () => {
@@ -255,6 +303,10 @@ describe('integration health (VM-817)', () => {
     expect(
       roleScopeGaps(['tracker'], [{ name: 'issues.write', ok: false, missing_scopes: ['write:issue'], detail: null }]),
     ).toEqual([]);
+    // A tracker needs to read issues; a git host's issues are optional (VM-2700).
+    const read = { name: 'issues.read', ok: false, missing_scopes: ['BROWSE_PROJECTS'], detail: null };
+    expect(roleScopeGaps(['tracker'], [read])).toMatchObject([{ capability: 'issues.read', kind: 'tracker' }]);
+    expect(roleScopeGaps(['git', 'tracker'], [read])).toEqual([]);
     expect(
       scopeGapText([
         { capability: 'push', kind: 'git', missing_scopes: ['write:repository'], detail: null },

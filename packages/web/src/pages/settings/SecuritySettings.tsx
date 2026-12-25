@@ -11,11 +11,12 @@ import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
+import { latestError } from '../../lib/latestError.js';
+import { INPUT } from '../../ui/fields.js';
 
 export const AUTH_SESSIONS_KEY = ['auth', 'sessions'] as const;
 
-const field =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+const field = INPUT;
 
 /** A rough strength hint (length and character classes); the server only enforces the minimum length. */
 export function passwordStrength(p: string): { label: string; tone: 'red' | 'yellow' | 'green' } | null {
@@ -195,7 +196,7 @@ function Sessions() {
         </p>
       ) : (
         // A table with a header row on desktop (artboard Security, task 386); stacked rows on phones.
-        <table className="w-full text-start text-[13px]" aria-label="Sessions">
+        <table className="w-full text-[13px]" aria-label="Sessions">
           <thead className="text-[12px] text-tx3 max-md:hidden">
             <tr className="border-b border-bd">
               <th className="px-4 py-2 font-normal">Device</th>
@@ -231,7 +232,7 @@ function Sessions() {
                 </td>
                 <td className="px-2 py-2 text-[12px] text-tx3 max-md:p-0" title={fullTime(s.expires_at)}>
                   <span className="md:hidden">expires </span>
-                  {new Date(s.expires_at).toLocaleString(undefined, {
+                  {new Date(s.expires_at).toLocaleString('en-GB', {
                     month: 'short',
                     day: 'numeric',
                     hour: '2-digit',
@@ -258,8 +259,8 @@ function Sessions() {
           </tbody>
         </table>
       )}
-      {one.error || others.error ? (
-        <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(one.error ?? others.error)}</ErrorLine>
+      {latestError(one, others) ? (
+        <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(latestError(one, others))}</ErrorLine>
       ) : null}
     </Card>
   );

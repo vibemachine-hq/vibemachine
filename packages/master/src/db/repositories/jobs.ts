@@ -1,5 +1,5 @@
-import type { Job, JobLogLine, JobScope, JobStatus, JsonObject } from '@vibem/shared';
-import { and, asc, desc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
+import type { Job, JobLogLine, JobScope, JobStats, JobStatus, JsonObject } from '@vibem/shared';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm';
 import { jobLogs, jobs } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
@@ -103,6 +103,36 @@ export function jobRepository({ db, newId, now }: RepoContext) {
         .all() as Job[];
     },
 
+    /** Counts of all jobs (of a project), and of those that failed since a time (VM-2537). */
+    stats(filter: { project_id?: string; since?: string } = {}): JobStats {
+      const project = filter.project_id ? eq(jobs.project_id, filter.project_id) : undefined;
+      const rows = db
+        .select({ kind: jobs.kind, status: jobs.status, n: sql<number>`count(*)` })
+        .from(jobs)
+        .where(project)
+        .groupBy(jobs.kind, jobs.status)
+        .all();
+      const by_status = { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0 };
+      const kinds = new Map<string, number>();
+      for (const r of rows) {
+        by_status[r.status as JobStatus] += r.n;
+        kinds.set(r.kind, (kinds.get(r.kind) ?? 0) + r.n);
+      }
+      const failed_since = filter.since
+        ? (db
+            .select({ n: sql<number>`count(*)` })
+            .from(jobs)
+            .where(and(project, eq(jobs.status, 'failed'), gte(jobs.ended_at, filter.since)))
+            .get()?.n ?? 0)
+        : by_status.failed;
+      return {
+        total: Object.values(by_status).reduce((a, b) => a + b, 0),
+        by_status,
+        kinds: [...kinds].map(([kind, total]) => ({ kind, total })).sort((a, b) => (a.kind < b.kind ? -1 : 1)),
+        failed_since,
+      };
+    },
+
     /**
      * The job of the same kind and owner (project, node) that ended (succeeded or failed) last before `job`, if any;
      * cancelled jobs are skipped (task VM-1122: a job failing twice in a row).
@@ -191,6 +221,42 @@ export function jobRepository({ db, newId, now }: RepoContext) {
           .where(eq(jobLogs.job_id, jobId))
           .get()?.n ?? 0
       );
+    },
+
+    /**
+     * Shortens a job's log to its first `head` and newest `tail` lines (VM-2907) with one line between them that says how
+     * many were left out, over all calls. That line takes the seq of the newest removed one: a follower that asks for
+     * `seq > n` and is behind reads it before the lines that are left, one that is not behind never sees it. It has
+     * attempt 0, which no line of a runner has, so output cannot pass for it. Returns the lines kept; call it in a
+     * transaction.
+     */
+    trimLog(jobId: string, head: number, tail: number): number {
+      const total = this.logCount(jobId);
+      if (total <= head + 1 + tail) return total;
+      const at = (offset: number) =>
+        db
+          .select({ seq: jobLogs.seq, attempt: jobLogs.attempt, line: jobLogs.line })
+          .from(jobLogs)
+          .where(eq(jobLogs.job_id, jobId))
+          .orderBy(asc(jobLogs.seq))
+          .limit(1)
+          .offset(offset)
+          .get()!;
+      const first = at(head);
+      const last = at(total - tail - 1);
+      const before = first.attempt === 0 ? /^… (\d+) lines left out here/.exec(first.line) : null;
+      const removed = total - tail - head + (before ? Number(before[1]) - 1 : 0);
+      db.delete(jobLogs)
+        .where(and(eq(jobLogs.job_id, jobId), gte(jobLogs.seq, first.seq), lt(jobLogs.seq, last.seq)))
+        .run();
+      db.update(jobLogs)
+        .set({
+          attempt: 0,
+          line: `… ${removed} lines left out here: the log keeps the first ${head} and the newest lines`,
+        })
+        .where(eq(jobLogs.seq, last.seq))
+        .run();
+      return head + 1 + tail;
     },
 
     /** The last `n` log lines, oldest first (VM-1001: a progress card's tail). */

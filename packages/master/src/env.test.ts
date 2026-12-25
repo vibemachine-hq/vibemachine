@@ -48,6 +48,7 @@ describe('loadEnv', () => {
   it('uses defaults', () => {
     expect(loadEnv({})).toEqual({
       role: 'master+node',
+      serverEnvironment: expect.objectContaining({ install: 'sources' }),
       dataDir: resolve('.data'),
       dbPath: join(resolve('.data'), 'vibemachine.db'),
       port: 3100,

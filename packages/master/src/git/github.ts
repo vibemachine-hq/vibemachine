@@ -1,15 +1,15 @@
 /**
  * GitHub implementation of {@link GitProvider} over the REST API (task VM-16): github.com (`https://api.github.com`)
  * or GitHub Enterprise Server (`<url>/api/v3`), with a personal access token (classic: `repo`, plus `delete_repo` to
- * remove repos; fine-grained: Administration, Contents, Issues, Pull requests read/write on the repos; Checks and
- * Commit statuses read for the CI polling, VM-1356).
+ * remove repos; fine-grained: Administration, Contents, Issues, Pull requests read/write on the repos; Commit
+ * statuses read for the CI polling, VM-1356; GitHub shows such tokens no check runs, VM-2463).
  *
  * GitHub cannot mint repo-scoped tokens from a personal token, so `scopedTokens` is false: like Gitea's regular mode
  * (VM-178) the node clones, fetches and pushes with the provider token ({@link GitHubProvider.gitCredential}), which
  * never enters the run container; runs fetch through the master's read proxy.
  */
 import { githubAppEvents, githubAppPermissions, scopesOf, tokenPermissionsNote } from './github-permissions.js';
-import { fetchFailure, type FetchLike } from './fetch.js';
+import { fetchFailure, followSameOrigin, type FetchLike } from './fetch.js';
 import {
   blobSha,
   DEFAULT_AUTHOR,
@@ -36,6 +36,7 @@ import {
   type GitProvider,
   type GitProviderStatus,
   type WorkflowRunInfo,
+  type WorkflowRunsQuery,
   type CiRunInfo,
   type CheckAnnotation,
   type CiJobInfo,
@@ -50,6 +51,7 @@ import {
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
+  type ListIssuesOptions,
   type ListPullRequestsOptions,
   type ReadFileInput,
   type RepoFile,
@@ -74,6 +76,8 @@ export interface GitHubProviderOptions {
    * has no user (`/user` is refused), clones as `x-access-token` and creates repos only in an organisation.
    */
   app?: () => boolean;
+  /** GitHub answered 401 to this token (VM-2315); true = it was a cached App token, so `token` now mints a new one. */
+  tokenRefused?: (token: string) => boolean;
   /** A GitHub App's installation as GitHub describes it (VM-1420: `check()` compares its permissions). */
   describeApp?: () => Promise<{ permissions: Record<string, string>; events?: string[] }>;
   /** Organisation or user that owns project repos; default: the token's user. */
@@ -119,8 +123,10 @@ interface GhPull {
   merged_at?: string | null;
   merged?: boolean;
   merge_commit_sha?: string | null;
+  body?: string | null;
+  user?: { login?: string } | null;
   /** `repo` is null once the source repo is gone. */
-  head?: { ref?: string; repo?: { full_name?: string } | null };
+  head?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
   base?: { ref?: string; repo?: { full_name?: string } | null };
 }
 
@@ -176,6 +182,8 @@ interface GhStatus {
 interface Opts {
   body?: unknown;
   allow?: number[];
+  /** Follow the redirect of a renamed repo within the API's origin. */
+  follow?: boolean;
 }
 
 /** GitHub review states → the verdicts provider sync knows (Gitea's spelling). */
@@ -314,7 +322,15 @@ export class GitHubProvider implements GitProvider {
   }
 
   async getRepo(name: string): Promise<RemoteRepo | null> {
-    const res = await this.request<GhRepo>('GET', await this.repoPath(name), { allow: [404] });
+    return this.readRepo(name);
+  }
+
+  async resolveRepo(name: string): Promise<RemoteRepo | null> {
+    return this.readRepo(name, true);
+  }
+
+  private async readRepo(name: string, follow = false): Promise<RemoteRepo | null> {
+    const res = await this.request<GhRepo>('GET', await this.repoPath(name), { allow: [404], follow });
     return res.status === 404 || !res.body ? null : toRemote(res.body);
   }
 
@@ -617,7 +633,9 @@ export class GitHubProvider implements GitProvider {
   async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
     const repo = await this.repoPath(name);
     const r = await this.request<GhPull>('GET', `${repo}/pulls/${number}`, { allow: [404] });
-    return r.status === 404 || !r.body ? null : toPull(r.body);
+    return r.status === 404 || !r.body
+      ? null
+      : { ...toPull(r.body), body: r.body.body ?? '', ...(r.body.head?.sha ? { headSha: r.body.head.sha } : {}) };
   }
 
   /**
@@ -675,17 +693,23 @@ export class GitHubProvider implements GitProvider {
   async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
     const repo = await this.repoPath(name);
     const limit = pullListLimit(opts.limit);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
     const r = await this.request<GhPull[]>(
       'GET',
-      `${repo}/pulls?state=${opts.state ?? 'open'}&sort=created&direction=desc&per_page=${limit}&page=1`,
+      `${repo}/pulls?state=${opts.state ?? 'open'}&sort=created&direction=desc&per_page=${limit}&page=${page}`,
     );
     return (r.body ?? []).map(toPull).slice(0, limit);
   }
 
-  async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
+  async listIssues(name: string, opts: ListIssuesOptions = {}): Promise<ProviderIssue[]> {
     const repo = await this.repoPath(name);
     const since = opts.since ? `&since=${enc(opts.since)}` : '';
-    const issues = await this.pages<GhIssue>(`${repo}/issues?state=all&sort=updated&direction=desc${since}`);
+    const path = `${repo}/issues?state=${opts.state ?? 'all'}&sort=updated&direction=desc${since}`;
+    // Pull requests are among them and do not count.
+    const issues = await this.pages<GhIssue>(
+      path,
+      (found) => !!opts.max && found.filter((i) => !i.pull_request).length >= opts.max,
+    );
     return issues.filter((i) => !i.pull_request).map(toIssue);
   }
 
@@ -721,6 +745,11 @@ export class GitHubProvider implements GitProvider {
     const repo = await this.repoPath(name);
     if (body) await this.request('POST', `${repo}/issues/${number}/comments`, { body: { body } });
     if (opts.close) await this.request('PATCH', `${repo}/issues/${number}`, { body: { state: 'closed' } });
+  }
+
+  /** Pull requests are issues here: one number sequence, one comment endpoint. */
+  async commentPullRequest(name: string, number: number, body: string): Promise<void> {
+    await this.commentIssue(name, number, body);
   }
 
   /**
@@ -779,42 +808,30 @@ export class GitHubProvider implements GitProvider {
 
   /**
    * The CI checks of a branch head (task VM-1356): its check runs (GitHub Actions jobs and other apps, the latest run
-   * of each) and its commit statuses (the newest per context). A token that may read neither (fine-grained without
-   * Checks/Commit statuses read) is reported as forbidden.
+   * of each) and its commit statuses (the newest per context). A token that may read neither is reported as forbidden;
+   * one list alone still counts, as the poll only files the failures it sees.
    */
   async branchChecks(name: string, branch: string): Promise<BranchChecks | null> {
     const sha = await this.branchHead(name, branch);
-    return sha ? this.checksOf(name, sha, branch) : null;
+    return sha ? this.checksOf(name, sha, branch, { partial: true }) : null;
   }
 
   /**
-   * Completed GitHub Actions workflow runs (VM-1421: `ci:<workflow>` follow-ups without a webhook), newest first, at
-   * most 30: on `branch` when given, created at or after a day before `since` and completed at or after it; failing
-   * ones with their failed jobs (one more call each).
+   * Completed GitHub Actions workflow runs (VM-1421: `ci:<workflow>` follow-ups without a webhook), newest first: on
+   * `branch` when given, completed at or after `since`; failing ones with their failed jobs (one more call each).
+   * GitHub sorts by creation, so a long run ends behind younger ones: all pages of runs created since a day before
+   * `since` are read (VM-2394), of one workflow when its file is named. `run` reads that run alone.
    */
-  async workflowRuns(name: string, opts: { branch?: string; since?: string } = {}): Promise<WorkflowRunInfo[]> {
+  async workflowRuns(name: string, opts: WorkflowRunsQuery = {}): Promise<WorkflowRunInfo[]> {
     const repo = await this.repoPath(name);
-    const q = new URLSearchParams({ status: 'completed', per_page: '30' });
-    if (opts.branch) q.set('branch', opts.branch);
-    // A nightly that started before `since` and finished after it still counts: look a day further back.
-    if (opts.since) q.set('created', `>=${new Date(Date.parse(opts.since) - 86_400_000).toISOString()}`);
-    const res = await this.request<{ workflow_runs?: GhWorkflowRun[] }>('GET', `${repo}/actions/runs?${q}`, {
-      allow: [403, 404],
-    });
-    if (res.status === 403) {
-      throw new GitProviderError(
-        'unauthorized',
-        'GitHub refused to list the Actions runs: the token needs Actions read access',
-        403,
-      );
-    }
-    const since = opts.since ? Date.parse(opts.since) : -Infinity;
+    const since = opts.since && !opts.run ? Date.parse(opts.since) : -Infinity;
     const out: WorkflowRunInfo[] = [];
-    for (const r of res.body?.workflow_runs ?? []) {
+    for (const r of opts.run ? await this.runById(repo, opts.run) : await this.completedRuns(repo, opts)) {
       const completed = r.updated_at ?? r.run_started_at ?? r.created_at ?? '';
       if (!r.conclusion || !completed || Date.parse(completed) < since) continue;
-      out.push({
+      const run = {
         id: String(r.id),
+        ...(typeof r.run_attempt === 'number' ? { attempt: r.run_attempt } : {}),
         event: r.event ?? '',
         ...workflowOrigin(
           r.head_repository?.full_name,
@@ -827,22 +844,69 @@ export class GitHubProvider implements GitProvider {
         conclusion: r.conclusion,
         url: r.html_url ?? '',
         completed_at: completed,
-        failed_jobs: r.conclusion === 'failure' ? await this.failedJobs(repo, String(r.id)) : [],
-      });
+      };
+      if (opts.wanted && !opts.wanted(run)) continue;
+      out.push({ ...run, failed_jobs: r.conclusion === 'failure' ? await this.failedJobs(repo, run.id) : [] });
     }
     return out;
+  }
+
+  private async runById(repo: string, id: string): Promise<GhWorkflowRun[]> {
+    const res = await this.request<GhWorkflowRun>('GET', `${repo}/actions/runs/${enc(id)}`, { allow: [403, 404] });
+    if (res.status === 403) throw actionsDenied('read the Actions run', 'read');
+    return res.status === 404 || !res.body ? [] : [res.body];
+  }
+
+  /** The completed runs of the time window, all pages up to {@link WORKFLOW_RUN_PAGES}, each run once. */
+  private async completedRuns(repo: string, opts: WorkflowRunsQuery): Promise<GhWorkflowRun[]> {
+    const q = new URLSearchParams({ status: 'completed', per_page: '100' });
+    if (opts.branch) q.set('branch', opts.branch);
+    // A nightly that started before `since` and finished after it still counts: all pages a day further back are read.
+    // A rerun keeps its run's creation time (VM-2469): older runs count too, as far as those pages hold them.
+    const since = opts.since ? Date.parse(opts.since) : 0;
+    if (opts.since) q.set('created', `>=${new Date(since - RERUN_DAYS * 86_400_000).toISOString()}`);
+    let base = opts.workflow
+      ? `${repo}/actions/workflows/${enc(workflowFile(opts.workflow))}/runs`
+      : `${repo}/actions/runs`;
+    // By id: a run that completes while the pages are read moves others to the next page.
+    const runs = new Map<number, GhWorkflowRun>();
+    for (let page = 1; page <= WORKFLOW_RUN_PAGES; page++) {
+      if (page > 1) q.set('page', String(page));
+      const read = () =>
+        this.request<{ workflow_runs?: GhWorkflowRun[] }>('GET', `${base}?${q}`, { allow: [403, 404] });
+      let res = await read();
+      if (res.status === 404 && opts.workflow && page === 1) {
+        // Not a file of this repo as written (another case, a workflow whose name looks like a file): all runs.
+        base = `${repo}/actions/runs`;
+        res = await read();
+      }
+      if (res.status === 403) {
+        throw new GitProviderError(
+          'unauthorized',
+          'GitHub refused to list the Actions runs: the token needs Actions read access',
+          403,
+        );
+      }
+      const list = res.body?.workflow_runs ?? [];
+      for (const r of list) runs.set(r.id, r);
+      // Without a time window the newest page is enough.
+      if (list.length < 100 || !opts.since) break;
+      if (Date.parse(list.at(-1)!.created_at ?? '') < since - 86_400_000) break;
+    }
+    return [...runs.values()];
   }
 
   /** CI runs in any state (VM-1470: `vibem ci ls`), newest first; of one workflow and branch when given. */
   async ciRuns(
     name: string,
-    opts: { workflow?: string; branch?: string; sha?: string; limit?: number } = {},
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number; page?: number } = {},
   ): Promise<CiRunInfo[]> {
     const repo = await this.repoPath(name);
     const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 20), 1), 100);
     const q = new URLSearchParams({ per_page: String(limit) });
     if (opts.branch) q.set('branch', opts.branch);
     if (opts.sha) q.set('head_sha', opts.sha);
+    if (opts.page && opts.page > 1) q.set('page', String(Math.trunc(opts.page)));
     const base = opts.workflow
       ? `${repo}/actions/workflows/${enc(workflowFile(opts.workflow))}/runs`
       : `${repo}/actions/runs`;
@@ -964,13 +1028,7 @@ export class GitHubProvider implements GitProvider {
    */
   async ciJobLog(name: string, jobId: string): Promise<string | null> {
     const repo = await this.repoPath(name);
-    let token: string | undefined;
-    try {
-      token = await this.opts.token();
-    } catch (err) {
-      throw new GitProviderError('unavailable', err instanceof Error ? err.message : String(err));
-    }
-    if (!token) throw new GitProviderError('not_configured', 'GitHub token is not set in the vault');
+    const token = await this.token();
     const where = `${repo}/actions/jobs/${enc(jobId)}/logs`;
     const get = (url: string, headers: Record<string, string>) =>
       this.fetchFn(url, {
@@ -998,6 +1056,7 @@ export class GitHubProvider implements GitProvider {
         `GitHub: reading ${where} failed: ${fetchFailure(err, this.timeoutMs)}`,
       );
     }
+    if (res.status === 401) this.opts.tokenRefused?.(token);
     if (res.status === 403) throw actionsDenied('read the job log', 'read');
     if (res.status === 404 || res.status === 410) return null;
     if (!res.ok) throw new GitProviderError('unavailable', `GitHub error on ${where} (${res.status})`, res.status);
@@ -1063,10 +1122,14 @@ export class GitHubProvider implements GitProvider {
       .filter(Boolean);
   }
 
-  /** The checks of the commit a branch, tag or sha names (task VM-1359). */
-  async commitChecks(name: string, ref: string, opts: { history?: boolean } = {}): Promise<BranchChecks | null> {
+  /** The checks of the commit a branch, tag or sha names (task VM-1359); all of them or an error (VM-2463). */
+  async commitChecks(
+    name: string,
+    ref: string,
+    opts: { history?: boolean; partial?: boolean } = {},
+  ): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
-    return sha ? this.checksOf(name, sha, ref, opts.history === true) : null;
+    return sha ? this.checksOf(name, sha, ref, opts) : null;
   }
 
   /** The newest commits of a branch, newest first (VM-1405: where `check_ci` searches for a green gate). */
@@ -1173,34 +1236,92 @@ export class GitHubProvider implements GitProvider {
     return { status: 'created', sha };
   }
 
-  private async checksOf(name: string, sha: string, ref: string, history = false): Promise<BranchChecks> {
-    const repo = await this.repoPath(name);
-    const runs = await this.request<{ check_runs?: GhCheckRun[] }>(
-      'GET',
-      `${repo}/commits/${sha}/check-runs?filter=${history ? 'all' : 'latest'}&per_page=100`,
-      { allow: [403, 404] },
+  /**
+   * A commit's check runs and commit statuses. A list the token may not read is an error, because "no checks" reads as
+   * green (VM-2463); with `partial` one readable list is enough.
+   */
+  private async checksOf(
+    name: string,
+    sha: string,
+    ref: string,
+    opts: { history?: boolean; partial?: boolean } = {},
+  ): Promise<BranchChecks> {
+    const { history = false, partial = false } = opts;
+    const commit = `${await this.repoPath(name)}/commits/${sha}`;
+    const runs = await this.checkPages<GhCheckRun>(
+      `${commit}/check-runs?filter=${history ? 'all' : 'latest'}`,
+      'check_runs',
+      ref,
+      partial,
     );
-    const statuses = await this.request<{ statuses?: GhStatus[] }>(
-      'GET',
-      `${repo}/commits/${sha}/status?per_page=100`,
-      { allow: [403, 404] },
-    );
-    if (runs.status === 403 && statuses.status === 403) {
+    const statuses = await this.checkPages<GhStatus>(`${commit}/status?`, 'statuses', ref, partial);
+    if (runs.refused === 403 && statuses.refused === 403) {
       throw new GitProviderError(
         'unauthorized',
-        `GitHub refused to show the checks of ${ref}: the token needs Checks and Commit statuses read access`,
+        `GitHub refused to show the checks of ${ref}: the token needs Checks and Commit statuses read access ` +
+          `(${NO_CHECKS_API})`,
         403,
+      );
+    }
+    if (!partial && runs.refused) {
+      throw new GitProviderError(
+        'unauthorized',
+        `GitHub refused to show the check runs of ${ref} (${runs.refused}): the GitHub App needs the repository ` +
+          `permission 'Checks: Read' (a personal token: the classic scope repo; ${NO_CHECKS_API})`,
+        runs.refused,
+      );
+    }
+    if (!partial && statuses.refused) {
+      throw new GitProviderError(
+        'unauthorized',
+        `GitHub refused to show the commit statuses of ${ref} (${statuses.refused}): the GitHub App needs the ` +
+          "repository permission 'Commit statuses: Read' (a personal token: the fine-grained permission Commit " +
+          'statuses read, or the classic scope repo)',
+        statuses.refused,
       );
     }
     const checks: ProviderCheck[] = [
       // With `history` (VM-1563) each run says when it completed: the newest completed one of a name decides.
-      ...(runs.status === 200 ? (runs.body?.check_runs ?? []) : []).map((c) => {
+      ...runs.items.map((c) => {
         const check = toCheck(c);
         return history && c.completed_at ? { ...check, completed_at: c.completed_at } : check;
       }),
-      ...(statuses.status === 200 ? (statuses.body?.statuses ?? []) : []).map(statusCheck),
+      ...statuses.items.map(statusCheck),
     ];
     return { sha, checks };
+  }
+
+  /**
+   * One of a commit's two check lists, all pages of it (`total_count` says how many there are); `refused` is the
+   * status when the token may not read it. More than {@link CHECK_PAGES} pages are an error, unless `partial`.
+   */
+  private async checkPages<T>(
+    path: string,
+    key: 'check_runs' | 'statuses',
+    ref: string,
+    partial: boolean,
+  ): Promise<{ items: T[]; refused?: number }> {
+    const items: T[] = [];
+    for (let page = 1; page <= CHECK_PAGES; page++) {
+      const r = await this.request<{ total_count?: number } & Partial<Record<typeof key, T[]>>>(
+        'GET',
+        `${path}&per_page=100&page=${page}`,
+        { allow: [403, 404] },
+      );
+      if (r.status === 403 && rateLimited(r)) {
+        throw new GitProviderError('unavailable', `GitHub rate limit reached (checks of ${ref})`, 403);
+      }
+      if (r.status !== 200) return { items, refused: r.status };
+      const got = r.body?.[key] ?? [];
+      items.push(...got);
+      const total = r.body?.total_count;
+      if (!got.length || (total === undefined ? got.length < 100 : items.length >= total)) return { items };
+    }
+    if (partial) return { items };
+    throw new GitProviderError(
+      'unavailable',
+      `${ref} has more than ${CHECK_PAGES * 100} ${key === 'statuses' ? 'commit statuses' : 'check runs'} on GitHub: not all of them were read`,
+    );
   }
 
   /** `base...head`: GitHub's verdict (`ahead`, `behind`, `diverged`, `identical`), commits ahead and changed files. */
@@ -1227,15 +1348,15 @@ export class GitHubProvider implements GitProvider {
     return `/repos/${enc(owner.login)}/${enc(name)}`;
   }
 
-  /** A list endpoint read page by page (100 per page, at most 10 pages). */
-  private async pages<T>(path: string): Promise<T[]> {
+  /** A list endpoint read page by page (100 per page, at most 10 pages), until `enough` says so. */
+  private async pages<T>(path: string, enough?: (items: T[]) => boolean): Promise<T[]> {
     const out: T[] = [];
     const sep = path.includes('?') ? '&' : '?';
     for (let page = 1; page <= 10; page++) {
       const r = await this.request<T[]>('GET', `${path}${sep}per_page=100&page=${page}`);
       const items = r.body ?? [];
       out.push(...items);
-      if (items.length < 100) break;
+      if (items.length < 100 || enough?.(out)) break;
     }
     return out;
   }
@@ -1278,19 +1399,32 @@ export class GitHubProvider implements GitProvider {
     return this.ownerInfo;
   }
 
-  private async request<T = unknown>(method: string, path: string, opts: Opts = {}): Promise<JsonResponse<T>> {
+  private async token(): Promise<string> {
     let token: string | undefined;
     try {
       token = await this.opts.token();
     } catch (err) {
       throw new GitProviderError('unavailable', err instanceof Error ? err.message : String(err));
     }
-    if (!token) {
-      throw new GitProviderError('not_configured', 'GitHub token is not set in the vault');
+    if (!token) throw new GitProviderError('not_configured', 'GitHub token is not set in the vault');
+    return token;
+  }
+
+  private async request<T = unknown>(method: string, path: string, opts: Opts = {}): Promise<JsonResponse<T>> {
+    const token = await this.token();
+    try {
+      return await this.send<T>(token, method, path, opts);
+    } catch (err) {
+      // A cached App token of an installation that is gone (VM-2315): once more with a new one. A 401 changed nothing.
+      if (!(err instanceof GitProviderError && err.status === 401 && this.opts.tokenRefused?.(token))) throw err;
+      return this.send<T>(await this.token(), method, path, opts);
     }
+  }
+
+  private send<T>(token: string, method: string, path: string, opts: Opts): Promise<JsonResponse<T>> {
     return jsonRequest<T>({
       label: 'GitHub',
-      fetch: this.fetchFn,
+      fetch: opts.follow ? followSameOrigin(this.fetchFn) : this.fetchFn,
       timeoutMs: this.timeoutMs,
       url: `${this.api}${path}`,
       method,
@@ -1315,6 +1449,18 @@ function rateLimited(res: JsonResponse<unknown>): boolean {
     /rate limit/i.test(serverMessage(res.body))
   );
 }
+
+/** Pages of 100 check runs or statuses of one commit read at most (VM-2463). */
+const CHECK_PAGES = 20;
+
+/** GitHub's documentation lists the Checks API among what fine-grained tokens cannot use. */
+const NO_CHECKS_API = 'GitHub shows check runs to no fine-grained token';
+
+/** Pages of 100 runs read at most: GitHub lists no more than 1000 runs of a filtered list (VM-2394). */
+const WORKFLOW_RUN_PAGES = 10;
+
+/** How long before the time window a run that was run again may have been created (VM-2469). */
+const RERUN_DAYS = 7;
 
 /** A GitHub Actions workflow run as `GET /repos/:o/:r/actions/runs` lists it (the fields VM-1421 reads). */
 interface GhWorkflowRun {
@@ -1538,6 +1684,7 @@ function toPull(p: GhPull): PullRequestInfo {
     head: p.head?.ref ?? '',
     base: p.base?.ref ?? '',
     mergeSha: merged ? (p.merge_commit_sha ?? null) : null,
+    ...(p.user?.login ? { author: p.user.login } : {}),
   };
 }
 
