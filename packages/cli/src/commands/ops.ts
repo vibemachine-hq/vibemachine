@@ -607,16 +607,18 @@ export const opsCommands: Command[] = [
         description: 'types or prefixes, comma separated (task = task.*)',
       },
       since: { type: 'string', value: '<iso>', description: 'only entries at or after this time' },
+      node: { type: 'string', value: '<id>', description: 'only entries of this node (its id)' },
     },
     async run(ctx) {
       if (ctx.strs('filter').length > 0) {
-        throw new UsageError('activity takes --project, --type and --since instead of --filter', ctx.command);
+        throw new UsageError('activity takes --project, --type, --node and --since instead of --filter', ctx.command);
       }
       const project = ctx.str('project') ?? ctx.settings.project;
       await ctx.list((query) => ctx.call('listActivity', { query: query as never }), activityLine, {
         ...(project ? { project } : {}),
         ...(ctx.str('type') ? { type: ctx.str('type') } : {}),
         ...(ctx.str('since') ? { since: ctx.str('since') } : {}),
+        ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
       });
     },
   },

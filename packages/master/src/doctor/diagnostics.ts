@@ -50,7 +50,7 @@ export interface DiagnosticsProbes {
     probeId: string,
     sessionId: string,
     command: ProbeCommand,
-    opts: { timeout_s: number; actor: string },
+    opts: { timeout_s: number; actor: string; node_id?: string | undefined },
   ): Promise<ProbeExecResult>;
 }
 
@@ -75,6 +75,8 @@ export interface DiagnosticsServiceOptions {
     timeoutS: number,
     actor: string,
   ) => Promise<{ node_id: string; node_name: string; result: ProbeExecResult }>;
+  /** Redacts secrets (vault values, known patterns) in the output that is answered, as the job log does (VM-2841). */
+  redact?: (text: string) => string;
   /** Sends a message to the global controller (starting or resuming its session); returns the session. */
   say?: (text: string, actor: string) => Promise<Run>;
 }
@@ -175,6 +177,12 @@ export function checkPlanSteps(steps: readonly { title: string; command: ProbeCo
 const BRIEF_LOG_LINES = 40;
 const BRIEF_EVENTS = 15;
 const BRIEF_MAX = 12_000;
+
+/** A command's result with its output redacted. */
+export function redactResult(r: ProbeExecResult, redact: ((text: string) => string) | undefined): ProbeExecResult {
+  if (!redact) return r;
+  return { ...r, stdout: redact(r.stdout), stderr: redact(r.stderr), error: r.error && redact(r.error) };
+}
 
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const tail = (lines: string[], n: number) => lines.slice(-n).map((l) => cut(l, 400));
@@ -342,6 +350,11 @@ export class DiagnosticsService {
     return p;
   }
 
+  /** The node a call named (not with `probe`, which wins over it): its commands are listed on the node's page. */
+  private nodeIdOf(t: { node?: string | undefined; probe?: string | undefined }): string | undefined {
+    return t.node && !t.probe ? this.node(t.node).id : undefined;
+  }
+
   /** Runs `fn` inside a fresh diagnostic probe session, closed afterwards whatever happens. */
   private async inSession<T>(probe: Probe, actor: string, fn: (session: string) => Promise<T>): Promise<T> {
     const probes = this.opts.probes!;
@@ -394,15 +407,17 @@ export class DiagnosticsService {
             probe_name: null,
             node_id: r.node_id,
             node_name: r.node_name,
-            result: r.result,
+            result: redactResult(r.result, this.opts.redact),
           };
         }
       }
     }
     const probe = this.target(req);
-    const result = await this.inSession(probe, actor, (s) =>
-      this.opts.probes!.exec(probe.id, s, req.command, { timeout_s: req.timeout_s, actor }),
+    const node_id = this.nodeIdOf(req);
+    const raw = await this.inSession(probe, actor, (s) =>
+      this.opts.probes!.exec(probe.id, s, req.command, { timeout_s: req.timeout_s, actor, node_id }),
     );
+    const result = redactResult(raw, this.opts.redact);
     return { via: 'probe', probe_id: probe.id, probe_name: probe.name, node_id: null, node_name: null, result };
   }
 
@@ -416,25 +431,37 @@ export class DiagnosticsService {
 
   /**
    * `POST /diagnostics/fix` (the owner's approval of a controller's call is checked by the route's confirmation):
-   * runs the steps in order, stops at the first failure, then re-runs the self-test.
+   * runs the steps in order, stops at the first failure, then re-runs the self-test. `dry_run` only checks: the same
+   * refusals, the probe and each step's dangers, and nothing runs (VM-2841).
    */
   async fix(input: FixPlanRequest, actor: string): Promise<FixPlanResult> {
     const req = FixPlanRequest.parse(input);
     const dangers = this.checkPlan(req);
     const probe = this.target(req);
+    const redact = this.opts.redact ?? ((text: string) => text);
+    if (req.dry_run) {
+      const planned = req.steps.map((s, i): FixStepResult => {
+        const command = redact(describeCommand(s.command));
+        return { title: s.title, command, dangers: dangers[i]!, status: 'planned', result: null };
+      });
+      return { probe_id: probe.id, probe_name: probe.name, ok: true, steps: planned, doctor: null };
+    }
+    const node_id = this.nodeIdOf(req);
     const steps: FixStepResult[] = [];
     await this.inSession(probe, actor, async (session) => {
       let failed = false;
       for (const [i, step] of req.steps.entries()) {
-        const base = { title: step.title, command: describeCommand(step.command), dangers: dangers[i]! };
+        const base = { title: step.title, command: redact(describeCommand(step.command)), dangers: dangers[i]! };
         if (failed) {
           steps.push({ ...base, status: 'skipped', result: null });
           continue;
         }
-        const result = await this.opts.probes!.exec(probe.id, session, step.command, {
+        const raw = await this.opts.probes!.exec(probe.id, session, step.command, {
           timeout_s: step.timeout_s,
           actor,
+          node_id,
         });
+        const result = redactResult(raw, this.opts.redact);
         failed = !result.ok;
         steps.push({ ...base, status: result.ok ? 'ok' : 'failed', result });
       }
