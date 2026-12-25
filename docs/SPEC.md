@@ -7175,7 +7175,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     Moving a project (task VM-1355): the owner pushes its repos to the new provider and points their remotes there,
     then `POST /projects/:id/git-provider` switches `git_provider` (refused while a repo the old provider still hosts
     is not on the new one); repos the new provider hosts get its access when the owner set their remote
-    (`remote_trusted`), the check names the others, each with the command that connects it (VM-2962); the old provider's PR/issue links are dropped. In the web UI: project settings,
+    (`remote_trusted`), the check names the others, each with its address and a Connect button that sends the
+    same remote as the owner and checks again (VM-3021), and the command for it (VM-2962); the old provider's PR/issue links are dropped. In the web UI: project settings,
     Repos & Git, "Move to another provider…" (expert mode, VM-2832), with the check per repo before the move. A provider whose credential expires within
     a session (a GitHub App installation token) serves the node's clones and pushes through the master's git proxy
     (node token, `VIBEM_GIT_NODE_PROXY_REPOS`), never a copy held on the node.

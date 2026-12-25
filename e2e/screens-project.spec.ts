@@ -275,6 +275,16 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         json: { ...list, items: [...list.items, { ...list.items[0], ...provider }] },
       });
     });
+    // Connect sends the address the repo already has (VM-3021).
+    let connected = false;
+    await page.route('**/api/v1/projects/*/repos/*', (route) => {
+      const remote = 'https://git.example.test/team/shop-lib.git';
+      if (route.request().method() === 'PATCH') {
+        expect(route.request().postDataJSON()).toEqual({ remote });
+        connected = true;
+      }
+      return route.fulfill({ json: { id: '01JZZZZZZZZZZZZZZZZZZZZZZZ', name: 'shop-lib', version: 1, remote } });
+    });
     await page.route('**/api/v1/projects/*/git-provider', (route) => {
       expect(route.request().postDataJSON()).toEqual({ provider: 'office', dry_run: true });
       const repo = (name: string, hosted: boolean) => ({
@@ -284,12 +294,13 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         provider_access_before: true,
         provider_access: hosted,
       });
+      const lib = { ...repo('shop-lib', true), provider_access_before: false, provider_access: connected };
       return route.fulfill({
         json: {
           dry_run: true,
           from: 'builtin',
           to: 'office',
-          repos: [repo('shop', true), repo('shop-infra', false)],
+          repos: [repo('shop', true), repo('shop-infra', false), { ...lib, remote_trusted: connected }],
           blocking: ['shop-infra'],
           links_removed: 0,
           project: {},
@@ -306,10 +317,17 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       await dialog.getByRole('button', { name: 'Check', exact: true }).click();
       await expect(dialog.getByRole('alert')).toContainText('shop-infra is not on office');
       await expect(dialog.getByRole('button', { name: 'Move project' })).toHaveCount(0);
+      const connect = dialog.getByRole('button', { name: 'Connect shop-lib' });
+      await expect(connect).toBeVisible();
       await check(page, w, info, `vm2832-move-check-${width}`);
+      await connect.click();
+      await expect(connect).toHaveCount(0);
+      await expect(dialog.getByRole('alert')).toContainText('shop-infra is not on office');
+      connected = false;
     }
     await page.unroute('**/api/v1/git/providers*');
     await page.unroute('**/api/v1/projects/*/git-provider');
+    await page.unroute('**/api/v1/projects/*/repos/*');
     await page.setViewportSize({ width: 1280, height: 860 });
   });
   await step(page, 'repos: the CI card lists a failed run and opens its log at the first error (VM-2838)', async () => {

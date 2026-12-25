@@ -23,9 +23,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
   'pages/pipelines/PipelineEditor.tsx': { 'vibem pipeline': 'hint' },
   'pages/projects/ProjectArchive.tsx': { 'vibem project': 'hint' },
   'pages/provisions/ProvisionPages.tsx': { 'vibem runbook': 'hint' },
-  'pages/repos/MoveProvider.tsx': {
-    'vibem repo': 'confirms a remote without changing it; the Edit form sends only changed fields',
-  },
+  'pages/repos/MoveProvider.tsx': { 'vibem repo': 'hint' },
   'pages/settings/BackupsSettings.tsx': {
     'vibem-master backup': 'names where a backup came from',
     'vibem-master restore': 'a restore runs while the master is stopped',

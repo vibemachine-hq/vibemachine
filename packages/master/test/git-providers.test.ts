@@ -355,6 +355,10 @@ describe('GitProviderService (task 411)', () => {
     await expect(projects.moveGitProvider(moved.project, 'gh')).rejects.toThrow(
       /already; to connect lib, set the same remote again as the owner/,
     );
+    // The dry run onto its own provider reports it all the same (VM-3021).
+    const again = await projects.moveGitProvider(moved.project, 'gh', { dryRun: true });
+    expect(again).toMatchObject({ dry_run: true, from: 'gh', to: 'gh', blocking: [], links_removed: 0 });
+    expect(again.repos[1]).toMatchObject({ name: 'lib', hosted: true, provider_access: false, remote_trusted: false });
     db.repos.repos.update(lib.id, { remote_trusted: true });
     await projects.moveGitProvider(moved.project, 'gh');
     expect(access(db.repos.repos.get(lib.id))).toBe(true);

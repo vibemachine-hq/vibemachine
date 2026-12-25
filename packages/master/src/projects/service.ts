@@ -481,7 +481,8 @@ export class ProjectService {
         remote_trusted: r.remote_trusted === true,
       });
     }
-    if (same && report.every((r) => r.provider_access === r.provider_access_before)) {
+    // The dry run still reports: the web UI offers to connect a repo from it (VM-3021).
+    if (!opts.dryRun && same && report.every((r) => r.provider_access === r.provider_access_before)) {
       const unset = report.filter((r) => r.hosted && !r.provider_access).map((r) => r.name);
       throw HttpError.conflict(
         `${project.slug} is on the ${name} git provider already` +
