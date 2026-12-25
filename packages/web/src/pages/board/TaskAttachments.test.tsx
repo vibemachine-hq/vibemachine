@@ -10,6 +10,7 @@ import {
   isViewableImage,
   TaskAttachments,
   taskAttachmentsKey,
+  withoutShownShots,
 } from './TaskAttachments.js';
 
 const art = (id: string, over: Partial<Artifact>): Artifact =>
@@ -44,6 +45,19 @@ describe('task attachments (task VM-148)', () => {
       ['R2', ['r2a']],
       ['R1', ['r1a', 'r1b']],
     ]);
+  });
+
+  it('leaves out run pictures shown under Before / after, not older shots or own files (VM-2754)', () => {
+    const shot = (id: string, over: Partial<Artifact>) =>
+      art(id, { run_id: 'R1', kind: 'screenshot', mime: 'image/png', name: 'ui-after-390-board.png', ...over });
+    const items = [
+      shot('new', { created_at: '2026-11-30T12:00:00Z' }),
+      shot('old', { created_at: '2026-11-30T09:00:00Z' }),
+      shot('own', { run_id: null, name: 'ui-before-390-board.png' }),
+      shot('svg', { mime: 'image/svg+xml' }),
+      shot('other', { name: 'layout.png' }),
+    ];
+    expect(withoutShownShots(items).map((a) => a.id)).toEqual(['old', 'own', 'svg', 'other']);
   });
 
   it('counts run-less attachments per task for the board; only raster images open in the lightbox', () => {
