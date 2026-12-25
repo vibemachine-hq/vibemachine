@@ -1,9 +1,10 @@
 /**
  * Integrations (task VM-1037, SPEC §17.44.7): a top-level page at `/integrations/<tab>` with one tab per kind (Git,
  * Registry, Notifications, AI, Trackers, Deploy, Secrets, MCP). Each tab lists the integrations serving that kind as
- * cards — provider, URL, health, capabilities with missing scopes, allowed projects, the global roles and the projects
- * using it, an enabled switch, the MCP-for-agents state and Test — and adds, edits and removes them. Built-in,
- * env-configured and settings-mirrored rows say where they are changed instead of offering Edit/Remove.
+ * cards — provider, URL, health with its reason, an enabled switch, capabilities with missing scopes, the facts that
+ * are set (limited projects, who uses it), the global roles, MCP for agents once it is on, and Test — and adds, edits
+ * and removes them. Built-in, env-configured and settings-mirrored rows say where they are changed instead of offering
+ * Edit/Remove.
  *
  * Git, Registry, Notifications, AI and MCP also host the page that edits their legacy records (task VM-1038,
  * `LegacyPanels.tsx`): git providers, the registry setting, notification channels, accounts and the MCP catalog moved
@@ -35,14 +36,15 @@ import { useProjects } from '../../ui/projects.js';
 import { anywayLabel, fromError, fromIntegrationTest, type ConnectionResult } from '../../ui/connectionTest.js';
 import { ConnectionResultView, TestConnection, useConnectionTest } from '../../ui/TestConnection.js';
 import { SecretField } from '../../ui/SecretField.js';
-import { Button, Dialog } from '../controls.js';
+import { Button, Dialog, Toggle } from '../controls.js';
+import { RowMenu } from '../automations/AutomationRow.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { AddAccountDialog } from '../AccountAdd.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
 import { AddHeader } from './AddHeader.js';
 import { EventsRows } from './EventsRows.js';
 import { LegacyPanel } from './LegacyPanels.js';
-import { McpForAgents } from './McpForAgents.js';
+import { useMcpForAgents } from './McpForAgents.js';
 import { PermissionsList } from './PermissionsList.js';
 import { EFFECTIVE_CONFIG_KEY, RouteAfterAdd } from './RouteAfterAdd.js';
 import { ROLE_USE, UsedFor } from './UsedFor.js';
@@ -50,6 +52,7 @@ import { INTEGRATIONS_KEY, useIntegrations, useIntegrationTest } from './query.j
 import { PipelineUsers, pipelineLabels } from './PipelineUsers.js';
 import {
   allowedText,
+  alsoOn,
   dialogSaysRouteIt,
   notifyEventsOf,
   EVENT_MODE_HINT,
@@ -183,6 +186,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
     INTEGRATION_TABS.map((t) => [t.path, all.filter((i) => i.kinds.includes(t.kind)).length]),
   );
   const withRoles = projects.map((p, i) => ({ ...p, roles: roleQueries[i]?.data }));
+  const rolesFailed = projectList.isError || roleQueries.some((r) => r.isError);
   const rolesRead = projectList.data !== undefined && withRoles.every((p) => p.roles);
   const effective = config.data?.effective as
     { integrations?: { roles?: Record<string, unknown> }; notifications?: NotifyRouting } | undefined;
@@ -230,7 +234,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
           <>
             {tab.path === 'notifications' ? (
               <div className="mt-2 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                <h2 className="text-[13px] font-[650] text-tx2">Channels</h2>
+                <h2 className="text-[13px] font-[650] text-tx2">{tab.group}</h2>
                 <Link
                   to="/settings/notifications"
                   className="text-[12px] text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
@@ -239,19 +243,22 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
                 </Link>
               </div>
             ) : panel ? (
-              <h2 className="mt-2 text-[13px] font-[650] text-tx2">
-                {/* Mirrored rows with integration-only parts (VM-1210) are not "other": say what the cards are for. */}
-                {shown.some(needsIntegrationCard) ? 'Integrations' : 'Other integrations'}
-              </h2>
+              <h2 className="mt-2 text-[13px] font-[650] text-tx2">{tab.group}</h2>
             ) : null}
-            <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2" aria-label={`${tab.label} integrations`}>
+            <ul
+              className={`grid grid-cols-1 gap-3 ${shown.length > 1 ? 'lg:grid-cols-2' : ''}`}
+              aria-label={`${tab.label} integrations`}
+            >
               {shown.map((i) => (
                 <li key={i.id} id={`integration-${i.id}`} className="min-w-0 scroll-mt-16">
                   <IntegrationCard
                     entry={i}
+                    tab={tab}
+                    wide={shown.length === 1}
                     projects={projects}
                     usedBy={usedBy(i.id, withRoles)}
                     rolesRead={rolesRead}
+                    rolesFailed={rolesFailed}
                     globalRoles={globalRoles(i.name, roles)}
                     blockers={removalBlockers(i, withRoles, roles)}
                     config={config.data}
@@ -361,9 +368,12 @@ function testLine(r: IntegrationTestResult): string {
 
 function IntegrationCard({
   entry: i,
+  tab,
+  wide,
   projects,
   usedBy: users,
   rolesRead,
+  rolesFailed,
   globalRoles: global,
   blockers,
   config,
@@ -372,10 +382,15 @@ function IntegrationCard({
   onEdit,
 }: {
   entry: Integration;
+  tab: IntegrationTab;
+  /** The only card of its tab: it has the whole row, its facts side by side. */
+  wide: boolean;
   projects: readonly Project[];
   usedBy: ReturnType<typeof usedBy>;
   /** Every project's roles are read: only then can nothing found mean nobody uses it. */
   rolesRead: boolean;
+  /** Some could not be read: the card says so instead of showing no users (VM-2688). */
+  rolesFailed: boolean;
   globalRoles: string[];
   blockers: ReturnType<typeof removalBlockers>;
   /** The effective global config: the card's "Used for" roles (VM-1757). */
@@ -394,7 +409,7 @@ function IntegrationCard({
   // A test that could not tell (VM-2703) keeps its reason on the card, in grey: the pill only says "not checked".
   const untold = result === null && i.last_test?.not_tested ? i.last_test.error : null;
   const healthError = cardHealthError(i.health, i.enabled, resultText);
-  // The switch shows the requested state at once (a controlled checkbox would otherwise snap back until the refetch
+  // The switch shows the requested state at once (it would otherwise snap back until the refetch
   // lands) and falls back to the server's state once the list is fresh again, also after a refused PATCH.
   const [wanted, setWanted] = useState<boolean | null>(null);
   const enabled = wanted ?? i.enabled;
@@ -424,6 +439,26 @@ function IntegrationCard({
   const missing = [...new Set(caps.flatMap((c) => c.missing_scopes))];
   const lacking = lackingReasons(i.kinds, caps);
   const cred = i.auth.secret ? credentialText(i.auth.secret) : null;
+  const mcp = useMcpForAgents(i);
+  const others = alsoOn(i.kinds, tab);
+  const uses = [
+    ...(routedEvents.length
+      ? [`notifications: ${routedEvents.length} event${routedEvents.length === 1 ? '' : 's'}`]
+      : []),
+    ...(global.length ? [`default ${global.join(', ')}`] : []),
+    ...users.map((u) => `${u.slug}: ${u.roles.join(', ')}`),
+    ...pipelines,
+    ...(rolesFailed ? ['some projects could not be read'] : []),
+  ];
+  // Only facts that are set: a new card has none of them (VM-2806).
+  const facts =
+    others !== null ||
+    i.allowed_projects.length > 0 ||
+    cred?.external ||
+    uses.length > 0 ||
+    i.events ||
+    i.last_test ||
+    i.health.delivery;
   return (
     <Card className="flex h-full min-w-0 flex-col">
       <div className="flex min-w-0 flex-col gap-2 px-4 py-3">
@@ -437,24 +472,56 @@ function IntegrationCard({
               {i.url ? <span className="font-mono">{` · ${i.url}`}</span> : null}
             </p>
           </div>
-          <span
-            className="shrink-0"
-            title={
-              i.health.error ??
-              (i.health.checked_at ? `checked ${fullTime(i.health.checked_at)}` : 'no health check yet')
-            }
+          <div className="flex shrink-0 items-center gap-2">
+            <span
+              title={
+                i.health.error ??
+                (i.health.checked_at ? `checked ${fullTime(i.health.checked_at)}` : 'no health check yet')
+              }
+            >
+              <Pill tone={i.enabled ? HEALTH_TONE[i.health.state] : 'tx3'}>{healthText(i)}</Pill>
+            </span>
+            <Toggle
+              on={enabled}
+              label={`${i.name} enabled`}
+              disabled={fixed !== null || toggle.isPending}
+              onChange={(next) => {
+                setWanted(next);
+                toggle.mutate(next);
+              }}
+            />
+          </div>
+        </div>
+        {/* A failed Send test fails the health with the same words: they are said once. */}
+        {healthError && healthError !== send.data?.error ? (
+          <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{sentence(healthError)}</ErrorLine>
+        ) : null}
+        {untold ? <p className="text-[12px] [overflow-wrap:anywhere] text-tx3">{sentence(untold)}</p> : null}
+        {resultText !== null ? (
+          <p
+            role="status"
+            className={`text-[12px] [overflow-wrap:anywhere] ${
+              typeof result !== 'string' && result?.not_tested
+                ? 'text-tx2'
+                : typeof result === 'string' || !result?.ok
+                  ? 'text-red'
+                  : 'text-green'
+            }`}
           >
-            <Pill tone={i.enabled ? HEALTH_TONE[i.health.state] : 'tx3'}>{healthText(i)}</Pill>
-          </span>
-        </div>
-        <div className="flex min-w-0 flex-wrap gap-1">
-          {i.kinds.map((k) => (
-            <Pill key={k} tone="tx2">
-              {k}
-            </Pill>
-          ))}
-          {i.source !== 'owner' ? <Pill tone="tx3">{i.source}</Pill> : null}
-        </div>
+            {sentence(resultText)}
+          </p>
+        ) : null}
+        {toggle.error ? <ErrorLine className="text-[12px]">{errorMessage(toggle.error)}</ErrorLine> : null}
+        {send.data ? (
+          <p
+            role="status"
+            className={`text-[12px] [overflow-wrap:anywhere] ${send.data.ok ? 'text-green' : 'text-red'}`}
+          >
+            {send.data.ok ? 'Test notification sent.' : sentence(send.data.error ?? 'The test message failed')}
+          </p>
+        ) : send.error ? (
+          <ErrorLine className="text-[12px]">{errorMessage(send.error)}</ErrorLine>
+        ) : null}
         {caps.length > 0 ? (
           <div className="flex min-w-0 flex-wrap gap-1" aria-label="Capabilities">
             {caps.map((c) => (
@@ -478,59 +545,62 @@ function IntegrationCard({
             {`: ${c.detail}`}
           </p>
         ))}
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
-          <dt className="text-tx3">Projects</dt>
-          <dd className="min-w-0 truncate text-tx2">{allowedText(i.allowed_projects, projects)}</dd>
-          {cred?.external ? (
-            <>
-              <dt className="text-tx3">Credential</dt>
-              <dd className="min-w-0 font-mono text-tx2 [overflow-wrap:anywhere]" title={i.auth.secret ?? undefined}>
-                {cred.text}
-              </dd>
-            </>
-          ) : null}
-          <dt className="text-tx3">Used by</dt>
-          <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]">
-            {global.length === 0 && users.length === 0 && routedEvents.length === 0 && pipelines.length === 0
-              ? notify
-                ? 'not routed'
-                : rolesRead
-                  ? '—'
-                  : 'not read yet'
-              : [
-                  ...(routedEvents.length
-                    ? [`notifications: ${routedEvents.length} event${routedEvents.length === 1 ? '' : 's'}`]
-                    : []),
-                  ...(global.length ? [`default ${global.join(', ')}`] : []),
-                  ...users.map((u) => `${u.slug}: ${u.roles.join(', ')}`),
-                  ...pipelines,
-                ].join(' · ')}
-          </dd>
-          {i.events ? <EventsRows events={i.events} /> : null}
-          {i.last_test ? (
-            <>
-              <dt className="text-tx3">Last test</dt>
-              <dd className="min-w-0 truncate text-tx2" title={fullTime(i.last_test.tested_at)}>
-                {`${i.last_test.ok ? 'ok' : i.last_test.not_tested ? 'not tested' : 'failed'} · ${ago(i.last_test.tested_at)}`}
-              </dd>
-            </>
-          ) : null}
-          {i.health.delivery ? (
-            <>
-              {/* The last notification sent through it (VM-2188): a failed send fails its health too. */}
-              <dt className="text-tx3">Last delivery</dt>
-              <dd
-                className={`min-w-0 break-words ${i.health.delivery.ok ? 'text-tx2' : 'text-red'}`}
-                title={fullTime(i.health.delivery.at)}
-                data-delivery={i.health.delivery.ok ? 'ok' : 'failed'}
-              >
-                {`${i.health.delivery.ok ? 'ok' : 'failed'} · ${ago(i.health.delivery.at)}${i.health.delivery.ok ? '' : `: ${i.health.delivery.error ?? 'not delivered'}`}`}
-              </dd>
-            </>
-          ) : null}
-        </dl>
+        {facts ? (
+          <dl
+            className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px] ${wide ? 'lg:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]' : ''}`}
+          >
+            {others ? (
+              <>
+                <dt className="text-tx3">Also on</dt>
+                <dd className="min-w-0 text-tx2">{others}</dd>
+              </>
+            ) : null}
+            {i.allowed_projects.length ? (
+              <>
+                <dt className="text-tx3">Projects</dt>
+                <dd className="min-w-0 truncate text-tx2">{allowedText(i.allowed_projects, projects)}</dd>
+              </>
+            ) : null}
+            {cred?.external ? (
+              <>
+                <dt className="text-tx3">Credential</dt>
+                <dd className="min-w-0 font-mono text-tx2 [overflow-wrap:anywhere]" title={i.auth.secret ?? undefined}>
+                  {cred.text}
+                </dd>
+              </>
+            ) : null}
+            {uses.length ? (
+              <>
+                <dt className="text-tx3">Used by</dt>
+                <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]">{uses.join(' · ')}</dd>
+              </>
+            ) : null}
+            {i.events ? <EventsRows events={i.events} /> : null}
+            {i.last_test ? (
+              <>
+                <dt className="text-tx3">Last test</dt>
+                <dd className="min-w-0 truncate text-tx2" title={fullTime(i.last_test.tested_at)}>
+                  {`${i.last_test.ok ? 'ok' : i.last_test.not_tested ? 'not tested' : 'failed'} · ${ago(i.last_test.tested_at)}`}
+                </dd>
+              </>
+            ) : null}
+            {i.health.delivery ? (
+              <>
+                {/* The last notification sent through it (VM-2188): a failed send fails its health too. */}
+                <dt className="text-tx3">Last delivery</dt>
+                <dd
+                  className={`min-w-0 break-words ${i.health.delivery.ok ? 'text-tx2' : 'text-red'}`}
+                  title={fullTime(i.health.delivery.at)}
+                  data-delivery={i.health.delivery.ok ? 'ok' : 'failed'}
+                >
+                  {`${i.health.delivery.ok ? 'ok' : 'failed'} · ${ago(i.health.delivery.at)}${i.health.delivery.ok ? '' : `: ${i.health.delivery.error ?? 'not delivered'}`}`}
+                </dd>
+              </>
+            ) : null}
+          </dl>
+        ) : null}
         <UsedFor entry={i} config={config} />
-        {i.kinds.includes('tracker') ? (
+        {tab.kind === 'tracker' ? (
           <p className="text-[12px] text-tx3">
             {'Which of its issues become tasks: '}
             <a href="#issue-intake" className="text-blue hover:underline">
@@ -539,39 +609,9 @@ function IntegrationCard({
             {' below this list.'}
           </p>
         ) : null}
-        <McpForAgents entry={i} />
+        {mcp.section}
         <PermissionsList check={result !== null && typeof result !== 'string' ? result : i.last_test} />
-        {/* A failed Send test fails the health with the same words: they are said once. */}
-        {healthError && healthError !== send.data?.error ? (
-          <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{sentence(healthError)}</ErrorLine>
-        ) : null}
-        {untold ? <p className="text-[12px] [overflow-wrap:anywhere] text-tx3">{sentence(untold)}</p> : null}
-        {resultText !== null ? (
-          <p
-            role="status"
-            className={`text-[12px] [overflow-wrap:anywhere] ${
-              typeof result !== 'string' && result?.not_tested
-                ? 'text-tx2'
-                : typeof result === 'string' || !result?.ok
-                  ? 'text-red'
-                  : 'text-green'
-            }`}
-          >
-            {sentence(resultText)}
-          </p>
-        ) : null}
-        {toggle.error ? <ErrorLine className="text-[12px]">{errorMessage(toggle.error)}</ErrorLine> : null}
         {fixed ? <p className="text-[12px] text-tx3">{fixed}</p> : null}
-        {send.data ? (
-          <p
-            role="status"
-            className={`text-[12px] [overflow-wrap:anywhere] ${send.data.ok ? 'text-green' : 'text-red'}`}
-          >
-            {send.data.ok ? 'Test notification sent.' : sentence(send.data.error ?? 'The test message failed')}
-          </p>
-        ) : send.error ? (
-          <ErrorLine className="text-[12px]">{errorMessage(send.error)}</ErrorLine>
-        ) : null}
         {notify && routedEvents.length === 0 ? <RouteHint /> : null}
         {needsIntegrationCard(i) ? (
           <p className="text-[12px] text-tx3">
@@ -581,53 +621,39 @@ function IntegrationCard({
           </p>
         ) : null}
       </div>
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-bd px-4 py-2">
-        <label className="flex items-center gap-2 text-[12px] text-tx2 max-md:min-h-11">
-          <input
-            type="checkbox"
-            checked={enabled}
-            disabled={fixed !== null || toggle.isPending}
-            onChange={(e) => {
-              setWanted(e.target.checked);
-              toggle.mutate(e.target.checked);
-            }}
-            aria-label={`${i.name} enabled`}
-          />
-          Enabled
-        </label>
-        <span className="flex gap-1">
-          {notify ? (
-            <>
-              <Button label={`Check ${i.name}`} disabled={test.pending} onClick={test.run}>
-                {test.pending ? 'Checking…' : 'Check'}
-              </Button>
-              <Button
-                label={`Send test through ${i.name}`}
-                title={i.enabled ? 'Sends one real message' : 'Enable it first'}
-                disabled={!i.enabled || send.isPending}
-                onClick={() => send.mutate()}
-              >
-                <Send size={14} aria-hidden="true" />
-                {send.isPending ? 'Sending…' : 'Send test'}
-              </Button>
-            </>
-          ) : (
-            <Button label={`Test ${i.name}`} disabled={test.pending} onClick={test.run}>
-              <PlugZap size={14} aria-hidden="true" />
-              {test.pending ? 'Testing…' : 'Test'}
+      <div className="mt-auto flex flex-wrap items-center justify-end gap-1 border-t border-bd px-4 py-2">
+        {notify ? (
+          <>
+            <Button label={`Check ${i.name}`} disabled={test.pending} onClick={test.run}>
+              {test.pending ? 'Checking…' : 'Check'}
             </Button>
-          )}
-          {fixed ? null : (
-            <>
-              <Button square label={`Edit ${i.name}`} onClick={onEdit}>
-                <Pencil size={14} aria-hidden="true" />
-              </Button>
-              <Button square kind="danger" label={`Remove ${i.name}`} onClick={() => setRemoving(true)}>
-                <Trash2 size={14} aria-hidden="true" />
-              </Button>
-            </>
-          )}
-        </span>
+            <Button
+              label={`Send test through ${i.name}`}
+              title={i.enabled ? 'Sends one real message' : 'Enable it first'}
+              disabled={!i.enabled || send.isPending}
+              onClick={() => send.mutate()}
+            >
+              <Send size={14} aria-hidden="true" />
+              {send.isPending ? 'Sending…' : 'Send test'}
+            </Button>
+          </>
+        ) : (
+          <Button label={`Test ${i.name}`} disabled={test.pending} onClick={test.run}>
+            <PlugZap size={14} aria-hidden="true" />
+            {test.pending ? 'Testing…' : 'Test'}
+          </Button>
+        )}
+        {fixed ? null : (
+          <>
+            <Button square label={`Edit ${i.name}`} onClick={onEdit}>
+              <Pencil size={14} aria-hidden="true" />
+            </Button>
+            <Button square kind="danger" label={`Remove ${i.name}`} onClick={() => setRemoving(true)}>
+              <Trash2 size={14} aria-hidden="true" />
+            </Button>
+          </>
+        )}
+        {mcp.item ? <RowMenu items={[mcp.item]} label={`More for ${i.name}`} /> : null}
       </div>
       {removing ? (
         <RemoveDialog entry={i} blockers={blockers} rolesRead={rolesRead} onClose={() => setRemoving(false)} />
@@ -698,7 +724,7 @@ export function RemoveDialog({
           <p>It is in use and cannot be removed yet. Change this first:</p>
           <ul className="mt-2 flex list-disc flex-col gap-1.5 ps-5">
             {blockers.global.length ? (
-              <li>{`Default of every project: untick ${labels(blockers.global)} under “Used for” on its card.`}</li>
+              <li>{`Default of every project: switch off ${blockers.global.map((r) => `“${ROLE_USE[r].use}”`).join(', ')} on its card.`}</li>
             ) : null}
             {blockers.projects.map((p) => (
               <li key={p.slug}>

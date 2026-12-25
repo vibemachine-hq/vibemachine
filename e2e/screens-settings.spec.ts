@@ -383,10 +383,15 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
       const card = page.getByRole('list', { name: 'Git integrations' }).getByRole('listitem').filter({ hasText: name });
       const mcp = card.getByRole('region', { name: `MCP for agents of ${name}` });
       const toggle = mcp.getByRole('switch', { name: `MCP for agents of ${name}` });
-      await expect(toggle).toHaveAttribute('aria-checked', 'false');
+      // Off, it is one line in the card's menu (VM-2806).
+      await expect(mcp).toHaveCount(0);
+      const turnOn = async () => {
+        await card.getByRole('button', { name: `More for ${name}` }).click();
+        await card.getByRole('menuitem', { name: 'Turn on MCP for agents' }).click();
+      };
 
-      // Switching on without a server asks for one; Save turns it on with the given modes and tools.
-      await toggle.click();
+      // Switching on asks for a server; Save turns it on with the given modes and tools.
+      await turnOn();
       const dialog = page.getByRole('dialog', { name: `MCP for agents · ${name}` });
       await expect(dialog).toContainText(`integration-${name}`);
       await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
@@ -419,8 +424,10 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
 
       // Off again: the entry leaves the catalog; the server stays set for next time.
       await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-checked', 'false');
-      await expect(mcp).toContainText('https://mcp.example.com/mcp');
+      await expect(mcp).toHaveCount(0);
+      await turnOn();
+      await expect(dialog.getByLabel('MCP server URL')).toHaveValue('https://mcp.example.com/mcp');
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
       await card.getByRole('button', { name: `Remove ${name}` }).click();
       const remove = page.getByRole('dialog');
       await remove.getByRole('checkbox').check();

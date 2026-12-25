@@ -86,12 +86,12 @@ test(
 
       // Used for (VM-1757): the card sets the global repo host and clears it again.
       const usedFor = card.getByRole('group', { name: `${name} used for` });
-      const repoHost = usedFor.getByRole('checkbox', { name: /Repo host of new projects/ });
-      await repoHost.check();
+      const repoHost = usedFor.getByRole('switch', { name: 'Use for repos of new projects' });
+      await repoHost.click();
       await expect(repoHost).toBeChecked();
       await expect(repoHost).toBeEnabled();
       await shot(page, info, 'integrations-card-used-for');
-      await repoHost.uncheck();
+      await repoHost.click();
       await expect(repoHost).not.toBeChecked();
       await expect(repoHost).toBeEnabled();
 
@@ -101,7 +101,7 @@ test(
       await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       const renamed = git.getByRole('listitem').filter({ hasText: `${name}-2` });
-      await renamed.getByLabel(`${name}-2 enabled`).uncheck();
+      await renamed.getByRole('switch', { name: `${name}-2 enabled` }).click();
       await expect(renamed).toContainText('disabled');
 
       // Both themes render the page.

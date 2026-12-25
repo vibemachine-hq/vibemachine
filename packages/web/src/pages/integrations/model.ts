@@ -41,6 +41,8 @@ export interface IntegrationTab {
   blurb: string;
   /** The tab's one add button, named after what it adds (VM-2784). */
   addLabel: string;
+  /** Heading over the cards of a tab that shows more than its cards (VM-2806: named after the tab, not 'Other …'). */
+  group?: string;
   /** Title of the tab's empty state (VM-2742); the panel tabs have a list of their own. */
   emptyTitle?: string;
   /** Title of the Add dialog on this tab (VM-1250: 'Add an AI provider', not 'Add a ai provider'). */
@@ -55,6 +57,7 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     blurb: 'Where project repos live: clone, push, merge, webhooks.',
     addLabel: 'Add git provider',
     addTitle: 'Add a git provider',
+    group: 'Git integrations',
   },
   {
     path: 'registry',
@@ -63,6 +66,7 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     blurb: 'Container registries that builds push images to.',
     addLabel: 'Add registry',
     addTitle: 'Add a container registry',
+    group: 'Registries',
   },
   {
     path: 'notifications',
@@ -71,6 +75,7 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     blurb: 'Channels that deliver notifications. Which events go where is set in Settings › Notifications.',
     addLabel: 'Add channel',
     addTitle: 'Add a notification channel',
+    group: 'Channels',
   },
   {
     path: 'ai',
@@ -79,6 +84,7 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     blurb: 'Model providers and accounts that runs use.',
     addLabel: 'Add AI account',
     addTitle: 'Add an AI provider',
+    group: 'AI providers',
   },
   {
     path: 'trackers',
@@ -114,6 +120,7 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     blurb: 'MCP servers that agents can use.',
     addLabel: 'Add MCP server',
     addTitle: 'Add an MCP server',
+    group: 'MCP integrations',
   },
 ];
 
@@ -158,6 +165,12 @@ export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrate
         !(PANEL_TABS.has(tab.path) && i.migrated_from !== null && !needsIntegrationCard(i) && !channelRow(i)),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The other tabs an integration is listed on, e.g. a Gitea's Registry card: `Git, Trackers`; null = only this one. */
+export function alsoOn(kinds: readonly IntegrationKind[], tab: Pick<IntegrationTab, 'kind'>): string | null {
+  const others = INTEGRATION_TABS.filter((t) => t.kind !== tab.kind && kinds.includes(t.kind));
+  return others.length ? others.map((t) => t.label).join(', ') : null;
 }
 
 /** Query key of a project's roles (`GET /projects/:id/integrations`). */
