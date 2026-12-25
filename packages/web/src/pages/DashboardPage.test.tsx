@@ -4,6 +4,7 @@ import type { Account, InboxItem, Node, Run, SchedulerStatus } from '@vibem/shar
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { ME_KEY } from '../auth/AuthGate.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { needsMeKey } from './needs-me/model.js';
 import {
@@ -15,6 +16,7 @@ import {
   inboxTone,
   liveWindow,
   nodesCardInSimple,
+  nothingToCount,
   offlineRunsNote,
   runKpi,
   runsText,
@@ -304,6 +306,28 @@ describe('DashboardPage (task 61)', () => {
     // VM-409: the empty Nodes and Accounts cards offer their one next action.
     expect(html).toMatch(/<button[^>]*>.*?Add node<\/button>/);
     expect(html).toMatch(/<button[^>]*>.*?Add account<\/button>/);
+  });
+});
+
+describe('until the first run the checklist leads (VM-2817)', () => {
+  it('the empty accounts and nodes cards leave their buttons to it; without it they keep them', () => {
+    const html = (runAt: string | null) =>
+      render((c) => {
+        c.setQueryData(ME_KEY, { authenticated: true, first_run: { run_at: runAt } });
+        c.setQueryData(DASH_KEYS.nodes, []);
+        c.setQueryData(DASH_KEYS.accounts, []);
+      });
+    expect(html(null)).not.toMatch(/Add node<\/button>|Add account<\/button>/);
+    expect(html(iso(0))).toMatch(/Add node<\/button>/);
+    expect(html(iso(0))).toMatch(/Add account<\/button>/);
+  });
+
+  it('the tiles stay away while all are 0; a failed read is not a 0', () => {
+    const zero = { value: 0, error: null };
+    expect(nothingToCount([zero, zero])).toBe(true);
+    expect(nothingToCount([zero, { value: undefined, error: null }])).toBe(true);
+    expect(nothingToCount([zero, { value: 2, error: null }])).toBe(false);
+    expect(nothingToCount([zero, { value: undefined, error: new Error('x') }])).toBe(false);
   });
 });
 

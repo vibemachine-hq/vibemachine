@@ -1,11 +1,21 @@
 // First-run checklist (VM-1657): steps, progress and when the first run can be started.
 import { describe, expect, it } from 'vitest';
-import type { Account } from '@vibem/shared';
+import { TEST_NODE_LABEL } from '@vibem/shared';
+import type { Account, Node } from '@vibem/shared';
 import { loginConfirmed } from './AccountLogins.js';
-import { checklistProject, checklistSteps, noReadyTask, progressText } from './FirstRunChecklist.js';
+import {
+  checklistMachines,
+  checklistProject,
+  checklistSteps,
+  nextStep,
+  noReadyTask,
+  progressText,
+} from './FirstRunChecklist.js';
+
+const machines = { online: 1, offline: [] };
 
 describe('first-run checklist mirrors the wizard (VM-1657, VM-1750)', () => {
-  const none = { accounts: 0, project: null, tasks: 0, running: false, firstRun: false };
+  const none = { machines, accounts: 0, project: null, tasks: 0, running: false, firstRun: false };
   it('walks code and password → account → project → task → ready check and first run', () => {
     const empty = checklistSteps(none);
     expect(empty.map((s) => [s.key, s.done])).toEqual([
@@ -28,7 +38,7 @@ describe('first-run checklist mirrors the wizard (VM-1657, VM-1750)', () => {
 });
 
 describe('a failed read is unknown, never undone (VM-2086)', () => {
-  const all = { accounts: 1, project: { name: 'A' }, tasks: 1, running: false, firstRun: false };
+  const all = { machines, accounts: 1, project: { name: 'A' }, tasks: 1, running: false, firstRun: false };
   it('accounts failed: the account step is unknown, the others keep their state', () => {
     const steps = checklistSteps({ ...all, accounts: null, failed: 'Permission denied.' });
     expect(steps[1]).toMatchObject({ key: 'account', done: false, unknown: true });
@@ -48,6 +58,38 @@ describe('a failed read is unknown, never undone (VM-2086)', () => {
   });
 });
 
+describe('a machine is a step while none is online (VM-2817)', () => {
+  const input = { machines, accounts: 0, project: null, tasks: 0, running: false, firstRun: false };
+  const at = new Date().toISOString();
+  const node = (over: Partial<Node>) =>
+    ({ name: 'pi5', status: 'ready', labels: {}, last_heartbeat: { at }, ...over }) as Node;
+
+  it('none joined, one offline, one online, a failed read', () => {
+    const fresh = checklistSteps({ ...input, machines: { online: 0, offline: [] } });
+    expect(fresh.map((s) => s.key)).toEqual(['setup', 'machine', 'account', 'project', 'task', 'run']);
+    expect(nextStep(fresh)).toMatchObject({ key: 'machine', note: 'Agents work on a machine you add.' });
+    expect(progressText(fresh)).toBe('1 of 6 done');
+    expect(nextStep(checklistSteps({ ...input, machines: { online: 0, offline: ['pi5'] } }))!.note).toContain(
+      'Offline: pi5.',
+    );
+    expect(checklistSteps(input).some((s) => s.key === 'machine')).toBe(false);
+    // Unknown is no blocker: the next step is the first one known to be open.
+    const failed = checklistSteps({ ...input, machines: null });
+    expect(failed[1]).toMatchObject({ key: 'machine', unknown: true });
+    expect(nextStep(failed)!.key).toBe('account');
+  });
+
+  it('a node that stopped reporting is offline, a cordoned one is not; test machines do not count', () => {
+    expect(
+      checklistMachines([
+        node({ name: 'old', last_heartbeat: { at: '2026-12-01T00:00:00Z' } as Node['last_heartbeat'] }),
+        node({ name: 'cordoned', status: 'cordoned' }),
+        node({ name: 'tm', labels: { [TEST_NODE_LABEL]: 'tm1' } }),
+      ]),
+    ).toEqual({ online: 1, offline: ['old'] });
+  });
+});
+
 describe('only confirmed logins count (VM-1855)', () => {
   const a = (over: Partial<Account>) =>
     ({ secret: null, state: 'ok', nodes: [], node_states: {}, ...over }) as unknown as Account;
@@ -60,7 +102,7 @@ describe('only confirmed logins count (VM-1855)', () => {
     expect(loginConfirmed(a({ secret: 'VIBEM_ACCOUNT_A', state: 'invalid' }))).toBe(false);
   });
   it('the account step stays open with "Login not finished" for an unconfirmed account', () => {
-    const none = { accounts: 0, project: null, tasks: 0, running: false, firstRun: false };
+    const none = { machines, accounts: 0, project: null, tasks: 0, running: false, firstRun: false };
     const step = checklistSteps({ ...none, pending: 'codex-main' })[1]!;
     expect(step).toMatchObject({ done: false, note: 'Login not finished: codex-main' });
     expect(checklistSteps({ ...none, accounts: 1, pending: 'codex-main' })[1]!.note).not.toContain('Login');
@@ -99,7 +141,7 @@ describe('no ready task (VM-2691)', () => {
       task: null,
       note: 'No task is ready: add one on the board.',
     });
-    const input = { accounts: 1, project: { name: 'Alpha' }, tasks: 1, running: false, firstRun: false };
+    const input = { machines, accounts: 1, project: { name: 'Alpha' }, tasks: 1, running: false, firstRun: false };
     expect(checklistSteps({ ...input, notReady: held!.note })[4]!.note).toBe(held!.note);
     expect(checklistSteps({ ...input, running: true, notReady: held!.note })[4]!.note).toBe('running…');
   });

@@ -219,6 +219,11 @@ const BTN = {
   danger: 'border border-red text-red hover:bg-[color-mix(in_srgb,var(--red)_10%,transparent)]',
 } as const;
 
+/** The look of a {@link Button} for a link: the next step may be a page instead of an action (VM-2817). */
+export function buttonLook(kind: keyof typeof BTN = 'secondary'): string {
+  return `inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-3 text-[12px] max-md:h-11 ${BTN[kind]}`;
+}
+
 export function Button({
   kind = 'secondary',
   children,

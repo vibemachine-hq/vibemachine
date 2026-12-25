@@ -281,6 +281,8 @@ export interface ActivityFilter {
   types?: readonly string[] | undefined;
   /** Type prefixes left out. */
   without?: readonly string[] | undefined;
+  /** Job kinds left out, except failed jobs. */
+  withoutJobs?: readonly string[] | undefined;
   /** Actor or actor kind (`owner`, `controller`, `run:<id>`, …; task 385). */
   actor?: string | undefined;
   /** Only events at or after this time (ISO). */
@@ -346,6 +348,7 @@ export function activityKey(f: ActivityFilter) {
       project: f.projectId ?? null,
       type: f.types?.join(',') ?? '',
       ...(f.without?.length ? { without: f.without.join(',') } : {}),
+      ...(f.withoutJobs?.length ? { without_jobs: f.withoutJobs.join(',') } : {}),
       actor: f.actor ?? '',
       since: f.since ?? '',
       limit: f.limit,
@@ -365,6 +368,7 @@ function useActivity(f: ActivityFilter, paged: boolean) {
       if (f.projectId) query['project'] = f.projectId;
       if (f.types?.length) query['type'] = f.types.join(',');
       if (f.without?.length) query['without'] = f.without.join(',');
+      if (f.withoutJobs?.length) query['without_jobs'] = f.withoutJobs.join(',');
       if (f.actor) query['actor'] = f.actor;
       if (f.since) query['since'] = f.since;
       if (pageParam) query['cursor'] = pageParam;
@@ -599,6 +603,8 @@ export interface ActivityFeedProps {
    * ({@link SIMPLE_HIDDEN_DOMAINS}) by the master, so any number of them in a row never empties the feed (VM-2505).
    */
   simple?: boolean | undefined;
+  /** Job kinds the master leaves out, except failed jobs (VM-2817: no backups on the Dashboard). */
+  withoutJobs?: readonly string[] | undefined;
 }
 
 /** Day-grouped activity rows for a filter; "Load older" follows the cursor unless `compact`. */
@@ -611,10 +617,11 @@ export function ActivityFeed({
   since,
   onClearFilters,
   simple = false,
+  withoutJobs,
 }: ActivityFeedProps) {
   const shown = limit ?? (compact ? 8 : 100);
   const without = simple ? SIMPLE_HIDDEN_DOMAINS : undefined;
-  const filter: ActivityFilter = { projectId, types, without, actor, since, limit: shown };
+  const filter: ActivityFilter = { projectId, types, without, withoutJobs, actor, since, limit: shown };
   const q = useActivity(filter, !compact);
   const projects = useProjectMap();
   const goneProject = useGoneProjectName(

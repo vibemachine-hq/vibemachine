@@ -2,7 +2,7 @@
  * Dashboard (task 61, DESIGN §5 `Main` / `DashPhone`): KPI row (runs/slots, open questions, tasks done today, tokens
  * today); left column live run cards and the activity feed; right column "Needs you" (top 3 inbox), node meters and
  * accounts (5 h window); between them the status strip of open health causes (VM-1760). Phones: owner actions first,
- * then runs, nodes, accounts, activity.
+ * then runs, nodes, accounts, activity. Until the install's first run the checklist comes first (VM-2817).
  *
  * Live: events invalidate their domain (`runs`, `inbox`, `nodes`, `accounts`, `tasks`, `activity`); node heartbeats
  * and the usage total are also polled, as they change without domain events the UI listens for.
@@ -77,7 +77,7 @@ import { SCHEDULER_KEY, useSchedulerStatus } from '../ui/scheduler.js';
 import { Button } from './controls.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { AddAccountDialog } from './AccountAdd.js';
-import { FirstRunChecklist } from './FirstRunChecklist.js';
+import { FirstRunChecklist, useFirstRunPending, type ChecklistState } from './FirstRunChecklist.js';
 import { HealthStrip } from '../ui/HealthStrip.js';
 
 export { runKpi, sessionsNote } from '../ui/slots.js';
@@ -290,6 +290,17 @@ export function nodesCardInSimple(nodes: readonly Pick<Node, 'status'>[] | undef
   return nodes.length === 0 || nodes.some((n) => n.status !== 'ready');
 }
 
+/**
+ * Whether the tiles have nothing to say yet (VM-2817): every read answered 0 or is still on its way. A failed read is
+ * not a 0 (VM-2086), its tile says so.
+ */
+export function nothingToCount(reads: readonly { value: number | undefined; error: unknown }[]): boolean {
+  return reads.every((r) => (r.value === undefined ? !r.error : r.value === 0));
+}
+
+/** Job kinds the Recent activity leaves out (VM-2817): the system's own backups; a failed one is listed. */
+const HIDDEN_JOBS = ['backup'];
+
 /** The longest the cards wait for each other (VM-2739): one read that hangs must not keep the others away. */
 export const TOGETHER_MS = 4000;
 
@@ -337,7 +348,10 @@ export function DashboardPage() {
   const scheduler = useSchedulerStatus();
   const projectList = useProjects();
   const pace = useAccountPace(!!d.accounts.data?.length);
-  const [checklistLoading, setChecklistLoading] = useState(false);
+  // Until the first run the checklist leads (VM-2817): nothing else asks for its steps, no tiles full of zeros.
+  const firstRunPending = useFirstRunPending();
+  const [checklist, setChecklist] = useState<ChecklistState>('loading');
+  const guided = firstRunPending && checklist !== 'hidden';
   // Simple mode (VM-2204, research VM-2180 page A): no token figures, run ids, machine telemetry or system events.
   const simple = useKitMode() === 'simple';
   const projects = useProjectMap();
@@ -362,7 +376,7 @@ export function DashboardPage() {
   const together = useTogether(
     [d.runs, d.inbox, d.nodes, d.accounts, d.config, needsMe, scheduler, projectList].some((q) => q.isPending) ||
       pace.isLoading ||
-      checklistLoading,
+      (firstRunPending && (checklist === 'loading' || d.doneToday.isPending || d.usage.isPending)),
   );
   const held = together ? 'contents' : 'hidden';
   const inboxKnown = needsCount !== undefined;
@@ -371,6 +385,19 @@ export function DashboardPage() {
   const urgent = openItems.filter((i) => i.urgency === 'urgent').length;
   const t = d.usage.data?.totals;
   const tokTotal = t ? t.input + t.output + t.cache_read + t.cache_write : undefined;
+
+  const showTiles =
+    !firstRunPending ||
+    (together &&
+      !(
+        guided &&
+        nothingToCount([
+          { value: runsKnown ? active.length : undefined, error: d.runs.error },
+          { value: needsCount, error: needsMe.error },
+          { value: d.doneToday.data, error: d.doneToday.error },
+          ...(simple ? [] : [{ value: tokTotal, error: d.usage.error }]),
+        ])
+      ));
 
   const needs = (
     <NeedsYou
@@ -381,17 +408,25 @@ export function DashboardPage() {
       projects={projects}
     />
   );
-  // Simple mode: the Nodes card only with a problem or without nodes (VM-2204).
-  const nodes = simple && !nodesCardInSimple(d.nodes.data) ? null : <NodesCard read={d.nodes} simple={simple} />;
-  const accounts = <AccountsCard read={d.accounts} simple={simple} />;
+  // Simple mode: the Nodes card only with a problem or without nodes (VM-2204). The checklist asks for the first node
+  // and account itself: no empty card with a second button for it (VM-2817).
+  const nodes =
+    (guided && d.nodes.data?.length === 0) || (simple && !nodesCardInSimple(d.nodes.data)) ? null : (
+      <NodesCard read={d.nodes} simple={simple} />
+    );
+  const accounts = guided && d.accounts.data?.length === 0 ? null : <AccountsCard read={d.accounts} simple={simple} />;
 
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       <PageRefreshError keys={REFRESHED} />
       <PageReads what="the dashboard" keys={READS}>
+        {/* Until the install's first run succeeded (VM-1657): the first thing on the page, over the full width. */}
+        <div className={held}>
+          <FirstRunChecklist onState={setChecklist} />
+        </div>
         {/* Phone (task 384): the KPIs collapse to one line, so the owner-action card is the first card. */}
         <p
-          className={`flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] whitespace-nowrap text-tx2 md:hidden ${together ? 'flex' : 'hidden'}`}
+          className={`flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] whitespace-nowrap text-tx2 md:hidden ${together && showTiles ? 'flex' : 'hidden'}`}
           aria-label="Today at a glance"
         >
           <span className="whitespace-normal">
@@ -421,7 +456,9 @@ export function DashboardPage() {
             </span>
           )}
         </p>
-        <div className={`grid gap-3 max-md:hidden ${simple ? 'grid-cols-3' : 'grid-cols-4'}`}>
+        <div
+          className={`gap-3 max-md:hidden ${showTiles ? 'grid' : 'hidden'} ${simple ? 'grid-cols-3' : 'grid-cols-4'}`}
+        >
           <Kpi
             label="Runs"
             wrap
@@ -473,8 +510,6 @@ export function DashboardPage() {
           ) : null}
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
             <div className="flex min-w-0 flex-col gap-4">
-              {/* Until the install's first run succeeded (VM-1657). */}
-              <FirstRunChecklist onLoading={setChecklistLoading} />
               <div className="lg:hidden">{needs}</div>
               <LiveRuns
                 runs={active}
@@ -490,7 +525,7 @@ export function DashboardPage() {
               </div>
               <Card>
                 <CardHeader title="Recent activity" right={<CardLink to="/activity">All activity</CardLink>} />
-                <ActivityFeed compact simple={simple} />
+                <ActivityFeed compact simple={simple} withoutJobs={HIDDEN_JOBS} />
               </Card>
             </div>
             <div className="flex min-w-0 flex-col gap-4 max-lg:hidden">
