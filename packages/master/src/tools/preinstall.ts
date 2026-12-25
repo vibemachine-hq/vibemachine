@@ -551,8 +551,14 @@ export function addCustomEntry(
     throw HttpError.conflict(`${entry.name} is a seed catalog entry; pick another name`);
   }
   const { name, ...rest } = entry;
+  // A replaced entry keeps nothing of the old one: the patch merges, so what is left out is removed (VM-2844).
+  const cleared = { smoke: null, size_mb: null, licence: null };
+  const global = repos.config.get()?.data as ConfigOverrides | undefined;
+  const known = global?.tools?.custom?.[name] !== undefined;
   config.patchGlobal(
-    { tools: { custom: { [name]: { category: 'custom', ...rest } } } } as unknown as JsonObject,
+    {
+      tools: { custom: { [name]: { category: 'custom', ...(known ? cleared : {}), ...rest } } },
+    } as unknown as JsonObject,
     actor,
   );
   return toolCatalog(repos);

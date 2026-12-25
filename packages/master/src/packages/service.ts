@@ -164,7 +164,15 @@ export function desiredPackages(
   const g = globalPackages(repos);
   const gPins = globalPins(repos);
   const shared = sharedWanted(repos, node);
-  const profiles: NodePackageProfileSpec[] = [{ scope: 'shared', attrs: withPins(shared, gPins, g.nixpkgs) }];
+  // The checks of the owner's own catalog entries: the node runs them on what it installed (VM-2844).
+  const checks = Object.values(globalCustom(repos)).flatMap((c) => (c.smoke ? [[c.attr, c.smoke] as const] : []));
+  const smokeOf = (attrs: readonly string[]) => {
+    const own = checks.filter(([attr]) => attrs.includes(attr));
+    return own.length ? { smoke: Object.fromEntries(own) } : {};
+  };
+  const profiles: NodePackageProfileSpec[] = [
+    { scope: 'shared', attrs: withPins(shared, gPins, g.nixpkgs), ...smokeOf(shared) },
+  ];
   for (const project of repos.projects.list()) {
     if (project.status === 'archived') continue;
     const attrs = projectWanted(repos, project);
@@ -173,6 +181,7 @@ export function desiredPackages(
         scope: 'project',
         project_id: project.id,
         attrs: withPins(attrs, projectPins(repos, project), g.nixpkgs),
+        ...smokeOf(attrs),
       });
     }
   }
@@ -204,6 +213,8 @@ interface NodeProfile {
   /** Since VM-1267; older nodes send neither. */
   generation?: number | null;
   failed?: { attr: string; error: string; log?: string; at?: string }[];
+  /** Since VM-2844; absent when no check failed. */
+  failed_checks?: { attr: string; command: string; output: string; at: string }[];
 }
 
 export interface PackageJobDeps {
@@ -258,6 +269,7 @@ export function packageSyncRunner(deps: PackageJobDeps): JobRunner {
         log(`${where}: ${f.attr} failed: ${f.error}`);
         failed(deps, node, p, f.attr, f.error);
       }
+      for (const c of p.failed_checks ?? []) log(`${where}: check of ${c.attr} (${c.command}) failed: ${c.output}`);
     }
     progress(100, 'done');
     return {
@@ -494,6 +506,7 @@ export class PackageService {
           installed,
           missing,
           error: null,
+          ...(profile?.failed_checks?.length ? { failed_checks: profile.failed_checks } : {}),
         });
       } catch (err) {
         nodes.push({

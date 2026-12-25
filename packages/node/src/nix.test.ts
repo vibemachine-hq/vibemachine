@@ -1,6 +1,7 @@
 // Nix packages on a node (SPEC §17.32, task 297) with a fake runner standing in for the helper container: it plays
 // the bootstrap and writes profile manifests the way `nix profile` does. The real Nix run is
 // packages/node/test/nix.it.test.ts (VIBEM_IT_NIX=1).
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -297,6 +298,66 @@ describe('pins (task 298)', () => {
     fake.next.push(async () => '');
     await nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs: [`ripgrep@${REV3}`] }] });
     expect(fake.scripts.at(-1)).toContain(`'github:NixOS/nixpkgs/${REV3}#ripgrep'`);
+  });
+});
+
+describe('checks of custom catalog entries (VM-2844)', () => {
+  // The check script itself is plain POSIX shell: run it for real.
+  const shell = async (script: string) => execFileSync('sh', ['-c', script], { encoding: 'utf8' });
+  const at = new Date(0).toISOString();
+  const setup = async () => {
+    const fake = new FakeNix();
+    const nix = new NixManager({ storeDir: store, runner: fake, arch: 'aarch64', now: () => new Date(0) });
+    await nix.ensureBootstrapped();
+    await writeProfile('shared', { hello: '2.12', jq: '1.8.1' });
+    const converge = (smoke?: Record<string, string>, attrs = ['hello', 'jq']) =>
+      nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs, ...(smoke ? { smoke } : {}) }] });
+    return { fake, nix, converge };
+  };
+
+  it('a failed check keeps its output and runs again; a passed one waits for a new command or package', async () => {
+    const { fake, nix, converge } = await setup();
+    const smoke = { hello: `echo "it's" broken; echo why >&2; exit 3`, jq: 'true' };
+    fake.next.push(shell);
+    const failed = [{ attr: 'hello', command: smoke.hello, output: "exit 3\nit's broken\nwhy", at }];
+    expect((await converge(smoke)).profiles[0]).toMatchObject({ failed: [], failed_checks: failed });
+    expect((await nix.list())[0]!.failed_checks).toEqual(failed);
+    // Only the failed one again, with its new command.
+    fake.next.push(shell);
+    const fixed = await converge({ ...smoke, hello: 'exit 0' });
+    expect(fake.scripts.at(-1)).not.toContain("sh -c 'true'");
+    expect(fixed.profiles[0]).not.toHaveProperty('failed_checks');
+    // All passed: nothing runs. A new version of a package: its check does.
+    const runs = fake.scripts.length;
+    await converge({ ...smoke, hello: 'exit 0' });
+    expect(fake.scripts).toHaveLength(runs);
+    await writeProfile('shared', { hello: '2.13', jq: '1.8.1' });
+    fake.next.push(shell);
+    await converge({ hello: 'exit 0' });
+    expect(fake.scripts).toHaveLength(runs + 1);
+  });
+
+  it('a removed command drops its failure; a package that is not installed is not checked', async () => {
+    const { fake, nix, converge } = await setup();
+    fake.next.push(shell);
+    await converge({ hello: 'exit 1' });
+    expect((await nix.list())[0]!.failed_checks).toHaveLength(1);
+    await converge();
+    expect((await nix.list())[0]).not.toHaveProperty('failed_checks');
+    const runs = fake.scripts.length;
+    fake.next.push(async () => 'VIBEM_FAIL shared nope no such attribute');
+    await converge({ nope: 'nope --version' }, ['hello', 'jq', 'nope']);
+    expect(fake.scripts).toHaveLength(runs + 1); // the install only
+  });
+
+  it('says so when the container of the check could not run; the converge still succeeds', async () => {
+    const { fake, converge } = await setup();
+    fake.next.push(async () => {
+      throw new NixError('exit 137', 'failed');
+    });
+    expect((await converge({ hello: 'hello' })).profiles[0]!.failed_checks![0]!.output).toBe(
+      'The check did not run: exit 137',
+    );
   });
 });
 

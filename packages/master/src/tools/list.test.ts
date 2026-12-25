@@ -60,6 +60,23 @@ describe('tool lists (task VM-872)', () => {
     expect(desired.profiles.find((x) => x.scope === 'project')?.attrs.sort()).toEqual(['ffmpeg', 'redis', 'ripgrep']);
   });
 
+  it('a custom entry sends its check to the profiles that hold its package (VM-2844)', () => {
+    const p = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const own = (attr: string, smoke?: string) => ({
+      attr,
+      category: 'custom',
+      description: 'd',
+      ...(smoke ? { smoke } : {}),
+    });
+    mdb.repos.config.put({
+      tools: { preinstall: ['jq', 'cow'], custom: { cow: own('cowsay', 'cowsay hi'), fig: own('figlet') } },
+    });
+    mdb.repos.projects.update(p.id, { config_overrides: { tools: { project: ['fig'] } } });
+    const { profiles } = desiredPackages(mdb.repos);
+    expect(profiles.find((x) => x.scope === 'shared')!.smoke).toEqual({ cowsay: 'cowsay hi' });
+    expect(profiles.find((x) => x.scope === 'project')).not.toHaveProperty('smoke');
+  });
+
   it('owner adds: catalog names stay, a known attribute becomes its entry, an unknown one a custom entry', async () => {
     const out = await lists({ known: ['hello', 'python3Packages.requests'] }).edit(owner, {
       add: ['codex', 'ripgrep', 'hello', 'nix:python3Packages.requests'],
