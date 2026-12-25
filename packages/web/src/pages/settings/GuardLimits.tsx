@@ -10,6 +10,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { configIssueText, type ConfigRow } from '../../ui/config.js';
 import { ErrorLine, Pill } from '../../ui/kit.js';
 import { resolveSetting, SettingInput } from '../../ui/SettingField.js';
+import { useKitMode } from '../../ui/simple.js';
 import { Button } from '../controls.js';
 import { NOT_ALLOWED } from './CheckAction.js';
 import { configValue } from './GeneralSettings.js';
@@ -39,7 +40,7 @@ export function GuardLimitsView({
   layer,
   refused = null,
 }: GuardLimitsProps & { refused?: string | null }) {
-  const limits = guardLimitRows(rows, editing, layer, configValue(rows, editing, 'guards.level'));
+  const limits = guardLimitRows(rows, editing, layer, configValue(rows, editing, 'guards.level'), useKitMode());
   const off = refused !== null || editing.saving;
   if (limits.length === 0) return null;
   return (

@@ -1,14 +1,18 @@
 // Simple mode kit (VM-2197): ExpertOnly, OnDemand, the plain-words glossary and ModePill in both modes; expert mode
 // renders exactly what the component rendered before the kit.
-import { isRunAccessKey, NOTIFY_EVENTS, SETTING_SUBGROUPS, settingsIndex } from '@vibem/shared';
+import { isRunAccessKey, NOTIFY_EVENTS, SETTING_GROUPS, SETTING_SUBGROUPS, settingsIndex } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { displayValue } from './config.js';
 import { ModePill } from './kit.js';
 import { renderBothModes } from './renderModes.js';
 import { nodeDownText } from './nodeDown.js';
 import { resolveSetting, SettingInput } from './SettingField.js';
 import { statusGroupLabels } from '../pages/runs/model.js';
+import { CONTEXT_ROWS } from '../pages/settings/ContextLimits.js';
+import { GUARD_SESSIONS } from '../pages/settings/guardLimitsModel.js';
 import { NOTIFY_LABELS, notifyLabel } from '../pages/settings/NotificationsSettings.js';
+import { CADENCE_PRESETS } from '../pages/settings/SettingsGroups.js';
 import {
   ExpertOnly,
   OnDemand,
@@ -172,6 +176,24 @@ describe('texts of the settings simple mode shows (VM-2975)', () => {
     expect(plainCatalogText('Secret scan before merges; run the tests; a test machine')).toBe(
       'Secret scan before merges; run the tests; a test machine',
     );
+  });
+
+  it('the Advanced view a link opens: group notes, presets, names of choices and of an unset value (VM-3049)', () => {
+    const texts = [
+      ...SETTING_GROUPS.map((g) => g.description),
+      ...CADENCE_PRESETS.map((p) => p.hint),
+      ...[...CONTEXT_ROWS, ...GUARD_SESSIONS].map((r) => r.label),
+    ].map(plainCatalogText);
+    for (const { path, meta } of settingsIndex()) {
+      const { control, nullLabel } = plainSetting(path, meta, 'simple');
+      if (nullLabel) texts.push(nullLabel);
+      if (control.kind === 'select' || control.kind === 'chips') texts.push(...Object.values(control.labels ?? {}));
+    }
+    for (const t of texts) expect(t).not.toMatch(/\b(dev|nodes?|(test|merge) (runs?|pass(es)?))\b/i);
+    expect(texts).toContain('direct mode: a Build phase of at most 4 h');
+    expect(texts).toContain('Machine settings');
+    expect(displayValue('resources.limits.cpus', null, 'simple')).toBe('machine max (auto)');
+    expect(displayValue('resources.limits.cpus', null)).toBe('node max (auto)');
   });
 
   it('name existing settings and choices only', () => {

@@ -13,7 +13,7 @@
  * that adopts the kit renders the same as before there.
  */
 import { createContext, useCallback, useContext, type ReactNode } from 'react';
-import type { RunAccessStep, SettingMeta, UiMode } from '@vibem/shared';
+import type { RunAccessStep, SettingControl, SettingMeta, UiMode } from '@vibem/shared';
 
 const UiModeContext = createContext<UiMode | null>(null);
 
@@ -154,7 +154,7 @@ export function plainCatalogText(text: string): string {
       })
       // "The nightly full test run" is a run of the tests, not of this mode; "Test run" is a field of the task form.
       .replace(
-        /(?<![\w./-]|\bfull )(test|merge)(?= (?:runs?|sessions?|pass|verification)\b)(?! run in its form)/gi,
+        /(?<![\w./-]|\bfull )(test|merge)(?= (?:runs?|sessions?|pass(?:es)?|verification)\b)(?! run in its form)/gi,
         plainMode,
       )
       .replace(/(?<=\()(test|merge)(?=[,)])/g, plainMode)
@@ -165,20 +165,28 @@ export function plainCatalogText(text: string): string {
   );
 }
 
+/** The names and lines of a setting's choices in simple mode's words (`backups.parts`: Node settings). */
+function plainChoiceTexts(control: SettingControl): SettingControl {
+  const words = (texts: Readonly<Record<string, string>>) =>
+    Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, plainCatalogText(v)] as const));
+  if (control.kind !== 'select' && control.kind !== 'chips') return control;
+  const labels = control.labels && { labels: words(control.labels) };
+  return control.kind === 'select'
+    ? { ...control, ...labels, ...(control.hints && { hints: words(control.hints) }) }
+    : { ...control, ...labels, ...(control.descriptions && { descriptions: words(control.descriptions) }) };
+}
+
 /** A setting's metadata with the texts to show in `mode`: the plain ones in simple mode, `meta` itself in expert mode. */
 export function plainSetting(path: string, meta: SettingMeta, mode: UiMode): SettingMeta {
   if (mode !== 'simple') return meta;
   const own: PlainSettingText = Object.hasOwn(PLAIN_SETTINGS, path) ? (PLAIN_SETTINGS[path] ?? {}) : {};
-  const catalogHints = meta.control.kind === 'select' ? meta.control.hints : undefined;
-  const hints =
-    own.hints ??
-    (catalogHints &&
-      Object.fromEntries(Object.entries(catalogHints).map(([k, v]) => [k, v && plainCatalogText(v)] as const)));
+  const control = plainChoiceTexts(meta.control);
   return {
     ...meta,
     label: own.label ?? plainCatalogText(meta.label),
     description: own.description ?? plainCatalogText(meta.description),
-    control: hints && meta.control.kind === 'select' ? { ...meta.control, hints } : meta.control,
+    control: own.hints && control.kind === 'select' ? { ...control, hints: own.hints } : control,
+    ...(meta.nullLabel === undefined ? {} : { nullLabel: plainCatalogText(meta.nullLabel) }),
   };
 }
 
@@ -192,6 +200,12 @@ export function plainTerm(term: string, mode: UiMode): string {
   if (mode !== 'simple') return term;
   return Object.hasOwn(PLAIN_TERMS, term) ? PLAIN_TERMS[term as PlainTerm] : term;
 }
+
+/** {@link plainCatalogText} in simple mode, the text itself in expert mode. */
+export function useCatalogText(): (text: string) => string {
+  return useKitMode() === 'simple' ? plainCatalogText : sameText;
+}
+const sameText = (text: string) => text;
 
 /** `plainTerm` bound to the current mode: `const plain = usePlain(); plain('dev')`. */
 export function usePlain(): (term: string) => string {

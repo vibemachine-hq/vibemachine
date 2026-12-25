@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { runTimings, type ProjectCycles } from '@vibem/shared';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
+import { useCatalogText } from '../../ui/simple.js';
 
 /** "Cycle 14 · filling 6/10 (3 in progress, 3 in review) · cycle 13 testing"; null before the first cycle. */
 export function cycleLiveLine(c: ProjectCycles | null | undefined): string | null {
@@ -35,10 +36,13 @@ export function CycleLiveLine({ projectId }: { projectId: string }) {
     queryFn: () => api.ops.getProjectCycle({ params: { id: projectId } }),
     refetchInterval: 30_000,
   });
+  const words = useCatalogText();
   const line = cycleLiveLine(cycles.data);
   return (
     <span data-testid="cycle-live-line">
-      {cycles.isPending ? 'Loading the current cycle…' : (line ?? 'No cycle yet: the first dev start opens cycle 1.')}
+      {cycles.isPending
+        ? 'Loading the current cycle…'
+        : words(line ?? 'No cycle yet: the first dev start opens cycle 1.')}
     </span>
   );
 }
