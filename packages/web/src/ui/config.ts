@@ -724,6 +724,34 @@ export function undoModeEdit(m: FoldedMode, defaultEdit: PendingEdit, layer: 'gl
   return named ? { kind: 'reset' } : null;
 }
 
+/**
+ * How many settings the owner changed (VM-2983), for the Save bar: the pending edits without those that only go with an
+ * edit of their group's default ({@link stageModeDefault}) — a follower's reset, an exception kept at its saved value.
+ * An exception put back to the default beside that edit is a change of its own.
+ */
+export function countChanges(
+  pending: ReadonlyMap<string, PendingEdit>,
+  rows: readonly ConfigRow[],
+  layer: 'global' | 'project',
+): number {
+  let count = pending.size;
+  for (const [key, f] of foldModeRows(rows, pending, null, layer).folded) {
+    const own = pending.get(key);
+    if (!own) continue;
+    const saved = json(mostCommon(f.modes, (m) => m.row.value).row.value);
+    for (const { row, exception } of f.modes) {
+      const p = pending.get(row.path);
+      if (!p) continue;
+      const goesAlong =
+        p.kind === 'set'
+          ? exception && json(p.value) === json(row.value)
+          : !exception || (own.kind === 'reset' && json(row.value) === saved);
+      if (goesAlong) count--;
+    }
+  }
+  return count;
+}
+
 const ALLOW_ROW = /^network\.([^.]+)\.allow$/;
 
 /**

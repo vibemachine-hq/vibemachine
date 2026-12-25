@@ -15,6 +15,7 @@ import {
   buildPatch,
   displayValue,
   dangerModeRows,
+  countChanges,
   foldModeRows,
   guardExceptionRows,
   verificationExceptionRows,
@@ -522,6 +523,8 @@ export function SaveBar({
 
 export interface ConfigEditing {
   pending: Map<string, PendingEdit>;
+  /** The settings the owner changed ({@link countChanges}, VM-2983); unset = every pending edit. */
+  changes?: number;
   selected: string | null;
   select: (path: string | null) => void;
   edit: (path: string, edit: PendingEdit) => void;
@@ -560,12 +563,16 @@ function saveError(err: unknown): string {
 export function useConfigEditing(
   doc: ConfigDocument | undefined,
   patch: (body: Record<string, unknown>, version: number, force?: boolean) => Promise<unknown>,
-  draftScope?: string,
+  draftScope?: 'global' | `project:${string}`,
 ): ConfigEditing {
   const qc = useQueryClient();
   const [staged, setPending] = useState<Map<string, PendingEdit>>(() => draftFromJson(readTabDraft(draftScope)));
   // Lists others write to follow the stored list until the save (VM-2591); everything else is as staged.
   const pending = useMemo(() => rebaseLists(staged, rowsOf(doc)), [staged, doc]);
+  const changes = useMemo(
+    () => countChanges(pending, rowsOf(doc), draftScope?.startsWith('project:') ? 'project' : 'global'),
+    [pending, doc, draftScope],
+  );
   useTabDraft(draftScope, draftToJson(staged), staged.size > 0);
   useEffect(
     () => (draftScope ? registerEditor(draftScope, (sent) => setPending((p) => withoutSaved(p, sent))) : undefined),
@@ -598,6 +605,7 @@ export function useConfigEditing(
   const blocked = invalid.length > 0;
   return {
     pending,
+    changes,
     selected,
     select: setSelected,
     edit: (path, e) => {
@@ -666,7 +674,7 @@ export function ConfigSectionPanel({
 export function ConfigSaveBar({ editing }: { editing: ConfigEditing }) {
   return (
     <SaveBar
-      count={editing.pending.size}
+      count={editing.changes ?? editing.pending.size}
       saving={editing.saving}
       error={editing.error}
       onDiscard={editing.discard}

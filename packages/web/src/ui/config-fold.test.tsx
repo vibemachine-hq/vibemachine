@@ -6,6 +6,7 @@ import { applyMergePatch, resolveConfig, type ConfigLayers } from '@vibem/shared
 import { ConfigTable } from './ConfigEditor.js';
 import {
   buildPatch,
+  countChanges,
   dangerModeRows,
   foldModeRows,
   guardExceptionRows,
@@ -507,6 +508,63 @@ describe('a default edit saves what the page shows (VM-2530)', () => {
     const shown = foldModeRows(rowsOf({ global }), pending, null, 'global').rows.find((r) => r.path === key)!;
     // The row shows the last overridden layer's value while a reset is staged (SettingField).
     expect(shown.overridden.at(-1)).toEqual({ source: 'default', value: back });
+  });
+
+  describe('the Save bar counts the rows the owner changed (VM-2983)', () => {
+    const LOW = 'inbox.auto_resolve_minutes.default.low';
+    const count = (layers: Layers, layer: Layer, pending: Map<string, PendingEdit>) =>
+      countChanges(pending, rowsOf(layers), layer);
+    const reset: PendingEdit = { kind: 'reset' };
+
+    it.each<[string, Layers, Layer, string, PendingEdit]>([
+      ['reset, network', { global: { network: { default: { policy: 'none' } } } }, 'global', POLICY, reset],
+      [
+        'reset, inbox',
+        { global: { inbox: { auto_resolve_minutes: { default: { low: 2880 } } } } },
+        'global',
+        LOW,
+        reset,
+      ],
+      [
+        'reset of a stored "never"',
+        { global: { inbox: { auto_resolve_minutes: { default: { low: null } } } } },
+        'global',
+        LOW,
+        reset,
+      ],
+      [
+        'reset beside an exception of the layer',
+        { project: { network: { default: { policy: 'allowlist' }, test: { policy: 'none' } } } },
+        'project',
+        POLICY,
+        reset,
+      ],
+      ['set, followers and kept exceptions', {}, 'global', LOW, set(60)],
+      [
+        'set, an exception of the layer below',
+        { global: { network: { test: { policy: 'none' } } } },
+        'project',
+        POLICY,
+        set('allowlist'),
+      ],
+    ])('one default row is one change: %s', (_name, layers, layer, key, edit) => {
+      const pending = editDefault(layers, layer, key, edit);
+      expect(pending.size).toBeGreaterThan(1);
+      expect(count(layers, layer, pending)).toBe(1);
+    });
+
+    it("a mode's own edit beside it, and any other setting, count too", () => {
+      const layers: Layers = { global: { network: { default: { policy: 'full' }, test: { policy: 'none' } } } };
+      const pending = editDefault(layers, 'global', POLICY, set('allowlist'));
+      expect(count(layers, 'global', pending)).toBe(1);
+      // The exception put back to the default.
+      expect(count(layers, 'global', new Map(pending).set('network.test.policy', reset))).toBe(2);
+      expect(count(layers, 'global', new Map(pending).set('network.test.policy', set('full')))).toBe(2);
+      expect(count(layers, 'global', new Map(pending).set('schedule.timezone', set('UTC')))).toBe(2);
+      // Without an edit of the default every mode's edit is the owner's.
+      expect(count(layers, 'global', new Map([['network.test.policy', reset]]))).toBe(1);
+      expect(count(layers, 'global', new Map())).toBe(0);
+    });
   });
 
   it('undo of a mode beside a staged default: an exception gets its saved value, a follower follows', () => {
