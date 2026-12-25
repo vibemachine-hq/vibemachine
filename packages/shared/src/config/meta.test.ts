@@ -38,7 +38,7 @@ function allowed(schema: z.ZodType): SettingControlKind[] {
   if (s instanceof z.ZodUnion) return ['context'];
   if (s instanceof z.ZodArray) {
     const el = unwrap(s.element as z.ZodType);
-    if (el instanceof z.ZodObject) return ['json', 'policy_rules'];
+    if (el instanceof z.ZodObject) return ['json', 'policy_rules', 'intake_rules'];
     return ['chips', 'account', 'time_range', 'node', 'project', 'model'];
   }
   if (s.def.type === 'string') {

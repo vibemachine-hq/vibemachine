@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { INTEGRATIONS_KEY } from '../integrations/query.js';
+import { REGISTRY_USAGE_KEY } from './RegistryUsageCard.js';
 import {
   afterSave,
   fieldState,
@@ -72,8 +73,15 @@ function editing(pending: [string, PendingEdit][] = []): ConfigEditing {
   };
 }
 
-function render(r: ConfigRow[], e = editing(), layer: 'global' | 'project' = 'global', project?: string) {
+function render(
+  r: ConfigRow[],
+  e = editing(),
+  layer: 'global' | 'project' = 'global',
+  project?: string,
+  usage?: unknown,
+) {
   const client = new QueryClient();
+  if (usage) client.setQueryData(REGISTRY_USAGE_KEY, usage);
   client.setQueryData(INTEGRATIONS_KEY, ROWS);
   return renderToString(
     <QueryClientProvider client={client}>
@@ -87,6 +95,21 @@ function render(r: ConfigRow[], e = editing(), layer: 'global' | 'project' = 'gl
 const selectedOf = (html: string) => /<option value="([^"]*)" selected=""/.exec(html)?.[1];
 
 describe('Settings › Registry: the registry role picks a row (VM-206, Settings v2 VM-1695)', () => {
+  it('builtin without an address: said once, at the field that sets it; the explanation is folded (VM-2803)', () => {
+    const usage = { configured: false, reason: 'incomplete', message: 'raw <master host> text', address: null };
+    const html = render([row('builtin')], editing(), 'global', undefined, usage);
+    expect(html).toContain('No address yet. Enter the address your nodes use to reach this master.');
+    expect(html).toContain('aria-describedby="registry-no-address"');
+    expect(html).not.toContain('raw ');
+    expect(html).toMatch(/<details[^>]*><summary[^>]*>How it works</);
+    const project = render([row('builtin')], editing(), 'project', 'p1', usage);
+    expect(project).toContain('No address yet. The owner enters it on ');
+    expect(project).toContain('href="/integrations/registry"');
+    const other = render([row('builtin')], editing(), 'global', undefined, { ...usage, reason: 'not_configured' });
+    expect(other).toContain('raw ');
+    expect(other).not.toContain('No address yet');
+  });
+
   it('builtin (the default): the role picker, the built-in panel with its address editor, Test', () => {
     const html = render([row('builtin')]);
     expect(html).toContain('data-testid="registry-role"');
