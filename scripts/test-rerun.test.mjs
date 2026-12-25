@@ -311,6 +311,14 @@ describe('unhandled errors of the first run (VM-2982)', () => {
       const clean = run();
       expect(clean.status, clean.out).toBe(0);
       expect(clean.note).not.toContain('unhandled');
+      // A file that failed twice comes before the flaky one: the gate summary shows the first note only (VM-3022).
+      writeFileSync(join(dir, 'b.test.mjs'), `${head}it('b', () => { expect(1).toBe(2); });`);
+      const failing = run();
+      expect(failing.status, failing.out).toBe(1);
+      expect(failing.note.split('\n').slice(0, 2)).toEqual([
+        'failed twice: b.test.mjs',
+        'flaky (passed on rerun): a.test.mjs',
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -243,8 +243,16 @@ function main(args) {
     const second = run2.status === 0 ? { files: [], unattributed: false } : failedFiles(run2.report, process.cwd());
     const { flaky, failed: twice } = classify(first, second);
     const leaked = leakedErrors(run1.errors, names, process.cwd());
-    // First: the gate summary shows the first note, and this one fails the step.
+    // The rerun's failed tests decide the quarantine (the first run may have failed more of the file).
+    const rerunOf = new Map((second?.files ?? []).map((f) => [f.file, f]));
+    const quarantine = twice.length ? quarantinedTests() : [];
+    const { tolerated, failed } = splitQuarantined(
+      twice.map((f) => rerunOf.get(f.file) ?? { ...f, tests: [] }),
+      quarantine,
+    );
+    // First: the gate summary shows only the first note, so what fails the step goes before what does not (VM-3022).
     if (leaked.length) note(leakNote(leaked));
+    if (failed.length) note(`failed twice: ${failed.map((f) => f.file).join(', ')}`);
     if (flaky.length) {
       console.log(`\ntest: FLAKY — failed, then passed on the rerun (file or update a flaky-test task):`);
       for (const f of flaky) console.log(`  ${f.file}${f.tests.length ? `: ${f.tests.join(' | ')}` : ''}`);
@@ -254,13 +262,6 @@ function main(args) {
       );
       for (const l of reported) console.log(`  registry: ${l}`);
     }
-    // The rerun's failed tests decide the quarantine (the first run may have failed more of the file).
-    const rerunOf = new Map((second?.files ?? []).map((f) => [f.file, f]));
-    const quarantine = twice.length ? quarantinedTests() : [];
-    const { tolerated, failed } = splitQuarantined(
-      twice.map((f) => rerunOf.get(f.file) ?? { ...f, tests: [] }),
-      quarantine,
-    );
     if (tolerated.length) {
       console.log(`\ntest: quarantined: failed (the owner quarantined these tests; not counted):`);
       for (const f of tolerated) console.log(`  ${f.file}: ${f.tests.join(' | ')}`);
@@ -271,7 +272,6 @@ function main(args) {
     if (failed.length) {
       console.log(`\ntest: FAILED again on the rerun:`);
       for (const f of failed) console.log(`  ${f.file}`);
-      note(`failed twice: ${failed.map((f) => f.file).join(', ')}`);
     }
     if (leaked.length) {
       console.log(
