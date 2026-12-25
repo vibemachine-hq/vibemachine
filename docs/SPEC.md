@@ -5404,6 +5404,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   nodes say when they were last seen), the in-process node marked. Licence notices link `LICENSE` and `THIRD_PARTY.md`
   (copied into the web build as `about/LICENSE.txt` and `about/THIRD_PARTY.txt`) and count the bundled production
   packages per licence (`about/licenses.json`, written by the web build from `pnpm licenses list --prod`).
+  In expert mode **Server settings** (VM-2847) lists the documented `VIBEM_*` variables with the value in effect since the
+  master's start, whether it is the default, when a change counts (a restart, or only a fresh install), and the file and
+  command that change them for this kind of install; read only (`GET /system/environment`, owner and global controller;
+  `vibem system env`). The list `SERVER_ENV` in `packages/shared` also makes the table of `docs/INSTALL.md`. Secrets show
+  only as set or not set, passwords and tokens in URLs are masked. What only Docker Compose reads (port, memory limit,
+  user) reaches the master through `VIBEM_COMPOSE_SETTINGS` / `VIBEM_COMPOSE_PROXY`, else it is "not known".
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (task VM-14, §17.13): Gitea webhooks — issues/reviews trigger the provider sync at once, CI failures become tasks or notes.
 - ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand

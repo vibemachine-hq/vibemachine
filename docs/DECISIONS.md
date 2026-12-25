@@ -7301,3 +7301,11 @@ go through the downloaded file (create it again with Replace) or through a proje
 password and token hashes, sealed values or the owner-only values of inbox items. The master now hides those columns by
 their origin, in the UI and in `vibem admin db sql`. A statement that computes on such a column or unites it with others
 gets its results hidden as a whole, because SQLite does not name their origin; counts and other columns stay readable.
+
+### 2026-12-25 — Server settings are shown, not edited; the compose file hands its own values over (agent decision, VM-2847)
+
+The `VIBEM_*` variables stay in the machine's `.env` or service file: the master cannot restart itself with other ones,
+so Settings › About shows the values with the file and command. Values only Compose reads were invisible to the master;
+`docker-compose.yml` now passes them as text in `VIBEM_COMPOSE_SETTINGS`. It also passes `VIBEM_MASTER_KEY`,
+`VIBEM_SETUP_CODE`, `VIBEM_NODE_SECRETS_INSECURE`, `VIBEM_NODE_LOST_AFTER_S` and `VIBEM_DB_TIMING`, which the guide
+documented but which had no effect from `.env`. Secrets leave the master only as "set" or "not set".

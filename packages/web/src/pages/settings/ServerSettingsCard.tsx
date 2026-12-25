@@ -48,9 +48,7 @@ export function ServerSettingsCard() {
       ) : q.data ? (
         <ServerSettingsView env={q.data} />
       ) : q.error ? (
-        <div className="p-4">
-          <QueryLoadError what="the server settings" q={q} />
-        </div>
+        <QueryLoadError what="the server settings" q={q} />
       ) : (
         <Note>Loading…</Note>
       )}
