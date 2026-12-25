@@ -24,7 +24,7 @@ import {
   Plus,
   Wrench,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { listInboxAll } from '../lib/inbox.js';
@@ -50,7 +50,7 @@ import {
 } from '../ui/kit.js';
 import { PageRefreshError } from '../ui/PageRefreshError.js';
 import { nodeDownText, nodeReports, runNodeDown } from '../ui/nodeDown.js';
-import { PROJECTS_KEY, runHref, useProjectMap } from '../ui/projects.js';
+import { PROJECTS_KEY, runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
 import { monitorPollMs, shortRun, timeLimit } from './runs/model.js';
@@ -285,8 +285,54 @@ export function nodesCardInSimple(nodes: readonly Pick<Node, 'status'>[] | undef
   return nodes.length === 0 || nodes.some((n) => n.status !== 'ready');
 }
 
+/** The longest the cards wait for each other (VM-2739): one read that hangs must not keep the others away. */
+export const TOGETHER_MS = 4000;
+
+/** False until `loading` ended once or {@link TOGETHER_MS} passed, then true for good: a later read hides nothing. */
+function useTogether(loading: boolean): boolean {
+  const [shown, setShown] = useState(!loading);
+  if (!loading && !shown) setShown(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), TOGETHER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return shown || !loading;
+}
+
+/** Grey rows in place of the cards while the first screen loads (VM-2739). */
+function CardsLoading() {
+  return (
+    <div role="status" className="flex flex-col gap-4" data-testid="dashboard-loading">
+      <span className="sr-only">Loading…</span>
+      {[3, 3, 2].map((rows, i) => (
+        <Card key={i}>
+          <div aria-hidden="true">
+            <div className="flex h-11 items-center border-b border-bd px-4">
+              <span className="h-3 w-24 rounded bg-s3" />
+            </div>
+            <ul className="divide-y divide-bd">
+              {Array.from({ length: rows }, (_, r) => (
+                <li key={r} className="flex h-20 flex-col justify-center gap-2.5 px-4">
+                  <span className="h-3 w-3/4 rounded bg-s3" />
+                  <span className="h-3 w-2/5 rounded bg-s3" />
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 export function DashboardPage() {
   const d = useDashboard();
+  // The cards appear together (VM-2739): one after the other each pushed those below it away, up to 480 px on a phone.
+  // They are mounted from the start, hidden, so what they read themselves loads meanwhile.
+  const scheduler = useSchedulerStatus();
+  const projectList = useProjects();
+  const pace = useAccountPace(!!d.accounts.data?.length);
+  const [checklistLoading, setChecklistLoading] = useState(false);
   // Simple mode (VM-2204, research VM-2180 page A): no token figures, run ids, machine telemetry or system events.
   const simple = useKitMode() === 'simple';
   const projects = useProjectMap();
@@ -308,6 +354,12 @@ export function DashboardPage() {
   const openItems = (d.inbox.data ?? []).filter((i) => inboxNeedsMe(i));
   const needsMe = useNeedsMe();
   const needsCount = needsMe.data?.count;
+  const together = useTogether(
+    [d.runs, d.inbox, d.nodes, d.accounts, d.config, needsMe, scheduler, projectList].some((q) => q.isPending) ||
+      pace.isLoading ||
+      checklistLoading,
+  );
+  const held = together ? 'contents' : 'hidden';
   const inboxKnown = needsCount !== undefined;
   const runsKnown = d.runs.data !== undefined;
   const questions = inboxKnown ? needsCount : '–';
@@ -345,7 +397,7 @@ export function DashboardPage() {
       <PageRefreshError keys={REFRESHED} />
       {/* Phone (task 384): the KPIs collapse to one line, so the owner-action card is the first card. */}
       <p
-        className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] whitespace-nowrap text-tx2 md:hidden"
+        className={`flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] whitespace-nowrap text-tx2 md:hidden ${together ? 'flex' : 'hidden'}`}
         aria-label="Today at a glance"
       >
         <span className="whitespace-normal">
@@ -410,44 +462,47 @@ export function DashboardPage() {
           />
         </ExpertOnly>
       </div>
-      {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
+      {together ? null : <CardsLoading />}
+      <div className={held}>
+        {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
           unknown instead of looking like "all is well" (VM-2086). */}
-      {inboxKnown ? (
-        <HealthStrip
-          items={openItems}
-          projectRef={(id) => projects.get(id)}
-          noteOf={(i) => offlineRunsNote(i, active, d.nodes.data)}
-        />
-      ) : errorWithoutData(d.inbox) ? (
-        <HealthUnknown error={d.inbox.error} />
-      ) : null}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="flex min-w-0 flex-col gap-4">
-          {/* Until the install's first run succeeded (VM-1657). */}
-          <FirstRunChecklist />
-          <div className="lg:hidden">{needs}</div>
-          <LiveRuns
-            runs={active}
-            loading={d.runs.isPending}
-            error={errorWithoutData(d.runs)}
-            projects={projects}
-            nodes={d.nodes.data}
-            accounts={d.accounts.data}
-            config={d.config.data}
+        {inboxKnown ? (
+          <HealthStrip
+            items={openItems}
+            projectRef={(id) => projects.get(id)}
+            noteOf={(i) => offlineRunsNote(i, active, d.nodes.data)}
           />
-          <div className="flex flex-col gap-4 lg:hidden">
+        ) : errorWithoutData(d.inbox) ? (
+          <HealthUnknown error={d.inbox.error} />
+        ) : null}
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="flex min-w-0 flex-col gap-4">
+            {/* Until the install's first run succeeded (VM-1657). */}
+            <FirstRunChecklist onLoading={setChecklistLoading} />
+            <div className="lg:hidden">{needs}</div>
+            <LiveRuns
+              runs={active}
+              loading={d.runs.isPending}
+              error={errorWithoutData(d.runs)}
+              projects={projects}
+              nodes={d.nodes.data}
+              accounts={d.accounts.data}
+              config={d.config.data}
+            />
+            <div className="flex flex-col gap-4 lg:hidden">
+              {nodes}
+              {accounts}
+            </div>
+            <Card>
+              <CardHeader title="Recent activity" right={<CardLink to="/activity">All activity</CardLink>} />
+              <ActivityFeed compact simple={simple} />
+            </Card>
+          </div>
+          <div className="flex min-w-0 flex-col gap-4 max-lg:hidden">
+            {needs}
             {nodes}
             {accounts}
           </div>
-          <Card>
-            <CardHeader title="Recent activity" right={<CardLink to="/activity">All activity</CardLink>} />
-            <ActivityFeed compact simple={simple} />
-          </Card>
-        </div>
-        <div className="flex min-w-0 flex-col gap-4 max-lg:hidden">
-          {needs}
-          {nodes}
-          {accounts}
         </div>
       </div>
     </div>
@@ -688,12 +743,11 @@ function RunCard({
             />
           </div>
         )}
-        {lastTool && !simple && (
+        {/* The line has its place while the monitor is asked: it must not push the cards below (VM-2739). */}
+        {(lastTool || monitor.isLoading) && !simple && (
           <div className="mt-1.5 flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-tx3">
             <Wrench size={11} aria-hidden="true" className="shrink-0" />
-            <span className="truncate">
-              {lastTool.name} · {ago(lastTool.at)}
-            </span>
+            <span className="truncate">{lastTool ? `${lastTool.name} · ${ago(lastTool.at)}` : '…'}</span>
           </div>
         )}
       </div>

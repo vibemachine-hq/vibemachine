@@ -226,6 +226,8 @@ No emoji in UI.
 - **Inbox phone** (`InboxPhone`): mobile-first — urgent card expanded with full-width 48 px option buttons, approval
   card with two equal buttons, compact rows for the rest; bottom tab bar. One tap answers.
 - **Dashboard phone** (`DashPhone`): owner-action card first, then runs, nodes, limits.
+- **Dashboard while it loads** (VM-2739): grey rows until the reads of the cards answered (at most 4 s), then the Status
+  card and all cards appear together; a card that came alone pushed those below it away.
 - **Project · Controller** (`Controller`): pinned chat (header shows scope, model, context usage `118k / 150k` and
   "Fresh context" button). *Implemented (task VM-76):* the header is one slim **status bar** that stays on screen
   (sticky below the project header, the transcript scrolls under it; controller, global controller and manual chats):

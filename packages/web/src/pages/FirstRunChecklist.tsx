@@ -8,7 +8,7 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, Project, Run, Task } from '@vibem/shared';
 import { Check } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ME_KEY, useMe } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
@@ -144,7 +144,8 @@ export function checklistProject<P extends Pick<Project, 'id' | 'created_at'>>(
   return newest.find((p) => (tasks[p.id] ?? []).length > 0) ?? newest[0] ?? null;
 }
 
-export function FirstRunChecklist() {
+/** `onLoading` hears whether the card still reads what decides if and how it shows (VM-2739: the Dashboard waits for it). */
+export function FirstRunChecklist({ onLoading }: { onLoading?: (loading: boolean) => void }) {
   const me = useMe();
   const first = me.data?.first_run;
   // Only the owner sees it, and only until the first run succeeded.
@@ -155,10 +156,10 @@ export function FirstRunChecklist() {
   useEventListener((e) => {
     if (show && e.type === 'run.ended') void client.invalidateQueries({ queryKey: ME_KEY });
   });
-  return show ? <Checklist /> : null;
+  return show ? <Checklist onLoading={onLoading} /> : null;
 }
 
-function Checklist() {
+function Checklist({ onLoading }: { onLoading: ((loading: boolean) => void) | undefined }) {
   const simple = useKitMode() === 'simple';
   const [showDone, setShowDone] = useState(false);
   const client = useQueryClient();
@@ -206,7 +207,12 @@ function Checklist() {
   // Nothing until every read answered (VM-2086: a slow network showed "1 of 5 done" and "Add account" on an install
   // that has all of them); a failed read makes its steps unknown, never undone.
   const reads = project === null ? [accounts, projects] : [accounts, projects, ...taskReads, runs];
-  if (reads.some((q) => q.data === undefined && !q.isError)) return null;
+  const loading = reads.some((q) => q.data === undefined && !q.isError);
+  useEffect(() => {
+    onLoading?.(loading);
+    return () => onLoading?.(false);
+  }, [loading, onLoading]);
+  if (loading) return null;
   const failed = reads.find((q) => q.data === undefined && q.isError)?.error;
   const firstRunSeen =
     (runs.data ?? []).some((r) => r.status === 'succeeded' && r.mode !== 'controller' && r.mode !== 'chat') ||
