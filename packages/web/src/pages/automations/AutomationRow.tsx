@@ -65,7 +65,7 @@ export function AutomationSection({
       </div>
       {empty ? (
         <Card>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-[13px] text-tx3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-3 text-[13px] text-tx3 [&>span]:min-w-0 [&>span]:flex-[1_1_20rem] max-md:[&>span]:basis-full">
             {empty}
           </div>
         </Card>

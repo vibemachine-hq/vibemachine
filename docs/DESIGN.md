@@ -631,6 +631,10 @@ palette still jumps to Activity, Jobs and History by name.
   reason in gray with a ⊖, keeps the plain Add / Save, closes the dialog and leaves the card at "not checked".
 - Empty states say what will appear and offer the one next action (e.g. Inbox empty: "Agents need nothing from you
   right now").
+- While a list is empty and no filter is set (VM-2742), only the view switch (or the status that leads to other items)
+  and the message show: search, filters, sort, counters and statistics come with the first item. The message holds the
+  button that adds it (`EmptyState` › `action`), and the toolbar then has none. A whole empty page or tab is an
+  `EmptyState` card; an empty section inside a page is one grey line, with its button, in the section's card.
 - Skeletons for loading; errors inline with retry.
 - A failed read has one look (VM-2738): `LoadError` / `QueryLoadError`, "Could not load the nodes: <reason> Retry", inside
   the card it belongs to. When all reads of a page failed, `PageReads` says it once at the top instead of once per card.

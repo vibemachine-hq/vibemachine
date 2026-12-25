@@ -188,7 +188,11 @@ export function LanesTab({ project }: { project: Project }) {
           ) : maxLanes > 1 ? (
             <>
               Its controller (or you) may open up to{' '}
-              <Link to={maxLanesHref(project)} title="Change limit" className="text-blue hover:underline">
+              <Link
+                to={maxLanesHref(project)}
+                title="Change limit"
+                className="whitespace-nowrap text-blue hover:underline"
+              >
                 {`${maxLanes} lanes`}
               </Link>{' '}
               for independent work.
