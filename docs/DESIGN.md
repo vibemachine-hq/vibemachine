@@ -691,7 +691,9 @@ As built (VM-2808): **Clean up…** is an ordinary button (it deletes). One line
 first (a run's task, linked to the run; a compose service, then its stack; never a kind the group title says) with the
 full name and creator on hover; Image is the last part and tag (`vibemachine-run:0.5.4`); State is a dot and the time
 (`42 min`, `exited (1) · 12 min`), the health only when not healthy; Ports the first one, "+n". Row actions: **Logs**,
-**Terminal**, and a ⋯ menu in words (Restart…, Stop…, Remove…); red only in the menu and the question after it.
+**Terminal**, and a ⋯ menu in words (Details, Restart…, Stop…, Remove…); red only in the menu and the question after
+it. Details (VM-2849, expert mode; the only entry of an unmanaged container) shows how it was started, with Docker's data
+in a fold; values that look like secrets are hidden in both.
 Project → Containers: grouped table by kind (run, test stack, browser, terminal, MCP install) with
 node, image, state pill, uptime, CPU/RAM meters, ports, created_by; row actions logs / terminal / stop / restart /
 remove; orphaned rows flagged with the accent. Below: Images (lineage base → project image, digest, size, last used,

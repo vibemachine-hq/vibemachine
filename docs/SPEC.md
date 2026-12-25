@@ -2741,7 +2741,8 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   `task_types.research.*`; the prompt builder lists the research harness beside dev/test/merge (preview, history,
   project override); MCP and skills lists are per session mode (`SESSION_MODES`: dev, test, merge, controller, chat).
 - **Asking task (VM-225).** Any run (or the owner, a controller) files a question as
-  `vibem task add "<question>" --type research --for <KEY>` (`for_task_id`, same project); the dev harness says so.
+  `vibem task add "<question>" --type research --for <KEY>` (`for_task_id`, same project); the dev harness says so. In the task form it is
+  "Findings go to" (research and design tasks, expert mode; VM-2849).
   When the research task goes to review, its handoff (the proposal's path and recommendation) is put in front of the
   asking task's handoff as `Findings of <KEY> (<title>): …`, so the asking task's next run reads it first; the asking
   task does not wait for it. Deleting the asking task detaches the link.

@@ -23,9 +23,8 @@ describe('hidden values', () => {
   it('of the environment: by name, by looks, and passwords in URLs', () => {
     expect(maskEnv('DB_PASSWORD=made up = value')).toBe(`DB_PASSWORD=${HIDDEN}`);
     expect(maskEnv('SEED=a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8')).toBe(`SEED=${HIDDEN}`);
-    expect(maskEnv('DATABASE_URL=postgres://app:madeup@db:5432/shop')).toBe(
-      `DATABASE_URL=postgres://${HIDDEN}@db:5432/shop`,
-    );
+    const url = 'DATABASE_URL=postgres://app:madeup@db:5432/shop'; // secret-scan: allow (fake)
+    expect(maskEnv(url)).toBe(`DATABASE_URL=postgres://${HIDDEN}@db:5432/shop`);
     expect(maskEnv('PATH=/usr/local/bin:/usr/bin')).toBe('PATH=/usr/local/bin:/usr/bin');
     expect(maskEnv('NODE_VERSION=22.11.0')).toBe('NODE_VERSION=22.11.0');
     expect(maskEnv('TOKEN=')).toBe('TOKEN=');
@@ -67,9 +66,9 @@ const INSPECT = {
   },
   Config: {
     Image: 'postgres:16',
-    Env: ['POSTGRES_PASSWORD=madeup-env', 'LANG=en_US.utf8'],
+    Env: ['POSTGRES_PASSWORD=madeup-env', 'LANG=en_US.utf8'], // secret-scan: allow (fake)
     Labels: { 'vibem.managed': 'true', 'proxy.auth.token': 'madeup-label' },
-    Healthcheck: { Test: ['CMD-SHELL', 'PGPASSWORD=madeup-check pg_isready'] },
+    Healthcheck: { Test: ['CMD-SHELL', 'PGPASSWORD=madeup-check pg_isready'] }, // secret-scan: allow (fake)
   },
   HostConfig: {
     Memory: 536870912,

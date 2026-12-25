@@ -114,8 +114,7 @@ describe('server environment', () => {
 
   it('masks every password and token in URLs', () => {
     expect(maskUrlSecrets('http://192.0.2.10:3100')).toBe('http://192.0.2.10:3100');
-    expect(maskUrlSecrets('https://u:p@ss@h/x,https://t@i/y?a=1&b=2#c')).toBe(
-      'https://***@h/x,https://***@i/y?a=***&b=***#c',
-    );
+    const urls = 'https://u:p@ss@h/x,https://t@i/y?a=1&b=2#c'; // secret-scan: allow (fake)
+    expect(maskUrlSecrets(urls)).toBe('https://***@h/x,https://***@i/y?a=***&b=***#c');
   });
 });
