@@ -7292,7 +7292,12 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   denied paths as `*:<file>:denied-path` — to the project's `mirrors.scan_allow`, then pushes again through the gate)
   and **Leave blocked**. Under `push_public` an auto push is first a scan-only job (`await_approval`): a clean scan
   returns `{status: awaiting_approval, scan}` and only then opens the approval, whose card starts with `scan: clean
-  (N commits, gitleaks vX, t s)`; approving runs a push job, which scans again (new commits included). Without the
+  (N commits, gitleaks vX, t s)`; approving runs a push job, which scans again (new commits included). An open item
+  follows what happens without it (VM-3017): a successful push of the branch, or a later clean scan of it, closes its
+  "Mirror push blocked" item with a note; a push blocked by other findings closes it for a new item, so an answer only
+  allows findings it showed. After a push with an approval still open a scan-only job compares the heads: a mirror
+  already at the branch's head ends it with `{status: up_to_date}` and closes the approval, a mirror that is behind
+  keeps it (the approval of a pushed tag closes at once). Without the
   gate a clean scan pushes straight away. Results (`scan {status, commits, range, gitleaks, duration_ms, findings,
   allowed, at}`) stay on the job (`vibem job logs` has one line per finding and the summary) and the Repos page shows
   the last scan and last push per mirror from the project's `mirror_push` jobs. Merge commits' own changes are not
