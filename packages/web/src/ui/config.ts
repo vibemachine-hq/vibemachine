@@ -13,6 +13,7 @@ import {
 } from '@vibem/shared';
 import { configPathKeys, EXPLICIT_NULL, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from '@vibem/shared/light';
 import { plainIssue } from '../lib/api.js';
+import { intakeText } from './intakeRules.js';
 
 export type ConfigLayer = 'default' | 'global' | 'project' | 'mode' | 'task';
 
@@ -241,7 +242,7 @@ export function displayValue(path: string, v: unknown): string {
   if (Array.isArray(v)) {
     if (v.length === 0) return 'none';
     if (v.every((x) => x === null || typeof x !== 'object')) return v.map((x) => String(x)).join(', ');
-    return JSON.stringify(v);
+    return (settingMeta(path)?.control.kind === 'intake_rules' && intakeText(v)) || JSON.stringify(v);
   }
   if (typeof v === 'object' && Object.keys(v).length === 0) return 'none';
   return JSON.stringify(v);

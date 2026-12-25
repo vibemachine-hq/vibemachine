@@ -138,6 +138,8 @@ export const DbSqlResult = named(
     columns: z.array(z.string()),
     rows: z.array(z.array(z.unknown())),
     truncated: z.boolean(),
+    /** Reads: names of the columns that hold or may hold a secret; their values read `[hidden]` (VM-2842). */
+    hidden: z.array(z.string()).optional(),
     /** Writes: rows changed (or that would change, dry run), with those deleted through foreign keys (VM-2466). */
     changes: z.number().int(),
     /** Writes: rows deleted per table, by the statement and through foreign keys. */

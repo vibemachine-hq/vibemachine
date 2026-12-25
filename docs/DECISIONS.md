@@ -7294,3 +7294,10 @@ Custom templates can be changed (`PATCH /templates/:name`, versioned). The name 
 and scripts use, so an edit changes the title and a copy gets a new name. The editor has fields for text, files,
 milestones, skills and prompts; the other parts are structured settings with editors of their own in a project, so they
 go through the downloaded file (create it again with Replace) or through a project saved as a template.
+
+### 2026-12-25 — SQL reads hide columns with secrets for the owner too (VM-2842)
+
+`POST /admin/db/sql` got a dialog in Settings › Diagnostics. The redactor covers vault values and token shapes, not
+password and token hashes, sealed values or the owner-only values of inbox items. The master now hides those columns by
+their origin, in the UI and in `vibem admin db sql`. A statement that computes on such a column or unites it with others
+gets its results hidden as a whole, because SQLite does not name their origin; counts and other columns stay readable.

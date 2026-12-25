@@ -58,6 +58,7 @@ export function registerActivityRoutes(
       ...(projectId ? { project_id: projectId } : {}),
       ...(query.type ? { types: query.type } : {}),
       ...(query.without ? { without_types: query.without } : {}),
+      ...(query.without_jobs ? { without_jobs: query.without_jobs } : {}),
       ...(query.since ? { since: query.since } : {}),
       ...(query.until ? { until: query.until } : {}),
       ...(query.actor ? { actor: query.actor } : {}),

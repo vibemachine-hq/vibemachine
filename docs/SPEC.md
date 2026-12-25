@@ -4513,8 +4513,9 @@ routing stays in Settings.
   machine's address and the code itself). A reload keeps the code and the defaults (never the password) before setup,
   and the screen, project and task after it (session storage) until the wizard is finished or skipped. The dashboard
   then shows a checklist (owner only, VM-1657) that mirrors the five screens — code and password (done) → AI account →
-  first project → first task → ready check and first run — with a progress line ("4 of 5 done"), a fix per open step
-  and, once there is a ready task and nothing runs, the same ready check with **Start the first run** (tasks but none
+  first project → first task → ready check and first run — and adds "A machine" after the first one while no node is
+  online (VM-2817), with a progress line ("4 of 5 done"), a fix for the next open step
+  and, once only the last step is open, there is a ready task and nothing runs, the same ready check with **Start the first run** (tasks but none
   ready: the last step says what holds one back and opens it, VM-2691); it hides once
   the first run reached review (a succeeded work run or a task in review) and for good once the install's first run
   succeeded. That run is recorded once on the owner row
@@ -5238,7 +5239,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   one SQL statement (`POST /admin/db/sql`, several statements refused; only SELECT/WITH/VALUES/EXPLAIN, reading
   PRAGMAs and INSERT/UPDATE/DELETE/REPLACE/CREATE/DROP/ALTER — PRAGMA settings, ATTACH/DETACH, VACUUM, ANALYZE,
   REINDEX and transaction control are refused before the statement is even compiled): reads by default (rows redacted, 200 rows,
-  at most 1000), writes only with `read_only: false`, `dry_run: true` runs one in a transaction that is rolled back and
+  at most 1000; the values of columns with secrets, their hashes or sealed forms — and of what a statement computes or unites
+  from them — read `[hidden]` for everyone, named in `hidden`, VM-2842), writes only with `read_only: false`, `dry_run: true` runs one in a transaction that is rolled back and
   reports the rows it would change, with the rows foreign keys delete along with them, per table (`removed`), and the
   tables whose references are cleared (`cleared`; VM-2466). Every repair (migrations, node status, a SQL write) takes a copy first and refuses
   without one (an in-memory database); every action is audited as event `db.maintenance` (action, what, the copy;
@@ -5249,7 +5251,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   **In the UI** (task VM-2835, expert mode, owner): Settings › Diagnostics › Database has the integrity check, the copies
   with Copy now, the pending migrations with Apply and the secret scan; a node's page has "Set status…" with a reason in
   its menu. The actions block the master while they run, so the result of the last run of each (or its error) is kept in
-  the master's memory (`GET /admin/db/last`) and a page reloaded meanwhile shows it. SQL stays with the CLI.
+  the master's memory (`GET /admin/db/last`) and a page reloaded meanwhile shows it. **SQL…** (task VM-2842) opens a dialog for one statement:
+  read-only after every opening, the rows as a table (cards on a phone) with a CSV download. Changes need the switch, a dry
+  run of the same statement that says how many rows change, and the owner's confirmation; the result names the copy.
+  A phone only reads.
 - **Database statistics** (task VM-1135, part 1 of VM-1065): what the master's SQLite file looks like and how it
   grows, read-only and without SQL. Every minute (with the master's own memory history, `server.ts` only) the master
   samples the file and `-wal` size, `page_size`/`page_count` and `freelist_count` (stat calls and pragmas: about 0.1 ms)
@@ -7236,7 +7241,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   <mirror>" (gate `mirror_reset`, raised by the master only) listing the commits a reset drops, with **Reset mirror to
   source** (pushes again with `reset_from` = the head shown) and **Leave diverged**. `reset_from` (also `vibem repo
   push-mirror … --reset <mirror sha>`) overwrites the mirror's branch with `--force-with-lease` on that head: a mirror
-  that moved since is refused with the new list. The Repos page offers the same in expert mode (VM-2831): "Reset the
+  that moved since is refused with the new list, and an open item about the old head is closed for a new one (VM-2933).
+  Any successful push of the branch closes its open item with a note, whoever started it. The Repos page offers the same in expert mode (VM-2831): "Reset the
   mirror…" on a mirror whose last push found it diverged shows both heads and the commits that are lost, and sends the
   mirror head it showed. A one-way mirror (`force: true`, only `true` is stored; Repos page
   **One-way mirror** switch and `one-way` pill, `vibem repo mirror add|set … --force`, `set … --no-force`) resets on

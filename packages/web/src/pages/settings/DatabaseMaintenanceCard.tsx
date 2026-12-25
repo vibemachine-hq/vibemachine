@@ -1,6 +1,7 @@
 /**
  * Settings › Diagnostics › Database (task VM-2835; SPEC §15 "Database maintenance"), expert mode, owner only: integrity
- * check, copies with Copy now, pending migrations with Apply, and the scan for secrets in plain text (where, never what).
+ * check, copies with Copy now, pending migrations with Apply, the scan for secrets in plain text (where, never what), and SQL…
+ * ({@link SqlDialog}).
  * An action blocks the master while it runs. The master keeps how each one ended (`GET /admin/db/last`) and answers that
  * after the running one, so a page reloaded meanwhile shows the action as running (a mark in this tab), then its result.
  * The node page's repair of a stored status ({@link NodeStatusDialog}) ends up in the same record.
@@ -25,6 +26,7 @@ import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT } from '../controls.js';
 import { NOT_ALLOWED } from './CheckAction.js';
 import { dbBytes } from './DatabaseCard.js';
+import { SqlDialog } from './DatabaseSql.js';
 
 export const DB_MAINTENANCE_ID = 'database';
 const ROOT = 'admin-db';
@@ -115,6 +117,7 @@ export function DatabaseMaintenanceCard() {
   const apply = useDbAction('migrations');
   const scan = useDbAction('scan');
   const [confirming, setConfirming] = useState(false);
+  const [asking, setAsking] = useState(false);
   // Also one started before this card was left and opened again.
   const pending = useMutationState({
     filters: { mutationKey: [ROOT], status: 'pending' },
@@ -283,6 +286,21 @@ export function DatabaseMaintenanceCard() {
           {(r: DbSecretScan) => <ScanResult result={r} />}
         </Section>
 
+        <Section
+          title="SQL"
+          text="For a question no page answers. Reads by default; columns with secrets are hidden."
+          button={
+            <Button disabled={off} {...(why ? { title: why } : {})} onClick={() => setAsking(true)}>
+              SQL…
+            </Button>
+          }
+          busy={null}
+          error={null}
+          last={null}
+        >
+          {() => null}
+        </Section>
+
         {last.data?.node_status && !refused ? (
           <div className="px-4 py-3 text-[13px]">
             <p className="font-[600] text-tx">Node status</p>
@@ -290,6 +308,7 @@ export function DatabaseMaintenanceCard() {
           </div>
         ) : null}
       </div>
+      {asking && !refused ? <SqlDialog copyDir={copies.data?.dir || null} onClose={() => setAsking(false)} /> : null}
       {confirming && migrations.data ? (
         <Dialog
           title={`Apply ${plural(count, 'migration')}?`}

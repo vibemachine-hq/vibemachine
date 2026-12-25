@@ -675,7 +675,7 @@ export interface MirrorTriggerOptions {
   fileTask?: (projectId: string, input: { title: string; description: string; acceptance: string[] }) => string;
   /** "Mark false positive": adds the fingerprints to the project's `mirrors.scan_allow` (as the owner). */
   allowFindings?: (projectId: string, fingerprints: string[]) => void;
-  /** Audit trail of the owner's one-off allowances. */
+  /** Audit trail of the owner's one-off allowances; tells the UI about cards that closed on their own. */
   events?: Pick<EventBus, 'publish'>;
   /** Health items of failed mirror pushes (task VM-59); none without it. */
   health?: Pick<HealthItems, 'raise' | 'resolve'>;
@@ -700,6 +700,7 @@ type ScanResult = {
  * the mirror's next `repo.mirrored`. Task VM-869: under `push_public` an auto push first runs as a scan-only job and
  * the approval is asked once it comes back clean (its card shows the scan); a push blocked by the scan opens a
  * "mirror push blocked" item instead of a health item, and its answers act (fix task, allow once, false positive).
+ * A "mirror diverged" item closes on the next `repo.mirrored` of its branch too (VM-2933).
  */
 export class MirrorTriggers {
   constructor(private readonly opts: MirrorTriggerOptions) {}
@@ -723,9 +724,28 @@ export class MirrorTriggers {
 
   /** Whether the master's own card `title` of `gate` is open: anyone may file an item under the same title. */
   private openItem(projectId: string, gate: string, title: string): boolean {
+    return this.openCards(projectId, gate, title).length > 0;
+  }
+
+  private openCards(projectId: string, gate: string, title: string): InboxItem[] {
     return this.opts.repos.inbox
       .list({ status: 'open', type: 'approval' })
-      .some((i) => i.project_id === projectId && i.title === title && i.gate === gate && i.created_by === 'system');
+      .filter((i) => i.project_id === projectId && i.title === title && i.gate === gate && i.created_by === 'system');
+  }
+
+  /** Resolves a card of the master that needs no answer anymore; the note at its end says why. */
+  private closeCard(card: InboxItem, note: string): void {
+    const closed = this.opts.repos.inbox.update(card.id, {
+      status: 'resolved',
+      context: `${card.context}\n\nNo longer needed: ${note}.`.slice(0, 65_536),
+    });
+    this.opts.events?.publish({
+      type: 'inbox.resolved',
+      actor: 'system',
+      ...(card.project_id ? { project_id: card.project_id } : {}),
+      summary: `${card.title} (no longer needed)`,
+      data: (closed ?? card) as unknown as JsonObject,
+    });
   }
 
   private afterRunMerge(projectId: string, payload: unknown): void {
@@ -849,7 +869,8 @@ export class MirrorTriggers {
 
   /**
    * A mirror branch that diverged (task VM-1561): one open owner-only item per repo/mirror/branch listing the commits
-   * a reset drops. Answered "reset", the push runs again with `reset_from` = the head shown.
+   * a reset drops. Answered "reset", the push runs again with `reset_from` = the head shown. A mirror that moved since
+   * gets a new item (VM-2933): changing the open one would let an answer to the old list drop commits it never showed.
    */
   private diverged(job: Job, result: ScanResult): void {
     const repo = this.opts.repos.repos.get(String(job.params.repo_id));
@@ -857,7 +878,11 @@ export class MirrorTriggers {
     const mirror = String(job.params.mirror);
     const branch = String(job.params.branch || repo.merge_to);
     const title = resetTitle(repo.name, branch, mirror);
-    if (this.openItem(repo.project_id, MIRROR_RESET_GATE, title)) return;
+    const head = `Mirror head: \`${result.mirror_sha}\`.`;
+    const open = this.openCards(repo.project_id, MIRROR_RESET_GATE, title);
+    if (open.some((i) => i.context.includes(head))) return;
+    for (const old of open)
+      this.closeCard(old, `the mirror moved to \`${result.mirror_sha.slice(0, 12)}\`, a new item lists its commits`);
     const dropped = result.dropped ?? [];
     const count = result.dropped_count ?? dropped.length;
     const url = repo.mirrors.find((m) => m.name === mirror)?.url ?? '';
@@ -876,7 +901,7 @@ export class MirrorTriggers {
           )
           .join('\n') +
         (count > dropped.length ? `\n- … ${count - dropped.length} more (\`vibem job logs ${job.id}\`)` : '') +
-        `\n\nMirror head: \`${result.mirror_sha}\`.\n\n` +
+        `\n\n${head}\n\n` +
         '**Reset mirror to source** force-pushes the source branch while the mirror is still at that head ' +
         '(recorded in Activity); **Leave diverged** does nothing. Whoever wrote these commits to the mirror should ' +
         'push to the source instead; a one-way mirror can always force: ' +
@@ -993,11 +1018,17 @@ export class MirrorTriggers {
 
   private afterMirrored(payload: unknown): void {
     const data = payload as { repo_id?: string; mirror?: string; branch?: string; sha?: string } | null;
-    if (!this.opts.health || !data?.repo_id || !data.mirror) return;
-    this.opts.health.resolve(
+    if (!data?.repo_id || !data.mirror) return;
+    this.opts.health?.resolve(
       mirrorHealthKey(data.repo_id, data.mirror),
       `pushed ${data.branch ?? ''} ${data.sha?.slice(0, 12) ?? ''}`.trim(),
     );
+    // The branch went out, so it no longer diverges: reset on the Repos page or the CLI, or fixed by hand (VM-2933).
+    const repo = this.opts.repos.repos.get(data.repo_id);
+    if (!repo || !data.branch) return;
+    const title = resetTitle(repo.name, data.branch, data.mirror);
+    for (const card of this.openCards(repo.project_id, MIRROR_RESET_GATE, title))
+      this.closeCard(card, `\`${data.branch}\` was pushed to the mirror (\`${data.sha?.slice(0, 12) ?? ''}\`)`);
   }
 
   private gated(projectId: string): boolean {

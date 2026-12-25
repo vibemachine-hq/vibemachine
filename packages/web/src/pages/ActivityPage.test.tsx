@@ -483,6 +483,21 @@ describe('Recent activity in simple mode (VM-2204)', () => {
     expect(render(<ActivityFeed compact />, client)).toContain('mode switched');
   });
 
+  it('the Dashboard feed asks the master to leave backups out, in a feed of its own (VM-2817)', () => {
+    const client = new QueryClient();
+    client.setQueryData(
+      activityKey({ limit: 8 }),
+      pages([ev({ type: 'job.finished', summary: 'job backup succeeded' })]),
+    );
+    client.setQueryData(
+      activityKey({ limit: 8, withoutJobs: ['backup'] }),
+      pages([ev({ type: 'milestone.done', summary: 'M1 finished' })]),
+    );
+    const html = render(<ActivityFeed compact withoutJobs={['backup']} />, client);
+    expect(html).toContain('M1 finished');
+    expect(html).not.toContain('job backup');
+  });
+
   it('a row: no type chip and no actor in simple mode; the sentence and its link stay', () => {
     const e = ev({ type: 'task.created', summary: 'Task SHO-1 created', actor: 'admin:local' });
     const html = (simple: boolean) =>

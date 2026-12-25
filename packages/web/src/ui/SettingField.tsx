@@ -56,6 +56,7 @@ import {
   type ConfigRow,
 } from './config.js';
 import { DanglingRefs, useDangling } from './dangling.js';
+import { INTAKE_THEN, INTAKE_WHO, intakeCatchAll, intakeOnly, intakeThen, type IntakeThen } from './intakeRules.js';
 import { ErrorLine, Pill } from './kit.js';
 import { PROVENANCE_WORD, ProvenanceBadge, resetTitle, showsSource } from './Provenance.js';
 import { GlossaryText, hasGlossaryTerm } from './Glossary.js';
@@ -1366,36 +1367,6 @@ function timezones(): string[] {
   }
 }
 
-/** Who files the issue, as the start of a rule's sentence. */
-const INTAKE_WHO: Record<IssueTrustLevel, string> = {
-  owner: 'The repo owner',
-  collaborator: 'Collaborators',
-  contributor: 'Past contributors',
-  anyone: 'Everyone',
-};
-/** What happens, as its end; `auto` in two: where the task goes is part of the choice. */
-const INTAKE_THEN = {
-  backlog: 'becomes a task at once',
-  ready: 'becomes a ready task',
-  confirm: 'you are asked first',
-  ignore: 'is ignored',
-};
-type IntakeThen = keyof typeof INTAKE_THEN;
-const intakeThen = (r: IssueIntakeRule): IntakeThen => (r.mode === 'auto' ? (r.status ?? 'backlog') : r.mode);
-
-/** The further conditions of a rule, set as JSON only; null = none. */
-function intakeOnly(r: IssueIntakeRule): string | null {
-  const parts = [
-    r.labels?.length ? `with the label ${r.labels.join(' or ')}` : '',
-    r.repos?.length ? `in ${r.repos.join(' or ')}` : '',
-    r.trust === 'contributor' && (r.min_merged_prs ?? 1) > 1 ? `from ${r.min_merged_prs} merged pull requests` : '',
-  ].filter(Boolean);
-  return parts.length ? `Only ${parts.join(', ')}` : null;
-}
-
-/** A rule for everybody without a further condition: the rules after it never match. */
-const intakeCatchAll = (r: IssueIntakeRule) => r.trust === 'anyone' && !intakeOnly(r);
-
 /**
  * `integrations.issue_intake.rules` (VM-2803): one line per rule in words, tried from the top, with a select for who
  * and one for what happens. Labels, repos and the order are JSON, in expert mode behind a link.
@@ -2235,12 +2206,14 @@ export function SettingField({
                 ctx={ctx}
                 disabled={!!row.env_override || saving}
               />
-              {/* A switch has one other state: its old one needs no mention (VM-2814). */}
+              {/* A switch has one other state: its old one needs no mention (VM-2814). A list of rules does not fit a
+                  line: the explanation has it, in words (VM-2803). */}
               {own &&
               !edit &&
               lower &&
               !isOnOff(meta.control) &&
               meta.control.kind !== 'switch' &&
+              meta.control.kind !== 'intake_rules' &&
               showValue(lower.value) !== showValue(row.value) ? (
                 <span
                   className="min-w-0 truncate font-mono text-[11px] text-tx3 line-through max-md:hidden"
@@ -2275,7 +2248,7 @@ export function SettingField({
           {meta.description ? <p className="text-[13px] text-tx">{meta.description}</p> : null}
           <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-0.5 max-md:grid-cols-1">
             <dt className="text-tx3">Default</dt>
-            <dd className="font-mono break-all">{displayValue(row.path, dflt)}</dd>
+            <dd className="font-mono [overflow-wrap:anywhere]">{displayValue(row.path, dflt)}</dd>
             <dt className="text-tx3">Takes effect</dt>
             <dd>{EFFECT[meta.effect]}</dd>
             {meta.example ? (
