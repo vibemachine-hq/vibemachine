@@ -241,7 +241,7 @@ function SessionDivider({ run, projectId }: { run: Run; projectId: string }) {
         <span className="text-tx3">{fullTime(run.ended_at)}</span>
         {summary.data && project.data ? (
           <Link
-            className="text-ac hover:underline"
+            className="text-blue hover:underline"
             to={`/projects/${project.data.slug}/memory?entry=${summary.data.id}`}
           >
             Summary

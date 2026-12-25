@@ -762,7 +762,7 @@ export function DrawerBody({
           href={task.external_url}
           target="_blank"
           rel="noreferrer noopener"
-          className="min-w-0 break-all text-ac hover:underline"
+          className="min-w-0 break-all text-blue hover:underline"
         >
           {task.external_url}
         </a>

@@ -229,7 +229,7 @@ export function DataTable({
         </table>
       </ScrollX>
       {rows.length > TABLE_ROWS ? (
-        <button type="button" className="mt-1 text-[12px] text-ac hover:underline" onClick={() => setAll(!all)}>
+        <button type="button" className="mt-1 text-[12px] text-blue hover:underline" onClick={() => setAll(!all)}>
           {all ? 'Show fewer' : `Show all ${rows.length} rows`}
         </button>
       ) : null}

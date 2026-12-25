@@ -190,7 +190,7 @@ export function PromptBuilder({
             <Card>
               <p className="px-4 py-3 text-[13px] text-tx2" data-testid="dev-options-note">
                 {`${mode[0]!.toUpperCase()}${mode.slice(1)} tasks run in dev runs: the dev options and the dev rules apply. Write paths and tasks per run are `}
-                <Link className="text-ac hover:underline" to={taskTypesHref(mode)}>
+                <Link className="text-blue hover:underline" to={taskTypesHref(mode)}>
                   Task types
                 </Link>
                 {' settings.'}
@@ -219,7 +219,7 @@ export function PromptBuilder({
             <CardHeader title="Rules" />
             <p className="px-4 py-3 text-[13px] text-tx2" data-testid="rules-link">
               {'Run instructions in plain words (for every run and per mode) are versioned on the '}
-              <Link className="text-ac hover:underline" to={rulesHref}>
+              <Link className="text-blue hover:underline" to={rulesHref}>
                 Rules
               </Link>
               {' page; the preview shows each rule block with its source and version.'}
@@ -285,7 +285,7 @@ export function PromptBuilder({
                         </span>
                         {b.rule ? (
                           <Link
-                            className="shrink-0 text-[11px] text-ac hover:underline"
+                            className="shrink-0 text-[11px] text-blue hover:underline"
                             to={b.rule.scope === 'global' ? '/settings/rules' : rulesHref}
                             aria-label={`Edit the ${b.rule.scope} rules ${b.rule.name}`}
                           >
@@ -320,7 +320,7 @@ export function PromptBuilder({
                       {'Added after the harness from the role’s permissions as they are now; each run fixes them at ' +
                         'its start. Change them in '}
                       <Link
-                        className="text-ac hover:underline"
+                        className="text-blue hover:underline"
                         to={
                           project ? `/projects/${project.slug}/settings?section=permissions` : '/settings/permissions'
                         }
