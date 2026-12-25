@@ -288,7 +288,13 @@ describe('inbox screen (task 67)', () => {
   });
 
   it('empty open inbox says agents need nothing; loading state while nothing is cached', () => {
-    expect(render('/inbox', [])).toContain('Agents need nothing from you right now');
+    const empty = render('/inbox', []);
+    expect(empty).toContain('Agents need nothing from you right now');
+    // Nothing to count, sort or filter (VM-2742); the status leads to the answered and archived items.
+    for (const gone of ['data-testid="count-needs"', 'aria-label="Show"', 'aria-label="Project"', 'aria-label="Sort"'])
+      expect(empty).not.toContain(gone);
+    expect(empty).toContain('aria-label="Status"');
+    expect(render('/inbox?view=needs', [])).toContain('aria-label="Show"');
     expect(render('/inbox', null)).toContain('Loading the inbox');
     const filtered = renderToString(
       <QueryClientProvider

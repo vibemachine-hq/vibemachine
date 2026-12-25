@@ -39,7 +39,7 @@ const SPEC: Record<
     value: (v) => v.growth_mb_per_day,
     title: (value, limit) => `Database grows ${value} per day (over ${limit})`,
     fmt: (n) => `${round(n)} MiB`,
-    hint: 'Settings → About → Database lists the biggest tables and the ones no retention setting bounds.',
+    hint: 'Settings → Diagnostics → Database statistics (expert mode) lists the biggest tables and the ones no retention setting bounds.',
   },
   wal: {
     setting: 'wal_mb',
@@ -53,14 +53,14 @@ const SPEC: Record<
     value: (v) => v.write_p95_ms,
     title: (value, limit) => `Database writes are slow: p95 ${value} (over ${limit})`,
     fmt: (n) => `${round(n)} ms`,
-    hint: 'Settings → About → Database shows the slowest statements; a slow disk or a busy node on the same disk is likely.',
+    hint: 'Settings → Diagnostics → Database statistics (expert mode) shows the slowest statements; a slow disk or a busy node on the same disk is likely.',
   },
   lock_failures: {
     setting: 'lock_failures',
     value: (v) => v.lock_failures,
     title: (value, limit) => `Database lock failures: ${value} per minute (over ${limit})`,
     fmt: (n) => `${round(n)}`,
-    hint: 'Writes failed because the database was busy (SQLITE_BUSY); Settings → About → Database shows the slowest statements.',
+    hint: 'Writes failed because the database was busy (SQLITE_BUSY); Settings → Diagnostics → Database statistics (expert mode) shows the slowest statements.',
   },
 };
 

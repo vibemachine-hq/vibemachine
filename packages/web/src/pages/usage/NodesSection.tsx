@@ -191,8 +191,9 @@ function Chart({
           {value}
         </span>
       </div>
-      <div className="relative">
-        <span className="pointer-events-none absolute top-0 right-0 font-mono text-[10px] text-tx3">{scale}</span>
+      {/* Above the plot: inside it the line runs through it (VM-2790). */}
+      <div className="py-0.5 text-right font-mono text-[10px] leading-none text-tx3">{scale}</div>
+      <div>
         <svg
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"

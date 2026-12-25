@@ -94,33 +94,41 @@ function PipelineList({ project, base }: { project: Project | null; base: string
   // On a project's page its pipelines are its own: no lookup in the project list needed.
   const projectOf = (id: string | null) =>
     id ? (project?.id === id ? project : projects.data?.find((p) => p.id === id)) : undefined;
+  // One primary per view: the global page's; on the Automation tab every add button is secondary (VM-1445).
+  const add = (
+    <Button
+      kind={project ? 'secondary' : 'primary'}
+      onClick={() => navigate(`${base}/${NEW_SEGMENT}`)}
+      label="New pipeline"
+    >
+      <Plus size={14} aria-hidden="true" />
+      <span>Pipeline</span>
+    </Button>
+  );
+  const none = list.data?.length === 0;
+  const about =
+    'A pipeline runs commands on a node, a server or an integration when something happens — a merge, a finished task, a closed milestone, a tag, a schedule — or when you press Run.';
   return (
     <AutomationSection
       id="Pipelines"
       title="Pipelines"
-      count={list.data ? items.length : undefined}
+      count={items.length || undefined}
       empty={
-        !list.data || items.length > 0 ? undefined : (
-          <span>
-            No pipelines yet. A pipeline runs commands on a node, a server or an integration when something happens — a
-            merge, a finished task, a closed milestone, a tag, a schedule — or when you press Run.{' '}
-            {project
-              ? 'Ask the controller to plan one with you, or add one here.'
-              : 'Global pipelines have no repos; project pipelines live on their project’s page.'}
-          </span>
-        )
+        none && project ? (
+          <>
+            <span>{`No pipelines yet. ${about} Ask the controller to plan one with you, or add one here.`}</span>
+            {add}
+          </>
+        ) : undefined
       }
-      actions={
-        // One primary per view: the global page's; on the Automation tab every add button is secondary (VM-1445).
-        <Button
-          kind={project ? 'secondary' : 'primary'}
-          onClick={() => navigate(`${base}/${NEW_SEGMENT}`)}
-          label="New pipeline"
-        >
-          <Plus size={14} aria-hidden="true" />
-          <span>Pipeline</span>
-        </Button>
+      page={
+        none && !project ? (
+          <EmptyState title="No pipelines yet" action={add}>
+            {`${about} Global pipelines have no repos; project pipelines live on their project’s page.`}
+          </EmptyState>
+        ) : undefined
       }
+      actions={none ? undefined : add}
     >
       <QueryRefreshError what="the pipelines" q={list} />
       {list.error && !list.data ? (

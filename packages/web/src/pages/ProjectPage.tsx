@@ -471,7 +471,10 @@ function BoardTab({ project }: { project: Project }) {
     return <MilestonesPage project={project} viewSwitch={<BoardViewSwitch view={view} fill />} />;
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <BoardViewSwitch view={view} />
+      {/* In a row of its own, so the phone's button keeps its width. */}
+      <div className="flex">
+        <BoardViewSwitch view={view} />
+      </div>
       <LanesTab project={project} />
       <ClosedLanes project={project} />
     </div>

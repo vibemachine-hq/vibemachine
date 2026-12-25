@@ -186,3 +186,43 @@ describe('runs table fit (VM-2757)', () => {
     expect(tableFit(narrow, 1002, 1002)).toEqual(full);
   });
 });
+
+describe('no run yet (VM-2742)', () => {
+  const blank = (over: Partial<Project>, board: Partial<Task>[], location = '/projects/shop/runs') =>
+    renderBothModes(<RunsPage project={{ ...project, ...over } as Project} />, {
+      location,
+      seed: (c) => {
+        for (const group of ['all', 'failed'] as const)
+          c.setQueryData(runsListKey(P, { group, mode: null }), {
+            pages: [{ items: [], next_cursor: null }],
+            pageParams: [undefined],
+          });
+        c.setQueryData(boardKey(P), board);
+        c.setQueryData(['nodes', 'list'], [{ id: 'N1', name: 'pi' }]);
+        c.setQueryData(['accounts', 'list'], [{ id: 'A1', name: 'claude' }]);
+      },
+    }).expert;
+
+  it('only the message with Run now: no filters, count or statistics', () => {
+    const html = blank({}, [{ ...tasks[0]!, status: 'ready' }]);
+    expect(html).toContain('No runs yet');
+    expect(html).toMatch(/<button[^>]*>.*Run now<\/button>/);
+    for (const gone of ['aria-label="Status"', 'aria-label="Mode"', '0 runs', 'data-testid="cycle-metrics"'])
+      expect(html).not.toContain(gone);
+  });
+
+  it('while nothing can start it offers what is missing; a finished project offers nothing', () => {
+    const html = blank({}, []);
+    expect(html).toContain('Nothing can start yet: no task yet');
+    expect(html).toMatch(/<\/svg>(?: |<!-- -->)*Task<\/button>/);
+    expect(html).not.toContain('Run now</button>');
+    expect(blank({ status: 'done' }, [])).not.toContain('<button');
+    expect(blank({ kind: 'workshop' }, [])).toContain('Open the chat');
+  });
+
+  it('a filter keeps the filters', () => {
+    const html = blank({}, [], '/projects/shop/runs?status=failed');
+    expect(html).toContain('No runs match');
+    expect(html).toContain('aria-label="Status"');
+  });
+});

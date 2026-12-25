@@ -278,10 +278,22 @@ export function LanesChip({ open, maxLanes, hint = false }: { open: number; maxL
 }
 
 /** + Lane (VM-2750): off when every lane is in use, and its tooltip says why. */
-export function AddLaneButton({ open, maxLanes, onClick }: { open: number; maxLanes: MaxLanes; onClick: () => void }) {
+export function AddLaneButton({
+  open,
+  maxLanes,
+  onClick,
+  kind = 'secondary',
+}: {
+  open: number;
+  maxLanes: MaxLanes;
+  onClick: () => void;
+  /** `primary` in the empty state of Board › Lanes (VM-2742). */
+  kind?: 'primary' | 'secondary';
+}) {
   const full = typeof maxLanes === 'number' && open >= maxLanes;
   return (
     <Button
+      kind={kind}
       onClick={onClick}
       disabled={full}
       title={

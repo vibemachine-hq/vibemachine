@@ -545,23 +545,30 @@ export function errorWithoutData(q: { data: unknown; error: unknown }): unknown 
   return q.data === undefined ? q.error : null;
 }
 
-/** Centered empty state of a whole page. */
+/**
+ * The empty state of a whole page or tab: what will appear here and, in `action`, the button that adds the first item
+ * (VM-2742: the toolbar then has neither that button nor search, filters and counters). An empty section inside a page
+ * is one grey {@link Note} in the section's card instead.
+ */
 export function EmptyState({
   title,
   children,
+  action,
   wide = false,
 }: {
   title: string;
   children?: ReactNode;
+  action?: ReactNode;
   /** Full width of the page column, between full-width cards (VM-703: the empty Nodes page). */
   wide?: boolean;
 }) {
   return (
     <section
-      className={`rounded-lg border border-dashed border-bd bg-s1 p-6 text-center ${wide ? 'w-full' : 'mx-auto mt-10 max-w-[520px] max-md:mt-4'}`}
+      className={`rounded-lg border border-dashed border-bd bg-s1 p-6 text-center ${wide ? 'w-full' : 'mx-auto mt-10 w-full max-w-[520px] max-md:mt-4'}`}
     >
       <h2 className="mb-1.5 text-[16px] font-[650]">{title}</h2>
       {children ? <div className="text-tx2">{children}</div> : null}
+      {action ? <div className="mt-4 flex flex-wrap justify-center gap-2">{action}</div> : null}
     </section>
   );
 }

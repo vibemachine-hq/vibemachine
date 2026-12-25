@@ -23,7 +23,7 @@ import type {
   SecretInput,
 } from '@vibem/shared';
 import { INTEGRATION_EVENT_MODES, POLLED_PROVIDERS, type IntegrationEventMode } from '@vibem/shared';
-import { Pencil, PlugZap, Trash2 } from 'lucide-react';
+import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useActiveInView } from '../../ui/scroll.js';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
@@ -194,11 +194,13 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
     staleTime: 5 * 60_000,
   });
   const choices = providerChoices(tab.kind, providers.data);
+  // Nothing on the tab yet (VM-2742): its text and its button are in the message, not above it.
+  const blank = !panel && q.data !== undefined && !q.error && shown.length === 0;
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <IntegrationTabs tab={tab} counts={q.data ? counts : null} />
       {/* The MCP catalog brings the same header with its own menu and first step (VM-1087, VM-2784). */}
-      {tab.path === 'mcp' ? null : <AddHeader text={tab.blurb} label={tab.addLabel} onAdd={add} />}
+      {tab.path === 'mcp' || blank ? null : <AddHeader text={tab.blurb} label={tab.addLabel} onAdd={add} />}
       <PageReads what="the integrations" keys={readsOf(tab.path)}>
         {panel ? <LegacyPanel tab={tab.path} onAdd={() => setEditing({ entry: null })} /> : null}
         {q.error ? (
@@ -207,8 +209,15 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
           <Note>Loading…</Note>
         ) : shown.length === 0 ? (
           panel ? null : (
-            <EmptyState title={`No ${tab.label.toLowerCase()} integrations yet`} wide>
-              {`Add one to connect VibeMachine to a ${tab.label.toLowerCase()} service.`}
+            <EmptyState
+              title={tab.emptyTitle ?? 'Nothing here yet'}
+              action={
+                <Button kind="primary" onClick={add}>
+                  <Plus size={14} aria-hidden="true" /> {tab.addLabel}
+                </Button>
+              }
+            >
+              {tab.blurb}
             </EmptyState>
           )
         ) : (
