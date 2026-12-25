@@ -74,8 +74,8 @@ export interface RegisterDeps {
  * response is not stored either (`redact.ts` uses the same shape).
  */
 const OWN_TOKEN = /vbm_[A-Za-z0-9_-]{16,}/;
-/** Operations allowed on a trashed project (task 452). */
-const TRASH_OPS = new Set<string>(['restoreProject', 'purgeProject', 'deleteProject']);
+/** Operations allowed on a trashed project (task 452); a pipeline run that still runs there can be stopped (VM-3053). */
+const TRASH_OPS = new Set<string>(['restoreProject', 'purgeProject', 'deleteProject', 'cancelPipelineRun']);
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,255}$/;
 /** Keys being executed right now (per repository instance): a concurrent duplicate gets 409. */
 const inflight = new WeakMap<object, Set<string>>();
@@ -282,7 +282,7 @@ export function registerRoute<R extends RouteDef>(
         return idem.replay.response;
       }
       const t = lazyTarget();
-      // A project in the trash (task 452) is frozen: only reads, restore and purge.
+      // A project in the trash (task 452) is frozen: only reads, restore, purge and stopping a pipeline run.
       // Inbox items stay closable (task VM-677): the owner must be able to answer, resolve and mute them.
       if (
         t.kind === 'project' &&

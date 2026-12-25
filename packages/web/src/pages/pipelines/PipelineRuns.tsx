@@ -182,7 +182,8 @@ export function PipelineRunView({
       (await api.ops.getPipeline({ params: { id: name }, query: scope ? { project: scope } : {} })) as Pipeline,
     enabled: q.data !== undefined,
   });
-  // The trash is read-only (VM-3048): a run there is a record. The global page has only the project's id.
+  // The trash is read-only (VM-3048): a run there is a record, but one that still runs can be cancelled
+  // (VM-3053). The global page has only the project's id.
   const trash = useTrash(project === null && scope !== null);
   const trashed = project ? inTrash(project) : (trash.data ?? []).some((p) => p.id === scope);
   const [rerunFrom, setRerunFrom] = useState<string | null>(null);
@@ -260,7 +261,7 @@ export function PipelineRunView({
         <h2 className="font-mono text-[15px] font-semibold">run {run.id.slice(-8).toLowerCase()}</h2>
         <RunStatus status={run.status} />
         <span className="ml-auto flex flex-wrap gap-2 max-md:ml-0">
-          {active && !trashed ? (
+          {active ? (
             <Button kind="danger" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
               <Square size={12} aria-hidden="true" /> Cancel
             </Button>

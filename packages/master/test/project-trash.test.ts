@@ -4,10 +4,10 @@
  * the node purge hook) and the DB rows, while an external remote is only unlinked; controllers get 403; the plan lists
  * exactly what goes.
  */
-import type { ActivityEvent, DeletionPlan, Job, Project, Task } from '@vibem/shared';
+import type { ActivityEvent, DeletionPlan, Job, Pipeline, PipelineRunDetail, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -127,6 +127,34 @@ describe('delete project with trash (task 452)', () => {
       (e) => e.type,
     );
     expect(types).toEqual(expect.arrayContaining(['project.deleted', 'project.restored']));
+  });
+
+  it('a pipeline run that still runs can be cancelled in the trash; nothing starts there (VM-3053)', async () => {
+    const p = await setup();
+    const yaml = `
+name: deploy
+triggers: [{type: manual}]
+steps:
+  - {name: check, target: {http: {url: 'http://127.0.0.1:1/'}}, retries: 10, retry_delay_seconds: 3600}
+  - {name: ship, target: {http: {url: 'http://127.0.0.1:1/ship'}}}`;
+    const made = await call<Pipeline>('POST', '/pipelines', { project: 'shop', yaml });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const { id } = (await call<PipelineRunDetail>('POST', `/pipelines/${made.body.id}/run`, {})).body;
+    const read = async () => (await call<PipelineRunDetail>('GET', `/pipeline-runs/${id}`)).body;
+    // The first attempt failed: the run waits an hour for the next one.
+    await vi.waitFor(async () => expect((await read()).steps[0]).toMatchObject({ status: 'running', attempts: 1 }));
+    expect((await call('DELETE', '/projects/shop', { confirm: 'shop' })).status).toBe(200);
+    expect((await read()).status).toBe('running');
+
+    const cancelled = await call('POST', `/pipeline-runs/${id}/cancel`);
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+    await vi.waitFor(async () => expect((await read()).status).toBe('cancelled'));
+    expect((await read()).steps.map((s) => s.status)).toEqual(['cancelled', 'cancelled']);
+    expect(mdb.repos.projects.get(p.id)?.status).toBe('deleted');
+    for (const url of [`/pipeline-runs/${id}/rerun`, `/pipelines/${made.body.id}/run`]) {
+      const refused = await call('POST', url, {});
+      expect([refused.status, refused.body.error.details?.reason], url).toEqual([409, 'project_deleted']);
+    }
   });
 
   it('purges after the retention: provider repo deleted unless kept, external remote untouched, rows gone', async () => {
