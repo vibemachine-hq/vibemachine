@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { copyText } from './clipboard.js';
+import { copyText, readClipboard } from './clipboard.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -58,5 +58,25 @@ describe('copyText (task 339)', () => {
     expect(created[0]).toMatchObject({ value: 'abc', removed: true });
     // The focus is back where it was (VM-2609).
     expect(before.focus).toHaveBeenCalled();
+  });
+});
+
+describe('readClipboard (VM-2999)', () => {
+  const read = (readText: () => Promise<string>) => {
+    vi.stubGlobal('navigator', { clipboard: { readText } });
+    return readClipboard();
+  };
+
+  it('gives the text, or says why there is none', async () => {
+    expect(await read(() => Promise.resolve('ls\n'))).toEqual({ text: 'ls\n' });
+    expect(await read(() => Promise.resolve(''))).toEqual({ why: 'The clipboard holds no text.' });
+    expect(await read(() => Promise.reject(new Error('NotAllowedError')))).toEqual({
+      why: 'The browser did not let this page read the clipboard.',
+    });
+  });
+
+  it('names HTTPS on an origin without the Clipboard API', async () => {
+    vi.stubGlobal('navigator', {});
+    expect(await readClipboard()).toEqual({ why: 'The browser lets a page read the clipboard only over HTTPS.' });
   });
 });

@@ -38,6 +38,22 @@ export async function copyText(text: string, fieldId?: string): Promise<boolean>
 }
 
 /**
+ * The clipboard's text, or in a sentence why it cannot be had (VM-2999): plain-HTTP origins have no
+ * `navigator.clipboard`, the browser or the person may refuse it, and it may hold no text.
+ */
+export async function readClipboard(): Promise<{ text: string } | { why: string }> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+    return { why: 'The browser lets a page read the clipboard only over HTTPS.' };
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    return text ? { text } : { why: 'The clipboard holds no text.' };
+  } catch {
+    return { why: 'The browser did not let this page read the clipboard.' };
+  }
+}
+
+/**
  * "Copied" feedback that resets by itself after `ms` (task 347): `[copied, copy, reset]` — `copy(text, fieldId?)`
  * copies and flags success; call `reset()` when the copied content changes (e.g. after a key rotation).
  */
