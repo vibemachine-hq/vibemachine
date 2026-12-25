@@ -31,6 +31,7 @@ import {
   PROVIDER_NAMES,
 } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
+import { capitalFirst } from '../../lib/capitalFirst.js';
 
 export interface IntegrationTab {
   /** URL segment: `/integrations/<path>`. */
@@ -315,7 +316,7 @@ export function runTokensProblem(i: Pick<Integration, 'run_tokens' | 'provider'>
     i.provider === 'github'
       ? ' Add the GitHub App id and its private key with Edit on this integration.'
       : ' Complete the setup with Edit on this integration.';
-  return `${i.run_tokens.problem.charAt(0).toUpperCase()}${i.run_tokens.problem.slice(1)}.${fix}`;
+  return `${capitalFirst(i.run_tokens.problem)}.${fix}`;
 }
 
 /** One further secret of the dialog (VM-1210): `GET /integration-providers` `extra_secret_fields`. */
@@ -1211,7 +1212,7 @@ export function pollSettings(
 
 /** A status line as a sentence (VM-1250): adapters word failures in lower case ('the registry is unreachable …'). */
 export function sentence(text: string): string {
-  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text;
+  return capitalFirst(text);
 }
 
 /** The Test just pressed: its result (or why the request failed) and what the integration was when it was pressed. */
