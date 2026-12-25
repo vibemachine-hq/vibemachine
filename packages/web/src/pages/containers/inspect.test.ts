@@ -114,9 +114,17 @@ describe('shapes a name does not give away (VM-3026)', () => {
     // Long enough that time growing with the square of the length takes far more than the limit (20 s and more),
     // and time growing with the length a small part of it, also on a busy node.
     const started = performance.now();
-    for (const part of ['a', 'a=', 'a =', 'webhook=', '= ', 'a-', '-a'])
+    for (const part of ['a', 'a=', 'a =', 'webhook=', '= ', 'a-', '-a', 'https://', 'https://a/'])
       maskText(part.repeat(Math.ceil(200_000 / part.length)));
+    maskText(`https://${'hooks.'.repeat(33_000)}`);
     expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  it('a webhook URL behind or inside another URL (VM-3064)', () => {
+    // secret-scan: allow (fake)
+    const hidden = `https://b.example.com/webhook/${HIDDEN}`;
+    for (const before of ['https://a.example.com/x ', 'https://a.example.com/?to=', 'https://https://'])
+      expect(maskText(`${before}https://b.example.com/webhook/madeup?x=1`)).toBe(`${before}${hidden}`);
   });
 
   it('what only looks like them stays', () => {

@@ -29,10 +29,16 @@ export function secretName(name: string): boolean {
 const shapes = new Redactor();
 const MORE_SHAPES = /\b(?:github_pat_|glpat-|xox[abprs]-|npm_|AKIA|AIza|[sr]k_(?:live|test)_)[\w-]{8,}/g;
 
-/** URLs whose path is the secret: Slack, Discord, Teams, Zapier and other webhooks. */
-const HOOK_HOST = /(https?:\/\/(?:[\w.-]+\.)?(?:hooks|webhook)\.[\w.-]+(?::\d+)?\/)[^\s"'<>]+/gi;
-/** `/webhook/<key>`; n8n also has `/webhook-test/` and `/webhook-waiting/`. */
-const HOOK_PATH = /(https?:\/\/[^\s"'<>?#]*\/webhooks?(?:-test|-waiting)?\/)[^\s"'<>]+/gi;
+/**
+ * URLs whose path is the secret: Slack, Discord, Teams, Zapier and other webhooks. The name is looked for ahead, once
+ * per URL: `hooks.hooks.…` would else be read again from each one.
+ */
+const HOOK_HOST = /(https?:\/\/(?=(?:[\w.-]+\.)?(?:hooks|webhook)\.[\w.-])[\w.-]+(?::\d+)?\/)[^\s"'<>]+/gi;
+/**
+ * `/webhook/<key>`; n8n also has `/webhook-test/` and `/webhook-waiting/`. Any other URL matches too, without `$1`, so
+ * the search goes on behind it: `https://https://…` would else be read to its end from each one (VM-3064).
+ */
+const HOOK_PATH = /(https?:\/\/[^\s"'<>?#]*\/webhooks?(?:-test|-waiting)?\/)[^\s"'<>]+|https?:\/\/[^\s"'<>?#]*/gi;
 const BOT_PATH = /(https?:\/\/[^\s"'<>/]+\/bot)\d+:[\w-]+/gi;
 
 /** The URL in a variable, label or flag whose name says webhook: its path is the key, the host tells which one it is. */
@@ -94,7 +100,7 @@ function maskShapes(text: string): string {
     .redactString(text)
     .replaceAll(REDACTED, HIDDEN)
     .replace(HOOK_HOST, `$1${HIDDEN}`)
-    .replace(HOOK_PATH, `$1${HIDDEN}`)
+    .replace(HOOK_PATH, (all, url?: string) => (url ? `${url}${HIDDEN}` : all))
     .replace(BOT_PATH, `$1${HIDDEN}`)
     .replace(HASH, HIDDEN)
     .replace(JSON_PAIR, (all, quote: string, name: string, colon: string) =>
