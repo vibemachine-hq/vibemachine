@@ -66,7 +66,7 @@ export const PausePoint = named(
     /** A pending `cycle` point (task VM-945): what the drain still waits for (active runs, merges, tests). */
     waiting: z.array(z.string()).optional(),
   }),
-  'A pause point of a project (task VM-95)',
+  'A pause point of a project',
 );
 export type PausePoint = z.infer<typeof PausePoint>;
 

@@ -61,7 +61,7 @@ export type TaskSource = z.infer<typeof TaskSource>;
 export const TaskRunWait = named(
   'TaskRunWait',
   z.object({ reason: z.string(), since: Timestamp }),
-  'Why the run profile keeps a task waiting (VM-1911)',
+  'Why the run profile keeps a task waiting',
 );
 export type TaskRunWait = z.infer<typeof TaskRunWait>;
 
@@ -287,7 +287,7 @@ export const TaskCosts = named(
     /** Tasks with at least one work run. */
     items: z.array(TaskCost),
   }),
-  'Cost and attempts of the tasks of a project, with the outlier mark (VM-1748)',
+  'Cost and attempts of the tasks of a project, with the outlier mark',
 );
 export type TaskCosts = z.infer<typeof TaskCosts>;
 
@@ -318,7 +318,7 @@ export const TaskPreview = named(
     /** First lines of the description (at most ~240 characters). */
     excerpt: z.string(),
   }),
-  'Task preview for task-key links (task VM-159)',
+  'Task preview for task-key links',
 );
 export type TaskPreview = z.infer<typeof TaskPreview>;
 

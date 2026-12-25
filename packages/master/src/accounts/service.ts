@@ -1467,7 +1467,7 @@ export class AccountService {
         context:
           `${run ? `Run ${run.id} failed to authenticate` : 'A login check (before any run) found the provider refusing'}` +
           ` the ${account.provider} login of ${account.name} on node ${nodeName}: ${reason}\n\nLog in again on that node (device login: \`vibem account login ${account.name} ` +
-          `--node ${nodeName}\`, task 281), then \`vibem account set ${account.name} --state ok --node ${nodeName}\`. ` +
+          `--node ${nodeName}\`), then \`vibem account set ${account.name} --state ok --node ${nodeName}\`. ` +
           'Runs use the account on other nodes meanwhile; none uses it on this node until then.',
         urgency: 'urgent',
         ...(run ? { run_id: run.id } : {}),
@@ -1564,7 +1564,7 @@ export class AccountService {
         (account.secret
           ? `Paste a fresh credential in Accounts › ${account.name} › Re-login (for Claude: \`claude setup-token\`), ` +
             `or \`vibem secret set ${account.secret}\` then \`vibem account set ${account.name} --state ok\`.`
-          : `Log in again on the node (device login; task 215) and then \`vibem account set ${account.name} --state ok\`.`) +
+          : `Log in again on the node (device login) and then \`vibem account set ${account.name} --state ok\`.`) +
         '\n\nNo run uses this account until it is back to ok.',
       urgency: 'urgent',
       ...(run ? { run_id: run.id } : {}),

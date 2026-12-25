@@ -195,7 +195,6 @@ describe('sideRoutes / path guard / harness', () => {
   it('both harnesses carry the rule for code a task asks for: analyse, file dev tasks, hand over (VM-1596)', () => {
     for (const mode of ['research', 'design'] as const) {
       const text = SIDE_MODE_HARNESS[mode]({ writePaths: DEFAULT_CONFIG.task_types[mode].write_paths, maxTasks: 3 });
-      expect(text, mode).toContain('(VM-1596)');
       expect(text, mode).toMatch(/file the implementation as dev tasks/);
       expect(text, mode).toContain('implementation filed as');
       expect(text, mode).toContain('is handed back (you get a steer)');

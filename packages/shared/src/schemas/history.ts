@@ -70,7 +70,7 @@ export const TaskRevertPreview = named(
     /** Fields the write changed that an undo leaves as they are (e.g. a status only a run reaches). */
     kept: z.array(z.string()),
   }),
-  "What undoing the caller's own last write on a task changes (VM-2826)",
+  "What undoing the caller's own last write on a task changes",
 );
 export type TaskRevertPreview = z.infer<typeof TaskRevertPreview>;
 
@@ -98,7 +98,7 @@ export const HistoryActors = named(
       }),
     ),
   }),
-  'Who changed versioned entities in a time range (VM-2645)',
+  'Who changed versioned entities in a time range',
 );
 export type HistoryActors = z.infer<typeof HistoryActors>;
 

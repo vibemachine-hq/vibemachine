@@ -1249,7 +1249,7 @@ export class PipelineRunService {
       let error: string | null = null;
       let skipped: string | null = null;
       if (!target) {
-        error = `no ${kind} target on this master yet (VM-848 and later add them)`;
+        error = `no ${kind} target on this master yet`;
       } else {
         const ac = new AbortController();
         const onRunAbort = () => ac.abort(ex.signal.reason);

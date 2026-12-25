@@ -62,7 +62,7 @@ export const DoctorAction = named(
     /** Only a link to the page where it is fixed. */
     doctorAction('open', { page: z.enum(DOCTOR_PAGES), node_id: z.string().nullable() }),
   ]),
-  'What a client can do about a self-test result (task VM-2820)',
+  'What a client can do about a self-test result',
 );
 export type DoctorAction = z.infer<typeof DoctorAction>;
 

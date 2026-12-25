@@ -70,7 +70,7 @@ export const ProjectTemplateBundle = named(
       /** Removed with environments (VM-991): only an empty list is accepted (old bundles carry `[]`). */
       environments: z
         .array(z.unknown())
-        .max(0, 'environments were removed (VM-991): add pipelines to the project instead')
+        .max(0, 'environments were removed: add pipelines to the project instead')
         .optional(),
       milestones: z.array(TemplateMilestone).max(50).default([]),
       skills: z.array(TemplateSkill).max(30).default([]),

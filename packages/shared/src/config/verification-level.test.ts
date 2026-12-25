@@ -97,9 +97,9 @@ describe('verification keys to the nearest level, once per stored layer (VM-1756
       prompt_builder: { dev: { subagents: 2 }, test: { may_write_tests: true } },
     });
     expect(r.changes.map((c) => c.note)).toEqual([
-      '`prompt_builder.dev.verification` minimal → `verification.level` quick (its preset sets the same, VM-1756)',
-      '`prompt_builder.dev.ui_checks` off → `verification.level` quick (its preset sets the same, VM-1756)',
-      '`prompt_builder.test.verification` queue → `verification.level` quick (its preset sets the same, VM-1756)',
+      '`prompt_builder.dev.verification` minimal → `verification.level` quick (its preset sets the same)',
+      '`prompt_builder.dev.ui_checks` off → `verification.level` quick (its preset sets the same)',
+      '`prompt_builder.test.verification` queue → `verification.level` quick (its preset sets the same)',
       '`prompt_builder.test.may_write_tests` true (the value it had) set as an exception of `verification.level` quick',
     ]);
     // Same effective values before and after.

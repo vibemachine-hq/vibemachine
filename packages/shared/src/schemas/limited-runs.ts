@@ -34,6 +34,6 @@ export const LimitedRuns = named(
     /** Per account the run used (null = none stamped), most limited first; absent in a per-account report. */
     by_account: z.array(LimitedRunsCounts.extend({ account_id: z.string().nullable() })).optional(),
   }),
-  'Work runs that ended limited and the time kept sessions waited on a usage limit (task VM-1811)',
+  'Work runs that ended limited and the time kept sessions waited on a usage limit',
 );
 export type LimitedRuns = z.infer<typeof LimitedRuns>;

@@ -119,7 +119,7 @@ describe('hostUnitArgs', () => {
     expect(full).not.toContain('NoNewPrivileges=yes');
     expect(hostUnitArgs({ ...base, user: '1000:1000' }, { files: [], envFile: null })).toContain('NoNewPrivileges=yes');
     expect(sudoersDropIn('01RUN', '1000')).toBe(
-      '# VibeMachine: full machine access of run 01RUN (task VM-36); removed when the run ends.\n' +
+      '# VibeMachine: full machine access of run 01RUN; removed when the run ends.\n' +
         '#1000 ALL=(ALL:ALL) NOPASSWD: ALL\n',
     );
     expect(sudoersDropIn('01RUN', 'vibem')).toContain('\nvibem ALL=(ALL:ALL) NOPASSWD: ALL\n');

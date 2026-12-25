@@ -62,7 +62,7 @@ of your session (show, exec, plan, step, join, finish); every command runs as ro
    removes the probe — the session's commands stop working then.
 
 ## Foreign-architecture test containers (QEMU binfmt)
-Default on for every node (task VM-509): runs test \`--platform linux/amd64|arm64\` containers under QEMU user
+Default on for every node: runs test \`--platform linux/amd64|arm64\` containers under QEMU user
 emulation. Propose it as its own step, titled "Foreign-architecture test containers (QEMU binfmt)", after the
 container runtime; the owner drops it by rejecting the plan with a note. No danger (a distribution package, no
 kernel module, no reboot). Production, run and node images stay native: this is for test containers only, and the

@@ -65,10 +65,10 @@ export function migrateVerificationLevel(db: MasterDatabase, now: () => number =
       notes.push(`\`${key}\` ${String(was)} (the value it had) set as an exception of this project`);
     }
     if (!notes.length) continue;
-    repos.projects.update(p.id, { config_overrides: doc as ConfigOverrides }, 'verification level (VM-1756)');
+    repos.projects.update(p.id, { config_overrides: doc as ConfigOverrides }, 'verification level');
     report.moved.push({ layer: `project ${p.name}`, level: levelOf(doc) || 'no level of its own', notes });
   }
-  if (global.changes.length) repos.config.put(global.doc as ConfigOverrides, 'verification level (VM-1756)');
+  if (global.changes.length) repos.config.put(global.doc as ConfigOverrides, 'verification level');
   if (report.moved.length === 0) return report;
   const item = repos.inbox.create({
     project_id: null,
@@ -78,7 +78,7 @@ export function migrateVerificationLevel(db: MasterDatabase, now: () => number =
     title: `Verification settings became a verification level (${report.moved.length} layer${report.moved.length === 1 ? '' : 's'})`,
     context: [
       'How strictly work is checked is one setting now, the verification level (quick, standard or thorough; ' +
-        'Settings › Work cycle, VM-1756). Each layer below got the level nearest to its verification settings; what ' +
+        'Settings › Work cycle). Each layer below got the level nearest to its verification settings; what ' +
         'the level does not cover stays as an exception. Runs check the same as before.',
       '',
       ...report.moved.flatMap((m) => [`- ${m.layer}: ${m.level}`, ...m.notes.map((n) => `  - ${n}`)]),

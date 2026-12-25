@@ -1927,7 +1927,7 @@ export const GuardDecideResult = named(
     from: z.int(),
     to: z.int().nullable(),
   }),
-  'A decision on a run paused at a guard (VM-1763)',
+  'A decision on a run paused at a guard',
 );
 export type GuardDecideResult = z.infer<typeof GuardDecideResult>;
 
@@ -1945,6 +1945,6 @@ export type GuardRaiseBody = z.input<typeof GuardRaiseBody>;
 export const GuardRaiseResult = named(
   'GuardRaiseResult',
   z.object({ run_id: z.string(), key: z.literal('tasks_created'), from: z.int(), to: z.int() }),
-  'A run raised its own guard (VM-445)',
+  'A run raised its own guard',
 );
 export type GuardRaiseResult = z.infer<typeof GuardRaiseResult>;

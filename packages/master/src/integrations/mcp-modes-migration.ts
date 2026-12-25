@@ -59,7 +59,7 @@ export function migrateMcpModes(db: MasterDatabase, now: () => number = Date.now
     blocking: false,
     title: `MCP for agents: research and design became dev on ${n} integration${n === 1 ? '' : 's'}`,
     context: [
-      'Research and design tasks run as dev runs now (VM-1839), so the "MCP for agents" run modes research and ' +
+      'Research and design tasks run as dev runs now, so the "MCP for agents" run modes research and ' +
         'design no longer exist. These integrations listed them; their servers now reach dev runs instead:',
       '',
       ...describe,

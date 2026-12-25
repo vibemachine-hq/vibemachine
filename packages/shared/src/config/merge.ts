@@ -108,7 +108,7 @@ function shown(value: unknown): string {
   return JSON.stringify(value);
 }
 
-const REMOVED_WHY = 'Gemini and OpenRouter were removed from VibeMachine (VM-1726)';
+const REMOVED_WHY = 'Gemini and OpenRouter were removed from VibeMachine';
 
 /**
  * The work modes whose run timings are derived from `max_run_minutes` (VM-1601). The research and design profiles go
@@ -135,7 +135,7 @@ const DROPPED: readonly {
       path: ['controllers', key],
       use: `permissions_presets.${sw}`,
       why: () =>
-        `the danger switch is a permission preset now: \`vibem config danger on ${sw}\` or Settings › Danger zone (VM-1929)`,
+        `the danger switch is a permission preset now: \`vibem config danger on ${sw}\` or Settings › Danger zone`,
     })),
   ),
   {
@@ -178,7 +178,7 @@ const DROPPED: readonly {
   { path: ['failures', 'diagnoses_per_hour'], use: null, why: () => `now fixed at ${DIAGNOSES_PER_HOUR}` },
   // Retired before (dropped silently until VM-1601): `registry.prebuild_node_images` went with the node image builds
   // (VM-1581), `updates.auto_apply` with the self-update pipeline (VM-1582).
-  { path: ['registry', 'prebuild_node_images'], use: null, why: () => 'nodes no longer build images (VM-1581)' },
+  { path: ['registry', 'prebuild_node_images'], use: null, why: () => 'nodes no longer build images' },
   // Settings v2 (VM-1695): the registry is the `registry` role's integration row; the master's data migration moved
   // the stored values (kind, URL, namespace, login, secrets) onto the row and set the role before this sweep drops them.
   {
@@ -187,7 +187,7 @@ const DROPPED: readonly {
     why: () => 'the registry is the `registry` role and its integration (Settings › Registry, Integrations › Registry)',
     hideValue: true,
   },
-  { path: ['updates', 'auto_apply'], use: null, why: () => 'the self-update pipeline is gone (VM-1582)' },
+  { path: ['updates', 'auto_apply'], use: null, why: () => 'the self-update pipeline is gone' },
   // VM-1757: the ai role never chose a run's account; the account priority and each account's allowed projects do.
   {
     path: ['integrations', 'roles', 'ai'],
@@ -217,7 +217,7 @@ const DROPPED: readonly {
     path: ['prompt_builder', ...mode, 'extra'],
     use: 'the Rules page (`vibem rules`)',
     why: () =>
-      `run instructions live on the Rules page (\`vibem rules set${mode.length ? ` --mode ${mode[0]}` : ''}\`, VM-1735)`,
+      `run instructions live on the Rules page (\`vibem rules set${mode.length ? ` --mode ${mode[0]}` : ''}\`)`,
   })),
   // VM-1890: research and design tasks run as dev runs (VM-1839/1840) with the dev role; their own roles went.
   ...(['permissions', 'permissions_until'] as const).flatMap((key) =>
@@ -226,13 +226,13 @@ const DROPPED: readonly {
       use: `${key}.dev`,
       why: () =>
         `${role} tasks run as dev runs and use the dev role (\`${key}.dev\`, Settings › Permissions); ` +
-        `set what they need there (VM-1890)`,
+        `set what they need there`,
     })),
   ),
   {
     path: ['integrations', 'smoke_spend_cap_usd'],
     use: null,
-    why: () => 'the paid live smoke checks went with Gemini and OpenRouter (VM-1726)',
+    why: () => 'the paid live smoke checks went with Gemini and OpenRouter',
   },
 ];
 
@@ -535,7 +535,7 @@ export const RETIRED_MODEL_RULES: readonly { rule: Record<string, unknown>; why:
       set: { model: 'claude-sonnet-5-5', effort: 'low' },
       reason: 'chore: cheaper model',
     },
-    why: 'it also caught large chores; size S tasks get the cheaper model (VM-1659, VM-1660)',
+    why: 'it also caught large chores; size S tasks get the cheaper model',
   },
   {
     rule: {
@@ -543,7 +543,7 @@ export const RETIRED_MODEL_RULES: readonly { rule: Record<string, unknown>; why:
       set: { model: 'claude-sonnet-5-5', effort: 'low' },
       reason: '80 % of the daily budget spent: cheaper model',
     },
-    why: 'inert without `budget.daily_usd`; add your own `min_budget_pct` rule where a budget is set (VM-1660)',
+    why: 'inert without `budget.daily_usd`; add your own `min_budget_pct` rule where a budget is set',
   },
   ...(['research', 'design'] as const).map((kind) => ({
     rule: {
@@ -551,7 +551,7 @@ export const RETIRED_MODEL_RULES: readonly { rule: Record<string, unknown>; why:
       set: { model: 'claude-opus-5-5', effort: 'high' },
       reason: `${kind} task: stronger model`,
     },
-    why: `the model table's ${kind} row (\`models.${kind}\`) sets the model of ${kind} tasks (VM-1957)`,
+    why: `the model table's ${kind} row (\`models.${kind}\`) sets the model of ${kind} tasks`,
   })),
 ];
 
@@ -648,14 +648,14 @@ function migrateRemovedProviders(out: Record<string, unknown>, changes: ConfigLa
       const reason = `the model rule "${String(rule.reason)}"`;
       if (isRemovedProvider(set.provider) || isRemovedModel(set.model)) {
         changed = true;
-        drop('model_policy.rules', rule, `${reason} switches to a removed provider (VM-1726)`);
+        drop('model_policy.rules', rule, `${reason} switches to a removed provider`);
         return [];
       }
       if (!Array.isArray(when.providers) || !when.providers.some(isRemovedProvider)) return [rule];
       changed = true;
       const providers = when.providers.filter((p) => !isRemovedProvider(p));
       if (providers.length === 0) {
-        drop('model_policy.rules', rule, `${reason} matched only removed providers (VM-1726)`);
+        drop('model_policy.rules', rule, `${reason} matched only removed providers`);
         return [];
       }
       changes.push({
@@ -812,8 +812,8 @@ function migrateModelTable(out: Record<string, unknown>, changes: ConfigLayerCha
         use: null,
         note:
           value === 'none'
-            ? `\`${key}\` none dropped: with \`limits.on_limit\` fallback every mode now falls back to the other provider's cell of \`models\` (VM-1675)`
-            : `\`${key}\` ${shown(value)} dropped: the limit fallback is the other provider's cell of \`models\` (VM-1675)`,
+            ? `\`${key}\` none dropped: with \`limits.on_limit\` fallback every mode now falls back to the other provider's cell of \`models\``
+            : `\`${key}\` ${shown(value)} dropped: the limit fallback is the other provider's cell of \`models\``,
       });
     }
   }
@@ -829,7 +829,7 @@ function migrateModelTable(out: Record<string, unknown>, changes: ConfigLayerCha
   return next;
 }
 
-const TABLE_WHY = "the model table holds every mode's model and effort, VM-1675";
+const TABLE_WHY = "the model table holds every mode's model and effort";
 
 /**
  * The provider follows the account (VM-1906, owner 2026-12-14): a layer's `modes.<mode>.provider` and
@@ -846,7 +846,7 @@ function migrateModeProviders(out: Record<string, unknown>, changes: ConfigLayer
       use: null,
       note:
         `\`${key}\` ${shown(value)} dropped: the provider of a run is the provider of the account it gets, by ` +
-        'account priority (VM-1906, VM-1728)',
+        'account priority',
     });
   let next = out;
   if (isPlainObject(out.modes) && Object.values(out.modes).some((p) => isPlainObject(p) && 'provider' in p)) {
@@ -878,15 +878,11 @@ export const ACCOUNT_CHOICE_KEYS = ['account_order', 'account_strategy', 'accoun
 
 const ACCOUNT_WHY: Record<(typeof ACCOUNT_CHOICE_KEYS)[number], string> = {
   account_order:
-    "an account's priority (Integrations › AI) picks among the accounts of a provider (VM-1728); set the " +
+    "an account's priority (Integrations › AI) picks among the accounts of a provider; set the " +
     'priorities to keep this order',
-  account_strategy:
-    'a run takes the usable account of the best priority, of several the one with the most headroom (VM-1728)',
-  accounts:
-    "every mode uses its provider's accounts by priority; the model table's other column is the limit fallback " +
-    '(VM-1728)',
-  reserved_accounts:
-    "no account is reserved for a mode any more: every mode uses its provider's accounts by priority (VM-1728)",
+  account_strategy: 'a run takes the usable account of the best priority, of several the one with the most headroom',
+  accounts: "every mode uses its provider's accounts by priority; the model table's other column is the limit fallback",
+  reserved_accounts: "no account is reserved for a mode any more: every mode uses its provider's accounts by priority",
 };
 
 /**
@@ -957,8 +953,8 @@ function migrateRefresh(out: Record<string, unknown>, changes: ConfigLayerChange
       use: 'context_limits.controller.warn',
       note:
         used && set.length > 0
-          ? `\`${from}\` ${shown(v)} → \`${set.join('`, `')}\` (the controllers' context warning, VM-1679)`
-          : `\`${from}\` ${shown(v)} dropped: ${used ? '`context_limits.*.warn` is set in the same layer' : 'superseded by `context_limits.controller.warn` (VM-1679)'}`,
+          ? `\`${from}\` ${shown(v)} → \`${set.join('`, `')}\` (the controllers' context warning)`
+          : `\`${from}\` ${shown(v)} dropped: ${used ? '`context_limits.*.warn` is set in the same layer' : 'superseded by `context_limits.controller.warn`'}`,
     });
   }
   return { ...out, controller, ...(set.length > 0 ? { context_limits: context } : {}) };
@@ -985,8 +981,8 @@ function migrateToolKnobs(out: Record<string, unknown>, changes: ConfigLayerChan
       value: null,
       use: 'tools.agent_policy',
       note:
-        '`tools.agent_policy` null dropped: it meant "follow Agents adding packages", which is now this one setting ' +
-        '(VM-1732); the layer inherits the policy',
+        '`tools.agent_policy` null dropped: it meant "follow Agents adding packages", which is now this one setting; ' +
+        'the layer inherits the policy',
     });
   }
   if (hasPolicy) {
@@ -999,8 +995,8 @@ function migrateToolKnobs(out: Record<string, unknown>, changes: ConfigLayerChan
       value,
       use: 'tools.agent_policy',
       note: own
-        ? `\`packages.agent_policy\` ${shown(value)} dropped: \`tools.agent_policy\` is set in the same layer and wins (one agent policy, VM-1732)`
-        : `\`packages.agent_policy\` ${shown(value)} → \`tools.agent_policy\` (one agent policy for tools and packages, VM-1732)`,
+        ? `\`packages.agent_policy\` ${shown(value)} dropped: \`tools.agent_policy\` is set in the same layer and wins (one agent policy)`
+        : `\`packages.agent_policy\` ${shown(value)} → \`tools.agent_policy\` (one agent policy for tools and packages)`,
     });
   }
   if (hasPins) {
@@ -1025,7 +1021,7 @@ function migrateToolKnobs(out: Record<string, unknown>, changes: ConfigLayerChan
       use: 'tools.pins',
       note:
         `\`packages.pins\` ${shown(value)} → \`tools.pins\` (one pin list: a version pins a tool, a nixpkgs commit a ` +
-        `package, VM-1732)` +
+        `package)` +
         (kept.length ? `; \`tools.pins\` already pinned ${kept.map((k) => `\`${k}\``).join(', ')}, kept` : ''),
     });
   }
@@ -1056,7 +1052,7 @@ function migrateContextUnits(out: Record<string, unknown>, changes: ConfigLayerC
         key: path,
         value: v,
         use: path,
-        note: `\`${path}\` ${shown(v)} → "${shareText(v)}" (a share of the context window, written as one; VM-1730)`,
+        note: `\`${path}\` ${shown(v)} → "${shareText(v)}" (a share of the context window, written as one)`,
       });
       changed = true;
     }
@@ -1109,7 +1105,7 @@ function migrateNotificationTable(out: Record<string, unknown>, changes: ConfigL
         use: 'notifications.routes',
         note:
           `\`notifications.channels\` ${shown(channels)} dropped: a channel is on where the notification table ` +
-          `(\`notifications.routes\`) ticks it (VM-1734)` +
+          `(\`notifications.routes\`) ticks it` +
           (narrowed.length > 0
             ? `; events keep only the channels that were on: ${narrowed.join(', ')}`
             : '; every routed channel was on, the table is unchanged'),
@@ -1119,7 +1115,7 @@ function migrateNotificationTable(out: Record<string, unknown>, changes: ConfigL
         key: 'notifications.channels',
         value: channels,
         use: 'notifications.routes',
-        note: `\`notifications.channels\` ${shown(channels)} dropped: the notification table decides (VM-1734)`,
+        note: `\`notifications.channels\` ${shown(channels)} dropped: the notification table decides`,
       });
     }
   }
@@ -1157,7 +1153,7 @@ function migrateNotificationTable(out: Record<string, unknown>, changes: ConfigL
         use: 'notifications.approvals',
         note:
           `\`notifications.${key}\` ${shown(value)} → \`notifications.approvals\` (one “approvals from this ` +
-          `channel” flag per column of the notification table, VM-1734)${tail}`,
+          `channel” flag per column of the notification table)${tail}`,
       });
     }
   }
@@ -1181,7 +1177,7 @@ function without(doc: Record<string, unknown>, path: readonly string[]): [Record
 /** Research and design became task types of dev runs (VM-1727, VM-1840). */
 const SIDE_KINDS = ['research', 'design'] as const;
 type SideKind = (typeof SIDE_KINDS)[number];
-const SIDE_GONE = 'research and design tasks are dev work (VM-1840)';
+const SIDE_GONE = 'research and design tasks are dev work';
 /** Fields of `modes.<kind>` that keep their meaning as `task_types.<kind>.<field>`. */
 const TYPE_FIELDS: Record<SideKind, readonly string[]> = {
   research: ['write_paths', 'max_tasks'],
@@ -1309,7 +1305,7 @@ function migrateSideModes(out: Record<string, unknown>, changes: ConfigLayerChan
         use: null,
         note:
           `\`${from}.provider\` ${shown(set.provider)} dropped: the provider of a run is the provider of the account ` +
-          'it gets, by account priority (VM-1906, VM-1728)',
+          'it gets, by account priority',
       });
     }
   };
@@ -1434,7 +1430,7 @@ function migrateSideModes(out: Record<string, unknown>, changes: ConfigLayerChan
         use: `models.${kind}`,
         note:
           `the model rule "${String(rule.reason)}" and the copy of the built-in rules after it are undone: the layer ` +
-          'had no model rules of its own, so it inherits them again (VM-2027)',
+          'had no model rules of its own, so it inherits them again',
       });
       toRow(kind, set, `model_policy.rules "${String(rule.reason)}"`);
     }
@@ -1554,7 +1550,7 @@ function verificationLevelOf(out: Record<string, unknown>, changes: ConfigLayerC
         key: k,
         value: set[k],
         use,
-        note: `\`${k}\` ${shown(set[k])} → \`${use}\` ${nearest.level} (its preset sets the same, VM-1756)`,
+        note: `\`${k}\` ${shown(set[k])} → \`${use}\` ${nearest.level} (its preset sets the same)`,
       });
     }
   }
@@ -1616,7 +1612,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
       key: 'updates.channel',
       value: 'main',
       use: 'updates.channel',
-      note: '`updates.channel` main → prerelease (renamed, VM-1360)',
+      note: '`updates.channel` main → prerelease (renamed)',
     });
     out = { ...out, updates: { ...out.updates, channel: 'prerelease' } };
   }

@@ -75,7 +75,7 @@ export function foldNetworkLayer(
         note:
           `${idle.map((m) => `\`network.${m}.allow\``).join(', ')} did nothing (policy full or none) → one list ` +
           `\`network.default.allow\` (${union.length} host${union.length === 1 ? '' : 's'}); it takes effect for ` +
-          'the modes whose policy becomes allowlist (VM-1738)',
+          'the modes whose policy becomes allowlist',
       });
     }
   }
@@ -119,8 +119,8 @@ export function foldNetworkLayer(
             (exceptions.length
               ? ` with ${exceptions.map((m) => `\`network.${m}.${k}\``).join(', ')} as exception${exceptions.length === 1 ? '' : 's'}`
               : ' for every mode') +
-            ' (one value; only modes that differ are listed, VM-1738)'
-          : `\`network.${k}\` is set per mode (VM-1738)`,
+            ' (one value; only modes that differ are listed)'
+          : `\`network.${k}\` is set per mode`,
     });
   }
   if (changes.length === 0) {
@@ -128,7 +128,7 @@ export function foldNetworkLayer(
       key: 'network',
       value: original,
       use: 'network.default',
-      note: '`network` keeps only the modes that differ from `network.default` (VM-1738)',
+      note: '`network` keeps only the modes that differ from `network.default`',
     });
   }
   return { doc: { ...doc, network: next }, changes };

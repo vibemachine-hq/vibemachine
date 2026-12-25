@@ -68,7 +68,7 @@ trap 'rm -rf "$d"' EXIT
 unset VIBEM_PORTAINER_TOKEN
 base="${'$'}{VIBEM_PORTAINER_URL%/}/api"
 ${RECORD_FN}
-# Each call ends within the step (VM-1286): a hanging API must not let the node kill the step unreported.
+# Each call ends within the step: a hanging API must not let the node kill the step unreported.
 api() {
   code="$(curl -sS --max-time "${'$'}{VIBEM_PORTAINER_MAX_TIME:-60}" -o "$d/out" -w '%{http_code}' -X "$1" -H @"$d/h" -H 'Content-Type: application/json' ${'$'}{3:+--data-binary @$3} "$base$2")" || fail "$1 $2: no answer from $VIBEM_PORTAINER_URL"
   case "$code" in 2??) ;; *) fail "$1 $2: HTTP $code: $(head -c 500 "$d/out")";; esac

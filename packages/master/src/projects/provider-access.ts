@@ -89,7 +89,7 @@ function notice(opts: ProviderAccessRepairOptions, project: Project, cleared: Re
       200,
     );
   const context = [
-    `The git provider of ${project.name} does not host these remotes, so its credential is no longer sent to them (VM-1364):`,
+    `The git provider of ${project.name} does not host these remotes, so its credential is no longer sent to them:`,
     ...cleared.map((x) => `- ${x.name}: ${x.remote}`),
     '',
     "Runs get no provider token for them now and merges into them go through the node. If a remote is the provider's " +

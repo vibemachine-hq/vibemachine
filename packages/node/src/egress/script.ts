@@ -55,12 +55,12 @@ function splitHostPort(s, defaultPort) {
 }
 
 // Every socket of the proxy has an error listener before anything is written to it: a client that resets the
-// connection right after a refusal (curl sends its TLS hello, then RST) must never crash the proxy (task 311).
+// connection right after a refusal (curl sends its TLS hello, then RST) must never crash the proxy.
 function quiet(...streams) {
   for (const s of streams) s.on('error', () => s.destroy());
 }
 
-// Tunnels and forwards notice a dead peer (VM-1560): a half-open connection (the master restarted, a NAT entry gone)
+// Tunnels and forwards notice a dead peer: a half-open connection (the master restarted, a NAT entry gone)
 // otherwise stalls the run's git or CLI forever. TCP keepalive ends it within about a minute without cutting
 // connections that are merely idle; an upstream that does not accept within CONNECT_MS is given up.
 const KEEPALIVE_MS = 30000;
@@ -166,7 +166,7 @@ for (const f of forwards) {
 }
 
 // Safety net: a stray socket error is logged, never fatal — a dead proxy would cut the run off its registries, git
-// and the master for the rest of the session (task 311). Listen errors still exit (the node sees the exit).
+// and the master for the rest of the session. Listen errors still exit (the node sees the exit).
 server.on('error', (err) => {
   log({ kind: 'error', where: 'listen', message: String(err && err.message) });
   process.exit(1);
