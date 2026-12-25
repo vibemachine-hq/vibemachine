@@ -47,6 +47,9 @@ function vaultErrors(body: Record<string, unknown> | undefined): string {
 }
 
 const SEGMENT = /^[A-Za-z0-9_.@=+-]+$/;
+const NAMESPACE_HINT =
+  'Only letters, digits, _, . and - are allowed, with / between the parts and none in front, such as admin/team';
+const MOUNT_HINT = 'Only letters, digits and _ . @ = + - are allowed, without /';
 const encodePath = (path: string) =>
   path
     .split('/')
@@ -62,10 +65,10 @@ export class VaultIntegrationAdapter implements IntegrationAdapter {
   readonly settingsSchema = z
     .object({
       namespace: z
-        .string()
-        .regex(/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*\/?$/)
+        .string(NAMESPACE_HINT)
+        .regex(/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*\/?$/, NAMESPACE_HINT)
         .optional(),
-      approle_mount: z.string().regex(SEGMENT).optional(),
+      approle_mount: z.string(MOUNT_HINT).regex(SEGMENT, MOUNT_HINT).optional(),
     })
     .passthrough();
   readonly settingsFields = [

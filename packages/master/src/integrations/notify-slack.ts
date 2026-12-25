@@ -42,6 +42,10 @@ export const SLACK_ACTION_PREFIX = 'vibem_answer_';
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
+const CHANNEL_ID = /^[CDG][A-Z0-9]{6,20}$/;
+const CHANNEL_HINT =
+  'Use the channel id, not its name: C, D or G and then 6 to 20 capital letters and digits, such as C0123ABCDEF';
+
 /** Where a config posts: a webhook URL or a bot channel; an error text otherwise. */
 export type SlackTarget =
   { mode: 'webhook'; url: string } | { mode: 'bot'; token: string; channel: string } | { error: string };
@@ -51,7 +55,7 @@ export function slackTarget(cfg: Pick<IntegrationConfig, 'auth' | 'settings'>): 
   const channel = str(cfg.settings.channel_id);
   if (!secret) return { error: 'Slack is not set up: no webhook URL or bot token set' };
   if (channel) {
-    if (!/^[CDG][A-Z0-9]{6,20}$/.test(channel)) return { error: 'settings.channel_id is not a Slack channel id' };
+    if (!CHANNEL_ID.test(channel)) return { error: 'settings.channel_id is not a Slack channel id' };
     return { mode: 'bot', token: secret, channel };
   }
   if (WEBHOOK_URL.test(secret)) return { mode: 'webhook', url: secret.replace(/\/+$/, '') };
@@ -237,10 +241,7 @@ export class SlackIntegrationAdapter implements IntegrationAdapter {
   readonly needsUrl = false;
   readonly settingsSchema = z
     .object({
-      channel_id: z
-        .string()
-        .regex(/^[CDG][A-Z0-9]{6,20}$/)
-        .optional(),
+      channel_id: z.string(CHANNEL_HINT).regex(CHANNEL_ID, CHANNEL_HINT).optional(),
     })
     .passthrough();
   readonly facets = {

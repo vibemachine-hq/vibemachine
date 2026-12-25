@@ -35,6 +35,8 @@ import {
 } from './smtp-client.js';
 
 const EMAIL = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+$/;
+const FROM_HINT = 'Use one email address without a name, such as vibemachine@example.com';
+const TO_HINT = 'Use email addresses without names, separated by commas, such as me@example.com, team@example.com';
 const MAX_BODY = 20_000;
 const DEFAULT_PORT: Record<SmtpSecurity, number> = { starttls: 587, tls: 465, none: 25 };
 
@@ -202,8 +204,18 @@ export class SmtpIntegrationAdapter implements IntegrationAdapter {
   readonly needsUrl = true;
   readonly settingsSchema = z
     .object({
-      from: z.string().regex(EMAIL).optional(),
-      to: z.union([z.string(), z.array(z.string().regex(EMAIL))]).optional(),
+      from: z.string(FROM_HINT).regex(EMAIL, FROM_HINT).optional(),
+      to: z
+        .union(
+          [
+            z.string().refine((v) => list(v).every((t) => EMAIL.test(t)), TO_HINT),
+            z.array(z.string(TO_HINT).regex(EMAIL, TO_HINT)),
+          ],
+          {
+            error: TO_HINT,
+          },
+        )
+        .optional(),
       security: z.enum(['starttls', 'tls', 'none']).optional(),
       allow_self_signed: z.boolean().optional(),
     })
