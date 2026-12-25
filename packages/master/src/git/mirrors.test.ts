@@ -745,6 +745,85 @@ describe('diverged mirrors (task VM-1561)', () => {
     expect(queued).toEqual([{ repo_id: repo.id, mirror: 'gitea', branch: 'main', reset_from: mirrorSha }]);
     expect(MIRROR_RESET_OPTIONS.map((o) => o.key)).toEqual(['reset', 'leave']);
   });
+
+  describe('the item follows pushes made without it (VM-2933)', () => {
+    const [headA, headB] = ['c'.repeat(40), 'e'.repeat(40)];
+    function divergedSetup() {
+      const resolved: string[] = [];
+      const off = events.subscribe((e) => {
+        if (e.type === 'inbox.resolved') resolved.push((e.data as InboxItem).id);
+      });
+      const card = (input: object, by = 'system') =>
+        mdb.repos.inbox.create({ ...input, type: 'approval', gate: MIRROR_RESET_GATE, created_by: by } as never);
+      const triggers = new MirrorTriggers({
+        repos: mdb.repos,
+        jobs: { enqueue: () => ({ job: { id: 'J' } as never, created: true }) },
+        ask: () => undefined,
+        askReset: (input) => void card(input),
+        events,
+      });
+      const repo = mdb.repos.repos.create({
+        project_id: projectId,
+        name: 'code',
+        remote: 'https://h/o/code.git',
+        mirrors: [{ name: 'gh', url: 'https://github.com/o/code.git' }],
+      });
+      const diverged = (mirror_sha: string, branch = 'main') =>
+        triggers.onEvent({
+          type: 'job.finished',
+          data: {
+            job: {
+              id: '01JOBAAAAAAAAAAAAAAAAAAAAA',
+              kind: MIRROR_PUSH_JOB,
+              status: 'failed',
+              params: { repo_id: repo.id, mirror: 'gh', branch },
+              result: { status: 'diverged', sha: 'a'.repeat(40), mirror_sha, dropped_count: 0, dropped: [] },
+            },
+          },
+        } as never);
+      const mirrored = (branch: string) =>
+        triggers.onEvent({
+          type: 'activity',
+          data: {
+            type: 'repo.mirrored',
+            project_id: projectId,
+            data: { repo_id: repo.id, mirror: 'gh', branch, sha: 'b'.repeat(40) },
+          },
+        } as never);
+      const open = () => mdb.repos.inbox.list({ status: 'open', type: 'approval' });
+      return { card, diverged, mirrored, open, resolved, off };
+    }
+
+    it('a push of the branch closes its item with a note, no other', () => {
+      const { card, diverged, mirrored, open, resolved, off } = divergedSetup();
+      diverged(headA);
+      const item = open()[0]!;
+      diverged(headA, 'next');
+      card({ project_id: projectId, title: item.title, context: 'x' }, 'run:01MAAAAAAAAAAAAAAAAAAAAAAA');
+      mirrored('main');
+      off();
+      expect(resolved).toEqual([item.id]);
+      expect(mdb.repos.inbox.get(item.id)).toMatchObject({ status: 'resolved', answer: null });
+      expect(mdb.repos.inbox.get(item.id)!.context).toMatch(
+        /No longer needed: `main` was pushed to the mirror \(`bbbbbbbbbbbb`\)\.$/,
+      );
+      expect(open()).toHaveLength(2);
+    });
+
+    it('a mirror that moved again replaces the item, so an answer never drops commits it did not show', () => {
+      const { diverged, open, resolved, off } = divergedSetup();
+      diverged(headA);
+      const old = open()[0]!;
+      diverged(headA); // the same head: nothing new to show
+      expect(open().map((i) => i.id)).toEqual([old.id]);
+      diverged(headB);
+      off();
+      expect(resolved).toEqual([old.id]);
+      expect(mdb.repos.inbox.get(old.id)!.context).toContain('the mirror moved to `eeeeeeeeeeee`');
+      expect(open()).toHaveLength(1);
+      expect(open()[0]!.context).toContain(`Mirror head: \`${headB}\``);
+    });
+  });
 });
 
 describe('pre-push scan of mirror pushes (task VM-869)', () => {
