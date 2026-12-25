@@ -8,11 +8,13 @@ import { ApiError } from '../lib/api.js';
 import { jumpTargets, rankJumps } from '../shell/CommandPalette.js';
 import { titleOf } from '../shell/nav.js';
 import { renderBothModes } from '../ui/renderModes.js';
+import { LoadError, RefreshError } from '../ui/kit.js';
 import { plainErrorText } from '../ui/simple.js';
 import { RUNS_OVERVIEW_KEY } from '../ui/slots.js';
 import { refusalText } from './nodeConsole.js';
 import { FreeDiskView } from './NodeFreeDisk.js';
 import { DeleteLoginsView } from './NodeLoginsDialog.js';
+import { NodeUpdateCard, UpdateDialog } from './NodeUpdateCard.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NODES_KEYS, NodesPage } from './NodesPage.js';
 import { actionControl, CheckActionDialog } from './settings/CheckAction.js';
@@ -190,6 +192,41 @@ describe('the Machines page in simple mode (VM-3055)', () => {
     );
     expect(logins.simple).toContain('The machine is not connected.');
     expect(logins.expert).toContain('The node is not connected.');
+    expect(logins.simple).toContain('Runs on this machine can no longer use this account');
+    expect(logins.simple).toContain('Logins on other machines and keys');
+    expect(logins.simple).not.toMatch(NODE);
+    expect(logins.expert).toContain('Runs on this node can no longer use this account');
+  });
+
+  it('a failed load or refresh (VM-3070)', () => {
+    const error = new ApiError(409, 'conflict', 'the node is not connected');
+    for (const Line of [LoadError, RefreshError]) {
+      const { simple, expert } = texts(<Line what="the logs" error={error} onRetry={() => undefined} />);
+      expect(simple).toContain('the logs: The machine is not connected.');
+      expect(expert).toContain('the logs: The node is not connected.');
+    }
+  });
+
+  it('the update: its changes and the active runs; image tags stay (VM-3070)', () => {
+    const update = {
+      available: true,
+      reason: 'the node is behind',
+      node: { from: '0.4.0', to: '0.5.0' },
+      run_image: { from: 'vibemachine-run:dev', to: 'vibemachine-run:prod' },
+      protocol_mismatch: null,
+      in_process: false,
+      job: null,
+    };
+    const node = { id: 'N1', name: 'pi', status: 'ready', update } as unknown as Node;
+    const card = texts(<NodeUpdateCard node={node} />);
+    expect(card.simple).toContain('machine 0.4.0 → 0.5.0, run image vibemachine-run:dev → vibemachine-run:prod');
+    expect(card.simple).not.toMatch(NODE);
+    expect(card.expert).toContain('node 0.4.0 → 0.5.0, run image vibemachine-run:dev → vibemachine-run:prod');
+    const busy = { ...node, runs_resources: { active_runs: 4, runs: [] } } as unknown as Node;
+    const dialog = texts(<UpdateDialog node={busy} onClose={() => undefined} />);
+    expect(dialog.simple).toContain('4 runs are active on this machine: the update waits for them to end.');
+    expect(dialog.simple).not.toMatch(NODE);
+    expect(dialog.expert).toContain('4 runs are active on this node: the update waits for them to end.');
   });
 
   it('the cards of its tabs (VM-3057)', () => {

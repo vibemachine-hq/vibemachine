@@ -11,7 +11,7 @@ import { api } from '../lib/api.js';
 import { plural } from '../ui/format.js';
 import { AccountLabel } from '../ui/accountColors.js';
 import { ErrorLine, Note } from '../ui/kit.js';
-import { useErrorText } from '../ui/simple.js';
+import { useCatalogText, useErrorText } from '../ui/simple.js';
 import { Button, Dialog, INPUT } from './controls.js';
 
 /** The accounts with a login stored on the node; a key or token in the vault is not on it. */
@@ -50,6 +50,7 @@ export interface DeleteLoginsViewProps {
 
 export function DeleteLoginsView(p: DeleteLoginsViewProps) {
   const errorText = useErrorText();
+  const words = useCatalogText();
   const { node, logins, result, blocked } = p;
   const names = (ids: readonly string[]) => ids.map(p.nameOf).join(', ');
   const some = (logins?.length ?? 0) > 0;
@@ -106,8 +107,9 @@ export function DeleteLoginsView(p: DeleteLoginsViewProps) {
             ))}
           </ul>
           <p>
-            Runs on this node can no longer use {logins.length === 1 ? 'this account' : 'these accounts'} until you log
-            in again. Logins on other nodes and keys in the vault stay.
+            {words(
+              `Runs on this node can no longer use ${logins.length === 1 ? 'this account' : 'these accounts'} until you log in again. Logins on other nodes and keys in the vault stay.`,
+            )}
           </p>
           {blocked ? (
             <p role="status" className="break-words text-yellow">
@@ -122,7 +124,7 @@ export function DeleteLoginsView(p: DeleteLoginsViewProps) {
                 value={p.typed}
                 onChange={(e) => p.onTyped(e.target.value)}
                 data-discard-ok
-                aria-label="Node name to confirm deleting its logins"
+                aria-label={words('Node name to confirm deleting its logins')}
                 autoComplete="off"
                 className={`${INPUT} font-mono`}
               />

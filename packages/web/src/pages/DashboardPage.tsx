@@ -934,7 +934,7 @@ function NodesCard({ read, simple = false }: { read: Read<Node[]>; simple?: bool
         title={simple ? 'Machines' : 'Nodes'}
         right={simple ? null : <CardLink to="/nodes">All nodes</CardLink>}
       />
-      <Loading what="the nodes" read={read}>
+      <Loading what={simple ? 'the machines' : 'the nodes'} read={read}>
         {!nodes?.length ? (
           <>
             <Note>

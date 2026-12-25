@@ -186,6 +186,14 @@ export function useErrorText(): (err: unknown) => string {
   return useCallback((err: unknown) => plainErrorText(err, mode), [mode]);
 }
 
+/**
+ * Only nodes as machines, the rest as it is (VM-3070): for texts with names, image tags or versions, where
+ * {@link useCatalogText} would also reword a `dev` that is a name (`vibemachine:dev`).
+ */
+export function useNodeText(): (text: string) => string {
+  return useKitMode() === 'simple' ? plainNodes : sameText;
+}
+
 /** The names and lines of a setting's choices in simple mode's words (`backups.parts`: Node settings). */
 function plainChoiceTexts(control: SettingControl): SettingControl {
   const words = (texts: Readonly<Record<string, string>>) =>

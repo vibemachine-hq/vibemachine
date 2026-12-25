@@ -21,7 +21,7 @@ import { readJobLog } from '../lib/jobLog.js';
 import { ENTITY_HIT, EntityLink } from '../ui/EntityLink.js';
 import { ago, plural } from '../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, StatusPill, toneVar } from '../ui/kit.js';
-import { useCatalogText, useErrorText } from '../ui/simple.js';
+import { useCatalogText, useErrorText, useNodeText } from '../ui/simple.js';
 import { useProjectMap } from '../ui/projects.js';
 import { useSimple } from '../ui/uiMode.js';
 import { useFollowEnd } from '../ui/useFollowEnd.js';
@@ -47,7 +47,7 @@ const jobActive = (u: UpdateState | undefined) => !!u?.job && ACTIVE.has(u.job.s
 
 /** The Nodes list pill: an update is available or running. */
 export function UpdatePill({ node: n }: { node: Node }) {
-  const words = useCatalogText();
+  const nodeText = useNodeText();
   const u = n.update;
   if (!u || (!u.available && !jobActive(u))) return null;
   const running = jobActive(u);
@@ -57,7 +57,7 @@ export function UpdatePill({ node: n }: { node: Node }) {
     <span
       className="inline-flex h-5 shrink-0 items-center rounded-full border px-2 text-[11px] font-[550] text-blue"
       style={{ borderColor: `color-mix(in srgb, ${toneVar('blue')} 45%, transparent)` }}
-      title={running ? 'updating' : words(`${updateSummary(u) ?? u.reason} (${u.reason})`)}
+      title={running ? 'updating' : nodeText(`${updateSummary(u) ?? u.reason} (${u.reason})`)}
       data-testid="update-pill"
     >
       {running ? 'updating' : 'update available'}
@@ -165,9 +165,10 @@ function useStartUpdate(n: Node, onDone: () => void) {
 }
 
 /** The confirmation: what happens, and `force` (no waiting for active runs), never preselected. */
-function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void }) {
+export function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void }) {
   const errorText = useErrorText();
   const words = useCatalogText();
+  const nodeText = useNodeText();
   const u = n.update!;
   const [force, setForce] = useState(false);
   const [finish, setFinish] = useState(false);
@@ -194,7 +195,7 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
       }
     >
       <div className="flex flex-col gap-2">
-        {summary ? <p className="break-words font-mono text-[12px]">{summary}</p> : null}
+        {summary ? <p className="break-words font-mono text-[12px]">{nodeText(summary)}</p> : null}
         <p>
           {u.protocol_mismatch
             ? `The master refused ${words('this node')} (protocol ${u.protocol_mismatch.proto} ≠ ${u.protocol_mismatch.master_proto}). The update reaches it when it connects again — within a minute when its container restarts by itself.`
@@ -208,7 +209,7 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
         {kept > 0 ? <p>{kept === 1 ? '1 active run goes' : `${kept} active runs go`} on across the update.</p> : null}
         {warning ? (
           <p role="status" className={force ? 'text-red' : 'text-yellow'}>
-            {warning}
+            {words(warning)}
           </p>
         ) : null}
         {stopped > 0 && !simple ? (
@@ -246,6 +247,7 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
 /** Over every tab of the node page while an update is available or running. */
 export function NodeUpdateBanner({ node: n }: { node: Node }) {
   const words = useCatalogText();
+  const nodeText = useNodeText();
   const [open, setOpen] = useState(false);
   const u = n.update;
   const job = useUpdateJob(jobActive(u) ? u!.job!.id : null).data?.job;
@@ -268,7 +270,7 @@ export function NodeUpdateBanner({ node: n }: { node: Node }) {
       <div className="min-w-0 flex-1 text-[13px]">
         <p className="font-semibold">{running ? 'Updating' : 'Update available'}</p>
         <p className="mt-0.5 break-words text-[12px] text-tx2">
-          {summary ? <span className="font-mono">{summary}</span> : null}
+          {summary ? <span className="font-mono">{nodeText(summary)}</span> : null}
           {summary ? ' — ' : ''}
           {words(u.reason)}
         </p>
@@ -312,6 +314,7 @@ function useUpdateJob(jobId: string | null) {
 export function NodeUpdateCard({ node: n }: { node: Node }) {
   const errorText = useErrorText();
   const words = useCatalogText();
+  const nodeText = useNodeText();
   const [open, setOpen] = useState(false);
   const u = n.update;
   const q = useUpdateJob(u?.job?.id ?? null);
@@ -329,7 +332,7 @@ export function NodeUpdateCard({ node: n }: { node: Node }) {
         </p>
         {u.available ? (
           <p className="break-words text-tx2">
-            {summary ? <span className="font-mono">{summary}</span> : null}
+            {summary ? <span className="font-mono">{nodeText(summary)}</span> : null}
             {summary ? ' — ' : ''}
             {words(u.reason)}
           </p>
@@ -347,10 +350,12 @@ export function NodeUpdateCard({ node: n }: { node: Node }) {
           </div>
           {job && ACTIVE.has(job.status) && job.progress.message ? (
             <p className="break-words text-tx2">
-              {Math.round(job.progress.percent)}% · {job.progress.message}
+              {Math.round(job.progress.percent)}% · {nodeText(job.progress.message)}
             </p>
           ) : null}
-          {job?.status === 'failed' && job.error ? <ErrorLine className="break-words">{job.error}</ErrorLine> : null}
+          {job?.status === 'failed' && job.error ? (
+            <ErrorLine className="break-words">{nodeText(job.error)}</ErrorLine>
+          ) : null}
           {q.error ? <ErrorLine className="break-words">{errorText(q.error)}</ErrorLine> : null}
           {q.data?.lines.length ? (
             <pre

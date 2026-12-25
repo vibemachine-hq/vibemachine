@@ -45,7 +45,7 @@ import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, ConfirmDialog, Dialog } from '../controls.js';
 import { INPUT_FIT } from '../../ui/fields.js';
 import { addNodeLabel } from '../../ui/runRefusal.js';
-import { ExpertOnly, plainTerm, useKitMode, useErrorText } from '../../ui/simple.js';
+import { ExpertOnly, plainTerm, useCatalogText, useKitMode, useErrorText } from '../../ui/simple.js';
 
 export const PROVISION_KEYS = {
   sessions: ['provisions', 'list'] as const,
@@ -1153,13 +1153,14 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function InventoryCard({ inventory: inv, removed }: { inventory: ProbeInventory | null; removed: boolean }) {
+  const words = useCatalogText();
   return (
     <Card className="h-fit">
       <CardHeader title="Machine" right={inv ? <span>{ago(inv.collected_at)}</span> : null} />
       {!inv ? (
         <Note>
           {removed
-            ? 'The probe was removed with its inventory; the node page shows the machine now.'
+            ? words('The probe was removed with its inventory; the node page shows the machine now.')
             : 'No inventory yet — the probe reports it once connected.'}
         </Note>
       ) : (

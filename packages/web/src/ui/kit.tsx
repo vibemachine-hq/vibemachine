@@ -3,9 +3,9 @@
  * theme tokens only (styles.css); pills are text on a 14 % tint of their colour, so they read in both themes.
  */
 import type { ReactNode } from 'react';
-import { errorField, errorMessage } from '../lib/api.js';
+import { errorField } from '../lib/api.js';
 import type { UiMode } from '@vibem/shared';
-import { plainTerm, useKitMode } from './simple.js';
+import { plainTerm, useErrorText, useKitMode } from './simple.js';
 
 export type Tone = 'gray' | 'tx2' | 'tx3' | 'blue' | 'yellow' | 'teal' | 'green' | 'red' | 'ac';
 
@@ -462,9 +462,10 @@ export function LoadError({
   onRetry: () => void;
   retrying?: boolean;
 }) {
+  const errorText = useErrorText();
   return (
     <p className="px-4 py-3 text-[13px]" style={{ color: VAR.red }} role="alert" data-testid="load-error">
-      {`Could not load ${what}: ${errorMessage(error)}`}{' '}
+      {`Could not load ${what}: ${errorText(error)}`}{' '}
       <button
         type="button"
         className="font-semibold text-blue hover:underline disabled:opacity-50"
@@ -504,6 +505,7 @@ export function RefreshError({
   onRetry: () => void;
   retrying?: boolean;
 }) {
+  const errorText = useErrorText();
   if (!error) return null;
   return (
     <p
@@ -511,7 +513,7 @@ export function RefreshError({
       role="status"
       data-testid="refresh-error"
     >
-      <span className="text-red">{`Could not refresh ${what}: ${errorMessage(error)}`}</span>{' '}
+      <span className="text-red">{`Could not refresh ${what}: ${errorText(error)}`}</span>{' '}
       {'This is the last loaded state.'}{' '}
       <button
         type="button"
