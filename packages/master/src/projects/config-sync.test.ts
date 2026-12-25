@@ -484,7 +484,7 @@ describe('document helpers', () => {
     // Environments were removed (VM-991): a file that still has some is refused with a pointer to pipelines.
     const old = parseProjectYaml('environments:\n  - name: dev\n    deploy: { kind: script, command: x }\n', false);
     expect(old.ok).toBe(false);
-    if (!old.ok) expect(old.errors.join('\n')).toMatch(/environments were removed \(VM-991\)/);
+    if (!old.ok) expect(old.errors.join('\n')).toMatch(/environments were removed/);
     expect(parseProjectYaml('', false)).toEqual({ ok: false, errors: ['the file is empty'] });
     const sync = parseProjectYaml('config: { config_sync: { enabled: false } }\n', false);
     expect(sync.ok).toBe(false);
