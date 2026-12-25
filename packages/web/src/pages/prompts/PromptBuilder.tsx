@@ -15,8 +15,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { rowsOf, type ConfigRow } from '../../ui/config.js';
-import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
-import { LAYER_TONE } from '../../ui/SettingField.js';
+import { LAYER_TONE, PROVENANCE_WORD, ProvenanceBadge } from '../../ui/Provenance.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented, Toggle } from '../controls.js';
@@ -282,8 +281,8 @@ export function PromptBuilder({
                       <header className="mb-1 flex min-w-0 items-center gap-1.5">
                         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-tx3">
                           {b.rule
-                            ? `## ${b.rule.name} · ${b.rule.scope} v${b.rule.version} · ${b.tokens} tokens`
-                            : `## ${b.id} · ${from} · ${b.tokens} tokens`}
+                            ? `## ${b.rule.name} · ${PROVENANCE_WORD[b.rule.scope]} v${b.rule.version} · ${b.tokens} tokens`
+                            : `## ${b.id} · ${PROVENANCE_WORD[from]} · ${b.tokens} tokens`}
                         </span>
                         {b.rule ? (
                           <Link

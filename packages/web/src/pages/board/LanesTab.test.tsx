@@ -114,7 +114,7 @@ describe('Lanes tab (VM-1014)', () => {
 
   it('without lanes: a hint, and how to allow them when the limit is 1', () => {
     expect(render(<LanesTab project={project} />, [], 1)).toContain('Allow more than one dev run at a time');
-    expect(render(<LanesTab project={project} />, [], 2)).toContain('may open up to 2 lanes');
+    expect(render(<LanesTab project={project} />, [], 2)).toMatch(/may open up to.*2 lanes/);
   });
 
   it('a stuck lane: the paused line links the merge task and says stuck in red, as the Board does (VM-1260)', () => {
@@ -148,7 +148,9 @@ describe('Lanes tab (VM-1014)', () => {
       /<a[^>]*href="\/projects\/shop\/settings\?setting=workflow\.max_dev_runs"[^>]*>Allow lanes…<\/a>/,
     );
     const on = render(<LanesTab project={project} />, [], 2);
-    expect(on).toContain('0 of 2');
+    // No lane yet (VM-2742): no counter, the message has the button.
+    expect(on).toContain('No lanes open');
+    expect(on).not.toContain('0 of 2');
     expect(on).toMatch(/<button[^>]*>\+ Lane<\/button>/);
     expect(on).not.toContain('Allow lanes…');
   });

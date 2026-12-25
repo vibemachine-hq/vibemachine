@@ -245,7 +245,7 @@ export function SettingsGroups({
   // The key whose provenance is open under its row (VM-405).
   const [explained, setExplained] = useState<string | null>(null);
   const flag = params.get('advanced');
-  // `?setting=<key>` (search results, "inherited from platform" links) jumps to the key, opening Advanced if needed.
+  // `?setting=<key>` (search results, "Platform setting" links) jumps to the key, opening Advanced if needed.
   const asked = params.get('setting');
   // A parent key (`history.retention_days`, the About page's database table) means the settings below it (VM-2518).
   const below = asked ? settingsBelow(asked, rows) : [];

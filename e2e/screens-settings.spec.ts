@@ -654,9 +654,11 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
 
 test('settings: about, updates and backups', async ({ page }, info) => {
   test.setTimeout(150_000);
-  await step(page, "settings about: the master's own memory history over 24 h and 30 d (VM-723)", async () => {
+  await step(page, "settings diagnostics: the master's own memory history over 24 h and 30 d (VM-723)", async () => {
     const w = watch(page);
-    await page.goto(`${base()}/settings?section=about`);
+    await page.goto(`${base()}/settings?section=diagnostics`);
+    // Closed until opened (VM-2790).
+    await page.getByRole('button', { name: 'Master memory', exact: true }).click();
     // The seeded buckets are a master without an in-process node in a 1 GB container; the test master's live samples
     // join the newest bucket (its role and container decide the wording and the limit there). Without a container
     // limit the live memory sample is the host's, in GB on a big machine (VM-767).
@@ -683,7 +685,7 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       path: join(SHOTS, info.project.name, 'master-history-24h.png'),
     });
     await check(page, w, info, 'master-history-24h');
-    // The Database card below has a range switch of its own (VM-1137), named apart (VM-1142).
+    // The database statistics have a range switch of its own (VM-1137), named apart (VM-1142).
     await page
       .getByRole('radiogroup', { name: 'Master memory history range', exact: true })
       .getByRole('radio', { name: '30d' })
@@ -695,14 +697,17 @@ test('settings: about, updates and backups', async ({ page }, info) => {
 
   await step(
     page,
-    'settings about: database size, WAL, latency charts, tables, unbounded tables and slow statements (VM-1137)',
+    'settings diagnostics: database size, WAL, latency charts, tables, unbounded tables and slow statements (VM-1137)',
     async () => {
       const w = watch(page);
-      await page.goto(`${base()}/settings?section=about`);
-      const card = page.getByRole('heading', { name: 'Database', exact: true }).locator('xpath=ancestor::section[1]');
+      await page.goto(`${base()}/settings?section=diagnostics`);
+      await page.getByRole('button', { name: 'Database statistics', exact: true }).click();
+      const card = page
+        .getByRole('heading', { name: 'Database statistics', exact: true })
+        .locator('xpath=ancestor::section[1]');
       await expect(card.getByTestId('db-size')).toContainText(/\d+(\.\d)? [KMG]?B/);
       // The title is never cut at 390 px: the range switch wraps below it.
-      const title = card.getByRole('heading', { name: 'Database', exact: true });
+      const title = card.getByRole('heading', { name: 'Database statistics', exact: true });
       expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
       // The seeded 24 h: four small multiples with lines.
       for (const name of ['Database size', 'WAL (highest)', 'Write transaction p95', 'Read p95']) {
@@ -1758,7 +1763,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await row.getByRole('spinbutton').press('Tab');
       await page.getByRole('button', { name: 'Save', exact: true }).first().click();
       await expect.poll(stored).toBe(tokens);
-      await expect(row.getByText('overridden here')).toBeVisible();
+      await expect(row.getByText('this project', { exact: true })).toBeVisible();
       await check(page, w, info, `vm2840-repo-map-${width}`);
     }
     await page.request.patch(config, { data: { context: { repo_map_tokens: null } } });
@@ -2154,9 +2159,12 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       // /settings/git redirects to Integrations, which has no settings search (VM-1038, VM-1091).
       await page.goto(`${base()}/settings/general`);
       await settle(page);
-      // Phones fold the platform's search into an icon beside the section select (VM-2779).
+      // Phones fold the search into an icon beside the section select, on both Settings pages (VM-2779, VM-2795).
       const find = page.getByRole('button', { name: 'Find a setting' });
-      if (await find.isVisible()) await find.click();
+      const openSearch = async () => {
+        if (await find.isVisible()) await find.click();
+      };
+      await openSearch();
       await page.getByLabel('Search settings').fill('cycle');
       await expect(results).toContainText('Longest dev phase');
       await check(page, w, info, 'settings-search');
@@ -2170,10 +2178,13 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(row).toHaveClass(/vm-flash/);
       await page.goto(`${base()}/projects/shop/settings?section=secrets`);
       await settle(page);
+      await openSearch();
       await page.getByLabel('Search settings').fill('longest dev phase');
       await expect(results).toContainText('Work cycle');
       // Only this project's settings (VM-1020): each key says where its value comes from, one link, no Platform.
-      await expect(results.getByTestId('settings-search-source').first()).toHaveText(/^(inherited|set here)$/);
+      await expect(results.getByTestId('settings-search-source').first()).toHaveText(
+        /^(built-in|platform|this project)$/,
+      );
       await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
       await results
         .getByRole('link', { name: /longest dev phase/i })
@@ -2183,6 +2194,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);
       // A platform-only section is not found in a project; the link takes the query to the platform's search.
+      await openSearch();
       await page.getByLabel('Search settings').fill('telegram');
       // Nor are the notification keys: they work only for the whole master (VM-2840).
       await expect(results.getByText(/^notifications\.(approvals|routes)/)).toHaveCount(0);
@@ -2360,12 +2372,12 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
             await expect(page.getByText('Created', { exact: true }).first()).toBeVisible();
             const project = await shown();
             if (mode === 'simple') {
-              for (const t of ['Slug · key prefix', 'Memory from data', 'Overridden here', 'workflow.mode'])
+              for (const t of ['Slug · key prefix', 'Memory from data', 'Set in this project', 'workflow.mode'])
                 expect(project, `simple Project settings shows "${t}"`).not.toContain(t);
               expect(project).toContain('More: save as template, export');
               expect(project).toMatch(/settings? set for this project|this project uses the platform settings/);
             } else {
-              for (const t of ['Slug · key prefix', 'Overridden here', 'workflow.mode'])
+              for (const t of ['Slug · key prefix', 'Set in this project', 'workflow.mode'])
                 expect(project, `expert Project settings lacks "${t}"`).toContain(t);
               expect(project).not.toContain('More: save as template, export');
             }

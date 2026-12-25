@@ -85,9 +85,9 @@ describe('GateHooksView', () => {
     expect(view({ rows: [row('gates', []), ...FILLED.slice(1)] })).toContain('never called');
   });
 
-  it('a project shows the platform’s webhook as inherited, without Remove', () => {
+  it('a project shows the platform’s webhook as such, without Remove', () => {
     const html = view({ rows: FILLED, layer: 'project', inheritHref: () => '/settings' });
-    expect(html).toContain('inherited from platform');
+    expect(html).toContain('>platform<');
     expect(button(html, 'Remove the Publish webhook')).toBe('');
     expect(button(html, 'Edit the Publish webhook')).not.toBe('');
   });

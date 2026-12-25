@@ -71,7 +71,7 @@ describe('PermissionsSettings (task VM-901)', () => {
     expect(html).toMatch(/<button[^>]*aria-label="Dev runs: tasks\.cancel: deny"[^>]*>deny<\/button>/);
     expect(html).toContain('aria-label="Controller: system.manage: allow"');
     expect(html).not.toContain('<select aria-label="Dev runs: ');
-    expect(html).not.toContain('set globally');
+    expect(html).not.toContain('○');
     // Capabilities no API check decides say why (VM-917).
     expect(html).toContain('not checked by the API: no API returns a secret value');
   });
@@ -97,8 +97,8 @@ describe('PermissionsSettings (task VM-901)', () => {
   it('project: marks cells set in the project and set globally; inherit shows the global value', () => {
     const html = render(project, { dev: { tasks: { cancel: 'allow' } } }, { dev: { tasks: { cancel: 'deny' } } });
     expect(html).toContain('Permissions of this project');
-    expect(html).toContain('title="Set in this project"');
-    expect(html).toContain('set globally');
+    expect(html).toContain('title="Value from: this project"');
+    expect(html).toContain('○</span> <!-- -->platform');
     // The project's deny over the global allow: back to inherit gives the global value.
     expect(html).toContain('inherit (allow)');
     // It equals the shipped default, but not what it would inherit: still a select among the plain cells.
@@ -125,9 +125,9 @@ describe('PermissionsSettings (task VM-901)', () => {
       const at = html.indexOf(`data-cell="${k}"`);
       return html.slice(html.lastIndexOf('<td', at), html.indexOf('</td>', at));
     };
-    expect(cell('dev tasks.read')).toMatch(/>allow<.*>default</);
-    expect(cell('dev tasks.cancel')).toMatch(/>allow<.*>global</);
-    expect(cell('dev git.push_own')).toMatch(/>deny<.*>project · git\.\*</);
+    expect(cell('dev tasks.read')).toMatch(/>allow<.*>built-in</);
+    expect(cell('dev tasks.cancel')).toMatch(/>allow<.*>platform</);
+    expect(cell('dev git.push_own')).toMatch(/>deny<.*>this project · git\.\*</);
     // A danger switch opens a controller capability: allow, the switch's name and its expiry.
     expect(cell('global_controller inbox.approve')).toMatch(/>allow<.*>allow approvals<.*⏱ in 2 h/);
     expect(cell('global_controller inbox.approve')).toContain('set by the danger preset allow approvals (global)');

@@ -91,7 +91,7 @@ describe('Settings › Registry: the registry role picks a row (VM-206, Settings
     const html = render([row('builtin')]);
     expect(html).toContain('data-testid="registry-role"');
     expect(selectedOf(html)).toBe('builtin');
-    expect(html).toContain('platform default');
+    expect(html).toContain('>built-in<');
     expect(html).toContain('data-testid="registry-builtin"');
     expect(html).toContain('data-testid="registry-builtin-edit"');
     expect(html).toContain('/etc/docker/certs.d/');
@@ -191,7 +191,7 @@ describe('Settings › Registry: the registry role picks a row (VM-206, Settings
   it('a project override shows this project; a name no row has warns', () => {
     const own = render([row('ghcr', 'project', [{ source: 'global', value: 'builtin' }])], editing(), 'project', 'p1');
     expect(selectedOf(own)).toBe('ghcr');
-    expect(own).toContain('this project');
+    expect(own).toContain('>this project<');
     expect(own).toContain('Use the default (builtin)');
     expect(render([row('gone', 'global')])).toContain('No integration is named gone');
   });

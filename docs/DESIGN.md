@@ -99,7 +99,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 |---|---|
 | `StatusPill` | task status (backlog gray, ready tx2, in progress blue, review yellow, verified teal, done green, blocked orange (accent), waiting tx2 + clock icon, cancelled tx3); also run status and node state |
 | `ModePill` | mono text: dev blue, test yellow, merge teal, controller/chat gray |
-| `ProvenanceBadge` | outlined micro badge: global tx3, project blue, mode yellow, task teal |
+| `ProvenanceBadge` | where a setting's value comes from, one word and colour on every settings page (`ui/Provenance.tsx`, VM-2794): **built-in** filled grey, **platform** grey outline, **this project** blue outline (mode yellow, task teal); titles and sentences take the word from `PROVENANCE_WORD` |
 | `Tag` | mono 11 px on s3 — labels, node labels; taints in orange text |
 | `Button` | primary (orange, one per view), secondary, danger (outlined red), icon-only (needs aria-label) |
 | `SplitButton` | "Run now ▾" → auto/dev/test/merge (one click each; VM-1841: research and design are task types of dev runs, no mode) + "Start a run…" (task VM-956: the start dialog below without a task — Mode select, a Task select filtered to the mode: review tasks for test, merge tasks for merge, every other ready task — research and design too — for dev, "Any" = the agent picks) |
@@ -328,8 +328,9 @@ below Usage (VM-2740; in More on phones), opening one page with the three as tab
 `/activity/history`. The old `/jobs` and `/history` links redirect to their tab with their query and hash; the command
 palette still jumps to Activity, Jobs and History by name.
 
-- **Projects** (`Projects`): counters line, Import archive + New project; status chips + sort; table (name + prio/repos,
-  status, current task, milestone bar, last run, next mode pill, tokens today, template tag). **New project dialog**
+- **Projects** (`Projects`): one row with the status chips (All, the chosen one and those with a project), sort and New; table
+  (name + key · prio, the status only when it is not active; current task, milestone bar, last run with mode, result and
+  age on one line, tokens today, the ⋯ menu at the right end, a bottom sheet on phones; VM-2753). **New project dialog**
   (Tweak `dialog`): name field with live slug ("folder and repos are created automatically · rename any time"),
   optional `TemplatePicker` (generic, node-ts, python-uv, rust, android, docs-only, then the owner's custom templates;
   tiles, a select on phones; task VM-776, VM-2747), hint to describe it to the
@@ -479,7 +480,7 @@ palette still jumps to Activity, Jobs and History by name.
   pointer to History.
 - **Settings · Permissions** (task VM-901, no mockup; global `/settings/permissions` and a project's
   `?section=permissions`): an intro card (owner-only pill, the red danger warning, a legend: allow green / ask yellow /
-  deny muted, ● set in this layer, ○ set globally, a yellow border = differs from the shipped default, ⚠ dangerous)
+  deny muted, ● set in this layer, ○ set on the platform, a yellow border = differs from the built-in value, ⚠ dangerous)
   with a toolbar (Matrix | Sources | Changed from default, role select, capability filter, Apply preset…). It opens on
   Changed from default when something differs, with the changed cells to edit in place, else (or with kept unsaved
   edits) on Matrix (VM-2881). Desktop with all roles: a table of capability rows grouped by catalog group × eight narrow
@@ -634,10 +635,14 @@ palette still jumps to Activity, Jobs and History by name.
   reason in gray with a ⊖, keeps the plain Add / Save, closes the dialog and leaves the card at "not checked".
 - Empty states say what will appear and offer the one next action (e.g. Inbox empty: "Agents need nothing from you
   right now").
+- While a list is empty and no filter is set (VM-2742), only the view switch (or the status that leads to other items)
+  and the message show: search, filters, sort, counters and statistics come with the first item. The message holds the
+  button that adds it (`EmptyState` › `action`), and the toolbar then has none. A whole empty page or tab is an
+  `EmptyState` card; an empty section inside a page is one grey line, with its button, in the section's card.
 - Skeletons for loading; errors inline with retry.
 - A failed read has one look (VM-2738): `LoadError` / `QueryLoadError`, "Could not load the nodes: <reason> Retry", inside
   the card it belongs to. When all reads of a page failed, `PageReads` says it once at the top instead of once per card.
-  A value whose read has no answer is `…` while loading and a dash with the reason in its title after an error, never
+  A value whose read has no answer is `…` (in the Projects table a grey bar, VM-2753) while loading and a dash with the reason in its title after an error, never
   "none" or 0.
 
 ## Palette rule (owner 2026-11-24)
@@ -791,10 +796,10 @@ show here as well as in Prompt builder; controller session sleep moved to Resour
 (Basic) are left out. Owner-only keys stay disabled for controllers as everywhere.
 
 *Task 550:* **Project · Settings** uses the same groups: the sub-nav is General · MCP · Skills · Prompts · Packages ·
-Secrets · Danger zone; General = the Project facts card (with "Overridden here": each project override as a link to
-its key) above the grouped settings with Basic/Advanced. A key the project sets says **overridden here** (blue) with
-Reset to inherited and the platform value struck through; a key set on the platform says **inherited from platform →**
-(a link to `/settings?setting=<key>`); keys at the built-in default carry only the DEFAULT badge. Per-mode keys
+Secrets · Danger zone; General = the Project facts card (with "Set in this project": each project override as a link to
+its key) above the grouped settings with Basic/Advanced. A key the project sets has the badge **this project** (blue) with
+Reset and the platform value struck through; a key set on the platform has **platform** and the link **Platform
+setting →** (to `/settings?setting=<key>`); keys at the built-in value carry **built-in** (expert mode only). Per-mode keys
 (`modes.dev.*`, `network.test.*`, `run_as.merge`, …) are rows of their own, so a per-mode override shows on its row.
 Old `?section=models|limits|placement|gates|other` links open General with Advanced on. `?setting=<key>` on either
 page scrolls to the key (opening Advanced when it is not Basic) and flashes the row with a short accent wash
@@ -811,10 +816,11 @@ descriptions, group titles and current values of every setting plus the settings
 demand (VM-2595), with links — **Open** on the platform page and on a project page (keys of a dedicated section open
 that section: Permissions with the key's role, Tools, the notification table). A project page
 (VM-1020) searches only what the project can set — the keys of its config (the platform-only `controllers.danger_mode*`
-left out) and the sections it has — marks each key "set here" or "inherited", and ends the list with **Search in
+left out) and the sections it has — marks each key with its `ProvenanceBadge`, and ends the list with **Search in
 platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctrl K** palette adds up to 4 matching settings to
 "Jump to" (sliders icon), to the open project's value when you are in one, else to the platform's.
-*Task VM-2779:* on phones the platform page's section select is its title: one row with the section's main action (Add
+*Tasks VM-2779, VM-2795:* on phones the section select is the title of both Settings pages (platform and project), with
+every section and its count of changed settings ("General · 1 override"): one row with the section's main action (Add
 secret, Create token), the search folded into an icon ("Find a setting") and History & undo as an icon. The heading
 "Settings / <section>" is there for screen readers only, and a card that is the whole section shows no title
 (`CardHeader` `phone`).
@@ -834,10 +840,13 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
 - **Settings → Security** (`Security`): change-password card (current / new / confirm, rule hint, "other sessions are
   signed out"), active sessions table (device, IP, last activity, expires, Sign out; "this device" pill; CLI tokens
   point to API tokens) with **Sign out all others**; Danger zone (see section above) and the global `DangerBanner`.
-- **Settings → About** (`About`): product header (logo, version, MIT, update state, Copy diagnostics); key/value grid
-  with Copy buttons (version, commit, build time UTC + owner timezone, image digest, node protocol range, uptime, data
+- **Settings → About** (`About`): product header (logo, version, MIT, update state linking to Updates, Copy diagnostics);
+  key/value grid with Copy buttons (version, build and commit in one line with one Copy, build time UTC + owner timezone, image digest, node protocol range, uptime, data
   dir size); nodes table (version, protocol, runtimes, uptime, update-available pill + Update); licence card with
-  LICENSE / THIRD_PARTY.md links and licence counts.
+  LICENSE / THIRD_PARTY.md links and licence counts. No figures of the master's memory or database here (VM-2790).
+- **Settings → Diagnostics**: self-test report, then in expert mode only database maintenance and two cards that are one
+  line until opened (`FoldCard`): Database statistics and Master memory (VM-2790); the master log last. A chart's scale
+  label stands on a line above the plot, never inside it.
 - **Settings → Secrets** (`Secrets`): vault info strip (one sentence: encrypted, never shown again, back up `master.key`) with export, import and, when there are some, "Delete N unused secrets…" (VM-2836)
   with Export / Import; table (whole name in mono with a scope pill under it only for project (blue) and system (gray)
   secrets, used by, updated, Rename / Replace / Delete), stacked rows while the card is under 768 px wide (VM-2782); **Add

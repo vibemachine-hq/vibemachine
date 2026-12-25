@@ -4,6 +4,7 @@ import type { DoctorCheck, DoctorState } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { renderBothModes } from '../../ui/renderModes.js';
 import {
   DiagnosticsSettings,
   DOCTOR_KEY,
@@ -108,6 +109,15 @@ describe('Diagnostics', () => {
     const html = render(<DiagnosticsSettings />, { ...report(CHECKS), running: true });
     expect(html).toContain('Running…');
     expect(html).toMatch(/<button[^>]*disabled/);
+  });
+
+  it('database statistics and master memory: closed in expert mode, not there in simple mode (VM-2790)', () => {
+    const { simple, expert } = renderBothModes(<DiagnosticsSettings />);
+    for (const title of ['Database statistics', 'Master memory']) {
+      expect(simple).not.toContain(title);
+      expect(expert).toMatch(new RegExp(`aria-expanded="false"[^>]*>(?:(?!</button>).)*${title}`));
+    }
+    expect(expert).not.toContain('history range');
   });
 
   it('loading state before the first answer', () => {

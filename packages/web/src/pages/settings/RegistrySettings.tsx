@@ -23,8 +23,9 @@ import type { ConfigRow } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Pill, type Tone } from '../../ui/kit.js';
+import { PROVENANCE_WORD, ProvenanceBadge } from '../../ui/Provenance.js';
 import { Button } from '../controls.js';
-import { candidates, SOURCE_LABEL, stagesOverride } from '../integrations/ProjectRoles.js';
+import { candidates, stagesOverride } from '../integrations/ProjectRoles.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { providerLabel } from '../integrations/model.js';
 import { configValue } from './GeneralSettings.js';
@@ -235,11 +236,7 @@ export function RegistrySettings({
             <option value="__none">none: each node keeps its images</option>
           </select>
           <span className="flex flex-wrap items-center gap-1.5">
-            {source ? (
-              <Pill tone={source === 'project' ? 'ac' : 'tx3'}>
-                {SOURCE_LABEL[source as keyof typeof SOURCE_LABEL] ?? source}
-              </Pill>
-            ) : null}
+            {source ? <ProvenanceBadge source={source} /> : null}
             {pending ? <Pill tone="yellow">unsaved</Pill> : null}
           </span>
         </label>
@@ -552,7 +549,7 @@ function RegistryTest({ project, dirty }: { project?: string | undefined; dirty:
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-tx3">
             <Pill tone={VERDICT[r.verdict].tone}>{VERDICT[r.verdict].label}</Pill>
             <span title={fullTime(r.at)}>
-              {`${secs(r.ms)} · ${ago(r.at)} · ${r.node_name} · ${r.source} setting · ${VERDICT[r.verdict].note}`}
+              {`${secs(r.ms)} · ${ago(r.at)} · ${r.node_name} · ${PROVENANCE_WORD[r.source]} setting · ${VERDICT[r.verdict].note}`}
             </span>
           </div>
         </>

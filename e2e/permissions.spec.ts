@@ -162,13 +162,13 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   await page.getByLabel('Role', { exact: true }).selectOption('merge');
   await expect(page.getByRole('combobox', { name: 'Merge runs: git.push_own', exact: true })).toHaveValue('deny');
 
-  // The project layer: the global allow shows as set globally; overridden here, then back to inherit.
+  // The project layer: the global allow shows as the platform's; changed here, then back to inherit.
   await page.goto(`${base()}/projects/shop/settings?section=permissions`);
   await expect(page.getByRole('heading', { name: 'Permissions of this project' })).toBeVisible();
   const pbulk = page.getByLabel('Dev runs: tasks.cancel', { exact: true });
   await showing('Changed from default');
   await expect(pbulk).toHaveValue('allow');
-  await expect(page.locator('[title="Set globally"]').first()).toBeVisible();
+  await expect(page.locator('[title="Value from: platform"]').first()).toBeVisible();
   await page.getByRole('radio', { name: 'Matrix' }).click();
   await pbulk.selectOption('deny');
   await page.getByRole('button', { name: 'Save', exact: true }).click();

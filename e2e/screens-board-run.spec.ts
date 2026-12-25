@@ -2432,8 +2432,8 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/lanes`);
       await settle(page);
       const tab = page.getByRole('region', { name: 'Lane controls' });
-      await expect(tab.getByTestId('lanes-limit')).toContainText('Lanes off');
-      await expect(tab.getByTestId('lanes-limit')).not.toContainText('0 of 1');
+      await expect(tab).toContainText('Lanes off');
+      await expect(tab).not.toContainText('0 of 1');
       await expect(tab.getByRole('button', { name: /\+ Lane/ })).toHaveCount(0);
       await expect(tab.getByRole('link', { name: 'Allow lanes…' })).toHaveAttribute(
         'href',

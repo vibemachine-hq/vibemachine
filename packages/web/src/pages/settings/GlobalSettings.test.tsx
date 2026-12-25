@@ -20,7 +20,7 @@ import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { guideText, PREVIEW_SETTINGS_KEY, previewMode } from './PreviewDnsSettings.js';
 import { nodeToolsKey, sizeLabel, TOOL_CATALOG_KEY } from '../tools/model.js';
 import { AUTH_SESSIONS_KEY, deviceOf, passwordStrength } from './SecuritySettings.js';
-import { buildTime, uptime, VERSION_KEY } from './AboutSettings.js';
+import { buildTime, updateState, uptime, VERSION_KEY } from './AboutSettings.js';
 import { NODES_KEYS } from '../NodesPage.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -541,7 +541,7 @@ describe('global settings (task 326)', () => {
       const html = render(path);
       expect(html).toContain('schedule.timezone');
       expect(html).toContain('Europe/Lisbon');
-      expect(html).toContain('>global</span>');
+      expect(html).toContain('>platform</span>');
       expect(html).toContain('>Reset</button>');
       expect(html).toContain('notifications.digest');
     }
@@ -739,7 +739,10 @@ describe('global settings (task 326)', () => {
   it('about: version, commit with dirty flag, build time, image, uptime, node versions (task 371)', () => {
     const html = render('/settings?section=about');
     expect(html).toContain('0.4.0');
-    expect(html).toContain('0123456789ab · uncommitted changes');
+    expect(html).toContain('commit 0123456789ab · uncommitted changes');
+    // One line with one Copy; memory and database are in Diagnostics (VM-2790).
+    expect(html).toContain('aria-label="Copy version"');
+    expect(html).not.toMatch(/Copy (build|commit)"|Master memory|Database/);
     expect(html).toContain('2026-11-27 09:12 UTC');
     expect(html).toContain('vibemachine:deploy-0123456789ab');
     expect(html).toContain('3 d 4 h');
@@ -748,6 +751,17 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('Copy diagnostics');
     expect(uptime(45)).toBe('45 s');
     expect(buildTime(null)).toMatch(/not stamped/);
+  });
+
+  it('about: the update state in a few words (VM-2790)', () => {
+    const latest = { kind: 'stable', tag: 'v0.6.0', version: '0.6.0' } as never;
+    const s = { available: false, latest, skipped: false, error: null, checked_at: now };
+    expect(updateState(s).text).toBe('up to date');
+    expect(updateState({ ...s, available: true }).text).toBe('v0.6.0 available');
+    expect(updateState({ ...s, available: true, skipped: true }).text).toBe('v0.6.0 available (skipped)');
+    expect(updateState({ ...s, error: 'no network' }).text).toBe('update check failed');
+    expect(updateState({ ...s, latest: null }).text).toBe('no release found');
+    expect(updateState({ ...s, checked_at: null }).text).toBe('updates not checked yet');
   });
 
   it('password strength hint and device names', () => {

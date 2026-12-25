@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
-import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
+import { ProvenanceBadge } from '../../ui/Provenance.js';
 import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
 import { Card, Note, QueryLoadError, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';

@@ -41,17 +41,32 @@ import {
 import { dropSavedDraft, dropSavedEdits, registerEditor, withoutSaved } from './configDrafts.js';
 import { readTabDraft, useTabDraft } from './drafts.js';
 import { Card, CardHeader, SCROLL_FADE } from './kit.js';
-import { ProvenanceBadge, SettingField, type SettingContext } from './SettingField.js';
+import { ProvenanceBadge } from './Provenance.js';
+import { SettingField, type SettingContext } from './SettingField.js';
 import { useActiveInView } from './scroll.js';
 import { useSimple } from './uiMode.js';
 import { STICKY_SAVE_BAR } from './phoneBars.js';
 
-export { ProvenanceBadge } from './SettingField.js';
-
 /** A 44 px icon beside the phone picker. */
 const PHONE_ICON = 'inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-bd hover:bg-s2';
 
-/** 150–200 px vertical list of settings sections; a horizontal scroller on phones. */
+/** `1 override` / `3 overrides` (VM-732). */
+export const overrideCount = (n: number) => `${n} override${n === 1 ? '' : 's'}`;
+
+/** A section's count of changed settings for {@link SettingsSubNav}: in words, in the list and in the phone picker. */
+export const overrideBadge = (n: number, title: string): { badge?: ReactNode; badgeText?: string } =>
+  n
+    ? {
+        badgeText: overrideCount(n),
+        badge: (
+          <span className="text-[11px] text-tx2" title={title}>
+            {overrideCount(n)}
+          </span>
+        ),
+      }
+    : {};
+
+/** 150–200 px vertical list of settings sections; on phones a picker (`phoneSelect`), else a horizontal scroller. */
 export function SettingsSubNav<K extends string>({
   items: allItems,
   value,
@@ -70,7 +85,7 @@ export function SettingsSubNav<K extends string>({
   history?: string;
   /**
    * Phones get a section picker listing every section instead of the swipe strip (VM-732: 18 sections in a 1500 px
-   * strip, five of them visible).
+   * strip, five of them visible). Both Settings pages use it (VM-2795).
    */
   phoneSelect?: boolean;
   /** Beside the phone picker, which is the page's title there (VM-2779): the section's primary action. */

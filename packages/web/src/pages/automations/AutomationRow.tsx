@@ -27,6 +27,7 @@ export function AutomationSection({
   count,
   actions,
   empty,
+  page,
   dialog,
   children,
 }: {
@@ -38,6 +39,8 @@ export function AutomationSection({
   actions?: ReactNode;
   /** The one-line empty state (with its add action) when there are no rows. */
   empty?: ReactNode;
+  /** The section is the whole page or tab and has no rows: its `EmptyState`, in place of header and rows (VM-2742). */
+  page?: ReactNode;
   /**
    * The section's add/edit dialog: mounted with or without rows (VM-1815: inside `children` it never opened from the
    * empty state, which replaces them).
@@ -45,6 +48,14 @@ export function AutomationSection({
   dialog?: ReactNode;
   children?: ReactNode;
 }) {
+  if (page) {
+    return (
+      <section className="flex min-w-0 flex-col gap-2" aria-label={id}>
+        {page}
+        {dialog}
+      </section>
+    );
+  }
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={id}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -54,7 +65,7 @@ export function AutomationSection({
       </div>
       {empty ? (
         <Card>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-[13px] text-tx2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-3 text-[13px] text-tx3 [&>span]:min-w-0 [&>span]:flex-[1_1_20rem] max-md:[&>span]:basis-full">
             {empty}
           </div>
         </Card>
@@ -78,10 +89,11 @@ export function AutomationRows({ label, children }: { label: string; children: R
 }
 
 /**
- * The row grid (VM-2761). Every row is its own grid, so the last and the action column have fixed widths: 132 px holds
- * the widest actions (switch, Run, ⋮) and the columns of all sections stand below each other. Phone: name, trigger,
- * last stacked beside the actions. From 768 px: name and actions, below them trigger and last. Wide: one line — from
- * 1024 px, or from 1280 px beside the settings menu (`narrow`).
+ * The row grid (VM-2761). Every row is its own grid, so the last and the action column have fixed widths and the columns
+ * of all sections stand below each other: 190 px holds "next Mon 28 Dec, 09:00" and "last succeeded 20 h ago" on a line
+ * each (VM-2791), 132 px the widest actions (switch, Run, ⋮). Phone: name, trigger, last stacked beside the actions.
+ * From 768 px: name and actions, below them trigger and last. Wide: one line — from 1024 px, or from 1280 px beside the
+ * settings menu (`narrow`).
  */
 const GRID = {
   row: 'grid min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 text-[13px] md:grid-cols-[16px_minmax(0,1.1fr)_minmax(0,1fr)_132px] md:gap-y-1',
@@ -92,14 +104,14 @@ const GRID = {
   actions: 'col-[3/4] row-[1/2] flex shrink-0 items-center justify-end gap-1.5 md:col-[4/5]',
 };
 const ONE_LINE = {
-  row: 'lg:grid-cols-[16px_minmax(0,1.5fr)_minmax(0,1.1fr)_176px_132px]',
+  row: 'lg:grid-cols-[16px_minmax(0,1.5fr)_minmax(0,1.1fr)_190px_132px]',
   name: 'lg:col-[2/3]',
   trigger: 'lg:col-[3/4] lg:row-[1/2]',
   last: 'lg:col-[4/5] lg:row-[1/2]',
   actions: 'lg:col-[5/6]',
 };
 const ONE_LINE_NARROW = {
-  row: 'xl:grid-cols-[16px_minmax(0,1.5fr)_minmax(0,1.1fr)_176px_132px]',
+  row: 'xl:grid-cols-[16px_minmax(0,1.5fr)_minmax(0,1.1fr)_190px_132px]',
   name: 'xl:col-[2/3]',
   trigger: 'xl:col-[3/4] xl:row-[1/2]',
   last: 'xl:col-[4/5] xl:row-[1/2]',
@@ -135,7 +147,7 @@ export function AutomationRow({
   menu: readonly RowMenuItem[];
   /** The ⋮ button's name: "nightly: edit, delete". */
   menuLabel: string;
-  /** Disabled: dimmed. */
+  /** Disabled: its text is dimmed, never the menu, switch and buttons. */
   off?: boolean;
   /** The row's accessible name ("Rule nightly"). */
   label: string;
@@ -149,20 +161,22 @@ export function AutomationRow({
   narrow?: boolean;
 }) {
   const wide = narrow ? ONE_LINE_NARROW : ONE_LINE;
+  // Only the text: on the whole row it made the open ⋮ menu see-through and the switch look disabled (VM-2791).
+  const fade = off ? 'opacity-70' : '';
   return (
     <li
       aria-label={label}
       {...(opens ? rowProps() : {})}
-      className={`flex min-w-0 flex-col gap-1 px-4 py-2 max-md:px-3 ${off ? 'opacity-70' : ''} ${opens ? ROW : ''}`}
+      className={`flex min-w-0 flex-col gap-1 px-4 py-2 max-md:px-3 ${opens ? ROW : ''}`}
     >
       <div className={`${GRID.row} ${wide.row}`}>
-        <span className={GRID.icon}>{icon}</span>
-        <span className={`${GRID.name} ${wide.name}`}>
+        <span className={`${GRID.icon} ${fade}`}>{icon}</span>
+        <span className={`${GRID.name} ${wide.name} ${fade}`}>
           <span className="min-w-0 font-semibold break-words md:truncate">{name}</span>
           {summary ? <span className="min-w-0 truncate text-[12px] text-tx2">{summary}</span> : null}
         </span>
-        <span className={`${GRID.trigger} ${wide.trigger}`}>{trigger}</span>
-        <span className={`${GRID.last} ${wide.last}`}>{last}</span>
+        <span className={`${GRID.trigger} ${wide.trigger} ${fade}`}>{trigger}</span>
+        <span className={`${GRID.last} ${wide.last} ${fade}`}>{last}</span>
         <span className={`${GRID.actions} ${wide.actions}`}>
           {actions}
           <RowMenu items={menu} label={menuLabel} />
