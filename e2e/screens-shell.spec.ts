@@ -1151,7 +1151,8 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
       }
       // The first step of Add MCP server asks which kind it is (VM-2784).
       if (name === 'dialog-mcp-add-server') await page.getByRole('button', { name: /^Server in the run/ }).click();
-      await check(page, w, info, name, sw(1));
+      // New chat picks its provider in a select (VM-2770): no radio group there.
+      await check(page, w, info, name, sw(name === 'dialog-new-chat' ? 0 : 1));
     }
   });
 
