@@ -204,12 +204,15 @@ describe('pipeline runs link their entities (VM-2162)', () => {
         </QueryClientProvider>,
       );
     };
-    const changes =
-      /> (?:Test|Run)<|Delete deploy|aria-label="(?:Add|Remove|Move) |Drag to reorder|<\/svg> (?:Rerun|Cancel)/;
-    for (const sub of ['deploy', 'deploy/runs', `deploy/runs/${run.id}`, 'deploy/runs/live']) {
+    const changes = /> (?:Test|Run)<|Delete deploy|aria-label="(?:Add|Remove|Move) |Drag to reorder|<\/svg> Rerun/;
+    for (const sub of ['deploy', 'deploy/runs', `deploy/runs/${run.id}`]) {
       expect(page('active', sub), sub).toMatch(changes);
       expect(page('deleted', sub), sub).not.toMatch(changes);
     }
+    // Work that still runs can be stopped there too (VM-3053); an ended run has nothing to cancel.
+    expect(page('deleted', 'deploy/runs/live')).toMatch(/<\/svg> Cancel/);
+    expect(page('deleted', 'deploy/runs/live')).not.toMatch(changes);
+    expect(page('deleted', `deploy/runs/${run.id}`)).not.toMatch(/<\/svg> Cancel/);
     const editor = page('deleted', 'deploy');
     // The fields are off; the buttons that open a step stay outside of them.
     expect(editor).toContain('<fieldset disabled=""');

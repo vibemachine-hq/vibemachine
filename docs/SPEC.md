@@ -9496,7 +9496,8 @@ matcher; waiting runs are moved on by the same 30 s tick. The approval card is a
 - **Closed project** (VM-2423): the pipelines of a project that is archived, done or in the trash start nothing (§4.1).
   Every trigger is skipped and not made up for when the project comes back; runs that did not start (queued, waiting for
   a window or approval) are cancelled within 30 s; a manual run and a rerun answer 409. A run that already runs goes on
-  to its end, also after a master restart (§17.45.5). Paused projects and global pipelines are not affected.
+  to its end, also after a master restart (§17.45.5), unless it is cancelled: that stays possible in the trash, in the
+  API and on the run's page (VM-3053). Paused projects and global pipelines are not affected.
 
 #### 17.45.5 Runs
 `pipeline_run {id, pipeline_id, pipeline_version, trigger {type, event_seq?, data}, vars, status queued |

@@ -248,7 +248,7 @@ function changes(cleaned: string, depth = 0): boolean {
 
 /** Programs that run another command given in their arguments. */
 const LAUNCHERS =
-  /^(sudo|doas|env|nice|ionice|timeout|nohup|time|exec|builtin|stdbuf|busybox|command|xargs|su|runuser|chroot|setsid|unshare|nsenter|watch|systemd-run|flock|eval|trap|(ba|da|z|k|a|mk)?sh)$/;
+  /^(sudo|doas|env|nice|ionice|timeout|nohup|time|exec|builtin|stdbuf|busybox|command|xargs|su|runuser|pkexec|run0|chroot|(arch|artix|manjaro)-chroot|systemd-nspawn|setsid|unshare|nsenter|watch|systemd-run|flock|eval|trap|(ba|da|z|k|a|mk)?sh)$/;
 const SHELL_WORDS = /^([A-Za-z_]\w*\+?=.*|[{}!]|if|then|else|elif|do|while|until)$/s;
 
 /** Whether this simple command runs a tool of the guard in an endangering form, directly or through launchers. */
@@ -262,7 +262,8 @@ function runsDanger(guard: ToolGuard, words: ShellWord[], depth: number): boolea
     if (LAUNCHERS.test(name)) {
       if (name === 'command' && /^-p?[vV]$/.test(words[i + 1]?.value ?? '')) return false;
       launched = true;
-      option = false;
+      // The first word after a chroot is the new root, in any spelling (`mnt`, `"$ROOT"`), like an option's value.
+      option = name.endsWith('chroot');
     } else if (!launched) {
       if (name === 'find') {
         return words.some(

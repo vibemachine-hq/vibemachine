@@ -699,3 +699,41 @@ describe('pacman calls that change the Arch kernel need a step of their own (VM-
     expect(commandDangers(sh(cmd))).toEqual([]);
   });
 });
+
+describe('a command run through a chroot or another launcher is judged like the command itself (VM-3054)', () => {
+  it.each([
+    'arch-chroot /mnt pacman -S linux',
+    'arch-chroot /mnt pacman -Syu',
+    'arch-chroot /mnt apt-get upgrade',
+    'sudo arch-chroot -N /mnt pacman -S --noconfirm linux-lts',
+    'arch-chroot -u root:root /mnt pacman -Rs linux',
+    'arch-chroot /mnt bash -c "pacman -Syu --noconfirm"',
+    '/usr/bin/arch-chroot mnt pacman -S linux',
+    'arch-chroot "$ROOT" pacman -S linux',
+    'chroot "$ROOT" apt-get dist-upgrade -y',
+    'chroot mnt /usr/bin/pacman -S linux',
+    'manjaro-chroot /mnt pacman -Syu',
+    'artix-chroot /mnt pacman -Syu',
+    'systemd-nspawn -D /mnt pacman -S linux',
+    'pkexec pacman -S linux',
+    'run0 pacman -Syu',
+  ])('kernel: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual(['kernel']);
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it('argv commands count too', () => {
+    expect(commandDangers({ argv: ['arch-chroot', '/mnt', 'pacman', '-S', 'linux'] })).toEqual(['kernel']);
+  });
+
+  it.each([
+    'arch-chroot /mnt pacman -S docker',
+    'arch-chroot /mnt pacman -Qi linux',
+    'arch-chroot /mnt echo pacman -S linux',
+    'chroot mnt grep pacman -S linux',
+    'echo arch-chroot /mnt pacman -S linux',
+    'pacman -S --noconfirm arch-install-scripts',
+  ])('no danger: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
+});
