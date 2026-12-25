@@ -8024,7 +8024,7 @@ same: **pinned projects** and the **interface mode** (simple / expert, VM-1779).
   Controller, Dashboard, Projects, Usage and Settings (Inbox, Nodes, Integrations, Pipelines and Activity · Jobs ·
   History are expert entries, also on the phone's More page); product projects show Controller, Board, Runs and
   Settings (Workbench, Memory, Automation are expert tabs); the Board has no Lanes view or lanes strip; Run now starts
-  auto without the mode menu or Choose task, node…; Run this task now… only confirms the usual run (VM-2510); the new-task form asks for title, description, acceptance and
+  auto without the mode menu or Start a run… there; on a task it only confirms the usual run (VM-2510); the new-task form asks for title, description, acceptance and
   priority with "More fields" for the rest (expert mode keeps type, size and milestone open too, VM-2745); Settings lists General, Security, Notifications, Secrets, Updates & backups
   and About (project settings: General, Repos & Git, Secrets, Danger zone), only the Basic keys, no Basic/Advanced
   switch, Advanced section or History & undo link. Expert mode shows everything. Hidden pages still open by link (a

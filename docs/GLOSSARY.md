@@ -7,6 +7,11 @@ Plain-language definitions shared with the term hints in the web UI. Generated f
 
 A lane groups tasks that can be worked on in parallel. Its paths and run limit help keep related work together.
 
+<a id="lane-limit"></a>
+## lane limit
+
+The most lanes that can be open at once, which is also how many dev runs work at the same time. Their merges still happen one after another, and a test session runs alone.
+
 <a id="cycle"></a>
 ## cycle
 

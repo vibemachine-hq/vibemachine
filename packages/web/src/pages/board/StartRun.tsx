@@ -13,7 +13,7 @@
  * the lane. Refusals are the start's own errors, shown in place; "Start anyway" (owner only) when only the nodes'
  * allocatable resources are taken.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   isTestNode,
   NODE_RUN_MODES,
@@ -33,11 +33,10 @@ import { useMe } from '../../auth/AuthGate.js';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { ModePill, StatusPill } from '../../ui/kit.js';
 import { ACTIVE_RUN } from '../../ui/slots.js';
-import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
+import { forceableOf, overcommitWarning, StartAnyway, type Forceable } from '../../ui/StartAnyway.js';
 import { Button, Dialog } from '../controls.js';
 import { gb } from '../NodeSystemCard.js';
 import { boardKey, drawerExtras, loadBoard } from './model.js';
-import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { LaneBadge } from './Lanes.js';
 import { INPUT } from '../../ui/fields.js';
@@ -74,6 +73,9 @@ export function startOffer(
     return { kind: 'refused', reason: `The project is ${project.status}: no runs.` };
   return { kind: 'start' };
 }
+
+/** The one name of the way into the start dialog: Run now ▾, the drawer, the card menu (VM-2758). */
+export const START_RUN_LABEL = 'Start a run…';
 
 export const runPath = (project: Pick<Project, 'slug'>, runId: string) =>
   `/projects/${encodeURIComponent(project.slug)}/runs/${runId}`;
@@ -269,7 +271,7 @@ function plainStart(mode: RunPreview['mode']): string {
 /**
  * The start dialog (VM-499, VM-956): mode (preselected from the task, or the Run now item), the task (a picker
  * filtered to the mode when the dialog is not opened on a task), the node with its modes and memory, the owner's
- * overcommit, and the master's preview of exactly that start. On a task in simple mode it is a plain confirmation of
+ * overcommit (only once the master said that room is short, VM-2758), and the master's preview of exactly that start. On a task in simple mode it is a plain confirmation of
  * the usual run (VM-2510): no modes, model, node, lane or overcommit; a refusal still shows.
  */
 export function StartRunDialog({
@@ -294,6 +296,8 @@ export function StartRunDialog({
   const [picked, setPicked] = useState('');
   const [node, setNode] = useState('');
   const [force, setForce] = useState(false);
+  /** What was short when the overcommit was ticked: its reason stays beside the tick while the preview asks again. */
+  const [short, setShort] = useState<Forceable | null>(null);
   const plain = useSimple() && !!task;
   const nodes = useReadyNodes(!plain);
   const tasks = useProjectTasks(project.id, !task);
@@ -316,6 +320,8 @@ export function StartRunDialog({
       ),
     retry: false,
     staleTime: 0,
+    // Model and Lane stay in place while the next choice is checked; nothing starts on them (`p` below).
+    placeholderData: keepPreviousData,
   });
   const start = useMutation({
     mutationFn: (forced: boolean) => startRun(project, { ...choice, force: choice.force || forced }),
@@ -324,9 +330,17 @@ export function StartRunDialog({
       onStarted(r);
     },
   });
-  const p = preview.data;
+  const shown = preview.data;
+  const p = preview.isPlaceholderData ? undefined : shown;
+  const checking = !p && !preview.error;
   const error = start.error ?? preview.error;
-  const changed = () => start.reset();
+  // Overcommit is offered only for a shortage the master reported (VM-2758), and agreed to for that choice only.
+  const room = forceableOf(error) ?? (force || checking ? short : null);
+  const changed = () => {
+    start.reset();
+    setForce(false);
+    setShort(null);
+  };
   return (
     <Dialog
       size="form"
@@ -345,7 +359,7 @@ export function StartRunDialog({
         {task ? <p className="line-clamp-2 break-words text-tx">{task.title}</p> : null}
         {plain && !error ? <p className="text-tx2">{plainStart(p?.mode ?? taskStartMode(task))}</p> : null}
         {plain ? null : (
-          <dl className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
+          <dl className="grid grid-cols-[72px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2">
             <dt className="text-tx3">
               <label htmlFor="start-run-mode-select">Mode</label>
             </dt>
@@ -368,16 +382,18 @@ export function StartRunDialog({
                   </option>
                 ))}
               </select>
-              <span className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="start-run-mode">
-                {p ? (
-                  <>
-                    <ModePill mode={p.mode} />
-                    <span className="min-w-0 break-words text-tx2">{p.mode_reason}</span>
-                  </>
-                ) : (
-                  <span className="text-tx3">{preview.isPending ? 'Checking…' : '—'}</span>
-                )}
-              </span>
+              {p || checking ? (
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="start-run-mode">
+                  {p ? (
+                    <>
+                      <ModePill mode={p.mode} />
+                      <span className="min-w-0 break-words text-tx2">{p.mode_reason}</span>
+                    </>
+                  ) : (
+                    <span className="text-tx3">Checking…</span>
+                  )}
+                </span>
+              ) : null}
             </dd>
             {task ? null : (
               <>
@@ -410,22 +426,20 @@ export function StartRunDialog({
                 </dd>
               </>
             )}
-            <dt className="text-tx3">Model</dt>
-            <dd className="min-w-0" data-testid="start-run-model">
-              {p ? (
-                <>
-                  <span className="font-mono text-[12px] break-all text-tx">{`${p.provider} · ${p.model} · ${p.effort}`}</span>
+            {shown ? (
+              <>
+                <dt className="text-tx3">Model</dt>
+                <dd className="min-w-0" data-testid="start-run-model">
+                  <span className="font-mono text-[12px] break-all text-tx">{`${shown.provider} · ${shown.model} · ${shown.effort}`}</span>
                   {/* The plain cell of the model table (VM-1675; `mode profile` before it) needs no line. */}
-                  {p.model_reason &&
-                  p.model_reason !== 'mode profile' &&
-                  !p.model_reason.startsWith('model table (') ? (
-                    <span className="block text-[12px] break-words text-tx3">{p.model_reason}</span>
+                  {shown.model_reason &&
+                  shown.model_reason !== 'mode profile' &&
+                  !shown.model_reason.startsWith('model table (') ? (
+                    <span className="block text-[12px] break-words text-tx3">{shown.model_reason}</span>
                   ) : null}
-                </>
-              ) : (
-                <span className="text-tx3">{preview.isPending ? 'Checking…' : '—'}</span>
-              )}
-            </dd>
+                </dd>
+              </>
+            ) : null}
             <dt className="text-tx3">
               <label htmlFor="start-run-node">Node</label>
             </dt>
@@ -447,30 +461,36 @@ export function StartRunDialog({
                 ))}
               </select>
             </dd>
-            <dd className="col-span-2 min-w-0">
-              <NodeFacts nodes={nodes.data ?? []} mode={mode} chosen={node || (p?.node.id ?? '')} />
-            </dd>
-            <dt className="text-tx3">Lane</dt>
-            <dd className="flex min-w-0 items-center gap-1.5" data-testid="start-run-lane">
-              {p ? (
-                p.lane ? (
-                  <>
-                    <LaneBadge lane={p.lane} />
-                    <span className="min-w-0 truncate text-tx2">{p.lane.name}</span>
-                  </>
-                ) : (
-                  <>
-                    <LaneBadge lane={null} />
-                    <span className="text-tx2">{p.mode === 'dev' ? 'main stream' : `none (${p.mode} run)`}</span>
-                  </>
-                )
-              ) : (
-                <span className="text-tx3">—</span>
-              )}
-            </dd>
+            {nodes.data?.length ? (
+              <dd className="col-span-2 min-w-0">
+                <NodeFacts nodes={nodes.data} mode={mode} chosen={node || (p?.node.id ?? '')} />
+              </dd>
+            ) : null}
+            {shown ? (
+              <>
+                <dt className="text-tx3">Lane</dt>
+                <dd className="flex min-w-0 items-baseline gap-1.5" data-testid="start-run-lane">
+                  <LaneBadge lane={shown.lane} />
+                  {shown.lane ? (
+                    <span className="min-w-0 truncate text-tx2">{shown.lane.name}</span>
+                  ) : (
+                    <span className="text-tx2">
+                      {shown.mode === 'dev' ? 'main stream' : `none (${shown.mode} run)`}
+                    </span>
+                  )}
+                </dd>
+              </>
+            ) : null}
           </dl>
         )}
-        {owner && !plain ? (
+        <StartError
+          error={error}
+          // The dialog's own tick below stands for the Start anyway button.
+          owner={owner && plain}
+          pending={start.isPending}
+          onForce={() => start.mutate(true)}
+        />
+        {owner && !plain && room ? (
           // `--force` (task VM-177): placement skips only the allocatable requests sum; the API refuses it to others.
           <div className="flex flex-col gap-1" data-testid="start-run-force">
             <label className="flex min-w-0 items-start gap-2 text-[13px] text-tx">
@@ -479,24 +499,20 @@ export function StartRunDialog({
                 className="mt-0.5"
                 checked={force}
                 onChange={(e) => {
+                  start.reset();
+                  setShort(room);
                   setForce(e.target.checked);
-                  changed();
                 }}
               />
-              <span className="min-w-0 break-words">
-                Start anyway when allocatable resources are taken (overcommit)
-              </span>
+              <span className="min-w-0 break-words">Start anyway (overcommit)</span>
             </label>
-            {force ? (
-              <p role="note" className="text-[12px] break-words text-yellow">
-                {p?.overcommit
-                  ? `Overcommits ${p.node.name}: ${p.overcommit}. Runs on it may be OOM-killed.`
-                  : 'The node may be overcommitted: runs on it may be OOM-killed. Every other placement rule still applies.'}
-              </p>
-            ) : null}
+            <p role="note" className="text-[12px] break-words text-yellow">
+              {force && p?.overcommit
+                ? `Overcommits ${p.node.name}: ${p.overcommit}. Runs on it may be OOM-killed.`
+                : overcommitWarning(room)}
+            </p>
           </div>
         ) : null}
-        <StartError error={error} owner={owner} pending={start.isPending} onForce={() => start.mutate(true)} />
       </div>
     </Dialog>
   );
@@ -550,7 +566,7 @@ export function StartedNote({ project, run }: { project: Project; run: Run }) {
   );
 }
 
-/** The drawer's row: Run this task now… (VM-956; Start run… before), the run holding the task, or why not. */
+/** The drawer's row: Start a run… (VM-2758), the run holding the task, or why not. */
 export function StartRunAction({
   task,
   project,
@@ -567,20 +583,18 @@ export function StartRunAction({
   const offer = startOffer(task, project, heldRun(runs, task.id));
   // Simple mode (VM-2214): the run mode and the model id are expert detail (the run page shows them).
   const detail = drawerExtras(useSimple() ? 'simple' : 'expert').runDetail;
-  // Phones: the label of the drawer's bar, so that the row keeps to one line.
-  const label = useMediaQuery(PHONE_QUERY) ? 'Run now…' : 'Run this task now…';
   if (!offer && !started) return null;
   // Items of the caller's wrapping action row (VM-2755): the button first, notes on a line of their own below.
   return (
     <div className="contents" data-testid="task-start-run">
       {offer?.kind === 'start' ? (
         <Button kind="primary" onClick={() => setConfirm(true)}>
-          <Play size={13} aria-hidden="true" /> {label}
+          <Play size={13} aria-hidden="true" /> {START_RUN_LABEL}
         </Button>
       ) : offer?.kind === 'refused' ? (
         <>
           <Button kind="primary" disabled title={offer.reason}>
-            <Play size={13} aria-hidden="true" /> {label}
+            <Play size={13} aria-hidden="true" /> {START_RUN_LABEL}
           </Button>
           <span className="order-last min-w-0 basis-full text-[12px] text-tx3">{offer.reason}</span>
         </>

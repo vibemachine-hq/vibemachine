@@ -476,7 +476,7 @@ describe('task board (task 63)', () => {
       expect(html.replace(/<!-- -->/g, '')).toContain(
         `SH-2</span> · ${tasks[1]!.title} was deleted; it is no longer in Shop.`,
       );
-      for (const action of ['Mark done', '>Start<', 'Cancel task', 'Run this task now']) {
+      for (const action of ['Mark done', '>Start<', 'Cancel task', 'Start a run…']) {
         expect(html).not.toContain(action);
       }
       await c.invalidateQueries({ queryKey: taskKey('SH-2') });

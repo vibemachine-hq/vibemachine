@@ -372,7 +372,7 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
         }
         await check(page, w, info, 'vm1625-project-menu');
         await menu.getByRole('button', { name: /^Run now/ }).click();
-        for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Choose task, node…']) {
+        for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Start a run…']) {
           await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) })).toBeVisible();
         }
         await menu.getByRole('button', { name: 'Run now' }).click();
