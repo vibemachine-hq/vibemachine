@@ -1,6 +1,6 @@
 // Tree files check (task VM-678): fails the gate when the repo tree holds a file that must never be committed — a
 // process core dump (a 2.3 GB core.38601 reached main with VM-666), Python bytecode (`__pycache__`, VM-636), a
-// generated file that is never committed (`docs/CONFIG.md`, VM-1742) or any
+// generated file that is never committed (`docs/CONFIG.md`, VM-1742), a file attached to a task (VM-3018) or any
 // file above the size limit (default 5 MiB; the largest legitimate file is ~0.5 MB). Scans every tracked and untracked-not-ignored file, like the public-tree
 // check, so a dump in the working tree fails before it is committed. Paths that differ only in letter case (VM-2173) fail
 // too: on a case-insensitive file system (macOS, Windows) they are one file, and `./Composer.js` resolves to whichever of
@@ -16,6 +16,11 @@ export const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 const CORE_NAME = /^core(\.\d+)?$/;
 /** Python bytecode (`__pycache__/x.cpython-311.pyc`, VM-636): build output, never source. */
 const BYTECODE = /(^|\/)__pycache__\/|\.py[co]$/;
+/**
+ * Files attached to a task or a message, as a run gets them (`attachments/task-<KEY>/…`, `attachments/<date>/…`,
+ * VM-3018): git ignores them at the workspace root only.
+ */
+const ATTACHMENT = /(^|\/)attachments\/(?:task-[^/]+|\d{4}-\d{2}-\d{2})\//;
 /**
  * Generated files that are never committed (VM-1742): written by a command, ignored in .gitignore, attached to the
  * release. A committed copy of one would bring back the merge conflicts that made it generated-only.
@@ -64,6 +69,8 @@ export function checkFiles(root, files, maxBytes = DEFAULT_MAX_BYTES) {
       problems.push({ file, reason: `core dump (${mb} MiB): may hold secrets from process memory` });
     } else if (BYTECODE.test(file)) {
       problems.push({ file, reason: 'Python bytecode: build output (ignored via __pycache__/ in .gitignore)' });
+    } else if (ATTACHMENT.test(file)) {
+      problems.push({ file, reason: 'file attached to a task or message: input of a run, never source (VM-3018)' });
     } else if (st.size > maxBytes) {
       problems.push({ file, reason: `${mb} MiB is above the ${(maxBytes / 1024 / 1024).toFixed(0)} MiB limit` });
     }

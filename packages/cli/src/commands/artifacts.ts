@@ -1,5 +1,6 @@
 // Artifact commands (SPEC §17.5, API.md "Artifacts"; task 155): upload run outputs, list, show, download, remove.
 // Upload and download move raw bytes, so they use the IO's binary helpers and WHATWG fetch instead of the JSON client.
+import { join } from 'node:path';
 import type { Artifact } from '@vibem/shared';
 import {
   ApiError,
@@ -15,9 +16,20 @@ import {
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import { raw, attachmentUploader } from '../raw.js';
+import { sessionWorkspace } from '../review-sync.js';
 import { detail, line, oneLine } from '../output.js';
 import { bytes } from './containers.js';
 import { taskKeys } from './slugs.js';
+
+/**
+ * Where `task files` saves by default: in a run always under the workspace root, the only `attachments/` git does not
+ * see (VM-3018: from a subfolder they were committed with the sources); elsewhere under the current folder.
+ */
+async function taskFilesDir(key: string, cwd: string): Promise<string> {
+  const dir = `attachments/task-${key}`;
+  const root = await sessionWorkspace(cwd);
+  return root && root !== cwd ? join(root, dir) : dir;
+}
 
 const KINDS = ['screenshot', 'test_report', 'coverage', 'log', 'build', 'diff', 'other'];
 
@@ -285,7 +297,7 @@ export const artifactCommands: Command[] = [
       // Only its own (VM-2720), oldest first (the API lists newest first): the order they were attached.
       const own = list.items.filter((a) => a.run_id === null).reverse();
       if (!ctx.io.writeBytes) throw new UsageError('this CLI build cannot write binary files', ctx.command);
-      const dir = (ctx.str('dir') ?? `attachments/task-${task.key}`).replace(/\/+$/, '');
+      const dir = (ctx.str('dir') ?? (await taskFilesDir(task.key, process.cwd()))).replace(/\/+$/, '');
       const saved: { id: string; name: string; kind: string; file: string; size: number }[] = [];
       for (const a of own) {
         const res = await raw(ctx, 'GET', `/artifacts/${encodeURIComponent(a.id)}/content`);

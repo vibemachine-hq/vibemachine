@@ -11,6 +11,7 @@ import {
   changedUiPaths,
   fileAttempts,
   readPlan,
+  sessionWorkspace,
   REVIEW_ATTEMPTS,
   reviewInRun,
   writableRepos,
@@ -360,6 +361,10 @@ describe('clone plan (VM-1604)', () => {
       4,
     );
     expect(await readPlan({}, root)).toBeNull();
+    // The workspace root, also from a subfolder or a nested repo (VM-3018).
+    for (const at of ['ws', 'ws/src/deep', 'ws/internal/src'])
+      expect(await sessionWorkspace(join(session, at))).toBe(join(session, 'ws'));
+    expect(await sessionWorkspace(root)).toBeNull();
   });
 });
 

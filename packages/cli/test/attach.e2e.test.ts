@@ -1,8 +1,11 @@
 // `--attach <file>` on the message commands (task 551): the file reaches the master's `attachments` field, the master
 // validates and stores it (artifact of the run) and hands it to the node; a missing or too large file fails before
 // anything is sent.
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import type { NodeAttachment, Run } from '@vibem/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
@@ -211,6 +214,22 @@ describe('task files in a run (task VM-150)', () => {
     });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-disposition')).toContain(`filename*=UTF-8''${encodeURIComponent(stored.name)}`);
+
+    // In a run they go to the workspace root, where git ignores them, also from a subfolder (VM-3018).
+    const session = await mkdtemp(join(tmpdir(), 'vibem-task-files-'));
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(join(session, 'ws', 'packages', 'web'));
+    try {
+      await mkdir(join(session, 'meta'));
+      await writeFile(join(session, 'meta', 'clone-plan.json'), JSON.stringify({ branch: 'vibem/run-1', repos: [] }));
+      const sub = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+      expect(await main(['task', 'files', act.key], sub)).toBe(0);
+      const target = join(session, 'ws', 'attachments', `task-${act.key}`);
+      expect([...sub.bytes.keys()].map((k) => dirname(k))).toEqual([target, target]);
+      expect(sub.stdout[0]).toContain(`saved ${target}/`);
+    } finally {
+      cwd.mockRestore();
+      await rm(session, { recursive: true, force: true });
+    }
 
     // A task without files says so; --dir picks the target.
     const empty = m.db.repos.tasks.create({ project_id: project.id, title: 'Empty' } as never);
