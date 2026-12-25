@@ -181,6 +181,7 @@ export function MoveProviderView({
   const others = targets?.some((g) => g.name !== current) ?? false;
   // Its own provider (VM-3044): nothing is moved, so none of the steps by hand apply.
   const own = targets?.find((g) => g.name === to && g.name === current);
+  const target = targets?.find((g) => g.name === result?.to);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {targets && !others ? (
@@ -227,7 +228,15 @@ export function MoveProviderView({
           <p className="mt-1">Then check. The move changes nothing while a repo is missing on the new provider.</p>
         </div>
       )}
-      {result ? <MoveCheck result={result} busy={busy} connecting={connecting} onConnect={onConnect} /> : null}
+      {result ? (
+        <MoveCheck
+          result={result}
+          toLabel={target ? providerLabel(target) : result.to}
+          busy={busy}
+          connecting={connecting}
+          onConnect={onConnect}
+        />
+      ) : null}
       {error ? <ErrorLine className="[overflow-wrap:anywhere]">{error}</ErrorLine> : null}
     </div>
   );
@@ -248,11 +257,14 @@ function repoState(r: ProjectGitProviderMoveRepo, to: string): string {
 
 function MoveCheck({
   result,
+  toLabel,
   busy,
   connecting,
   onConnect,
 }: {
   result: ProjectGitProviderMoveResult;
+  /** The name of the provider it was checked against, as the select shows it. */
+  toLabel: string;
   busy: boolean;
   connecting: string | null;
   onConnect: (repo: ProjectGitProviderMoveRepo) => void;
@@ -266,18 +278,18 @@ function MoveCheck({
     <div className="flex min-w-0 flex-col gap-2" data-testid="move-check">
       {blocking.size ? (
         <ErrorLine className="[overflow-wrap:anywhere]">
-          {`${result.blocking.join(', ')} ${blocking.size === 1 ? 'is' : 'are'} not on ${result.to}: nothing can be moved yet.`}
+          {`${result.blocking.join(', ')} ${blocking.size === 1 ? 'is' : 'are'} not on ${toLabel}: nothing can be moved yet.`}
         </ErrorLine>
       ) : noAccess.length ? (
         <p role="status" className="text-yellow [overflow-wrap:anywhere]">
           {own
-            ? `${stay} ${noAccess.length === 1 ? 'has' : 'have'} no access to ${result.to}.`
-            : `The project can move, but ${stay} ${noAccess.length === 1 ? 'stays' : 'stay'} without access to ${result.to}.`}
+            ? `${stay} ${noAccess.length === 1 ? 'has' : 'have'} no access to ${toLabel}.`
+            : `The project can move, but ${stay} ${noAccess.length === 1 ? 'stays' : 'stay'} without access to ${toLabel}.`}
         </p>
       ) : (
         <p role="status" className="text-green">
           {own
-            ? `The project is on ${result.to} already: there is nothing to move or connect.`
+            ? `The project is on ${toLabel} already: there is nothing to move or connect.`
             : result.from === result.to
               ? 'Every repo is ready: Connect repos gives access to those without it.'
               : 'Every repo is ready.'}
@@ -289,9 +301,9 @@ function MoveCheck({
             <li key={r.name} className="min-w-0 [overflow-wrap:anywhere]">
               <span className="font-mono text-tx">{r.name}</span>{' '}
               {blocking.has(r.name) ? (
-                <span className="text-red">{`is not on ${result.to}: blocks the move`}</span>
+                <span className="text-red">{`is not on ${toLabel}: blocks the move`}</span>
               ) : (
-                <span>{repoState(r, result.to)}</span>
+                <span>{repoState(r, toLabel)}</span>
               )}
               {noAccess.includes(r) ? (
                 <div className="mt-1 flex min-w-0 flex-col items-start gap-1.5">

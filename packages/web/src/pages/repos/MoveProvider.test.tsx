@@ -75,9 +75,9 @@ describe('Move to another provider (VM-2832)', () => {
         links_removed: 2,
       }),
     });
-    expect(html).toMatch(/role="alert"[^>]*>infra is not on work: nothing can be moved yet\./);
-    expect(html).toContain('is not on work: blocks the move');
-    expect(html).toContain('is on work');
+    expect(html).toMatch(/role="alert"[^>]*>infra is not on work \(GitHub\): nothing can be moved yet\./);
+    expect(html).toContain('is not on work (GitHub): blocks the move');
+    expect(html).toContain('is on work (GitHub)');
     expect(html).toContain('loses the provider&#x27;s access');
     expect(html).toContain('keeps its own address and credential');
     expect(html).toContain('drops 2 pull request and issue links');
@@ -89,9 +89,9 @@ describe('Move to another provider (VM-2832)', () => {
     const lib = { ...repo, name: 'lib', hosted: true, provider_access_before: false, remote_trusted: false };
     const app = { ...repo, name: 'app', hosted: true, provider_access_before: true, provider_access: true };
     const html = view({ result: result({ repos: [app, lib], project: { slug: 'shop' } as unknown as Project }) });
-    expect(html).toMatch(/role="status"[^>]*>The project can move, but lib stays without access to work\./);
+    expect(html).toMatch(/role="status"[^>]*>The project can move, but lib stays without access to work \(GitHub\)\./);
     expect(html).not.toContain('Every repo is ready.');
-    expect(html).toContain('is on work, but gets no access: you did not set its remote.');
+    expect(html).toContain('is on work (GitHub), but gets no access: you did not set its remote.');
     // The address is in sight beside the button; the command is an expert hint with a Copy button.
     expect(html).toMatch(/<button[^>]*aria-label="Connect lib"/);
     expect(html).not.toContain('Connect app');
@@ -111,7 +111,7 @@ describe('Move to another provider (VM-2832)', () => {
     const own = (r: typeof lib | (typeof lib & { provider_access: true })) => result({ from: 'work', repos: [r] });
     expect(movesSomething(own(lib))).toBe(false);
     const html = view({ result: own(lib) });
-    expect(html).toContain('lib has no access to work.');
+    expect(html).toContain('lib has no access to work (GitHub).');
     expect(html).toContain('aria-label="Connect lib"');
     // Connected: it had its access before this check.
     const done = own({ ...lib, provider_access: true, provider_access_before: true, remote_trusted: true });
@@ -128,6 +128,20 @@ describe('Move to another provider (VM-2832)', () => {
     const lib = { ...repo, name: 'lib', hosted: true, provider_access_before: false, provider_access: true };
     const gains = view({ to: 'builtin', result: result({ to: 'builtin', repos: [lib] }) });
     expect(gains).toContain('Connect repos gives access to those without it.');
+  });
+
+  it('the check names the provider like the select does, not by its key (VM-3052)', () => {
+    const own = (over: object) => {
+      const app = { ...repo, name: 'app', hosted: true, provider_access_before: false, remote_trusted: true, ...over };
+      return view({ to: 'builtin', result: result({ to: 'builtin', repos: [app] }) });
+    };
+    const done = own({});
+    expect(done).toContain('The project is on Built-in already: there is nothing to move or connect.');
+    expect(done).toContain('<span>is on Built-in</span>');
+    const untrusted = own({ remote_trusted: false });
+    expect(untrusted).toContain('app has no access to Built-in.');
+    expect(untrusted).toContain('is on Built-in, but gets no access');
+    for (const html of [done, untrusted]) expect(html).not.toMatch(/(on|to) builtin/);
   });
 
   it('Connect sends the address the check showed, and refuses another one (VM-3021)', async () => {
