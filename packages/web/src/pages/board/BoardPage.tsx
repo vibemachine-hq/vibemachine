@@ -93,7 +93,15 @@ import { useRunNames } from '../runs/RunsPage.js';
 import { inTrash } from '../ProjectTrash.js';
 import { TaskFormDialog } from './TaskForm.js';
 import { FollowupNote, Followups, useFollowups } from './Later.js';
-import { heldIndex, runPath, startOffer, StartedNote, StartRunContext, StartRunDialog } from './StartRun.js';
+import {
+  heldIndex,
+  runPath,
+  START_RUN_LABEL,
+  startOffer,
+  StartedNote,
+  StartRunContext,
+  StartRunDialog,
+} from './StartRun.js';
 import {
   LaneBadge,
   LaneContext,
@@ -2229,7 +2237,7 @@ function OwnerWaitNote({ wait, compact = false }: { wait: OwnerWait; compact?: b
 
 /**
  * The ⋮ menu of a card or list row: "Move to…" every legal destination (the same status actions a drop runs; cards
- * only) and Start run… / the run holding the task (task VM-499); keyboard and touch friendly.
+ * only) and Start a run… / the run holding the task (task VM-499); keyboard and touch friendly.
  */
 const MENU_ITEM =
   'flex h-8 w-full items-center gap-2 px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11';
@@ -2392,7 +2400,7 @@ function MoveMenu({
                   className={`${MENU_ITEM} disabled:cursor-not-allowed disabled:opacity-50`}
                 >
                   <Play size={12} aria-hidden="true" className="shrink-0 text-blue" />
-                  Start run…
+                  {START_RUN_LABEL}
                 </button>
               )}
               {offer.kind === 'refused' ? <p className="px-3 pb-1.5 text-[12px] text-tx3">{offer.reason}</p> : null}
@@ -2461,7 +2469,7 @@ function MoveSheet({
               className={`${SHEET_ROW} disabled:cursor-not-allowed disabled:opacity-50`}
             >
               <Play size={14} aria-hidden="true" className="shrink-0 text-blue" />
-              Start run…
+              {START_RUN_LABEL}
             </button>
           )}
           {offer.kind === 'refused' ? <p className="px-4 pb-1.5 text-[12px] text-tx3">{offer.reason}</p> : null}

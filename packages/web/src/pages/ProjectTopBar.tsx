@@ -37,7 +37,7 @@ import { recentProjects, usePinnedIds, usePins } from '../ui/pins.js';
 import { resetMainScroll, riseIn } from '../ui/motion.js';
 import { useProjects } from '../ui/projects.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../ui/Sheet.js';
-import type { StartMode } from './board/StartRun.js';
+import { START_RUN_LABEL, type StartMode } from './board/StartRun.js';
 import { projectTabs, visibleTabs, type ProjectTabItem } from './ProjectPage.js';
 import { useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
@@ -324,7 +324,7 @@ export interface MenuRun {
   reason?: string | undefined;
   modes: readonly { mode: StartMode; label: string; hint: string }[];
   onRun: (mode: StartMode) => void;
-  /** Choose task, node…; null in simple mode (VM-1779: no placement). */
+  /** Start a run…; null in simple mode (VM-1779: no placement). */
   onChoose: (() => void) | null;
 }
 
@@ -343,7 +343,7 @@ export interface MenuPause {
 
 /**
  * The project menu sheet's body (design VM-1598 "Project menu (⋮)"): Run now ▾ and Pause ▾ as big buttons — each opens
- * its choices in the sheet (every mode and "Choose task, node…"; Pause now / Pause after cycle) — then Search,
+ * its choices in the sheet (every mode and "Start a run…"; Pause now / Pause after cycle) — then Search,
  * Rename…, Pin, Copy link and Project settings as rows.
  */
 export function ProjectMenuBody({
@@ -405,7 +405,7 @@ export function ProjectMenuBody({
               act(() => run.onRun(m.mode)),
             ),
           )}
-          {run.onChoose ? choice('Choose task, node…', 'mode, task, node, overcommit', act(run.onChoose)) : null}
+          {run.onChoose ? choice(START_RUN_LABEL, 'choose mode, task and node', act(run.onChoose)) : null}
         </div>
       </>
     );

@@ -4,7 +4,7 @@
  * are added with the pickers, by paste or by drag & drop (the composer's attachment code) and uploaded with "Attach".
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Artifact } from '@vibem/shared';
+import { pairUiShots, type Artifact, type UiShotPair } from '@vibem/shared';
 import { FileText, Paperclip, Trash2 } from 'lucide-react';
 import { createContext, useMemo, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
@@ -59,6 +59,17 @@ export function useTaskAttachmentCounts(projectId: string): ReadonlyMap<string, 
 /** Raster images the browser shows inline (SVG and other active types are served as downloads). */
 export function isViewableImage(a: Pick<Artifact, 'mime'>): boolean {
   return /^image\/(png|jpe?g|gif|webp|avif)\b/i.test(a.mime);
+}
+
+/** The before/after pairs of a task's artifacts (raster images only), shown by `UiShots` above the attachments. */
+export function uiShotPairs(items: readonly Artifact[]): UiShotPair<Artifact>[] {
+  return pairUiShots(items.filter(isViewableImage));
+}
+
+/** A task's artifacts without the runs' pictures the Before / after section already shows (VM-2754). */
+export function withoutShownShots(items: readonly Artifact[]): Artifact[] {
+  const shown = new Set(uiShotPairs(items).flatMap((p) => [p.before?.id, p.after?.id, p.test?.id]));
+  return items.filter((a) => a.run_id === null || !shown.has(a.id));
 }
 
 export interface AttachmentGroups {
@@ -118,7 +129,8 @@ export function TaskAttachments({
   });
   // The stored file goes for good, so the bin asks first (VM-2649).
   const [removing, setRemoving] = useState<Artifact | null>(null);
-  const groups = groupTaskArtifacts(list.data ?? []);
+  const listed = withoutShownShots(list.data ?? []);
+  const groups = groupTaskArtifacts(listed);
   const total = list.data?.length ?? 0;
   const open = (items: Artifact[], a: Artifact) => {
     const images = items.filter(isViewableImage);
@@ -127,7 +139,7 @@ export function TaskAttachments({
   const ready = att.drafts.length > 0 && !att.busy && !att.problem && !upload.isPending;
   return section(
     'Attachments',
-    <span className="font-mono normal-case">{total || ''}</span>,
+    <span className="font-mono normal-case">{listed.length || ''}</span>,
     <div className="relative flex flex-col gap-2.5" {...att.dropProps}>
       <DropOverlay att={att} />
       {list.error ? <ErrorLine className="text-[12px]">{errorMessage(list.error)}</ErrorLine> : null}
@@ -141,7 +153,7 @@ export function TaskAttachments({
           }}
         />
       ) : list.isPending || total > 0 ? null : (
-        // Only when nothing is attached at all: run screenshots below are attachments too (VM-549).
+        // Only when nothing is attached at all: run screenshots, below or under Before / after, are attachments too (VM-549).
         <p className="text-[12px] text-tx3">No files attached to this task yet.</p>
       )}
       {/* Paste target: the drawer has no text field for files, so this box takes Ctrl+V and drops. */}
