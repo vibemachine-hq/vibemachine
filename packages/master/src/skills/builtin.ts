@@ -23,7 +23,7 @@ description: Do "Owner check needed" items yourself - ones sent to you (they nee
 
 An owner check (\`owner_task\` item) is an acceptance step a run could not do: the host, host-only scripts, a fresh
 machine, a deploy, CI. Two ways reach you:
-- **Owner check for you** (task VM-1761, \`inbox.owner_checks: controller_first\`): the master read the check and found
+- **Owner check for you** (\`inbox.owner_checks: controller_first\`): the master read the check and found
   nothing only the owner has in it (their device, a browser login, their credentials, real hardware), so it is yours
   and the owner does not see it. Do it with what you have - fixtures, Docker, a test machine through a run, CI logs,
   the API - and answer it with evidence; the owner gets a notice. What you cannot do (it needs the owner after all,
@@ -53,11 +53,11 @@ machine, a deploy, CI. Two ways reach you:
 - Unit/IT/e2e: the commands the steps name, in the worktree, with a timeout, in the foreground.
 - Host-only ITs (\`scripts/host-it.sh\`, \`compose-smoke.sh\`, \`probe-it.sh\`, \`cluster-it.sh\`, \`gitea-it.sh\`,
   \`ssh-it.sh\`, \`ntfy-it.sh\`): run them from the worktree; they create and remove their own \`vibem-test-*\` stacks.
-- Fresh machine (install/join checks): runs do these, not you (VM-534/535, VM-598). A run gets a node-managed test
+- Fresh machine (install/join checks): runs do these, not you. A run gets a node-managed test
   machine (\`vibem test-machine create --node <n>\`, \`exec\`, \`rm\`; needs the node's Allow test machines and the
   project's Test machines switch) and provisions it itself. Hand the step to one (\`vibem run start --task <KEY>\`) and
   answer from its evidence; never start privileged containers yourself. Your bootstrap lines and join tokens stay
-  owner-only (they go to the owner's inbox, VM-437).
+  owner-only (they go to the owner's inbox).
 - Dev deploy only when the steps say so: the companion's deploy-dev script named by the host rules, on the worktree's
   commit; afterwards dev goes back to main the same way.
 - Keep the evidence as you go: each command, its exit code, the 1-5 output lines that prove the point

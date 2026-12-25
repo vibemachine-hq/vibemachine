@@ -379,7 +379,7 @@ export const AccountLoginCheckResult = named(
     /** Empty: nothing to check (no vault credential, no connected node holding the login, or all of them invalid). */
     checks: z.array(AccountLoginCheck),
   }),
-  "An account's login check: the vault credential and each connected node holding its login (VM-2209)",
+  "An account's login check: the vault credential and each connected node holding its login",
 );
 export type AccountLoginCheckResult = z.infer<typeof AccountLoginCheckResult>;
 
@@ -403,7 +403,7 @@ export const ProviderModelList = named(
     checked_at: Timestamp.nullable(),
     models: z.array(ProviderModel),
   }),
-  "The provider's own model list, which the pickers merge into the maintained catalog (VM-2218)",
+  "The provider's own model list, which the pickers merge into the maintained catalog",
 );
 export type ProviderModelList = z.infer<typeof ProviderModelList>;
 

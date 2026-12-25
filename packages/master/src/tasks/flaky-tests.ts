@@ -303,7 +303,7 @@ export class FlakyTestService {
     if (task.status === 'ready') {
       Object.assign(patch, {
         status: 'backlog',
-        reason: `${members.length} flaky tests share runs and error: a group failure goes to backlog for triage (VM-2152)`,
+        reason: `${members.length} flaky tests share runs and error: a group failure goes to backlog for triage`,
       });
     }
     this.deps.tasks.update(task, patch, SYSTEM);
@@ -347,8 +347,8 @@ export class FlakyTestService {
         labels: [FLAKY_LABEL, UMBRELLA_LABEL],
         source: 'test',
         description:
-          `The flaky-test registry files at most ${FLAKY_TASKS_PER_DAY} new flaky tasks per project in 24 hours ` +
-          '(VM-2152). Tests that flaked past that cap are noted here, each with its file, name, run and first-attempt ' +
+          `The flaky-test registry files at most ${FLAKY_TASKS_PER_DAY} new flaky tasks per project in 24 hours. ` +
+          'Tests that flaked past that cap are noted here, each with its file, name, run and first-attempt ' +
           'error. Often they share one cause with the tasks filed just before: look there first, then split what is ' +
           'left into tasks or fix it here.',
         acceptance: ['every test noted here is fixed, covered by another task, or quarantined by the owner'],
@@ -384,8 +384,7 @@ export class FlakyTestService {
       closed ? `It came back after ${closed.key} was ${closed.status}.` : '',
       row.last_error ? `Last first-attempt error:\n\n\`\`\`\n${row.last_error}\n\`\`\`` : '',
       'Find the cause and fix it; a test that cannot be fixed soon can be quarantined by the owner ' +
-        '(`vibem test quarantine`): the gate then reports it without failing on it. Filed by the flaky-test registry ' +
-        '(VM-1669).',
+        '(`vibem test quarantine`): the gate then reports it without failing on it. Filed by the flaky-test registry.',
     ]
       .filter(Boolean)
       .join('\n\n');

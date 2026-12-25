@@ -123,6 +123,6 @@ export const MasterUpdateStatus = named(
     /** How to install `latest` (VM-1582). */
     how: MasterUpdateHowTo,
   }),
-  'The master update check (task VM-1334): the running build, the newest release of the channel and the command that installs it',
+  'The master update check: the running build, the newest release of the channel and the command that installs it',
 );
 export type MasterUpdateStatus = z.infer<typeof MasterUpdateStatus>;

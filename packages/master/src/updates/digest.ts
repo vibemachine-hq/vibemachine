@@ -184,7 +184,7 @@ export function renderDigest(
         ? `Install it on the host with: \`${master.command}\``
         : 'Install it the way this master was deployed (OPERATIONS.md, Upgrade); config `updates.command` puts the ' +
             'command here.',
-      'The master never updates itself (VM-1582). Settings › Updates & backups shows the release notes.',
+      'The master never updates itself. Settings › Updates & backups shows the release notes.',
     );
     if (r.url) lines.push(`Release: ${r.url}`);
     const excerpt = notesExcerpt(r.notes);

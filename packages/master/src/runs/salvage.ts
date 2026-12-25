@@ -320,7 +320,7 @@ export class RunSalvage {
       const branches = msg.pushed.filter((p) => p.commits.length > 0);
       if (branches.length === 0) return [];
       const note =
-        `\n\n**Salvaged resolution (VM-632).** Merge run ${run.id} was lost after working on this task; the node ` +
+        `\n\n**Salvaged resolution.** Merge run ${run.id} was lost after working on this task; the node ` +
         `salvaged its branch ${branches.map((p) => `\`${p.branch}\` (${p.repo})`).join(', ')}, which holds its ` +
         `conflict resolution. Merge that branch into your run branch first (\`git fetch origin <branch>\` and ` +
         `\`git merge origin/<branch>\`), check the result and finish from there instead of resolving the conflicts ` +

@@ -7872,6 +7872,13 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   audited as \`node.inspect\`, and only the owner and the global controller may call it. Fixes still need root: a
   probe (the bootstrap line) — the owner-approved node exec (task VM-347) will be the other way. An offline node
   without a probe answers 409 \`no_probe\`.
+  *Machine console (task VM-2841):* node page › System, expert mode, owner only: **Inspect** (through the node or as
+  root through the probe, chosen by the owner), **Fix plan** (steps, optionally as an update plan, §17.36) and **Run a
+  command** (§17.41). Nothing runs before a dialog showed the exact commands and the target. A fix plan is first sent
+  with `dry_run: true`: the master answers its refusals, the probe and each step's dangers, runs nothing and asks for no
+  approval. The answers of inspect, fix and update plans are redacted like a job log. Commands run for a node carry its
+  `node_id` in the activity log, so `GET /activity?node=` lists them with their author; only node commands (jobs) keep
+  their output. Phones show Inspect and the earlier commands.
 
 - **Health items** (task VM-125, part A): inbox type `health` ("System health"), raised and resolved by code — never by
   an LLM — through one helper (`packages/master/src/inbox/health.ts`): one open item per `dedup_key` (the episode,

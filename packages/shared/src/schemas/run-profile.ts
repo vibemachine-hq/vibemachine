@@ -23,7 +23,7 @@ export const RunProfile = named(
     effort: z.enum(EFFORTS).optional(),
     allow_fallback: z.boolean().default(false),
   }),
-  'Which account, model and effort run a task or a lane (VM-1910)',
+  'Which account, model and effort run a task or a lane',
 );
 export type RunProfile = z.infer<typeof RunProfile>;
 export type RunProfileInput = z.input<typeof RunProfile>;

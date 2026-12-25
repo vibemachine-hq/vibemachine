@@ -156,7 +156,7 @@ const running = async (id) => {
   const st = r.body && r.body.State;
   return { ok: !!st && st.Running && !st.Restarting && (r.body.RestartCount || 0) === 0, st };
 };
-// Rollback after a failed smoke (VIBEM_MODE=rollback, task VM-465): this container (VIBEM_SELF, the new one) steps
+// Rollback after a failed smoke (VIBEM_MODE=rollback): this container (VIBEM_SELF, the new one) steps
 // aside as <name>-failed, the kept <name>-old gets its name back and starts; if it does not stay up, undo.
 const restore = async () => {
   const self = encodeURIComponent(process.env.VIBEM_SELF);
@@ -218,7 +218,7 @@ const restore = async () => {
     return rollback('the new container did not stay up (' + (st ? st.Status + ', exit ' + st.ExitCode : 'gone') + ')');
   }
   if (process.env.VIBEM_KEEP_OLD === '1') {
-    // Kept stopped until the master's smoke passed (node.update_finish, task VM-465).
+    // Kept stopped until the master's smoke passed (node.update_finish).
     log('updated: ' + name + ' runs ' + body.Image + '; ' + aside + ' is kept until the update is confirmed');
     return;
   }

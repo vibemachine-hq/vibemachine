@@ -1,0 +1,150 @@
+/** The Machine console's texts and requests (VM-2841), apart from its components for the unit tests. */
+import type {
+  ActivityEntry,
+  FixPlanRequest,
+  JobLogLine,
+  NodeUpdatePlanRequest,
+  ProbeExecResult,
+  ProvisionDanger,
+} from '@vibem/shared';
+
+/** The audited commands on a machine: through its probe, read-only through the node, as jobs. */
+export const CONSOLE_EVENTS = 'probe.exec,node.inspect,node.exec';
+
+const DANGER_WORDS: Record<ProvisionDanger, string> = {
+  network: 'remote access (network, SSH, firewall)',
+  disk: 'disks',
+  kernel: 'the kernel, drivers or bootloader',
+};
+
+/** `Changes disks and the kernel, drivers or bootloader`; null without a danger. */
+export function dangerText(dangers: readonly ProvisionDanger[]): string | null {
+  return dangers.length ? `Changes ${dangers.map((d) => DANGER_WORDS[d]).join(' and ')}` : null;
+}
+
+/** How a command ended: `exit 0`, `timed out`, `killed (SIGKILL)` or why it did not run. */
+export function outcomeText(r: Pick<ProbeExecResult, 'error' | 'timed_out' | 'exit_code' | 'signal'>): string {
+  if (r.error) return r.error;
+  if (r.timed_out) return 'timed out';
+  return r.exit_code !== null ? `exit ${r.exit_code}` : `killed (${r.signal ?? 'unknown signal'})`;
+}
+
+/** The output of an inspection or a plan step as one text. */
+export function resultText(r: ProbeExecResult): string {
+  const parts = [r.stdout, r.stderr].map((s) => s.trimEnd()).filter(Boolean);
+  return [...parts, ...(r.truncated ? ['(output cut)'] : [])].join('\n');
+}
+
+/** A command job's log as text: without the stream marks of the output lines. */
+export function execText(lines: readonly Pick<JobLogLine, 'line'>[]): string {
+  return lines.map((l) => l.line.replace(/^(?:out|err)\| ?/, '')).join('\n');
+}
+
+export interface PlanStepDraft {
+  title: string;
+  command: string;
+}
+
+export interface PlanDraft {
+  reason: string;
+  steps: PlanStepDraft[];
+  /** An update plan: the node takes no new runs meanwhile and the probe is removed afterwards. */
+  update: boolean;
+  downtime: string;
+  waitMin: string;
+}
+
+export const EMPTY_PLAN: PlanDraft = {
+  reason: '',
+  steps: [{ title: '', command: '' }],
+  update: false,
+  downtime: '',
+  waitMin: '0',
+};
+
+/** What is missing before the plan can be checked; null = nothing. */
+export function planGap(d: PlanDraft): string | null {
+  if (!d.reason.trim()) return 'Say what the plan is for.';
+  const at = d.steps.findIndex((s) => !s.title.trim() || !s.command.trim());
+  if (at >= 0) return `Step ${at + 1} needs a title and a command.`;
+  if (d.update && !d.downtime.trim()) return 'Say how long the machine will be down.';
+  if (d.update && !/^(?:[0-9]|[12][0-9]|30)$/.test(d.waitMin.trim())) return 'Wait for runs: 0 to 30 minutes.';
+  return null;
+}
+
+const planSteps = (d: PlanDraft) => d.steps.map((s) => ({ title: s.title.trim(), command: { script: s.command } }));
+
+export function fixBody(node: string, d: PlanDraft, dryRun: boolean): FixPlanRequest {
+  return { node, reason: d.reason.trim(), steps: planSteps(d), ...(dryRun ? { dry_run: true } : {}) };
+}
+
+export function updatePlanBody(d: PlanDraft): NodeUpdatePlanRequest {
+  return {
+    reason: d.reason.trim(),
+    downtime: d.downtime.trim(),
+    steps: planSteps(d),
+    drain_wait_s: Number(d.waitMin) * 60,
+  };
+}
+
+/** A whole number within the limits, or null. */
+export function wholeIn(text: string, min: number, max: number): number | null {
+  const n = /^\d+$/.test(text.trim()) ? Number(text) : NaN;
+  return n >= min && n <= max ? n : null;
+}
+
+export interface EarlierCommand {
+  id: string;
+  command: string;
+  /** Where it ran: `as root through the probe`, `read only through the node`, … */
+  how: string;
+  outcome: string;
+  ok: boolean;
+  actor: string;
+  at: string;
+  /** Its job, which keeps the output. */
+  jobId: string | null;
+}
+
+/** The audit writes a script as `sh -c "<first line>" (+N bytes)`: the line itself reads better. */
+export function plainCommand(shown: string): string {
+  const m = /^sh -c ("(?:[^"\\]|\\.)*")( \(\+\d+ bytes\))?$/s.exec(shown);
+  if (!m) return shown;
+  try {
+    return `${JSON.parse(m[1]!) as string}${m[2] ? ' …' : ''}`;
+  } catch {
+    return shown;
+  }
+}
+
+/** An audited command as a row of the console's list. */
+export function earlierCommand(e: Pick<ActivityEntry, 'id' | 'type' | 'actor' | 'ts' | 'data'>): EarlierCommand {
+  const d = e.data as Partial<Record<'command' | 'error' | 'as' | 'job_id' | 'signal', string | null>> & {
+    exit_code?: number | null;
+    timed_out?: boolean;
+  };
+  const how =
+    e.type === 'probe.exec'
+      ? 'as root through the probe'
+      : e.type === 'node.inspect'
+        ? 'read only through the node'
+        : d.as === 'host'
+          ? 'as root on the machine'
+          : 'as the node user';
+  const exit = d.exit_code ?? null;
+  return {
+    id: e.id,
+    command: plainCommand(d.command ?? ''),
+    how,
+    outcome: outcomeText({
+      error: d.error ?? null,
+      timed_out: d.timed_out ?? false,
+      exit_code: exit,
+      signal: d.signal ?? null,
+    }),
+    ok: exit === 0 && !d.error,
+    actor: e.actor,
+    at: e.ts,
+    jobId: d.job_id ?? null,
+  };
+}

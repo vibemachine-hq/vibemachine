@@ -155,7 +155,7 @@ export const ProjectArchive = named(
         /** Removed (VM-991): an archive with environments is refused instead of dropping them silently. */
         environments: z
           .array(Row)
-          .max(0, 'environments were removed (VM-991): import into the previous version and convert them to pipelines')
+          .max(0, 'environments were removed: import into the previous version and convert them to pipelines')
           .optional(),
       }),
     secrets: z.array(ProjectArchiveSecret),

@@ -132,7 +132,7 @@ export function sudoersDropIn(runId: string, user: string): string {
   else if (/^[a-z_][a-z0-9_-]{0,31}$/.test(user)) who = user;
   else throw new Error(`invalid run user ${user} for a sudoers drop-in`);
   return (
-    `# VibeMachine: full machine access of run ${runId.replace(/[^A-Za-z0-9_-]/g, '_')} (task VM-36); ` +
+    `# VibeMachine: full machine access of run ${runId.replace(/[^A-Za-z0-9_-]/g, '_')}; ` +
     `removed when the run ends.\n${who} ALL=(ALL:ALL) NOPASSWD: ALL\n`
   );
 }

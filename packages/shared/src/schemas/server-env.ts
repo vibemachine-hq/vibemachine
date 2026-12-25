@@ -338,6 +338,6 @@ export const ServerEnvironment = named(
     note: z.string().nullable(),
     items: z.array(ServerSetting),
   }),
-  "The master's settings from the environment, as read at its start (VM-2847)",
+  "The master's settings from the environment, as read at its start",
 );
 export type ServerEnvironment = z.infer<typeof ServerEnvironment>;

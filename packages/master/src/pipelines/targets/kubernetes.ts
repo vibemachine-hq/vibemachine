@@ -70,7 +70,7 @@ unset VIBEM_K8S_CONFIG VIBEM_K8S_TOKEN VIBEM_K8S_CA
 export KUBECONFIG="$d/config"
 ns="$VIBEM_K8S_NAMESPACE"
 t="$VIBEM_K8S_TIMEOUT"s
-# One deadline for every rollout wait of the step (VM-1286): two stuck workloads must not outlast the step.
+# One deadline for every rollout wait of the step: two stuck workloads must not outlast the step.
 deadline=$(( $(date +%s) + VIBEM_K8S_TIMEOUT ))
 k() { kubectl --namespace "$ns" "$@"; }
 rollout() {
@@ -117,7 +117,7 @@ if [ -n "$rel" ]; then
     rev="$(helm history "$rel" --namespace "$ns" -o json | jq -r '[.[] | select(.status == "deployed")] | last | .revision // empty')"
     [ -z "$rev" ] || note "helm/$rel=$rev"
   else
-    # Only a release that is not there counts as created (VM-1287): an API error must not make the rollback
+    # Only a release that is not there counts as created: an API error must not make the rollback
     # uninstall a release that existed before the run.
     case "$st" in
       *"release: not found"*) note "helm/$rel=-";;
@@ -144,7 +144,7 @@ IFS="$old_ifs"
 names="$(k apply --dry-run=client -o name "$@")" || fail "kubectl could not read the manifests"
 for n in $names; do
   workload "$n" || continue
-  # Only NotFound counts as created (VM-1287): get --ignore-not-found prints nothing then. Any other error (the API,
+  # Only NotFound counts as created: get --ignore-not-found prints nothing then. Any other error (the API,
   # no get permission) may hide a workload that exists: its revision comes from its history, else nothing is applied.
   if found="$(k get "$n" --ignore-not-found -o name)"; then
     if [ -n "$found" ]; then note "$n=$(revision "$n")"; else note "$n=-"; fi

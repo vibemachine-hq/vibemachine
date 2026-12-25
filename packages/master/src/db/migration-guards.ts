@@ -77,7 +77,7 @@ export const dropEnvironmentsGuard: MigrationGuard = (sqlite) => {
   );
   if (!found.length) return null;
   return (
-    'VibeMachine replaced environments and deployments with pipelines (VM-991, SPEC §17.45.8) and does not convert ' +
+    'VibeMachine replaced environments and deployments with pipelines (SPEC §17.45.8) and does not convert ' +
     `them automatically. This database still has ${found.join('; ')}. Start the previous version, write a pipeline ` +
     'for each deploy (vibem pipeline add -f <file>, SPEC §17.45), then delete the environments, deployments, those ' +
     'automations and schedules, clear the environment scope of those secrets and remove environments from those ' +

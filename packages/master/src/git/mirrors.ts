@@ -955,7 +955,7 @@ export class MirrorTriggers {
           `\`vibem job logs ${job!.id}\`):\n\n${list}\n\nFor each finding: a real secret is revoked/rotated first ` +
           '(file a controller request for the owner), then removed from the code; files that must never be public ' +
           '(core dumps, keys, large binaries) are removed and ignored. The commits are already merged, so the history ' +
-          'that reaches the mirror still carries them: prepare the history rewrite (the owner pushes it, like VM-58) ' +
+          'that reaches the mirror still carries them: prepare the history rewrite (the owner pushes it) ' +
           'or, for a fake test value, add a `.gitleaksignore` entry with its fingerprint or change it to an obviously ' +
           'fake format. The next merge pushes the mirror again and scans the new range.',
         acceptance: [

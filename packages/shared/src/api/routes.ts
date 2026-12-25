@@ -2381,10 +2381,10 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/diagnostics/fix',
     summary:
-      "Apply a fix plan as root on a node's machine through its probe, then re-run the self-test (a remote-access, disk or bootloader step must be a plan of its own)",
+      "Apply a fix plan as root on a node's machine through its probe, then re-run the self-test (a remote-access, disk or bootloader step must be a plan of its own); dry_run only checks the plan",
     tags: ['doctor'],
     scopes: [O, CG],
-    destructive: true,
+    destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run !== true,
     body: FixPlanRequest,
     response: FixPlanResult,
   },

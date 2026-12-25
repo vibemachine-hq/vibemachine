@@ -138,7 +138,7 @@ describe('lane decision migration (VM-1595)', () => {
       stale_reason: `lane ${closedLane.key} closed`,
     });
     for (const id of [round.id, orphan.id]) {
-      expect(reload(id).stale_reason).toBe('lane decision: kept in the lane history (VM-1595)');
+      expect(reload(id).stale_reason).toBe('lane decision: kept in the lane history');
     }
     expect(reload(other.id).stale_at).toBeNull();
     expect(mdb.repos.memory.list(project.id)).toHaveLength(before);

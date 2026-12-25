@@ -52,7 +52,7 @@ export const FlakyTest = named(
     quarantined_at: Timestamp.nullable(),
     quarantine_reason: z.string().nullable(),
   }),
-  'A test that failed and passed on the rerun: occurrences, runs, its task and quarantine (VM-1669)',
+  'A test that failed and passed on the rerun: occurrences, runs, its task and quarantine',
 );
 export type FlakyTest = z.infer<typeof FlakyTest>;
 
@@ -66,7 +66,7 @@ export const FlakyTestReport = named(
     /** The reporting run; a run token's own run when left out. */
     run_id: z.string().max(64).optional(),
   }),
-  'One flaky occurrence of a test (VM-1669)',
+  'One flaky occurrence of a test',
 );
 export type FlakyTestReport = z.infer<typeof FlakyTestReport>;
 
@@ -79,7 +79,7 @@ export const FlakyTestReportResult = named(
     /** recorded (first occurrence), task_created, task_noted (the open task got a note) or task_reopened (filed anew). */
     action: z.enum(FLAKY_REPORT_ACTIONS),
   }),
-  'The record after a report and what happened to its task (VM-1669)',
+  'The record after a report and what happened to its task',
 );
 export type FlakyTestReportResult = z.infer<typeof FlakyTestReportResult>;
 
@@ -89,6 +89,6 @@ export const FlakyTestPatch = named(
     quarantined: z.boolean(),
     reason: lineText(500).optional(),
   }),
-  "The owner's quarantine of a flaky test (VM-1669)",
+  "The owner's quarantine of a flaky test",
 );
 export type FlakyTestPatch = z.infer<typeof FlakyTestPatch>;

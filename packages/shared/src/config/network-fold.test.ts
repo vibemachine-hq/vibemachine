@@ -33,11 +33,11 @@ describe('foldNetworkLayer (VM-1738)', () => {
     ]);
     expect(changes[0]!.note).toBe(
       '`network.dev.allow`, `network.test.allow` did nothing (policy full or none) → one list ' +
-        '`network.default.allow` (3 hosts); it takes effect for the modes whose policy becomes allowlist (VM-1738)',
+        '`network.default.allow` (3 hosts); it takes effect for the modes whose policy becomes allowlist',
     );
     expect(changes[1]!.note).toBe(
       '`network.<mode>.policy` → `network.default.policy` full for every mode (one value; only modes that differ ' +
-        'are listed, VM-1738)',
+        'are listed)',
     );
     // Idempotent; the input is not modified.
     expect(foldNetworkLayer(out, { inactive: all }).changes).toEqual([]);

@@ -64,7 +64,7 @@ const USAGE = `usage (local admin, run inside the master container: docker exec 
       data dir that already holds state unless --force, which moves that state to <data dir>/pre-restore-<time>/.
       Start the master afterwards: pending migrations apply as usual.
   vibem-master migrate [status]
-      Data migrations (task VM-858): which ran (with the backup taken before infrastructure ones), which are pending
+      Data migrations: which ran (with the backup taken before infrastructure ones), which are pending
       and which were rolled back.
   vibem-master migrate --dry-run [--db FILE]
       Runs the pending data migrations on a copy of the database (default the configured one; --db a copy of the

@@ -63,6 +63,7 @@ export function registerActivityRoutes(
       ...(query.until ? { until: query.until } : {}),
       ...(query.actor ? { actor: query.actor } : {}),
       ...(query.run ? { run_id: query.run } : {}),
+      ...(query.node ? { node_id: query.node } : {}),
       // Job progress ticks are live state (the Jobs page), not history: one backup must not fill the feed (VM-383).
       without_progress: true,
     };

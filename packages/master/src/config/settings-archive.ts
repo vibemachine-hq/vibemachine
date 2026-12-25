@@ -142,7 +142,7 @@ export class SettingsArchiver {
     const ruleRows = split.rules
       .filter((r) => !archivedPrompts.has(r.name))
       .map((r) => {
-        notes.push(`\`${r.key}\` of the archive → the global rules prompt \`${r.name}\` (VM-1735)`);
+        notes.push(`\`${r.key}\` of the archive → the global rules prompt \`${r.name}\``);
         return { name: r.name, body: r.body } as Row;
       });
     const merged = deepMerge(before, incoming);
