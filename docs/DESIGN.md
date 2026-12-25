@@ -328,8 +328,9 @@ below Usage (VM-2740; in More on phones), opening one page with the three as tab
 `/activity/history`. The old `/jobs` and `/history` links redirect to their tab with their query and hash; the command
 palette still jumps to Activity, Jobs and History by name.
 
-- **Projects** (`Projects`): counters line, Import archive + New project; status chips + sort; table (name + prio/repos,
-  status, current task, milestone bar, last run, next mode pill, tokens today, template tag). **New project dialog**
+- **Projects** (`Projects`): one row with the status chips (All, the chosen one and those with a project), sort and New; table
+  (name + key · prio, the status only when it is not active; current task, milestone bar, last run with mode, result and
+  age on one line, tokens today, the ⋯ menu at the right end, a bottom sheet on phones; VM-2753). **New project dialog**
   (Tweak `dialog`): name field with live slug ("folder and repos are created automatically · rename any time"),
   optional `TemplatePicker` (generic, node-ts, python-uv, rust, android, docs-only, then the owner's custom templates;
   tiles, a select on phones; task VM-776, VM-2747), hint to describe it to the
@@ -638,7 +639,7 @@ palette still jumps to Activity, Jobs and History by name.
 - Skeletons for loading; errors inline with retry.
 - A failed read has one look (VM-2738): `LoadError` / `QueryLoadError`, "Could not load the nodes: <reason> Retry", inside
   the card it belongs to. When all reads of a page failed, `PageReads` says it once at the top instead of once per card.
-  A value whose read has no answer is `…` while loading and a dash with the reason in its title after an error, never
+  A value whose read has no answer is `…` (in the Projects table a grey bar, VM-2753) while loading and a dash with the reason in its title after an error, never
   "none" or 0.
 
 ## Palette rule (owner 2026-11-24)
@@ -835,10 +836,13 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
 - **Settings → Security** (`Security`): change-password card (current / new / confirm, rule hint, "other sessions are
   signed out"), active sessions table (device, IP, last activity, expires, Sign out; "this device" pill; CLI tokens
   point to API tokens) with **Sign out all others**; Danger zone (see section above) and the global `DangerBanner`.
-- **Settings → About** (`About`): product header (logo, version, MIT, update state, Copy diagnostics); key/value grid
-  with Copy buttons (version, commit, build time UTC + owner timezone, image digest, node protocol range, uptime, data
+- **Settings → About** (`About`): product header (logo, version, MIT, update state linking to Updates, Copy diagnostics);
+  key/value grid with Copy buttons (version, build and commit in one line with one Copy, build time UTC + owner timezone, image digest, node protocol range, uptime, data
   dir size); nodes table (version, protocol, runtimes, uptime, update-available pill + Update); licence card with
-  LICENSE / THIRD_PARTY.md links and licence counts.
+  LICENSE / THIRD_PARTY.md links and licence counts. No figures of the master's memory or database here (VM-2790).
+- **Settings → Diagnostics**: self-test report, then in expert mode only database maintenance and two cards that are one
+  line until opened (`FoldCard`): Database statistics and Master memory (VM-2790); the master log last. A chart's scale
+  label stands on a line above the plot, never inside it.
 - **Settings → Secrets** (`Secrets`): vault info strip (one sentence: encrypted, never shown again, back up `master.key`) with export, import and, when there are some, "Delete N unused secrets…" (VM-2836)
   with Export / Import; table (whole name in mono with a scope pill under it only for project (blue) and system (gray)
   secrets, used by, updated, Rename / Replace / Delete), stacked rows while the card is under 768 px wide (VM-2782); **Add

@@ -1,5 +1,6 @@
 /**
- * Settings › About: the master's own memory history (task VM-723) from `GET /system/history` — the master process's
+ * Settings › Diagnostics: the master's own memory history (task VM-723; closed until opened and only in expert mode,
+ * VM-2790) from `GET /system/history` — the master process's
  * V8 heap of its limit (with the live heap after the last major GC and RSS) and its cgroup working set of the
  * container limit (with the file cache), over 1 h / 24 h / 7 d / 30 d. Also without an in-process node (native
  * install, nodes joined separately); with one, its node agent shares the process and is included. Charts as the node
@@ -9,7 +10,8 @@ import { useQuery } from '@tanstack/react-query';
 import type { MasterHistory, MasterHistorySample, NodeHistorySample } from '@vibem/shared';
 import { useState } from 'react';
 import { api } from '../../lib/api.js';
-import { Card, CardHeader, Note, QueryLoadError } from '../../ui/kit.js';
+import { FoldCard } from '../../ui/FoldCard.js';
+import { Note, QueryLoadError } from '../../ui/kit.js';
 import {
   HistoryCharts,
   HistoryRangeSwitch,
@@ -60,22 +62,25 @@ export function masterMetrics(samples: readonly NodeHistorySample[]): { key: His
 }
 
 export function MasterHistoryCard() {
+  const [open, setOpen] = useState(false);
   const [range, setRange] = useState<HistoryRange>('24h');
   const q = useQuery({
     queryKey: masterHistoryKey(range),
     queryFn: () => api.ops.getMasterHistory({ query: historyQuery(range) as never }) as Promise<MasterHistory>,
     refetchInterval: range === '1h' || range === '24h' ? 60_000 : 300_000,
+    enabled: open,
   });
   const h = q.data;
   const samples = h ? h.samples.map(asNodeSample) : [];
   const metrics = masterMetrics(samples);
   return (
-    <Card>
-      <CardHeader
-        wrap
-        title="Master memory"
-        right={<HistoryRangeSwitch range={range} onChange={setRange} label="Master memory history range" />}
-      />
+    <FoldCard
+      title="Master memory"
+      hint="Heap and memory over the last hours and days"
+      open={open}
+      onToggle={setOpen}
+      right={<HistoryRangeSwitch range={range} onChange={setRange} label="Master memory history range" />}
+    >
       {q.error ? (
         <QueryLoadError what="the memory history" q={q} />
       ) : !h ? (
@@ -85,6 +90,6 @@ export function MasterHistoryCard() {
       ) : (
         <HistoryCharts key={range} history={{ ...h, samples }} range={range} metrics={metrics} />
       )}
-    </Card>
+    </FoldCard>
   );
 }

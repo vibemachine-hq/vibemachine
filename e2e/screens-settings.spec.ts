@@ -644,9 +644,11 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
 
 test('settings: about, updates and backups', async ({ page }, info) => {
   test.setTimeout(150_000);
-  await step(page, "settings about: the master's own memory history over 24 h and 30 d (VM-723)", async () => {
+  await step(page, "settings diagnostics: the master's own memory history over 24 h and 30 d (VM-723)", async () => {
     const w = watch(page);
-    await page.goto(`${base()}/settings?section=about`);
+    await page.goto(`${base()}/settings?section=diagnostics`);
+    // Closed until opened (VM-2790).
+    await page.getByRole('button', { name: 'Master memory', exact: true }).click();
     // The seeded buckets are a master without an in-process node in a 1 GB container; the test master's live samples
     // join the newest bucket (its role and container decide the wording and the limit there). Without a container
     // limit the live memory sample is the host's, in GB on a big machine (VM-767).
@@ -673,7 +675,7 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       path: join(SHOTS, info.project.name, 'master-history-24h.png'),
     });
     await check(page, w, info, 'master-history-24h');
-    // The Database card below has a range switch of its own (VM-1137), named apart (VM-1142).
+    // The database statistics have a range switch of its own (VM-1137), named apart (VM-1142).
     await page
       .getByRole('radiogroup', { name: 'Master memory history range', exact: true })
       .getByRole('radio', { name: '30d' })
@@ -685,14 +687,17 @@ test('settings: about, updates and backups', async ({ page }, info) => {
 
   await step(
     page,
-    'settings about: database size, WAL, latency charts, tables, unbounded tables and slow statements (VM-1137)',
+    'settings diagnostics: database size, WAL, latency charts, tables, unbounded tables and slow statements (VM-1137)',
     async () => {
       const w = watch(page);
-      await page.goto(`${base()}/settings?section=about`);
-      const card = page.getByRole('heading', { name: 'Database', exact: true }).locator('xpath=ancestor::section[1]');
+      await page.goto(`${base()}/settings?section=diagnostics`);
+      await page.getByRole('button', { name: 'Database statistics', exact: true }).click();
+      const card = page
+        .getByRole('heading', { name: 'Database statistics', exact: true })
+        .locator('xpath=ancestor::section[1]');
       await expect(card.getByTestId('db-size')).toContainText(/\d+(\.\d)? [KMG]?B/);
       // The title is never cut at 390 px: the range switch wraps below it.
-      const title = card.getByRole('heading', { name: 'Database', exact: true });
+      const title = card.getByRole('heading', { name: 'Database statistics', exact: true });
       expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
       // The seeded 24 h: four small multiples with lines.
       for (const name of ['Database size', 'WAL (highest)', 'Write transaction p95', 'Read p95']) {
