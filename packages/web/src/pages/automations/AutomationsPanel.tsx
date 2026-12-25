@@ -19,6 +19,7 @@ import { Activity, Plus, X, Zap } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { openClean } from '../../lib/openClean.js';
 import { ago, fullTime, plural, sameDay } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, faultProps, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { FormMessage } from '../../ui/FormMessage.js';
@@ -270,7 +271,15 @@ function RuleRow({
       menuLabel={`${rule.name}: edit, delete`}
       menu={[
         { label: 'Edit…', aria: `Edit ${rule.name}`, onSelect: onEdit },
-        { label: 'Delete…', aria: `Delete ${rule.name}`, danger: true, onSelect: () => setRemoving(true) },
+        {
+          label: 'Delete…',
+          aria: `Delete ${rule.name}`,
+          danger: true,
+          onSelect: () => {
+            openClean(remove);
+            setRemoving(true);
+          },
+        },
       ]}
       extra={
         last?.error || toggle.error ? (

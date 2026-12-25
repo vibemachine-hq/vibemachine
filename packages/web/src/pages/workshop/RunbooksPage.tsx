@@ -21,6 +21,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { REOPEN_WAY, saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
+import { openClean } from '../../lib/openClean.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { EmptyState, ErrorLine, faultProps, LoadError, Note, Pill } from '../../ui/kit.js';
 import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations/SchedulesSection.js';
@@ -216,7 +217,15 @@ function RunbookRow({
           : [
               { label: 'Edit…', aria: `Edit ${rb.name}`, onSelect: onEdit },
               { label: 'Schedule…', aria: `Schedule ${rb.name}`, onSelect: () => setScheduling(true) },
-              { label: 'Delete…', aria: `Delete ${rb.name}`, danger: true, onSelect: () => setRemoving(true) },
+              {
+                label: 'Delete…',
+                aria: `Delete ${rb.name}`,
+                danger: true,
+                onSelect: () => {
+                  openClean(remove);
+                  setRemoving(true);
+                },
+              },
             ]
       }
       extra={

@@ -137,7 +137,9 @@ describe('Settings › Repos & Git (VM-1446)', () => {
     const html = render('/projects/shop/settings?section=repos');
     expect(html).toContain('>Repos &amp; Git<');
     expect(html).toContain('aria-label="Repositories"');
-    expect(html).toContain('main → develop · path repos/api');
+    expect(html).toContain('>main → develop</span>');
+    // The path has its own line and breaks only at its slashes (VM-3013).
+    expect(html).toMatch(/title="repos\/api">path <span[^>]*>repos\/<\/span><span[^>]*>api<\/span>/);
     expect(html).toContain('direct · 1 mirror');
     expect(html).toContain('aria-label="Details of workspace"');
     expect(html).toMatch(/aria-expanded="false"[^>]*aria-label="Details of api"/);
@@ -171,7 +173,9 @@ describe('Settings › Repos & Git (VM-1446)', () => {
     const opened = page('&repo=web');
     expect(opened).toContain('>generic<');
     expect(opened).toContain('Generic remote:');
-    expect(render('/projects/shop/settings?section=repos')).toContain('main · path repos/theme');
+    expect(render('/projects/shop/settings?section=repos')).toMatch(
+      />main<\/span><span[^>]*title="repos\/theme">path /,
+    );
   });
 
   it('the commit identity sits under the repos; the old Git section opens here', () => {

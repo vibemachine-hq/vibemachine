@@ -13,6 +13,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { isTopModal, useModal } from '../../ui/useModal.js';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { readSecrets } from '../../lib/secrets.js';
+import { openClean } from '../../lib/openClean.js';
 import { ago } from '../../ui/format.js';
 import { ErrorLine, Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
@@ -533,7 +534,14 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
             </div>
             <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-bd px-4 py-2.5">
               {server && !server.builtin ? (
-                <Button kind="danger" label={`Delete ${server.name}`} onClick={() => setRemoving(true)}>
+                <Button
+                  kind="danger"
+                  label={`Delete ${server.name}`}
+                  onClick={() => {
+                    openClean(del);
+                    setRemoving(true);
+                  }}
+                >
                   <Trash2 size={14} aria-hidden="true" />
                 </Button>
               ) : null}

@@ -83,6 +83,7 @@ import { useLiveSearchParams } from '../ui/searchParams.js';
 import { rovingTabIndex } from '../ui/ariaKeys.js';
 import { useBackCloses } from '../ui/backClose.js';
 import { latestError } from '../lib/latestError.js';
+import { openClean } from '../lib/openClean.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -1229,6 +1230,10 @@ function PromoteButton({
       onDone(p);
     },
   });
+  const show = () => {
+    openClean(promote);
+    setOpen(true);
+  };
   return (
     <>
       {menu ? (
@@ -1260,7 +1265,7 @@ function PromoteButton({
                 role="menuitem"
                 onClick={() => {
                   closeMenu();
-                  setOpen(true);
+                  show();
                 }}
                 className="flex w-full items-center gap-2 px-3 py-2 text-start text-[13px] hover:bg-s2"
               >
@@ -1272,7 +1277,7 @@ function PromoteButton({
       ) : (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={show}
           aria-label="Promote to product…"
           className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 max-md:h-11"
         >

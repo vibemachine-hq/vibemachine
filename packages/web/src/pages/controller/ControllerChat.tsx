@@ -25,6 +25,7 @@ import { FoldVertical, ListChevronsUpDown, Loader2, Moon, Pencil, RotateCcw, Squ
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
+import { openClean } from '../../lib/openClean.js';
 import {
   buildBlocks,
   compactionsOf,
@@ -406,6 +407,10 @@ export function ControllerChat({
     },
     onError: () => setConfirmRefresh(true),
   });
+  const askRefresh = () => {
+    openClean(doRefresh);
+    setConfirmRefresh(true);
+  };
   const [compaction, setCompactionState] = useState<Compaction | null>(null);
   // Every transcript update recomputes it; keep the state (and this view) unchanged unless a number moved.
   const setCompaction = useCallback(
@@ -426,6 +431,10 @@ export function ControllerChat({
       void qc.invalidateQueries({ queryKey });
     },
   });
+  const askEnd = () => {
+    openClean(doEnd);
+    setConfirmEnd(true);
+  };
   // Sleep (task VM-957): the session goes idle after its current turn and frees its node; the next message wakes it.
   const doSleep = useMutation({
     mutationFn: (id: string) => api.ops.controlRun({ params: { id }, body: { action: 'sleep' } }) as Promise<Run>,
@@ -483,7 +492,7 @@ export function ControllerChat({
                   action: {
                     kind: 'button' as const,
                     label: 'Fresh context now',
-                    onClick: () => setConfirmRefresh(true),
+                    onClick: askRefresh,
                   },
                 }
               : {}),
@@ -542,6 +551,10 @@ export function ControllerChat({
       say_('/stop', ['Stopping the session — your next message starts a new one.']);
     },
   });
+  const askStop = () => {
+    openClean(doStop);
+    setConfirmStop(true);
+  };
   const chat = Boolean(end);
   const configProject = run?.project_id ?? projectId ?? null;
   const builtins = useMemo<SlashCommand[]>(
@@ -598,7 +611,7 @@ export function ControllerChat({
         ).then((body) => say_(name, body));
         return;
       case 'fresh':
-        setConfirmRefresh(true);
+        askRefresh();
         say_(name, ['Fresh context: confirm in the dialog.']);
         return;
       case 'compact':
@@ -609,8 +622,8 @@ export function ControllerChat({
         });
         return;
       case 'stop':
-        if (chat) setConfirmEnd(true);
-        else setConfirmStop(true);
+        if (chat) askEnd();
+        else askStop();
         say_(name, ['Confirm in the dialog.']);
         return;
       case 'model':
@@ -814,7 +827,7 @@ export function ControllerChat({
                           label: plain('Fresh context'),
                           icon: <RotateCcw size={14} />,
                           hint: 'Ends this session; the next one starts from a summary',
-                          onSelect: () => setConfirmRefresh(true),
+                          onSelect: askRefresh,
                         },
                       ]
                     : []),
@@ -838,7 +851,7 @@ export function ControllerChat({
                           icon: <Square size={13} />,
                           hint: 'Stops the session; its commits merge',
                           danger: true,
-                          onSelect: () => setConfirmEnd(true),
+                          onSelect: askEnd,
                         },
                       ]
                     : []),
@@ -883,7 +896,7 @@ export function ControllerChat({
                 {canRefresh ? (
                   <button
                     type="button"
-                    onClick={() => setConfirmRefresh(true)}
+                    onClick={askRefresh}
                     className="h-7 shrink-0 rounded-md border border-bd bg-s2 px-2.5 text-[12px] font-semibold text-tx hover:bg-s3 max-md:h-9"
                   >
                     {`${plain('Fresh context')} now`}
