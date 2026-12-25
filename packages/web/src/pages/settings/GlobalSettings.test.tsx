@@ -704,7 +704,8 @@ describe('global settings (task 326)', () => {
   it('MCP: server rows with kind, checks, tools, cost and the enable switch (task 138; Integrations › MCP, VM-1038)', () => {
     const html = render('/integrations/mcp');
     expect(html).toContain('aria-label="MCP servers"');
-    expect(html).toContain('>built-in</span>');
+    // Built-in servers carry no tag (VM-2801).
+    expect(html).not.toContain('>built-in</span>');
     expect(html).toContain('>custom</span>');
     expect(html).toContain('2 tools');
     expect(html).toContain('~4.2k');

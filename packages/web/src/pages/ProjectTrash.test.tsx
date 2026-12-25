@@ -55,9 +55,12 @@ describe('a project in the trash', () => {
     for (const html of pages(trashed, 'board')) {
       expect(html).not.toContain('title="New task"');
       expect(html).not.toContain('+ Task');
+      expect(html).not.toContain('No tasks yet');
     }
     for (const html of pages(shop, 'board')) {
-      expect(html).toContain('title="New task"');
+      // An empty board has the button in its message (VM-2742).
+      expect(html).toContain('No tasks yet');
+      expect(html).toMatch(/Task<\/button>/);
       expect(html).not.toContain('data-testid="project-trash"');
     }
   });
