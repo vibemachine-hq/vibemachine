@@ -519,10 +519,12 @@ export function DashboardPage() {
                 accounts={d.accounts.data}
                 config={d.config.data}
               />
-              <div className="flex flex-col gap-4 lg:hidden">
-                {nodes}
-                {accounts}
-              </div>
+              {nodes || accounts ? (
+                <div className="flex flex-col gap-4 lg:hidden">
+                  {nodes}
+                  {accounts}
+                </div>
+              ) : null}
               <Card>
                 <CardHeader title="Recent activity" right={<CardLink to="/activity">All activity</CardLink>} />
                 <ActivityFeed compact simple={simple} withoutJobs={HIDDEN_JOBS} />
