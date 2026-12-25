@@ -31,6 +31,7 @@ import {
   PROVIDER_NAMES,
 } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
+import { projectName } from '../../ui/ProjectsField.js';
 import { capitalFirst } from '../../lib/capitalFirst.js';
 
 export interface IntegrationTab {
@@ -856,14 +857,14 @@ export function roleLabel(role: string): string {
   return INTEGRATION_TABS.find((t) => t.kind === kind)?.label ?? role.replace(/_/g, ' ');
 }
 
-/** Who uses an integration through project roles: `shop: repo host`, grouped per project, in project order. */
-export function usedBy(id: string, projects: readonly { slug: string; roles?: ProjectIntegrations | undefined }[]) {
-  const out: { slug: string; roles: string[]; inherited: boolean }[] = [];
+/** Who uses an integration through project roles: `Shop: Git`, grouped per project, in project order. */
+export function usedBy(id: string, projects: readonly { name: string; roles?: ProjectIntegrations | undefined }[]) {
+  const out: { name: string; roles: string[]; inherited: boolean }[] = [];
   for (const p of projects) {
     const hits = (p.roles?.roles ?? []).filter((r) => r.effective.some((e) => e.id === id));
     if (hits.length === 0) continue;
     out.push({
-      slug: p.slug,
+      name: p.name,
       roles: hits.map((r) => roleLabel(r.role)),
       inherited: hits.every((r) => r.source !== 'project'),
     });
@@ -902,11 +903,13 @@ export function globalRoles(name: string, roles: Readonly<Record<string, unknown
     .map(([k]) => roleLabel(k));
 }
 
-/** `all projects` / `shop, docs` / `3 projects`. */
-export function allowedText(ids: readonly string[], projects: readonly { id: string; slug: string }[]): string {
+/** `all projects` / `Shop, Docs` / `4 projects`: by name, as the Projects field shows them (VM-3020). */
+export function allowedText(
+  ids: readonly string[],
+  projects: readonly { id: string; name: string; slug: string }[],
+): string {
   if (ids.length === 0) return 'all projects';
-  const slugs = ids.map((id) => projects.find((p) => p.id === id)?.slug ?? id.slice(-6));
-  return slugs.length <= 3 ? slugs.join(', ') : `${slugs.length} projects`;
+  return ids.length <= 3 ? ids.map((id) => projectName(id, projects)).join(', ') : `${ids.length} projects`;
 }
 
 // ── "MCP for agents" (SPEC §17.44.6, task VM-1057) ─────────────────────────────────────────────────────────────────

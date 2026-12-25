@@ -699,7 +699,7 @@ describe('global settings (task 326)', () => {
       events: null,
       version: 1,
     });
-    expect(render('/integrations/git', undefined, [mirror([P])])).toContain('Only for shop');
+    expect(render('/integrations/git', undefined, [mirror([P])])).toContain('Only for Shop');
     expect(render('/integrations/git', undefined, [mirror([])])).not.toContain('Only for');
     expect(mirrorOf([mirror([P])], 'gitea-home')?.allowed_projects).toEqual([P]);
     expect(mirrorOf([mirror([P])], 'other')).toBeNull();

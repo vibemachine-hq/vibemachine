@@ -412,7 +412,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await expect(dialog).toHaveCount(0);
       await page.reload();
       const row = page.getByRole('list', { name: 'Git providers' }).getByRole('listitem').filter({ hasText: name });
-      await expect(row).toContainText('Only for shop');
+      await expect(row).toContainText('Only for Shop');
       const integration = async () =>
         (
           (await (await page.request.get(`${base()}/api/v1/integrations?limit=200`)).json()) as {

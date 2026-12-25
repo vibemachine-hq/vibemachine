@@ -451,7 +451,7 @@ function IntegrationCard({
       ? [`notifications: ${routedEvents.length} event${routedEvents.length === 1 ? '' : 's'}`]
       : []),
     ...(global.length ? [`default ${global.join(', ')}`] : []),
-    ...users.map((u) => `${u.slug}: ${u.roles.join(', ')}`),
+    ...users.map((u) => `${u.name}: ${u.roles.join(', ')}`),
     ...pipelines,
     ...(rolesFailed ? ['some projects could not be read'] : []),
   ];
@@ -564,7 +564,9 @@ function IntegrationCard({
             {i.allowed_projects.length ? (
               <>
                 <dt className="text-tx3">Projects</dt>
-                <dd className="min-w-0 truncate text-tx2">{allowedText(i.allowed_projects, projects)}</dd>
+                <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]">
+                  {allowedText(i.allowed_projects, projects)}
+                </dd>
               </>
             ) : null}
             {cred?.external ? (
