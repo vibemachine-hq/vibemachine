@@ -6974,7 +6974,8 @@ System-level packages (what one would `apt install`) are installed **without roo
   the node process itself never runs Nix (so the compose master needs no `/nix` volume). First use bootstraps the
   pinned official release (Nix 2.31.2 tarball, sha256 checked, no installer/root/daemon). Layout:
   `/nix/var/vibem/profiles/{shared,project-<project id>}` (+ GC roots in `/nix/var/nix/gcroots/vibem/`),
-  config `/nix/var/vibem/etc/nix.conf` (cache.nixos.org only, `require-sigs`, `sandbox = false`, `max-jobs = 1`,
+  config `/nix/var/vibem/etc/nix.conf` (cache.nixos.org only, `require-sigs`, `sandbox = false`, an empty
+  `build-users-group` so that a node running as root works too (VM-3023), `max-jobs = 1`,
   `cores = 2`), fetcher cache `/nix/var/vibem/cache`. Install = `nix profile add github:NixOS/nixpkgs/<rev>#<attr>`.
   Node protocol 11: `packages.converge {revision, profiles[{scope, project_id?, attrs[]}]}` makes the named profiles
   hold exactly those packages (missing added, extra removed, other revisions re-installed; per-package failures

@@ -80,6 +80,10 @@ describe('NixManager (task 297)', () => {
     expect(fake.scripts[0]).toContain(`sha256sum -c`);
     expect(fake.scripts[0]).toContain(NIX_SHA256.aarch64);
     expect(await readFile(join(store, 'var', 'vibem', 'etc', 'nix.conf'), 'utf8')).toBe(NIX_CONF);
+    // A node running as root (VM-3023): no `nixbld` group in the run image, and the bootstrap reads this config.
+    expect(NIX_CONF).toMatch(/^build-users-group =$/m);
+    expect(fake.scripts[0]!.indexOf('export NIX_CONF_DIR=/nix/var/vibem/etc')).toBeGreaterThan(-1);
+    expect(fake.scripts[0]!.indexOf('export NIX_CONF_DIR=')).toBeLessThan(fake.scripts[0]!.indexOf('--load-db'));
     const script = fake.scripts[1]!;
     expect(script).toContain("ln -sfn '/nix/var/vibem/profiles/shared' '/nix/var/nix/gcroots/vibem/shared'");
     expect(script).toContain(

@@ -16,6 +16,7 @@ export const PackageNodeState = named(
     bootstrapped: z.boolean().nullable(),
     installed: z.array(z.object({ attr: z.string(), version: z.string().nullable(), revision: z.string().nullable() })),
     missing: z.array(z.string()),
+    /** Why the node could not be asked (error), or why its last sync failed as a whole (pending, VM-3023). */
     error: z.string().nullable(),
     /** Checks of custom catalog entries (`tools.custom.<name>.smoke`) that failed there, with their output (VM-2844). */
     failed_checks: z

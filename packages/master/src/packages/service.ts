@@ -499,13 +499,17 @@ export class PackageService {
         }));
         const have = new Set(installed.map((p) => p.attr));
         const missing = wanted.filter((a) => !have.has(a));
+        // A sync that failed as a whole (e.g. the Nix bootstrap) names no package: its error says why (VM-3023).
+        const last = missing.length
+          ? this.opts.repos.jobs?.list({ kind: PACKAGE_SYNC_JOB, node_id: node.id, limit: 1 })[0]
+          : undefined;
         nodes.push({
           ...base,
           state: missing.length ? 'pending' : 'ok',
           bootstrapped: listed.bootstrapped ?? null,
           installed,
           missing,
-          error: null,
+          error: last?.status === 'failed' ? (last.error ?? 'the last package sync failed').slice(0, 500) : null,
           ...(profile?.failed_checks?.length ? { failed_checks: profile.failed_checks } : {}),
         });
       } catch (err) {

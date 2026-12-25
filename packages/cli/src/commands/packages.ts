@@ -32,7 +32,7 @@ function overviewLines(res: PackagesOverview): string[] {
         n.node_name,
         n.state + (n.bootstrapped === false ? ' (no Nix yet)' : ''),
         n.installed.map((p) => `${p.attr}${p.version ? ` ${p.version}` : ''}`).join(', ') || '(none)',
-        n.missing.join(', ') || (n.error ? `error: ${n.error}` : '(none)'),
+        [n.missing.join(', '), n.error ? `error: ${n.error}` : ''].filter(Boolean).join(' · ') || '(none)',
       ),
     );
   }

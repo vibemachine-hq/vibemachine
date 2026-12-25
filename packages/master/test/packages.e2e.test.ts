@@ -319,6 +319,28 @@ describe('Nix packages over the master API (task 298)', { timeout: HANG_MS }, ()
     expect((await t.call('POST', '/packages/pins', { attr: 'rg', revision: 'main' })).status).toBe(400);
   });
 
+  it('a sync that fails as a whole (Nix bootstrap) shows its error until a sync works (VM-3023)', async () => {
+    const t = await setup();
+    const run = t.nix.run.bind(t.nix);
+    t.nix.run = () => Promise.reject(new Error('exit 1: no nixbld'));
+    await t.call('POST', '/packages', { attrs: ['ripgrep'] });
+    expect((await t.settled()).status).toBe('failed');
+    expect(((await t.call('GET', '/packages')).body as unknown as Overview).nodes[0]).toMatchObject({
+      state: 'pending',
+      bootstrapped: false,
+      missing: ['ripgrep'],
+      error: expect.stringContaining('Nix bootstrap failed: exit 1: no nixbld'),
+    });
+    t.nix.run = run;
+    await t.call('POST', '/packages/sync', {});
+    await t.settled();
+    expect(((await t.call('GET', '/packages')).body as unknown as Overview).nodes[0]).toMatchObject({
+      state: 'ok',
+      missing: [],
+      error: null,
+    });
+  });
+
   it('search indexes the revision first; unknown attributes are refused; preview diffs; a new revision re-syncs (task 304)', async () => {
     const t = await setup();
     const first = await t.call('GET', '/packages/search?q=rip');

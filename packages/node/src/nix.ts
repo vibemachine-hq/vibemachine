@@ -33,15 +33,21 @@ export const NIX_SHA256: Readonly<Record<string, string>> = {
 export const NIX_MOUNT = '/nix';
 const PROFILES = '/nix/var/vibem/profiles';
 const GCROOTS = '/nix/var/nix/gcroots/vibem';
+const CONF_DIR = '/nix/var/vibem/etc';
 const NIX_BIN = '/nix/var/nix/profiles/default/bin';
 
-/** Only the official cache, signatures required; no sandbox (unprivileged container), source builds limited. */
+/**
+ * Only the official cache, signatures required; no sandbox (unprivileged container), source builds limited. The empty
+ * `build-users-group` makes a single-user store also as root: Nix's default for uid 0 is `nixbld`, which the run image
+ * does not have (VM-3023).
+ */
 export const NIX_CONF = `# VibeMachine node Nix config (generated, SPEC §17.32).
 experimental-features = nix-command flakes
 substituters = https://cache.nixos.org
 trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 require-sigs = true
 sandbox = false
+build-users-group =
 max-jobs = 1
 cores = 2
 `;
@@ -179,6 +185,7 @@ export function bootstrapScript(arch: string): string {
   return [
     'set -eu',
     'mkdir -p /tmp/home && export HOME=/tmp/home && cd /tmp',
+    `export NIX_CONF_DIR=${CONF_DIR}`,
     `curl -fsSL --retry 3 -o nix.tar.xz https://releases.nixos.org/nix/nix-${NIX_VERSION}/${name}.tar.xz`,
     `echo '${sha}  nix.tar.xz' | sha256sum -c -`,
     'tar -xJf nix.tar.xz',
@@ -201,7 +208,7 @@ export function bootstrapScript(arch: string): string {
 const SCRIPT_ENV = [
   'set -u',
   'mkdir -p /tmp/home && export HOME=/tmp/home',
-  'export NIX_CONF_DIR=/nix/var/vibem/etc XDG_CACHE_HOME=/nix/var/vibem/cache',
+  `export NIX_CONF_DIR=${CONF_DIR} XDG_CACHE_HOME=/nix/var/vibem/cache`,
   `mkdir -p ${PROFILES} ${GCROOTS}`,
 ];
 
