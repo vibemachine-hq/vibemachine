@@ -8817,7 +8817,8 @@ like `notifications.*`: a controller that could re-point a role could route code
 - Where they are edited (VM-1757): the global value of each role is "Used for" on the card of an integration of its
   kind (Integrations page; a single role moves to the checked integration, unchecking leaves it unset); a project's own
   choice is in its Settings › Integrations. The issue intake (`integrations.issue_intake.*`) is on the Trackers tab and
-  in the project's Integrations section. Neither is a row of the settings groups any more.
+  in the project's Integrations section; its rules are one line each in words (who files the issue, what happens), JSON
+  only behind a link in expert mode (VM-2803). Neither is a row of the settings groups any more.
 - A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
   `wrong_kind`), the `registry` role only one with all a registry needs (address, namespace, login; else 400
   `incomplete` naming the setting, VM-2393); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
@@ -8936,8 +8937,9 @@ kept only in the master's memory; a row without the App refuses the form; the ad
   channel sections → `/integrations/notifications`).
 
 Implemented so far (VM-1037): the page `/integrations/<tab>` (`/integrations` → Git; nav entry Integrations) with the
-eight tabs, cards (provider, URL, health, kinds, capability badges with missing scopes, allowed projects, global roles
-and the projects whose roles resolve to it, enabled switch, MCP-for-agents state, Test with its result), an add/edit
+eight tabs, cards (provider, URL, health with its reason right below, enabled switch, capability badges with missing scopes, only
+the facts that are set — other tabs it is on, limited projects, who uses it —, the global roles as switches, MCP for
+agents once it is on, Test with its result; a single card has the whole row, VM-2806), an add/edit
 dialog per provider (presets first: Codeberg = Forgejo at codeberg.org, GitHub, GitLab.com, ntfy.sh, plus adapter
 presets; auth token/basic/none with a vault secret field; the provider's settings as text fields — Harbor project, OCI namespace, the git host's owner/group/workspace, from `settings_fields` of `GET /integration-providers`, required ones checked before Add/Save, empty ones not stored, VM-1176; an enum setting with `options` is a select and a refused save's `settings.<key>` problems show under their field, VM-1340; an on/off setting (`boolean`) is a checkbox, and a notify row's dialog offers every value its Settings › Notifications card edits (Telegram chat id and chat with the Controller, Discord channel id, Slack app-level token, email recipients and self-signed certificate), VM-1692; allowed projects) and remove (optionally with its secret).
 Built-in, env and settings-mirrored rows say where they are changed instead of offering Edit/Remove. The add flow
@@ -8946,22 +8948,22 @@ test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM
 VM-1038: the tabs host the pages of the legacy records, which stay the source of truth until M14–M17 — Git: git
 providers, remote test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage;
 Notifications: web push devices, Telegram and ntfy; AI: the Accounts page; MCP: the MCP catalog. Their cards list only
-integrations not mirrored from those records ("Other integrations"), except git provider rows whose provider has
+integrations not mirrored from those records (under a heading named after the tab: "Registries", "Channels"), except git provider rows whose provider has
 further secrets the provider form cannot hold (GitHub: the App's private key, VM-1210): they keep a card too, for the
-App fields and MCP for agents ("Integrations"). Settings lost Git, Registry and MCP (old URLs
+App fields and MCP for agents. Settings lost Git, Registry and MCP (old URLs
 redirect, query kept); Settings › Notifications keeps routing, approvals and the link target and links to the tab;
 `/accounts` redirects to `/integrations/ai`; the sidebar's Accounts entry became Integrations. VM-1039: Project
 settings › Integrations lists every role with its effective integrations (linked to their tab), the source (this
 project / platform / built-in), the warnings, and a picker (single roles: a select, list roles:
 checkboxes) of the integrations of the role's kind that are enabled and allowed for the project; it stages
 `integrations.roles.<role>` into the page's Save bar, "Use the default" drops the project override. VM-1057: each
-card has an "MCP for agents" section — a switch and a configure dialog (server URL, credential header and prefix when
+card has "MCP for agents" — while off one line in its ⋮ menu, once on a section with a switch and a configure dialog (server URL, credential header and prefix when
 the integration has a credential, run modes — the session modes dev, test, merge, controller and chat; research and
 design tasks run as dev runs, so a stored `research`/`design` is shown and served as `dev` and a one-time data
 migration rewrote such rows with a notice, VM-1903 —, tool allowlist, write tools), owner-only (others see it read-only) —
 showing the generated entry name `integration-<name>`, the server, modes and tools and that the credential stays on
-the master; switching on without a server opens the dialog first. A legacy row whose toggle maps a catalog entry (the
-built-in `gitea`) shows the switch only. The MCP tab lists generated entries with a `generated` pill, a locked switch
+the master; switching on opens the dialog. A legacy row whose toggle maps a catalog entry (the built-in `gitea`)
+switches on at once, without a dialog. The MCP tab lists generated entries with a `generated` pill, a locked switch
 and a row link to the integration's card (`/integrations/<tab>#integration-<id>`) instead of the edit drawer.
 
 #### 17.44.8 Migration and compatibility

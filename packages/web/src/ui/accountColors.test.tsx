@@ -6,6 +6,7 @@ import { ACCOUNT_COLORS } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import {
+  AccountColorField,
   AccountColorPicker,
   accountColor,
   AccountLabel,
@@ -61,6 +62,14 @@ describe('account colour UI (task VM-348)', () => {
     expect(html).toContain('aria-hidden="true" data-account-color="3"');
     expect(html).toContain(`background:${ACCOUNT_PALETTE[3]}`);
     expect(html).toContain('title="claude-max">claude-max</span>');
+  });
+
+  it('the field is one square with Change; the swatches wait in its popover (VM-2802)', () => {
+    const html = renderToString(<AccountColorField value={5} onChange={() => undefined} />);
+    expect(html).toContain('aria-label="Change colour (now 5)"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html.match(/data-account-color/g)).toHaveLength(1);
+    expect(html).not.toContain('role="radio"');
   });
 
   it('the picker is a radio group of 64 swatches; the selected one is checked, used ones are named', () => {

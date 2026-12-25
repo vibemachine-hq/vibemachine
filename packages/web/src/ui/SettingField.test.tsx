@@ -41,6 +41,41 @@ import {
   type NumberDraft,
 } from './SettingField.js';
 
+describe('issue intake rules in words (VM-2803)', () => {
+  const path = 'integrations.issue_intake.rules';
+  const show = (value: unknown) =>
+    renderBothModes(<SettingInput path={path} meta={settingMeta(path)!} value={value} onChange={() => undefined} />);
+  const chosen = (html: string) => [...html.matchAll(/<option[^>]*selected=""[^>]*>([^<]*)</g)].map((m) => m[1]);
+
+  it('one line per rule with two selects; JSON is a link in expert mode only', () => {
+    const { simple, expert } = show(valueAtPath(DEFAULT_CONFIG, path));
+    for (const html of [simple, expert]) {
+      expect(chosen(html)).toEqual(['Collaborators', 'becomes a task at once', 'Everyone else', 'you are asked first']);
+      expect(html).not.toContain('&quot;trust&quot;');
+      expect(html).not.toContain('ignored.');
+    }
+    expect(expert).toContain('Edit as JSON');
+    expect(simple).not.toContain('Edit as JSON');
+  });
+
+  it('names conditions the selects cannot show, and what happens to everybody no rule matches', () => {
+    const { simple } = show([
+      {
+        trust: 'contributor',
+        min_merged_prs: 3,
+        labels: ['bug', 'ui'],
+        repos: ['shop'],
+        mode: 'auto',
+        status: 'ready',
+      },
+    ]);
+    expect(chosen(simple)).toEqual(['Past contributors', 'becomes a ready task']);
+    expect(simple).toContain('Only with the label bug or ui, in shop, from 3 merged pull requests');
+    expect(simple).toContain('Issues of everyone else are ignored.');
+    expect(show([]).simple).toContain('No rule: every new issue is ignored.');
+  });
+});
+
 const wrap = (node: ReactNode) =>
   renderToString(
     <QueryClientProvider client={new QueryClient()}>

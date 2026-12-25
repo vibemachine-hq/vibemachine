@@ -145,7 +145,7 @@ export function FirstProjectFields({
         ).map(([key, label, hint]) => (
           <label
             key={key}
-            className={`flex min-w-[220px] flex-1 cursor-pointer items-start gap-3 rounded-md border px-4 py-3 ${
+            className={`flex min-w-[180px] flex-1 cursor-pointer max-md:basis-full items-start gap-3 rounded-md border px-4 py-3 ${
               form.source === key
                 ? 'border-2 border-[var(--ac)] bg-[color-mix(in_srgb,var(--ac)_6%,transparent)]'
                 : 'border-bd'

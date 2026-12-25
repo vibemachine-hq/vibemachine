@@ -36,7 +36,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { EntityLink } from '../ui/EntityLink.js';
 import { holdInView } from '../ui/scroll.js';
 import { ApiError, api, conflictVersion, errorMessage } from '../lib/api.js';
-import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
+import { AccountColorField, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { clock, tokens } from '../ui/format.js';
 import {
   Card,
@@ -1342,7 +1342,8 @@ const nameField =
 /**
  * Edits an account's name, colour, plan and priority (VM-1728: lower first; equal priorities share the work by
  * headroom). A rename (task VM-46): runs, projects and usage keep it (they use its id); the master audits
- * `account.renamed`, and the CLI still accepts the old name. The colour (task VM-348): one of the 64 palette swatches; others' colours are marked.
+ * `account.renamed`, and the CLI still accepts the old name. The colour (task VM-348): one of the 64 palette swatches, in a popover
+ * (VM-2802); others' colours are marked.
  */
 function EditAccountDialog({ account, others, onClose }: { account: Account; others: Account[]; onClose: () => void }) {
   const qc = useQueryClient();
@@ -1414,35 +1415,33 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
       }
     >
       <form className="flex flex-col gap-3" onSubmit={submit}>
-        <label className="flex flex-col gap-1 text-[12px] text-tx2">
-          Name
-          <input
-            className={nameField}
-            value={name}
-            autoFocus
-            maxLength={100}
-            onChange={(e) => setName(e.target.value)}
-            aria-invalid={next !== '' && (!valid || taken)}
-          />
-          {taken ? <span className="text-red">Another account has this name.</span> : null}
-        </label>
+        <div className="flex flex-col gap-1 text-[12px]">
+          <div className="flex min-w-0 items-end gap-2">
+            <label className="flex min-w-0 flex-1 flex-col gap-1 text-tx2">
+              Name
+              <input
+                className={nameField}
+                value={name}
+                autoFocus
+                maxLength={100}
+                onChange={(e) => setName(e.target.value)}
+                aria-invalid={next !== '' && (!valid || taken)}
+                aria-describedby={taken ? 'account-name-taken' : undefined}
+              />
+            </label>
+            <AccountColorField value={color} onChange={setColor} usedBy={usedBy} />
+          </div>
+          {taken ? (
+            <span id="account-name-taken" className="text-red">
+              Another account has this name.
+            </span>
+          ) : null}
+        </div>
         {next !== account.name ? (
           <p className="text-[12px] text-tx2">
             Runs, projects and usage keep the account. The CLI accepts the old name for a while, with a hint.
           </p>
         ) : null}
-        <div className="flex flex-col gap-1.5 text-[12px] text-tx2">
-          <span className="flex min-w-0 items-center gap-2">
-            Colour
-            <span className="min-w-0 text-tx">
-              <AccountLabel name={next || account.name} color={color} />
-            </span>
-          </span>
-          <AccountColorPicker value={color} onChange={setColor} usedBy={usedBy} />
-          <span className="text-tx3">
-            Shown beside the name on runs, limits and usage. A dot marks colours other accounts use.
-          </span>
-        </div>
         {account.kind === 'subscription' ? (
           <label className="flex flex-col gap-1 text-[12px] text-tx2">
             Plan

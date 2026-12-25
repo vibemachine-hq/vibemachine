@@ -48,24 +48,24 @@ describe('UsedFor (VM-1757)', () => {
     expect(rolePatch('notify', ['ops'])).toEqual({ integrations: { roles: { notify: ['ops'] } } });
   });
 
-  it('renders a checkbox per role, checked where the global role names it', () => {
+  it('renders a switch per role, on where the global role names it', () => {
     const html = card(
       { name: 'gitea-lab', kinds: ['git', 'registry'], enabled: true },
       { repo_host: 'gitea-lab', registry: 'builtin' },
     );
-    expect(html).toContain('Used for');
-    expect(html).toContain('Repo host of new projects');
-    expect(html).toContain('Registry for project images');
-    expect(html.match(/<input[^>]*checked/g)).toHaveLength(1);
-    expect(html).toContain('Now: builtin; checking this replaces it.');
+    expect(html).toContain('Default of every project');
+    expect(html).toContain('Use for repos of new projects');
+    expect(html).toContain('Use for project images');
+    expect(html.match(/role="switch" aria-checked="true"/g)).toHaveLength(1);
+    expect(html).toContain('Now: builtin; switching this on replaces it.');
   });
 
   it('a disabled integration cannot take a role, but one it holds can be cleared', () => {
     const off = card({ name: 'ops', kinds: ['notify'], enabled: false }, { notify: [] });
-    expect(off).toMatch(/<input[^>]*disabled/);
+    expect(off).toMatch(/role="switch"[^>]*disabled=""/);
     expect(off).toContain('Enable it to use it for this.');
     const held = card({ name: 'ops', kinds: ['notify'], enabled: false }, { notify: ['ops'] });
-    expect(held).not.toMatch(/<input[^>]*disabled/);
+    expect(held).not.toMatch(/role="switch"[^>]*disabled=""/);
   });
 
   it('renders nothing for a kind without roles', () => {
