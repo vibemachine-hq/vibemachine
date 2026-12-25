@@ -25,6 +25,7 @@ import { SHEET_FIELD, Sheet } from '../ui/Sheet.js';
 import { useKitMode } from '../ui/simple.js';
 import { Button, INPUT } from './controls.js';
 import { sendInChunks } from './inbox/bulk-pending.js';
+import { ownerCheckTask } from './inbox/reasons.js';
 import { cardControls } from './inbox/answers.js';
 import { CARD_LINK } from './inbox/CardAnswers.js';
 import { CardFrame, ItemCard, Pills } from './inbox/ItemCard.js';
@@ -293,12 +294,15 @@ function BlocksLine({ item }: { item: NeedsMeItem }) {
   const simple = useKitMode() === 'simple';
   const blocks = simple && item.kind === 'health' ? item.blocks.filter((b) => b.type !== 'node') : item.blocks;
   if (!blocks.length) return null;
+  const ownTask = item.inbox && ownerCheckTask(item.inbox) ? item.inbox.tasks?.[0] : null;
   return (
     <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[12px] text-tx2" data-testid="needs-me-blocks">
       <span className="text-tx3">{simple ? 'Holds up' : 'Blocks'}</span>
       {blocks.map((b, i) => {
         const to = blockHref(b, item.project);
-        const text = b.status && b.type === 'task' ? `${b.label} (${b.status.replace(/_/g, ' ')})` : b.label;
+        // An owner check's title is its task's: the line adds the key only (VM-2813).
+        const label = b.type === 'task' && b.id === ownTask?.id ? ownTask.key : b.label;
+        const text = b.status && b.type === 'task' ? `${label} (${b.status.replace(/_/g, ' ')})` : label;
         return (
           <span key={`${b.type}:${b.id}`} className="min-w-0 [overflow-wrap:anywhere]">
             {i > 0 ? <span className="mr-1.5 text-tx3">·</span> : null}

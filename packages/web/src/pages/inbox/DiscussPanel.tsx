@@ -16,6 +16,8 @@ import { useDiscardGuard } from '../DiscardGuard.js';
 import { letterOf } from './answers.js';
 import { awaitingReply, isDiscussed, suggestionView, threadView, type SuggestionView } from './discuss.js';
 import { recommendedOf } from './answers.js';
+import { typeLabel } from './ItemCard.js';
+import { itemTitle } from './reasons.js';
 import { isImeKey } from '../../ui/ime.js';
 
 /** The controller's proposed answer on a card (design `SuggestionStrip`): Apply answers, Open discussion opens the panel. */
@@ -280,9 +282,9 @@ function PinnedCard({ item }: { item: InboxItem }) {
       data-testid="pinned-card"
     >
       <span className="text-[11px] text-tx3">
-        {`${item.type.replace(/_/g, ' ')}${task ? ` · ${task.key}` : ''} · ${ago(item.created_at)}`}
+        {`${typeLabel(item.type)}${task ? ` · ${task.key}` : ''} · ${ago(item.created_at)}`}
       </span>
-      <span className="text-[13px] font-semibold break-words">{item.title}</span>
+      <span className="text-[13px] font-semibold break-words">{itemTitle(item)}</span>
       {item.options.length ? (
         <ul className="flex flex-col gap-0.5 text-[12px] text-tx2">
           {item.options.map((o, i) => (

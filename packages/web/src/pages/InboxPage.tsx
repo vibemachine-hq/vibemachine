@@ -70,7 +70,7 @@ import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Segmented } from './controls.js';
 import { SkipMasterRelease } from './settings/MasterUpdateCard.js';
-import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
+import { hasTested, OwnerCheckAnswer, OwnerChecklist, ownerCheckParts, TestedBox } from './OwnerCheck.js';
 import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
 import { UiShots } from './board/UiShots.js';
@@ -86,6 +86,7 @@ import {
   recommendedOf,
 } from './inbox/answers.js';
 import { ReasonDialog, type ReasonSend } from './inbox/ReasonDialog.js';
+import { ownerCheckTask } from './inbox/reasons.js';
 import { BulkBar, GroupSelectBox, SelectBox, useSelection } from './inbox/BulkBar.js';
 import { DiscussPanel, SuggestionStrip } from './inbox/DiscussPanel.js';
 import { controllerName, type SuggestionView } from './inbox/discuss.js';
@@ -935,6 +936,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
       <ExpandedCard
         key={item.id}
         item={item}
+        lone={lone}
         projectName={projectName}
         projectInfo={(id) => projectInfo(id, item.project)}
         onClose={() => set('item', null)}
@@ -1779,6 +1781,7 @@ export function typeChipLabel(t: InboxType): string {
 /** The selected card, expanded in place (design VM-928: no detail pane; deep links open it in its group). */
 function ExpandedCard({
   item,
+  lone,
   projectName,
   projectInfo,
   onClose,
@@ -1787,6 +1790,8 @@ function ExpandedCard({
   onDiscuss,
 }: {
   item: InboxItem;
+  /** No row above names the item's task (VM-2760). */
+  lone: boolean;
   projectName: (id: string | null, ref?: InboxItem['project']) => string;
   projectInfo: (id: string | null) => ProjectInfo | null;
   onClose: () => void;
@@ -1804,6 +1809,7 @@ function ExpandedCard({
       <InboxDetail
         id={item.id}
         fallback={item}
+        lone={lone}
         projectName={(id) => projectName(id, item.project)}
         projectInfo={projectInfo}
         onBack={onClose}
@@ -1949,9 +1955,12 @@ function InboxCard({
                 data-testid="card-task"
               >
                 <span className="shrink-0 font-mono">{task.key}</span>
-                <span className="min-w-0 truncate" title={task.title}>
-                  {task.title}
-                </span>
+                {/* An owner check's title is the task's own (VM-2813): the key is enough here. */}
+                {ownerCheckTask(item) ? null : (
+                  <span className="min-w-0 truncate" title={task.title}>
+                    {task.title}
+                  </span>
+                )}
                 <span className="shrink-0">
                   <StatusPill status={task.status} />
                 </span>
@@ -2188,6 +2197,7 @@ function OptionButtons({
 function InboxDetail({
   id,
   fallback,
+  lone,
   projectName,
   projectInfo,
   onBack,
@@ -2197,6 +2207,7 @@ function InboxDetail({
 }: {
   id: string;
   fallback: InboxItem | undefined;
+  lone: boolean;
   projectName: (id: string | null) => string;
   projectInfo: (id: string | null) => ProjectInfo | null;
   onBack: () => void;
@@ -2235,6 +2246,7 @@ function InboxDetail({
       <DetailCard
         key={item.id}
         item={item}
+        lone={lone}
         project={projectName(item.project_id)}
         info={projectInfo(item.project_id)}
         mutations={mutations}
@@ -2436,6 +2448,7 @@ function ProvisionSection({ itemId }: { itemId: string }) {
 
 function DetailCard({
   item,
+  lone,
   project,
   info,
   mutations,
@@ -2443,6 +2456,8 @@ function DetailCard({
   onDiscuss,
 }: {
   item: InboxItem;
+  /** No row above names the item's task: an owner check's title starts with its key (VM-2813). */
+  lone: boolean;
   project: string;
   /** The project's link (VM-2160); null = a global item. */
   info: ProjectInfo | null;
@@ -2477,6 +2492,7 @@ function DetailCard({
   const pipelineRun = pipelineRunOf(item);
   // Owner checks (task VM-139): the steps as a checklist, Done / Failed with a note.
   const ownerCheck = item.type === 'owner_task' ? ownerCheckParts(context) : null;
+  const checkTask = ownerCheckTask(item);
 
   const submit = (key: string | null) => {
     const t = text.trim();
@@ -2576,7 +2592,26 @@ function DetailCard({
       >
         <Pills item={item} project={project} projectLink={info} />
         <h2 className="text-[16px] leading-snug font-[650] break-words">
-          <TaskKeyText text={item.title} />
+          {checkTask ? (
+            // The task is named once (VM-2813): its key here only where no row above has it.
+            <>
+              {lone ? <span className="font-mono text-[14px] text-tx2">{`${item.tasks![0]!.key} `}</span> : null}
+              {slug ? (
+                <EntityLink
+                  to={{ kind: 'task', project: slug, key: item.tasks![0]!.key }}
+                  exists={info?.exists ?? true}
+                  className={ENTITY_HIT}
+                  title={`Open ${item.tasks![0]!.key}`}
+                >
+                  {checkTask}
+                </EntityLink>
+              ) : (
+                checkTask
+              )}
+            </>
+          ) : (
+            <TaskKeyText text={item.title} />
+          )}
         </h2>
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-tx3">
           {item.gate && !simple ? (
@@ -2602,7 +2637,7 @@ function DetailCard({
               cause <span className="text-tx2">{CONTROLLER_REQUEST_CAUSE_LABELS[item.cause]}</span>
             </Link>
           ) : null}
-          {item.tasks?.length && slug ? (
+          {checkTask ? null : item.tasks?.length && slug ? (
             <span className="min-w-0 break-words" data-testid="linked-tasks">
               {item.tasks.length === 1 ? 'task' : 'tasks'}{' '}
               {item.tasks.map((t, i) => (
@@ -2669,6 +2704,11 @@ function DetailCard({
 
       {open && item.has_owner_value ? <SecretSection itemId={item.id} /> : null}
 
+      {ownerCheck && hasTested(ownerCheck) ? (
+        <Section>
+          <TestedBox parts={ownerCheck} />
+        </Section>
+      ) : null}
       {ownerCheck ? (
         <Section label="Steps">
           <OwnerChecklist item={item} parts={ownerCheck} />

@@ -171,7 +171,7 @@ test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ pa
       expect((await get(page, request.id)).status).toBe('open');
       await shot(page, info, 'vm935-phone-swiped-left');
       await sheet.getByRole('textbox').fill('It covers the refunds endpoint too, keep it');
-      await sheet.getByRole('button', { name: 'Send — Decline' }).click();
+      await sheet.getByRole('button', { name: 'Decline', exact: true }).click();
       await expect(sheet).toHaveCount(0);
       await expect
         .poll(async () => (await get(page, request.id)).answer, { timeout: loadMs(20_000) })

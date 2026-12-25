@@ -1,20 +1,24 @@
 /**
  * Owner checks in the inbox (task VM-139, VM-113 part 4): an `owner_task` item made by `vibem task wait-owner` shows its
- * steps as a checklist (ticks kept in this browser per item), what the run already verified, and two answers —
+ * steps as a checklist (ticks kept in this browser per item) under one box with what the run tested, and two answers —
  * **Done — it works** (the task is done) and **Failed** with a note of what was seen (the task goes back to ready with
  * it). Discuss opens the controller like any item.
  */
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../lib/api.js';
 import { useCopied } from '../ui/clipboard.js';
 import { splitInlineCode } from '../ui/CodeText.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import {
   OWNER_CHECK_VERIFIED_IN,
   OWNER_CHECK_VERIFIED_IN_LABELS,
+  type Artifact,
   type InboxItem,
   type OwnerCheckVerifiedIn,
 } from '@vibem/shared';
 import { Check, Copy, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { contentUrl } from './runs/RunArtifacts.js';
 
 export interface OwnerCheckParts {
   steps: string[];
@@ -57,11 +61,27 @@ export function evidenceOf(body: string): OwnerCheckEvidence | null {
   };
 }
 
-/** The card's one-line summary (task VM-1662): "Verified in a test machine; left: real Pi". */
-export function evidenceSummary(e: OwnerCheckEvidence): string {
-  const where =
-    e.verifiedIn === 'none' ? 'Not verified in a run' : `Verified in ${OWNER_CHECK_VERIFIED_IN_LABELS[e.verifiedIn]}`;
-  return e.left ? `${where}; left: ${e.left}` : where;
+/** Whether the item says anything about earlier tests (the box above the steps). */
+export function hasTested(parts: OwnerCheckParts): boolean {
+  return parts.evidence !== null || parts.verified !== null;
+}
+
+const ULID = /\b[0-9A-HJKMNP-TV-Z]{26}\b/;
+
+/** A reference split at its artifact ids: every id of a text that names an artifact, but not a run's ("run 01M…"). */
+export function splitArtifactIds(text: string): (string | { artifact: string })[] {
+  if (!/\bartifacts?\b/i.test(text)) return [text];
+  const out: (string | { artifact: string })[] = [];
+  let plain = '';
+  for (const part of text.split(new RegExp(`(${ULID.source})`))) {
+    if (ULID.test(part) && !/\brun[:\s]*$/i.test(plain)) {
+      if (plain) out.push(plain);
+      out.push({ artifact: part });
+      plain = '';
+    } else plain += part;
+  }
+  if (plain) out.push(plain);
+  return out;
 }
 
 const STEP = /^\s*(?:(?:[-*•]|\d+[.)])\s+(?:\[[ xX]?\]\s+)?|\[[ xX]?\]\s+)/;
@@ -194,30 +214,74 @@ function loadTicks(id: string): number[] {
   }
 }
 
-/** Where the run checked it and what is left for the owner (task VM-1662), above the steps. */
-function EvidenceBlock({ evidence }: { evidence: OwnerCheckEvidence }) {
-  const none = evidence.verifiedIn === 'none';
+/** An artifact by its name, opening its content; the id while it is unknown (or deleted). */
+function ArtifactLink({ id }: { id: string }) {
+  const q = useQuery({
+    queryKey: ['artifacts', 'one', id],
+    queryFn: () => api.ops.getArtifact({ params: { id } }) as Promise<Artifact>,
+    staleTime: Infinity,
+    retry: false,
+  });
+  if (!q.data) return <>{id}</>;
+  return (
+    <a href={contentUrl(id)} target="_blank" rel="noreferrer" className="text-blue hover:underline" title={id}>
+      {q.data.name}
+    </a>
+  );
+}
+
+function TestedLine({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <span className="font-semibold text-tx">{label}</span> {children}
+    </p>
+  );
+}
+
+/**
+ * The one box above the steps (task VM-1662, VM-2813): what was tested and where, what is left for the owner, and the
+ * evidence. Yellow when nothing could be tested.
+ */
+export function TestedBox({ parts }: { parts: OwnerCheckParts }) {
+  const { evidence, verified } = parts;
+  const none = evidence?.verifiedIn === 'none';
+  const by = verified?.by.startsWith('controller') ? 'the controller' : 'the run';
+  const where = evidence && !none ? `in ${OWNER_CHECK_VERIFIED_IN_LABELS[evidence.verifiedIn]}` : null;
   return (
     <div
-      className={`min-w-0 rounded-md border px-3 py-2 text-[12px] ${none ? 'border-yellow/50 text-tx1' : 'border-bd text-tx2'}`}
+      className={`flex min-w-0 flex-col gap-1 rounded-md border px-3 py-2 text-[13px] leading-[1.45] text-tx2 ${none ? 'border-yellow/50' : 'border-bd'}`}
+      role="group"
       aria-label="Run evidence"
     >
-      <p className="font-semibold text-tx1">{evidenceSummary(evidence)}</p>
-      {evidence.reference ? (
-        <p className="mt-0.5 break-words [overflow-wrap:anywhere]">
-          Evidence: <BuildText text={evidence.reference} />
-        </p>
+      {none ? (
+        <TestedLine label="Not tested by the run:">
+          <BuildText text={evidence.why ?? 'no reason given'} />
+        </TestedLine>
       ) : null}
-      {evidence.why ? (
-        <p className="mt-0.5 break-words [overflow-wrap:anywhere]">
-          Why not: <BuildText text={evidence.why} />
-        </p>
+      {where || verified ? (
+        <TestedLine label={`Tested by ${by}:`}>
+          {where}
+          {where && verified ? '. ' : null}
+          {verified ? <BuildText text={verified.text} /> : null}
+        </TestedLine>
+      ) : null}
+      {evidence?.left ? (
+        <TestedLine label="Left for you:">
+          <BuildText text={evidence.left} />
+        </TestedLine>
+      ) : null}
+      {evidence?.reference ? (
+        <TestedLine label="Evidence:">
+          {splitArtifactIds(evidence.reference).map((p, i) =>
+            typeof p === 'string' ? <BuildText key={i} text={p} /> : <ArtifactLink key={i} id={p.artifact} />,
+          )}
+        </TestedLine>
       ) : null}
     </div>
   );
 }
 
-/** The steps as a checklist (read-only once the item is answered), and what the run verified. */
+/** The steps as a checklist (read-only once the item is answered), and how to get the build. */
 export function OwnerChecklist({ item, parts }: { item: Pick<InboxItem, 'id' | 'status'>; parts: OwnerCheckParts }) {
   const [ticks, setTicks] = useState<number[]>([]);
   useEffect(() => setTicks(loadTicks(item.id)), [item.id]);
@@ -233,7 +297,6 @@ export function OwnerChecklist({ item, parts }: { item: Pick<InboxItem, 'id' | '
   };
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {parts.evidence ? <EvidenceBlock evidence={parts.evidence} /> : null}
       {parts.steps.length ? (
         <div className="flex min-w-0 flex-col gap-1.5">
           <p className="text-[12px] text-tx3">
@@ -265,16 +328,6 @@ export function OwnerChecklist({ item, parts }: { item: Pick<InboxItem, 'id' | '
         </div>
       ) : null}
       {parts.build ? <BuildBlock build={parts.build} /> : null}
-      {parts.verified ? (
-        <div className="min-w-0 rounded-md border border-bd px-3 py-2 text-[12px] text-tx2">
-          <p className="mb-1 font-semibold">
-            Already verified by <span className="font-mono">{parts.verified.by}</span>
-          </p>
-          <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
-            <BuildText text={parts.verified.text} />
-          </p>
-        </div>
-      ) : null}
       {parts.rest ? (
         <div className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words whitespace-pre-wrap">
           <BuildText text={parts.rest} />

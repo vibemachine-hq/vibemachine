@@ -203,9 +203,9 @@ test('inbox: one-click answers', { tag: ['@smoke', '@both'] }, async ({ page }, 
       await rCard.getByRole('button', { name: 'Reject…' }).click();
       const dialog = page.getByRole('dialog', { name: /Reject: Publish the beta build/ });
       await expect(dialog).toBeVisible();
-      await expect(dialog.getByRole('button', { name: 'Send — Reject' })).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: 'Reject', exact: true })).toBeDisabled();
       await dialog.getByRole('textbox').fill('The beta still logs card numbers');
-      await dialog.getByRole('button', { name: 'Send — Reject' }).click();
+      await dialog.getByRole('button', { name: 'Reject', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await expect
         .poll(async () => (await get(page, rejected.id)).answer, { timeout: loadMs(20_000) })
@@ -303,9 +303,11 @@ test('inbox: one-click answers', { tag: ['@smoke', '@both'] }, async ({ page }, 
       await expect(list.getByRole('checkbox')).toHaveCount(3);
       await list.getByRole('checkbox').first().check();
       await expect(page.getByText('1 of 3 checked')).toBeVisible();
-      await expect(page.getByText('Already verified by')).toBeVisible();
       // Run evidence first (VM-1662): where the run checked it and what is left for the owner.
-      await expect(page.getByLabel('Run evidence')).toContainText('Verified in a test machine; left: real Pi');
+      await expect(page.getByLabel('Run evidence')).toContainText(
+        'Tested by the run: in a test machine. Unit tests and the fixtures e2e.',
+      );
+      await expect(page.getByLabel('Run evidence')).toContainText('Left for you: real Pi');
       await expect(page.getByLabel('Run evidence')).toContainText('01JDEMOARTIFACT');
       await expect(page.getByText('Answer **Done**')).toHaveCount(0);
       const buildBlock = page.getByTestId('owner-check-build');
@@ -549,10 +551,10 @@ test('inbox: negative answers with reason', { tag: ['@smoke', '@both'] }, async 
       await card(check.id).getByRole('button', { name: 'Failed…' }).click();
       const reason = page.getByRole('dialog', { name: /Failed: Owner check: pay on a real phone/ });
       await expect(reason).toBeVisible();
-      await expect(reason.getByRole('button', { name: 'Send — Failed' })).toBeDisabled();
+      await expect(reason.getByRole('button', { name: 'Send as failed' })).toBeDisabled();
       await reason.getByRole('textbox').fill('Step 2 showed "card declined" on the test card');
       await shot(page, info, 'vm930-note-failed-reason');
-      await reason.getByRole('button', { name: 'Send — Failed' }).click();
+      await reason.getByRole('button', { name: 'Send as failed' }).click();
       await expect(reason).toHaveCount(0);
       const failed = await answeredWith(page, check.id, 'failed');
       expect(failed.answer?.text).toContain('card declined');
@@ -710,7 +712,7 @@ test('inbox: negative answers with reason', { tag: ['@smoke', '@both'] }, async 
       await expect(dialog).toContainText(`Owner check · ${mobile.key} Mobile checkout layout`);
       await expect(dialog).toContainText('What you saw (required)');
       await expect(dialog.getByTestId('reason-count')).toHaveText('0 of at least 20 characters');
-      const send = dialog.getByRole('button', { name: 'Send — Failed' });
+      const send = dialog.getByRole('button', { name: 'Send as failed' });
       await expect(send).toBeDisabled();
       await expect(dialog.getByTestId('reason-where')).toContainText(`a note on ${mobile.key}`);
       await shot(page, info, 'vm931-reason-empty');
@@ -766,7 +768,7 @@ test('inbox: negative answers with reason', { tag: ['@smoke', '@both'] }, async 
       await expect(decline.getByRole('textbox')).toHaveValue('Not a duplicate: ');
       await decline.getByRole('textbox').pressSequentially('it covers the refunds endpoint');
       await shot(page, info, 'vm931-reason-decline');
-      await decline.getByRole('button', { name: 'Send — Decline' }).click();
+      await decline.getByRole('button', { name: 'Decline', exact: true }).click();
       await expect
         .poll(async () => (await get(page, `/inbox/${request.id}`)).answer?.text, { timeout: loadMs(20_000) })
         .toBe('Not a duplicate: it covers the refunds endpoint');
@@ -795,7 +797,7 @@ test('inbox: negative answers with reason', { tag: ['@smoke', '@both'] }, async 
       await expect(reject).toContainText('Approval · gate publish');
       expect((await get(page, `/inbox/${deploy.id}`)).status).toBe('open');
       await reject.getByRole('textbox').fill('Wait for the freeze to end on Monday');
-      await reject.getByRole('button', { name: 'Send — Reject' }).click();
+      await reject.getByRole('button', { name: 'Reject', exact: true }).click();
       await expect(reject).toHaveCount(0);
       await expect
         .poll(async () => (await get(page, `/inbox/${deploy.id}`)).answer, { timeout: loadMs(20_000) })
