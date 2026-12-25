@@ -3,7 +3,7 @@
  * Registry (task VM-206), Secrets, Permissions (VM-901), Danger zone) beside the section. General shows the project facts and
  * the form for description, priority and definition of done (VM-2819), then the project's effective config
  * (`GET /projects/:id/config?effective=1&explain=1`) in the platform's intent groups with Basic/Advanced
- * (`SettingsGroups`): each key says "overridden here" (Reset to inherited) or "inherited from platform" (a link to the
+ * (`SettingsGroups`): each key has a "this project" badge (Reset) or a "platform" one (with a link to the
  * platform value); changes are pending edits sent by the sticky Save as one merge patch with If-Match. The former
  * config sections (`?section=models|limits|placement|gates|other`) open General with Advanced on; General ends with
  * Save as template (VM-776) and Export (VM-2778). The Danger zone
@@ -75,7 +75,7 @@ type SectionKey =
   | 'permissions'
   | 'danger';
 
-/** Where each key's project value comes from (VM-1020: "set here" / "inherited" in the search). */
+/** Where each key's project value comes from (VM-1020: its badge in the search). */
 export function sourcesOf(rows: readonly ConfigRow[]): (path: string) => ConfigRow['source'] | undefined {
   const by = new Map(rows.map((r) => [r.path, r.source]));
   // With entries the gate webhooks have a row per field and none of their own (VM-2824).
@@ -383,7 +383,7 @@ function General({
               <ConfigSyncFact status={sync} href={`${base}?setting=config_sync.enabled`} />
             </Fact>
           ) : null}
-          <Fact label={plain ? 'Set for this project' : 'Overridden here'}>
+          <Fact label={plain ? 'Set for this project' : 'Set in this project'}>
             {failed ? (
               <span className="text-red">unknown — the project&rsquo;s settings could not be loaded</span>
             ) : !doc ? (
@@ -453,7 +453,7 @@ function General({
               />
             ),
           }}
-          // The model table (VM-1676): cells this project sets are marked, with Reset to inherited.
+          // The model table (VM-1676): cells this project sets are marked, with Reset.
           subgroupLeads={{ models: modelTable(true) }}
           extras={{
             agents: (advanced) => (advanced ? null : modelTable(false)),

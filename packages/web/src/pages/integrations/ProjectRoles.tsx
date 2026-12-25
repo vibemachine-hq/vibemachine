@@ -1,7 +1,7 @@
 /**
  * Project settings › Integrations (task VM-1039, SPEC §17.44.5/§17.44.7): one row per project role (repo host,
  * registry, issue sources, notify, deploy; the AI role is gone, VM-1757) with the integrations it resolves to now, where the value comes from
- * (this project, the global default, or the platform default), warnings for names that stopped qualifying, and a
+ * (`ProvenanceBadge`), warnings for names that stopped qualifying, and a
  * picker that stages the project override (`integrations.roles.<role>`) into the page's Save bar; "Use the default"
  * drops the override.
  */
@@ -12,16 +12,10 @@ import { api } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { Card, CardHeader, LoadError, Note, Pill, QueryLoadError } from '../../ui/kit.js';
+import { ProvenanceBadge } from '../../ui/Provenance.js';
 import { configValue } from '../settings/GeneralSettings.js';
 import { useIntegrations } from './IntegrationsPage.js';
 import { INTEGRATION_TABS, projectRolesKey, providerLabel, roleLabel } from './model.js';
-
-/** Where the effective value comes from, in words. */
-export const SOURCE_LABEL: Record<ProjectIntegrationRole['source'], string> = {
-  project: 'this project',
-  global: 'global default',
-  default: 'platform default',
-};
 
 /** The tab an integration of this role's kind is listed on. */
 export function tabPathOf(kind: string): string {
@@ -91,7 +85,7 @@ export function ProjectIntegrationRoles({
         }
       />
       <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx2">
-        Which integration this project uses for each role. Without a project choice the global default applies.
+        Which integration this project uses for each role. Without a choice here the platform's applies.
       </p>
       {integrations.error && !integrations.data ? (
         <LoadError
@@ -174,7 +168,7 @@ export function RoleRow({
           ) : (
             <span className="text-tx3">none</span>
           )}
-          <Pill tone={r.source === 'project' ? 'ac' : 'tx3'}>{SOURCE_LABEL[r.source]}</Pill>
+          <ProvenanceBadge source={r.source} />
           {pending ? <Pill tone="yellow">unsaved</Pill> : null}
         </div>
         {r.warnings.map((w) => (

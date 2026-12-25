@@ -34,6 +34,7 @@ import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { fullTime, until as untilText } from '../../ui/format.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Card, CardHeader, ErrorLine, Note, Pill, QueryLoadError } from '../../ui/kit.js';
+import { PROVENANCE_WORD } from '../../ui/Provenance.js';
 import { ScrollX } from '../../ui/ScrollX.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 
@@ -153,8 +154,7 @@ export function openingMode(view: Pick<PermissionsView, 'roles'>, unsaved: numbe
 const ownExact = (e: Entry, layer: Layer) => e.source === layer && e.key === e.capability;
 
 function sourceText(e: Entry): string {
-  if (e.source === 'default') return 'shipped default';
-  return `${e.source === 'global' ? 'global' : 'project'} · ${e.key}`;
+  return e.source === 'default' ? PROVENANCE_WORD.default : `${PROVENANCE_WORD[e.source]} · ${e.key}`;
 }
 
 /** Danger switches by name, as Settings › Danger zone calls them (VM-1927). */
@@ -292,7 +292,7 @@ export function PermissionsSettings({
         <div className="flex flex-col gap-2 px-4 py-3 text-[13px] text-tx2 [&>p]:max-w-[72ch]">
           <p>
             What each run type and controller may do. A value set here wins over{' '}
-            {project ? 'the global settings and ' : ''}the shipped defaults; ask means the owner approves each call.
+            {project ? 'the platform settings and ' : ''}the built-in values; ask means the owner approves each call.
             Only you can change permissions — agents never can, not even under a danger switch.
           </p>
           <p className="flex max-w-[72ch] items-start gap-1.5 text-[12px] text-red">
@@ -449,15 +449,15 @@ function Legend({ project }: { project: boolean }) {
         change it
       </li>
       <li>
-        <span className="font-semibold text-blue">●</span> set {project ? 'in this project' : 'here (global)'}
+        <span className="font-semibold text-blue">●</span> {PROVENANCE_WORD[project ? 'project' : 'global']}
       </li>
       {project ? (
         <li>
-          <span className="font-semibold text-tx2">○</span> set globally
+          <span className="font-semibold text-tx2">○</span> {PROVENANCE_WORD.global}
         </li>
       ) : null}
       <li>
-        <span className="rounded border border-yellow px-1">changed</span> differs from the shipped default
+        <span className="rounded border border-yellow px-1">changed</span> differs from the built-in value
       </li>
       <li>
         <AlertTriangle size={12} className="inline text-red" aria-label="dangerous" /> dangerous
@@ -517,18 +517,18 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
   const plain = !open && !isPending && !changed && !(setHere && inh !== undefined && inh !== value);
   const setGlobal = !isPending && layer === 'project' && entry.source === 'global';
   const mark = setHere ? (
-    <span className="font-semibold text-blue" title={`Set ${layer === 'project' ? 'in this project' : 'globally'}`}>
+    <span className="font-semibold text-blue" title={`Value from: ${PROVENANCE_WORD[layer]}`}>
       ●
     </span>
   ) : setGlobal ? (
-    <span className="font-semibold text-tx2" title="Set globally">
+    <span className="font-semibold text-tx2" title={`Value from: ${PROVENANCE_WORD.global}`}>
       ○
     </span>
   ) : null;
   const title = [
     `${ROLE_LABELS[role]} · ${entry.capability}`,
     isPending ? 'unsaved' : `from ${sourceText(entry)}`,
-    `shipped default: ${entry.default}`,
+    `built-in: ${entry.default}`,
     entry.until ? `expires ${fullTime(entry.until)}` : '',
     !isPending ? widenedText(entry) : '',
     entry.danger ? 'dangerous' : '',
@@ -763,8 +763,7 @@ function RoleList({
 /** A cell's source in the Sources table: the switch that opens it, else its layer (VM-1927). */
 function sourceShort(e: Entry): string {
   if (e.widened_by) return SWITCH_LABEL[e.widened_by.switch];
-  if (e.source === 'default') return 'default';
-  return e.key === e.capability ? e.source : `${e.source} · ${e.key}`;
+  return e.source === 'default' || e.key === e.capability ? PROVENANCE_WORD[e.source] : sourceText(e);
 }
 
 /**

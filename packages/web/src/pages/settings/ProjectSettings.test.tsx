@@ -242,7 +242,7 @@ describe('project settings (task 70)', () => {
   it('General: the settings follow the project facts, template and export close the page, memory numbers stand at the memory setting (VM-2778)', () => {
     const html = render('/projects/shop/settings');
     const at = (text: string) => html.indexOf(text);
-    expect(at('Overridden here')).toBeLessThan(at('aria-label="Settings shown"'));
+    expect(at('Set in this project')).toBeLessThan(at('aria-label="Settings shown"'));
     expect(at('most installations never change')).toBeLessThan(at('Save as template…'));
     expect(at('most installations never change')).toBeGreaterThan(0);
     expect(at('Save as template…')).toBeLessThan(at('Export…'));
@@ -273,23 +273,24 @@ describe('project settings (task 70)', () => {
     expect(dormant).not.toMatch(/Status<\/dt><dd[^>]*>.*?>active</);
   });
 
-  it('settings in intent groups: overridden here with Reset to inherited, inherited from platform links (task 550)', () => {
+  it('settings in intent groups: this project with Reset, platform with a link to its value (task 550, VM-2794)', () => {
     const html = render('/projects/shop/settings');
     expect(html).toContain('How agents work');
     expect(html).toContain('Model (dev, Claude)');
     expect(html).toMatch(/role="combobox"[^>]*value="claude-sonnet-5-5"|value="claude-sonnet-5-5"[^>]*role="combobox"/);
     // The model table (VM-1676) marks the cell this project sets.
     const cell = html.slice(html.indexOf('data-cell="dev.claude"'), html.indexOf('data-cell="dev.codex"'));
-    expect(cell).toContain('overridden here');
-    expect(cell).toContain('title="Reset to inherited"');
-    expect(html).toContain('overridden here');
-    expect(html).toContain('title="Reset to inherited"');
+    expect(cell).toContain('>this project<');
+    expect(cell).toContain('title="Reset to the platform value"');
+    expect(html).toContain('>this project<');
+    expect(html).toContain('title="Reset to the platform value"');
     expect(html).toContain('data-control="effort"');
-    // Advanced (also what the old ?section=limits links open) shows the global budget as inherited, with a link.
+    // Advanced (also what the old ?section=limits links open) shows the global budget as the platform's, with a link.
     const adv = render('/projects/shop/settings?section=limits');
     expect(adv).toContain('budget.daily_usd');
     expect(adv).toContain('href="/settings?setting=budget.daily_usd"');
-    expect(adv).toContain('inherited from platform');
+    expect(adv).toContain('>platform<');
+    expect(adv).toContain('Platform setting →');
     expect(adv).not.toContain('mcp.dev'); // the MCP matrix has its own section
   });
 
@@ -438,8 +439,8 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('<div class="text-[13px] font-[650]">Git</div>');
     expect(html).toContain('<div class="text-[13px] font-[650]">Notifications</div>');
     expect(html).not.toContain('repo host');
-    expect(html).toContain('this project');
-    expect(html).toContain('global default');
+    expect(html).toContain('>this project<');
+    expect(html).toContain('>platform<');
     expect(html).toContain('ntfy is disabled');
     expect(html).toContain('href="/integrations/git"');
     expect(html).toContain('href="/integrations/notifications"');

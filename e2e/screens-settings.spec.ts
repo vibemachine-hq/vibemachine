@@ -1748,7 +1748,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await row.getByRole('spinbutton').press('Tab');
       await page.getByRole('button', { name: 'Save', exact: true }).first().click();
       await expect.poll(stored).toBe(tokens);
-      await expect(row.getByText('overridden here')).toBeVisible();
+      await expect(row.getByText('this project', { exact: true })).toBeVisible();
       await check(page, w, info, `vm2840-repo-map-${width}`);
     }
     await page.request.patch(config, { data: { context: { repo_map_tokens: null } } });
@@ -2163,7 +2163,9 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.getByLabel('Search settings').fill('longest dev phase');
       await expect(results).toContainText('Work cycle');
       // Only this project's settings (VM-1020): each key says where its value comes from, one link, no Platform.
-      await expect(results.getByTestId('settings-search-source').first()).toHaveText(/^(inherited|set here)$/);
+      await expect(results.getByTestId('settings-search-source').first()).toHaveText(
+        /^(built-in|platform|this project)$/,
+      );
       await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
       await results
         .getByRole('link', { name: /longest dev phase/i })
@@ -2350,12 +2352,12 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
             await expect(page.getByText('Created', { exact: true }).first()).toBeVisible();
             const project = await shown();
             if (mode === 'simple') {
-              for (const t of ['Slug · key prefix', 'Memory from data', 'Overridden here', 'workflow.mode'])
+              for (const t of ['Slug · key prefix', 'Memory from data', 'Set in this project', 'workflow.mode'])
                 expect(project, `simple Project settings shows "${t}"`).not.toContain(t);
               expect(project).toContain('More: save as template, export');
               expect(project).toMatch(/settings? set for this project|this project uses the platform settings/);
             } else {
-              for (const t of ['Slug · key prefix', 'Overridden here', 'workflow.mode'])
+              for (const t of ['Slug · key prefix', 'Set in this project', 'workflow.mode'])
                 expect(project, `expert Project settings lacks "${t}"`).toContain(t);
               expect(project).not.toContain('More: save as template, export');
             }

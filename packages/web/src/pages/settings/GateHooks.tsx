@@ -11,6 +11,7 @@ import { FieldChangeLine } from '../../ui/ConfigChanges.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ErrorLine, Pill } from '../../ui/kit.js';
+import { ProvenanceBadge } from '../../ui/Provenance.js';
 import { SecretField, StoredIn, useSecrets } from '../../ui/SecretField.js';
 import { Button, INPUT, Toggle } from '../controls.js';
 import { NOT_ALLOWED } from './CheckAction.js';
@@ -181,18 +182,14 @@ function HookLine({
           <span className="text-[13px] font-semibold [overflow-wrap:anywhere] text-tx">{label}</span>
           {staged === 'set' ? <Pill tone="yellow">not saved yet</Pill> : null}
           {removed ? <Pill tone="yellow">removed when you save</Pill> : null}
-          {layer === 'project' && own && !staged ? <Pill tone="blue">set here</Pill> : null}
-          {layer === 'project' && !own && !staged ? (
-            inheritHref ? (
-              <Link
-                to={inheritHref(GATE_HOOKS_KEY)}
-                className="text-tx3 hover:text-tx hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
-              >
-                inherited from platform →
-              </Link>
-            ) : (
-              <span className="text-tx3">inherited from platform</span>
-            )
+          {layer === 'project' && !staged ? <ProvenanceBadge source={own ? 'project' : 'global'} /> : null}
+          {layer === 'project' && !own && !staged && inheritHref ? (
+            <Link
+              to={inheritHref(GATE_HOOKS_KEY)}
+              className="text-tx3 hover:text-tx hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+            >
+              Platform setting →
+            </Link>
           ) : null}
         </span>
         <span

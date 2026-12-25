@@ -8,6 +8,7 @@ import { FieldChangeLine } from '../../ui/ConfigChanges.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { configIssueText, type ConfigRow } from '../../ui/config.js';
 import { ErrorLine, Pill } from '../../ui/kit.js';
+import { ProvenanceBadge, resetTitle } from '../../ui/Provenance.js';
 import { ContextBox } from '../../ui/SettingField.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 
@@ -61,7 +62,7 @@ export function ContextLimitsTable({
               const mine = paths.map((p) => rows.find((r) => r.path === p));
               const staged = paths.some((p) => editing.pending.has(p));
               const here = mine.some((r) => r?.source === layer);
-              const inherited = layer === 'project' && mine.some((r) => r?.source === 'global');
+              const platform = layer === 'project' && mine.some((r) => r?.source === 'global');
               const env = mine.find((r) => r?.env_override)?.env_override;
               const errors = paths.flatMap((p) => {
                 const e = editing.pending.get(p);
@@ -73,19 +74,13 @@ export function ContextLimitsTable({
                     <span className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5 max-md:min-h-11">
                       {label}
                       {env ? <Pill tone="yellow">{`set by ${env.name}`}</Pill> : null}
-                      {here && !staged ? (
-                        <Pill tone={layer === 'project' ? 'blue' : 'gray'}>
-                          {layer === 'project' ? 'overridden here' : 'set here'}
-                        </Pill>
-                      ) : inherited && !staged ? (
-                        <span className="text-[12px] text-tx3">from global</span>
-                      ) : null}
+                      {(here || platform) && !staged ? <ProvenanceBadge source={here ? layer : 'global'} /> : null}
                       {staged || here ? (
                         <button
                           type="button"
                           disabled={editing.saving}
                           aria-label={`${staged ? 'Undo' : 'Reset'} ${label}`}
-                          title={staged ? undefined : layer === 'project' ? 'Reset to inherited' : 'Reset to default'}
+                          title={staged ? undefined : resetTitle(layer)}
                           className="text-[12px] text-blue hover:underline max-md:min-h-11"
                           onClick={() => {
                             paths.forEach((p, i) => {

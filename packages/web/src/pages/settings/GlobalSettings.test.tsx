@@ -541,7 +541,7 @@ describe('global settings (task 326)', () => {
       const html = render(path);
       expect(html).toContain('schedule.timezone');
       expect(html).toContain('Europe/Lisbon');
-      expect(html).toContain('>global</span>');
+      expect(html).toContain('>platform</span>');
       expect(html).toContain('>Reset</button>');
       expect(html).toContain('notifications.digest');
     }

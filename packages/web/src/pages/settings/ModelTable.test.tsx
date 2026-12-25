@@ -77,7 +77,7 @@ describe('ModelTable (VM-1676)', () => {
     expect(html).toContain('the first usable account by priority decides');
     expect(html).toContain('model rules adjust single runs');
     expect(html).toContain('href="/settings?setting=model_policy.rules"');
-    expect(html).not.toContain('overridden here');
+    expect(html).not.toContain('data-provenance');
   });
 
   it('the description of a model is a hover title, a warning stays visible (VM-2775)', () => {
@@ -91,10 +91,10 @@ describe('ModelTable (VM-1676)', () => {
   it('project: the cells this project sets say so with Reset; staged edits count, staged resets not', () => {
     const r = rows({ 'models.dev.codex.model': 'gpt-5.5', 'models.test.claude.effort': 'high' });
     const html = render(r, 'project');
-    expect(html.match(/overridden here/g)).toHaveLength(2);
-    expect(html.match(/title="Reset to inherited"/g)).toHaveLength(2);
+    expect(html.match(/>this project</g)).toHaveLength(2);
+    expect(html.match(/title="Reset to the platform value"/g)).toHaveLength(2);
     const devCodex = html.slice(html.indexOf('data-cell="dev.codex"'), html.indexOf('data-row="test"'));
-    expect(devCodex).toContain('overridden here');
+    expect(devCodex).toContain('>this project<');
     expect(cellSetHere(r, editing(), 'project', 'dev', 'claude')).toBe(false);
     expect(
       cellSetHere(
@@ -110,8 +110,8 @@ describe('ModelTable (VM-1676)', () => {
     );
     // The global page marks what the global layer sets, without Reset.
     const global = render(rows({ 'models.chat.claude.model': 'claude-sonnet-5-5' }, 'global'), 'global');
-    expect(global.match(/>set here</g)).toHaveLength(1);
-    expect(global).not.toContain('title="Reset to inherited"');
+    expect(global.match(/>platform</g)).toHaveLength(1);
+    expect(global).not.toContain('title="Reset to the platform value"');
   });
 
   it('research and design rows under dev: dev task types with the value in effect and its source (VM-1957)', () => {
@@ -131,14 +131,14 @@ describe('ModelTable (VM-1676)', () => {
     );
     expect(claude).toContain('data-source="default"');
     // A built-in value says nothing, only one from another layer does (VM-2775).
-    expect(html).not.toContain('from built-in');
+    expect(html).not.toContain('>built-in<');
     expect(claude).toMatch(/value="claude-opus-5-6"/);
     expect(claude).toMatch(/<option value="high" selected="">/);
     expect(html.slice(at('design'), at('test'))).toContain('Design tasks');
     // Mode rows show no source line.
     expect(html.slice(at('dev'), at('research'))).not.toContain('data-source=');
 
-    // Global layer value seen from the project page: "from global"; a project value: overridden here.
+    // Global layer value seen from the project page: "platform"; a project value: "this project".
     const r = rows({ 'models.research.claude.model': 'claude-sonnet-5-5' }, 'global');
     const project = render(r, 'project');
     const cell = project.slice(
@@ -146,14 +146,14 @@ describe('ModelTable (VM-1676)', () => {
       project.indexOf('data-cell="research.codex"'),
     );
     expect(cell).toContain('data-source="global"');
-    expect(cell).toContain('from global');
+    expect(cell).toContain('>platform<');
     expect(cell).toMatch(/value="claude-sonnet-5-5"/);
     expect(cellSource(r, editing(), 'project', 'research', 'claude')).toBe('global');
     expect(cellSource(r, editing(), 'project', 'design', 'claude')).toBe('default');
     const own = rows({ 'models.design.codex.effort': 'high' }, 'project');
     expect(cellSource(own, editing(), 'project', 'design', 'codex')).toBe('project');
     const ownHtml = render(own, 'project');
-    expect(ownHtml.slice(ownHtml.indexOf('data-cell="design.codex"'))).toMatch(/^[^]*?overridden here/);
+    expect(ownHtml.slice(ownHtml.indexOf('data-cell="design.codex"'))).toMatch(/^[^]*?>this project</);
     // Staged: a set is this layer; a reset of this layer's value falls back to the layer below.
     expect(
       cellSource(

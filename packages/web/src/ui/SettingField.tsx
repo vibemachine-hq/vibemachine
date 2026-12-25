@@ -4,7 +4,7 @@
  * window pickers, cron with a human preview, chip editors, vault secret picker with inline create, pickers for
  * providers/models/efforts/accounts/nodes/projects/timezones — and JSON only behind "Edit as JSON". `SettingField` is
  * one settings row around it: human label with the key small/mono, help (description, default, effect, example,
- * related, provenance chain), provenance badge, environment override, Reset to default / inherited, inline schema
+ * related, provenance chain), provenance badge, environment override, Reset to the layer below, inline schema
  * validation. Used by platform and project settings (ConfigEditor).
  */
 import { ModelPicker } from './ModelPicker.js';
@@ -54,6 +54,7 @@ import {
 } from './config.js';
 import { DanglingRefs, useDangling } from './dangling.js';
 import { ErrorLine, Pill } from './kit.js';
+import { PROVENANCE_WORD, ProvenanceBadge, resetTitle } from './Provenance.js';
 import { GlossaryText, hasGlossaryTerm } from './Glossary.js';
 import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
@@ -1850,27 +1851,6 @@ const EFFECT: Record<SettingMeta['effect'], string> = {
   restart: 'after a master restart',
 };
 
-export const LAYER_TONE: Record<ConfigLayer, 'tx3' | 'blue' | 'yellow' | 'teal'> = {
-  default: 'tx3',
-  global: 'tx3',
-  project: 'blue',
-  mode: 'yellow',
-  task: 'teal',
-};
-
-/** Outlined micro badge: global/default tx3, project blue, mode yellow, task teal (DESIGN §4 `ProvenanceBadge`). */
-export function ProvenanceBadge({ source }: { source: ConfigLayer }) {
-  const c = `var(--${LAYER_TONE[source]})`;
-  return (
-    <span
-      className="inline-flex h-[16px] shrink-0 items-center rounded-[3px] border px-1 text-[10px] font-bold tracking-[.04em] uppercase"
-      style={{ color: c, borderColor: `color-mix(in srgb, ${c} 55%, transparent)` }}
-    >
-      {source}
-    </span>
-  );
-}
-
 /** A select of just `on` and `off` (`cluster.scheduler`): shown as a switch. */
 const isOnOff = (c: SettingControl): boolean => c.kind === 'select' && c.options.join() === 'on,off';
 
@@ -1984,9 +1964,10 @@ export function SettingField({
   };
   const source: ConfigLayer = edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source;
   const danger = meta.risk === 'dangerous';
-  // Simple mode (VM-2206): no raw key, provenance badge or `careful` pill; `dangerous`, overridden/inherited and
-  // Reset/Undo stay, the label's tooltip and the search still know the key.
+  // Simple mode (VM-2206): no raw key or `careful` pill; `dangerous` and Reset/Undo stay, the label's tooltip and the
+  // search still know the key. The provenance badge stays on a project's rows that are not built-in (VM-2794).
   const plainRow = useKitMode() === 'simple';
+  const badge = !plainRow || (layer === 'project' && source !== 'default');
   // The label's last word goes with the help icon (VM-734); the space between stays outside both spans.
   const cut = meta.label.lastIndexOf(' ');
   const labelHead = cut > 0 ? meta.label.slice(0, cut) : '';
@@ -2022,7 +2003,7 @@ export function SettingField({
         <GlossaryText>{text}</GlossaryText>
       </span>
     );
-  const resetLabel = layer === 'project' ? 'Reset to inherited' : 'Reset to default';
+  const resetLabel = resetTitle(layer);
   const shownError = (edit?.kind === 'set' ? edit.invalid : undefined) ?? serverError;
   // Names no account, secret, MCP server or skill answers to (task VM-235).
   const dangling = useDangling(row.path);
@@ -2069,21 +2050,15 @@ export function SettingField({
               ))}
             </span>
           </ExpertOnly>
-          {layer === 'project' && !readOnly && (source === 'project' || source === 'global') ? (
+          {layer === 'project' && !readOnly && source === 'global' && inheritHref ? (
+            // Phones: padded, so the value control under it does not cover its 44 px hit area (VM-1900).
             <span className="text-[11px]">
-              {source === 'project' ? (
-                <span className="text-blue">overridden here</span>
-              ) : inheritHref ? (
-                // Phones: padded, so the value control under it does not cover its 44 px hit area (VM-1900).
-                <Link
-                  to={inheritHref(row.path)}
-                  className="text-tx3 hover:text-tx hover:underline max-md:inline-block max-md:py-2"
-                >
-                  inherited from platform →
-                </Link>
-              ) : (
-                <span className="text-tx3">inherited from platform</span>
-              )}
+              <Link
+                to={inheritHref(row.path)}
+                className="text-tx3 hover:text-tx hover:underline max-md:inline-block max-md:py-2"
+              >
+                Platform setting →
+              </Link>
             </span>
           ) : null}
         </div>
@@ -2094,7 +2069,7 @@ export function SettingField({
             <Pill tone={danger ? 'red' : 'yellow'}>{danger ? 'dangerous' : 'careful'}</Pill>
           ) : null}
           {row.env_override ? <Pill tone="yellow">env</Pill> : null}
-          {plainRow ? null : <ProvenanceBadge source={source} />}
+          {badge ? <ProvenanceBadge source={source} /> : null}
           {edit ? (
             <Button onClick={onUndo} disabled={saving}>
               Undo
@@ -2133,7 +2108,7 @@ export function SettingField({
               showValue(lower.value) !== showValue(row.value) ? (
                 <span
                   className="min-w-0 truncate font-mono text-[11px] text-tx3 line-through max-md:hidden"
-                  title={`${lower.source} value`}
+                  title={`${PROVENANCE_WORD[lower.source]} value`}
                 >
                   {displayValue(row.path, lower.value)}
                 </span>
