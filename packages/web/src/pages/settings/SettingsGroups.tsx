@@ -36,6 +36,7 @@ import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { onIntegrationsPage, settingHome } from '../../ui/settingHomes.js';
+import { plainCatalogText, useKitMode } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { GateHooks } from './GateHooks.js';
 import { isGateHookKey } from './gateHooksModel.js';
@@ -791,6 +792,8 @@ function Subgroups({
   /** Simple mode's Basic view (VM-2206): no subgroup titles or notes (each holds one or two rows there). */
   plain?: boolean;
 }) {
+  // The Advanced view a link opens in simple mode has the notes, in its words (VM-3035).
+  const words = useKitMode() === 'simple' ? plainCatalogText : (note: string) => note;
   return (
     <>
       {splitBySubgroup(subgroups, list, subgroupOf, Object.keys(leads)).map((p) => (
@@ -807,7 +810,7 @@ function Subgroups({
               </h3>
               {p.id && (notes[p.id] ?? p.note) ? (
                 <p className="mt-0.5 max-w-[72ch] text-[12px] text-tx3" data-testid={`subgroup-note-${p.id}`}>
-                  {notes[p.id] ?? <GlossaryText>{p.note!}</GlossaryText>}
+                  {notes[p.id] ?? <GlossaryText>{words(p.note!)}</GlossaryText>}
                 </p>
               ) : null}
             </div>

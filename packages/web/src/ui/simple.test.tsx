@@ -1,6 +1,6 @@
 // Simple mode kit (VM-2197): ExpertOnly, OnDemand, the plain-words glossary and ModePill in both modes; expert mode
 // renders exactly what the component rendered before the kit.
-import { isRunAccessKey, NOTIFY_EVENTS, settingsIndex } from '@vibem/shared';
+import { isRunAccessKey, NOTIFY_EVENTS, SETTING_SUBGROUPS, settingsIndex } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ModePill } from './kit.js';
@@ -166,6 +166,9 @@ describe('texts of the settings simple mode shows (VM-2975)', () => {
     expect(text('preview.ports')).toContain('a dev server on 5173');
     expect(text('resources.limits.pids')).toContain('Node and browsers abort');
     expect(text('task_types.design.guards.api_calls')).toContain('(guards.run.dev.api_calls)');
+    const notes = Object.values(SETTING_SUBGROUPS).flatMap((g) => g.flatMap((x) => (x.note ? [x.note] : [])));
+    expect(notes.map(plainCatalogText).join(' ')).toContain('how strictly Build and Check runs check work');
+    expect(notes.map(plainCatalogText).join(' ')).not.toMatch(/\b(dev|nodes?|test runs?)\b/i);
     expect(plainCatalogText('Secret scan before merges; run the tests; a test machine')).toBe(
       'Secret scan before merges; run the tests; a test machine',
     );
