@@ -4,7 +4,7 @@
  * `config.changed`, project and run lifecycle events invalidate it (query root `scheduler`, VM-2050); the poll is the
  * fallback.
  */
-import { plainRefusal, reasonWords, refusalText } from './runRefusal.js';
+import { cannotStartText, plainRefusal, reasonWords } from './runRefusal.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
 import {
@@ -293,7 +293,7 @@ export function ProjectSchedulerLine({
   if (entry.cannot_start) {
     // In plain words with the page that fixes it (VM-1850); the raw reason stays below for the details.
     const plain = plainRefusal(entry.cannot_start.reason, mode);
-    const raw = reasonWords(refusalText(entry.cannot_start.reason, mode), mode);
+    const raw = cannotStartText(entry.cannot_start.reason, mode);
     return (
       <>
         <div

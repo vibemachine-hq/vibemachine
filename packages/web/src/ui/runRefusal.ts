@@ -77,6 +77,11 @@ export function refusalText(message: string, mode: UiMode): string {
   return `No machine can take the run: ${why}.`;
 }
 
+/** The scheduler's raw reason why runs cannot start, in the words of `mode` (a placement refusal or any other reason). */
+export function cannotStartText(reason: string, mode: UiMode): string {
+  return reasonWords(refusalText(reason, mode), mode);
+}
+
 /** `mode`: simple mode's words for node and the run modes (VM-3031). */
 export function plainRefusal(message: string | null | undefined, mode: UiMode = 'expert'): PlainRefusal | null {
   if (!message) return null;

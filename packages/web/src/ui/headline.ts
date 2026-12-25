@@ -4,7 +4,7 @@
  * click on it. Pure, so the order is tested without a browser.
  */
 import type { SchedulerStatus, UiMode } from '@vibem/shared';
-import { plainRefusal, reasonWords, refusalText } from './runRefusal.js';
+import { cannotStartText, plainRefusal, reasonWords } from './runRefusal.js';
 import { WORK_MODES } from './slots.js';
 import type { StatusItem } from './status.js';
 
@@ -70,7 +70,7 @@ export function projectHeadline(input: {
     return {
       kind: 'blocked',
       tone: 'red',
-      text: `Runs cannot start: ${plain?.text ?? reasonWords(refusalText(entry.cannot_start.reason, mode), mode)}`,
+      text: `Runs cannot start: ${plain?.text ?? cannotStartText(entry.cannot_start.reason, mode)}`,
       action: {
         label: plain?.fix?.label ?? 'Settings',
         to: plain?.fix?.href ?? `/projects/${encodeURIComponent(input.slug)}/settings`,
