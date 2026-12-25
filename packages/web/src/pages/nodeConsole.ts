@@ -7,8 +7,11 @@ import type {
   NodeUpdatePlanRequest,
   ProbeExecResult,
   ProvisionDanger,
+  UiMode,
 } from '@vibem/shared';
 import { ApiError, errorMessage } from '../lib/api.js';
+import { addNodeLabel } from '../ui/runRefusal.js';
+import { plainTerm } from '../ui/simple.js';
 
 /** The audited commands on a machine: through its probe, read-only through the node, as jobs. */
 export const CONSOLE_EVENTS = 'probe.exec,node.inspect,node.exec';
@@ -28,7 +31,7 @@ export function dangerText(dangers: readonly ProvisionDanger[]): string | null {
  * Why the master refused a command or a plan, in the console's words: its own messages name the CLI's options and API
  * operations (VM-3039). Anything else reads as everywhere.
  */
-export function refusalText(err: unknown): string {
+export function refusalText(err: unknown, mode: UiMode = 'expert'): string {
   const d = err instanceof ApiError ? (err.details as RefusalDetails | null | undefined) : null;
   if (d?.reason === 'not_inspection') {
     return 'This command changes the machine; Inspect only runs commands that read. Put it in a Fix plan instead.';
@@ -36,8 +39,8 @@ export function refusalText(err: unknown): string {
   if (d?.reason === 'no_probe') {
     const skipped = (d.skipped_probes ?? []).map((p) => `“${p.name}” (${p.why})`).join(', ');
     return (
-      `No probe is connected on the machine${d.node ? ` of ${d.node}` : ''}. Run the line of Nodes › Add node there, ` +
-      'named like this node, and try again. To only read, use Inspect, “Through the node”.' +
+      `No probe is connected on the machine${d.node ? ` of ${d.node}` : ''}. Run the line of ${mode === 'simple' ? 'Machines' : 'Nodes'} › ${addNodeLabel(mode)} there, ` +
+      `named like this ${plainTerm('node', mode)}, and try again. To only read, use Inspect, “Through the node”.` +
       (skipped ? ` Not used, although the host name is the same: probe ${skipped}.` : '')
     );
   }

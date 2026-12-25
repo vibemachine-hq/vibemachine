@@ -25,6 +25,7 @@ import { actorLabel, ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, QueryLoadError, QueryRefreshError, StatusPill } from '../ui/kit.js';
 import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../ui/LoadOlder.js';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
+import { useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { useFollowEnd } from '../ui/useFollowEnd.js';
 import { Button, Dialog, Segmented } from './controls.js';
@@ -251,6 +252,7 @@ const VIA_HINT: Record<Via, string> = {
 const VIA_HOW: Record<Via, string> = { node: 'read only through the node', probe: 'as root through the probe' };
 
 function InspectPanel({ node, onStarted }: PanelProps) {
+  const uiMode = useKitMode();
   const [command, setCommand] = useState('');
   const [via, setVia] = useState<Via>('node');
   const [asking, setAsking] = useState(false);
@@ -283,7 +285,9 @@ function InspectPanel({ node, onStarted }: PanelProps) {
           Inspect…
         </Button>
       </div>
-      {inspect.error ? <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(inspect.error)}</ErrorLine> : null}
+      {inspect.error ? (
+        <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(inspect.error, uiMode)}</ErrorLine>
+      ) : null}
       {asking ? (
         <ConfirmRun
           title={`Inspect ${node.name}?`}
@@ -304,6 +308,7 @@ function InspectPanel({ node, onStarted }: PanelProps) {
 // ── Fix plan ────────────────────────────────────────────────────────────────
 
 function FixPanel({ node, onStarted }: PanelProps) {
+  const uiMode = useKitMode();
   const [draft, setDraft] = useState<PlanDraft>(EMPTY_PLAN);
   const patch = (p: Partial<PlanDraft>) => setDraft((d) => ({ ...d, ...p }));
   const patchStep = (at: number, p: Partial<PlanDraft['steps'][number]>) =>
@@ -419,8 +424,10 @@ function FixPanel({ node, onStarted }: PanelProps) {
         </Button>
         {gap ? <span className="text-[12px] text-tx3">{gap}</span> : null}
       </div>
-      {check.error ? <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(check.error)}</ErrorLine> : null}
-      {run.error ? <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(run.error)}</ErrorLine> : null}
+      {check.error ? (
+        <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(check.error, uiMode)}</ErrorLine>
+      ) : null}
+      {run.error ? <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(run.error, uiMode)}</ErrorLine> : null}
       {checked ? (
         <ConfirmRun
           title={`Run this plan on ${node.name}?`}
@@ -455,6 +462,7 @@ const AS_LABELS: Record<As, string> = { node: 'Node user', host: 'Root on the ma
 const AS_HOW: Record<As, string> = { node: 'as the node user', host: 'as root on the machine' };
 
 function RunPanel({ node, onStarted }: PanelProps) {
+  const uiMode = useKitMode();
   const [command, setCommand] = useState('');
   const [picked, setAs] = useState<As>('node');
   const [timeout, setTimeoutText] = useState('60');
@@ -517,7 +525,9 @@ function RunPanel({ node, onStarted }: PanelProps) {
         </Button>
         {gap ? <span className="text-[12px] text-tx3">{gap}</span> : null}
       </div>
-      {start.error ? <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(start.error)}</ErrorLine> : null}
+      {start.error ? (
+        <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(start.error, uiMode)}</ErrorLine>
+      ) : null}
       {asking && timeout_s !== null && memory_mb !== null ? (
         <ConfirmRun
           title={`Run this command on ${node.name}?`}

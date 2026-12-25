@@ -23,7 +23,7 @@ import { CommandLine } from '../../ui/CommandLine.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { nodeReports, useNodesQuery } from '../../ui/nodeDown.js';
 import { addNodeLabel } from '../../ui/runRefusal.js';
-import { ExpertOnly, useKitMode } from '../../ui/simple.js';
+import { ExpertOnly, plainCatalogText, useCatalogText, useKitMode } from '../../ui/simple.js';
 import { CredentialDialog } from '../AccountAdd.js';
 import { DeviceLoginDialog, loginCheckOutcome } from '../AccountLogins.js';
 import { Button, Dialog, INPUT } from '../controls.js';
@@ -51,21 +51,22 @@ export function actionControl(
   a: DoctorAction,
   mode: UiMode = 'expert',
 ): { as: 'link'; label: string; to: string } | { as: 'run' | 'dialog'; label: string } {
+  const words = mode === 'simple' ? plainCatalogText : (text: string) => text;
   switch (a.kind) {
     case 'open': {
       const page = PAGE[a.params.page];
-      return { as: 'link', label: page.label, to: page.to(encodeURIComponent(a.params.node_id ?? '')) };
+      return { as: 'link', label: words(page.label), to: page.to(encodeURIComponent(a.params.node_id ?? '')) };
     }
     case 'remove_node':
       return {
         as: 'link',
-        label: 'Remove node…',
+        label: words('Remove node…'),
         to: `/nodes/${encodeURIComponent(a.params.node_id)}?remove=1`,
       };
     case 'login':
       // No node named: the matrix of accounts and nodes is where one is picked.
       return a.params.node_id === null
-        ? { as: 'link', label: 'Choose a node to log in on', to: '/integrations/ai?view=logins' }
+        ? { as: 'link', label: words('Choose a node to log in on'), to: '/integrations/ai?view=logins' }
         : { as: 'dialog', label: 'Log in again' };
     case 'replace_credential':
       return { as: 'dialog', label: 'Replace the credential' };
@@ -259,7 +260,9 @@ export function masterDiskNode(ready: readonly Node[]): Node | null {
 
 /** `vibem node gc` in the UI: the node on the master's machine, then the node page's clean-up dialog (VM-2822). */
 function FreeMasterDisk({ onClose }: { onClose: () => void }) {
+  const words = useCatalogText();
   const nodes = useNodesQuery();
+  const simple = useKitMode() === 'simple';
   const ready = (nodes.data ?? []).filter((n) => nodeReports(n));
   const [picked, setPicked] = useState('');
   const [chosen, setChosen] = useState<Node | null>(null);
@@ -286,11 +289,13 @@ function FreeMasterDisk({ onClose }: { onClose: () => void }) {
     >
       <div className="flex flex-col gap-3">
         <p>
-          Removes old images, unused caches and archived workspaces of a node. Pick the node on the master’s machine.
+          {simple
+            ? 'Removes old images, unused caches and archived workspaces of a machine. Pick the one the master runs on.'
+            : 'Removes old images, unused caches and archived workspaces of a node. Pick the node on the master’s machine.'}
         </p>
-        <select aria-label="Node" value={picked} onChange={(e) => setPicked(e.target.value)} className={INPUT}>
+        <select aria-label={words('Node')} value={picked} onChange={(e) => setPicked(e.target.value)} className={INPUT}>
           <option value="">
-            {nodes.isPending ? 'Loading…' : ready.length ? 'Choose a node' : 'No connected node'}
+            {nodes.isPending ? 'Loading…' : words(ready.length ? 'Choose a node' : 'No connected node')}
           </option>
           {ready.map((n) => (
             <option key={n.id} value={n.id}>

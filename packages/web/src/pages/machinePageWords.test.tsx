@@ -1,0 +1,106 @@
+// VM-3055: simple mode calls the Nodes page Machines, and its pages, self-test fixes and terminals say machine.
+import type { QueryClient } from '@tanstack/react-query';
+import type { DoctorAction, Node } from '@vibem/shared';
+import type { ReactElement } from 'react';
+import { Route, Routes } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { ApiError } from '../lib/api.js';
+import { jumpTargets, rankJumps } from '../shell/CommandPalette.js';
+import { titleOf } from '../shell/nav.js';
+import { renderBothModes } from '../ui/renderModes.js';
+import { refusalText } from './nodeConsole.js';
+import { FreeDiskView } from './NodeFreeDisk.js';
+import { NODES_KEYS, NodesPage } from './NodesPage.js';
+import { actionControl, CheckActionDialog } from './settings/CheckAction.js';
+import { DiagnosticsSettings } from './settings/DiagnosticsSettings.js';
+
+const NODE = /\bnodes?\b/i;
+function texts(el: ReactElement, seed: (c: QueryClient) => void = () => undefined, location = '/') {
+  const html = renderBothModes(el, { seed, location });
+  const text = (h: string) =>
+    h
+      .replace(/<!-- -->/g, '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ');
+  return { simple: text(html.simple), expert: text(html.expert) };
+}
+const page = (
+  <Routes>
+    <Route path="/nodes/*" element={<NodesPage />} />
+  </Routes>
+);
+
+describe('the Machines page in simple mode (VM-3055)', () => {
+  it('is titled Machines; the palette finds it by both names', () => {
+    expect([titleOf('/nodes/N1', 'simple'), titleOf('/nodes/N1')]).toEqual(['Machines', 'Nodes']);
+    const labels = (q: string, mode: 'simple' | 'expert') =>
+      rankJumps(jumpTargets([], mode), q).map((t) => `${t.label} ${t.href}`);
+    expect(labels('machines', 'simple')).toEqual(['Machines /nodes']);
+    expect(labels('nodes', 'simple')).toEqual(['Machines /nodes']);
+    expect(labels('nodes', 'expert')).toEqual(['Nodes /nodes']);
+  });
+
+  it('a machine that is not there', () => {
+    const seed = (c: QueryClient) => {
+      c.setDefaultOptions({ queries: { retryOnMount: false } });
+      const gone = c.getQueryCache().build(c, { queryKey: NODES_KEYS.detail('nope') });
+      gone.setState({ status: 'error', error: new ApiError(404, 'not_found', 'no such node'), fetchStatus: 'idle' });
+    };
+    const { simple, expert } = texts(page, seed, '/nodes/nope');
+    expect(simple).toMatch(/Machine not found .*There is no machine “.*All machines/);
+    expect(simple).not.toMatch(NODE);
+    expect(expert).toMatch(/Node not found .*There is no node “.*All nodes/);
+  });
+
+  it('self-test: fixes, the disk dialog and the empty report', () => {
+    const label = (a: object, mode: 'simple' | 'expert') =>
+      actionControl({ text: null, command: null, ...a } as DoctorAction, mode).label;
+    const tools = { kind: 'open', params: { page: 'node_tools', node_id: 'N1' } };
+    const remove = { kind: 'remove_node', params: { node_id: 'N1' } };
+    const login = { kind: 'login', params: { account_id: 'A1', node_id: null } };
+    expect([tools, remove, login].map((a) => label(a, 'simple'))).toEqual([
+      "Open the machine's tools",
+      'Remove machine…',
+      'Choose a machine to log in on',
+    ]);
+    expect([tools, remove, login].map((a) => label(a, 'expert'))).toEqual([
+      "Open the node's tools",
+      'Remove node…',
+      'Choose a node to log in on',
+    ]);
+    const free = { kind: 'free_disk', params: {}, text: null, command: null } as unknown as DoctorAction;
+    const pick = texts(<CheckActionDialog action={free as never} onClose={() => undefined} />, (c) =>
+      c.setQueryData(NODES_KEYS.list, []),
+    );
+    expect(pick.simple).toContain('Pick the one the master runs on.');
+    expect(pick.simple).not.toMatch(NODE);
+    expect(pick.expert).toContain('Pick the node on the master’s machine.');
+    const report = texts(<DiagnosticsSettings />, (c) => c.setQueryData(['doctor'], { running: false, report: null }));
+    expect(report.simple).toContain('check the master and every machine.');
+    expect(report.expert).toContain('check the master and every node.');
+  });
+
+  it('the disk clean-up and the console refusal', () => {
+    const plan = { items: [], before_mb: 10, after_mb: 10, target_mb: 20, over_target: false };
+    const noop = () => undefined;
+    const view = texts(
+      <FreeDiskView
+        node={{ name: 'pi' } as Node}
+        usage={undefined}
+        plan={plan as never}
+        expert={false}
+        onTarget={noop}
+        onRetry={noop}
+        onDelete={noop}
+        onClose={noop}
+      />,
+    );
+    expect(view.simple).toContain('on this machine, within its target');
+    expect(view.expert).toContain('on this node, within its target');
+    const err = new ApiError(409, 'conflict', 'x', { reason: 'no_probe', node: 'pi' });
+    expect(refusalText(err, 'simple')).toContain(
+      'Run the line of Machines › Add machine there, named like this machine',
+    );
+    expect(refusalText(err)).toContain('Run the line of Nodes › Add node there, named like this node');
+  });
+});
