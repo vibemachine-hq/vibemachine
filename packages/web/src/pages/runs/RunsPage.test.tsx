@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { renderBothModes } from '../../ui/renderModes.js';
 import { boardKey } from '../board/model.js';
 import { RUN_LIST_COLUMNS, runHoverText, runListColumns, runListParts, runsListKey, runTaskRef } from './model.js';
-import { RunsPage, tableFit } from './RunsPage.js';
+import { narrowColumns, RunsPage, tableFit } from './RunsPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = {
@@ -184,6 +184,17 @@ describe('runs table fit (VM-2757)', () => {
     expect(tableFit(narrow, 953, 953)).toBe(narrow);
     expect(tableFit(narrow, 990, 990)).toBe(narrow);
     expect(tableFit(narrow, 1002, 1002)).toEqual(full);
+  });
+});
+
+describe('a narrow runs table keeps the column it is sorted by (VM-2987)', () => {
+  const all = runListColumns('expert');
+  const left = (sort: string) => all.filter((c) => !narrowColumns(all, sort).includes(c));
+  it('leaves out Model, Tasks and Tokens, but not the sorted one', () => {
+    expect(left('time')).toEqual(['model', 'tasks', 'tokens']);
+    expect(left('tokens')).toEqual(['model', 'tasks']);
+    expect(left('model')).toEqual(['tasks', 'tokens']);
+    expect(left('tasks')).toEqual(['model', 'tokens']);
   });
 });
 

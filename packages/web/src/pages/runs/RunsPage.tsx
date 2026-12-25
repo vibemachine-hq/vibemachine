@@ -204,7 +204,7 @@ export function RunsPage({ project }: { project: Project }) {
   const runs = table.sorted(live.items);
   const sortProps = { sort: table.sort, onSort: table.toggle };
   const fit = useTableFit(`${q.dataUpdatedAt}|${live.held}|${mode}`);
-  const columns = fit.narrow ? allColumns.filter((c) => !WIDE_ONLY.has(c)) : allColumns;
+  const columns = fit.narrow ? narrowColumns(allColumns, table.sort.key) : allColumns;
   const retries = oomRetries(runs);
   const base = `/projects/${encodeURIComponent(project.slug)}/runs`;
   const filtered = filter.group !== 'all' || filter.mode !== null;
@@ -470,6 +470,10 @@ function NoRunsYet({ project }: { project: Project }) {
 
 /** Model, Tasks and Tokens leave the table before it gets wider than its card (VM-2757); the run page has them. */
 const WIDE_ONLY: ReadonlySet<RunListColumn> = new Set(['model', 'tasks', 'tokens']);
+
+/** The columns of a table too narrow for all: the one it is sorted by stays, its header says so (VM-2987). */
+export const narrowColumns = (all: readonly RunListColumn[], sortedBy: string): RunListColumn[] =>
+  all.filter((c) => !WIDE_ONLY.has(c) || c === sortedBy);
 
 /** Room beyond the need before the columns come back: a page scrollbar that comes and goes must not toggle them. */
 const FIT_SLACK = 20;
