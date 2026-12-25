@@ -258,12 +258,12 @@ describe('board and task page in both modes (VM-2199)', () => {
     c.setQueryData(taskInboxKey(t2.id), []);
   };
 
-  it('board: simple has no Milestones view, Board settings, empty backlog, owner tag, P2 pill or run profile badge', () => {
+  it('board: simple has no Milestones view, Board settings, empty backlog, P2 pill or run profile badge', () => {
     const { simple, expert } = renderBothModes(<BoardPage project={project} />, {
       location: '/projects/shop/board',
       seed,
     });
-    for (const s of ['>Milestones<', 'title="Board settings"', 'No backlog', '>owner<', '>P2<', 'run-profile-badge']) {
+    for (const s of ['>Milestones<', 'title="Board settings"', 'No backlog', '>P2<', 'run-profile-badge']) {
       expect(expert, s).toContain(s);
       expect(simple, s).not.toContain(s);
     }

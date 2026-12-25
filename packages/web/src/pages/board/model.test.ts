@@ -810,8 +810,8 @@ describe('laneSaved (VM-1308)', () => {
 describe('work cycle on the board (VM-1647)', () => {
   const rec = (sha: string, at: string) => ({ sha, at, run_id: null, base: 'b', paths: [] });
 
-  it('review cards say merged with the short sha of the newest repo merge, or not merged yet', () => {
-    expect(mergedFlag(task({ merged: null }))).toEqual({ label: 'not merged yet', tone: 'tx2' });
+  it('review cards say merged with the short sha of the newest repo merge, and nothing before it', () => {
+    expect(mergedFlag(task({ merged: null }))).toBeNull();
     expect(mergedFlag(task({ merged: { workspace: rec('0123456789abcdef', '2026-12-12T08:00:00Z') } }))).toEqual({
       label: 'merged 0123456',
       tone: 'green',
@@ -824,10 +824,12 @@ describe('work cycle on the board (VM-1647)', () => {
             internal: rec('bbbbbbbbbb', '2026-12-12T09:00:00Z'),
           },
         }),
-      ).label,
+      )?.label,
     ).toBe('merged bbbbbbb +1');
-    expect(taskFlags(task({ status: 'review' })).map((f) => f.label)).toContain('not merged yet');
-    expect(taskFlags(task({ status: 'in_progress' })).map((f) => f.label)).not.toContain('not merged yet');
+    const merged = { workspace: rec('0123456789abcdef', '2026-12-12T08:00:00Z') };
+    expect(taskFlags(task({ status: 'review' }))).toEqual([]);
+    expect(taskFlags(task({ status: 'review', merged })).map((f) => f.label)).toEqual(['merged 0123456']);
+    expect(taskFlags(task({ status: 'in_progress', merged }))).toEqual([]);
   });
 
   it('filters by cycle from the URL, lists the cycles newest first, and the chip removes it', () => {

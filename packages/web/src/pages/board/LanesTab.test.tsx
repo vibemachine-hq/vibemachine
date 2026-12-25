@@ -5,7 +5,6 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
-import { BoardPage } from './BoardPage.js';
 import { lanesKey } from './Lanes.js';
 import { ClosedLanes, LaneDrawer, laneForm, LanesTab, nodeProblem, rebaseForm, settingsPatch } from './LanesTab.js';
 import { boardKey } from './model.js';
@@ -77,16 +76,19 @@ const render = (el: React.ReactElement, lanes: LaneView[], max = 3, path = '/pro
   );
 
 describe('Lanes tab (VM-1014)', () => {
-  it('the lane controls: the owner-set limit with where to change it and + Lane; the settings live in the drawer (VM-1442)', () => {
+  it('the lane controls: one row with the lanes in use, Change limit and + Lane (VM-2750); the settings live in the drawer (VM-1442)', () => {
     const both = [lane('A', 'Web'), lane('B', 'Node', { ordered: false })];
     const bar = render(<LanesTab project={project} />, both);
     expect(bar).toContain('2 of 3');
-    expect(bar).toContain('(owner-set)');
-    expect(bar).toContain('workflow.max_dev_runs');
-    expect(bar).toContain('href="/projects/shop/settings?setting=workflow.max_dev_runs"');
-    // VM-2077: the link names the real place, not the former Models section.
-    expect(bar).toContain('Settings › General › Work cycle › Max dev runs</a>');
+    expect(bar).toContain('lanes in use');
+    expect(bar).toMatch(/href="\/projects\/shop\/settings\?setting=workflow\.max_dev_runs"[^>]*>Change limit<\/a>/);
+    // No raw setting name in the text.
+    expect(bar.replace(/<[^>]+>/g, '')).not.toContain('max_dev_runs');
     expect(bar).toContain('+ Lane</button>');
+    // At the limit + Lane is off and its tooltip says why (VM-2750).
+    expect(render(<LanesTab project={project} />, both, 2)).toMatch(
+      /<button[^>]*disabled=""[^>]*title="All 2 lanes are in use[^"]*"[^>]*>\+ Lane</,
+    );
     expect(bar).not.toContain('aria-label="Lane A settings"');
     const html = render(<LaneDrawer project={project} laneKey="A" onClose={() => {}} />, both);
     expect(html).toMatch(/role="dialog" aria-label="Lane A"/);
@@ -100,15 +102,18 @@ describe('Lanes tab (VM-1014)', () => {
     expect(html).toMatch(/value="pi"/);
     // Order, policy, wait-for-merge, add and remove: the lane order editor; Close lane; the justification.
     expect(html).toContain('aria-label="Lane A task order"');
-    expect(html).toContain('strict: runs take the first unfinished task');
-    expect(html).toContain('Close lane…');
+    expect(html).toContain('Runs take the first unfinished task of the list.');
+    // The lane's name is the title; closing it is the last thing of the drawer (VM-2752).
+    expect(html).toMatch(/<h2[^>]*>Lane A · Web<\/h2>/);
+    expect(html).toContain('0/1 done');
+    expect(html.indexOf('Close lane…')).toBeGreaterThan(html.indexOf('Why it is independent'));
     expect(html).toContain('Web touches only its own package');
     // Save stays off until something changed.
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Save<\/button>/);
   });
 
   it('without lanes: a hint, and how to allow them when the limit is 1', () => {
-    expect(render(<LanesTab project={project} />, [], 1)).toContain('Raise workflow.max_dev_runs above 1');
+    expect(render(<LanesTab project={project} />, [], 1)).toContain('Allow more than one dev run at a time');
     expect(render(<LanesTab project={project} />, [], 2)).toContain('may open up to 2 lanes');
   });
 
@@ -146,11 +151,6 @@ describe('Lanes tab (VM-1014)', () => {
     expect(on).toContain('0 of 2');
     expect(on).toMatch(/<button[^>]*>\+ Lane<\/button>/);
     expect(on).not.toContain('Allow lanes…');
-  });
-
-  it('the Board lane counter opens Board › Lanes (VM-1440)', () => {
-    const html = render(<BoardPage project={project} />, [lane('A', 'Web')], 2, '/projects/shop/board');
-    expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?view=lanes"[^>]*>.*1 of 2/);
   });
 });
 

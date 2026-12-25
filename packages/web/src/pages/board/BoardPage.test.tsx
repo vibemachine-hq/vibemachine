@@ -157,6 +157,9 @@ describe('task board (task 63)', () => {
     for (const s of ['P0', 'controller', 'project:payments', 'rejected ×1', 'owner review', '#payments', '>blocked<']) {
       expect(html).toContain(s);
     }
+    // The source only when it is not the owner, always in the last line (VM-2751).
+    expect(html.match(/data-testid="card-source"/g)).toHaveLength(3);
+    expect(html).not.toContain('>owner<');
     // Pointer drag (no HTML5 draggable), every card a focusable whole-card target with a Move to… menu.
     expect(html).not.toContain('draggable="true"');
     expect(html).toContain(`data-drag-item="${tasks[1]!.id}"`);
@@ -476,7 +479,7 @@ describe('task board (task 63)', () => {
       expect(html.replace(/<!-- -->/g, '')).toContain(
         `SH-2</span> · ${tasks[1]!.title} was deleted; it is no longer in Shop.`,
       );
-      for (const action of ['Mark done', '>Start<', 'Cancel task', 'Run this task now']) {
+      for (const action of ['Mark done', '>Start<', 'Cancel task', 'Start a run…']) {
         expect(html).not.toContain(action);
       }
       await c.invalidateQueries({ queryKey: taskKey('SH-2') });

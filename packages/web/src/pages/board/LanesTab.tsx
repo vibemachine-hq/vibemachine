@@ -1,6 +1,6 @@
 /**
  * Lanes on Board › Lanes (task VM-1014, SPEC §17.35; VM-1442 moved them from the Lanes tab): `LanesTab` is the bar on
- * top — the owner-set `workflow.max_dev_runs` with where to change it, + Lane — `ClosedLanes` the folded line under the
+ * top — one row: the lanes in use of `workflow.max_dev_runs`, Change limit, + Lane (VM-2750) — `ClosedLanes` the folded line under the
  * swimlanes (VM-1458), and
  * `LaneDrawer` holds every lane setting the CLI has: name, owned paths, preferred model and node (Save), strict order
  * with its policy, wait-for-merge, the task order with drag and drop, adding and removing tasks (`LaneOrder`), Close
@@ -19,14 +19,13 @@ import { Button } from '../controls.js';
 import { allPages } from '../../lib/allPages.js';
 import { LaneOrder } from './LaneOrder.js';
 import {
+  AddLaneButton,
   CloseLaneDialog,
   freeTasks,
+  idleSentence,
   LaneBadge,
   LanesChip,
-  lanesChipStyle,
-  laneColor,
   lanesKey,
-  MAX_LANES_PLACE,
   maxLanesHref,
   OpenLaneDialog,
   PausedLine,
@@ -125,32 +124,30 @@ export function LanesTab({ project }: { project: Project }) {
   const open = lanes.data ?? [];
   const allTasks = (tasks.data ?? []) as Task[];
   const ms = [...((milestones.data ?? []) as MilestoneView[])].sort((a, b) => a.order - b.order);
-  const full = typeof maxLanes === 'number' && open.length >= maxLanes;
-  const chip = lanesChipStyle(maxLanes);
   return (
     <div className="flex min-w-0 flex-col gap-3" aria-label="Lane controls" role="region">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[12px] ${chip.className}`}
-          style={chip.style}
-          data-testid="lanes-limit"
-        >
-          <LanesChip open={open.length} maxLanes={maxLanes} />
-        </span>
-        <span className="text-[12px] text-tx3">
-          <code className="font-mono">workflow.max_dev_runs</code> is set by you in{' '}
-          <Link to={maxLanesHref(project)} className="text-blue hover:underline">
-            {MAX_LANES_PLACE}
-          </Link>
-          ; merges are serialized and test sessions run exclusively.
+        <span className="text-[13px] text-tx2">
+          <span data-testid="lanes-limit">
+            <LanesChip open={open.length} maxLanes={maxLanes} hint />
+          </span>
+          {maxLanes === null || (maxLanes ?? 1) > 1 ? (
+            <>
+              {' · '}
+              <Link
+                to={maxLanesHref(project)}
+                className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+              >
+                Change limit
+              </Link>
+            </>
+          ) : null}
         </span>
         <span className="grow" />
         {/* Lanes off (dev_runs ≤ 1, VM-1259): the master opens none — a link to the setting instead of + Lane. */}
         {/* A limit that is not read says neither (VM-2628): the master refuses a lane too many. */}
         {maxLanes === undefined ? null : maxLanes === null || maxLanes > 1 ? (
-          <Button onClick={() => setOpening(true)} disabled={full}>
-            {full ? '+ Lane (limit reached)' : '+ Lane'}
-          </Button>
+          <AddLaneButton open={open.length} maxLanes={maxLanes} onClick={() => setOpening(true)} />
         ) : (
           <Link
             to={maxLanesHref(project)}
@@ -177,7 +174,7 @@ export function LanesTab({ project }: { project: Project }) {
             ? ''
             : maxLanes > 1
               ? `Its controller (or you) may open up to ${maxLanes} lanes for independent work.`
-              : 'Raise workflow.max_dev_runs above 1 in Settings to allow lanes.'}
+              : 'Allow more than one dev run at a time in Settings to open lanes.'}
         </Note>
       ) : null}
       {opening ? (
@@ -272,11 +269,12 @@ export function LaneDrawer({ project, laneKey, onClose }: { project: Project; la
     <DrawerFrame
       role="dialog"
       aria-label={`Lane ${laneKey}`}
-      title={`Lane ${laneKey} settings`}
+      title={lane ? `Lane ${laneKey} · ${lane.name}` : `Lane ${laneKey}`}
+      aside={lane ? <LaneState project={project} lane={lane} run={run} /> : null}
       onClose={onClose}
       closeLabel="Close the lane settings"
     >
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
         {lanes.isPending ? (
           <Note>Loading lanes…</Note>
         ) : !lane ? (
@@ -309,6 +307,31 @@ export function LaneDrawer({ project, laneKey, onClose }: { project: Project; la
 }
 
 const isConflict = (err: unknown) => err instanceof ApiError && err.code === 'version_conflict';
+
+/** Beside the drawer's title: what the lane does now and how far it is. */
+function LaneState({ project, lane, run }: { project: Project; lane: LaneView; run: Run | undefined }) {
+  return (
+    <span className="flex shrink-0 items-center gap-2 text-[12px]">
+      {lane.paused ? (
+        <Pill tone={lane.stuck ? 'red' : 'yellow'} title={pausedText(lane)}>
+          {lane.stuck ? 'paused · stuck' : 'paused'}
+        </Pill>
+      ) : run ? (
+        <Link
+          to={entityHref({ kind: 'run', project: project.slug, id: run.id })}
+          className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:-my-3"
+        >
+          running
+        </Link>
+      ) : lane.idle_reason ? (
+        <span className="text-tx3" title={idleSentence(lane.idle_reason)}>
+          idle
+        </span>
+      ) : null}
+      <span className="font-mono text-[11px] text-tx3">{`${lane.progress.done}/${lane.progress.total} done`}</span>
+    </span>
+  );
+}
 
 function LaneSettings({
   project,
@@ -373,57 +396,17 @@ function LaneSettings({
     refusedNode ? { node: save.variables?.node, message: `No node is named ${save.variables?.node ?? ''}.` } : null,
   );
   return (
-    <article
-      aria-label={`Lane ${lane.key} settings`}
-      className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-bd bg-s1 px-4 py-3"
-      style={{ borderTop: `3px solid ${laneColor(lane)}` }}
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <LaneBadge lane={lane} />
-        <b className="min-w-0 truncate text-[14px] font-semibold" title={lane.name}>
-          {lane.name}
-        </b>
-        {lane.paused ? (
-          <Pill tone={lane.stuck ? 'red' : 'yellow'} title={pausedText(lane)}>
-            {lane.stuck ? 'paused · stuck' : 'paused'}
-          </Pill>
-        ) : run ? (
-          <Link
-            to={entityHref({ kind: 'run', project: project.slug, id: run.id })}
-            className="text-[12px] text-blue hover:underline"
-          >
-            running
-          </Link>
-        ) : lane.idle_reason ? (
-          <span className="text-[12px] text-tx3" title={lane.idle_reason}>
-            idle
-          </span>
-        ) : null}
-        <span className="font-mono text-[11px] text-tx3">{`${lane.progress.done}/${lane.progress.total} done`}</span>
-        <span className="grow" />
-        <Link
-          to={`/projects/${project.slug}/board?view=lanes&lane=${lane.key}`}
-          className="text-[12px] text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
-        >
-          On the board
-        </Link>
-        <button
-          type="button"
-          onClick={onClose}
-          className="inline-flex h-7 items-center rounded-md px-2 text-[12px] text-red hover:bg-s2 max-md:h-11"
-        >
-          Close lane…
-        </button>
-      </div>
+    <article aria-label={`Lane ${lane.key} settings`} className="flex min-w-0 flex-col gap-3">
       {lane.paused ? (
         <p className="min-w-0">
           <PausedLine project={project} lane={lane} pausedKey={pausedKey} />
         </p>
       ) : null}
       {!run && !lane.paused && lane.idle_reason ? (
-        <p className="text-[12px] break-words text-tx2">{lane.idle_reason}</p>
+        <p className="text-[12px] break-words text-tx2">{idleSentence(lane.idle_reason)}</p>
       ) : null}
       <form onSubmit={submit} className="grid grid-cols-1 gap-y-2">
+        <h3 className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Lane</h3>
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx3">Name</span>
           <input className={input} value={form.name} onChange={set('name')} aria-label={`Lane ${lane.key} name`} />
@@ -504,10 +487,23 @@ function LaneSettings({
         </div>
         <button type="submit" hidden />
       </form>
-      <LaneOrder project={project} lane={lane} addable={addable} />
-      <div className="flex min-w-0 flex-col gap-0.5">
+      <div className="border-t border-bd pt-3">
+        <LaneOrder project={project} lane={lane} addable={addable} />
+      </div>
+      <div className="flex min-w-0 flex-col gap-0.5 border-t border-bd pt-3">
         <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Why it is independent</span>
         <p className="text-[12px] break-words text-tx2">{lane.justification}</p>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bd pt-3">
+        <Link
+          to={`/projects/${project.slug}/board?view=lanes&lane=${lane.key}`}
+          className="text-[12px] text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+        >
+          Show only this lane
+        </Link>
+        <Button kind="danger" onClick={onClose}>
+          Close lane…
+        </Button>
       </div>
     </article>
   );

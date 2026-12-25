@@ -37,6 +37,12 @@ export function overMb(shortfall: string): number | null {
   return Math.round(Number(m[1]) + Number(m[2]) - Number(m[3]));
 }
 
+/** What a forced start does to the node: the reason beside Start anyway. */
+export function overcommitWarning(f: Forceable): string {
+  const over = overMb(f.shortfall);
+  return `Only the allocatable resources are taken. Starting anyway overcommits ${f.node ?? 'the node'}${over !== null ? ` by ${over} MB` : ''}; runs may be OOM-killed.`;
+}
+
 /** The warning and the button; `onForce` repeats the start with `force: true`. */
 export function StartAnyway({
   forceable,
@@ -49,13 +55,9 @@ export function StartAnyway({
   pending?: boolean;
   label?: string;
 }) {
-  const over = overMb(forceable.shortfall);
-  const node = forceable.node ?? 'the node';
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-3 text-[13px]" data-testid="start-anyway">
-      <span className="min-w-0 flex-1 break-words text-yellow">
-        {`Only the allocatable resources are taken. Starting anyway overcommits ${node}${over !== null ? ` by ${over} MB` : ''}; runs may be OOM-killed.`}
-      </span>
+      <span className="min-w-0 flex-1 break-words text-yellow">{overcommitWarning(forceable)}</span>
       <Button disabled={pending} onClick={onForce}>
         {label}
       </Button>

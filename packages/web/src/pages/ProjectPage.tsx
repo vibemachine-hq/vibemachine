@@ -1,6 +1,6 @@
 /**
  * Project page frame (task 62, DESIGN §4 `ProjectTabs`): header with the name (rename in place), status, Pause /
- * Resume and Run now ▾ (auto, dev, test, merge, research, design; Choose task, node… — VM-956), then the tabs of SPEC §14. Each tab's screen arrives with its own
+ * Resume and Run now ▾ (auto, dev, test, merge, research, design; Start a run… — VM-956), then the tabs of SPEC §14. Each tab's screen arrives with its own
  * task (Board: task 63, Milestones: task 64); until then the tab says what will be there.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -84,7 +84,7 @@ import {
   usePauseAfterCycle,
 } from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
-import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
+import { START_MODES, START_RUN_LABEL, StartRunDialog, type StartMode } from './board/StartRun.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { rovingTabIndex } from '../ui/ariaKeys.js';
 import { useBackCloses } from '../ui/backClose.js';
@@ -710,7 +710,7 @@ function ProjectHeader({
   const blocker = useProjectBlocker(stats.openTasks, !workshop && project.status === 'active');
   // Missing secrets hold every run (VM-1517/1518): Run now says so instead of answering 409.
   const held = useSecretNeeds(project.id).data?.hold ?? null;
-  // Run now › Choose task, node… (VM-956): the start dialog with the mode of the menu.
+  // Run now › Start a run… (VM-956): the start dialog with the mode of the menu.
   const [choose, setChoose] = useState<{ mode: StartMode } | null>(null);
   // Pause after cycle (VM-945): drain the work in flight, then pause; the header says "draining" meanwhile.
   const draining = useDraining(project.id) !== null;
@@ -1304,7 +1304,7 @@ function PauseButton({
 
 /**
  * "Run now ▾" split menu (DESIGN §4 SplitButton): one click per mode (auto, dev, test, merge, research, design; VM-956)
- * and "Choose task, node…" for the start dialog (task, node with its modes and memory, the owner's overcommit).
+ * and "Start a run…" for the start dialog (task, node with its modes and memory, the owner's overcommit).
  */
 function RunNowButton({
   disabled,
@@ -1394,8 +1394,8 @@ function RunNowButton({
             }}
             className="flex w-full flex-col px-3 py-2 text-start hover:bg-s2"
           >
-            <span className="text-[13px] font-semibold">Choose task, node…</span>
-            <span className="text-[12px] text-tx3">mode, task, node, overcommit</span>
+            <span className="text-[13px] font-semibold">{START_RUN_LABEL}</span>
+            <span className="text-[12px] text-tx3">choose mode, task and node</span>
           </button>
         </div>
       )}

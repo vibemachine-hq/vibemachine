@@ -3,6 +3,10 @@
     "label": "lane",
     "description": "A lane groups tasks that can be worked on in parallel. Its paths and run limit help keep related work together."
   },
+  "lane limit": {
+    "label": "lane limit",
+    "description": "The most lanes that can be open at once, which is also how many dev runs work at the same time. Their merges still happen one after another, and a test session runs alone."
+  },
   "cycle": {
     "label": "cycle",
     "description": "A cycle is one pass through development, merge and test work. The next cycle starts after the current work is merged and checked."

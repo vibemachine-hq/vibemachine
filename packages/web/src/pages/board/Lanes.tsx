@@ -15,7 +15,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago } from '../../ui/format.js';
-import { Card, ErrorLine, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
+import { Card, ErrorLine, ModePill, Pill, RunStatusPill } from '../../ui/kit.js';
 import { GlossaryTerm } from '../../ui/Glossary.js';
 import { Button, Dialog } from '../controls.js';
 import { EMPTY_PROFILE, profileBody, type RunProfileForm } from '../../ui/runProfileModel.js';
@@ -170,7 +170,8 @@ export function liveRunIndex(
 export const LiveRuns = createContext<ReadonlyMap<string, LiveRun>>(new Map());
 
 /** Task id → open lane, for the badges on task cards and list rows (empty without lanes). */
-export const LaneContext = createContext<ReadonlyMap<string, LaneView>>(new Map());
+const NO_LANES: ReadonlyMap<string, LaneView> = new Map();
+export const LaneContext = createContext(NO_LANES);
 
 /**
  * A lane's badge. `hint` adds the glossary hint (VM-1753), a button of its own: only where the badge stands alone,
@@ -254,11 +255,11 @@ export function pausedTaskKey(lane: Pick<LaneView, 'paused'>, tasks: readonly Pi
 }
 
 /**
- * The lane counter chip (VM-1259): `N of M parallel lanes` in the accent while lanes are allowed; with
- * `workflow.max_dev_runs` ≤ 1 the master opens no lane at all (`lanes_disabled`), so it reads "lanes off" in a neutral
- * style instead of suggesting one lane is free. A limit that is not known is no "lanes off" (VM-2628).
+ * The lane counter (VM-1259, VM-2750): `N of M lanes in use`; with `workflow.max_dev_runs` ≤ 1 the master opens no lane
+ * at all (`lanes_disabled`), so it reads "lanes off" instead of suggesting one lane is free. A limit that is not known
+ * is no "lanes off" (VM-2628). `hint` explains the limit on hover or tap: a button, so never inside a link.
  */
-export function LanesChip({ open, maxLanes }: { open: number; maxLanes: MaxLanes }) {
+export function LanesChip({ open, maxLanes, hint = false }: { open: number; maxLanes: MaxLanes; hint?: boolean }) {
   if (maxLanes == null) {
     return (
       <>
@@ -267,43 +268,63 @@ export function LanesChip({ open, maxLanes }: { open: number; maxLanes: MaxLanes
       </>
     );
   }
-  if (maxLanes <= 1) {
-    return (
-      <>
-        <b className="text-tx2">{open > 0 ? `${open} open · lanes off` : 'Lanes off'}</b>{' '}
-        <span className="text-tx3">(owner-set)</span>
-      </>
-    );
-  }
+  if (maxLanes <= 1) return <b className="text-tx2">{open > 0 ? `${open} open · lanes off` : 'Lanes off'}</b>;
   return (
     <>
-      <b className="text-ac">{`${open} of ${maxLanes}`}</b> parallel lanes <span className="text-tx3">(owner-set)</span>
+      <b className="text-tx">{`${open} of ${maxLanes}`}</b>{' '}
+      <span>{hint ? <GlossaryTerm term="lane limit">lanes in use</GlossaryTerm> : 'lanes in use'}</span>
     </>
   );
 }
 
-/** The chip's frame: the accent only while lanes are allowed (VM-1259). */
-export function lanesChipStyle(maxLanes: MaxLanes): { className: string; style?: { background: string } } {
-  return maxLanes == null || maxLanes <= 1
-    ? { className: 'border-bd bg-s2' }
-    : { className: 'border-ac', style: { background: 'color-mix(in srgb, var(--ac) 10%, transparent)' } };
+/** + Lane (VM-2750): off when every lane is in use, and its tooltip says why. */
+export function AddLaneButton({ open, maxLanes, onClick }: { open: number; maxLanes: MaxLanes; onClick: () => void }) {
+  const full = typeof maxLanes === 'number' && open >= maxLanes;
+  return (
+    <Button
+      onClick={onClick}
+      disabled={full}
+      title={
+        full ? `All ${maxLanes} lanes are in use: close a lane or raise the limit to open another.` : 'Open a new lane'
+      }
+    >
+      + Lane
+    </Button>
+  );
+}
+
+/**
+ * The board's lanes chip in words (VM-2751): "Lanes 3 of 8", with "· 1 stuck, 1 running" when a lane is stuck, paused or
+ * has a live run. The limit is named only when it is known and lanes are allowed.
+ */
+export function lanesChipText(
+  lanes: readonly Pick<LaneView, 'paused' | 'stuck'>[],
+  maxLanes: MaxLanes,
+  running: number,
+): string {
+  const count = (maxLanes ?? 0) > 1 ? `Lanes ${lanes.length} of ${maxLanes}` : `Lanes ${lanes.length}`;
+  const stuck = lanes.filter((l) => l.paused && l.stuck).length;
+  const paused = lanes.filter((l) => l.paused).length - stuck;
+  const states = [
+    stuck ? `${stuck} stuck` : '',
+    paused ? `${paused} paused` : '',
+    running ? `${running} running` : '',
+  ].filter(Boolean);
+  return states.length ? `${count} · ${states.join(', ')}` : count;
 }
 
 /**
  * Where the owner raises `workflow.max_dev_runs` (VM-2077): the setting itself on the project's Settings › General
- * (`?setting=` scrolls to it and highlights it), named by {@link MAX_LANES_PLACE}.
+ * (`?setting=` scrolls to it and highlights it).
  */
 export const maxLanesHref = (project: Pick<Project, 'slug'>) =>
   `/projects/${encodeURIComponent(project.slug)}/settings?setting=workflow.max_dev_runs`;
 
-/** The place {@link maxLanesHref} opens, as the settings page names it. */
-export const MAX_LANES_PLACE = 'Settings › General › Work cycle › Max dev runs';
-
 /**
- * The board's chip row (VM-1441): the lanes as one "Lanes: N open ▾" chip that opens the panel (one compact item per
- * open lane, details of one lane on click, Change max dev runs…, + Lane and the dialogs), the board's active filter
- * `chips`, then the limit ("3 of 4 parallel lanes") linked to Board › Lanes. Without lanes (off and none open) only
- * the chips. It was a strip of its own above the toolbar (VM-481).
+ * The board's chip row (VM-1441, VM-2751): the lanes as one grey "Lanes 3 of 8 · 1 stuck, 1 running ▾" chip, orange only
+ * while a lane is stuck, that opens the panel (one compact item per open lane, details of one lane on click, links to
+ * the Lanes view and the limit), then the board's active filter `chips`. Without an open lane only the chips: the first
+ * lane is opened in Board › Lanes. It was a strip of its own above the toolbar (VM-481).
  */
 export function LanesPanel({
   project,
@@ -311,22 +332,16 @@ export function LanesPanel({
   maxLanes,
   runs,
   tasks,
-  milestones,
   chips,
-  known = true,
 }: {
   project: Project;
   lanes: readonly LaneView[];
-  /** The lanes loaded: else the chip names no count (VM-2087). */
-  known?: boolean;
   maxLanes: MaxLanes;
   runs: readonly Run[];
   tasks: readonly Task[];
-  milestones: readonly MilestoneView[];
   /** The board's active filters (removable chips), in the same row. */
   chips?: ReactNode;
 }) {
-  const [opening, setOpening] = useState(false);
   const [closing, setClosing] = useState<LaneView | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [open, setOpen] = useLanesPanelOpen();
@@ -344,29 +359,17 @@ export function LanesPanel({
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [selectedKey]);
-  if (maxLanes !== null && (maxLanes ?? 1) <= 1 && lanes.length === 0) {
-    return chips ? <div className="flex flex-wrap items-center gap-2">{chips}</div> : null;
+  if (lanes.length === 0) {
+    return chips ? <div className="flex flex-wrap items-center gap-2 empty:hidden">{chips}</div> : null;
   }
-  const full = typeof maxLanes === 'number' && lanes.length >= maxLanes;
-  const chip = lanesChipStyle(maxLanes);
   const live = (lane: LaneView) => runs.find((r) => r.lane_id === lane.id && ACTIVE.has(r.status));
   const selected = lanes.find((l) => l.key === selectedKey) ?? null;
   const pick = (key: string) => {
     setOpen(true);
     setSelectedKey((k) => (k === key ? null : key));
   };
-  const paused = lanes.filter((l) => l.paused);
-  const stuck = paused.some((l) => l.stuck);
-  const limit = (
-    <Link
-      to={`/projects/${project.slug}/board?view=lanes`}
-      title="Manage the lanes in Board › Lanes"
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[12px] text-tx hover:bg-s2 max-md:min-h-9 ${chip.className}`}
-      style={chip.style}
-    >
-      <LanesChip open={lanes.length} maxLanes={maxLanes} />
-    </Link>
-  );
+  const stuck = lanes.some((l) => l.paused && l.stuck);
+  const running = lanes.filter((l) => live(l)).length;
   return (
     <section ref={sectionRef} aria-label="Lanes" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -377,31 +380,24 @@ export function LanesPanel({
           onClick={() => setOpen(!open)}
           title={open ? 'Collapse the lanes' : 'Show the lanes'}
           className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border pr-1.5 pl-2.5 text-[12px] font-semibold hover:bg-s2 max-md:h-9 ${
-            open ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2'
+            stuck ? 'border-ac text-ac' : open ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2'
           }`}
         >
-          {known ? `Lanes: ${lanes.length} open` : 'Lanes'}
-          {paused.length ? (
-            <span
-              className={`size-1.5 rounded-full ${stuck ? 'bg-red' : 'bg-yellow'}`}
-              aria-label={stuck ? `${paused.length} paused, stuck` : `${paused.length} paused`}
-            />
-          ) : null}
-          {lanes.some((l) => live(l)) ? <span className="size-1.5 rounded-full bg-blue" aria-label="running" /> : null}
+          {lanesChipText(lanes, maxLanes, running)}
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
         </button>
         {chips}
-        <span className="grow max-md:hidden" />
-        {/* The limit opens Board › Lanes with every lane setting (VM-1014, VM-1440); phones show it in the open panel. */}
-        <span className="max-md:hidden">{limit}</span>
       </div>
       {open ? (
         <div id="lanes-panel-body" className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="md:hidden">{limit}</span>
-            <span className="text-[12px] text-tx3 max-md:hidden">
-              merges are serialized · test sessions run exclusively
-            </span>
+            {/* Every lane setting and + Lane are there (VM-1014, VM-1440, VM-2751). */}
+            <Link
+              to={`/projects/${project.slug}/board?view=lanes`}
+              className="inline-flex items-center text-[12px] text-blue hover:underline max-md:min-h-11"
+            >
+              Open the Lanes view
+            </Link>
             <span className="grow" />
             <Link
               to={maxLanesHref(project)}
@@ -409,34 +405,20 @@ export function LanesPanel({
             >
               Change max dev runs…
             </Link>
-            {/* Lanes off (dev_runs ≤ 1, VM-1259): the master opens none, so no + Lane; Change max dev runs… is the way. */}
-            {/* Limit not read (VM-2628): the master refuses a lane too many. */}
-            {maxLanes === null || (maxLanes ?? 1) > 1 ? (
-              <Button onClick={() => setOpening(true)} disabled={full}>
-                {full ? '+ Lane (limit reached)' : '+ Lane'}
-              </Button>
-            ) : null}
           </div>
-          {lanes.length === 0 ? (
-            <Note>
-              No lanes open: the project works in one stream. Its controller (or you) may open{' '}
-              {maxLanes == null ? 'lanes' : `up to ${maxLanes} lanes`} for independent work.
-            </Note>
-          ) : (
-            <ul className="flex flex-wrap gap-1.5" aria-label="Open lanes">
-              {lanes.map((lane) => (
-                <LaneItem
-                  key={lane.id}
-                  project={project}
-                  lane={lane}
-                  run={live(lane)}
-                  pausedKey={pausedTaskKey(lane, tasks)}
-                  selected={lane.key === selectedKey}
-                  onSelect={() => pick(lane.key)}
-                />
-              ))}
-            </ul>
-          )}
+          <ul className="flex flex-wrap gap-1.5" aria-label="Open lanes">
+            {lanes.map((lane) => (
+              <LaneItem
+                key={lane.id}
+                project={project}
+                lane={lane}
+                run={live(lane)}
+                pausedKey={pausedTaskKey(lane, tasks)}
+                selected={lane.key === selectedKey}
+                onSelect={() => pick(lane.key)}
+              />
+            ))}
+          </ul>
           {selected ? (
             <LaneDetails
               project={project}
@@ -449,15 +431,6 @@ export function LanesPanel({
             />
           ) : null}
         </div>
-      ) : null}
-      {opening ? (
-        <OpenLaneDialog
-          project={project}
-          lanes={lanes}
-          tasks={tasks}
-          milestones={milestones}
-          onClose={() => setOpening(false)}
-        />
       ) : null}
       {closing ? (
         // A closed lane leaves the list, and its details with it; Cancel keeps them open.
@@ -582,7 +555,7 @@ function LaneItem({
           {runLabel(run)}
         </Link>
       ) : lane.idle_reason ? (
-        <span className="shrink-0 text-tx3" title={lane.idle_reason}>
+        <span className="shrink-0 text-tx3" title={idleSentence(lane.idle_reason)}>
           idle
         </span>
       ) : (
@@ -657,7 +630,7 @@ export function LaneDetails({
       ) : null}
       {!run && lane.idle_reason ? (
         <span className="text-[12px] break-words text-tx2" data-testid="lane-idle-reason">
-          {lane.idle_reason}
+          {idleSentence(lane.idle_reason)}
         </span>
       ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -927,31 +900,64 @@ function swimFlags(t: Task): Flag[] {
 /** How many cards a swimlane column shows before "+ N more" (VM-1458): open columns 4, done (newest first) 2. */
 export const SWIM_FOLD = { open: 4, done: 2 } as const;
 
-/** An ordered lane's order settings as one tag (VM-1458): "ordered · skip held · no merge wait". */
+/** What differs from a plain ordered lane (stop when held, no merge wait), as one tag (VM-2750); null when nothing. */
 export function orderTag(lane: Pick<LaneView, 'ordered' | 'order_policy' | 'wait_for_merge'>): string | null {
-  if (!lane.ordered) return null;
-  return `ordered · ${lane.order_policy === 'skip' ? 'skip held' : 'stop when held'} · ${lane.wait_for_merge ? 'waits for merge' : 'no merge wait'}`;
+  if (!lane.ordered) return 'unordered';
+  const parts = [lane.order_policy === 'skip' ? 'skips held tasks' : '', lane.wait_for_merge ? 'waits for merge' : ''];
+  return parts.filter(Boolean).join(' · ') || null;
+}
+
+/** What the tasks of an idle lane wait for, in the master's words; null when the reason names none. */
+function idleBlockers(reason: string): string | null {
+  // The part before may hold a colon in brackets: "… in this ordered lane (policy stop: the lane waits for it): SM-1 …".
+  return /^no actionable \w+ task(?:[^:(]|\([^)]*\))*: (.+)$/s.exec(reason)?.[1] ?? null;
+}
+
+const STATUS_WORDS: Partial<Record<string, string>> = { in_progress: 'in progress', backlog: 'in the backlog' };
+
+/** The only blocker when it is a task that has not finished: "SM-1 is in_progress". */
+function unfinishedTask(blockers: string | null): { key: string; status: string } | null {
+  const m = /^([A-Z][A-Z0-9]*-\d+) is ([a-z_]+)$/.exec(blockers ?? '');
+  return m ? { key: m[1]!, status: STATUS_WORDS[m[2]!] ?? m[2]! } : null;
 }
 
 /** The task an idle lane waits for, from its idle reason ("VM-1195 waits for VM-1219 (backlog)" → VM-1219). */
 export function blockerKey(reason: string | undefined | null): string | null {
-  return reason ? (/waits for ([A-Z][A-Z0-9]*-\d+)/.exec(reason)?.[1] ?? null) : null;
+  if (!reason) return null;
+  return /waits for ([A-Z][A-Z0-9]*-\d+)/.exec(reason)?.[1] ?? unfinishedTask(idleBlockers(reason))?.key ?? null;
+}
+
+/**
+ * The master's idle reason as a sentence for people (VM-2750): "… (policy stop: the lane waits for it): SM-1 is
+ * in_progress" → "Waiting for SM-1, which is in progress."; a reason of another shape keeps its words.
+ */
+export function idleSentence(reason: string): string {
+  const blockers = idleBlockers(reason);
+  const task = unfinishedTask(blockers);
+  if (task) return `Waiting for ${task.key}, which is ${task.status}.`;
+  const text = (blockers ?? reason)
+    .replace(/^no ready \w+ task in this ordered lane: /, '')
+    .replace(/^no (?:actionable|ready) \w+ task in this lane/, 'nothing is ready in this lane')
+    .replaceAll('in_progress', 'in progress');
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`;
 }
 
 /**
  * An idle reason as the phone lane card's short tail (VM-1641, design VM-1598 06): "no actionable dev task in this lane:
- * VM-1195 waits for VM-1219 (cancelled)" → "waits: VM-1195 needs VM-1219 (cancelled)"; other reasons stay as they are.
+ * VM-1195 waits for VM-1219 (cancelled)" → "waits: VM-1195 needs VM-1219 (cancelled)"; others as their sentence.
  */
 export function idleShort(reason: string): string {
-  const blockers = /^no actionable \w+ task[^:]*: (.+)$/s.exec(reason)?.[1];
-  if (blockers) return `waits: ${blockers.replace(/ waits for /g, ' needs ')}`;
-  return /^no actionable \w+ task in this lane$/.test(reason) ? 'nothing ready' : reason;
+  const blockers = idleBlockers(reason);
+  const task = unfinishedTask(blockers);
+  if (task) return `waits for ${task.key} (${task.status})`;
+  if (blockers) return `waits: ${blockers.replace(/ waits for /g, ' needs ').replaceAll('in_progress', 'in progress')}`;
+  return /^no actionable \w+ task in this lane$/.test(reason) ? 'nothing ready' : idleSentence(reason);
 }
 
 /**
  * Board › Lanes (VM-1458, design VM-1426 artboard 03): one `Swimlane` per open lane — a compact header, the blocker
  * line, per-lane Kanban columns with done folded (an ordered lane: its numbered drag list instead) — then the main
- * stream's swimlane. Live tasks (a running run's task) get an accent border.
+ * stream's swimlane. The columns show the board's own compact card (`renderCard`, VM-2750).
  */
 export function SwimlaneBoard({
   project,
@@ -959,7 +965,7 @@ export function SwimlaneBoard({
   tasks,
   allTasks = tasks,
   runs,
-  onOpen,
+  renderCard,
   only = null,
   allHref,
   settingsHref,
@@ -972,7 +978,8 @@ export function SwimlaneBoard({
   /** Every task of the project, for "Add a task…" of an ordered lane; default: `tasks`. */
   allTasks?: readonly Task[];
   runs: readonly Run[];
-  onOpen: (t: Task) => void;
+  /** The board's card of a task; `flags` are its badges here. */
+  renderCard: (t: Task, flags: Flag[]) => ReactNode;
   /** Where a lane's Settings link goes (VM-1442: the LaneDrawer, `?lane_settings=<key>`); none: no link. */
   settingsHref?: (lane: LaneView) => string;
   /** Show only this lane (`?lane=<key>`, VM-481: a lane's "its tasks" link); unknown keys show every lane. */
@@ -983,7 +990,6 @@ export function SwimlaneBoard({
   taskHref?: (key: string) => string;
 }) {
   const index = laneIndex(lanes);
-  const live = new Set(runs.filter((r) => ACTIVE.has(r.status)).flatMap((r) => r.task_ids));
   const focus = only ? (lanes.find((l) => l.key === only) ?? null) : null;
   const addable = freeTasks(allTasks, lanes);
   const rows: { lane: LaneView | null; tasks: Task[] }[] = focus
@@ -1015,11 +1021,10 @@ export function SwimlaneBoard({
           project={project}
           lane={row.lane}
           tasks={row.tasks}
-          live={live}
           run={row.lane ? runs.find((r) => r.lane_id === row.lane!.id && ACTIVE.has(r.status)) : undefined}
           addable={addable}
           pausedKey={row.lane ? pausedTaskKey(row.lane, allTasks) : null}
-          onOpen={onOpen}
+          renderCard={renderCard}
           settingsHref={row.lane && settingsHref ? settingsHref(row.lane) : undefined}
           taskHref={taskHref}
         />
@@ -1050,22 +1055,20 @@ function Swimlane({
   project,
   lane,
   tasks,
-  live,
   run,
   addable,
   pausedKey,
-  onOpen,
+  renderCard,
   settingsHref,
   taskHref,
 }: {
   project: Project;
   lane: LaneView | null;
   tasks: readonly Task[];
-  live: ReadonlySet<string>;
   run: Run | undefined;
   addable: readonly Task[];
   pausedKey: string | null;
-  onOpen: (t: Task) => void;
+  renderCard: (t: Task, flags: Flag[]) => ReactNode;
   settingsHref?: string | undefined;
   taskHref: (key: string) => string;
 }) {
@@ -1125,7 +1128,7 @@ function Swimlane({
         </span>
         {lane && (tag || lane.run_profile) ? (
           <span
-            className="flex min-w-40 shrink-[999] items-center gap-2.5 max-md:hidden max-xl:order-last max-xl:w-full"
+            className={`flex shrink-[999] items-center gap-2.5 max-md:hidden max-xl:order-last max-xl:w-full ${lane.run_profile ? 'min-w-40' : 'min-w-20'}`}
             data-testid="lane-header-notes"
           >
             {tag ? (
@@ -1154,14 +1157,14 @@ function Swimlane({
         {lane ? <LaneMenu project={project} lane={lane} settingsHref={settingsHref} /> : null}
       </header>
       {lane?.paused ? (
-        <BlockerLine>
+        <BlockerLine warn>
           <PausedLine project={project} lane={lane} pausedKey={pausedKey} />
         </BlockerLine>
       ) : lane && !run && lane.idle_reason ? (
         // Phones carry it in the lane card's second line (VM-1641).
         <BlockerLine className="max-md:hidden">
           <span className="min-w-0 break-words" data-testid="lane-idle-reason">
-            {lane.idle_reason}
+            {idleSentence(lane.idle_reason)}
           </span>
           {blocker ? (
             <Link to={taskHref(blocker)} className="shrink-0 text-blue hover:underline">
@@ -1175,19 +1178,30 @@ function Swimlane({
           <LaneOrder project={project} lane={lane} addable={addable} inline />
         </div>
       ) : (
-        <SwimColumns tasks={tasks} live={live} onOpen={onOpen} />
+        <SwimColumns tasks={tasks} renderCard={renderCard} />
       )}
     </section>
   );
 }
 
-/** The line under a lane's header that says why it does not move (design VM-1426: "waits for VM-1219 · Open"). */
-function BlockerLine({ children, className = '' }: { children: ReactNode; className?: string }) {
+/**
+ * The line under a lane's header that says why it does not move (design VM-1426: "waits for VM-1219 · Open"). `warn`:
+ * the yellow sign, only for a paused or stuck lane; waiting for a task is normal (VM-2750).
+ */
+function BlockerLine({
+  children,
+  warn = false,
+  className = '',
+}: {
+  children: ReactNode;
+  warn?: boolean;
+  className?: string;
+}) {
   return (
     <div
       className={`flex min-w-0 items-center gap-1.5 border-b border-bd bg-s2 px-3 py-1.5 text-[12px] text-tx2 ${className}`}
     >
-      <AlertTriangle size={13} className="shrink-0 text-yellow" aria-hidden="true" />
+      {warn ? <AlertTriangle size={13} className="shrink-0 text-yellow" aria-hidden="true" /> : null}
       {children}
     </div>
   );
@@ -1242,7 +1256,7 @@ export function PhoneLaneLine({
       {reason ? (
         <>
           <span aria-hidden="true">·</span>
-          <span className="min-w-0 truncate" title={reason}>
+          <span className="min-w-0 truncate" title={idleSentence(reason)}>
             {idleShort(reason)}
           </span>
         </>
@@ -1386,91 +1400,72 @@ function LaneMenu({
  */
 function SwimColumns({
   tasks,
-  live,
-  onOpen,
+  renderCard,
 }: {
   tasks: readonly Task[];
-  live: ReadonlySet<string>;
-  onOpen: (t: Task) => void;
+  renderCard: (t: Task, flags: Flag[]) => ReactNode;
 }) {
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   return (
-    <div className="grid min-w-0 grid-cols-4 max-md:grid-cols-1">
-      {SWIM_COLUMNS.map((c) => {
-        const cell = tasks
-          .filter((t) => (c.statuses as readonly string[]).includes(t.status))
-          // Ready before backlog in the first column; then by priority (done: newest first).
-          .sort((a, b) =>
-            c.status === 'done'
-              ? b.updated_at.localeCompare(a.updated_at)
-              : Number(a.status === 'backlog') - Number(b.status === 'backlog') || a.priority - b.priority,
-          );
-        const open = unfolded.has(c.status);
-        const max = open ? Infinity : c.status === 'done' ? SWIM_FOLD.done : SWIM_FOLD.open;
-        // Phones fold done to its header with "Show" (VM-1641, design VM-1598 06); desktop shows its first cards.
-        const phoneFolded = c.status === 'done' && !open && cell.length > 0;
-        return (
-          <div
-            key={c.status}
-            role="group"
-            aria-label={`${c.label} ${cell.length}`}
-            data-swim-col={c.status}
-            className={`flex min-w-0 flex-col gap-1.5 border-r border-bd p-2 last:border-r-0 max-md:border-r-0 max-md:border-b max-md:last:border-b-0 ${
-              cell.length === 0 ? 'max-md:hidden' : ''
-            }`}
-          >
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-tx3 uppercase">
-              <span className="size-2 rounded-[2px]" style={{ background: c.color }} />
-              {c.label}
-              <span className="font-mono font-normal">{cell.length}</span>
-              {phoneFolded ? (
+    // The swimlane names the lane: its cards carry no lane badge.
+    <LaneContext.Provider value={NO_LANES}>
+      <div className="grid min-w-0 grid-cols-4 max-md:grid-cols-1">
+        {SWIM_COLUMNS.map((c) => {
+          const cell = tasks
+            .filter((t) => (c.statuses as readonly string[]).includes(t.status))
+            // Ready before backlog in the first column; then by priority (done: newest first).
+            .sort((a, b) =>
+              c.status === 'done'
+                ? b.updated_at.localeCompare(a.updated_at)
+                : Number(a.status === 'backlog') - Number(b.status === 'backlog') || a.priority - b.priority,
+            );
+          const open = unfolded.has(c.status);
+          const max = open ? Infinity : c.status === 'done' ? SWIM_FOLD.done : SWIM_FOLD.open;
+          // Phones fold done to its header with "Show" (VM-1641, design VM-1598 06); desktop shows its first cards.
+          const phoneFolded = c.status === 'done' && !open && cell.length > 0;
+          return (
+            <div
+              key={c.status}
+              role="group"
+              aria-label={`${c.label} ${cell.length}`}
+              data-swim-col={c.status}
+              className={`flex min-w-0 flex-col gap-1.5 border-r border-bd p-2 last:border-r-0 max-md:border-r-0 max-md:border-b max-md:last:border-b-0 ${
+                cell.length === 0 ? 'max-md:hidden' : ''
+              }`}
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+                <span className="size-2 rounded-[2px]" style={{ background: c.color }} />
+                {c.label}
+                <span className="font-mono font-normal">{cell.length}</span>
+                {phoneFolded ? (
+                  <button
+                    type="button"
+                    onClick={() => setUnfolded((s) => new Set([...s, c.status]))}
+                    aria-label={`Show ${cell.length} done`}
+                    className="ml-auto min-h-11 px-2 font-normal tracking-normal text-blue normal-case md:hidden"
+                  >
+                    Show
+                  </button>
+                ) : null}
+              </div>
+              {cell.length === 0 ? <span className="text-[12px] text-tx3">—</span> : null}
+              {cell.slice(0, max).map((t) => (
+                <div key={t.id} className={`min-w-0 ${phoneFolded ? 'max-md:hidden' : ''}`}>
+                  {renderCard(t, swimFlags(t))}
+                </div>
+              ))}
+              {cell.length > max ? (
                 <button
                   type="button"
                   onClick={() => setUnfolded((s) => new Set([...s, c.status]))}
-                  aria-label={`Show ${cell.length} done`}
-                  className="ml-auto min-h-11 px-2 font-normal tracking-normal text-blue normal-case md:hidden"
-                >
-                  Show
-                </button>
+                  className={`rounded px-1 py-0.5 text-center text-[12px] text-blue hover:bg-s2 max-md:min-h-11 ${phoneFolded ? 'max-md:hidden' : ''}`}
+                >{`+ ${cell.length - max} more`}</button>
               ) : null}
             </div>
-            {cell.length === 0 ? <span className="text-[12px] text-tx3">—</span> : null}
-            {cell.slice(0, max).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onOpen(t)}
-                className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-start hover:border-tx3 ${phoneFolded ? 'max-md:hidden' : ''}`}
-                style={{ borderColor: live.has(t.id) ? 'var(--ac)' : 'var(--bd)' }}
-              >
-                {/* The key never breaks; a title of one long word wraps anywhere after it (VM-2066). */}
-                <span className="line-clamp-2 max-w-full text-[13px] font-medium [overflow-wrap:anywhere]">
-                  <span className="mr-1.5 font-mono text-[11px] font-normal whitespace-nowrap text-tx3">{t.key}</span>
-                  {t.title}
-                </span>
-                <span className="flex flex-wrap items-center gap-1">
-                  <span className="font-mono text-[11px] text-tx3">
-                    {live.has(t.id) ? 'live' : c.status === 'done' ? 'done' : `P${t.priority}`}
-                  </span>
-                  {swimFlags(t).map((f) => (
-                    <Pill key={f.label} tone={f.tone}>
-                      {f.label}
-                    </Pill>
-                  ))}
-                </span>
-              </button>
-            ))}
-            {cell.length > max ? (
-              <button
-                type="button"
-                onClick={() => setUnfolded((s) => new Set([...s, c.status]))}
-                className={`rounded px-1 py-0.5 text-center text-[12px] text-blue hover:bg-s2 max-md:min-h-11 ${phoneFolded ? 'max-md:hidden' : ''}`}
-              >{`+ ${cell.length - max} more`}</button>
-            ) : null}
-          </div>
-        );
-      })}
-    </div>
+          );
+        })}
+      </div>
+    </LaneContext.Provider>
   );
 }
 

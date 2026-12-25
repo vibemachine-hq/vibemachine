@@ -391,6 +391,9 @@ describe('workbench terminal (task 483)', () => {
     const html = render('/projects/shop/workbench/terminal', (c) => c.setQueryData(terminalsKey(P), []));
     expect(html).toContain('No terminal open');
     expect(html).toContain('Open terminal');
+    // Only the chosen target is explained (VM-2769).
+    expect(html).toContain('data-testid="terminal-where">A new branch;');
+    expect(html).not.toContain('take the run over');
     expect(html).not.toContain('(coming soon)');
   });
 });

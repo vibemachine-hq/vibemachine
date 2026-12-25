@@ -75,7 +75,7 @@ import { FollowupWait, useFollowups } from './Later.js';
 import { UiShots } from './UiShots.js';
 import { TaskNotes } from './TaskNotes.js';
 import { LaneBadge, LaneContext } from './Lanes.js';
-import { heldRun, runPath, StartRunAction, StartRunDialog, startOffer } from './StartRun.js';
+import { heldRun, runPath, START_RUN_LABEL, StartRunAction, StartRunDialog, startOffer } from './StartRun.js';
 import { PauseAfter, PauseAfterDialog, pointFor, usePausePoints, useRemovePoint } from '../pause-points/PausePoints.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { SHEET_LABEL, SHEET_ROW, Sheet } from '../../ui/Sheet.js';
@@ -458,7 +458,7 @@ function PhoneActionBar({
             onClick={() => setStarting(true)}
             className={`${BAR_BUTTON} bg-ac text-ac-tx`}
           >
-            <Play size={14} aria-hidden="true" /> Run now…
+            <Play size={14} aria-hidden="true" /> {START_RUN_LABEL}
           </button>
         ) : null}
         {bar.actions.map((a, i) => (

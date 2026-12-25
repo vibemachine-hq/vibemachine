@@ -2103,9 +2103,9 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.reload();
       await settle(page);
       const panel = page.getByRole('region', { name: 'Lanes' });
-      const toggle = panel.getByRole('button', { name: /^Lanes: 5 open/ });
+      const toggle = panel.getByRole('button', { name: /^Lanes 5 of 5/ });
       const viewport = page.viewportSize()!;
-      // Collapsed to one "Lanes: 5 open" chip by default at every width (VM-1441); the first card on the first screen.
+      // Collapsed to one "Lanes 5 of 5" chip by default at every width (VM-1441); the first card on the first screen.
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(panel.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
       const card = page.locator('article [data-task-key]').filter({ visible: true }).first();
@@ -2113,7 +2113,6 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       expect((await card.boundingBox())!.y, 'first card on the first screen').toBeLessThan(viewport.height - 60);
       await check(page, w, info, 'vm481-lanes-collapsed-default');
       await toggle.click();
-      await expect(panel).toContainText('5 of 5');
       // Open: one compact item per lane, the strip at most ~120 px with the header; the toolbar on the first screen.
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       const items = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem');
@@ -2158,7 +2157,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.reload();
       await settle(page);
       await expect(
-        page.getByRole('region', { name: 'Lanes' }).getByRole('button', { name: /^Lanes: 5 open/ }),
+        page.getByRole('region', { name: 'Lanes' }).getByRole('button', { name: /^Lanes 5 of 5/ }),
       ).toHaveAttribute('aria-expanded', 'false');
       await expect(page.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
       await check(page, w, info, 'vm481-lanes-collapsed');
@@ -2200,9 +2199,8 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.reload();
       await settle(page);
       const panel = page.getByRole('region', { name: 'Lanes' });
-      // Collapsed by default (VM-1441): the chip's dot says a lane is paused and stuck.
-      await expect(panel.getByLabel('1 paused, stuck')).toHaveCount(1);
-      await panel.getByRole('button', { name: /^Lanes: \d+ open/ }).click();
+      // Collapsed by default (VM-1441): the chip says a lane is stuck.
+      await panel.getByRole('button', { name: /^Lanes \d.* · 1 stuck/ }).click();
       const item = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem').filter({ hasText: 'paused' });
       await expect(item).toContainText('paused (stuck): merge conflict:');
       await expect(item.getByRole('link', { name: key! })).toHaveAttribute('href', new RegExp(`board\\?task=${key}$`));
@@ -2312,7 +2310,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
   );
   await step(
     page,
-    'board lanes: an expanded lane collapses on an outside click; the counter opens the Lanes tab with every lane setting (VM-1014)',
+    'board lanes: an expanded lane collapses on an outside click; the panel links the Lanes view with every lane setting (VM-1014)',
     async () => {
       type L = {
         version: number;
@@ -2348,13 +2346,13 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await expect(details).toBeHidden();
       await check(page, w, info, 'vm1014-lane-collapsed');
 
-      // The counter opens Board › Lanes, with every lane setting (VM-1440).
-      await panel.getByRole('link', { name: /parallel lanes/ }).click();
+      // The panel's link opens Board › Lanes, with every lane setting (VM-1440).
+      await panel.getByRole('link', { name: 'Open the Lanes view' }).click();
       await expect(page).toHaveURL(/\/projects\/sync-music\/board\?view=lanes$/);
       const tab = page.getByRole('region', { name: 'Lane controls' });
-      await expect(tab.getByTestId('lanes-limit')).toContainText('(owner-set)');
-      // VM-2077/VM-2110: the link names the setting's real place and opens it.
-      await expect(tab.getByRole('link', { name: 'Settings › General › Work cycle › Max dev runs' })).toHaveAttribute(
+      await expect(tab.getByTestId('lanes-limit')).toContainText('lanes in use');
+      // VM-2077/VM-2110: the link opens the setting itself.
+      await expect(tab.getByRole('link', { name: 'Change limit' })).toHaveAttribute(
         'href',
         '/projects/sync-music/settings?setting=workflow.max_dev_runs',
       );
@@ -2385,16 +2383,16 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
           })
           .toEqual([`${before.name} renamed`, 'docs/lane-a.md', 'claude-haiku-5-5']);
         await expect(a.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-        // Order settings: policy and wait-for-merge, then unordered and ordered again.
+        // Order settings: policy and wait-for-merge, then by priority and in order again.
         const order = a.getByRole('region', { name: 'Lane A task order' });
         const policy = before.order_policy === 'stop' ? 'skip' : 'stop';
         await order.getByRole('combobox', { name: 'When the first task is held' }).selectOption(policy);
         await expect.poll(async () => (await now()).order_policy).toBe(policy);
         await order.getByRole('checkbox', { name: 'wait for merge' }).click(); // controlled: flips once the master answers
         await expect.poll(async () => (await now()).wait_for_merge).toBe(!before.wait_for_merge);
-        await order.getByRole('button', { name: 'Unordered' }).click();
+        await order.getByRole('radio', { name: 'By priority' }).click();
         await expect.poll(async () => (await now()).ordered).toBe(false);
-        await order.getByRole('button', { name: 'Run in this order' }).click();
+        await order.getByRole('radio', { name: 'In this order' }).click();
         await expect.poll(async () => (await now()).ordered).toBe(true);
         // Close lane… asks first; Cancel keeps it open.
         await a.getByRole('button', { name: 'Close lane…' }).click();
@@ -3277,11 +3275,11 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       const dialog = page.getByRole('dialog', { name: /Start a run on/ });
       const openDialog = async () => {
         await page.goto(`${base()}/projects/shop/board?task=VM-911`);
-        await expect(drawer.getByRole('button', { name: 'Run this task now…' })).toBeVisible();
-        await drawer.getByRole('button', { name: 'Run this task now…' }).click();
+        await expect(drawer.getByRole('button', { name: 'Start a run…' })).toBeVisible();
+        await drawer.getByRole('button', { name: 'Start a run…' }).click();
         await expect(dialog.getByTestId('start-run-mode')).toContainText('task');
       };
-      // Drawer of a ready task: Run this task now… (VM-956; Start run… before)
+      // Drawer of a ready task: Start a run… (VM-2758)
       await openDialog();
       await expect(dialog.getByTestId('start-run-mode')).toContainText('dev');
       await expect(dialog.getByTestId('start-run-model')).toContainText('claude · claude-opus-5-5 · high');
@@ -3293,10 +3291,11 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await expect(dialog.getByTestId('start-run-lane')).toContainText('Nodes and resources');
       await check(page, w, info, 'start-run-dialog');
       await openDialog();
-      // A chosen node that is full: the refusal in place, Start anyway for the owner, Start run disabled.
+      // No overcommit before room is short (VM-2758). A chosen node that is full: the refusal in place, the owner's tick, Start run disabled.
+      await expect(dialog.getByLabel(/overcommit/)).toHaveCount(0);
       await dialog.getByLabel('Node').selectOption({ label: 'pi5-master' });
       await expect(dialog.getByRole('alert')).toContainText('not enough allocatable resources');
-      await expect(dialog.getByTestId('start-anyway')).toBeVisible();
+      await expect(dialog.getByLabel(/overcommit/)).toBeVisible();
       await expect(dialog.getByRole('button', { name: 'Start run', exact: true })).toBeDisabled();
       await check(page, w, info, 'start-run-dialog-refused');
       // Back to auto, Start run: POST {task}, the dialog closes, the note links the run, the drawer shows the run on it.
@@ -3312,20 +3311,20 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         `/projects/shop/runs/${runId(11)}`,
       );
       await expect(drawer.getByRole('link', { name: /Run on it/ })).toBeVisible();
-      await expect(drawer.getByRole('button', { name: 'Run this task now…' })).toHaveCount(0);
+      await expect(drawer.getByRole('button', { name: 'Start a run…' })).toHaveCount(0);
       await check(page, w, info, 'start-run-started');
       // A done task offers nothing.
       await page.goto(`${base()}/projects/shop/board?task=VM-914`);
       await expect(drawer.getByText('Product schema')).toBeVisible();
       await expect(drawer.getByTestId('task-start-run')).toHaveCount(0);
 
-      // Kanban card ⋮: Start run… on the review task (a test run), the run link on a held one, nothing on a done one.
+      // Kanban card ⋮: Start a run… on the review task (a test run), the run link on a held one, nothing on a done one.
       await page.goto(`${base()}/projects/shop/board`);
       await page.getByRole('button', { name: 'Move VM-912 to…' }).click();
       const menu = page.getByRole('menu', { name: 'VM-912 actions' });
-      await expect(menu.getByRole('menuitem', { name: 'Start run…' })).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: 'Start a run…' })).toBeVisible();
       await check(page, w, info, 'start-run-card-menu');
-      await menu.getByRole('menuitem', { name: 'Start run…' }).click();
+      await menu.getByRole('menuitem', { name: 'Start a run…' }).click();
       await expect(dialog.getByTestId('start-run-mode')).toContainText('task in review');
       await expect(dialog.getByTestId('start-run-lane')).toContainText('none (test run)');
       await check(page, w, info, 'start-run-card-dialog');
@@ -3371,7 +3370,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       const dialog = page.getByRole('dialog', { name: /Start a run on/ });
       await page.goto(`${base()}/`);
       await page.goto(`${base()}/projects/shop/board?task=SHO-2`);
-      await drawer.getByRole('button', { name: 'Run this task now…' }).click();
+      await drawer.getByRole('button', { name: 'Start a run…' }).click();
       await expect(dialog.getByRole('alert')).toContainText(/no node can take the run/i);
       await expect(dialog.getByRole('button', { name: 'Start run' })).toBeDisabled();
       // Every field change asks again; still no failed request.
@@ -3386,7 +3385,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
   );
   await step(
     page,
-    'Run now: the work modes, the start dialog with task, node modes/memory and overcommit; Run this task now on a design task (VM-956, VM-1841)',
+    'Run now: the work modes, the start dialog with task, node modes/memory and overcommit; Start a run… on a design task (VM-956, VM-1841)',
     async () => {
       const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
       const shop = projects.items.find((p) => p.slug === 'shop')!;
@@ -3536,12 +3535,12 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         .first()
         .click();
       const menu = head.getByRole('menu');
-      for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Choose task, node…']) {
+      for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Start a run…']) {
         await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) })).toBeVisible();
       }
       await expect(menu.getByRole('menuitem', { name: /^(Research|Design)/ })).toHaveCount(0);
       await check(page, w, info, 'vm956-run-now-menu');
-      await menu.getByRole('menuitem', { name: /^Choose task, node…/ }).click();
+      await menu.getByRole('menuitem', { name: /^Start a run…/ }).click();
       const dialog = page.getByRole('dialog', { name: 'Start a run' });
       await expect(dialog).toBeVisible();
       const modeSelect = dialog.getByLabel('Mode');
@@ -3595,15 +3594,16 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         .click();
       await head
         .getByRole('menu')
-        .getByRole('menuitem', { name: /^Choose task, node…/ })
+        .getByRole('menuitem', { name: /^Start a run…/ })
         .click();
       await modeSelect.selectOption('merge');
       await dialog.getByLabel('Task').selectOption('VM-955');
       await modeSelect.selectOption('test');
       await expect(dialog.getByLabel('Task')).toHaveValue('');
       await dialog.getByLabel('Task').selectOption('VM-954');
-      await dialog.getByLabel(/overcommit/).check();
+      // The tick is for one choice: choose the node first (VM-2758).
       await dialog.getByLabel('Node').selectOption('01JN0DE0000000000000000001');
+      await dialog.getByLabel(/overcommit/).check();
       await expect(dialog.getByTestId('start-run-mode')).toContainText('forced test');
       await dialog.getByRole('button', { name: 'Start run', exact: true }).click();
       await expect(page).toHaveURL(/\/runs\/01JRUNNOWRUN00000000000002$/);
@@ -3627,10 +3627,10 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await expect(page).toHaveURL(/\/runs\/01JRUNNOWRUN00000000000003$/);
       expect(starts.at(-1)).toEqual({ mode: 'merge' });
 
-      // Task drawer: Run this task now… on a design task: a design task is dev work (VM-1839), Dev preselected.
+      // Task drawer: Start a run… on a design task: a design task is dev work (VM-1839), Dev preselected.
       await page.goto(`${base()}/projects/shop/board?task=VM-952`);
       const drawer = page.locator('[aria-label="Task details"]');
-      await drawer.getByRole('button', { name: 'Run this task now…' }).click();
+      await drawer.getByRole('button', { name: 'Start a run…' }).click();
       const onTask = page.getByRole('dialog', { name: 'Start a run on VM-952' });
       await expect(onTask.getByLabel('Mode')).toHaveValue('dev');
       await expect(onTask.getByLabel('Mode').locator('option:checked')).toHaveText('Dev (from the task)');
@@ -3642,16 +3642,16 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       ]);
       await expect(onTask.getByLabel('Task')).toHaveCount(0);
       await check(page, w, info, 'vm956-drawer-design');
-      // The task's own mode is left to the master (no --mode); forced overcommit starts it.
-      await onTask.getByLabel(/overcommit/).check();
+      // The task's own mode is left to the master (no --mode); there is room, so no overcommit is offered.
       await expect(onTask.getByTestId('start-run-mode')).toContainText('design task');
-      expect(previews.at(-1)).toEqual({ task: 'VM-952', force: true });
+      await expect(onTask.getByLabel(/overcommit/)).toHaveCount(0);
+      expect(previews.at(-1)).toEqual({ task: 'VM-952' });
       await onTask.getByRole('button', { name: 'Start run', exact: true }).click();
       await expect(onTask).toBeHidden();
-      expect(starts.at(-1)).toEqual({ task: 'VM-952', force: true });
+      expect(starts.at(-1)).toEqual({ task: 'VM-952' });
       // A ready feature task preselects dev; choosing test forces it.
       await page.goto(`${base()}/projects/shop/board?task=VM-951`);
-      await drawer.getByRole('button', { name: 'Run this task now…' }).click();
+      await drawer.getByRole('button', { name: 'Start a run…' }).click();
       const onFeature = page.getByRole('dialog', { name: 'Start a run on VM-951' });
       await expect(onFeature.getByLabel('Mode')).toHaveValue('dev');
       await onFeature.getByLabel('Mode').selectOption('test');

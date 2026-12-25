@@ -78,15 +78,9 @@ export function BrowserPane({ project }: { project: Project }) {
   });
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {session ? null : (
-        <div className="flex justify-end">
-          <Button kind="primary" disabled={open.isPending || hasNode === false} onClick={() => open.mutate()}>
-            <Plus size={14} aria-hidden="true" />
-            {open.isPending ? 'Starting…' : 'Open browser'}
-          </Button>
-        </div>
-      )}
-      {hasNode === false ? <NoReadyNode>No node is ready: browser sessions run on a node.</NoReadyNode> : null}
+      {session && hasNode === false ? (
+        <NoReadyNode>No node is ready: browser sessions run on a node.</NoReadyNode>
+      ) : null}
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
       {close.error ? (
         <Note tone="red">{`Could not close ${nameOf(list, close.variables)}: ${errorMessage(close.error)}`}</Note>
@@ -147,8 +141,18 @@ export function BrowserPane({ project }: { project: Project }) {
         />
       ) : (
         <EmptyState title="No browser open">
-          Open a headless Chromium on a node for this project. Runs that start while it is open use it through their
-          Playwright MCP, so you can watch them here and take control.
+          {/* One box (VM-2769): the button once a node is ready, else what is wrong with the nodes. */}
+          {hasNode === false ? (
+            <NoReadyNode plain>No node has joined yet.</NoReadyNode>
+          ) : (
+            <>
+              <p className="mb-3">Runs that start while it is open use it too: watch them here and take control.</p>
+              <Button kind="primary" disabled={open.isPending} onClick={() => open.mutate()}>
+                <Plus size={14} aria-hidden="true" />
+                {open.isPending ? 'Starting…' : 'Open browser'}
+              </Button>
+            </>
+          )}
         </EmptyState>
       )}
     </div>
