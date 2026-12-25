@@ -1271,8 +1271,9 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   `docker` (containers in the run, foreign architectures under QEMU), `test_machine` (a throwaway test machine,
   §17.43), `fixtures` (recorded fixtures or fakes) with an `evidence` reference (artifact id, run id and log lines,
   test file), or `none` with a `reason` — and `left_for_owner` (real hardware, devices, credentials). Without them the
-  call is refused (400 with a hint). The item gets a `## Evidence` section; the card shows it above the steps as
-  "Verified in a test machine; left: real Pi" (`none`: "Not verified in a run", flagged) with the reference or reason.
+  call is refused (400 with a hint). The item gets a `## Evidence` section; the card shows one box above the steps
+  (VM-2813): "Tested by the run: in a test machine. <verified>" (`none`: "Not tested by the run: <reason>", flagged),
+  "Left for you: real Pi" and the evidence, an artifact id as a link with the artifact's name.
   Measure: owner checks answered `failed` per window, by place (cycle stats `owner_checks`, "Cycle measures";
   the Runs tab's work cycle card, `vibem cycle stats`), the target under 5 %.
   *Controller first* (task VM-1761, `inbox.owner_checks`, per project): `controller_first` (default) classifies each

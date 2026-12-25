@@ -53,6 +53,7 @@ import { TaskKeyText } from '../../ui/TaskRef.js';
 import { CostMark, TaskCostView, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
+import { typeLabel } from '../inbox/ItemCard.js';
 import {
   EmptyState,
   ErrorLine,
@@ -1412,7 +1413,7 @@ function InboxLinks({ task }: { task: Task }) {
                           : 'ac'
                   }
                 >
-                  {i.type === 'assumption' ? 'agent decision' : i.type.replace(/_/g, ' ')}
+                  {typeLabel(i.type)}
                 </Pill>
                 <span className="min-w-0 flex-1 truncate">{i.title}</span>
                 <StatusPill status={i.status} />

@@ -12,6 +12,7 @@ import { Pill, toneVar, type Tone } from '../../ui/kit.js';
 import { RowButton } from '../../ui/rowlink.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { CardAnswers } from './CardAnswers.js';
+import { itemTitle } from './reasons.js';
 
 /** An item's project as a link target (VM-2160): slug, the internal project, deleted = `exists: false`. */
 export type ProjectInfo = { slug: string; internal: boolean; exists: boolean };
@@ -50,6 +51,8 @@ export function edgeTone(type: InboxType, urgency: Urgency): Tone {
 export function typeLabel(type: InboxType): string {
   // Health items (task VM-125) read as "System health".
   if (type === 'health') return 'system health';
+  // `vibem task wait-owner` items: the name the filters and Needs me use (VM-2813).
+  if (type === 'owner_task') return 'owner check';
   // `vibem assume` items (task VM-97) read as "agent decision".
   if (type === 'assumption') return 'agent decision';
   // The updates digest and the summary of automatic updates (task VM-486).
@@ -275,13 +278,13 @@ export function ItemCard({
           className={`${head} hover:bg-s2 max-md:min-h-12 ${cornerRoom}`}
         >
           {pills}
-          <span className={title}>{item.title}</span>
+          <span className={title}>{itemTitle(item)}</span>
           {children}
         </RowButton>
       ) : (
         <div className={`${head} ${cornerRoom}`}>
           {pills}
-          <h3 className={title}>{item.title}</h3>
+          <h3 className={title}>{itemTitle(item)}</h3>
           {children}
         </div>
       )}

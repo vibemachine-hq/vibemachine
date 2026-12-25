@@ -118,14 +118,11 @@ export function ReasonDialog({
               }`}
               style={action.danger ? { background: 'var(--red)' } : undefined}
             >
-              {`Send — ${action.verb}`}
+              {action.send}
             </button>
           </>
         }
       >
-        <blockquote className="rounded-md border-l-[3px] border-bd bg-s2 px-3 py-2 text-[13px] break-words text-tx2">
-          {item.title}
-        </blockquote>
         <label className="flex flex-col gap-1">
           <span className="flex items-baseline justify-between gap-2 text-[12px] text-tx2">
             <span>{action.label}</span>

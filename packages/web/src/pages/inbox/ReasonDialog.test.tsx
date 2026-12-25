@@ -49,7 +49,7 @@ describe('ReasonDialog (VM-931)', () => {
     expect(html).toContain('0 of at least 20 characters');
     expect(html).toContain('Paste, drop or choose screenshots');
     expect(html).toContain('a note on SH-198; the task goes back to ready');
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*style="background:var\(--red\)"[^>]*>Send — Failed<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*style="background:var\(--red\)"[^>]*>Send as failed<\/button>/);
   });
 
   it('a decline keeps the note typed so far and offers quick reasons, no screenshots', () => {
@@ -71,6 +71,8 @@ describe('ReasonDialog (VM-931)', () => {
     expect(html).toContain('30 chars');
     expect(html).toContain('Not a duplicate');
     expect(html).not.toContain('screenshots');
-    expect(html).toContain('Send — Decline');
+    expect(html).toMatch(/>Decline<\/button>/);
+    // The title says it once, no quote below it (VM-2813).
+    expect(html.match(/Cancel SH-180\?/g)).toHaveLength(1);
   });
 });
