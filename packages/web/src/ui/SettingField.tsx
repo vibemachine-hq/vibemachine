@@ -54,7 +54,7 @@ import {
 } from './config.js';
 import { DanglingRefs, useDangling } from './dangling.js';
 import { ErrorLine, Pill } from './kit.js';
-import { PROVENANCE_WORD, ProvenanceBadge, resetTitle } from './Provenance.js';
+import { PROVENANCE_WORD, ProvenanceBadge, resetTitle, showsSource } from './Provenance.js';
 import { GlossaryText, hasGlossaryTerm } from './Glossary.js';
 import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
@@ -1965,9 +1965,10 @@ export function SettingField({
   const source: ConfigLayer = edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source;
   const danger = meta.risk === 'dangerous';
   // Simple mode (VM-2206): no raw key or `careful` pill; `dangerous` and Reset/Undo stay, the label's tooltip and the
-  // search still know the key. The provenance badge stays on a project's rows that are not built-in (VM-2794).
+  // search still know the key. The provenance badge stands only on changed rows (VM-2882), in simple mode only on a
+  // project's; a click on the label and its help name the source of any value.
   const plainRow = useKitMode() === 'simple';
-  const badge = !plainRow || (layer === 'project' && source !== 'default');
+  const badge = (!plainRow || layer === 'project') && showsSource(source, value, dflt, row.overridden);
   // The label's last word goes with the help icon (VM-734); the space between stays outside both spans.
   const cut = meta.label.lastIndexOf(' ');
   const labelHead = cut > 0 ? meta.label.slice(0, cut) : '';

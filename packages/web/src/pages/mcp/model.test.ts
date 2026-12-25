@@ -60,7 +60,7 @@ const check = (o: Partial<McpCheck>): McpCheck =>
 
 describe('mcp model (task 138)', () => {
   it('kind pills and cost colours', () => {
-    expect(mcpKind(server({ builtin: true }))).toEqual({ label: 'built-in', tone: 'ac' });
+    expect(mcpKind(server({ builtin: true }))).toEqual({ label: 'built-in', tone: 'gray' });
     expect(mcpKind(server({ install: { kind: 'preinstalled' } }))).toEqual({ label: 'preinstalled', tone: 'gray' });
     expect(mcpKind(server()).label).toBe('custom');
     expect([tokenTone(900), tokenTone(4000), tokenTone(9000)]).toEqual(['tx2', 'yellow', 'red']);

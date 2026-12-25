@@ -99,7 +99,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 |---|---|
 | `StatusPill` | task status (backlog gray, ready tx2, in progress blue, review yellow, verified teal, done green, blocked orange (accent), waiting tx2 + clock icon, cancelled tx3); also run status and node state |
 | `ModePill` | mono text: dev blue, test yellow, merge teal, controller/chat gray |
-| `ProvenanceBadge` | where a setting's value comes from, one word and colour on every settings page (`ui/Provenance.tsx`, VM-2794): **built-in** filled grey, **platform** grey outline, **this project** blue outline (mode yellow, task teal); titles and sentences take the word from `PROVENANCE_WORD` |
+| `ProvenanceBadge` | where a setting's value comes from, one word and colour on every settings page (`ui/Provenance.tsx`, VM-2794): **built-in** filled grey, **platform** grey outline, **this project** blue outline (mode yellow, task teal); titles and sentences take the word from `PROVENANCE_WORD`. A row carries it only when a layer changed the value (`ChangedBadge`, `showsSource`; VM-2882): no badge = built-in. The source of any value is one click on the label away, or in the title; chains name every layer |
 | `Tag` | mono 11 px on s3 — labels, node labels; taints in orange text |
 | `Button` | primary (orange, one per view), secondary, danger (outlined red), icon-only (needs aria-label) |
 | `SplitButton` | "Run now ▾" → auto/dev/test/merge (one click each; VM-1841: research and design are task types of dev runs, no mode) + "Start a run…" (task VM-956: the start dialog below without a task — Mode select, a Task select filtered to the mode: review tasks for test, merge tasks for merge, every other ready task — research and design too — for dev, "Any" = the agent picks) |
@@ -156,7 +156,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `ProposalCard` | controller proposal: orange border, key/value grid (goal, template, milestones, placement, cost), questions with defaults, Approve & create / Adjust / Discard |
 | `TrustedNetworkRow` | CIDR (mono), label, state pill, remove; add row with CIDR + label |
 | `OrderedList` | drag handle ⋮⋮, position number, item, state pill (account pool on Accounts) |
-| `McpRow` | name + kind pill (built-in orange, preinstalled gray, custom blue), transport, per-node status (✓/✕), tools count (allowed), est. tokens coloured by cost (tx2 / yellow / red), modes, enable switch |
+| `McpRow` | name + kind pill (preinstalled gray, custom blue; a built-in server has none, VM-2801), transport, per-node status (✓/✕), tools count (allowed), est. tokens coloured by cost (tx2 / yellow / red) — these three only once a server was checked, until then one line "Not checked yet · Check all" —, modes, enable switch |
 | `SecretPicker` | select showing `{{secret:NAME}}` references; detected secrets in imports get an orange notice "moved to vault" |
 | `PromptOption` | row: label, provenance badge, control (switch / segmented / number); optional "enforced by runtime" gray pill |
 | `PromptBlock` | preview block: mono text with 3 px left border in provenance colour, header "## name · layer · tokens"; dynamic context blocks use a dashed teal border |
@@ -509,7 +509,8 @@ palette still jumps to Activity, Jobs and History by name.
   preinstalled servers, a custom http server); inline **Import JSON** panel (pasted snippet, secret-detected notice,
   "Move secret & import"); **edit drawer**: name, scope, providers, transport segmented stdio/http/sse (stdio shows
   install kind/package/version, command, args, env instead of URL/headers), URL, headers with `SecretPicker`, tool
-  allowlist chips, default modes, check result with tools exposed and tokens per session, Delete / Save.
+  allowlist chips, default modes, check result with tools exposed and tokens per session, Delete / Save; a built-in server
+  shows its command, package and version as text and only the fields that can be changed (VM-2801).
 - **Prompt builder** (`PromptBuilder`, project Settings): mode `SubTabs` dev/test/merge/research tasks/design tasks (VM-262; VM-1841: the research and design
   harnesses are named as task types, their write paths link to Settings › Task types), provenance legend,
   Discard / Save as vN; left: option groups (Testing, Allowed actions, Session) of `PromptOption`s and "Additional
@@ -807,7 +808,7 @@ show here as well as in Prompt builder; controller session sleep moved to Resour
 Secrets · Danger zone; General = the Project facts card (with "Set in this project": each project override as a link to
 its key) above the grouped settings with Basic/Advanced. A key the project sets has the badge **this project** (blue) with
 Reset and the platform value struck through; a key set on the platform has **platform** and the link **Platform
-setting →** (to `/settings?setting=<key>`); keys at the built-in value carry **built-in** (expert mode only). Per-mode keys
+setting →** (to `/settings?setting=<key>`); keys at the built-in value carry no badge (VM-2882). Per-mode keys
 (`modes.dev.*`, `network.test.*`, `run_as.merge`, …) are rows of their own, so a per-mode override shows on its row.
 Old `?section=models|limits|placement|gates|other` links open General with Advanced on. `?setting=<key>` on either
 page scrolls to the key (opening Advanced when it is not Basic) and flashes the row with a short accent wash
@@ -824,7 +825,7 @@ descriptions, group titles and current values of every setting plus the settings
 demand (VM-2595), with links — **Open** on the platform page and on a project page (keys of a dedicated section open
 that section: Permissions with the key's role, Tools, the notification table). A project page
 (VM-1020) searches only what the project can set — the keys of its config (the platform-only `controllers.danger_mode*`
-left out) and the sections it has — marks each key with its `ProvenanceBadge`, and ends the list with **Search in
+left out) and the sections it has — marks each changed key with its `ProvenanceBadge`, and ends the list with **Search in
 platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctrl K** palette adds up to 4 matching settings to
 "Jump to" (sliders icon), to the open project's value when you are in one, else to the platform's.
 *Tasks VM-2779, VM-2795:* on phones the section select is the title of both Settings pages (platform and project), with

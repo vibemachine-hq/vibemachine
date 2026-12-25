@@ -1,7 +1,8 @@
 /**
  * Settings › MCP (task 138, SPEC §13, DESIGN `MCP`): Add MCP server (Import JSON and Check all in its ⋮ menu) over a table of `McpRow`s —
- * name with its kind pill (built-in, preinstalled, custom) and scope, transport, per-node check status, tools exposed,
- * estimated tokens per session coloured by cost, default modes, and the enable switch. A row opens the edit drawer.
+ * name with its kind pill (preinstalled, custom; built-in ones have none) and scope, transport, per-node check status,
+ * tools exposed, estimated tokens per session coloured by cost, default modes, and the enable switch. Until a server was
+ * checked one line says so instead of the three check columns (VM-2801). A row opens the edit drawer.
  * Entries generated from an integration's "MCP for agents" toggle (`source: integration:<name>`, task VM-1057) are
  * read-only here: a `generated` pill, a locked switch, and the row opens the integration's card instead.
  */
@@ -78,6 +79,9 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ['mcp', 'checks'] }),
   });
+  const cannotCheck = checkAll.isPending || !servers.some((s) => s.enabled);
+  const checked = checks.some((c) => !!c.data?.checks.length);
+  const unchecked = !checked && checks.every((c) => c.isSuccess);
   const slugOf = new Map((projects.data ?? []).map((p) => [p.id, p.slug]));
   return (
     <div className="flex flex-col gap-3">
@@ -90,7 +94,7 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
           {
             label: checkAll.isPending ? 'Checking…' : 'Check all',
             onSelect: () => checkAll.mutate(),
-            disabled: checkAll.isPending || !servers.some((s) => s.enabled),
+            disabled: cannotCheck,
           },
         ]}
       />
@@ -111,14 +115,32 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
           <EmptyState title="No MCP servers">Add one or import a Claude / Codex config.</EmptyState>
         ) : (
           <>
+            {unchecked ? (
+              <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
+                {'Not checked yet · '}
+                <button
+                  type="button"
+                  className="text-blue hover:underline disabled:opacity-50 max-md:min-h-11"
+                  title="Starts every enabled server on the connected nodes and lists its tools and their tokens"
+                  disabled={cannotCheck}
+                  onClick={() => checkAll.mutate()}
+                >
+                  Check all
+                </button>
+              </p>
+            ) : null}
             <div
               aria-hidden="true"
               className="flex items-center gap-3 border-b border-bd px-4 py-1.5 text-[11px] text-tx3 max-md:hidden"
             >
               <span className="flex-1">Server</span>
-              <span className="shrink-0">Nodes</span>
-              <span className="w-16 shrink-0 text-right">Tools</span>
-              <span className="w-14 shrink-0 text-right">Tokens</span>
+              {checked ? (
+                <>
+                  <span className="shrink-0">Nodes</span>
+                  <span className="w-16 shrink-0 text-right">Tools</span>
+                  <span className="w-14 shrink-0 text-right">Tokens</span>
+                </>
+              ) : null}
               <span className="w-28 shrink-0 text-right">Default modes</span>
               <span className="w-[34px] shrink-0 text-right">On</span>
             </div>
@@ -136,7 +158,7 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
                         <span title="Generated from an integration: change it on the integration">
                           <Pill tone="teal">generated</Pill>
                         </span>
-                      ) : (
+                      ) : s.builtin ? null : (
                         <Pill tone={kind.tone}>{kind.label}</Pill>
                       )}
                       {s.scope === 'project' ? (
@@ -172,54 +194,58 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
                         {head}
                       </RowButton>
                     )}
-                    <span
-                      className="flex shrink-0 items-center gap-1 text-[12px]"
-                      title={
-                        sum.latest
-                          ? `${sum.ok} node(s) ok, ${sum.failed} failed${sum.latest.error ? ` — ${sum.latest.error}` : ''}`
-                          : 'not checked yet'
-                      }
-                    >
-                      {sum.ok + sum.failed === 0 ? (
-                        <span className="text-tx3">unchecked</span>
-                      ) : (
-                        <>
-                          {sum.ok ? (
-                            <span className="inline-flex items-center gap-0.5 text-green">
-                              <Check size={12} aria-hidden="true" />
-                              {sum.ok}
-                            </span>
-                          ) : null}
-                          {sum.failed ? (
-                            <span className="inline-flex items-center gap-0.5 text-red">
-                              <X size={12} aria-hidden="true" />
-                              {sum.failed}
-                            </span>
-                          ) : null}
-                        </>
-                      )}
-                    </span>
-                    {/* Unknown values are a bare dash in the desktop columns; the phone row has no headers, so hide them. */}
-                    <span
-                      className={`w-16 shrink-0 text-right font-mono text-[12px] max-md:w-auto ${sum.tools === null ? 'text-tx3 max-md:hidden' : 'text-tx2'}`}
-                      title="Tools exposed"
-                    >
-                      {sum.tools === null ? '–' : `${sum.tools} tools`}
-                    </span>
-                    <span
-                      className={`w-14 shrink-0 text-right font-mono text-[12px] max-md:w-auto ${sum.tokens === null ? 'text-tx3 max-md:hidden' : ''}`}
-                      style={sum.tokens !== null ? { color: toneVar(tokenTone(sum.tokens)) } : undefined}
-                      title="Estimated tokens the tool schemas add to every session"
-                    >
-                      {sum.tokens === null ? (
-                        '–'
-                      ) : (
-                        <>
-                          {`~${tokensShort(sum.tokens)}`}
-                          <span className="md:hidden"> tokens</span>
-                        </>
-                      )}
-                    </span>
+                    {checked ? (
+                      <>
+                        <span
+                          className="flex shrink-0 items-center gap-1 text-[12px]"
+                          title={
+                            sum.latest
+                              ? `${sum.ok} node(s) ok, ${sum.failed} failed${sum.latest.error ? ` — ${sum.latest.error}` : ''}`
+                              : 'not checked yet'
+                          }
+                        >
+                          {sum.ok + sum.failed === 0 ? (
+                            <span className="text-tx3">unchecked</span>
+                          ) : (
+                            <>
+                              {sum.ok ? (
+                                <span className="inline-flex items-center gap-0.5 text-green">
+                                  <Check size={12} aria-hidden="true" />
+                                  {sum.ok}
+                                </span>
+                              ) : null}
+                              {sum.failed ? (
+                                <span className="inline-flex items-center gap-0.5 text-red">
+                                  <X size={12} aria-hidden="true" />
+                                  {sum.failed}
+                                </span>
+                              ) : null}
+                            </>
+                          )}
+                        </span>
+                        {/* Unknown values are a bare dash in the desktop columns; the phone row has no headers, so hide them. */}
+                        <span
+                          className={`w-16 shrink-0 text-right font-mono text-[12px] max-md:w-auto ${sum.tools === null ? 'text-tx3 max-md:hidden' : 'text-tx2'}`}
+                          title="Tools exposed"
+                        >
+                          {sum.tools === null ? '–' : `${sum.tools} tools`}
+                        </span>
+                        <span
+                          className={`w-14 shrink-0 text-right font-mono text-[12px] max-md:w-auto ${sum.tokens === null ? 'text-tx3 max-md:hidden' : ''}`}
+                          style={sum.tokens !== null ? { color: toneVar(tokenTone(sum.tokens)) } : undefined}
+                          title="Estimated tokens the tool schemas add to every session"
+                        >
+                          {sum.tokens === null ? (
+                            '–'
+                          ) : (
+                            <>
+                              {`~${tokensShort(sum.tokens)}`}
+                              <span className="md:hidden"> tokens</span>
+                            </>
+                          )}
+                        </span>
+                      </>
+                    ) : null}
                     <span
                       className="flex w-28 shrink-0 flex-wrap justify-end gap-1 max-md:w-auto"
                       title="Default modes"

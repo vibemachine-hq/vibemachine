@@ -2,13 +2,14 @@
  * MCP edit drawer (task 138, DESIGN "edit drawer"): name, scope, providers, transport segmented stdio/http/sse (stdio:
  * install kind/package/version, command, args, env; http/sse: URL, headers), a `SecretPicker` that inserts
  * `{{secret:NAME}}` (plain secrets are refused by the master), tool allowlist, default modes, enable; Check per node
- * with tools and tokens, Install for node-installable servers, Delete for custom ones. Built-ins keep their command.
+ * with tools and tokens, Install for node-installable servers, Delete for custom ones. A built-in server
+ * shows its command, package and version as text over the fields that can be changed (VM-2801).
  */
 import { EntityLink } from '../../ui/EntityLink.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Job, JobAccepted, McpCheck, McpCheckList, McpServer, Secret } from '@vibem/shared';
 import { KeyRound, Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { isTopModal, useModal } from '../../ui/useModal.js';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { readSecrets } from '../../lib/secrets.js';
@@ -51,7 +52,7 @@ import {
 } from './model.js';
 import { DrawerFrame } from '../../ui/frames.js';
 
-/** Disabled fields (built-in servers) get a muted surface and text: opacity alone looked editable in dark (VM-422). */
+/** Disabled fields get a muted surface and text: opacity alone looked editable in dark (VM-422). */
 /** Inputs sit on `--s1` like every dialog (the shared `INPUT`; on `--bg` placeholders read like values, VM-735). */
 const input = `${INPUT} disabled:cursor-not-allowed disabled:bg-s2 disabled:text-tx3`;
 const area =
@@ -257,46 +258,46 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
           <>
             <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
               {locked ? (
-                <Note>Built-in server: transport, command, args and install come with VibeMachine.</Note>
-              ) : null}
-              <Labeled
-                label="Name"
-                hint={
-                  creating
-                    ? 'Tools appear as mcp__<name>__<tool>.'
-                    : locked
-                      ? 'Built-in servers keep their name.'
-                      : form.name.trim() !== server.name
-                        ? `Renaming: projects and modes that enable ${server.name} follow; the old name keeps working in the CLI. Tools become mcp__${form.name.trim() || '<name>'}__<tool>.`
-                        : 'Tools appear as mcp__<name>__<tool>. Renaming updates the projects and modes that enable it.'
-                }
-              >
-                <input
-                  aria-label="Server name"
-                  value={form.name}
-                  disabled={locked}
-                  onChange={(e) => set('name', e.target.value)}
-                  placeholder="linear"
-                  className={`${input} font-mono`}
-                  autoFocus={creating}
-                />
-              </Labeled>
-              <Labeled label="Scope">
-                <select
-                  aria-label="Scope"
-                  value={form.project}
-                  disabled={!creating}
-                  onChange={(e) => set('project', e.target.value)}
-                  className={input}
-                >
-                  <option value="">All projects (global)</option>
-                  {(projects.data ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {`Only ${p.name}`}
-                    </option>
-                  ))}
-                </select>
-              </Labeled>
+                <BuiltinFacts server={server} />
+              ) : (
+                <>
+                  <Labeled
+                    label="Name"
+                    hint={
+                      creating
+                        ? 'Tools appear as mcp__<name>__<tool>.'
+                        : form.name.trim() !== server.name
+                          ? `Renaming: projects and modes that enable ${server.name} follow; the old name keeps working in the CLI. Tools become mcp__${form.name.trim() || '<name>'}__<tool>.`
+                          : 'Tools appear as mcp__<name>__<tool>. Renaming updates the projects and modes that enable it.'
+                    }
+                  >
+                    <input
+                      aria-label="Server name"
+                      value={form.name}
+                      onChange={(e) => set('name', e.target.value)}
+                      placeholder="linear"
+                      className={`${input} font-mono`}
+                      autoFocus={creating}
+                    />
+                  </Labeled>
+                  <Labeled label="Scope">
+                    <select
+                      aria-label="Scope"
+                      value={form.project}
+                      disabled={!creating}
+                      onChange={(e) => set('project', e.target.value)}
+                      className={input}
+                    >
+                      <option value="">All projects (global)</option>
+                      {(projects.data ?? []).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {`Only ${p.name}`}
+                        </option>
+                      ))}
+                    </select>
+                  </Labeled>
+                </>
+              )}
               <Labeled label="Description">
                 <input
                   aria-label="Description"
@@ -324,95 +325,97 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                   ))}
                 </div>
               </Labeled>
-              <Labeled label="Transport" group>
-                <Segmented
-                  label="Transport"
-                  value={form.transport}
-                  options={TRANSPORTS}
-                  disabled={locked}
-                  onChange={(v) => set('transport', v)}
-                />
-              </Labeled>
+              {locked ? null : (
+                <Labeled label="Transport" group>
+                  <Segmented
+                    label="Transport"
+                    value={form.transport}
+                    options={TRANSPORTS}
+                    onChange={(v) => set('transport', v)}
+                  />
+                </Labeled>
+              )}
               {stdio ? (
                 <>
-                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
-                    <Labeled label="Install">
-                      <select
-                        aria-label="Install kind"
-                        value={form.installKind}
-                        disabled={locked}
-                        onChange={(e) => set('installKind', e.target.value as McpForm['installKind'])}
-                        className={input}
-                      >
-                        <option value="">none</option>
-                        {INSTALL_KINDS.map((k) => (
-                          <option key={k} value={k}>
-                            {k}
-                          </option>
-                        ))}
-                      </select>
-                    </Labeled>
-                    <Labeled label="Version">
-                      <input
-                        aria-label="Install version"
-                        value={form.installVersion}
-                        disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
-                        onChange={(e) => set('installVersion', e.target.value)}
-                        placeholder="1.2.3"
-                        className={`${input} font-mono`}
-                      />
-                    </Labeled>
-                    <div className="col-span-full">
-                      <Labeled label="Package">
+                  {locked ? null : (
+                    <>
+                      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                        <Labeled label="Install">
+                          <select
+                            aria-label="Install kind"
+                            value={form.installKind}
+                            onChange={(e) => set('installKind', e.target.value as McpForm['installKind'])}
+                            className={input}
+                          >
+                            <option value="">none</option>
+                            {INSTALL_KINDS.map((k) => (
+                              <option key={k} value={k}>
+                                {k}
+                              </option>
+                            ))}
+                          </select>
+                        </Labeled>
+                        <Labeled label="Version">
+                          <input
+                            aria-label="Install version"
+                            value={form.installVersion}
+                            disabled={!form.installKind || form.installKind === 'preinstalled'}
+                            onChange={(e) => set('installVersion', e.target.value)}
+                            placeholder="1.2.3"
+                            className={`${input} font-mono`}
+                          />
+                        </Labeled>
+                        <div className="col-span-full">
+                          <Labeled label="Package">
+                            <input
+                              aria-label="Install package"
+                              value={form.installPackage}
+                              disabled={!form.installKind || form.installKind === 'preinstalled'}
+                              onChange={(e) => set('installPackage', e.target.value)}
+                              placeholder="@scope/server"
+                              title={form.installPackage || undefined}
+                              className={`${input} font-mono`}
+                            />
+                          </Labeled>
+                        </div>
+                      </div>
+                      {form.installStored?.kind === form.installKind &&
+                      Object.keys(hiddenInstall(form.installStored)).length ? (
+                        <p className="text-[11px] [overflow-wrap:anywhere] text-tx3">
+                          {`Kept as stored: ${Object.keys(hiddenInstall(form.installStored)).join(', ')}.`}
+                          {form.installStored.sha256 &&
+                          (form.installVersion.trim() !== (form.installStored.version ?? '') ||
+                            form.installPackage.trim() !== (form.installStored.package ?? ''))
+                            ? ' The sha256 is of the stored version: another version or package fails its check until the sha256 is changed too (PATCH /mcp in the API).'
+                            : null}
+                        </p>
+                      ) : null}
+                      <Labeled label="Command">
                         <input
-                          aria-label="Install package"
-                          value={form.installPackage}
-                          disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
-                          onChange={(e) => set('installPackage', e.target.value)}
-                          placeholder="@scope/server"
-                          title={form.installPackage || undefined}
+                          aria-label="Command"
+                          value={form.command}
+                          onChange={(e) => set('command', e.target.value)}
+                          placeholder="npx"
                           className={`${input} font-mono`}
                         />
                       </Labeled>
-                    </div>
-                  </div>
-                  {form.installStored?.kind === form.installKind &&
-                  Object.keys(hiddenInstall(form.installStored)).length ? (
-                    <p className="text-[11px] [overflow-wrap:anywhere] text-tx3">
-                      {`Kept as stored: ${Object.keys(hiddenInstall(form.installStored)).join(', ')}.`}
-                      {form.installStored.sha256 &&
-                      (form.installVersion.trim() !== (form.installStored.version ?? '') ||
-                        form.installPackage.trim() !== (form.installStored.package ?? ''))
-                        ? ' The sha256 is of the stored version: another version or package fails its check until the sha256 is changed too (PATCH /mcp in the API).'
-                        : null}
-                    </p>
-                  ) : null}
-                  <Labeled label="Command">
-                    <input
-                      aria-label="Command"
-                      value={form.command}
-                      disabled={locked}
-                      onChange={(e) => set('command', e.target.value)}
-                      placeholder="npx"
-                      className={`${input} font-mono`}
-                    />
-                  </Labeled>
-                  <Labeled
-                    label="Arguments"
-                    hint={'One per line; with a line break or empty as a JSON string: "a\\nb", "".'}
-                  >
-                    <textarea
-                      aria-label="Arguments"
-                      value={form.args}
-                      disabled={locked}
-                      rows={Math.min(6, Math.max(2, form.args.split('\n').length))}
-                      spellCheck={false}
-                      autoCorrect="off"
-                      autoCapitalize="off"
-                      onChange={(e) => set('args', e.target.value)}
-                      className={area}
-                    />
-                  </Labeled>
+                      <Labeled
+                        label="Arguments"
+                        hint={'One per line; with a line break or empty as a JSON string: "a\\nb", "".'}
+                      >
+                        <textarea
+                          aria-label="Arguments"
+                          value={form.args}
+                          rows={Math.min(6, Math.max(2, form.args.split('\n').length))}
+                          spellCheck={false}
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          onChange={(e) => set('args', e.target.value)}
+                          className={area}
+                        />
+                      </Labeled>
+                    </>
+                  )}
                   <PairsField
                     label="Environment"
                     hint="KEY=value per line; values: literal, ${RUN_ENV} or {{secret:NAME}} from the vault."
@@ -432,16 +435,17 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                 </>
               ) : (
                 <>
-                  <Labeled label="URL">
-                    <input
-                      aria-label="URL"
-                      value={form.url}
-                      disabled={locked}
-                      onChange={(e) => set('url', e.target.value)}
-                      placeholder="https://mcp.example.com/mcp"
-                      className={`${input} font-mono`}
-                    />
-                  </Labeled>
+                  {locked ? null : (
+                    <Labeled label="URL">
+                      <input
+                        aria-label="URL"
+                        value={form.url}
+                        onChange={(e) => set('url', e.target.value)}
+                        placeholder="https://mcp.example.com/mcp"
+                        className={`${input} font-mono`}
+                      />
+                    </Labeled>
+                  )}
                   <PairsField
                     label="Headers"
                     hint="Name: value per line; put tokens in the vault: Authorization: Bearer {{secret:NAME}}."
@@ -582,6 +586,30 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
       ) : null}
       {question}
     </DrawerFrame>
+  );
+}
+
+/** What comes with VibeMachine and cannot be changed, as text (VM-2801). */
+function BuiltinFacts({ server: s }: { server: McpServer }) {
+  const facts: [string, string | null | undefined][] = [
+    s.transport === 'stdio' ? ['Command', [s.command, ...s.args].filter(Boolean).join(' ')] : ['URL', s.url],
+    ['Package', s.install?.package],
+    ['Version', s.install?.version],
+  ];
+  return (
+    <section aria-label="Comes with VibeMachine" className="flex flex-col gap-1.5 text-[12px]">
+      <p className="text-tx3">Comes with VibeMachine. The fields below can be changed.</p>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+        {facts.map(([label, value]) =>
+          value ? (
+            <Fragment key={label}>
+              <dt className="text-tx3">{label}</dt>
+              <dd className="font-mono [overflow-wrap:anywhere] text-tx2">{value}</dd>
+            </Fragment>
+          ) : null,
+        )}
+      </dl>
+    </section>
   );
 }
 

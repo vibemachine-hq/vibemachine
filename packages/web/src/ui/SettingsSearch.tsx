@@ -2,7 +2,7 @@
  * The search box of the Settings pages (task 549): matches setting labels, keys, descriptions and values plus the
  * settings sections; each result says where it lives and links there. Following a result clears the box; the page
  * jumps to the key (`?setting=`), opening Advanced if needed. On a project's Settings page (VM-1020) it finds only
- * what the project can set — each key with its `ProvenanceBadge` — and "Search in platform settings" takes the
+ * what the project can set — each key a layer set with its `ChangedBadge` — and "Search in platform settings" takes the
  * query to the platform's Settings page (`/settings?q=`), whose box starts with it.
  */
 import type { ConfigLayer } from '@vibem/shared';
@@ -10,7 +10,7 @@ import { Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Card } from './kit.js';
-import { ProvenanceBadge } from './Provenance.js';
+import { ChangedBadge } from './Provenance.js';
 import { platformHref, platformSearchHref, projectHref, searchSettings } from './settingsSearchModel.js';
 
 /** Results listed at first; the rest on demand. */
@@ -121,9 +121,9 @@ export function SettingsSearch({
                           {/* The keys of Internal tuning have their own section, not the Advanced view (VM-1731). */}
                           {h.advanced && h.kind === 'setting' && h.where !== 'Internal tuning' ? ' · Advanced' : ''}
                         </span>
-                        {source ? (
+                        {source && source !== 'default' ? (
                           <span data-testid="settings-search-source" className="inline-flex shrink-0">
-                            <ProvenanceBadge source={source} />
+                            <ChangedBadge source={source} />
                           </span>
                         ) : null}
                       </span>
