@@ -15,7 +15,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
-import { SortTh, statusRank, useTableSort, type SortColumns } from '../../ui/sort.js';
+import { DEFAULT_SORT, SortBar, SortTh, statusRank, useTableSort, type Sort, type SortColumns } from '../../ui/sort.js';
 import { HeldItems, useLiveList } from '../../ui/liveList.js';
 import {
   Card,
@@ -204,6 +204,7 @@ export function RunsPage({ project }: { project: Project }) {
   const runs = table.sorted(live.items);
   const sortProps = { sort: table.sort, onSort: table.toggle };
   const fit = useTableFit(`${q.dataUpdatedAt}|${live.held}|${mode}`);
+  const cardSort = cardSortKeys(table.sort).map((k) => ({ k, label: RUN_TH[k].label }));
   const columns = fit.narrow ? narrowColumns(allColumns, table.sort.key) : allColumns;
   const retries = oomRetries(runs);
   const base = `/projects/${encodeURIComponent(project.slug)}/runs`;
@@ -358,6 +359,7 @@ export function RunsPage({ project }: { project: Project }) {
               </table>
             </div>
           </Card>
+          {cardSort.length ? <SortBar className="px-1 lg:hidden" fields={cardSort} {...sortProps} /> : null}
           <ul className="flex flex-col gap-2 lg:hidden">
             {runs.map((r) => (
               <RunCard
@@ -470,6 +472,15 @@ function NoRunsYet({ project }: { project: Project }) {
 
 /** Model, Tasks and Tokens leave the table before it gets wider than its card (VM-2757); the run page has them. */
 const WIDE_ONLY: ReadonlySet<RunListColumn> = new Set(['model', 'tasks', 'tokens']);
+
+/**
+ * The sort fields over the cards (VM-3033): the one they are sorted by, and Started as the way back to newest first. The
+ * cards have no header, so nothing else says it; newest first (no `?sort=`) needs no words.
+ */
+export function cardSortKeys(sort: Sort): RunListColumn[] {
+  if (sort.key === DEFAULT_SORT.key) return sort.dir === DEFAULT_SORT.dir ? [] : ['time'];
+  return [sort.key as RunListColumn, 'time'];
+}
 
 /** The columns of a table too narrow for all: the one it is sorted by stays, its header says so (VM-2987). */
 export const narrowColumns = (all: readonly RunListColumn[], sortedBy: string): RunListColumn[] =>
