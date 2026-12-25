@@ -53,3 +53,27 @@ describe('AutomationRow extra line', () => {
     expect(html).toContain('min-w-0 pl-7 text-[12px] break-words');
   });
 });
+
+describe('a row that is off (VM-2791)', () => {
+  it('dims its text, not the row: the menu, the switch and an error line keep their full colour', () => {
+    const html = renderToString(
+      <AutomationRow
+        label="Rule nightly"
+        icon={<span />}
+        name="nightly"
+        trigger="after a run ended"
+        last="not triggered"
+        actions={<button type="button">Run</button>}
+        menuLabel="nightly: edit, delete"
+        menu={[]}
+        extra="It failed"
+        off
+      />,
+    );
+    const dimmed = [...html.matchAll(/<(\w+)[^>]*opacity-70[^>]*>/g)].map(
+      (m) => html.slice(m.index).split('</span>')[0]!,
+    );
+    expect(dimmed).toHaveLength(4);
+    for (const part of dimmed) expect(part).not.toMatch(/<button|It failed|<li/);
+  });
+});
