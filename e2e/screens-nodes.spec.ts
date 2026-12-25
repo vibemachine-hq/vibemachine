@@ -349,7 +349,8 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
       await expect(dialog.getByRole('status')).toContainText(`${name} removed: 0 provisioning sessions deleted.`);
       await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
       await expect(page.getByRole('button', { name: `Remove ${name}` })).toHaveCount(0);
-      await page.unroute('**/api/v1/probes?**');
+      // A poll still in the handler would be answered twice after a plain unroute.
+      await page.unrouteAll({ behavior: 'wait' });
       const probes = await api<{ items: { name: string }[] }>(page, '/probes');
       expect(probes.items.map((p) => p.name)).not.toContain(name);
     },
