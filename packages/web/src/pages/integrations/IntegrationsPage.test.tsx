@@ -270,9 +270,34 @@ describe('integrations page (VM-1037)', () => {
     expect(git).not.toContain('aria-label="Test builtin"');
     expect(git).not.toContain('No git integrations yet');
     const notif = render('/integrations/notifications');
-    expect(notif).toContain('Other integrations');
-    expect(notif).toContain('aria-label="Test team-discord"');
-    expect(notif).not.toContain('aria-label="Test ntfy"');
+    expect(notif).not.toContain('Other integrations');
+    expect(notif).toContain('aria-label="Check team-discord"');
+  });
+
+  it('notifications: a card with Send test per channel that is set up, one line of buttons for more (VM-2800)', () => {
+    const line = (html: string) => {
+      const at = html.indexOf('aria-label="Add a channel"');
+      return [...html.slice(at + 5).matchAll(/aria-label="Add (\w+) channel"/g)].map((m) => m[1]);
+    };
+    const all = ['Telegram', 'ntfy', 'Discord', 'Slack', 'Matrix', 'Email', 'Webhook'];
+    const routes = { run_failed: ['ntfy'] };
+    const notif = render('/integrations/notifications', list, 'owner', { routes });
+    expect([...notif.matchAll(/aria-label="Send test through ([\w-]+)"/g)].map((m) => m[1])).toEqual([
+      'ntfy',
+      'team-discord',
+    ]);
+    expect(notif).toContain('notifications: 1 event<');
+    expect(notif.indexOf('Send test through')).toBeLessThan(notif.indexOf('aria-label="Add a channel"'));
+    expect(line(notif)).toEqual(all);
+    // Nothing set up: only the line; while the list loads nothing says a channel is missing.
+    const none = render('/integrations/notifications', []);
+    expect(none).not.toContain('Send test');
+    expect(none).not.toContain('not set up');
+    expect(line(none)).toEqual(all);
+    expect(render('/integrations/notifications', null)).not.toContain('aria-label="Add a channel"');
+    // A channel that is off cannot send.
+    const off = render('/integrations/notifications', [{ ...list[4]!, enabled: false }]);
+    expect(off).toMatch(/<button(?=[^>]*aria-label="Send test through team-discord")(?=[^>]*disabled="")/);
   });
 
   it('an added notify integration says how to route it, and once routed what reaches it (VM-1353)', () => {
@@ -281,10 +306,14 @@ describe('integrations page (VM-1037)', () => {
     expect(card).toContain('not routed');
     expect(card).toContain('Gets notifications once routed by its name');
     expect(card).toContain('href="/settings/notifications"');
-    expect(notif.match(/data-testid="notify-route-hint"/g)).toHaveLength(1);
+    expect(notif.match(/data-testid="notify-route-hint"/g)).toHaveLength(2); // ntfy has no events either
     expect(notif).not.toContain('not used yet');
     // Routed: the card counts its events and drops the hint.
-    const routes = { inbox_blocking: ['webpush', 'team-discord'], run_failed: ['team-discord'], digest: ['webpush'] };
+    const routes = {
+      inbox_blocking: ['webpush', 'team-discord'],
+      run_failed: ['team-discord'],
+      digest: ['webpush', 'ntfy'],
+    };
     const on = render('/integrations/notifications', list, 'owner', { routes });
     expect(on.slice(on.indexOf('team-discord'))).toContain('notifications: 2 events');
     expect(on).not.toContain('notify-route-hint');
@@ -323,7 +352,10 @@ describe('integrations model (VM-1037)', () => {
   it('cards of a tab: its kind, without mirrored rows on panel tabs', () => {
     expect(cardsFor({ path: 'git', kind: 'git' }, list).map((i) => i.name)).toEqual([]);
     expect(cardsFor({ path: 'trackers', kind: 'tracker' }, list).map((i) => i.name)).toEqual(['gitea-lab']);
-    expect(cardsFor({ path: 'notifications', kind: 'notify' }, list).map((i) => i.name)).toEqual(['team-discord']);
+    expect(cardsFor({ path: 'notifications', kind: 'notify' }, list).map((i) => i.name)).toEqual([
+      'ntfy',
+      'team-discord',
+    ]);
   });
 
   it('tabs by URL segment', () => {
