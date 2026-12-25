@@ -21,6 +21,7 @@ import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows, type ConfigRow } from '../
 import {
   ConfigSaveBar,
   ConfigSectionPanel,
+  overrideBadge,
   SettingsSubNav,
   useConfigEditing,
   type ConfigEditing,
@@ -259,16 +260,10 @@ export function GlobalSettings() {
             simpleKeys={SIMPLE_SECTIONS}
             items={SETTINGS_NAV.map((n) => ({
               ...n,
-              ...(n.key === 'general' && overrides && !plainNav ? { badgeText: overrideCount(overrides) } : {}),
-              badge:
-                n.key === 'general' && overrides && !plainNav ? (
-                  // Labelled, not a bare number (VM-732).
-                  <span className="text-[11px] text-tx2" title="Settings changed from their defaults">
-                    {overrideCount(overrides)}
-                  </span>
-                ) : LATER[n.key] ? (
-                  <span className="text-[11px] text-tx3">soon</span>
-                ) : undefined,
+              ...(LATER[n.key] ? { badge: <span className="text-[11px] text-tx3">soon</span> } : {}),
+              ...(n.key === 'general' && !plainNav
+                ? overrideBadge(overrides, 'Settings changed from their defaults')
+                : {}),
             }))}
           />
           <div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -401,6 +396,3 @@ export function ConfigGroup({
 
 /** Keys with their own settings section (MCP, Prompt builder, Skills): not repeated under Other (task 355). */
 const DEDICATED_PREFIXES = ['mcp', 'prompt_builder', 'skills'] as const;
-
-/** `1 override` / `3 overrides` (VM-732). */
-export const overrideCount = (n: number) => `${n} override${n === 1 ? '' : 's'}`;

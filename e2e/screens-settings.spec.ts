@@ -2149,9 +2149,12 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       // /settings/git redirects to Integrations, which has no settings search (VM-1038, VM-1091).
       await page.goto(`${base()}/settings/general`);
       await settle(page);
-      // Phones fold the platform's search into an icon beside the section select (VM-2779).
+      // Phones fold the search into an icon beside the section select, on both Settings pages (VM-2779, VM-2795).
       const find = page.getByRole('button', { name: 'Find a setting' });
-      if (await find.isVisible()) await find.click();
+      const openSearch = async () => {
+        if (await find.isVisible()) await find.click();
+      };
+      await openSearch();
       await page.getByLabel('Search settings').fill('cycle');
       await expect(results).toContainText('Longest dev phase');
       await check(page, w, info, 'settings-search');
@@ -2165,6 +2168,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(row).toHaveClass(/vm-flash/);
       await page.goto(`${base()}/projects/shop/settings?section=secrets`);
       await settle(page);
+      await openSearch();
       await page.getByLabel('Search settings').fill('longest dev phase');
       await expect(results).toContainText('Work cycle');
       // Only this project's settings (VM-1020): each key says where its value comes from, one link, no Platform.
@@ -2178,6 +2182,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);
       // A platform-only section is not found in a project; the link takes the query to the platform's search.
+      await openSearch();
       await page.getByLabel('Search settings').fill('telegram');
       // Nor are the notification keys: they work only for the whole master (VM-2840).
       await expect(results.getByText(/^notifications\.(approvals|routes)/)).toHaveCount(0);
