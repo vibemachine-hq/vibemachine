@@ -69,6 +69,21 @@ describe('failed preference writes (VM-2513)', () => {
     expect(w.shown()?.title).toBe(title);
   });
 
+  it('a pin while the pinned list cannot be read is named too, with the reason (VM-2921)', async () => {
+    const w = world();
+    w.client.setDefaultOptions({ queries: { retry: false } });
+    w.client.removeQueries({ queryKey: PREFERENCES_KEY });
+    vi.spyOn(api.ops, 'getPreferences').mockRejectedValue(new Error('database is locked'));
+    w.pins.toggle('b');
+    await w.settled();
+    expect(w.shown()).toEqual({
+      target: 'pin:b',
+      title: 'The project was not pinned',
+      reason: 'Database is locked.',
+    });
+    expect(api.ops.patchPreferences).not.toHaveBeenCalled();
+  });
+
   it('Expert mode switched before the preferences are loaded goes back too', async () => {
     const data = new Map([['vm-ui-mode', 'simple']]);
     const written: string[] = [];
