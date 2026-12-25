@@ -350,7 +350,8 @@ palette still jumps to Activity, Jobs and History by name.
   `StackedProgress` bar with done/total · the "done by" range "≈ 10–12 Dec" from the forecast below
   (another year is named: "≈ 30 Dec – 2 Jan 2027", by the month over 90 days ahead: "≈ Jun 2027 – Jan 2028"), "—" without one ·
   status: the `current` pill, **Check…** on a nothing-left row, else the status pill · a chevron). Phones: key · name ·
-  chevron, the bar on a second line; Done by and Status hidden. A click on the line (or the chevron) expands the row
+  chevron, the bar on a second line; Done by and Status hidden. From 768 to 899 px: one line with the bar, Done by and
+  Status hidden too, the name on up to two lines (VM-2749). A click on the line (or the chevron) expands the row
   in place: the acceptance criteria (✓ once checked), the check meta, **Tasks · n open** (the Board filtered by the
   milestone), **Details** (the milestone drawer `?m=M1`: progress, Pause after this, acceptance with Check acceptance…,
   tasks, edit, delete) and **Check acceptance…**. The current row starts expanded. `CheckDialog` "Check M2
