@@ -39,9 +39,21 @@ export interface Redirect {
   body?: string;
 }
 
+/** A subshell, brace group, `if`, loop or `case`: its redirections and its pipe hold for everything inside. */
+export interface ShellGroup {
+  units: ShellUnit[];
+  redirects: Redirect[];
+  /** Its output goes into the next unit. */
+  piped?: true;
+}
+
+export type ShellUnit = ShellCommand | ShellGroup;
+
 export interface ShellScript {
   /** The simple commands in order (pipelines, lists and subshells flattened). */
   commands: ShellCommand[];
+  /** The same commands nested in their groups; the words that only close a group (`}`, `fi`, `done`) are left out. */
+  units: ShellUnit[];
   /** The bodies of command and process substitutions, here-document bodies' substitutions included. */
   substitutions: string[];
 }
@@ -136,6 +148,21 @@ function expansionOf(src: string, i: number, text: string, at: number, quoted: b
 
 const REDIRECT_OPS = ['<<<', '<<-', '<<', '<>', '<&', '>>', '>&', '>|', '<', '>'];
 
+/** Reserved words that begin a group, with the word that ends it. */
+const GROUPS: Record<string, string> = {
+  '{': '}',
+  if: 'fi',
+  while: 'done',
+  until: 'done',
+  for: 'done',
+  select: 'done',
+  case: 'esac',
+};
+/** Reserved words another command, and so a group, can follow. */
+const BEFORE_COMMAND = /^(?:!|then|else|elif|do|time)$/;
+/** Deeper nesting is no script a person wrote: the guard does not follow it. */
+const MAX_GROUP_DEPTH = 100;
+
 /** Splits a script into simple commands and words; null when the guard cannot follow it. */
 export function parseShell(src: string): ShellScript | null {
   const commands: ShellCommand[] = [];
@@ -174,13 +201,52 @@ export function parseShell(src: string): ShellScript | null {
     const e = expansionOf(src, at, text, cur.length, inQuotes);
     if (e) expansions.push(e);
   };
+  const units: ShellUnit[] = [];
+  /** The groups open here, outermost first, each with the word that ends it. */
+  const open: { end: string; units: ShellUnit[] }[] = [];
+  /** The subshell whose `)` was just read: redirections that follow are its own. */
+  let subshell: ShellGroup | null = null;
+  /** What the last `endCommand` ended: a following `|` pipes it. */
+  let ended: ShellUnit[] = [];
+  const addUnit = (unit: ShellUnit) => (open.at(-1)?.units ?? units).push(unit);
+  const closeGroup = (): ShellGroup => {
+    const group: ShellGroup = { units: open.pop()!.units, redirects: [] };
+    addUnit(group);
+    return group;
+  };
+  /** Opens and closes the groups named by a command's leading reserved words; the group it only closes, or null. */
+  const reserved = (command: ShellCommand): ShellGroup | null => {
+    let closed: ShellGroup | null = null;
+    for (let k = 0; k < command.words.length; k++) {
+      const { value, quoted: literal } = command.words[k]!;
+      if (literal) return null;
+      if (open.at(-1)?.end === value) closed = closeGroup();
+      else if (Object.hasOwn(GROUPS, value)) {
+        open.push({ end: GROUPS[value]!, units: [] });
+        closed = null;
+        // What follows `for`, `select` and `case` are their own words.
+        if (/^(?:for|select|case)$/.test(value)) return null;
+      } else if (value === 'function') k++;
+      else if (!BEFORE_COMMAND.test(value)) return null;
+    }
+    return closed;
+  };
   const endCommand = (): boolean => {
     endWord();
     if (pending) return false;
-    if (words.length || redirects.length) commands.push({ words, redirects });
+    const before = subshell;
+    subshell = null;
+    ended = before ? [before] : [];
+    if (!words.length && !redirects.length) return true;
+    const command: ShellCommand = { words, redirects };
+    commands.push(command);
     words = [];
     redirects = [];
-    return true;
+    const group = before && !command.words.length ? before : reserved(command);
+    if (group) group.redirects = command.redirects;
+    else addUnit(command);
+    ended = group ? [group, command] : [command];
+    return open.length <= MAX_GROUP_DEPTH;
   };
 
   let i = 0;
@@ -275,9 +341,11 @@ export function parseShell(src: string): ShellScript | null {
       pending = src[i + 2] === '>' ? '>>' : '>';
       i += pending.length + 1;
     } else if (c === ';' || c === '&' || c === '|' || c === '(' || c === ')') {
-      const before = commands.length;
       if (!endCommand()) return null;
-      if (c === '|' && src[i + 1] !== '|' && commands.length > before) commands.at(-1)!.piped = true;
+      if (c === '|' && src[i + 1] !== '|') for (const unit of ended) unit.piped = true;
+      if (c === '(') open.push({ end: ')', units: [] });
+      // The `)` after a `case` pattern closes nothing.
+      else if (c === ')' && open.at(-1)?.end === ')') subshell = closeGroup();
       i++;
     } else if ((c === '<' || c === '>') && src[i + 1] === '(') {
       // Process substitution: a file name whose content another command produces.
@@ -304,7 +372,8 @@ export function parseShell(src: string): ShellScript | null {
     }
   }
   if (!endCommand() || heredocs.length) return null;
-  return { commands, substitutions: subs };
+  while (open.length) closeGroup();
+  return { commands, units, substitutions: subs };
 }
 
 /** Quotes argv words so that the reader sees them as written (argv commands never go through a shell). */

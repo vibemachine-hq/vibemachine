@@ -849,3 +849,66 @@ describe('commands behind launchers and literal shell input (VM-3062)', () => {
     expect(commandDangers(sh(script))).toEqual([]);
   });
 });
+
+describe('a group hands its input to the shell inside it (VM-3063)', () => {
+  const all = ['network', 'disk', 'kernel'];
+
+  it.each([
+    '(bash)',
+    '{ bash; }',
+    '( (bash) )',
+    '{ { bash; } }',
+    '{ (sudo bash) }',
+    '(cd /srv; bash)',
+    '{\n  id\n  bash\n}',
+    '(bash) 2>/dev/null',
+    'time { bash; }',
+    'if true; then bash; fi',
+    'while true; do bash; break; done',
+    'for x in a b; do bash; done',
+    'case $x in a) id;; b) bash;; esac',
+    '(case $x in a) bash;; esac)',
+    '{ function f { id; }; bash; }',
+    '{ f() { id; }; bash; }',
+    '(cat | sh)',
+    '(cat) | tee /tmp/log | (sh)',
+  ])('%j reads the here-document', (group) => {
+    // A pipe after the group needs the here-document on its first part.
+    const [first, ...rest] = group.startsWith('(cat) |') ? ['(cat)', group.slice(5)] : [group];
+    const script = `${first} <<EOF${rest.join('')}\nrm -rf /etc\nEOF`;
+    expect(commandDangers(sh(script))).toEqual(all);
+    expect(mutatesMachine(sh(script))).toBe(true);
+  });
+
+  it.each([
+    '(bash) <<< "rm -rf /etc"',
+    'echo "rm -rf /etc" | (bash)',
+    'echo "rm -rf /etc" | { id; bash; }',
+    '(echo "rm -rf /etc") | bash',
+    '{ echo "rm -rf /etc"; } | bash',
+    '{ echo cd /; echo rm -rf etc; } | bash',
+    "{ printf 'rm -rf '; echo -n /etc; } | bash",
+    '(cat <<EOF\nrm -rf /etc\nEOF\n) | bash',
+    'bash -c "(bash) <<EOF\nrm -rf /etc\nEOF"',
+  ])('recursive change: %j', (script) => {
+    expect(commandDangers(sh(script))).toEqual(all);
+  });
+
+  it.each([
+    '(cat) <<EOF\nrm -rf /etc\nEOF',
+    '{ cat; } <<EOF\nrm -rf /etc\nEOF',
+    '{ cat; } <<EOF; bash\nrm -rf /etc\nEOF',
+    '(cat) <<EOF || (bash)\nrm -rf /etc\nEOF',
+    '(bash < /tmp/x) <<EOF\nrm -rf /etc\nEOF',
+    '{ echo id | bash; } <<EOF\nrm -rf /etc\nEOF',
+    '{\necho id\n} <<EOF | bash\nrm -rf /etc\nEOF',
+    '(bash); cat <<EOF\nrm -rf /etc\nEOF',
+    "'{' bash; cat <<EOF\nrm -rf /etc\nEOF",
+  ])('data: %j', (script) => {
+    expect(commandDangers(sh(script))).toEqual([]);
+  });
+
+  it('nesting too deep to follow is a change, not a crash', () => {
+    expect(mutatesMachine(sh('('.repeat(20_000) + 'id' + ')'.repeat(20_000)))).toBe(true);
+  });
+});
