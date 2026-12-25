@@ -40,6 +40,14 @@ describe('automations UI (task 357)', () => {
     expect(parseConditions(formatConditions(cond))).toEqual({ value: cond, error: null });
   });
 
+  it('an edit of one line keeps the type and text of the others; 2.10 and 0042 stay as typed (VM-2909)', () => {
+    const cond = { 'data.key': '42', 'data.ok': 'true', 'data.title': ['a, b', '7'], 'data.n': 42 };
+    expect(parseConditions(`${formatConditions(cond)}\ndata.version = 2.10\ndata.build = 0042`)).toEqual({
+      value: { ...cond, 'data.version': '2.10', 'data.build': '0042' },
+      error: null,
+    });
+  });
+
   it('counts the executions of today, with a + when a rule has more than were read (VM-2621)', () => {
     const at = (h: number, day = 24) => ({ started_at: new Date(2026, 11, day, h).toISOString() });
     const now = at(23).started_at;
