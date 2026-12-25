@@ -27,7 +27,16 @@ export interface Expansion {
 /** One simple command: its words (redirections removed) and its redirections. */
 export interface ShellCommand {
   words: ShellWord[];
-  redirects: { op: string; target: ShellWord }[];
+  redirects: Redirect[];
+  /** Its output goes into the next command. */
+  piped?: true;
+}
+
+export interface Redirect {
+  op: string;
+  target: ShellWord;
+  /** The text of a here-document, as the command reads it (variables and substitutions as written). */
+  body?: string;
 }
 
 export interface ShellScript {
@@ -141,7 +150,7 @@ export function parseShell(src: string): ShellScript | null {
   /** Where an unquoted `{` stands that can begin an option or be part of one (`{-o,x}`, `--{output,x}`). */
   let brace = -1;
   let pending: string | null = null;
-  const heredocs: { delim: string; strip: boolean; expand: boolean }[] = [];
+  const heredocs: { redirect: Redirect; strip: boolean; expand: boolean }[] = [];
 
   const endWord = () => {
     if (!started) return;
@@ -151,9 +160,9 @@ export function parseShell(src: string): ShellScript | null {
     }
     const w: ShellWord = { value: cur, dynamic: dyn, quoted, ...(expansions.length ? { expansions } : {}) };
     if (pending) {
-      redirects.push({ op: pending, target: w });
-      if (pending === '<<' || pending === '<<-')
-        heredocs.push({ delim: cur, strip: pending === '<<-', expand: !quoted });
+      const redirect: Redirect = { op: pending, target: w };
+      redirects.push(redirect);
+      if (pending === '<<' || pending === '<<-') heredocs.push({ redirect, strip: pending === '<<-', expand: !quoted });
       pending = null;
     } else words.push(w);
     cur = '';
@@ -243,17 +252,21 @@ export function parseShell(src: string): ShellScript | null {
       // Here-document bodies follow the line that opened them.
       for (const h of heredocs.splice(0)) {
         let found = false;
+        let body = '';
         while (i < src.length) {
           const nl = src.indexOf('\n', i);
           const line = src.slice(i, nl < 0 ? src.length : nl);
           i = nl < 0 ? src.length : nl + 1;
-          if ((h.strip ? line.replace(/^\t+/, '') : line) === h.delim) {
+          const text = h.strip ? line.replace(/^\t+/, '') : line;
+          if (text === h.redirect.target.value) {
             found = true;
             break;
           }
           if (h.expand && !bodySubstitutions(line, subs)) return null;
+          body += `${text}\n`;
         }
         if (!found) return null;
+        h.redirect.body = h.expand ? body.replace(/\\([$`\\\n])/g, (_, ch: string) => (ch === '\n' ? '' : ch)) : body;
       }
     } else if (c === '#' && !started) {
       while (i < src.length && src[i] !== '\n') i++;
@@ -262,7 +275,9 @@ export function parseShell(src: string): ShellScript | null {
       pending = src[i + 2] === '>' ? '>>' : '>';
       i += pending.length + 1;
     } else if (c === ';' || c === '&' || c === '|' || c === '(' || c === ')') {
+      const before = commands.length;
       if (!endCommand()) return null;
+      if (c === '|' && src[i + 1] !== '|' && commands.length > before) commands.at(-1)!.piped = true;
       i++;
     } else if ((c === '<' || c === '>') && src[i + 1] === '(') {
       // Process substitution: a file name whose content another command produces.
