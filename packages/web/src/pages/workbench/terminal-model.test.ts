@@ -8,6 +8,7 @@ import {
   resizeFrame,
   shortContainer,
   shortTabLabel,
+  targetHint,
   tabLabel,
   withCtrl,
 } from './terminal-model.js';
@@ -85,5 +86,19 @@ describe('chosenTarget: the entry the New terminal form opens (VM-2668)', () => 
       selected: null,
       gone: '“Run 1 · dev · read-only” is not available any more.',
     });
+  });
+});
+
+describe('targetHint: one line on the chosen target (VM-2769)', () => {
+  it('a workspace says what happens to the changes, as the project has it', () => {
+    expect(targetHint({ kind: 'workspace' }, { merge: 'auto' })).toContain('merged when you close it');
+    expect(targetHint({ kind: 'workspace' }, { merge: 'manual' })).toContain('merging it is up to you');
+    expect(targetHint({ kind: 'workspace' })).not.toContain('merg');
+  });
+  it('a run is read-only until it is taken over; a node shell is audited', () => {
+    expect(targetHint({ kind: 'run' })).toContain('Read-only');
+    expect(targetHint({ kind: 'run' }, { takenOver: true })).not.toContain('Read-only');
+    expect(targetHint({ kind: 'node' })).toContain('recorded in Activity');
+    expect(targetHint({ kind: 'container' })).toContain('container');
   });
 });

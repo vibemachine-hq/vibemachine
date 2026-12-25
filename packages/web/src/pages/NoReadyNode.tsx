@@ -39,9 +39,26 @@ export function noReadyNodeAction(
   };
 }
 
-export function NoReadyNode({ children }: { children: ReactNode }) {
+/** `plain`: only the lines, for inside another box (the empty Browser, VM-2769); nodes that are down speak for themselves. */
+export function NoReadyNode({ children, plain = false }: { children: ReactNode; plain?: boolean }) {
   const nodes = useNodeList();
   const action = noReadyNodeAction(nodes.data);
+  if (plain) {
+    return (
+      <div data-testid="no-ready-node">
+        {action.kind === 'add' ? (
+          <p>
+            {children}{' '}
+            <Link to="/nodes" className="text-blue hover:underline">
+              Add node
+            </Link>
+          </p>
+        ) : (
+          <DownNodes nodes={action.nodes} />
+        )}
+      </div>
+    );
+  }
   return (
     <div
       data-testid="no-ready-node"
@@ -60,17 +77,23 @@ export function NoReadyNode({ children }: { children: ReactNode }) {
             </>
           ) : null}
         </p>
-        {action.kind === 'open'
-          ? action.nodes.map((n) => (
-              <p key={n.id} className="mt-0.5 break-words">
-                {`${n.text} — `}
-                <Link to={`/nodes/${n.id}`} className="whitespace-nowrap text-blue hover:underline">
-                  Open node
-                </Link>
-              </p>
-            ))
-          : null}
+        {action.kind === 'open' ? <DownNodes nodes={action.nodes} /> : null}
       </div>
     </div>
+  );
+}
+
+function DownNodes({ nodes }: { nodes: readonly DownNode[] }) {
+  return (
+    <>
+      {nodes.map((n) => (
+        <p key={n.id} className="mt-0.5 break-words">
+          {`${n.text} — `}
+          <Link to={`/nodes/${n.id}`} className="whitespace-nowrap text-blue hover:underline">
+            Open node
+          </Link>
+        </p>
+      ))}
+    </>
   );
 }

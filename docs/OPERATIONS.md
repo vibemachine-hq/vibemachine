@@ -164,6 +164,19 @@ fix, so they follow this procedure (task VM-858):
 Old tables and settings are not dropped in the release that migrates them, so the previous version also works on the
 restored backup.
 
+## Terminals
+
+A project's Workbench opens shells in the browser. They keep running on their node when you leave the page.
+
+- **Workspace**: a fresh checkout on a branch of its own, in the project's run image with its tools and secrets. When
+  it ends, leftover changes are committed and the branch is merged; with the project setting `terminal.merge: manual`
+  it is only pushed.
+- **Run**: the container of a live run, read-only until you take the run over.
+- **Container**: a running container of the project.
+- **Node shell**: a shell on the node's host.
+
+Opening and closing a terminal is recorded in Activity.
+
 ## Troubleshooting
 
 Start with the self-test: `docker exec vibem-master-1 vibem doctor` (Settings › Diagnostics in the UI). Each failing

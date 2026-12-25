@@ -427,6 +427,7 @@ palette still jumps to Activity, Jobs and History by name.
   browser), node + memory line, "Pop out beside run"; `BrowserFrame` with the agent-activity banner and **Take
   control** (becomes **Hand back** while the owner drives); the agent's target element is outlined in orange with an
   "agent" tag in the live view.
+  Without a session one box: *Open browser* once a node is ready, else the node that is down with Open node (VM-2769).
   *Implemented (task 166, VM-2809):* one bar: "Agent activity" (live runs of the project that may use the browser) or
   "You are driving", the node's name (browser, memory, profile, idle timeout and screencast behind an info icon), Take
   control / Hand back, Full screen (a phone shows the page at its real size there; a tap on the page opens it),
@@ -449,7 +450,8 @@ palette still jumps to Activity, Jobs and History by name.
   banner for runs not taken over, search (Ctrl+Shift+F), copy (Ctrl+Shift+C), status bar (container, cols×rows,
   connection pill, in the dark theme's tones in both themes); the terminal fills the room left in the window. The "New
   terminal" card shows while no terminal is open, then it is a dialog behind "+ New terminal" beside the tabs
-  (VM-2809); it offers live runs and the project's running containers (workspace and node kinds come
+  (VM-2809); one line under *Where* explains only the chosen target, the button follows the fields and a missing node is
+  said under it (VM-2769); it offers live runs and the project's running containers (workspace and node kinds come
   with tasks 481/482). Run page and container rows link here with the target preselected.
 - **Terminal phone** (`TerminalPhone`): back + title + connection pill, session chips, terminal, `ExtraKeyRow`,
   system keyboard area.
