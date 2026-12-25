@@ -214,6 +214,16 @@ describe('vibem ci (VM-1470)', () => {
     expect(late.code).toBe(1);
     expect(late.err).toMatch(/still in_progress after 60s/);
     expect((await run(m.owner, ['ci', 'wait', '99'])).err).toMatch(/CI run 99 not found/);
+
+    // Running it again is a write too (VM-3073).
+    expect((await run(runToken, ['ci', 'rerun', '7'])).code).toBe(1);
+    expect(git.reruns).toEqual([]);
+    const again = await run(m.owner, ['ci', 'rerun', '7', '--failed']);
+    expect(again, again.err).toMatchObject({ code: 0 });
+    expect(again.out).toBe(
+      'running the failed jobs of CI run 7 again: vibem ci wait 7\nurl: https://forge.example.com/acme/shop-app/actions/runs/7',
+    );
+    expect(git.reruns).toEqual([{ repo: 'shop-app', id: '7', failed: true }]);
   });
 
   it('ci logs: the newest run with a matching job, its highlights and tail (VM-1382)', async () => {

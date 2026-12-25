@@ -1362,6 +1362,161 @@ describe('GitHubProvider (VM-16)', () => {
       expect(await gh.commitChecks('app', 'nope')).toBeNull();
     });
 
+    describe('check_ci counts each check by the newest run of its workflow (VM-3073)', () => {
+      type Job = [name: string, conclusion: string | null, started?: string];
+      type Run = { id: number; at: string; jobs: Job[]; [k: string]: unknown };
+      const time = (hhmm: string) => `2026-12-25T${hhmm}:00Z`;
+      /** The commit's workflow runs, `at` their creation; `runsStatus` is what listing them answers. */
+      const github = (runs: Run[], runsStatus = 200) => {
+        const s = scripted({
+          ...me,
+          'GET /repos/octo/app/commits/main': () => [200, { sha: MAIN }],
+          [`GET /repos/octo/app/commits/${MAIN}/status`]: () => [200, { statuses: [], total_count: 0 }],
+          [`GET /repos/octo/app/commits/${MAIN}/check-runs`]: () => {
+            const check_runs = runs.flatMap((r) =>
+              r.jobs.map(([name, conclusion, started]) => ({
+                name,
+                status: conclusion ? 'completed' : 'in_progress',
+                conclusion,
+                started_at: time(started ?? r.at),
+                check_suite: { id: r.id * 10 },
+              })),
+            );
+            return [200, { check_runs, total_count: check_runs.length }];
+          },
+          'GET /repos/octo/app/actions/runs': () => [
+            runsStatus,
+            {
+              message: 'Resource not accessible by integration',
+              workflow_runs: runs.map(({ jobs, at, ...r }) => ({
+                workflow_id: 1,
+                name: 'CI',
+                check_suite_id: r.id * 10,
+                status: jobs.some((j) => j[1] === null) ? 'in_progress' : 'completed',
+                created_at: time(at),
+                run_started_at: time(at),
+                run_attempt: 1,
+                ...r,
+              })),
+            },
+          ],
+        });
+        const git = provider(s.fetchFn);
+        const target = new GitTarget({
+          resolve: async () => ({ integration: 'github', repo: 'app', label: 'workspace', git, scrub: (x) => x }),
+        });
+        const step = { name: 'ci', target: { git: { action: 'check_ci', ref: 'main' } } } as unknown as PipelineStep;
+        return { ...s, target, step };
+      };
+      /** The verdict of a real run, which the dry run (`vibem pipeline test`) must share: '' = green. */
+      const verdictOf = async (runs: Run[], runsStatus?: number) => {
+        const { target, step } = github(runs, runsStatus);
+        const real = await target.run(stepContext(step));
+        const [dry] = await target.dryRun(step, stepContext(step).pipeline);
+        expect(dry!.status).toBe(real.exit_code === 0 ? 'ok' : 'warn');
+        if (real.exit_code === 0) return '';
+        const why = real.error!.replace(/^.*not green: /, '');
+        expect(dry!.detail).toContain(why);
+        return why;
+      };
+      const red: Run = {
+        id: 1,
+        at: '10:00',
+        event: 'push',
+        jobs: [
+          ['macOS', 'cancelled'],
+          ['Gate', 'failure', '10:20'],
+        ],
+      };
+      const green = (at: string, extra: Partial<Run> = {}): Run => ({
+        id: 2,
+        at,
+        event: 'workflow_dispatch',
+        jobs: [
+          ['macOS', 'success'],
+          ['Gate', 'success'],
+        ],
+        ...extra,
+      });
+
+      it('an old cancelled and failed run, a newer green one: green, also when they overlapped', async () => {
+        expect(await verdictOf([green('11:00'), red])).toBe('');
+        expect(await verdictOf([green('10:05'), red])).toBe('');
+      });
+
+      it('an old green run, a newer red or running one: not green', async () => {
+        expect(await verdictOf([green('09:00'), red])).toMatch(/failing: Gate.*macOS/);
+        const running = { ...red, jobs: [['macOS', null]] as Job[] };
+        expect(await verdictOf([green('09:00'), running])).toMatch(/still running: macOS/);
+        // Between two jobs no check of the running run is open.
+        const between = { ...red, status: 'in_progress', jobs: [['macOS', 'success']] as Job[] };
+        expect(await verdictOf([green('09:00'), between])).toMatch(/still running: CI/);
+      });
+
+      it('a failure stays when the newer run lacks the check, skipped it, still runs or is of another workflow', async () => {
+        const only = (...jobs: Job[]) => green('11:00', { jobs });
+        expect(await verdictOf([only(['macOS', 'success']), red])).toBe('failing: Gate');
+        expect(await verdictOf([only(['macOS', 'success'], ['Gate', 'skipped']), red])).toBe('failing: Gate');
+        expect(await verdictOf([green('11:00', { status: 'in_progress' }), red])).toMatch(/failing: Gate/);
+        expect(await verdictOf([green('11:00', { workflow_id: 2 }), red])).toMatch(/failing: Gate/);
+      });
+
+      it('after "Re-run failed jobs" of the old run a result it kept does not replace a newer failure', async () => {
+        const rerun = (jobs: Job[]): Run => ({
+          id: 1,
+          at: '10:00',
+          run_attempt: 2,
+          run_started_at: time('12:00'),
+          jobs,
+        });
+        const other = green('11:00', {
+          jobs: [
+            ['macOS', 'failure'],
+            ['Gate', 'failure'],
+          ],
+        });
+        const kept = rerun([
+          ['macOS', 'success', '10:00'],
+          ['Gate', 'success', '12:05'],
+        ]);
+        expect(await verdictOf([other, kept])).toBe('failing: macOS');
+        const all = rerun([
+          ['macOS', 'success', '12:00'],
+          ['Gate', 'success', '12:05'],
+        ]);
+        expect(await verdictOf([other, all])).toBe('');
+      });
+
+      it('without Actions read access every check counts; one run needs no list of runs', async () => {
+        expect(await verdictOf([green('11:00'), red], 403)).toMatch(/failing: Gate/);
+        const one = github([green('11:00')]);
+        expect(await one.target.run(stepContext(one.step))).toMatchObject({ exit_code: 0 });
+        expect(one.calls.some((c) => c.path.includes('/actions/runs'))).toBe(false);
+      });
+    });
+
+    it('rerunWorkflow: all or the failed jobs; a missing right and a refusal told apart (VM-3073)', async () => {
+      let answer: [number, unknown?] = [201, {}];
+      const s = scripted({
+        ...me,
+        'POST /repos/octo/app/actions/runs/7/rerun': () => answer,
+        'POST /repos/octo/app/actions/runs/7/rerun-failed-jobs': () => answer,
+        'GET /repos/octo/app/actions/runs/7': () => [200, { id: 7, status: 'queued', run_attempt: 2 }],
+      });
+      const gh = provider(s.fetchFn);
+      expect(await gh.rerunWorkflow('app', '7')).toMatchObject({ id: '7', status: 'queued', attempt: 2 });
+      await gh.rerunWorkflow('app', '7', { failed: true });
+      expect(s.calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([
+        '/repos/octo/app/actions/runs/7/rerun',
+        '/repos/octo/app/actions/runs/7/rerun-failed-jobs',
+      ]);
+      answer = [403, { message: 'Resource not accessible by integration' }];
+      await expect(gh.rerunWorkflow('app', '7')).rejects.toThrow("'Actions: Read and write'");
+      answer = [403, { message: 'This workflow is already running' }];
+      await expect(gh.rerunWorkflow('app', '7')).rejects.toThrow('already running');
+      await expect(gh.rerunWorkflow('app', '8')).rejects.toThrow('CI run 8 not found');
+    });
+
     describe('commitChecks answers every check or fails: none reported counts as green (VM-2463)', () => {
       type Answer = [number, unknown];
       const runsOf = (n: number, last = 'success') =>

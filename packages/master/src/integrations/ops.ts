@@ -406,6 +406,27 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       },
     },
     {
+      name: 'ci.rerun',
+      kind: 'git',
+      summary: 'Run a completed CI workflow run again: all its jobs, or only the failed ones',
+      write: true,
+      target: 'repo',
+      args: [
+        repoArg,
+        { name: 'id', type: 'string', required: true, description: "the host's run id" },
+        {
+          name: 'failed',
+          type: 'boolean',
+          required: false,
+          description: 'only the failed jobs and those that depend on them',
+        },
+      ],
+      has: (g) => !!g.rerunWorkflow,
+      run: async (cfg, args, t) => ({
+        run: await git(cfg).rerunWorkflow!(repo(t), String(args.id), { failed: args.failed === true }),
+      }),
+    },
+    {
       name: 'pr.comment',
       kind: 'git',
       summary: 'Comment on a pull request',

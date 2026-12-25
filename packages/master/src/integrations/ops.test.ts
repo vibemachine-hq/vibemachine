@@ -95,6 +95,7 @@ describe('git ops through a migrated git integration (VM-821)', () => {
       ['ci.checks', true],
       ['repo.rulesets', true],
       ['ci.dispatch', false],
+      ['ci.rerun', false],
       ['pr.comment', false],
       ['issue.comment', false],
     ]);

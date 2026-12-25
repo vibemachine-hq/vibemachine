@@ -7348,3 +7348,12 @@ A run that already runs goes on to its end in the trash (VM-2423), with retries 
 Restore and then Cancel stopped it. `POST /pipeline-runs/:id/cancel` is now one of the few writes the trash allows, and the
 run's page keeps its Cancel button. The move to the trash is still not refused for a live pipeline run: a deploy may finish.
 `POST /jobs/:id/cancel` stays refused there, because it would also stop a purge half-way.
+
+### 2026-12-25 — `check_ci` counts each check by the newest run of its workflow (agent decision, VM-3073)
+
+GitHub's `filter=latest` is per check suite, so a second run of a workflow on the same commit added its checks to those
+of the first, and a cancelled job blocked a release that a green run by hand had already answered. The workflow runs of
+the commit now say which result is newer. It stays strict where it could hide a failure (VM-2463): only a completed run
+replaces an older result, a skipped check replaces nothing, and after "Re-run failed jobs" a kept result whose attempt is
+unknown does not count as newer. Without Actions read access every check counts, as before. `check_ci` with a named
+`check` keeps its own rule (VM-1563).
