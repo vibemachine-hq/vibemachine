@@ -1421,39 +1421,21 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
   const w = watch(page);
   await step(
     page,
-    'node resources: allocatable edits round-trip; the GPU expose switch changes schedulability (VM-19)',
+    'node resources: the table links to Settings; the GPU expose switch changes schedulability (VM-19, VM-2799)',
     async () => {
       const nodes = await api<{ items: Item[] }>(page, '/nodes');
       const id = nodes.items[0]!.id;
       await page.goto(`${base()}/nodes/${id}/resources`);
       await settle(page);
-      const cpu = page.getByLabel('CPU allocatable (CPU)');
-      await cpu.fill('abc');
-      await expect(page.getByTestId('resources-save-bar')).toContainText('abc is not a number');
-      await expect(page.getByRole('button', { name: 'Save 1' })).toBeDisabled();
-      await check(page, w, info, 'node-resources-invalid');
-      await cpu.fill('1.5');
-      await page.getByLabel('Memory per-run max (MB)').fill('3072');
-      await expect(page.getByTestId('resources-save-bar')).toContainText('2 changes');
-      await check(page, w, info, 'node-resources-edited');
-      await page.getByRole('button', { name: 'Save 2' }).click();
-      await expect(page.getByTestId('resources-save-bar')).toHaveCount(0);
-      let after = await api<{
-        resources: { allocatable?: { cpus?: number }; limits_per_run_max?: { memory_mb?: number } };
-        effective_resources: { allocatable: { cpus: number } };
-      }>(page, `/nodes/${id}`);
-      expect(after.resources.allocatable?.cpus).toBe(1.5);
-      expect(after.resources.limits_per_run_max?.memory_mb).toBe(3072);
-      expect(after.effective_resources.allocatable.cpus).toBe(1.5);
-      await expect(cpu).toHaveValue('1.5');
-      // Empty = back to the detected default.
-      await cpu.fill('');
-      await page.getByLabel('Memory per-run max (MB)').fill('');
-      await page.getByRole('button', { name: 'Save 2' }).click();
-      await expect(page.getByTestId('resources-save-bar')).toHaveCount(0);
-      after = await api(page, `/nodes/${id}`);
-      expect(after.resources.allocatable?.cpus).toBeUndefined();
-      expect(after.resources.limits_per_run_max?.memory_mb).toBeUndefined();
+      // The numbers are text; they are changed on the Settings tab only (VM-2799).
+      const table = page.getByRole('table', { name: 'Resources' });
+      await expect(table).toContainText('7.9');
+      await expect(table.getByRole('textbox')).toHaveCount(0);
+      expect(await table.evaluate((e) => e.scrollWidth <= e.parentElement!.clientWidth + 1)).toBe(true);
+      await page.getByRole('link', { name: 'Edit in Settings' }).click();
+      await expect(page).toHaveURL(/\/settings\?section=capacity$/);
+      await expect(page.locator('[data-key="allocatable.cpus"]')).toBeVisible();
+      await page.goBack();
 
       // GPUs: the seeded GPU is not exposed; exposing it moves it on to the next blocker (no nvidia runtime here).
       const gpus = page.getByRole('list', { name: 'GPUs' });

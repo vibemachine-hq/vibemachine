@@ -218,7 +218,7 @@ export function NodeSettingsCard({
   const [editing, setEditing] = useState<NodeSettingMeta | null>(null);
   const [resetting, setResetting] = useState<NodeSettingSection | null>(null);
   /** Staged row edits: key → the control's text, null = back to the default. */
-  const [drafts, setDrafts, savedDrafts] = useNodeDrafts('settings', n.id);
+  const [drafts, setDrafts, savedDrafts] = useNodeDrafts(n.id);
   const patch = useMutation({
     mutationFn: (body: NodePatch) =>
       api.ops.patchNode({ params: { id: n.id }, body }, { ifVersion: n.version }) as Promise<Node>,

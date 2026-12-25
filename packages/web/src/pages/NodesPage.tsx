@@ -17,8 +17,6 @@ import {
   MAX_SHARED_RUNS_LIMIT,
   nodeDockerState,
   nodeOfferedRuntimes,
-  nodeSettingIssue,
-  reserveExplanation,
   TEST_NODE_LABEL,
   TEST_NODE_RUN_LABEL,
 } from '@vibem/shared';
@@ -75,8 +73,8 @@ import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeLogsCard } from './NodeLogsCard.js';
 import { NodeHistoryCard } from './NodeHistoryCard.js';
-import { FREE_DISK_PARAM, FreeDiskDialog, freeDiskBlocked, freeDiskHref } from './NodeFreeDisk.js';
-import { draftsOf, useNodeDrafts } from './node-drafts.js';
+import { freeDiskBlocked, freeDiskHref } from './NodeFreeDisk.js';
+import { ResourcesCard } from './NodeResourcesCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodePackagesCard, UpdateAllPackagesButton } from './NodePackagesCard.js';
 import { NodeToolsTab } from './tools/NodeToolsTab.js';
@@ -170,20 +168,20 @@ export type StackRow = {
 };
 
 /**
- * How placement counts the node's run memory (VM-1311), under the Memory row: `Placement counts 2048 MB of 12288 MB
- * reserved · used mode: peak 864 MB + 30 %`; null without active runs or from older masters.
+ * How placement counts the node's run memory (VM-1311), under the Memory row: `Placement counts 2.0 GB of 12.0 GB
+ * reserved · used mode: peak 0.8 GB + 30 %`; null without active runs or from older masters.
  */
 export function memoryCountedText(node: Pick<Node, 'runs_resources'>): string | null {
   const m = node.runs_resources?.memory;
   if (!m || node.runs_resources?.active_runs === 0) return null;
-  const mb = (v: number) => `${Math.round(v)} MB`;
+  const gb = (v: number) => `${(v / 1024).toFixed(1)} GB`;
   const how =
     m.mode === 'used'
-      ? `used mode${m.used_mb !== null ? `: peak ${mb(m.used_mb)} + ${m.headroom_pct ?? 0} %` : ''}`
+      ? `used mode${m.used_mb !== null ? `: peak ${gb(m.used_mb)} + ${m.headroom_pct ?? 0} %` : ''}`
       : m.fallback
         ? `reserved mode for now: ${m.fallback}`
         : 'reserved mode';
-  return `Placement counts ${mb(m.counted_mb)} of ${mb(m.reserved_mb)} reserved · ${how}`;
+  return `Placement counts ${gb(m.counted_mb)} of ${gb(m.reserved_mb)} reserved · ${how}`;
 }
 
 /**
@@ -805,16 +803,11 @@ function NodeDetail() {
       {tab === 'overview' ? (
         <OverviewTab node={n} />
       ) : tab === 'resources' ? (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-          <div className="flex min-w-0 flex-col gap-4">
-            <Warnings node={n} />
-            <ResourcesCard key={n.id} node={n} />
-            <NodeHistoryCard node={n} />
-            <GpusCard node={n} />
-          </div>
-          <div className="flex min-w-0 flex-col gap-4">
-            <DiskCard node={n} />
-          </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <Warnings node={n} />
+          <ResourcesCard key={n.id} node={n} />
+          <NodeHistoryCard node={n} />
+          <GpusCard node={n} />
         </div>
       ) : tab === 'runs' ? (
         <RunsCard node={n} />
@@ -1738,233 +1731,6 @@ function RemoveNode({
   );
 }
 
-function ResourceStack({ row }: { row: StackRow }) {
-  const scale = Math.max(row.total ?? 0, row.allocatable ?? 0, row.requested ?? 0, row.used ?? 0);
-  const at = (v: number | null) => (v === null || scale <= 0 ? null : Math.min(100, (v / scale) * 100));
-  const alloc = at(row.allocatable);
-  const req = at(row.requested);
-  const used = at(row.used);
-  return (
-    <div
-      className="relative h-3 overflow-hidden rounded bg-s3"
-      role="img"
-      aria-label={`${row.label}: requested ${amount(row.key, row.requested)} of ${amount(row.key, row.allocatable)} allocatable`}
-    >
-      {req !== null && (
-        <span
-          className="absolute inset-y-0 left-0"
-          style={{ width: `${req}%`, background: 'color-mix(in srgb, var(--ac) 45%, transparent)' }}
-        />
-      )}
-      {used !== null && (
-        <span className="absolute bottom-0 left-0 h-1.5" style={{ width: `${used}%`, background: 'var(--teal)' }} />
-      )}
-      {alloc !== null && (
-        <span
-          className="absolute inset-y-0 border-r-2 border-dashed border-tx2"
-          style={{ left: 0, width: `${alloc}%` }}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Columns of the Resources table whose cells are node settings (DESIGN `NodeResources`: editable cells). */
-export type EditableColumn = 'reserve' | 'allocatable' | 'per_run_max';
-
-const ROW_SETTING: Record<StackRow['key'], string> = {
-  cpus: 'cpus',
-  memory: 'memory_mb',
-  disk: 'disk_gb',
-  pids: 'pids',
-};
-
-/** The node setting behind a Resources cell (`allocatable.memory_mb`), or null when it is not editable. */
-export function resourceCellKey(col: EditableColumn, row: StackRow['key']): string | null {
-  if (row === 'pids' && col !== 'allocatable') return null;
-  return `${col}.${ROW_SETTING[row]}`;
-}
-
-/** The unit a cell is edited in (the catalog's: memory in MB, disk in GB). */
-export function resourceCellUnit(row: StackRow['key']): string {
-  return row === 'cpus' ? 'CPU' : row === 'memory' ? 'MB' : row === 'disk' ? 'GB' : '';
-}
-
-/** What the owner stored for a cell (undefined = the default/detected value applies). */
-export function storedResourceValue(resources: Node['resources'], key: string): number | undefined {
-  const [col, k] = key.split('.') as [EditableColumn, string];
-  const section = col === 'per_run_max' ? resources.limits_per_run_max : resources[col];
-  return (section as Record<string, number | undefined> | undefined)?.[k];
-}
-
-/** A cell's text → the setting value (empty = back to the default), or the problem. */
-export function parseResourceCell(key: string, text: string): { value: number | null } | { error: string } {
-  const t = text.trim();
-  if (t === '') return { value: null };
-  const v = Number(t);
-  if (!Number.isFinite(v)) return { error: `${t} is not a number` };
-  const problem = nodeSettingIssue(key, v);
-  return problem ? { error: problem } : { value: v };
-}
-
-function ResourcesCard({ node }: { node: Node }) {
-  const qc = useQueryClient();
-  const rows = resourceRows(node);
-  // The live "used" share of an unreachable node is an old heartbeat: greyed like the meters (task 342).
-  const stale = nodeState(node) === 'unreachable';
-  /** Staged cell edits: setting key → text. */
-  const [drafts, setDrafts, savedDrafts] = useNodeDrafts('resources', node.id);
-  const save = useMutation({
-    mutationFn: (settings: Record<string, number | null>) =>
-      api.ops.patchNode({ params: { id: node.id }, body: { settings } }, { ifVersion: node.version }) as Promise<Node>,
-    onMutate: (settings) => draftsOf(drafts, Object.keys(settings)),
-    onSuccess: (updated, _settings, sent) => {
-      savedDrafts(sent);
-      qc.setQueryData(NODES_KEYS.detail(node.id), updated);
-      void qc.invalidateQueries({ queryKey: ['nodes'] });
-    },
-    onError: () => void qc.invalidateQueries({ queryKey: ['nodes'] }),
-  });
-  const cols: [string, (r: StackRow) => number | null, EditableColumn?][] = [
-    ['Total', (r) => r.total],
-    ['Reserve', (r) => r.reserve, 'reserve'],
-    ['Allocatable', (r) => r.allocatable, 'allocatable'],
-    ['Requested', (r) => r.requested],
-    ['Used', (r) => r.used],
-    ['Per-run max', (r) => r.perRunMax, 'per_run_max'],
-  ];
-  const parsed = Object.entries(drafts).map(([k, t]) => [k, parseResourceCell(k, t ?? '')] as const);
-  const invalid = parsed.some(([, p]) => 'error' in p);
-  const saveAll = () => {
-    if (invalid || parsed.length === 0) return;
-    save.mutate(Object.fromEntries(parsed.map(([k, p]) => [k, (p as { value: number | null }).value])));
-  };
-  const setDraft = (key: string, text: string, initial: string) =>
-    setDrafts((d) => {
-      const next = { ...d };
-      if (text === initial) delete next[key];
-      else next[key] = text;
-      return next;
-    });
-  const saveError =
-    save.error instanceof ApiError && save.error.code === 'version_conflict'
-      ? 'The node changed meanwhile — reloaded, try again.'
-      : save.error
-        ? errorMessage(save.error)
-        : null;
-  return (
-    <Card>
-      <CardHeader
-        title="Resources"
-        right={
-          <span className="flex flex-wrap gap-x-2 max-md:hidden">
-            <span style={{ color: 'var(--ac)' }}>■ requested</span>
-            <span style={{ color: 'var(--teal)' }}>■ used</span>
-            <span>┊ allocatable</span>
-          </span>
-        }
-      />
-      <ul className="divide-y divide-bd">
-        {rows.map((r) => (
-          <li key={r.key} className="px-4 py-2.5">
-            <div className="mb-1.5 flex items-center gap-2 text-[13px]">
-              <span className="font-[650]">{r.label}</span>
-              {r.key === 'disk' && !node.effective_resources.disk.accepting_runs && <Pill tone="red">no new runs</Pill>}
-            </div>
-            <div className={stale ? 'opacity-60 grayscale' : undefined} title={stale ? 'last heartbeat' : undefined}>
-              <ResourceStack row={r} />
-            </div>
-            <dl className="mt-1.5 grid grid-cols-6 gap-2 text-[12px] max-md:grid-cols-3">
-              {cols.map(([label, get, col]) => {
-                const key = col ? resourceCellKey(col, r.key) : null;
-                if (!key) {
-                  return (
-                    <div key={label} className="min-w-0">
-                      <dt className="truncate text-tx3">{label}</dt>
-                      <dd className="truncate font-mono text-tx2">{amount(r.key, get(r))}</dd>
-                    </div>
-                  );
-                }
-                const stored = storedResourceValue(node.resources, key);
-                const initial = stored === undefined ? '' : String(stored);
-                const text = drafts[key] ?? initial;
-                const changed = drafts[key] !== undefined;
-                const p = changed ? parseResourceCell(key, text) : null;
-                const error = p && 'error' in p ? p.error : null;
-                const unit = resourceCellUnit(r.key);
-                const effective = get(r);
-                const id = `res-${key}`;
-                return (
-                  <div key={label} className="min-w-0">
-                    <dt className="truncate text-tx3">
-                      <label htmlFor={id}>{label}</label>
-                    </dt>
-                    <dd className="flex min-w-0 items-center gap-1">
-                      <input
-                        id={id}
-                        inputMode="decimal"
-                        value={text}
-                        onChange={(e) => setDraft(key, e.target.value, initial)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') saveAll();
-                        }}
-                        placeholder={effective === null ? '—' : String(Number(effective.toFixed(1)))}
-                        aria-label={`${r.label} ${label.toLowerCase()}${unit ? ` (${unit})` : ''}`}
-                        aria-invalid={error ? true : undefined}
-                        title={
-                          error ??
-                          (stored === undefined
-                            ? 'default — type a value to set it'
-                            : 'set on this node — empty = default')
-                        }
-                        className={`h-7 w-full min-w-0 rounded border bg-s1 px-1.5 font-mono text-[12px] text-tx placeholder:text-tx3 max-md:h-11 max-md:text-[16px] ${
-                          error ? 'border-red' : changed ? 'border-ac' : 'border-bd'
-                        }`}
-                      />
-                      {unit ? <span className="shrink-0 font-mono text-[11px] text-tx3">{unit}</span> : null}
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
-            {r.key === 'memory' && memoryCountedText(node) ? (
-              <p className="mt-1.5 text-[12px] break-words text-tx2" data-testid="memory-counted">
-                {memoryCountedText(node)}
-              </p>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-      {parsed.length > 0 || saveError ? (
-        <div
-          className="flex flex-wrap items-center gap-2 border-t border-bd px-4 py-2.5 text-[12px]"
-          data-testid="resources-save-bar"
-        >
-          <span className="min-w-0 flex-1 text-tx2">
-            {invalid
-              ? (parsed.find(([, p]) => 'error' in p)![1] as { error: string }).error
-              : parsed.length
-                ? `${plural(parsed.length, 'change')} — applies to placement and new runs. Empty = default.`
-                : null}
-            {saveError ? <span className="block text-red">{saveError}</span> : null}
-          </span>
-          {parsed.length ? (
-            <>
-              <Button onClick={() => setDrafts({})}>Discard</Button>
-              <Button kind="primary" disabled={invalid || save.isPending} onClick={saveAll}>
-                {`Save ${parsed.length}`}
-              </Button>
-            </>
-          ) : null}
-        </div>
-      ) : null}
-      <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3" data-testid="reserve-explanation">
-        Reserve: {reserveExplanation(node.resources)}
-      </p>
-    </Card>
-  );
-}
-
 /**
  * Why runs cannot get a GPU now (the master's pick, `nodes/devices.ts`), or null when it is schedulable. Only the
  * node-side reasons: the project filter and the run's VRAM/vendor ask are per run.
@@ -2038,7 +1804,7 @@ function GpusCard({ node }: { node: Node }) {
                   {d.gpu?.unavailable ? <div className="text-[12px] text-yellow">{d.gpu.unavailable}</div> : null}
                 </div>
                 <div
-                  className="flex flex-wrap items-center gap-x-4 gap-y-2 md:grid md:grid-cols-[auto_auto_minmax(10rem,1fr)_minmax(7rem,auto)]"
+                  className="flex flex-wrap items-center gap-x-4 gap-y-2 lg:grid lg:grid-cols-[auto_auto_minmax(14rem,1fr)_minmax(7rem,auto)]"
                   data-testid="gpu-controls"
                 >
                   <div className="flex items-center gap-1.5 text-[12px] text-tx2">
@@ -2055,10 +1821,11 @@ function GpusCard({ node }: { node: Node }) {
                     value={d.share}
                     options={['exclusive', 'shared'] as const}
                     labels={{ shared: `shared · max ${d.max_shared_runs ?? 1}` }}
+                    nowrap
                     saving={patch.isPending}
                     onChange={(share) => patch.mutate({ d, body: { share } })}
                   />
-                  <div className="min-w-0 max-md:w-full" title="VRAM in use (last heartbeat)">
+                  <div className="min-w-0 max-lg:w-full" title="VRAM in use (last heartbeat)">
                     <div className="relative h-2 overflow-hidden rounded bg-s3">
                       {vramPct !== null ? (
                         <span
@@ -2067,12 +1834,12 @@ function GpusCard({ node }: { node: Node }) {
                         />
                       ) : null}
                     </div>
-                    <span className="block truncate font-mono text-[11px] text-tx2">
+                    <span className="mt-1 block font-mono text-[11px] break-words text-tx2">
                       {gpuUsageText(use)?.replace(/^in use /, '') ??
                         (vramTotal ? `— / ${mb(vramTotal)} VRAM` : 'no usage reported')}
                     </span>
                   </div>
-                  <div className="min-w-0 font-mono text-[12px] text-tx2 max-md:w-full md:text-right">
+                  <div className="min-w-0 font-mono text-[12px] text-tx2 max-lg:w-full lg:text-right">
                     {holders.length ? (
                       holders.map((id) => (
                         <span key={id} className="block truncate">
@@ -2218,82 +1985,6 @@ function LiveCard({ node: n }: { node: Node }) {
           <div className="text-[12px] text-yellow">Throttling reported: {hb?.throttling}</div>
         )}
       </div>
-    </Card>
-  );
-}
-
-function DiskCard({ node: n }: { node: Node }) {
-  const d = n.effective_resources.disk;
-  const u = n.last_heartbeat?.disk_usage;
-  const parts: [string, number | undefined][] = u
-    ? [
-        ['Images', u.images_mb],
-        ['Caches', u.caches_mb],
-        ['Workspaces', u.workspaces_mb],
-        ['Nix store', u.nix_mb],
-      ]
-    : [];
-  // In the URL (VM-2822): the disk problem and the self-test link straight to the dialog.
-  const [params, setParams] = useLiveSearchParams();
-  const setOpen = (open: boolean) =>
-    setParams(
-      (p) => {
-        const next = new URLSearchParams(p);
-        if (open) next.set(FREE_DISK_PARAM, 'disk');
-        else next.delete(FREE_DISK_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  const blocked = freeDiskBlocked(n, nodeState(n));
-  // Open stays open: a heartbeat that comes late must not take the result away.
-  const [opened, setOpened] = useState(false);
-  const wanted = params.get(FREE_DISK_PARAM) === 'disk';
-  const open = wanted && (opened || !blocked);
-  if (open !== opened) setOpened(open);
-  return (
-    <Card>
-      <CardHeader
-        title="Disk"
-        right={
-          d.pressure ? (
-            <Pill tone="yellow">GC pressure</Pill>
-          ) : d.below_floor ? (
-            <Pill tone="red">host disk low</Pill>
-          ) : null
-        }
-      />
-      <div className="flex flex-col gap-1.5 px-4 py-3">
-        <ResourceMeter
-          label="Budget"
-          tone={d.pressure ? 'ac' : 'teal'}
-          pct={d.used_pct}
-          value={`${mb(d.used_mb)} / ${mb(d.budget_mb)}`}
-        />
-        <div className="text-[12px] text-tx3">
-          Host free: <span className="font-mono">{d.host_free_pct !== null ? `${d.host_free_pct}%` : '–'}</span>
-          {u ? ` · measured ${ago(u.measured_at)}` : ''}
-        </div>
-        {parts.length > 0 && (
-          <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-            {parts
-              .filter(([, v]) => v !== undefined)
-              .map(([k, v]) => (
-                <div key={k} className="flex justify-between gap-2">
-                  <dt className="text-tx3">{k}</dt>
-                  <dd className="font-mono text-tx2">{mb(v)}</dd>
-                </div>
-              ))}
-          </dl>
-        )}
-        <div className="mt-2 flex flex-col items-start gap-1">
-          <Button disabled={blocked !== null} onClick={() => setOpen(true)}>
-            Free disk space…
-          </Button>
-          {blocked ? <p className="text-[12px] text-tx3">{blocked}</p> : null}
-        </div>
-      </div>
-      {open ? <FreeDiskDialog node={n} onClose={() => setOpen(false)} /> : null}
     </Card>
   );
 }

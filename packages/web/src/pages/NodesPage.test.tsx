@@ -19,9 +19,6 @@ import {
   gpuBlocker,
   gpuUsageOf,
   gpuUsageText,
-  parseResourceCell,
-  resourceCellKey,
-  storedResourceValue,
   isThrottled,
   labelsToList,
   listToLabels,
@@ -214,13 +211,13 @@ describe('nodes helpers', () => {
       measured: 4,
     } as const;
     expect(memoryCountedText(rr({ ...used, headroom_pct: 30 }))).toBe(
-      'Placement counts 2048 MB of 12288 MB reserved · used mode: peak 864 MB + 30 %',
+      'Placement counts 2.0 GB of 12.0 GB reserved · used mode: peak 0.8 GB + 30 %',
     );
     expect(
       memoryCountedText(
         rr({ ...used, mode: 'reserved', fallback: 'OOM kill of run R', counted_mb: 12288, headroom_pct: null }),
       ),
-    ).toBe('Placement counts 12288 MB of 12288 MB reserved · reserved mode for now: OOM kill of run R');
+    ).toBe('Placement counts 12.0 GB of 12.0 GB reserved · reserved mode for now: OOM kill of run R');
     expect(memoryCountedText(rr({ ...used, headroom_pct: 30 }, 0))).toBeNull();
     expect(memoryCountedText(rr(undefined))).toBeNull();
   });
@@ -365,7 +362,6 @@ describe('NodesPage (task 71)', () => {
 
     const res = at('/nodes/01N1/resources');
     expect(res).toContain('Allocatable');
-    expect(res).toContain('6.0 GB');
     expect(res).toContain('Per-run max');
     expect(res).toContain('Workspaces');
     expect(res).toMatch(/aria-current="page"[^>]*>Resources/);
@@ -677,31 +673,16 @@ describe('NodesPage (task 71)', () => {
     expect(cordonReasonText(null)).toBeNull();
   });
 
-  it('maps Resources cells to node settings and parses them (VM-19)', () => {
-    expect(resourceCellKey('allocatable', 'memory')).toBe('allocatable.memory_mb');
-    expect(resourceCellKey('reserve', 'disk')).toBe('reserve.disk_gb');
-    expect(resourceCellKey('per_run_max', 'cpus')).toBe('per_run_max.cpus');
-    expect(resourceCellKey('allocatable', 'pids')).toBe('allocatable.pids');
-    expect(resourceCellKey('reserve', 'pids')).toBeNull();
-    expect(resourceCellKey('per_run_max', 'pids')).toBeNull();
-    expect(storedResourceValue({ allocatable: { cpus: 3 } }, 'allocatable.cpus')).toBe(3);
-    expect(storedResourceValue({ limits_per_run_max: { memory_mb: 4096 } }, 'per_run_max.memory_mb')).toBe(4096);
-    expect(storedResourceValue({}, 'reserve.cpus')).toBeUndefined();
-    expect(parseResourceCell('allocatable.cpus', ' 2.5 ')).toEqual({ value: 2.5 });
-    expect(parseResourceCell('allocatable.cpus', '')).toEqual({ value: null });
-    expect(parseResourceCell('allocatable.cpus', 'abc')).toEqual({ error: 'abc is not a number' });
-    expect(parseResourceCell('allocatable.memory_mb', '12')).toHaveProperty('error');
-    expect(parseResourceCell('reserve.memory_mb', '1.5')).toHaveProperty('error');
-  });
-
-  it('renders editable resource cells and the GPU table with schedulability (VM-19)', () => {
+  it('renders the resource table as text and the GPU table with schedulability (VM-19, VM-2799)', () => {
     const n = node({ resources: { allocatable: { cpus: 3 } } });
     const html = render('/nodes/01N1/resources', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), n));
-    expect(html).toContain('aria-label="CPU allocatable (CPU)"');
-    expect(html).toContain('aria-label="Memory per-run max (MB)"');
-    expect(html).toContain('aria-label="PIDs allocatable"');
-    expect(html).not.toContain('aria-label="PIDs reserve');
-    expect(html).toMatch(/id="res-allocatable.cpus"[^>]*value="3"/);
+    // One place to edit them: the Settings tab.
+    expect(html).toContain('href="/nodes/01N1/settings?section=capacity"');
+    const table = html.slice(html.indexOf('<table'), html.indexOf('</table>'));
+    expect(table).not.toContain('<input');
+    expect(table).toMatch(/title="set on this node"[^>]*>(?:(?!<\/td>).)*3\.0<\/td>/);
+    expect(table).toContain('Free disk space…');
+    expect(html).toContain('Bold numbers are set on this node.');
     // GPU table: not exposed, an expose switch, share and the VRAM note.
     expect(html).toContain('aria-label="GPUs"');
     expect(html).toContain('0/1 schedulable');

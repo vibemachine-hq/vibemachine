@@ -383,8 +383,10 @@ palette still jumps to Activity, Jobs and History by name.
   project state (1024 px and wider). Phones keep search, kind select and ⋮ in one row.
 - **Settings › Repos & Git** (`Repos`, VM-1446, design VM-1426 artboard 08; was the Repos tab and Settings › Git;
   `?section=git` opens it): "Repositories n" with + Add repo, the git-provider line (URL, machine account, token
-  state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills; remote
-  (wrapping); "default → merge target · path"; "direct · n mirrors"; Edit, Remove (not on the workspace repo) and a
+  state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills
+  (`generic` only in the opened row); remote (wrapping); "default → merge target · path" (one branch when both are
+  equal, the path only when it differs from the name); "direct · n mirrors"; a list under 640 px stacks the row: name
+  and pills, the remote on one line (whole in the opened row), the branches (VM-2793); Edit, Remove (not on the workspace repo) and a
   chevron that opens the row in place (`?repo=<name>[,…]` opens rows from a link) with the run-branch pattern,
   credential, push rules (edited in the Edit dialog's "What runs may push", expert mode, with an example branch), the integration segmented `direct | pull request` with issue sync, and the mirrors; in expert mode a yellow
   note when a rule of the git provider refuses the merges of runs (VM-2839; every rule: "Branch rules at the provider" in
@@ -579,10 +581,12 @@ palette still jumps to Activity, Jobs and History by name.
   shows a second pill `cordoned` and Uncordon; a lost connection alone is not repeated by the Problems card and the
   self-test, VM-2786), cordoned (yellow, Drain…/Uncordon), provisioning (blue, link to the session).
 - **Node detail · Resources** (`NodeResources`): node header (arch/cores/RAM/GPU tag, runtimes, `run_user: root`
-  pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; table of
-  `ResourceStack` rows for CPU, Memory, Disk, PIDs with Total, Reserve, Allocatable, Requested, Used, Per-run max
-  (editable cells; a changed cell gets an orange border, Save shows the count); GPU table (`GpuRow`) with the VRAM
-  enforcement note; sessions on the node with requests / limits / used per resource. The Disk card's **Free disk
+  pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; a table (VM-2799)
+  with one row per resource (CPU, Memory, Disk, PIDs; its unit beside the name, a `ResourceStack` bar below it) and the
+  columns Total, Reserve, Allocatable, Requested, Used, Per-run max: right-aligned text, memory and disk in GB with one
+  decimal, bold when set on the node. Nothing is edited here: **Edit in Settings** opens the Settings tab. In a narrow
+  card each row is a block with its numbers three by three. Full width, history charts two side by side from 1024 px;
+  GPU table (`GpuRow`) with the VRAM enforcement note. The disk row lists what fills the disk, and its **Free disk
   space…** (VM-2822) opens a dialog that runs the dry run first: the items by step with sizes, then "Delete N items,
   about X"; expert mode can set the target size. The node's disk problem links to it (`?free=disk`) and the
   self-test's disk check opens it; a node that is not connected shows the button disabled with the reason.

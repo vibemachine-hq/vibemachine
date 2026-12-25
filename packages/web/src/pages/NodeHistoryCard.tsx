@@ -209,7 +209,13 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
       ) : h.samples.length === 0 ? (
         <Note>No heartbeats in this range yet: the history fills in while the node is connected.</Note>
       ) : (
-        <HistoryCharts key={range} history={h} range={range} metrics={[...METRICS, ...agentMetrics(h.samples)]} />
+        <HistoryCharts
+          key={range}
+          history={h}
+          range={range}
+          metrics={[...METRICS, ...agentMetrics(h.samples)]}
+          twoColumns
+        />
       )}
     </Card>
   );
@@ -239,10 +245,13 @@ export function HistoryCharts({
   history: h,
   range,
   metrics,
+  twoColumns = false,
 }: {
   history: { since: string; step_s: number; by: NodeHistoryResolution; samples: NodeHistorySample[] };
   range: HistoryRange;
   metrics: { key: HistoryMetric; label: string }[];
+  /** Two charts side by side from 1024 px on (the full-width node page, VM-2799). */
+  twoColumns?: boolean;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const step = h.step_s * 1000;
@@ -263,111 +272,113 @@ export function HistoryCharts({
         </span>
         <span className="shrink-0 text-tx3">{historyTime(h.since, range)} – now</span>
       </div>
-      {metrics.map((m) => {
-        const agent = m.key === 'heap' || m.key === 'agent' ? m.key : null;
-        const text = (s: NodeHistorySample) => (agent ? agentText(s, agent) : metricText(s, m.key));
-        const latest = [...h.samples]
-          .reverse()
-          .find((s) => (agent ? hasAgentValue(s, agent) : metricPct(s, m.key) !== null));
-        const paths = historyPaths(h.samples, m.key, from, to, step, W, H);
-        // The heap chart's second line (VM-726): the live heap after the last major GC.
-        const livePaths = m.key === 'heap' ? historyPaths(h.samples, 'heapLive', from, to, step, W, H) : [];
-        const value = shown ?? latest;
-        return (
-          <section key={m.key} aria-label={`${m.label} history`} className="flex min-w-0 flex-col gap-1">
-            {/* The value moves under the label when both do not fit (the agent's lines on a phone). */}
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12px]">
-              <span className="flex shrink-0 items-baseline gap-2">
-                <span className="font-medium text-tx">{m.label}</span>
-                {livePaths.length > 0 && (
-                  // Which line is which (VM-726): solid = in use, dashed = live after the last major GC.
-                  <span className="text-[11px] text-tx3" data-testid="history-heap-legend">
-                    <span aria-hidden="true" style={{ color: 'var(--blue)' }}>
-                      ━
-                    </span>{' '}
-                    in use{' '}
-                    <span aria-hidden="true" style={{ color: 'var(--teal)' }}>
-                      ┅
-                    </span>{' '}
-                    live
-                  </span>
-                )}
-              </span>
-              {/* The agent's values wrap rather than lose their end on a phone (VM-726: `… MB live · RSS …`). */}
-              <span
-                className={`min-w-0 font-mono text-tx2 ${agent ? 'break-words' : 'truncate'}`}
-                data-testid={`history-${m.key}`}
-              >
-                {value ? text(value) : '–'}
-              </span>
-            </div>
-            {/* The scale's top, above the plot: inside it a high line runs through it (VM-2790). */}
-            <span className="text-right font-mono text-[10px] leading-none text-tx3">100%</span>
-            <div
-              className="relative h-[72px] touch-none border-b border-bd"
-              role="img"
-              aria-label={`${m.label} use, ${range}: ${latest ? `latest ${text(latest)}` : 'no data'}`}
-              onPointerMove={onMove}
-              onPointerDown={onMove}
-            >
-              {/* Recessive grid: 50 % and 100 %. */}
-              <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-bd opacity-60" />
-              <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-bd opacity-60" />
-              <svg
-                viewBox={`0 0 ${W} ${H}`}
-                preserveAspectRatio="none"
-                className="absolute inset-0 h-full w-full overflow-visible"
-                aria-hidden="true"
-              >
-                {paths.map((d, i) => (
-                  <path
-                    key={i}
-                    d={d}
-                    fill="none"
-                    stroke="var(--blue)"
-                    strokeWidth={2}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ))}
-                {livePaths.map((d, i) => (
-                  <path
-                    key={`live-${i}`}
-                    d={d}
-                    data-testid="history-heap-live"
-                    fill="none"
-                    stroke="var(--teal)"
-                    strokeWidth={2}
-                    strokeDasharray="4 3"
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ))}
-              </svg>
-              {crossX !== null && (
-                <div
-                  className="pointer-events-none absolute inset-y-0 w-px bg-tx3"
-                  style={{ left: `${crossX}%` }}
-                  aria-hidden="true"
-                />
-              )}
-              {crossX !== null && shown && metricPct(shown, m.key) !== null && (
+      <div className={`grid min-w-0 gap-3 ${twoColumns ? 'lg:grid-cols-2 lg:items-end lg:gap-x-6' : ''}`}>
+        {metrics.map((m) => {
+          const agent = m.key === 'heap' || m.key === 'agent' ? m.key : null;
+          const text = (s: NodeHistorySample) => (agent ? agentText(s, agent) : metricText(s, m.key));
+          const latest = [...h.samples]
+            .reverse()
+            .find((s) => (agent ? hasAgentValue(s, agent) : metricPct(s, m.key) !== null));
+          const paths = historyPaths(h.samples, m.key, from, to, step, W, H);
+          // The heap chart's second line (VM-726): the live heap after the last major GC.
+          const livePaths = m.key === 'heap' ? historyPaths(h.samples, 'heapLive', from, to, step, W, H) : [];
+          const value = shown ?? latest;
+          return (
+            <section key={m.key} aria-label={`${m.label} history`} className="flex min-w-0 flex-col gap-1">
+              {/* The value moves under the label when both do not fit (the agent's lines on a phone). */}
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12px]">
+                <span className="flex shrink-0 items-baseline gap-2">
+                  <span className="font-medium text-tx">{m.label}</span>
+                  {livePaths.length > 0 && (
+                    // Which line is which (VM-726): solid = in use, dashed = live after the last major GC.
+                    <span className="text-[11px] text-tx3" data-testid="history-heap-legend">
+                      <span aria-hidden="true" style={{ color: 'var(--blue)' }}>
+                        ━
+                      </span>{' '}
+                      in use{' '}
+                      <span aria-hidden="true" style={{ color: 'var(--teal)' }}>
+                        ┅
+                      </span>{' '}
+                      live
+                    </span>
+                  )}
+                </span>
+                {/* The agent's values wrap rather than lose their end on a phone (VM-726: `… MB live · RSS …`). */}
                 <span
-                  className="pointer-events-none absolute size-2 -translate-x-1/2 translate-y-1/2 rounded-full border-2 border-s1"
-                  style={{
-                    left: `${crossX}%`,
-                    bottom: `${metricPct(shown, m.key)}%`,
-                    background: 'var(--blue)',
-                  }}
+                  className={`min-w-0 font-mono text-tx2 ${agent ? 'break-words' : 'truncate'}`}
+                  data-testid={`history-${m.key}`}
+                >
+                  {value ? text(value) : '–'}
+                </span>
+              </div>
+              {/* The scale's top, above the plot: inside it a high line runs through it (VM-2790). */}
+              <span className="text-right font-mono text-[10px] leading-none text-tx3">100%</span>
+              <div
+                className="relative h-[72px] touch-none border-b border-bd"
+                role="img"
+                aria-label={`${m.label} use, ${range}: ${latest ? `latest ${text(latest)}` : 'no data'}`}
+                onPointerMove={onMove}
+                onPointerDown={onMove}
+              >
+                {/* Recessive grid: 50 % and 100 %. */}
+                <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-bd opacity-60" />
+                <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-bd opacity-60" />
+                <svg
+                  viewBox={`0 0 ${W} ${H}`}
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 h-full w-full overflow-visible"
                   aria-hidden="true"
-                />
-              )}
-            </div>
-          </section>
-        );
-      })}
+                >
+                  {paths.map((d, i) => (
+                    <path
+                      key={i}
+                      d={d}
+                      fill="none"
+                      stroke="var(--blue)"
+                      strokeWidth={2}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+                  {livePaths.map((d, i) => (
+                    <path
+                      key={`live-${i}`}
+                      d={d}
+                      data-testid="history-heap-live"
+                      fill="none"
+                      stroke="var(--teal)"
+                      strokeWidth={2}
+                      strokeDasharray="4 3"
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+                </svg>
+                {crossX !== null && (
+                  <div
+                    className="pointer-events-none absolute inset-y-0 w-px bg-tx3"
+                    style={{ left: `${crossX}%` }}
+                    aria-hidden="true"
+                  />
+                )}
+                {crossX !== null && shown && metricPct(shown, m.key) !== null && (
+                  <span
+                    className="pointer-events-none absolute size-2 -translate-x-1/2 translate-y-1/2 rounded-full border-2 border-s1"
+                    style={{
+                      left: `${crossX}%`,
+                      bottom: `${metricPct(shown, m.key)}%`,
+                      background: 'var(--blue)',
+                    }}
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }
