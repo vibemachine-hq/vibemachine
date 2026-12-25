@@ -377,7 +377,7 @@ export function ReposPage({ project }: { project: Project }) {
           Add code or reference repos to work on. The workspace repo is created with the project.
         </EmptyState>
       ) : (
-        <Card className="min-w-0">
+        <Card className="@container min-w-0">
           <ul className="flex min-w-0 flex-col divide-y divide-bd" aria-label="Repositories">
             {repos.map((r) => (
               <RepoRow
@@ -497,9 +497,11 @@ function RepoRow({
   const owner = useMe().data?.scope === 'owner';
   const integration = r.role === 'reference' || r.readonly ? null : INTEGRATION_LABELS[r.integration];
   const mirrors = `${r.mirrors.length ? r.mirrors.length : 'no'} mirror${r.mirrors.length === 1 ? '' : 's'}`;
+  const branches = r.default_branch === r.merge_to ? r.merge_to : `${r.default_branch} → ${r.merge_to}`;
   return (
     <li className="flex min-w-0 flex-col" aria-label={`Repo ${r.name}`}>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px] max-md:grid-cols-[minmax(0,1fr)_auto] max-md:px-3">
+      {/* Stacked by the width of the list, not of the window: beside the settings menu it is narrow on a tablet (VM-2793). */}
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px] max-md:px-3 @min-[640px]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.1fr)_auto]">
         {/* A long name wraps and the pills follow it, never cutting it (VM-711). */}
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="min-w-0 font-semibold [overflow-wrap:anywhere]" title={r.name}>
@@ -507,24 +509,31 @@ function RepoRow({
           </span>
           <Pill tone={ROLE_TONE[r.role]}>{r.role}</Pill>
           {r.readonly ? <Pill tone="tx3">read-only</Pill> : null}
-          <Pill tone={hosting.generic ? 'tx2' : 'teal'} title={hosting.features}>
-            {hosting.label}
-          </Pill>
+          {hosting.generic ? null : (
+            <Pill tone="teal" title={hosting.features}>
+              {hosting.label}
+            </Pill>
+          )}
         </span>
-        <span className="min-w-0 max-md:col-start-1 max-md:row-start-2">
+        <span className="min-w-0 @max-[640px]:col-span-2 @max-[640px]:row-start-2">
           {r.remote ? (
-            <span className={`${mono} block text-tx [overflow-wrap:anywhere]`} title={r.remote}>
+            <span
+              className={`${mono} block text-tx [overflow-wrap:anywhere] @max-[640px]:truncate @max-[640px]:[&>span]:inline`}
+              title={r.remote}
+            >
               <UrlText url={r.remote} />
             </span>
           ) : (
             <span className="text-[12px] text-tx3">none (local only)</span>
           )}
         </span>
-        <span className="flex min-w-0 flex-col text-[12px] text-tx2 max-md:col-start-1 max-md:row-start-3">
-          <span className={mono}>{`${r.default_branch} → ${r.merge_to} · path ${r.path}`}</span>
+        <span className="flex min-w-0 flex-col text-[12px] text-tx2 @max-[640px]:col-span-2 @max-[640px]:row-start-3">
+          <span className={`${mono} [overflow-wrap:anywhere]`}>
+            {r.path === r.name ? branches : `${branches} · path ${r.path}`}
+          </span>
           <span className="text-tx3">{[integration, mirrors].filter(Boolean).join(' · ')}</span>
         </span>
-        <span className="flex shrink-0 items-center justify-end gap-1 max-md:col-start-2 max-md:row-start-1">
+        <span className="flex shrink-0 items-center justify-end gap-1 @max-[640px]:col-start-2 @max-[640px]:row-start-1">
           <Button label={`Edit ${r.name}`} onClick={onEdit}>
             <Pencil size={13} aria-hidden="true" />
           </Button>
@@ -550,6 +559,22 @@ function RepoRow({
       {open ? (
         <div id={`repo-${r.id}`} className="flex min-w-0 flex-col border-t border-bd bg-s2/40">
           <dl className="flex flex-col gap-1.5 px-4 py-3">
+            {/* The stacked row cuts a long address to one line; here it is whole. */}
+            {r.remote ? (
+              <div className="@min-[640px]:hidden">
+                <Field label="Address">
+                  <span className={`${mono} [overflow-wrap:anywhere]`}>
+                    <UrlText url={r.remote} />
+                  </span>
+                </Field>
+              </div>
+            ) : null}
+            {hosting.generic ? (
+              <Field label="Hosting">
+                <Pill tone="tx2">{hosting.label}</Pill>
+                <span className="mt-0.5 block text-[12px] text-tx3">{hosting.features}</span>
+              </Field>
+            ) : null}
             <Field label="Run branches">
               <span className={mono}>{r.agent_branch_pattern}</span>
             </Field>

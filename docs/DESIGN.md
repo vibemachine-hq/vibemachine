@@ -382,8 +382,10 @@ palette still jumps to Activity, Jobs and History by name.
   project state (1024 px and wider). Phones keep search, kind select and ⋮ in one row.
 - **Settings › Repos & Git** (`Repos`, VM-1446, design VM-1426 artboard 08; was the Repos tab and Settings › Git;
   `?section=git` opens it): "Repositories n" with + Add repo, the git-provider line (URL, machine account, token
-  state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills; remote
-  (wrapping); "default → merge target · path"; "direct · n mirrors"; Edit, Remove (not on the workspace repo) and a
+  state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills
+  (`generic` only in the opened row); remote (wrapping); "default → merge target · path" (one branch when both are
+  equal, the path only when it differs from the name); "direct · n mirrors"; a list under 640 px stacks the row: name
+  and pills, the remote on one line (whole in the opened row), the branches (VM-2793); Edit, Remove (not on the workspace repo) and a
   chevron that opens the row in place (`?repo=<name>[,…]` opens rows from a link) with the run-branch pattern,
   credential, push rules (edited in the Edit dialog's "What runs may push", expert mode, with an example branch), the integration segmented `direct | pull request` with issue sync, and the mirrors; in expert mode a yellow
   note when a rule of the git provider refuses the merges of runs (VM-2839; every rule: "Branch rules at the provider" in

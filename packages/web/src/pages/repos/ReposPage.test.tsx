@@ -153,6 +153,27 @@ describe('Settings › Repos & Git (VM-1446)', () => {
     expect(one).not.toContain('Mirrors of workspace');
   });
 
+  it('a row says only what is new: one branch when both are equal, no path equal to the name, generic when open (VM-2793)', () => {
+    const own = {
+      ...repos[2]!,
+      name: 'web',
+      path: 'web',
+      merge_to: 'main',
+      remote: 'https://git.example.com/a/web.git',
+    };
+    const page = (query = '') =>
+      render(`/projects/shop/settings?section=repos${query}`, (c) => c.setQueryData(reposKey(P), [own]));
+    const closed = page();
+    expect(closed).toContain('>main</span>');
+    expect(closed).not.toContain('main → main');
+    expect(closed).not.toContain('path web');
+    expect(closed).not.toContain('>generic<');
+    const opened = page('&repo=web');
+    expect(opened).toContain('>generic<');
+    expect(opened).toContain('Generic remote:');
+    expect(render('/projects/shop/settings?section=repos')).toContain('main · path repos/theme');
+  });
+
   it('the commit identity sits under the repos; the old Git section opens here', () => {
     const doc = (c: QueryClient) =>
       c.setQueryData(projectConfigKey(P), { layer: 'project', data: {}, version: 1, effective: {}, explain: [] });
