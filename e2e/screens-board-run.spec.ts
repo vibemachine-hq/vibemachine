@@ -2252,7 +2252,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
           for (const i of [0, 1, 2]) await expect(rows.nth(i)).toBeVisible({ timeout: loadMs(2000) });
         }).toPass({ timeout: loadMs(20_000) });
       await showRows();
-      await expect(order).toContainText('strict: runs take the first unfinished task');
+      await expect(order).toContainText('Runs take the first unfinished task of the list.');
       // Seeded: done, in progress, ready — the in-progress one is next.
       await expect(rows.nth(1)).toContainText('next');
       await check(page, w, info, 'vm863-lane-order');
@@ -2484,7 +2484,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
           for (const width of [1280, 390]) {
             await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
             const tag = `${mode}-${width}`;
-            // Board: the view list, Board settings, the empty backlog group, the card's source tag and P2 pill.
+            // Board: the view list, Board settings, the empty backlog group, the P2 pill (no source tag for the owner).
             await page.goto(`${base()}/projects/shop/board`);
             await settle(page);
             await expect(card).toBeVisible();
@@ -2492,7 +2492,8 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
               const views = page.getByRole('radiogroup', { name: 'View' });
               await expectShown(expert, views.getByRole('radio', { name: 'Milestones' }), `Milestones view ${tag}`);
               await expectShown(expert, page.locator('button[title="Board settings"]'), `Board settings ${tag}`);
-              await expectShown(expert, card.getByText('owner', { exact: true }), `owner tag ${tag}`);
+              // The owner as source is never tagged (VM-2751).
+              await expect(card.getByText('owner', { exact: true }), `no owner tag ${tag}`).toHaveCount(0);
               if (!backlog) await expectShown(expert, page.getByText('No backlog'), `empty backlog ${tag}`);
             } else {
               await page.getByRole('button', { name: /^View: / }).click();

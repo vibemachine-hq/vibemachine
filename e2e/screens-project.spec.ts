@@ -1091,8 +1091,9 @@ test('workshop: automations and schedules', async ({ page }, info) => {
           // A required input with a trigger: nobody could give its value.
           await dialog.getByRole('button', { name: 'Input' }).click();
           await dialog.getByRole('textbox', { name: 'Input 1 name' }).fill('ip');
+          // Named after the first try, the dialog stays open (VM-2768).
+          await dialog.getByRole('button', { name: 'Save' }).click();
           await expect(dialog).toContainText('A device trigger needs a default for every input (ip).');
-          await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
           await settle(page);
           await check(page, w, info, 'workshop-runbook-trigger-dialog');
           await dialog.getByRole('button', { name: 'Cancel' }).click();
