@@ -135,17 +135,51 @@ export const PLAIN_ACCESS_LINES: Readonly<Partial<Record<RunAccessStep, string>>
   host: 'Runs execute directly on the machine as a systemd unit of the run user: weaker isolation, no egress allowlist.',
 };
 
+/** A run mode of the catalog's texts and its plain word; `dev` also begins sentences. */
+const plainMode = (word: string) => plainTerm(word.toLowerCase(), 'simple');
+
+/**
+ * A catalog text in simple mode's words (VM-3035): run modes and nodes by their plain names. For the many settings
+ * simple mode shows only when searched for or opened by a link; those it always shows have texts of their own in
+ * {@link PLAIN_SETTINGS}. Config keys (`guards.run.dev.api_calls`), tests, merges, `dev server` and Node.js stay.
+ */
+export function plainCatalogText(text: string): string {
+  return (
+    text
+      .replace(/\b(dev), (test) or (merge)(?= runs?\b)/gi, (_, a: string, b: string, c: string) => {
+        return `${plainMode(a)}, ${plainMode(b)} or ${plainMode(c)}`;
+      })
+      .replace(/\b(merge) and (test)(?= (?:runs|phases)\b)/gi, (_, a: string, b: string) => {
+        return `${plainMode(a)} and ${plainMode(b)}`;
+      })
+      // "The nightly full test run" is a run of the tests, not of this mode; "Test run" is a field of the task form.
+      .replace(
+        /(?<![\w./-]|\bfull )(test|merge)(?= (?:runs?|sessions?|pass|verification)\b)(?! run in its form)/gi,
+        plainMode,
+      )
+      .replace(/(?<=\()(test|merge)(?=[,)])/g, plainMode)
+      .replace(/(?<![\w./-])dev(?![\w/-]|\.\w| server)/gi, plainMode)
+      .replace(/(?<![\w./]|(?<!\bper)-)(n)ode(s?)(?![\w/-]|\.\w| and browsers)/gi, (_, n: string, s: string) => {
+        return `${n === 'N' ? 'M' : 'm'}achine${s}`;
+      })
+  );
+}
+
 /** A setting's metadata with the texts to show in `mode`: the plain ones in simple mode, `meta` itself in expert mode. */
 export function plainSetting(path: string, meta: SettingMeta, mode: UiMode): SettingMeta {
   if (mode !== 'simple') return meta;
-  // The model table's fields are named after their row: `Model (dev, Claude)`.
-  const row = /^models\.(dev|test|merge)\./.exec(path)?.[1];
-  if (row) return { ...meta, label: meta.label.replace(`(${row},`, `(${plainTerm(row, mode)},`) };
-  const text = Object.hasOwn(PLAIN_SETTINGS, path) ? PLAIN_SETTINGS[path] : undefined;
-  if (!text) return meta;
-  const { hints, ...own } = text;
-  const control = hints && meta.control.kind === 'select' ? { ...meta.control, hints } : meta.control;
-  return { ...meta, ...own, control };
+  const own: PlainSettingText = Object.hasOwn(PLAIN_SETTINGS, path) ? (PLAIN_SETTINGS[path] ?? {}) : {};
+  const catalogHints = meta.control.kind === 'select' ? meta.control.hints : undefined;
+  const hints =
+    own.hints ??
+    (catalogHints &&
+      Object.fromEntries(Object.entries(catalogHints).map(([k, v]) => [k, v && plainCatalogText(v)] as const)));
+  return {
+    ...meta,
+    label: own.label ?? plainCatalogText(meta.label),
+    description: own.description ?? plainCatalogText(meta.description),
+    control: hints && meta.control.kind === 'select' ? { ...meta.control, hints } : meta.control,
+  };
 }
 
 export type PlainTerm = keyof typeof PLAIN_TERMS;

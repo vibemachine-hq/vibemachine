@@ -9,7 +9,7 @@
  * the projects the query names) and New project / New workshop; Tab moves to the next group.
  */
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
-import type { Project, Run, SearchHit } from '@vibem/shared';
+import type { Project, Run, SearchHit, UiMode } from '@vibem/shared';
 import {
   CornerDownLeft,
   FolderKanban,
@@ -44,6 +44,7 @@ import { recentProjects, useChangePins, usePins } from '../ui/pins.js';
 import { NAV_TARGETS } from './nav.js';
 import { projectSlugOf } from './projectSlug.js';
 import { platformHref, projectHref, searchSettings } from '../ui/settingsSearchModel.js';
+import { useKitMode } from '../ui/simple.js';
 import { isImeKey } from '../ui/ime.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -73,10 +74,15 @@ export const PALETTE_SETTINGS = 4;
 
 /**
  * Settings and settings sections matching `q` as jump targets: in a project to that project's value (keys only the
- * platform has stay on the platform page), elsewhere to the platform value.
+ * platform has stay on the platform page), elsewhere to the platform value. Named in the words of `mode` (VM-3035).
  */
-export function settingJumps(q: string, projectSlug: string | null, max = PALETTE_SETTINGS): JumpTarget[] {
-  return searchSettings(q, undefined, max).map((h) => {
+export function settingJumps(
+  q: string,
+  projectSlug: string | null,
+  mode: UiMode = 'expert',
+  max = PALETTE_SETTINGS,
+): JumpTarget[] {
+  return searchSettings(q, undefined, max, { mode }).map((h) => {
     const inProject = projectSlug ? projectHref(h, projectSlug) : null;
     return {
       id: `setting:${h.kind}:${h.id}`,
@@ -449,6 +455,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   });
   const hits = search.data ?? [];
 
+  const mode = useKitMode();
   const { pathname } = useLocation();
   const currentSlug = projectSlugOf(pathname);
   const pins = usePins();
@@ -456,7 +463,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   const list = projects.data ?? [];
   const groups = text.trim()
     ? queryGroups(
-        [...rankJumps(jumpTargets(list), text), ...settingJumps(text, currentSlug)],
+        [...rankJumps(jumpTargets(list), text), ...settingJumps(text, currentSlug, mode)],
         debounced ? hits : [],
         text,
         slugOf,

@@ -5,9 +5,10 @@
  * flashes the row). Used by the search box on both Settings pages and by the Ctrl K palette. On a project's Settings
  * page (VM-1020) it searches only what the project can set: the keys of its config and the sections it has.
  */
-import { SETTING_GROUPS, settingScope, settingsIndex } from '@vibem/shared';
+import { SETTING_GROUPS, settingScope, settingsIndex, type SettingMeta, type UiMode } from '@vibem/shared';
 import { displayValue } from './config.js';
 import { settingHome } from './settingHomes.js';
+import { plainSetting } from './simple.js';
 
 export interface SettingHit {
   kind: 'setting' | 'section';
@@ -141,6 +142,16 @@ export interface SearchScope {
   project?: boolean;
   /** Whether the project's config lists a key (its effective config); absent = every key a project may set. */
   listed?: (path: string) => boolean;
+  /** The interface mode whose words the results use (VM-3035); absent = expert. */
+  mode?: UiMode;
+}
+
+/** Every setting's metadata in simple mode's words, by key. */
+let plainMetas: Map<string, SettingMeta> | null = null;
+
+function plainMeta(path: string): SettingMeta | undefined {
+  plainMetas ??= new Map(settingsIndex().map((e) => [e.path, plainSetting(e.path, e.meta, 'simple')]));
+  return plainMetas.get(path);
 }
 
 function rank(needle: string, fields: readonly string[]): number {
@@ -161,7 +172,8 @@ function rank(needle: string, fields: readonly string[]): number {
 /**
  * Settings and sections matching `q` (case-insensitive), best first: label prefix, a label word, label substring,
  * then key, description, group and value. `valueOf` gives the current value of a key (else its default). At most `max`:
- * a list that may be cut asks for all of them and says how many it leaves out.
+ * a list that may be cut asks for all of them and says how many it leaves out. In simple mode the results say what the
+ * page says, and the catalog's words (dev, node) still find them, last.
  */
 export function searchSettings(
   q: string,
@@ -177,14 +189,23 @@ export function searchSettings(
     if (scope.project && (platformOnlyKey(e.path) || (scope.listed && !scope.listed(e.path)))) continue;
     const value = valueOf ? valueOf(e.path) : e.default;
     const where = groups.get(e.meta.group) ?? '';
-    const score = rank(needle, [e.meta.label, e.path, e.meta.description, where, displayValue(e.path, value)]);
+    const plain = scope.mode === 'simple' ? plainMeta(e.path) : undefined;
+    const { label, description } = plain ?? e.meta;
+    const score = rank(needle, [
+      label,
+      e.path,
+      description,
+      where,
+      displayValue(e.path, value),
+      ...(plain ? [e.meta.label, e.meta.description] : []),
+    ]);
     if (score < 0) continue;
     out.push({
       kind: 'setting',
       id: e.path,
-      label: e.meta.label,
+      label,
       where,
-      description: e.meta.description,
+      description,
       score: score * 1000 + i,
       advanced: !e.meta.basic,
     });

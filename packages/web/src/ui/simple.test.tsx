@@ -15,6 +15,7 @@ import {
   PLAIN_ON_LIMIT,
   PLAIN_SETTINGS,
   PLAIN_TERMS,
+  plainCatalogText,
   plainSetting,
   plainTerm,
   usePlain,
@@ -139,6 +140,35 @@ describe('texts of the settings simple mode shows (VM-2975)', () => {
       for (const text of [plain.label, plain.description, ...hints]) expect(text, path).not.toMatch(OLD);
       expect(plainSetting(path, meta, 'expert')).toBe(meta);
     }
+  });
+
+  it('every other setting too, as the search and a link show it (VM-3035)', () => {
+    const text = (path: string) => {
+      const m = plainSetting(path, settingsIndex().find((e) => e.path === path)!.meta, 'simple');
+      return `${m.label}: ${m.description}`;
+    };
+    // What may stay: a dev server, Node.js, config keys, tests and the task form's "Test run" field.
+    const kept =
+      /dev server|Node and browsers|full test run|Test run in its form|[\w-]+(\.[\w-]+)+|vibem [\w -]+|<[^>]*>/g;
+    for (const { path, meta } of settingsIndex()) {
+      const plain = plainSetting(path, meta, 'simple');
+      const hints = plain.control.kind === 'select' ? Object.values(plain.control.hints ?? {}) : [];
+      for (const t of [plain.label, plain.description, ...hints]) {
+        expect(t.replace(kept, ''), path).not.toMatch(
+          /\b(dev|nodes?|(test|merge) (runs?|sessions?)|merge and test)\b|\((test|merge)[,)]/i,
+        );
+      }
+    }
+    expect(text('modes.dev.max_run_minutes')).toMatch(/^Run length \(Build runs\): Longest a Build run may take/);
+    expect(text('cycle.max_hours')).toContain('the Merge in and Check phases follow');
+    expect(text('resources.oom_retry')).toContain('A Build, Check or Merge in run killed');
+    expect(text('placement.test.require')).toMatch(/^Required machine labels \(Check runs\): Machine labels a machine/);
+    expect(text('preview.ports')).toContain('a dev server on 5173');
+    expect(text('resources.limits.pids')).toContain('Node and browsers abort');
+    expect(text('task_types.design.guards.api_calls')).toContain('(guards.run.dev.api_calls)');
+    expect(plainCatalogText('Secret scan before merges; run the tests; a test machine')).toBe(
+      'Secret scan before merges; run the tests; a test machine',
+    );
   });
 
   it('name existing settings and choices only', () => {
