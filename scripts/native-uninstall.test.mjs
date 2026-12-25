@@ -167,6 +167,28 @@ it('data and settings below --prefix survive an --uninstall and go with --purge'
   expect(existsSync(at('srv'))).toBe(false);
 });
 
+it('an install on the data an --uninstall kept remembers the user and which users were created (VM-2938)', () => {
+  const b = install('linux', ...moved());
+  const conf = at('etc/install.conf');
+  const user = userInfo().username;
+  put(
+    conf,
+    readFileSync(conf, 'utf8')
+      .replace(/^VIBEM_INSTALL_USER_CREATED=.*$/m, 'VIBEM_INSTALL_USER_CREATED=1')
+      .replace(/^VIBEM_INSTALL_RUN_USER_CREATED=.*$/m, 'VIBEM_INSTALL_RUN_USER_CREATED=vmrun')
+      .replace(/^VIBEM_INSTALL_MEMORY_MAX=.*$/m, 'VIBEM_INSTALL_MEMORY_MAX=3G'),
+  );
+  expect(run('linux', b, '--uninstall', ...moved()).status).toBe(0);
+  expect(existsSync(conf)).toBe(false);
+  // Without --user: the kept data is that user's.
+  const r = run('linux', b, '--role', 'master', '--no-start', ...moved());
+  expect(r.status, r.out).toBe(0);
+  const lines = readFileSync(conf, 'utf8').split('\n');
+  for (const l of ['USER_CREATED=1', 'RUN_USER_CREATED=vmrun', `USER=${user}`, 'MEMORY_MAX=3G'])
+    expect(lines).toContain(`VIBEM_INSTALL_${l}`);
+  expect(existsSync(at('etc/uninstalled.conf'))).toBe(false);
+});
+
 it('a linked data directory is named, its target stays', () => {
   const b = install('linux', ...moved());
   rmSync(at('data/master'), { recursive: true });

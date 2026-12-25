@@ -798,14 +798,18 @@ fi
 
 # ── Service user ────────────────────────────────────────────────────────────
 # An upgrade keeps the user of this install unless --user says otherwise: its install.conf, else the unit of its own
-# role (another role's unit in the same unit dir must not decide it: a node install flipped to root, VM-20).
+# role (another role's unit in the same unit dir must not decide it: a node install flipped to root, VM-20). So does an
+# install after an --uninstall that kept the data, from uninstalled.conf (VM-2938): the data is that user's, and --purge
+# must still know which users install.sh created.
+prev_conf="$etc/install.conf"
+[ -f "$prev_conf" ] || prev_conf="$etc/uninstalled.conf"
 prev_user=""
 prev_created=0
-if [ -f "$etc/install.conf" ]; then
-  prev_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
-  [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$etc/install.conf" | head -n1)" = 1 ] && prev_created=1
+if [ -f "$prev_conf" ]; then
+  prev_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$prev_conf" | head -n1)"
+  [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$prev_conf" | head -n1)" = 1 ] && prev_created=1
   # An upgrade keeps an explicit --memory-max of an earlier install (VM-672).
-  if [ -z "$memory_max" ]; then memory_max="$(sed -n 's/^VIBEM_INSTALL_MEMORY_MAX=//p' "$etc/install.conf" | head -n1)"; fi
+  if [ -z "$memory_max" ]; then memory_max="$(sed -n 's/^VIBEM_INSTALL_MEMORY_MAX=//p' "$prev_conf" | head -n1)"; fi
 fi
 if [ -z "$user" ]; then user="$prev_user"; fi
 # macOS without root: the services are this user's LaunchAgents.
@@ -895,7 +899,7 @@ else
   host_runtime_line=""
 fi
 # macOS root services with host runs (VM-2167): the sessions run as the hidden user vibem, created here.
-run_user_created="$(sed -n 's/^VIBEM_INSTALL_RUN_USER_CREATED=//p' "$etc/install.conf" 2>/dev/null | head -n1)"
+run_user_created="$(sed -n 's/^VIBEM_INSTALL_RUN_USER_CREATED=//p' "$prev_conf" 2>/dev/null | head -n1)"
 if [ "$mac" = 1 ] && [ "$user" = root ] && [ "$allow_root_runs" = 1 ] && ! id vibem >/dev/null 2>&1; then
   mac_create_user vibem /var/empty
   echo "created system user vibem (host runs of root services)"

@@ -152,7 +152,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
   needs a systemd machine. `scripts/native-user-it.sh` (VM-1665, ~30 s) checks the service user paths of `install.sh`
   (default `vibemachine`, docker group, `--user root` / `--allow-root-runs`, moving a root install) from a stub bundle
-  in Debian and Alpine containers (128 MB). macOS (VM-2168): `scripts/native-bundle-darwin.sh` builds the darwin bundle
+  in Debian and Alpine containers (256 MB). macOS (VM-2168): `scripts/native-bundle-darwin.sh` builds the darwin bundle
   from source on a Mac and `scripts/native-macos-it.sh <bundle>` installs it for real (LaunchAgent + LaunchDaemon,
   `--update`, `--uninstall --purge`; the `Native bundle darwin` jobs of images.yml); on Linux
   `scripts/native-macos-check.sh` / `install-macos-check.sh` cover the macOS paths with stand-ins.

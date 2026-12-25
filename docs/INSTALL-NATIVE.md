@@ -245,7 +245,8 @@ The paths are the ones the install was made with (`install.conf`), also when the
 overrides one. With the settings, the commands and the services all moved, add `--etc <dir>`. Services and commands of another install in
 the same directories stay, named in the output, and with `--purge` so do the system users they need. After an `--uninstall`
 without `--purge` the paths stay in `/etc/vibemachine/uninstalled.conf`, so a bundle's `install.sh --uninstall --purge`
-still finds the data. Sessions of the host runtime that still run are stopped (10 s to end, then killed), with and
+still finds the data. A new install on that data keeps its user, and a later `--purge` still removes the users the first
+install created. Sessions of the host runtime that still run are stopped (10 s to end, then killed), with and
 without `--purge`; on macOS only a process group that is provably the session's, any other is named. The containers of
 this machine's node are stopped too (they carry its id as the label `vibem.node`), and `--purge` removes them. Other
 running containers with VibeMachine's label, for example another install's, go on and the output says how to list them:

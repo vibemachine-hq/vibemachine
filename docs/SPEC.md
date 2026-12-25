@@ -226,7 +226,8 @@ one project.
   `--uninstall` keeps data and settings, `--purge` removes them and the `--user` system user the install created
   (`VIBEM_INSTALL_USER_CREATED=1` in `install.conf`; a user that existed before stays, VM-670, and so does one that a
   kept service of another install needs, VM-2964). Both take the paths
-  from `install.conf` unless an option gives them, keep it as `uninstalled.conf` while the data stays, and remove by
+  from `install.conf` unless an option gives them, keep it as `uninstalled.conf` while the data stays (an install on that data takes the user, the
+  `--memory-max` and the created users from it, VM-2938), and remove by
   name what the installer and the services made; a directory with other files stays (VM-2371). Both stop the
   host-runtime sessions (`vibem-run-*` units with a state file in the install's node data) after the services: stop,
   SIGKILL after 10 s, their sudoers drop-ins removed (VM-2922). On macOS these are process groups: ended only when the
