@@ -7341,3 +7341,10 @@ package, did not. Every upgrade without a package selection now carries the `ker
 pacman, apk; plain `apt-get upgrade` too, because it replaces a kernel package that keeps its name), and so does an
 upgrade that names a kernel package. Upgrades of named other packages, simulations and downloads do not. The package
 lists can be refreshed in the same step (`apt-get update && apt-get upgrade -y`), so one approved plan still does it.
+
+### 2026-12-25 — A pipeline run can be cancelled while its project is in the trash (agent decision, VM-3053)
+
+A run that already runs goes on to its end in the trash (VM-2423), with retries for hours and later deploy steps, and only
+Restore and then Cancel stopped it. `POST /pipeline-runs/:id/cancel` is now one of the few writes the trash allows, and the
+run's page keeps its Cancel button. The move to the trash is still not refused for a live pipeline run: a deploy may finish.
+`POST /jobs/:id/cancel` stays refused there, because it would also stop a purge half-way.
