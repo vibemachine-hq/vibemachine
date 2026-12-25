@@ -192,6 +192,7 @@ doctorCommands.push(
         value: '<title=command>',
         description: 'a step, in order (repeat); SSH/VPN/network/disk/bootloader steps go in a plan of their own',
       },
+      'dry-run': { type: 'boolean', description: 'only check the plan: the probe and the dangers of each step' },
       'no-doctor': { type: 'boolean', description: 'do not re-run the self-test afterwards' },
     },
     async run(ctx) {
@@ -200,8 +201,23 @@ doctorCommands.push(
       const steps = ctx.strs('step').map(parseStep);
       if (!steps.length) throw new UsageError('give at least one --step "<title>=<command>"');
       const res: FixPlanResult = await ctx.call('applyFix', {
-        body: { ...targetOf(ctx), reason, steps, ...(ctx.flag('no-doctor') ? { rerun_doctor: false } : {}) },
+        body: {
+          ...targetOf(ctx),
+          reason,
+          steps,
+          ...(ctx.flag('no-doctor') ? { rerun_doctor: false } : {}),
+          ...(ctx.flag('dry-run') ? { dry_run: true } : {}),
+        },
       });
+      if (ctx.flag('dry-run')) {
+        ctx.print(res, () => [
+          `nothing ran; the plan would run as root through probe "${res.probe_name}"`,
+          ...res.steps.map(
+            (s) => `- ${s.title}  ${s.command}${s.dangers.length ? `  (changes ${s.dangers.join(', ')})` : ''}`,
+          ),
+        ]);
+        return 0;
+      }
       ctx.print(res, () => [
         ...res.steps.map(
           (s) =>

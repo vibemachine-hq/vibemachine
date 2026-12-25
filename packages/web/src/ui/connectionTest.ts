@@ -11,6 +11,7 @@
  */
 import { roleNeeding, ROLE_CAPABILITIES } from '@vibem/shared';
 import type { IntegrationTestResult, McpCheckList, RepoAccessResult } from '@vibem/shared';
+import { capitalFirst } from '../lib/capitalFirst.js';
 
 /** One thing a test checked: a capability (`push`), a node (`node-a`), an access (`read`). */
 export interface ConnectionCheck {
@@ -38,8 +39,6 @@ export interface ConnectionResult {
 /** What each role needs and which role needs a capability: shared with the master's health (VM-2187). */
 export { ROLE_CAPABILITIES, roleNeeding };
 
-const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
-
 /**
  * An integration (or AI account) test for an integration of `kinds`: a capability its role needs that the credential
  * lacks fails the test, with the missing scopes in its line (VM-2186: a read-only Gitea token passed as "ok").
@@ -62,7 +61,7 @@ export function fromIntegrationTest(r: IntegrationTestResult, kinds: readonly st
   if (!r.ok) {
     return {
       ok: false,
-      summary: sentence(r.error ?? (r.reachable ? 'the test failed' : 'not reachable')),
+      summary: capitalFirst(r.error ?? (r.reachable ? 'the test failed' : 'not reachable')),
       checks,
       tested_at: r.tested_at,
       ...(r.not_tested ? { not_tested: true } : {}),
@@ -92,7 +91,7 @@ export function fromRepoAccess(r: RepoAccessResult): ConnectionResult {
   if (r.error) {
     return {
       ok: false,
-      summary: sentence(r.error.message.replace(/[.]?$/, '.')),
+      summary: capitalFirst(r.error.message.replace(/[.]?$/, '.')),
       // The line already says why: no second reason under the pill.
       checks: [{ name: 'read', ok: false, detail: null, needed_by: 'git' }],
       tested_at: null,
@@ -111,7 +110,7 @@ export function fromRepoAccess(r: RepoAccessResult): ConnectionResult {
   const branches = `the remote lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}`;
   const refusal = write?.state === 'refused' ? write.message : blocked ? prot.message : null;
   if (refusal)
-    return { ok: false, summary: sentence(`read ok · ${refusal}`.replace(/[.]?$/, '.')), checks, tested_at: null };
+    return { ok: false, summary: capitalFirst(`read ok · ${refusal}`.replace(/[.]?$/, '.')), checks, tested_at: null };
   return {
     ok: r.ok,
     summary: write?.state === 'ok' ? `Access ok: read and push · ${branches}.` : `Access ok: ${branches}.`,
@@ -154,7 +153,7 @@ export function fromMcpChecks(list: McpCheckList): ConnectionResult {
 
 /** A failed call of the test itself (refused, offline): a failed result with the error. */
 export function fromError(message: string): ConnectionResult {
-  return { ok: false, summary: sentence(message), checks: [], tested_at: null };
+  return { ok: false, summary: capitalFirst(message), checks: [], tested_at: null };
 }
 
 /**

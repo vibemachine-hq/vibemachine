@@ -13,6 +13,7 @@ import { api } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, Note, QueryLoadError, Pill } from '../../ui/kit.js';
 import { OnDemand, useKitMode } from '../../ui/simple.js';
+import { inTrash } from '../ProjectTrash.js';
 import { reposKey } from '../repos/ReposPage.js';
 import { latestFetches, reposFetchedOf, type RepoFetchInfo, type ReposFetched } from './wake.js';
 import {
@@ -77,10 +78,12 @@ function RunbooksSection({ project }: { project: Project }) {
     <Section
       title="Runbooks"
       action={
-        <Link to={`${base}/runbooks`} className={`${LINK} inline-flex items-center gap-1`}>
-          {items.length ? null : <Plus size={12} aria-hidden="true" />}
-          {items.length ? 'Manage' : 'Add'}
-        </Link>
+        inTrash(project) ? null : (
+          <Link to={`${base}/runbooks`} className={`${LINK} inline-flex items-center gap-1`}>
+            {items.length ? null : <Plus size={12} aria-hidden="true" />}
+            {items.length ? 'Manage' : 'Add'}
+          </Link>
+        )
       }
     >
       {list.error ? (
@@ -176,9 +179,11 @@ function ReposSection({ project }: { project: Project }) {
     <Section
       title="Attached repos"
       action={
-        <Link to={`/projects/${encodeURIComponent(project.slug)}/settings?section=repos`} className={LINK}>
-          {attached.length ? 'Manage' : 'Attach'}
-        </Link>
+        inTrash(project) ? null : (
+          <Link to={`/projects/${encodeURIComponent(project.slug)}/settings?section=repos`} className={LINK}>
+            {attached.length ? 'Manage' : 'Attach'}
+          </Link>
+        )
       }
     >
       {repos.error ? (

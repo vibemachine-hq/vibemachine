@@ -69,7 +69,12 @@ const PROBE: Probe = {
 };
 
 function setup(
-  opts: { probe?: Probe | null; exec?: (c: ProbeCommand) => ProbeExecResult; nodeInspect?: boolean } = {},
+  opts: {
+    probe?: Probe | null;
+    exec?: (c: ProbeCommand) => ProbeExecResult;
+    nodeInspect?: boolean;
+    redact?: (text: string) => string;
+  } = {},
 ) {
   let state: DoctorState = {
     report: report([check({}), check({ id: 'node.clock', status: 'warn', detail: 'clock 6 s ahead' })]),
@@ -78,12 +83,14 @@ function setup(
   const said: { text: string; actor: string }[] = [];
   const sessions: string[] = [];
   const ran: string[] = [];
+  const onNode: (string | undefined)[] = [];
   const viaNode: { node: string; command: string; timeout: number; actor: string }[] = [];
   const probes: DiagnosticsProbes = {
     list: () => (opts.probe === null ? [] : [opts.probe ?? PROBE]),
     openSession: (_p, s) => void sessions.push(`open ${s}`),
     closeSession: (_p, s) => void sessions.push(`close ${s}`),
-    exec: (_p, _s, c) => {
+    exec: (_p, _s, c, o) => {
+      onNode.push(o.node_id);
       ran.push('argv' in c ? c.argv.join(' ') : c.script);
       return Promise.resolve(opts.exec?.(c) ?? ok());
     },
@@ -143,6 +150,7 @@ function setup(
     events: { list: (f) => events.filter((e) => !f.run_id || e.run_id === f.run_id) },
     runLog: () => 'start: placed on gpu-box\nfailed: container exited 137',
     probes,
+    ...(opts.redact ? { redact: opts.redact } : {}),
     ...(opts.nodeInspect
       ? {
           nodeInspect: (nodeId: string, c: ProbeCommand, timeoutS: number, actor: string) => {
@@ -161,7 +169,7 @@ function setup(
       return Promise.resolve({ id: '01JCTL00000000000000000000' } as Run);
     },
   });
-  return { svc, said, sessions, ran, viaNode };
+  return { svc, said, sessions, ran, viaNode, onNode };
 }
 
 describe('DiagnosticsService (task VM-30)', () => {
@@ -242,6 +250,39 @@ describe('DiagnosticsService (task VM-30)', () => {
       'controller:global',
     );
     expect(quiet.said).toEqual([]);
+  });
+
+  it('a dry run names the probe and the dangers and runs nothing; its refusals are those of the plan (VM-2841)', async () => {
+    const { svc, ran, sessions, said } = setup();
+    const ufw = { title: 'ufw', command: { script: 'ufw deny 22' } };
+    const res = await svc.fix({ node: 'gpu-box', reason: 'r', steps: [ufw], dry_run: true }, 'owner');
+    expect(res).toMatchObject({ probe_name: 'gpu box', ok: true, doctor: null });
+    expect(res.steps).toMatchObject([{ title: 'ufw', status: 'planned', dangers: ['network'], result: null }]);
+    const restart = { title: 'restart', command: { script: 'systemctl restart docker' } };
+    await expect(
+      svc.fix({ node: 'gpu-box', reason: 'r', steps: [restart, ufw], dry_run: true }, 'owner'),
+    ).rejects.toMatchObject({ statusCode: 422, details: { reason: 'danger_needs_own_plan', step: 2 } });
+    await expect(
+      setup({ probe: null }).svc.fix({ node: 'gpu-box', reason: 'r', steps: [restart], dry_run: true }, 'owner'),
+    ).rejects.toMatchObject({ statusCode: 409, details: { reason: 'no_probe' } });
+    expect([ran, sessions, said]).toEqual([[], [], []]);
+  });
+
+  it('answers output redacted, through the probe and the node, and names the node to the audit (VM-2841)', async () => {
+    const redact = (text: string) => text.replaceAll('hunter2', '[REDACTED]');
+    const exec = () => ({ ...ok('pw hunter2'), ok: false, exit_code: 1, stderr: 'bad hunter2', error: 'hunter2?' });
+    const { svc, said, onNode } = setup({ exec, redact });
+    const hidden = { stdout: 'pw [REDACTED]', stderr: 'bad [REDACTED]', error: '[REDACTED]?' };
+    const read = await svc.inspect({ node: 'gpu-box', command: { script: 'uptime' } }, 'owner');
+    expect(read.result).toMatchObject(hidden);
+    const steps = [{ title: 't', command: { script: 'echo hunter2' } }];
+    const fixed = await svc.fix({ node: 'gpu-box', reason: 'r', steps }, 'owner');
+    expect(fixed.steps[0]!.result).toMatchObject(hidden);
+    expect(JSON.stringify([fixed, said])).not.toContain('hunter2');
+    expect(onNode).toEqual([NODE.id, NODE.id]);
+    const viaNode = setup({ probe: null, nodeInspect: true, redact: () => 'x' }).svc;
+    const r = await viaNode.inspect({ node: 'gpu-box', command: { script: 'uptime' } }, 'owner');
+    expect(r.result.stdout).toBe('x');
   });
 
   it('dangerous steps go alone; inspect takes reading commands only', async () => {

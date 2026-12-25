@@ -1228,6 +1228,55 @@ test('nodes: node detail tabs, resource history, devices and logs', { tag: '@smo
     // Looking deletes nothing.
     expect(sent).toEqual([{ dry_run: true }, { dry_run: true }]);
   });
+  await step(
+    page,
+    'machine console: inspect asks first, then shows the output, at 1280 and 390 px (VM-2841)',
+    async () => {
+      const node = (await api<{ items: { id: string; name: string }[] }>(page, '/nodes')).items[0]!;
+      // The seeded node has no agent: the machine's answer is a stand-in, the page and the question are real.
+      const sent: unknown[] = [];
+      await page.route('**/api/v1/diagnostics/inspect', async (r) => {
+        sent.push(r.request().postDataJSON());
+        const result = {
+          ok: true,
+          exit_code: 0,
+          signal: null,
+          timed_out: false,
+          stdout: ' 09:30:00 up 3 days,  2:11\n',
+          stderr: '',
+          truncated: false,
+          error: null,
+        };
+        const via = { via: 'node', probe_id: null, probe_name: null, node_id: node.id, node_name: node.name };
+        await r.fulfill({ json: { ...via, result } });
+      });
+      const viewport = page.viewportSize()!;
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto(`${base()}/nodes/${node.id}/system`);
+        await settle(page);
+        await expect(page.getByRole('radio', { name: 'Fix plan' })).toHaveCount(width === 1280 ? 1 : 0);
+        await expect(page.getByText('Fix plans and commands need a wider window.')).toHaveCount(width === 1280 ? 0 : 1);
+        const before = sent.length;
+        await page.getByLabel('Command that only reads').fill('uptime');
+        await page.getByRole('button', { name: 'Inspect…' }).click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog).toContainText('read only through the node');
+        await expect(dialog.getByRole('list', { name: 'Commands' })).toContainText('uptime');
+        expect(sent).toHaveLength(before);
+        await check(page, w, info, `node-console-confirm-${width}`);
+        await dialog.getByRole('button', { name: 'Run', exact: true }).click();
+        const output = page.getByRole('region', { name: 'Command output' });
+        await expect(output).toContainText('up 3 days');
+        await expect(output).toContainText('exit 0');
+        await output.scrollIntoViewIfNeeded();
+        await check(page, w, info, `node-console-${width}`);
+      }
+      await page.setViewportSize(viewport);
+      const body = { node: node.id, via: 'node', command: { script: 'uptime' } };
+      expect(sent).toEqual([body, body]);
+    },
+  );
   await step(page, "node history: the agent's heap and working set over 24 h (VM-687)", async () => {
     const nodes = await api<{ items: Item[] }>(page, '/nodes');
     await page.goto(`${base()}/nodes/${nodes.items[0]!.id}/resources`);

@@ -227,6 +227,7 @@ export interface EventListFilter {
   actor?: string;
   run_id?: string;
   task_id?: string;
+  node_id?: string;
   /** `seq > after_seq` (WS resume cursor). */
   after_seq?: number;
   /** `data.host_run_id`: the events of one CI run (VM-2394). */
@@ -292,6 +293,7 @@ export function eventRepository({ db, newId, now }: RepoContext) {
             filter.type ? eq(events.type, filter.type) : undefined,
             filter.run_id ? eq(events.run_id, filter.run_id) : undefined,
             filter.task_id ? eq(events.task_id, filter.task_id) : undefined,
+            filter.node_id ? eq(events.node_id, filter.node_id) : undefined,
             filter.types && filter.types.length > 0
               ? or(...filter.types.map((t) => sql`(${events.type} = ${t} OR ${prefixRange(events.type, `${t}.`)})`))
               : undefined,

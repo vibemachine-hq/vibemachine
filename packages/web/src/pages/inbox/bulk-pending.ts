@@ -80,6 +80,13 @@ export function retryRequest(r: BulkOutcome): BulkRequest {
   };
 }
 
+/** A result whose Retry went through only for the items in `done` (VM-2995): those no longer count as failed. */
+export function withoutSent(r: BulkOutcome, done: readonly string[]): BulkOutcome {
+  const sent = new Set(done);
+  const results = r.results.filter((x) => !sent.has(x.id));
+  return { ...r, results, failed: results.filter((x) => x.outcome === 'failed').length };
+}
+
 const outcomeOf = (b: BulkRequest, parts: readonly InboxBulkResult[]): BulkOutcome => ({
   ...mergeBulkResults(b.action, parts),
   ...(b.reason ? { reason: b.reason } : {}),
