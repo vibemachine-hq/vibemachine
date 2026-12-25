@@ -25,7 +25,6 @@ import {
   milestonesKey,
   projectColumns,
   projectGrid,
-  projectsSummary,
   shownFilters,
   suggestedKeyPrefix,
   visibleProjects,
@@ -90,18 +89,6 @@ describe('projects list helpers', () => {
     expect(visibleProjects(list, 'all', 'name', ['d', 'a']).map((p) => p.id)).toEqual(['d', 'a', 'b']);
   });
 
-  it('the summary counts what the All chip counts and names archived projects apart (VM-2526)', () => {
-    const list = [
-      project({ id: 'a' }),
-      project({ id: 'b', status: 'paused' }),
-      project({ id: 'c', status: 'done' }),
-      project({ id: 'd', status: 'archived' }),
-    ];
-    expect(projectsSummary(list)).toBe('3 projects · 1 active · 1 paused · 1 archived');
-    expect(projectsSummary(list.slice(0, 3))).toBe('3 projects · 1 active · 1 paused');
-    expect(projectsSummary(list.slice(3))).toBe('0 projects · 0 active · 0 paused · 1 archived');
-  });
-
   it('current milestone = first not done by order', () => {
     expect(
       currentMilestone([
@@ -120,7 +107,7 @@ describe('projects list helpers', () => {
 });
 
 describe('ProjectsPage (task 62)', () => {
-  it('rows show status, current task, milestone progress, last run and tokens today', () => {
+  it('rows show the current task, milestone progress, last run and tokens today', () => {
     const html = render('/projects', (c) => {
       c.setQueryData(PROJECTS_KEY, [
         project({}),
@@ -143,6 +130,9 @@ describe('ProjectsPage (task 62)', () => {
     expect(html).toContain('10k');
     expect(html).not.toContain('Archived one');
     expect(html).toContain('aria-haspopup="menu"');
+    // No counts line above the chips, no pill for the usual status (VM-2753).
+    expect(html).not.toContain('1 active');
+    expect(html).not.toContain('>active<');
     expect(html).toContain('> New');
   });
 
@@ -160,7 +150,7 @@ describe('ProjectsPage (task 62)', () => {
       });
     for (const html of [page(false), page(true)])
       for (const made of ['no milestone', 'no runs yet', 'no task in progress']) expect(html).not.toContain(made);
-    expect(page(false).match(/…/g)!.length).toBeGreaterThanOrEqual(4);
+    expect(page(false).match(/data-testid="unread"/g)).toHaveLength(4);
     expect(page(true).match(/title="Could not load: Database is locked."/g)).toHaveLength(4);
   });
 
@@ -168,9 +158,17 @@ describe('ProjectsPage (task 62)', () => {
     expect(render('/projects', (c) => c.setQueryData(PROJECTS_KEY, []))).toContain('No projects yet');
   });
 
+  it('an empty status names itself, not a failed search; a paused project says so in its row (VM-2753)', () => {
+    const page = (path: string, list: Project[]) => render(path, (c) => c.setQueryData(PROJECTS_KEY, list));
+    for (const status of ['active', 'paused', 'done', 'archived'])
+      expect(page(`/projects?status=${status}`, [])).toContain(`No ${status} projects`);
+    expect(page('/projects', [project({ status: 'archived' })])).toContain('All projects are archived');
+    expect(page('/projects', [project({ status: 'paused' })])).toContain('>paused<');
+  });
+
   it('a list that did not load shows no counts; a failed read says so and offers Retry (VM-2087)', () => {
     const loading = render('/projects', () => {});
-    expect(loading).toContain('Loading projects…');
+    expect(loading).toContain('Loading…');
     expect(loading).not.toContain('0 projects');
     expect(loading).not.toMatch(/font-mono text-tx3">0</);
     const failed = render('/projects', (c) => {
@@ -180,7 +178,6 @@ describe('ProjectsPage (task 62)', () => {
         .build(c, { queryKey: PROJECTS_KEY })
         .setState({ status: 'error', error: new Error('Internal error.'), fetchStatus: 'idle' });
     });
-    expect(failed).toContain('Could not load the projects</p>');
     expect(failed).toContain('Could not load the projects: Internal error.');
     expect(failed).toContain('>Retry</button>');
     expect(failed).not.toContain('0 projects');
@@ -525,9 +522,9 @@ describe('a failed project read (VM-2093)', () => {
 
 describe('Projects list in both modes (VM-2204)', () => {
   it('column set: six in expert mode; four in simple mode, Milestone only when a project has one', () => {
-    expect(projectColumns(false, false)).toEqual(['project', 'status', 'task', 'milestone', 'run', 'today']);
-    expect(projectColumns(true, false)).toEqual(['project', 'status', 'task', 'run']);
-    expect(projectColumns(true, true)).toEqual(['project', 'status', 'task', 'milestone', 'run']);
+    expect(projectColumns(false, false)).toEqual(['project', 'task', 'milestone', 'run', 'today', 'menu']);
+    expect(projectColumns(true, false)).toEqual(['project', 'task', 'run', 'menu']);
+    expect(projectColumns(true, true)).toEqual(['project', 'task', 'milestone', 'run', 'menu']);
     // One grid track per column, so the cells stay in their columns.
     for (const cols of [projectColumns(false, true), projectColumns(true, false), projectColumns(true, true)]) {
       const tracks = /grid-cols-\[(.+)\]/.exec(projectGrid(cols))![1]!.split('_');
@@ -535,11 +532,11 @@ describe('Projects list in both modes (VM-2204)', () => {
     }
   });
 
-  it('status chips: every one in expert mode; in simple mode only those with a project and the active one', () => {
+  it('status chips: All, the chosen one and those with a project', () => {
     const count = (f: string) => ({ all: 3, active: 3, paused: 0, done: 0, archived: 0, trash: 0 })[f];
-    expect(shownFilters(false, 'all', count)).toEqual(['all', 'active', 'paused', 'done', 'archived', 'trash']);
-    expect(shownFilters(true, 'all', count)).toEqual(['all', 'active']);
-    expect(shownFilters(true, 'trash', count)).toEqual(['all', 'active', 'trash']);
+    expect(shownFilters('all', count)).toEqual(['all', 'active']);
+    expect(shownFilters('trash', count)).toEqual(['all', 'active', 'trash']);
+    expect(shownFilters('all', () => undefined)).toEqual(['all']);
   });
 
   it('rows: simple mode drops key · priority, the task key, the mode pill, Today and an empty Milestone', () => {
@@ -553,9 +550,9 @@ describe('Projects list in both modes (VM-2204)', () => {
       c.setQueryData(milestonesKey('P1'), []);
     };
     const { simple, expert } = renderBothModes(<ProjectsPage />, { location: '/projects', seed });
-    for (const text of ['SHO-7', '>test<', '10k', '>Today<', '>Milestone<', 'no milestone', '>Paused<', '<select'])
+    for (const text of ['SHO-7', '>test<', '10k', '>Today<', '>Milestone<', 'no milestone', '<select'])
       expect(expert).toContain(text);
-    for (const text of ['SHO-7', '>test<', '10k', '>Today<', '>Milestone<', 'no milestone', '>Paused<', '<select'])
+    for (const text of ['SHO-7', '>test<', '10k', '>Today<', '>Milestone<', 'no milestone', '<select'])
       expect(simple).not.toContain(text);
     for (const html of [simple, expert]) {
       expect(html).toContain('Checkout with VAT');
