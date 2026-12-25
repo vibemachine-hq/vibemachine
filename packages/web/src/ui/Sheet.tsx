@@ -7,9 +7,11 @@ import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { isTopModal, useModal } from './useModal.js';
 
+const ROW_BASE = 'flex min-h-12 w-full items-center gap-3 px-4 text-start text-[14px] hover:bg-s2 focus-visible:bg-s2';
 /** One 48 px row of a sheet (DESIGN §2 touch size): icon, label, a count or hint at the end. */
-export const SHEET_ROW =
-  'flex min-h-12 w-full items-center gap-3 px-4 text-start text-[14px] text-tx hover:bg-s2 focus-visible:bg-s2';
+export const SHEET_ROW = `${ROW_BASE} text-tx`;
+/** A row that cancels or deletes. `text-red` added to `SHEET_ROW` loses to its `text-tx` (VM-2931). */
+export const SHEET_ROW_DANGER = `${ROW_BASE} text-red`;
 /**
  * The current row: a filled background, a bold label (the artboard's `.opt.on`) and the accent bar of the active tab
  * at its start edge, so the current section reads at a glance in light and dark (VM-1776).

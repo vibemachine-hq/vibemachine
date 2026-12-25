@@ -79,7 +79,7 @@ import { LaneBadge, LaneContext } from './Lanes.js';
 import { heldRun, runPath, START_RUN_LABEL, StartRunAction, StartRunDialog, startOffer } from './StartRun.js';
 import { PauseAfter, PauseAfterDialog, pointFor, usePausePoints, useRemovePoint } from '../pause-points/PausePoints.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
-import { SHEET_LABEL, SHEET_ROW, Sheet } from '../../ui/Sheet.js';
+import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_DANGER, Sheet } from '../../ui/Sheet.js';
 import { CiBranchLink, useCiOffered } from '../repos/Ci.js';
 import { GitLinkAnchor, GitLinkState, useGitLinks } from '../repos/Reviews.js';
 import { useSimple } from '../../ui/uiMode.js';
@@ -561,7 +561,7 @@ function PhoneActionBar({
           {bar.rest.includes('cancel') ? (
             <button
               type="button"
-              className={`${SHEET_ROW} text-red`}
+              className={SHEET_ROW_DANGER}
               onClick={() => {
                 close();
                 act.run('cancel');
@@ -572,7 +572,7 @@ function PhoneActionBar({
           ) : null}
           <button
             type="button"
-            className={`${SHEET_ROW} text-red`}
+            className={SHEET_ROW_DANGER}
             onClick={() => {
               close();
               setDel(true);
