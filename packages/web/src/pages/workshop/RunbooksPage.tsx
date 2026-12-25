@@ -34,6 +34,7 @@ import { useKitMode } from '../../ui/simple.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { nodeOption, useReadyNodes } from '../board/StartRun.js';
 import { NOT_ALLOWED } from '../settings/CheckAction.js';
+import { inTrash } from '../ProjectTrash.js';
 
 /**
  * One schedule on a runbook card: the cron in words, prefixed with the schedule's name when another schedule of the
@@ -91,7 +92,8 @@ export function RunbooksPage({
   const [editing, setEditing] = useState<Runbook | 'new' | null>(null);
   const items = list.data ?? [];
   const none = list.data?.length === 0;
-  const add = (
+  // The trash is read-only (VM-2997): nothing to add, run or change until the project is restored.
+  const add = inTrash(project) ? null : (
     <Button kind={primary ? 'primary' : 'secondary'} onClick={() => setEditing('new')} label="Add runbook">
       <Plus size={14} aria-hidden="true" />
       <span>Runbook</span>
@@ -208,11 +210,15 @@ function RunbookRow({
       last={<RunbookLastRun project={project} runbook={rb} />}
       actions={<RunbookRunNow project={project} runbook={rb} row onError={setRunError} />}
       menuLabel={`${rb.name}: edit, schedule, delete`}
-      menu={[
-        { label: 'Edit…', aria: `Edit ${rb.name}`, onSelect: onEdit },
-        { label: 'Schedule…', aria: `Schedule ${rb.name}`, onSelect: () => setScheduling(true) },
-        { label: 'Delete…', aria: `Delete ${rb.name}`, danger: true, onSelect: () => setRemoving(true) },
-      ]}
+      menu={
+        inTrash(project)
+          ? []
+          : [
+              { label: 'Edit…', aria: `Edit ${rb.name}`, onSelect: onEdit },
+              { label: 'Schedule…', aria: `Schedule ${rb.name}`, onSelect: () => setScheduling(true) },
+              { label: 'Delete…', aria: `Delete ${rb.name}`, danger: true, onSelect: () => setRemoving(true) },
+            ]
+      }
       extra={
         runError || details.length || schedules.length || rb.trigger ? (
           <span className="flex min-w-0 flex-col gap-1">
@@ -276,7 +282,7 @@ export function RunbookLastRun({ project, runbook: rb }: { project: Project; run
 
 /**
  * Run now: asks for the inputs when the runbook has any, in expert mode also for the node (VM-2846), then opens the
- * chat it started.
+ * chat it started. Not offered in the trash (VM-2997).
  */
 export function RunbookRunNow({
   project,
@@ -310,6 +316,7 @@ export function RunbookRunNow({
     onError?.(null);
     return rb.inputs.length || expert ? setRunning(true) : run.mutate({ inputs: {}, node: '' });
   };
+  if (inTrash(project)) return null;
   return (
     <>
       {row ? (
@@ -348,7 +355,7 @@ export function RunbookRunNow({
   );
 }
 
-/** ask first | auto: what a scheduled run does. */
+/** ask first | auto: what a scheduled run does; in the trash it only shows the choice (VM-2997). */
 export function RunbookPolicy({ project, runbook: rb }: { project: Project; runbook: Runbook }) {
   const qc = useQueryClient();
   const policy = useMutation({
@@ -363,6 +370,7 @@ export function RunbookPolicy({ project, runbook: rb }: { project: Project; runb
         value={rb.policy}
         options={['ask', 'auto'] as const}
         labels={{ ask: 'ask first', auto: 'auto' }}
+        disabled={inTrash(project)}
         saving={policy.isPending}
         onChange={(p) => policy.mutate(p)}
       />
