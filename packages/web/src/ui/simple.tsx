@@ -117,7 +117,7 @@ export const PLAIN_SETTINGS: Readonly<Record<string, PlainSettingText>> = {
   },
   'notifications.digest_inbox': {
     description:
-      'On = the morning digest is also an inbox item: tasks done and merged, failed runs, milestones, what waits for you, account limits, machines and spend since the previous digest. Built without any provider usage; none when nothing happened. Off = only the notification.',
+      'On = the morning digest is also an inbox item: tasks done and merged, failed runs, merges, milestones, what waits for you, account limits, machines and spend since the previous digest. Built without any provider usage; none when nothing happened. Off = only the notification.',
   },
   'notifications.watchdog.enabled': {
     label: 'Alert from machines when the master is down',
