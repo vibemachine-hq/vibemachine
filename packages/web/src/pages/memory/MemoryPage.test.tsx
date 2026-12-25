@@ -127,6 +127,26 @@ describe('expiry (VM-2837)', () => {
 });
 
 describe('memory tab (task 69)', () => {
+  it('without any entry only More and the message with + New stay; one of a kind not listed keeps the tools (VM-2742)', () => {
+    const any = (items: Memory[]) => (c: QueryClient) =>
+      c.setQueryData(
+        memoryListKey(
+          P,
+          parseMemoryFilter(new URLSearchParams('kinds=state,decision,fact,run_summary,note&superseded=1&stale=1')),
+        ),
+        { pages: [{ items, next_cursor: null }], pageParams: [undefined] },
+      );
+    const none = render('/projects/shop/memory', [], any([]));
+    expect(none).toContain('No memory entries yet.');
+    expect(none).toContain('aria-label="New entry"');
+    expect(none).toContain('aria-label="More memory actions"');
+    expect(none).not.toContain('aria-label="Search memory"');
+    expect(none).not.toContain('>All</button>');
+    const summaries = render('/projects/shop/memory', [], any([{ ...entries[0]!, kind: 'run_summary' }]));
+    expect(summaries).toContain('aria-label="Search memory"');
+    expect(summaries).toContain('No decisions or facts yet');
+  });
+
   it('lists entries with kind pills, the pinned state and superseded ones with a pill', () => {
     const html = render('/projects/shop/memory');
     expect(html).not.toContain('coming in');

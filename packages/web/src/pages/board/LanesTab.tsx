@@ -14,7 +14,7 @@ import { Link } from 'react-router';
 import { ApiError, api, errorField, errorMessage } from '../../lib/api.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago } from '../../ui/format.js';
-import { LoadError, Note, Pill } from '../../ui/kit.js';
+import { EmptyState, LoadError, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { allPages } from '../../lib/allPages.js';
 import { LaneOrder } from './LaneOrder.js';
@@ -124,39 +124,50 @@ export function LanesTab({ project }: { project: Project }) {
   const open = lanes.data ?? [];
   const allTasks = (tasks.data ?? []) as Task[];
   const ms = [...((milestones.data ?? []) as MilestoneView[])].sort((a, b) => a.order - b.order);
+  // No lane yet (VM-2742): no "0 of 8 lanes in use" row; the message has the button.
+  const empty = lanes.data?.length === 0;
+  // Lanes off (dev_runs ≤ 1, VM-1259): the master opens none — a link to the setting instead of + Lane. A limit that is
+  // not read says neither (VM-2628): the master refuses a lane too many.
+  const add =
+    maxLanes === undefined ? null : maxLanes === null || maxLanes > 1 ? (
+      <AddLaneButton
+        open={open.length}
+        maxLanes={maxLanes}
+        onClick={() => setOpening(true)}
+        kind={empty ? 'primary' : 'secondary'}
+      />
+    ) : (
+      <Link
+        to={maxLanesHref(project)}
+        className="inline-flex h-8 items-center rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
+      >
+        Allow lanes…
+      </Link>
+    );
   return (
     <div className="flex min-w-0 flex-col gap-3" aria-label="Lane controls" role="region">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-        <span className="text-[13px] text-tx2">
-          <span data-testid="lanes-limit">
-            <LanesChip open={open.length} maxLanes={maxLanes} hint />
+      {empty ? null : (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <span className="text-[13px] text-tx2">
+            <span data-testid="lanes-limit">
+              <LanesChip open={open.length} maxLanes={maxLanes} hint />
+            </span>
+            {maxLanes === null || (maxLanes ?? 1) > 1 ? (
+              <>
+                {' · '}
+                <Link
+                  to={maxLanesHref(project)}
+                  className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+                >
+                  Change limit
+                </Link>
+              </>
+            ) : null}
           </span>
-          {maxLanes === null || (maxLanes ?? 1) > 1 ? (
-            <>
-              {' · '}
-              <Link
-                to={maxLanesHref(project)}
-                className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
-              >
-                Change limit
-              </Link>
-            </>
-          ) : null}
-        </span>
-        <span className="grow" />
-        {/* Lanes off (dev_runs ≤ 1, VM-1259): the master opens none — a link to the setting instead of + Lane. */}
-        {/* A limit that is not read says neither (VM-2628): the master refuses a lane too many. */}
-        {maxLanes === undefined ? null : maxLanes === null || maxLanes > 1 ? (
-          <AddLaneButton open={open.length} maxLanes={maxLanes} onClick={() => setOpening(true)} />
-        ) : (
-          <Link
-            to={maxLanesHref(project)}
-            className="inline-flex h-8 items-center rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
-          >
-            Allow lanes…
-          </Link>
-        )}
-      </div>
+          <span className="grow" />
+          {add}
+        </div>
+      )}
       {maxLanes === null ? (
         <LoadError
           what="the lane limit"
@@ -167,15 +178,25 @@ export function LanesTab({ project }: { project: Project }) {
       ) : null}
       {lanes.isPending ? (
         <Note>Loading lanes…</Note>
-      ) : open.length === 0 ? (
-        <Note>
-          No lanes open: the project works in one stream.{' '}
-          {maxLanes == null
-            ? ''
-            : maxLanes > 1
-              ? `Its controller (or you) may open up to ${maxLanes} lanes for independent work.`
-              : 'Allow more than one dev run at a time in Settings to open lanes.'}
-        </Note>
+      ) : lanes.error && !lanes.data ? (
+        <QueryLoadError what="the lanes" q={lanes} />
+      ) : empty ? (
+        <EmptyState title={maxLanes != null && maxLanes <= 1 ? 'Lanes off' : 'No lanes open'} action={add}>
+          The project works in one stream.{' '}
+          {maxLanes == null ? (
+            ''
+          ) : maxLanes > 1 ? (
+            <>
+              Its controller (or you) may open up to{' '}
+              <Link to={maxLanesHref(project)} title="Change limit" className="text-blue hover:underline">
+                {`${maxLanes} lanes`}
+              </Link>{' '}
+              for independent work.
+            </>
+          ) : (
+            'Allow more than one dev run at a time in Settings to open lanes.'
+          )}
+        </EmptyState>
       ) : null}
       {opening ? (
         <OpenLaneDialog

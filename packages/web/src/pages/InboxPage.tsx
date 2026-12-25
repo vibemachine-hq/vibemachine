@@ -1098,72 +1098,85 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     </>
   );
 
+  // Nothing open and nothing filtered (VM-2742): no counts, views, project, sort or types. The status stays: it is the
+  // way to the answered and archived items.
+  const blank = known && items.length === 0 && view === 'open' && !filtered;
+
   return (
     // `w-full`: inside the project page's flex column (task VM-1027) an auto-margin item would shrink to its content
     // (up to 1240 px, wider than a phone) instead of filling the column.
     <div data-inbox-page className="mx-auto flex w-full max-w-[1240px] min-w-0 flex-col gap-3">
       {/* Phones: the counts live in the toolbar and Select in the Filters sheet; the head stays only for what it alone
           carries (the project inbox's OK all, the count of Answered / Archive); stale items are in the sheet (VM-2760). */}
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:hidden max-md:has-[[data-keep]]:flex">
-        <p
-          // Answered and Archive say so on phones too: their status select is in the sheet.
-          className={`flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2 ${view === 'open' ? 'max-md:hidden' : ''}`}
-          aria-live="polite"
-          {...(view === 'open' ? {} : { 'data-keep': '' })}
-        >
-          {simple && view === 'open' ? null : !known ? (
-            <span data-testid="count-unknown">{list.isError ? 'Could not load the inbox' : 'Loading the inbox…'}</span>
-          ) : view === 'open' ? (
-            <>
-              <span data-testid="count-needs" title={TO_ANSWER_HINT}>
-                <span className="font-mono text-[20px] font-semibold" style={{ color: toneVar('ac') }}>
-                  {counts.needs}
+      {blank ? null : (
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:hidden max-md:has-[[data-keep]]:flex">
+          <p
+            // Answered and Archive say so on phones too: their status select is in the sheet.
+            className={`flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2 ${view === 'open' ? 'max-md:hidden' : ''}`}
+            aria-live="polite"
+            {...(view === 'open' ? {} : { 'data-keep': '' })}
+          >
+            {simple && view === 'open' ? null : !known ? (
+              <span data-testid="count-unknown">
+                {list.isError ? 'Could not load the inbox' : 'Loading the inbox…'}
+              </span>
+            ) : view === 'open' ? (
+              <>
+                <span data-testid="count-needs" title={TO_ANSWER_HINT}>
+                  <span className="font-mono text-[20px] font-semibold" style={{ color: toneVar('ac') }}>
+                    {counts.needs}
+                  </span>
+                  {' to answer'}
                 </span>
-                {' to answer'}
-              </span>
-              <span data-testid="count-fyi">
-                <span className="font-mono text-[20px] font-semibold text-tx">{counts.fyi}</span>
-                {' FYI'}
-              </span>
-              <span data-testid="count-urgent">
-                <span
-                  className="font-mono text-[20px] font-semibold"
-                  style={{ color: counts.urgent ? toneVar('red') : undefined }}
-                >
-                  {counts.urgent}
+                <span data-testid="count-fyi">
+                  <span className="font-mono text-[20px] font-semibold text-tx">{counts.fyi}</span>
+                  {' FYI'}
                 </span>
-                {' urgent'}
+                <span data-testid="count-urgent">
+                  <span
+                    className="font-mono text-[20px] font-semibold"
+                    style={{ color: counts.urgent ? toneVar('red') : undefined }}
+                  >
+                    {counts.urgent}
+                  </span>
+                  {' urgent'}
+                </span>
+              </>
+            ) : (
+              <span>
+                <span className="font-mono text-[20px] font-semibold text-tx">{`${loaded.length}${hasMore ? '+' : ''}`}</span>
+                {` ${INBOX_VIEWS[view].counter}`}
               </span>
-            </>
-          ) : (
-            <span>
-              <span className="font-mono text-[20px] font-semibold text-tx">{`${loaded.length}${hasMore ? '+' : ''}`}</span>
-              {` ${INBOX_VIEWS[view].counter}`}
-            </span>
-          )}
-        </p>
-        <span className="flex flex-wrap items-center gap-2">
-          {stale > 0 && !phone ? <StalePill count={stale} project={project} mutations={mutations} /> : null}
-          {selectable.length && !selection.selecting && !simple ? (
-            <span className="max-md:hidden">
-              <Button onClick={selection.start} title="Select cards for a bulk action (x on a focused card)">
-                <ListChecks size={14} aria-hidden /> Select
-              </Button>
-            </span>
-          ) : null}
-          {single ? (
-            <OkAllKeep>
-              {okAllButton(
-                single.tasks.flatMap((t) => t.fyi),
-                (n) => `OK all ${n} FYI`,
-              )}
-            </OkAllKeep>
-          ) : null}
-        </span>
-      </header>
+            )}
+          </p>
+          <span className="flex flex-wrap items-center gap-2">
+            {stale > 0 && !phone ? <StalePill count={stale} project={project} mutations={mutations} /> : null}
+            {selectable.length && !selection.selecting && !simple ? (
+              <span className="max-md:hidden">
+                <Button onClick={selection.start} title="Select cards for a bulk action (x on a focused card)">
+                  <ListChecks size={14} aria-hidden /> Select
+                </Button>
+              </span>
+            ) : null}
+            {single ? (
+              <OkAllKeep>
+                {okAllButton(
+                  single.tasks.flatMap((t) => t.fyi),
+                  (n) => `OK all ${n} FYI`,
+                )}
+              </OkAllKeep>
+            ) : null}
+          </span>
+        </header>
+      )}
 
       {/* Toolbar (design VM-928 `InboxToolbar`): view, project, sort, status, then the type chips of the view. */}
-      {phone ? (
+      {blank ? (
+        <div className="flex items-center justify-end gap-2" role="group" aria-label="Inbox filters">
+          <span className="text-[12px] text-tx3">Status</span>
+          {statusSelect}
+        </div>
+      ) : phone ? (
         <div className="flex min-w-0 items-center gap-2" role="group" aria-label="Inbox filters">
           <div className="min-w-0 flex-1">
             <Segmented
@@ -1427,7 +1440,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
             <Card>
               <QueryLoadError what="the inbox" q={list} />
             </Card>
-          ) : items.length === 0 && view === 'open' && !filtered ? (
+          ) : blank ? (
             <EmptyState
               title={
                 scope ? `${scope.name} needs nothing from you right now` : 'Agents need nothing from you right now'
