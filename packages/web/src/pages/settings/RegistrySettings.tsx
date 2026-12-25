@@ -23,7 +23,7 @@ import type { ConfigRow } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Pill, type Tone } from '../../ui/kit.js';
-import { PROVENANCE_WORD, ProvenanceBadge } from '../../ui/Provenance.js';
+import { ChangedBadge, PROVENANCE_WORD, sourceTitle } from '../../ui/Provenance.js';
 import { Button } from '../controls.js';
 import { candidates, stagesOverride } from '../integrations/ProjectRoles.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
@@ -217,6 +217,7 @@ export function RegistrySettings({
           <select
             aria-label="Container registry"
             data-testid="registry-role"
+            title={source ? sourceTitle(source) : undefined}
             className="h-9 w-full max-w-sm min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx max-md:h-11"
             value={inherited ? '__default' : name === null ? '__none' : name}
             disabled={editing.saving}
@@ -236,7 +237,7 @@ export function RegistrySettings({
             <option value="__none">none: each node keeps its images</option>
           </select>
           <span className="flex flex-wrap items-center gap-1.5">
-            {source ? <ProvenanceBadge source={source} /> : null}
+            {source ? <ChangedBadge source={source} /> : null}
             {pending ? <Pill tone="yellow">unsaved</Pill> : null}
           </span>
         </label>

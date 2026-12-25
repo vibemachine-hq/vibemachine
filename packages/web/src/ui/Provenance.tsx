@@ -41,3 +41,24 @@ export function ProvenanceBadge({ source }: { source: ConfigLayer }) {
     </span>
   );
 }
+
+/** The badge of a value (VM-2882): none for a built-in one. Chains and legends use {@link ProvenanceBadge}, which names it. */
+export function ChangedBadge({ source }: { source: ConfigLayer }) {
+  return source === 'default' ? null : <ProvenanceBadge source={source} />;
+}
+
+/** The tooltip that names the source also where a built-in value carries no badge. */
+export const sourceTitle = (source: ConfigLayer): string => `Value from: ${PROVENANCE_WORD[source]}`;
+
+/**
+ * Whether a row says where its value comes from: a layer set it, and it or a value it replaces is not the built-in one.
+ */
+export function showsSource(
+  source: ConfigLayer,
+  value: unknown,
+  builtIn: unknown,
+  lower: readonly { value: unknown }[],
+): boolean {
+  const changed = (v: unknown) => JSON.stringify(v ?? null) !== JSON.stringify(builtIn ?? null);
+  return source !== 'default' && (changed(value) || lower.some((l) => changed(l.value)));
+}

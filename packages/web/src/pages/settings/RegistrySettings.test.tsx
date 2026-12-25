@@ -91,7 +91,7 @@ describe('Settings › Registry: the registry role picks a row (VM-206, Settings
     const html = render([row('builtin')]);
     expect(html).toContain('data-testid="registry-role"');
     expect(selectedOf(html)).toBe('builtin');
-    expect(html).toContain('>built-in<');
+    expect(html).toContain('title="Value from: built-in"');
     expect(html).toContain('data-testid="registry-builtin"');
     expect(html).toContain('data-testid="registry-builtin-edit"');
     expect(html).toContain('/etc/docker/certs.d/');

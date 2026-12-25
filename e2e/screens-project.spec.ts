@@ -189,7 +189,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         await expect(gates.getByRole('checkbox')).toHaveCount(4);
         await expect(gates).toContainText('Push to public remotes');
         await expect(gates).toContainText('auto pushes to repo mirrors');
-        await expect(gates.getByText('built-in', { exact: true }).first()).toBeVisible();
+        await expect(gates.locator('[data-provenance]')).toHaveCount(0);
         await check(page, w, info, 'vm870-settings-gates-light');
         await page
           .locator('[data-setting="gates"]')

@@ -99,7 +99,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 |---|---|
 | `StatusPill` | task status (backlog gray, ready tx2, in progress blue, review yellow, verified teal, done green, blocked orange (accent), waiting tx2 + clock icon, cancelled tx3); also run status and node state |
 | `ModePill` | mono text: dev blue, test yellow, merge teal, controller/chat gray |
-| `ProvenanceBadge` | where a setting's value comes from, one word and colour on every settings page (`ui/Provenance.tsx`, VM-2794): **built-in** filled grey, **platform** grey outline, **this project** blue outline (mode yellow, task teal); titles and sentences take the word from `PROVENANCE_WORD` |
+| `ProvenanceBadge` | where a setting's value comes from, one word and colour on every settings page (`ui/Provenance.tsx`, VM-2794): **built-in** filled grey, **platform** grey outline, **this project** blue outline (mode yellow, task teal); titles and sentences take the word from `PROVENANCE_WORD`. A row carries it only when a layer changed the value (`ChangedBadge`, `showsSource`; VM-2882): no badge = built-in. The source of any value is one click on the label away, or in the title; chains name every layer |
 | `Tag` | mono 11 px on s3 — labels, node labels; taints in orange text |
 | `Button` | primary (orange, one per view), secondary, danger (outlined red), icon-only (needs aria-label) |
 | `SplitButton` | "Run now ▾" → auto/dev/test/merge (one click each; VM-1841: research and design are task types of dev runs, no mode) + "Start a run…" (task VM-956: the start dialog below without a task — Mode select, a Task select filtered to the mode: review tasks for test, merge tasks for merge, every other ready task — research and design too — for dev, "Any" = the agent picks) |
@@ -498,6 +498,9 @@ palette still jumps to Activity, Jobs and History by name.
   `Add deploy target`, `Add secret store`, `Add MCP server`); other actions go into the ⋮ menu beside it. AI and MCP ask
   for the kind in the dialog's first step. The git form shows the fields of the chosen sign-in and folds the rest under
   "More options" (open when it holds a stored value or a problem).
+- **Integrations · Notifications** (VM-2800): Web push, then the channels that are set up as cards (events routed to it,
+  Check = sign-in and abilities, Send test = one real message; disabled while the channel is off), then one line
+  "Add a channel:" with a button per kind that opens the Add dialog on it. A kind that is not set up has no row.
 - **Integrations · Git** (VM-2789): one card with the providers and the button "Test a remote" (a dialog). A click on a
   row opens its details: abilities, webhooks and polling, Test; "Make default for new projects" is in its ⋮ menu. Below
   it two folds, "Commit author and polling" and "Limits" (not in simple mode; a `?setting=` link opens the fold of its
@@ -804,7 +807,7 @@ show here as well as in Prompt builder; controller session sleep moved to Resour
 Secrets · Danger zone; General = the Project facts card (with "Set in this project": each project override as a link to
 its key) above the grouped settings with Basic/Advanced. A key the project sets has the badge **this project** (blue) with
 Reset and the platform value struck through; a key set on the platform has **platform** and the link **Platform
-setting →** (to `/settings?setting=<key>`); keys at the built-in value carry **built-in** (expert mode only). Per-mode keys
+setting →** (to `/settings?setting=<key>`); keys at the built-in value carry no badge (VM-2882). Per-mode keys
 (`modes.dev.*`, `network.test.*`, `run_as.merge`, …) are rows of their own, so a per-mode override shows on its row.
 Old `?section=models|limits|placement|gates|other` links open General with Advanced on. `?setting=<key>` on either
 page scrolls to the key (opening Advanced when it is not Basic) and flashes the row with a short accent wash
@@ -821,7 +824,7 @@ descriptions, group titles and current values of every setting plus the settings
 demand (VM-2595), with links — **Open** on the platform page and on a project page (keys of a dedicated section open
 that section: Permissions with the key's role, Tools, the notification table). A project page
 (VM-1020) searches only what the project can set — the keys of its config (the platform-only `controllers.danger_mode*`
-left out) and the sections it has — marks each key with its `ProvenanceBadge`, and ends the list with **Search in
+left out) and the sections it has — marks each changed key with its `ProvenanceBadge`, and ends the list with **Search in
 platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctrl K** palette adds up to 4 matching settings to
 "Jump to" (sliders icon), to the open project's value when you are in one, else to the platform's.
 *Tasks VM-2779, VM-2795:* on phones the section select is the title of both Settings pages (platform and project), with

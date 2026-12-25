@@ -139,6 +139,10 @@ export function needsIntegrationCard(
   return (INTEGRATION_EXTRA_SECRET_FIELDS[i.provider]?.length ?? 0) > 0;
 }
 
+/** A channel moved over from the retired notification settings: no panel lists it, so it has its card (VM-2800). */
+const channelRow = (i: Pick<Integration, 'kinds' | 'migrated_from'>): boolean =>
+  i.kinds.includes('notify') && i.migrated_from?.table === 'config';
+
 /**
  * The cards a tab lists: the integrations of its kind, without the panel's mirrored rows (except those the panel
  * cannot fully edit, {@link needsIntegrationCard}); sorted by name.
@@ -151,7 +155,7 @@ export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrate
     .filter(
       (i) =>
         i.kinds.includes(tab.kind) &&
-        !(PANEL_TABS.has(tab.path) && i.migrated_from !== null && !needsIntegrationCard(i)),
+        !(PANEL_TABS.has(tab.path) && i.migrated_from !== null && !needsIntegrationCard(i) && !channelRow(i)),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
 }

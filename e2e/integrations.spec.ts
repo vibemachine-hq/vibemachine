@@ -153,15 +153,15 @@ test(
         await shot(page, info, 'integrations-mcp');
         // Notifications: channels here, routing in Settings with a link back.
         await page.goto(`${base()}/integrations/notifications`);
-        // Each built-in channel has a row with how many events the notification table sends it and a test (VM-1693,
-        // VM-1734); its server, credentials and destination are fields of its integration, e.g. Telegram's chat id.
-        const builtin = page.getByRole('list', { name: 'Built-in channels' });
+        // A channel that is set up is a card; one line of buttons adds the others (VM-2800), each opening the dialog
+        // on its provider. Server, credentials and destination are the integration's fields, e.g. Telegram's chat id.
+        const kinds = page.getByRole('group', { name: 'Add a channel' });
         for (const c of ['Telegram', 'ntfy', 'Discord', 'Slack', 'Matrix', 'Email', 'Webhook'])
-          await expect(builtin.locator(`[data-channel]`).getByText(c, { exact: true }).first()).toBeVisible();
-        await expect(builtin.getByRole('button', { name: 'Send test' }).first()).toBeVisible();
-        await page.getByRole('button', { name: 'Add channel' }).click();
+          await expect(kinds.getByRole('button', { name: `Add ${c} channel` })).toBeVisible();
+        await expect(page.getByText('not set up')).toHaveCount(0);
+        await kinds.getByRole('button', { name: 'Add Telegram channel' }).click();
         const add = page.getByRole('dialog');
-        await add.getByLabel('Provider').selectOption('telegram');
+        await expect(add.getByLabel('Provider')).toHaveValue('telegram');
         await expect(add.getByRole('textbox', { name: /Chat id/ })).toBeVisible();
         await expect(add.getByRole('checkbox', { name: 'Chat with the Controller' })).toBeVisible();
         await add.getByRole('button', { name: 'Cancel' }).click();

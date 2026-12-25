@@ -9,7 +9,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { rowsOf } from '../../ui/config.js';
 import { Card, CardHeader, Note, Pill, toneVar, QueryLoadError } from '../../ui/kit.js';
-import { ProvenanceBadge } from '../../ui/Provenance.js';
+import { ChangedBadge, sourceTitle } from '../../ui/Provenance.js';
 import { Button, Toggle } from '../controls.js';
 import { projectConfigKey } from '../settings/ProjectSettings.js';
 import { useMcpCatalog } from './McpSettings.js';
@@ -80,7 +80,11 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
               <tr className="border-b border-bd text-[12px] text-tx3">
                 <th className="sticky left-0 z-[1] bg-s1 px-4 py-2 font-normal">Server</th>
                 {MCP_MODES.map((m) => (
-                  <th key={m} className="w-20 px-1 py-2 text-center font-normal max-md:w-14 max-md:px-0">
+                  <th
+                    key={m}
+                    title={sourceTitle(lists[m].source)}
+                    className="w-20 px-1 py-2 text-center font-normal max-md:w-14 max-md:px-0"
+                  >
                     <span className="flex flex-col items-center gap-0.5">
                       <span className="font-semibold text-tx">
                         {m === 'controller' ? (
@@ -94,7 +98,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                           m
                         )}
                       </span>
-                      <ProvenanceBadge source={lists[m].source} />
+                      <ChangedBadge source={lists[m].source} />
                     </span>
                   </th>
                 ))}

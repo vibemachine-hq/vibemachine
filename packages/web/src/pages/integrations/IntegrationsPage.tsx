@@ -23,7 +23,7 @@ import type {
   SecretInput,
 } from '@vibem/shared';
 import { INTEGRATION_EVENT_MODES, POLLED_PROVIDERS, type IntegrationEventMode } from '@vibem/shared';
-import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react';
+import { Pencil, PlugZap, Plus, Send, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useActiveInView } from '../../ui/scroll.js';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
@@ -49,7 +49,6 @@ import { ROLE_USE, UsedFor } from './UsedFor.js';
 import { INTEGRATIONS_KEY, useIntegrations, useIntegrationTest } from './query.js';
 import { PipelineUsers, pipelineLabels } from './PipelineUsers.js';
 import {
-  addedNotify,
   allowedText,
   dialogSaysRouteIt,
   notifyEventsOf,
@@ -106,6 +105,7 @@ import {
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { MCP_KEY } from '../mcp/model.js';
 import { GLOBAL_CONFIG_KEY } from '../settings/GlobalSettings.js';
+import { BUILTIN_CHANNELS, channelIntegration, PUSH_KEY } from '../settings/NotificationsSettings.js';
 import { PageReads } from '../../ui/PageReads.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { useKitMode } from '../../ui/simple.js';
@@ -151,7 +151,13 @@ export function IntegrationsPage() {
 /** The reads a tab shows: the list of integrations and what its panel is built from. */
 const readsOf = (path: string) => [
   INTEGRATIONS_KEY,
-  ...(path === 'ai' ? [ACCOUNTS_KEYS.list] : path === 'mcp' ? [MCP_KEY] : [GLOBAL_CONFIG_KEY]),
+  ...(path === 'ai'
+    ? [ACCOUNTS_KEYS.list]
+    : path === 'mcp'
+      ? [MCP_KEY]
+      : path === 'notifications'
+        ? [PUSH_KEY]
+        : [GLOBAL_CONFIG_KEY]),
 ];
 
 type NotifyRouting = { channels: string[]; routes: Record<string, string[]> };
@@ -166,7 +172,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
     queryFn: () => api.ops.getConfig({ query: { effective: true } as never }) as Promise<ConfigDocument>,
     staleTime: 30_000,
   });
-  const [editing, setEditing] = useState<{ entry: Integration | null } | null>(null);
+  const [editing, setEditing] = useState<{ entry: Integration | null; provider?: string } | null>(null);
   // AI: the button adds an account; its first step also offers the providers that are integrations (VM-2784).
   const [addingAccount, setAddingAccount] = useState(false);
   const add = () => (tab.path === 'ai' ? setAddingAccount(true) : setEditing({ entry: null }));
@@ -222,7 +228,17 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
           )
         ) : (
           <>
-            {panel ? (
+            {tab.path === 'notifications' ? (
+              <div className="mt-2 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <h2 className="text-[13px] font-[650] text-tx2">Channels</h2>
+                <Link
+                  to="/settings/notifications"
+                  className="text-[12px] text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+                >
+                  Choose their events
+                </Link>
+              </div>
+            ) : panel ? (
               <h2 className="mt-2 text-[13px] font-[650] text-tx2">
                 {/* Mirrored rows with integration-only parts (VM-1210) are not "other": say what the cards are for. */}
                 {shown.some(needsIntegrationCard) ? 'Integrations' : 'Other integrations'}
@@ -240,6 +256,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
                     blockers={removalBlockers(i, withRoles, roles)}
                     config={config.data}
                     notifications={effective?.notifications}
+                    channel={BUILTIN_CHANNELS.find((c) => channelIntegration(all, c.name)?.id === i.id)}
                     onEdit={() => setEditing({ entry: i })}
                   />
                 </li>
@@ -247,6 +264,9 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
             </ul>
           </>
         )}
+        {tab.path === 'notifications' && q.data ? (
+          <AddChannelLine onAdd={(provider) => setEditing({ entry: null, provider })} />
+        ) : null}
         {tab.kind === 'tracker' ? <LegacyPanel tab="trackers" /> : null}
       </PageReads>
       {addingAccount ? (
@@ -266,6 +286,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
         <IntegrationDialog
           tab={tab}
           entry={editing.entry}
+          provider={editing.provider}
           taken={all.map((i) => i.name)}
           choices={choices}
           projects={projects}
@@ -273,6 +294,20 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
           onClose={() => setEditing(null)}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** Under the channels that are set up: one button per kind of channel, which opens the Add dialog on it (VM-2800). */
+function AddChannelLine({ onAdd }: { onAdd: (provider: string) => void }) {
+  return (
+    <div role="group" aria-label="Add a channel" className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className="text-[13px] text-tx2 max-md:basis-full">Add a channel:</span>
+      {BUILTIN_CHANNELS.map((c) => (
+        <Button key={c.name} label={`Add ${c.label} channel`} onClick={() => onAdd(c.name)}>
+          {c.label}
+        </Button>
+      ))}
     </div>
   );
 }
@@ -333,6 +368,7 @@ function IntegrationCard({
   blockers,
   config,
   notifications,
+  channel,
   onEdit,
 }: {
   entry: Integration;
@@ -346,6 +382,8 @@ function IntegrationCard({
   config: ConfigDocument | undefined;
   /** The effective notification routing (VM-1353: what reaches an added notify integration). */
   notifications?: NotifyRouting | undefined;
+  /** The built-in channel that sends through it (VM-1693). */
+  channel?: (typeof BUILTIN_CHANNELS)[number] | undefined;
   onEdit: () => void;
 }) {
   const qc = useQueryClient();
@@ -369,9 +407,18 @@ function IntegrationCard({
     },
   });
   const fixed = managedElsewhere(i);
-  // An added notify integration gets what Settings › Notifications routes to its name (VM-1353).
-  const added = addedNotify(i);
-  const routedEvents = added ? notifyEventsOf(i.name, notifications) : [];
+  // A channel gets what Settings › Notifications routes to its name (VM-1353), a built-in one to the channel's.
+  const notify = i.kinds.includes('notify');
+  const routedEvents = notify ? notifyEventsOf(channel?.name ?? i.name, notifications) : [];
+  // One real message; Check only signs in and reads what it can do.
+  const send = useMutation({
+    mutationFn: () =>
+      (channel ? channel.test() : api.ops.testIntegrationNotify({ params: { ref: i.id } })) as Promise<{
+        ok: boolean;
+        error: string | null;
+      }>,
+    onSettled: () => void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY }),
+  });
   const pipelines = pipelineLabels(i);
   const caps = i.capabilities.items;
   const missing = [...new Set(caps.flatMap((c) => c.missing_scopes))];
@@ -445,7 +492,7 @@ function IntegrationCard({
           <dt className="text-tx3">Used by</dt>
           <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]">
             {global.length === 0 && users.length === 0 && routedEvents.length === 0 && pipelines.length === 0
-              ? added
+              ? notify
                 ? 'not routed'
                 : rolesRead
                   ? '—'
@@ -494,7 +541,8 @@ function IntegrationCard({
         ) : null}
         <McpForAgents entry={i} />
         <PermissionsList check={result !== null && typeof result !== 'string' ? result : i.last_test} />
-        {healthError ? (
+        {/* A failed Send test fails the health with the same words: they are said once. */}
+        {healthError && healthError !== send.data?.error ? (
           <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{sentence(healthError)}</ErrorLine>
         ) : null}
         {untold ? <p className="text-[12px] [overflow-wrap:anywhere] text-tx3">{sentence(untold)}</p> : null}
@@ -514,7 +562,17 @@ function IntegrationCard({
         ) : null}
         {toggle.error ? <ErrorLine className="text-[12px]">{errorMessage(toggle.error)}</ErrorLine> : null}
         {fixed ? <p className="text-[12px] text-tx3">{fixed}</p> : null}
-        {added && routedEvents.length === 0 ? <RouteHint /> : null}
+        {send.data ? (
+          <p
+            role="status"
+            className={`text-[12px] [overflow-wrap:anywhere] ${send.data.ok ? 'text-green' : 'text-red'}`}
+          >
+            {send.data.ok ? 'Test notification sent.' : sentence(send.data.error ?? 'The test message failed')}
+          </p>
+        ) : send.error ? (
+          <ErrorLine className="text-[12px]">{errorMessage(send.error)}</ErrorLine>
+        ) : null}
+        {notify && routedEvents.length === 0 ? <RouteHint /> : null}
         {needsIntegrationCard(i) ? (
           <p className="text-[12px] text-tx3">
             {`Also listed under Git providers. Edit here for what the provider form lacks: ${
@@ -538,10 +596,27 @@ function IntegrationCard({
           Enabled
         </label>
         <span className="flex gap-1">
-          <Button label={`Test ${i.name}`} disabled={test.pending} onClick={test.run}>
-            <PlugZap size={14} aria-hidden="true" />
-            {test.pending ? 'Testing…' : 'Test'}
-          </Button>
+          {notify ? (
+            <>
+              <Button label={`Check ${i.name}`} disabled={test.pending} onClick={test.run}>
+                {test.pending ? 'Checking…' : 'Check'}
+              </Button>
+              <Button
+                label={`Send test through ${i.name}`}
+                title={i.enabled ? 'Sends one real message' : 'Enable it first'}
+                disabled={!i.enabled || send.isPending}
+                onClick={() => send.mutate()}
+              >
+                <Send size={14} aria-hidden="true" />
+                {send.isPending ? 'Sending…' : 'Send test'}
+              </Button>
+            </>
+          ) : (
+            <Button label={`Test ${i.name}`} disabled={test.pending} onClick={test.run}>
+              <PlugZap size={14} aria-hidden="true" />
+              {test.pending ? 'Testing…' : 'Test'}
+            </Button>
+          )}
           {fixed ? null : (
             <>
               <Button square label={`Edit ${i.name}`} onClick={onEdit}>
@@ -561,7 +636,7 @@ function IntegrationCard({
   );
 }
 
-/** How an added notify integration gets notifications: its column in the routing table (VM-1353). */
+/** How a channel gets notifications: its column in the routing table (VM-1353). */
 function RouteHint() {
   return (
     <p className="text-[12px] [overflow-wrap:anywhere] text-tx3" data-testid="notify-route-hint">
@@ -680,6 +755,7 @@ const keptMethod = (m: string): AuthChoice =>
 export function IntegrationDialog({
   tab,
   entry,
+  provider,
   taken,
   choices,
   projects,
@@ -688,6 +764,8 @@ export function IntegrationDialog({
 }: {
   tab: IntegrationTab;
   entry: Integration | null;
+  /** What a new one starts on (VM-2800); else the first choice. */
+  provider?: string | undefined;
   taken: readonly string[];
   choices: readonly ProviderChoice[];
   projects: readonly Project[];
@@ -707,7 +785,7 @@ export function IntegrationDialog({
         settings: settingFieldsOf({ provider: entry.provider }),
         extraSecrets: extraSecretFieldsOf({ provider: entry.provider }),
       })
-    : choices[0];
+    : (choices.find((c) => c.id === provider) ?? choices[0]);
   const [choice, setChoice] = useState<ProviderChoice | undefined>(initial);
   const [name, setName] = useState(entry?.name ?? (initial ? suggestName(initial, taken) : ''));
   const [nameTouched, setNameTouched] = useState(entry !== null);

@@ -2174,10 +2174,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await openSearch();
       await page.getByLabel('Search settings').fill('longest dev phase');
       await expect(results).toContainText('Work cycle');
-      // Only this project's settings (VM-1020): each key says where its value comes from, one link, no Platform.
-      await expect(results.getByTestId('settings-search-source').first()).toHaveText(
-        /^(built-in|platform|this project)$/,
-      );
+      // Only this project's settings (VM-1020): only a changed key says where its value comes from, one link, no Platform.
+      await expect(results.getByText('built-in', { exact: true })).toHaveCount(0);
       await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
       await results
         .getByRole('link', { name: /longest dev phase/i })
