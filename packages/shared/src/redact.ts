@@ -53,7 +53,8 @@ const SECRET_PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
   /(\b(?:token|access_token|password|passwd|secret)["']?\s*[=:]\s*["']?)[0-9a-f]{40}\b/gi,
   /(\btoken\s+)[0-9a-f]{40}\b/gi,
-  /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+(?=@)/gi,
+  // Starts at `://`: looking for the scheme from every word start took seconds in a long value like `a-a-a-…` (VM-3061).
+  /((?<=[a-z0-9+.-]):\/\/[^\s:/@]+:)[^\s@/]+(?=@)/gi,
   /(\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY)\s*=\s*["']?)[^\s'"]{8,}/g,
 ];
 
