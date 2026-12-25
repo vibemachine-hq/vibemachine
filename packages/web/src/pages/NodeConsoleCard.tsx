@@ -1,8 +1,9 @@
 /**
  * Machine console (VM-2841; node page › System, expert mode, owner only): look at a node's machine and repair it
  * without SSH. Inspect runs one reading command, Fix plan steps as root through the machine's probe, Run a command one
- * shell command. Each runs as a job, so its output streams and is still there after a reload (VM-3036). Each shows the exact command and the target and waits for a confirmation; the master refuses
- * and audits as for the CLI. Phones get Inspect and the earlier commands only.
+ * shell command. Each runs as a job, so its output streams and is still there after a reload (VM-3036). Each shows the
+ * exact command and the target and waits for a confirmation; the master refuses and audits as for the CLI. Phones get
+ * Inspect and the earlier commands only.
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
