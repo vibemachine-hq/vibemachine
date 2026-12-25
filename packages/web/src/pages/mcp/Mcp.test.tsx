@@ -42,6 +42,8 @@ const generated = {
   source: 'integration:Linear Team',
 } as unknown as McpServer;
 
+const checkedServer = { ...context7, name: 'checked' } as unknown as McpServer;
+
 function render(node: ReactNode, servers: McpServer[] = [context7], nodes?: { connected_at: string | null }[]) {
   const c = new QueryClient();
   if (nodes) c.setQueryData(['nodes', 'list'], nodes);
@@ -51,6 +53,19 @@ function render(node: ReactNode, servers: McpServer[] = [context7], nodes?: { co
     [{ id: '01JINT00000000000000000009', name: 'Linear Team', kinds: ['tracker'], migrated_from: null }],
   );
   c.setQueryData(mcpChecksKey('context7'), { name: 'context7', checks: [] });
+  c.setQueryData(mcpChecksKey('checked'), {
+    name: 'checked',
+    checks: [
+      {
+        node_id: 'N1',
+        node_name: 'pi',
+        ok: true,
+        tools: ['a', 'b'],
+        schema_tokens: 900,
+        checked_at: '2026-12-01T10:00:00Z',
+      },
+    ],
+  });
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location="/settings?section=mcp">{node}</StaticRouter>
@@ -79,12 +94,39 @@ describe('MCP pages polish (task 347)', () => {
   });
 
   it('row: unknown tools/tokens hidden on phones, the switch sits in a fixed slot', () => {
-    const html = render(<McpSettings />);
+    const html = render(<McpSettings />, [context7, checkedServer]);
     expect(html).toMatch(/class="[^"]*max-md:hidden[^"]*" title="Tools exposed">–</);
     expect(html).toMatch(/class="[^"]*max-md:hidden[^"]*" title="Estimated tokens/);
     expect(html).toMatch(
       /<span class="ml-auto flex w-\[34px\] shrink-0 justify-end"><button[^>]*aria-label="Disable context7"/,
     );
+  });
+});
+
+describe('quiet list and built-in drawer (VM-2801)', () => {
+  it('nothing checked: one line with Check all instead of three empty columns; a result brings them', () => {
+    const none = render(<McpSettings />);
+    expect(none).toContain('Not checked yet · ');
+    expect(none).toMatch(/<button[^>]*>Check all<\/button>/);
+    expect(none).not.toContain('>Tokens<');
+    expect(none).not.toContain('unchecked');
+    const some = render(<McpSettings />, [context7, checkedServer]);
+    expect(some).not.toContain('Not checked yet');
+    expect(some).toContain('>Tokens<');
+    expect(some).toContain('unchecked');
+  });
+
+  it('a built-in server has no pill in the list; its drawer shows facts as text and only fields to change', () => {
+    const builtin = { ...context7, builtin: true } as McpServer;
+    expect(render(<McpSettings />, [builtin])).not.toContain('built-in');
+    expect(render(<McpSettings />)).toContain('>custom<');
+    const html = render(<McpDrawer server={builtin} onClose={() => undefined} />, [builtin]);
+    expect(html).toContain('>npx -y @upstash/context7-mcp</dd>');
+    expect(html).toContain('>4.8.0</dd>');
+    for (const label of ['Server name', 'Scope', 'Transport', 'Install kind', 'Command', 'Arguments'])
+      expect(html).not.toContain(`aria-label="${label}"`);
+    for (const label of ['Description', 'Providers', 'Environment', 'Tool allowlist', 'Default modes'])
+      expect(html).toContain(`aria-label="${label}"`);
   });
 });
 

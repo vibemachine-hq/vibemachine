@@ -156,7 +156,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `ProposalCard` | controller proposal: orange border, key/value grid (goal, template, milestones, placement, cost), questions with defaults, Approve & create / Adjust / Discard |
 | `TrustedNetworkRow` | CIDR (mono), label, state pill, remove; add row with CIDR + label |
 | `OrderedList` | drag handle ⋮⋮, position number, item, state pill (account pool on Accounts) |
-| `McpRow` | name + kind pill (built-in orange, preinstalled gray, custom blue), transport, per-node status (✓/✕), tools count (allowed), est. tokens coloured by cost (tx2 / yellow / red), modes, enable switch |
+| `McpRow` | name + kind pill (preinstalled gray, custom blue; a built-in server has none, VM-2801), transport, per-node status (✓/✕), tools count (allowed), est. tokens coloured by cost (tx2 / yellow / red) — these three only once a server was checked, until then one line "Not checked yet · Check all" —, modes, enable switch |
 | `SecretPicker` | select showing `{{secret:NAME}}` references; detected secrets in imports get an orange notice "moved to vault" |
 | `PromptOption` | row: label, provenance badge, control (switch / segmented / number); optional "enforced by runtime" gray pill |
 | `PromptBlock` | preview block: mono text with 3 px left border in provenance colour, header "## name · layer · tokens"; dynamic context blocks use a dashed teal border |
@@ -506,7 +506,8 @@ palette still jumps to Activity, Jobs and History by name.
   preinstalled servers, a custom http server); inline **Import JSON** panel (pasted snippet, secret-detected notice,
   "Move secret & import"); **edit drawer**: name, scope, providers, transport segmented stdio/http/sse (stdio shows
   install kind/package/version, command, args, env instead of URL/headers), URL, headers with `SecretPicker`, tool
-  allowlist chips, default modes, check result with tools exposed and tokens per session, Delete / Save.
+  allowlist chips, default modes, check result with tools exposed and tokens per session, Delete / Save; a built-in server
+  shows its command, package and version as text and only the fields that can be changed (VM-2801).
 - **Prompt builder** (`PromptBuilder`, project Settings): mode `SubTabs` dev/test/merge/research tasks/design tasks (VM-262; VM-1841: the research and design
   harnesses are named as task types, their write paths link to Settings › Task types), provenance legend,
   Discard / Save as vN; left: option groups (Testing, Allowed actions, Session) of `PromptOption`s and "Additional

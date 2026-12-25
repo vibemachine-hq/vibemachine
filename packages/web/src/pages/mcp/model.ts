@@ -29,7 +29,7 @@ export const INSTALL_KINDS = ['npx', 'uvx', 'pip', 'binary', 'preinstalled'] as 
 
 /** DESIGN `McpRow` kind pill: built-in orange, preinstalled gray, custom blue. */
 export function mcpKind(s: Pick<McpServer, 'builtin' | 'install'>): { label: string; tone: Tone } {
-  if (s.builtin) return { label: 'built-in', tone: 'ac' };
+  if (s.builtin) return { label: 'built-in', tone: 'gray' };
   if (s.install?.kind === 'preinstalled') return { label: 'preinstalled', tone: 'gray' };
   return { label: 'custom', tone: 'blue' };
 }
