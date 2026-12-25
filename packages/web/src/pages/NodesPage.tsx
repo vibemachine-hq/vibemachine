@@ -53,6 +53,7 @@ import {
   toneVar,
   QueryLoadError,
 } from '../ui/kit.js';
+import { Skeleton, SkeletonBar } from '../ui/Skeleton.js';
 import { runHref, useProjectMap } from '../ui/projects.js';
 import { ProjectsField } from '../ui/ProjectsField.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
@@ -393,7 +394,13 @@ function NodeList() {
   const [params, setParams] = useLiveSearchParams();
   const showTest = params.get('test') === '1';
   // A failed refresh keeps the last list, with its open dialogs (VM-2568).
-  if (q.isPending) return <Note>Loading…</Note>;
+  if (q.isPending) {
+    return (
+      <div className="mx-auto max-w-[1240px]">
+        <Skeleton cards={[3]} title />
+      </div>
+    );
+  }
   if (!q.data) return <QueryLoadError what="the nodes" q={q} />;
   const stale = (
     <RefreshError what="the nodes" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
@@ -786,9 +793,19 @@ function NodeDetail() {
   }
   if (!n) {
     return (
-      <div className="mx-auto max-w-[1240px]">
-        {back}
-        <Note>Loading…</Note>
+      <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+        <div>
+          {back}
+          {/* The header's size with its tabs at once; the name comes with the node (VM-2815). */}
+          <Card className="px-4 py-3">
+            <div className="flex h-14 flex-col justify-center gap-3 max-lg:h-[92px] max-md:h-[222px] max-md:justify-start max-md:pt-1">
+              <SkeletonBar className="h-4 w-40" />
+              <SkeletonBar className="h-3 w-80" />
+            </div>
+            <NodeTabs id={id} tab={tab} />
+          </Card>
+        </div>
+        <Skeleton tiles={tab === 'overview' ? 4 : 0} cards={[3, 3]} title />
       </div>
     );
   }
@@ -797,7 +814,7 @@ function NodeDetail() {
       <RefreshError what="this node" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
       <div>
         {back}
-        <NodeHeader node={n} nav={<NodeTabs node={n} tab={tab} />} />
+        <NodeHeader node={n} nav={<NodeTabs id={n.id} node={n} tab={tab} />} />
       </div>
       <StateBanner node={n} />
       <NodeUpdateBanner node={n} />
@@ -846,10 +863,10 @@ function NodeDetail() {
 }
 
 /** The tab row under the header: counts on Runs and Devices, a dot on Overview while OS updates are pending. */
-function NodeTabs({ node: n, tab }: { node: Node; tab: NodeTab }) {
-  const updates = n.last_heartbeat?.system?.updates?.count ?? 0;
+function NodeTabs({ id, node: n, tab }: { id: string; node?: Node; tab: NodeTab }) {
+  const updates = n?.last_heartbeat?.system?.updates?.count ?? 0;
   const count = (path: NodeTab): number | null =>
-    path === 'runs' ? (n.runs_resources?.runs.length ?? 0) : path === 'devices' ? n.devices.length : null;
+    path === 'runs' ? (n?.runs_resources?.runs.length ?? 0) : path === 'devices' ? (n?.devices.length ?? 0) : null;
   // On a phone the strip scrolls: keep the open tab (System, Logs) in view, also when a count widens it.
   const row = useActiveInView<HTMLElement>(tab);
   return (
@@ -864,7 +881,7 @@ function NodeTabs({ node: n, tab }: { node: Node; tab: NodeTab }) {
         return (
           <Link
             key={t.path}
-            to={`/nodes/${encodeURIComponent(n.id)}${t.path === 'overview' ? '' : `/${t.path}`}`}
+            to={`/nodes/${encodeURIComponent(id)}${t.path === 'overview' ? '' : `/${t.path}`}`}
             aria-current={on ? 'page' : undefined}
             // Phones: a full 44 px tab (VM-1822): the scrolling row clips the VM-367 hit area of a 39 px one.
             className={`relative flex shrink-0 items-center px-3 py-2.5 text-[13px] whitespace-nowrap max-md:min-h-11 ${

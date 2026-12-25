@@ -14,6 +14,7 @@ import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
 import { SaveBar } from '../../ui/ConfigEditor.js';
 import { EmptyState, ErrorLine, LoadError, Note, Pill, QueryRefreshError, QueryLoadError } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { useAllProjects, useProjects } from '../../ui/projects.js';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { RowLink } from '../../ui/rowlink.js';
@@ -139,7 +140,7 @@ function PipelineList({ project, base }: { project: Project | null; base: string
           onRetry={() => void list.refetch()}
         />
       ) : list.isPending ? (
-        <Note>Loading…</Note>
+        <Skeleton cards={[4]} />
       ) : items.length === 0 ? null : (
         <AutomationRows label="Pipeline list">
           {items.map((p) => {

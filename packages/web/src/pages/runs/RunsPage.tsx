@@ -21,13 +21,13 @@ import {
   Card,
   EmptyState,
   ErrorLine,
-  Note,
   Pill,
   RunPlacePills,
   RunStatusPill,
   StatusPill,
   QueryLoadError,
 } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { ProjectBlockerButton, useProjectBlocker } from '../ProjectBlocker.js';
 import { useSecretNeeds } from '../ProjectSecretNeeds.js';
@@ -319,7 +319,7 @@ export function RunsPage({ project }: { project: Project }) {
       {q.error && !q.data ? (
         <QueryLoadError what="the runs" q={q} />
       ) : q.isPending ? (
-        <Note>Loading…</Note>
+        <Skeleton cards={[6]} />
       ) : blank ? (
         <NoRunsYet project={project} />
       ) : runs.length === 0 && live.held === 0 ? (
