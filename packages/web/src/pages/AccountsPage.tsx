@@ -712,7 +712,7 @@ function EnabledSwitch({ a }: { a: Account }) {
         <Toggle
           on={on}
           label={`${a.name} ${on ? 'on' : 'off'}`}
-          disabled={set.isPending}
+          saving={set.isPending}
           onChange={(on) => set.mutate(on)}
         />
       </span>

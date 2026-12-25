@@ -130,7 +130,8 @@ export function UsedFor({
             <Toggle
               on={on}
               label={use}
-              disabled={!config || set.isPending || (!on && !i.enabled)}
+              disabled={!config || (!on && !i.enabled)}
+              saving={set.isPending}
               onChange={(next) => {
                 setWanted({ [role]: next });
                 set.mutate({ role, on: next });

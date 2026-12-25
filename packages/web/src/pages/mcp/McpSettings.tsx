@@ -63,7 +63,8 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
   const toggle = useMutation({
     mutationFn: (s: McpServer) =>
       api.ops.patchMcp({ params: { name: s.name }, body: { enabled: !s.enabled } }, { ifVersion: s.version }),
-    onSettled: () => void qc.invalidateQueries({ queryKey: MCP_KEY }),
+    // Awaited: the next press needs the new version.
+    onSettled: () => qc.invalidateQueries({ queryKey: MCP_KEY }),
   });
   const checkAll = useMutation({
     mutationFn: async () => {
@@ -269,7 +270,8 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
                             ? `${s.name}: switched on integration ${from}`
                             : `${s.enabled ? 'Disable' : 'Enable'} ${s.name}`
                         }
-                        disabled={from !== null || toggle.isPending}
+                        disabled={from !== null}
+                        saving={toggle.isPending}
                         onChange={() => toggle.mutate(s)}
                       />
                     </span>

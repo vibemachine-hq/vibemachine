@@ -94,7 +94,8 @@ export function useMcpForAgents(i: Integration): { item: RowMenuItem | null; sec
           <Toggle
             on={on}
             label={`MCP for agents of ${i.name}`}
-            disabled={!editable || toggle.isPending}
+            disabled={!editable}
+            saving={toggle.isPending}
             onChange={flip}
           />
         </span>

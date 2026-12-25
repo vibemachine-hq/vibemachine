@@ -213,7 +213,8 @@ function RuleRow({
         { params: { id: rule.id }, body: { enabled: !rule.enabled } },
         { ifVersion: rule.version },
       ),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: AUTOMATIONS_KEY }),
+    // Awaited: the next press needs the new version.
+    onSuccess: () => qc.invalidateQueries({ queryKey: AUTOMATIONS_KEY }),
   });
   const remove = useMutation({
     mutationFn: () =>
@@ -261,7 +262,7 @@ function RuleRow({
       actions={
         <Toggle
           on={rule.enabled}
-          disabled={toggle.isPending}
+          saving={toggle.isPending}
           onChange={() => toggle.mutate()}
           label={`${rule.name} enabled`}
         />

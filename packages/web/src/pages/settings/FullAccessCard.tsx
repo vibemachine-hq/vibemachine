@@ -71,7 +71,8 @@ export function FullAccessCard({ project, doc }: { project: Project; doc: Config
           danger
           on={state.on}
           label="Full machine access"
-          disabled={save.isPending || !doc || (state.on && !state.own)}
+          disabled={!doc || (state.on && !state.own)}
+          saving={save.isPending}
           onChange={(on) => (on ? setConfirming(true) : save.mutate(false))}
         />
       </div>

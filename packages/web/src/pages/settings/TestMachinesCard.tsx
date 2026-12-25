@@ -142,7 +142,8 @@ export function TestMachinesCard({ project, doc }: { project: Project; doc: Conf
           danger
           on={state.on}
           label="Test machines"
-          disabled={save.isPending || !doc || (state.on && !state.own)}
+          disabled={!doc || (state.on && !state.own)}
+          saving={save.isPending}
           onChange={(on) => (on ? setConfirming(true) : save.mutate(false))}
         />
       </div>

@@ -125,7 +125,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                             <Toggle
                               on={on}
                               label={`${s.name} in ${m}`}
-                              disabled={save.isPending}
+                              saving={save.isPending}
                               onChange={(v) => save.mutate({ mode: m, names: toggled(lists[m].names, s.name, v) })}
                             />
                           </span>

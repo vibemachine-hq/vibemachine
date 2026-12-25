@@ -169,18 +169,25 @@ export function Switch({ on, label }: { on: boolean; label: string }) {
   );
 }
 
-/** Interactive 34×20 switch (DESIGN `Switch`: MCP per mode, enable). */
+/**
+ * Interactive 34×20 switch (DESIGN `Switch`: MCP per mode, enable). One that saves at once passes `saving`, not
+ * `disabled`, while its save runs (VM-2978): a browser drops the focus of a disabled button. It looks and acts disabled
+ * meanwhile (a press is ignored: the next save needs the fresh version) but keeps the focus.
+ */
 export function Toggle({
   on,
   label,
   onChange,
   disabled = false,
+  saving = false,
   danger = false,
 }: {
   on: boolean;
   label: string;
   onChange: (on: boolean) => void;
   disabled?: boolean;
+  /** The last change is being saved. */
+  saving?: boolean;
   /** Red when on (Danger zone switches, task 386). */
   danger?: boolean;
 }) {
@@ -191,8 +198,14 @@ export function Toggle({
       aria-checked={on}
       aria-label={label}
       disabled={disabled}
-      onClick={() => onChange(!on)}
-      className="relative inline-flex h-8 w-[34px] shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11"
+      aria-disabled={saving || undefined}
+      aria-busy={saving || undefined}
+      onClick={(e) => {
+        // Not to a label around it either: that would press the switch again.
+        if (saving) e.preventDefault();
+        else onChange(!on);
+      }}
+      className="relative inline-flex h-8 w-[34px] shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 max-md:h-11"
     >
       <span
         className="vm-switch-track relative block h-5 w-[34px] rounded-full"

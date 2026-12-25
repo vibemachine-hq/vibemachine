@@ -1835,7 +1835,7 @@ function GpusCard({ node }: { node: Node }) {
                     <Toggle
                       on={d.expose}
                       label={`Expose ${title}`}
-                      disabled={patch.isPending}
+                      saving={patch.isPending}
                       onChange={(on) => patch.mutate({ d, body: { expose: on } })}
                     />
                     <span>expose</span>

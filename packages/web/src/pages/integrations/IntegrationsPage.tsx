@@ -489,7 +489,8 @@ function IntegrationCard({
             <Toggle
               on={enabled}
               label={`${i.name} enabled`}
-              disabled={fixed !== null || toggle.isPending}
+              disabled={fixed !== null}
+              saving={toggle.isPending}
               onChange={(next) => {
                 setWanted(next);
                 toggle.mutate(next);

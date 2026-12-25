@@ -228,7 +228,8 @@ function ScheduleRow({
   const toggle = useMutation({
     mutationFn: () =>
       api.ops.patchSchedule({ params: { id: s.id }, body: { enabled: !s.enabled } }, { ifVersion: s.version }),
-    onSuccess: done,
+    // Awaited: the next press needs the new version.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['schedules'] }),
   });
   const run = useMutation({ mutationFn: () => api.ops.runSchedule({ params: { id: s.id } }), onSuccess: done });
   const remove = useMutation({ mutationFn: () => api.ops.deleteSchedule({ params: { id: s.id } }), onSuccess: done });
@@ -273,7 +274,7 @@ function ScheduleRow({
         <>
           <Toggle
             on={s.enabled}
-            disabled={toggle.isPending}
+            saving={toggle.isPending}
             onChange={() => toggle.mutate()}
             label={`${s.name} enabled`}
           />

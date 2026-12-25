@@ -148,7 +148,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
       qc.setQueryData(['config', 'danger'], state);
       setTurningOn(null);
     },
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['config'] }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['config'] }),
   });
   return (
     <Card className="border-red bg-[color-mix(in_srgb,var(--red)_7%,var(--s1))]">
@@ -212,7 +212,8 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
                 danger
                 on={st.on}
                 label={s.label}
-                disabled={toggle.isPending || st.inherited}
+                disabled={st.inherited}
+                saving={toggle.isPending}
                 onChange={(on) => (on ? setTurningOn(s.key) : toggle.mutate({ switch: s.key, on: false }))}
               />
             </li>

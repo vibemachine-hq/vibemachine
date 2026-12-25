@@ -70,8 +70,9 @@ function useSaveMirrors(project: Project, repo: Repo) {
         { ifVersion: repo.version },
       ),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['repos'] });
       void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // a pasted credential created or rotated a secret
+      // Awaited: the next change needs the new version.
+      return qc.invalidateQueries({ queryKey: ['repos'] });
     },
   });
 }
@@ -248,7 +249,7 @@ function MirrorRow({
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         {owner ? (
           <label className="flex items-center gap-1.5 text-tx2" title={`Push ${r.merge_to} after every merge`}>
-            <Toggle on={m.auto} label={`Auto push to ${m.name}`} disabled={saving} onChange={onAuto} />
+            <Toggle on={m.auto} label={`Auto push to ${m.name}`} saving={saving} onChange={onAuto} />
             <span>{m.auto ? `auto after merges into ${r.merge_to}` : 'manual pushes only'}</span>
           </label>
         ) : m.auto ? (
