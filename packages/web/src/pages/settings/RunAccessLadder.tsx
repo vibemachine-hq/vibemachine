@@ -23,7 +23,7 @@ import {
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { ExpertOnly, OnDemand, useKitMode } from '../../ui/simple.js';
+import { ExpertOnly, OnDemand, PLAIN_ACCESS_LINES, plainTerm, useKitMode } from '../../ui/simple.js';
 import { api } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
@@ -80,7 +80,11 @@ export function RunAccessLadder({
     staleTime: 60_000,
   });
   const valueOf = (path: string) => configValue(rows, editing, path);
-  const { step: current, exceptions } = runAccessOf(runAccessValuesFrom(valueOf));
+  const mode = useKitMode();
+  const plain = mode === 'simple';
+  const { step: current, exceptions } = runAccessOf(runAccessValuesFrom(valueOf), (m) => plainTerm(m, mode));
+  const lineOf = (step: RunAccessStep) => (plain ? PLAIN_ACCESS_LINES[step] : undefined) ?? RUN_ACCESS[step].line;
+  const node = plainTerm('node', mode);
   const staged = RUN_ACCESS_STEP_KEYS.some((k) => editing.pending.has(k));
   const pick = (step: RunAccessStep) => {
     for (const [path, value] of Object.entries(runAccessValues(step))) stageValue(rows, editing, path, value);
@@ -100,7 +104,6 @@ export function RunAccessLadder({
   const showDetails = open || openFromLink;
   // Simple mode (VM-2206): steps 1–2 and the step in use; the others on demand, a step's node prerequisite only when
   // it is the one picked, no Details expander (a link to one of its keys still opens it) and no nodes note.
-  const plain = useKitMode() === 'simple';
   const stepButton = (step: RunAccessStep, i: number) => {
     const info = RUN_ACCESS[step];
     const on = step === current;
@@ -129,13 +132,13 @@ export function RunAccessLadder({
             </span>
             {info.ownerOnly ? <Pill tone="red">owner only</Pill> : null}
           </span>
-          <span className="text-[12px] text-tx2">{info.line}</span>
+          <span className="text-[12px] text-tx2">{lineOf(step)}</span>
           {info.nodeSetting && (!plain || on) ? (
             <span className="text-[12px] text-tx3">
-              {`Needs the node setting ${info.nodeSetting.label}`}
+              {`Needs the ${node} setting ${info.nodeSetting.label}`}
               {allowing === undefined
                 ? '.'
-                : ` — ${allowing} of ${nodes.data!.length} node${nodes.data!.length === 1 ? '' : 's'} ${allowing === 1 ? 'has' : 'have'} it.`}
+                : ` — ${allowing} of ${nodes.data!.length} ${node}${nodes.data!.length === 1 ? '' : 's'} ${allowing === 1 ? 'has' : 'have'} it.`}
             </span>
           ) : null}
           {on && exceptions.length ? (
@@ -219,12 +222,12 @@ export function RunAccessLadder({
           }
         >
           <div className="flex flex-col gap-2">
-            <p>{RUN_ACCESS[asking].line}</p>
+            <p>{lineOf(asking)}</p>
             {RUN_ACCESS_STEPS.slice(0, RUN_ACCESS_STEPS.indexOf(asking) + 1)
               .filter((s) => RUN_ACCESS[s].ownerOnly)
               .map((s) => (
                 <p key={s} className="text-red">
-                  {`${RUN_ACCESS[s].label}: only you can turn it on, and only nodes with ${RUN_ACCESS[s].nodeSetting!.label} take such runs.`}
+                  {`${RUN_ACCESS[s].label}: only you can turn it on, and only ${node}s with ${RUN_ACCESS[s].nodeSetting!.label} take such runs.`}
                 </p>
               ))}
             <p className="text-tx3">Nothing changes until you save.</p>

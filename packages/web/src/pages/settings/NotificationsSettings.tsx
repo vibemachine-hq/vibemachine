@@ -13,6 +13,7 @@ import {
   type NotifyEvent,
   type PushSendResult,
   type PushSubscription,
+  type UiMode,
 } from '@vibem/shared';
 import { BellRing, Send, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -59,6 +60,18 @@ export const NOTIFY_LABELS: Record<NotifyEvent, { label: string; hint: string }>
   health: { label: 'System health', hint: 'a check failed or something became unavailable (not low urgency)' },
   digest: { label: 'Morning digest', hint: 'what happened since the previous digest, once a day' },
 };
+
+/** Simple mode's texts of the events whose own name run modes or nodes (VM-2975). */
+const PLAIN_NOTIFY: Partial<Record<NotifyEvent, Partial<{ label: string; hint: string }>>> = {
+  run_failed: { hint: 'a Build, Check or Merge in run ended failed' },
+  account_limit: { hint: 'an account must log in again on a machine' },
+  node_offline: { label: 'Machine offline', hint: 'a machine stopped sending heartbeats' },
+};
+
+/** An event's name and hint as `mode` shows them. */
+export function notifyLabel(e: NotifyEvent, mode: UiMode): { label: string; hint: string } {
+  return mode === 'simple' ? { ...NOTIFY_LABELS[e], ...PLAIN_NOTIFY[e] } : NOTIFY_LABELS[e];
+}
 
 /** `applicationServerKey` from the base64url VAPID key. */
 export function keyBytes(b64u: string): Uint8Array<ArrayBuffer> {
@@ -509,6 +522,7 @@ export function tablePlacement(
 
 export function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const phone = useMediaQuery(PHONE_QUERY);
+  const mode = useKitMode();
   const lookup = useIntegrations();
   // A failed lookup leaves only what the rows name: the table says so and can retry (VM-1991).
   const integrations = lookup.data;
@@ -552,7 +566,7 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
         type="checkbox"
         className="size-4 accent-[var(--ac)]"
         checked={on}
-        aria-label={`${NOTIFY_LABELS[e].label}: ${col.name}`}
+        aria-label={`${notifyLabel(e, mode).label}: ${col.name}`}
         onChange={() => toggle(e, col, on)}
       />
     );
@@ -588,7 +602,7 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
     );
   // Simple mode (VM-2206): the six events most owners route; the others and "Approve from here" on demand, unless
   // one was ticked when the lists were sorted (in use rows always show).
-  const plain = useKitMode() === 'simple';
+  const plain = mode === 'simple';
   const inUse = (e: NotifyEvent) => ((placed(`notifications.routes.${e}`) as string[] | undefined) ?? []).length > 0;
   const events = plain ? NOTIFY_EVENTS.filter((e) => PLAIN_EVENTS.includes(e) || inUse(e)) : NOTIFY_EVENTS;
   const more = plain ? NOTIFY_EVENTS.filter((e) => !events.includes(e)) : [];
@@ -602,8 +616,8 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
       data-setting={`notifications.routes.${e}`}
     >
       <span>
-        <span className="block font-[600]">{NOTIFY_LABELS[e].label}</span>
-        <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+        <span className="block font-[600]">{notifyLabel(e, mode).label}</span>
+        <span className="block text-[12px] text-tx3">{notifyLabel(e, mode).hint}</span>
       </span>
       <span className="flex min-w-0 flex-wrap gap-x-4">
         {shown.map((col) => (
@@ -666,8 +680,8 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
         {list.map((e) => (
           <tr key={e} data-setting={`notifications.routes.${e}`}>
             <td className="px-4 py-2">
-              <span className="block">{NOTIFY_LABELS[e].label}</span>
-              <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+              <span className="block">{notifyLabel(e, mode).label}</span>
+              <span className="block text-[12px] text-tx3">{notifyLabel(e, mode).hint}</span>
             </td>
             {shown.map((col) => (
               <td key={col.key} className="px-2 py-2 text-center">

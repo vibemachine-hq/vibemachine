@@ -64,7 +64,7 @@ import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
 import { FieldChangeLine } from './ConfigChanges.js';
-import { ExpertOnly, PLAIN_CHOICES, useKitMode } from './simple.js';
+import { ExpertOnly, PLAIN_CHOICES, plainSetting, useKitMode } from './simple.js';
 import { isImeKey } from './ime.js';
 import { BAR_INPUT } from './fields.js';
 
@@ -1563,7 +1563,7 @@ export function featureOff(value: unknown): boolean {
 /** The widget of one setting (`data-control` = the metadata control kind). */
 export function SettingInput({
   path,
-  meta,
+  meta: catalog,
   value,
   saved,
   onChange,
@@ -1582,9 +1582,11 @@ export function SettingInput({
   /** A cell of a table (VM-2775): the model picker fills it and keeps its hint in the hover title. */
   compact?: boolean;
 }) {
+  const mode = useKitMode();
+  const meta = plainSetting(path, catalog, mode);
   const c = meta.control;
   const label = meta.label;
-  const plainChoices = useKitMode() === 'simple' ? PLAIN_CHOICES[path] : undefined;
+  const plainChoices = mode === 'simple' ? PLAIN_CHOICES[path] : undefined;
   const nullable = settingNullable(path);
   const nullLabel = meta.nullLabel ?? 'not set';
   const fromText = (v: string) => onChange(v === '' && nullable ? null : v);
@@ -2053,7 +2055,8 @@ export function SettingField({
   onUndo: () => void;
   ctx?: SettingContext;
 }) {
-  const meta = resolveSetting(row.path, row.value);
+  const mode = useKitMode();
+  const meta = plainSetting(row.path, resolveSetting(row.path, row.value), mode);
   const [help, setHelp] = useState(false);
   const own = row.source === layer;
   const lower = row.overridden.at(-1);
@@ -2073,7 +2076,7 @@ export function SettingField({
   // Simple mode (VM-2206): no raw key or `careful` pill; `dangerous` and Reset/Undo stay, the label's tooltip and the
   // search still know the key. The provenance badge stands only on changed rows (VM-2882), in simple mode only on a
   // project's; a click on the label and its help name the source of any value.
-  const plainRow = useKitMode() === 'simple';
+  const plainRow = mode === 'simple';
   const badge = (!plainRow || layer === 'project') && showsSource(source, value, dflt, row.overridden);
   // The label's last word goes with the help icon (VM-734); the space between stays outside both spans.
   const cut = meta.label.lastIndexOf(' ');

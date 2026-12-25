@@ -14,7 +14,8 @@ import type { ConnectionResult } from '../../ui/connectionTest.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { ConnectionResultView } from '../../ui/TestConnection.js';
 import { Button, Dialog } from '../controls.js';
-import { NOTIFY_LABELS } from '../settings/NotificationsSettings.js';
+import { useKitMode } from '../../ui/simple.js';
+import { notifyLabel } from '../settings/NotificationsSettings.js';
 import { ROUTE_AFTER_ADD, routeToPatch } from './model.js';
 
 /** The effective global config, as the Integrations tab reads it (one cache entry). */
@@ -35,6 +36,7 @@ export function RouteAfterAdd({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
+  const mode = useKitMode();
   const config = useQuery({
     queryKey: EFFECTIVE_CONFIG_KEY,
     queryFn: () => api.ops.getConfig({ query: { effective: true } as never }) as Promise<ConfigDocument>,
@@ -104,8 +106,10 @@ export function RouteAfterAdd({
                   onChange={(ev) => toggle(e, ev.target.checked)}
                 />
                 <span className="min-w-0">
-                  <span className="block text-tx">{NOTIFY_LABELS[e].label}</span>
-                  <span className="block text-[12px] [overflow-wrap:anywhere] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+                  <span className="block text-tx">{notifyLabel(e, mode).label}</span>
+                  <span className="block text-[12px] [overflow-wrap:anywhere] text-tx3">
+                    {notifyLabel(e, mode).hint}
+                  </span>
                 </span>
               </label>
             );
