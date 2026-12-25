@@ -19,6 +19,10 @@ interface Launcher {
   operands?: number;
   /** Whether it starts a shell when no command is given, by its own options. */
   shell?: (options: string[]) => boolean;
+  /** The option whose value is shell code (`flock <file> -c '…'`). */
+  code?: RegExp;
+  /** Whether its words, joined by spaces, are shell code (`watch`), by its own options. */
+  joins?: (options: string[]) => boolean;
 }
 
 const always = () => true;
@@ -49,7 +53,12 @@ const LAUNCHERS: Record<string, Launcher> = {
   builtin: {},
   command: {},
   busybox: {},
-  flock: { valued: /^(?:-[wE]|--(?:timeout|wait|conflict-exit-code))$/, operands: 1 },
+  flock: { valued: /^(?:-[wE]|--(?:timeout|wait|conflict-exit-code))$/, operands: 1, code: /^(?:-c|--command)$/ },
+  watch: {
+    valued: /^(?:-[a-zA-Z]*[nqs]|--(?:interval|equexit|shotsdir))$/,
+    // With -x it runs the words as they are, without a shell.
+    joins: (o) => !o.some((v) => /^(?:-[a-zA-Z]*x[a-zA-Z]*|--exec)$/.test(v)),
+  },
   chroot: CHROOT,
   'arch-chroot': CHROOT,
   'artix-chroot': CHROOT,
@@ -104,6 +113,11 @@ export function invocation(words: ShellWord[]): Invocation {
       }
       if (name === '.' || name === 'source') return { ...cmd, readsInput: stdin && STDIN.test(args[0] ?? '') };
       if (name === 'eval') return { ...cmd, body: args.slice(args[0] === '--' ? 1 : 0).join(' ') };
+      if (name === 'trap') {
+        // `trap - EXIT` resets a signal, `trap -p` prints: no code.
+        const code = args[args[0] === '--' ? 1 : 0];
+        return { ...cmd, body: code?.startsWith('-') ? undefined : code };
+      }
       if (name === 'su' || (name === 'runuser' && !args.some((v) => /^(?:-u|--user(?:=.*)?)$/.test(v)))) {
         const c = args.findIndex((v) => /^(?:-[a-zA-Z]*c|--(?:session-)?command(?:=.*)?)$/s.test(v));
         const flag = args[c] ?? '';
@@ -121,8 +135,11 @@ export function invocation(words: ShellWord[]): Invocation {
     for (at++; at < values.length; at++) {
       const v = values[at]!;
       if (v.startsWith('-')) {
+        if (launcher.code?.test(v)) return { name, args: [], readsInput: false, body: values[at + 1] };
         options.push(v);
         if (launcher.valued?.test(v)) at++;
+      } else if (launcher.joins?.(options)) {
+        return { name, args: [], readsInput: false, body: values.slice(at).join(' ') };
       } else if (!PREFIX.test(v) && operands-- <= 0) break;
     }
     if (at >= values.length) return { name, args: [], readsInput: stdin && !!launcher.shell?.(options) };

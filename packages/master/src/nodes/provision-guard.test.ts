@@ -912,3 +912,35 @@ describe('a group hands its input to the shell inside it (VM-3063)', () => {
     expect(mutatesMachine(sh('('.repeat(20_000) + 'id' + ')'.repeat(20_000)))).toBe(true);
   });
 });
+
+describe('commands run by flock -c, watch and trap (VM-3068)', () => {
+  it.each([
+    'flock /tmp/l -c "rm -rf /etc"',
+    'sudo flock -w 5 /tmp/l --command "A=1 rm -rf /etc"',
+    'flock -n /tmp/l rm -rf /etc',
+    'watch -n1 rm -rf /etc',
+    'watch -n 1 -d "cd / && rm -rf etc"',
+    'watch "A=1 rm -rf /etc"',
+    'sudo watch --interval 5 -- rm -rf /etc',
+    'watch -tx -n 1 sh -c "rm -rf /etc"',
+    'trap "rm -rf /etc" EXIT',
+    'trap -- "rm -rf /etc" INT TERM',
+    'trap \'flock /tmp/l -c "rm -rf /etc"\' EXIT',
+  ])('recursive change: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual(['network', 'disk', 'kernel']);
+  });
+
+  it.each([
+    'flock /tmp/l -c "ls /etc"',
+    'flock -n 9',
+    'watch -n1 df -h',
+    'watch',
+    'trap - EXIT',
+    'trap -p',
+    'trap "" INT',
+    'trap "rm -rf /tmp/work" EXIT',
+    'echo "trap \'rm -rf /etc\' EXIT"',
+  ])('no danger: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual([]);
+  });
+});
