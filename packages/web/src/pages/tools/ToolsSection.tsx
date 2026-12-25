@@ -14,6 +14,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE, QueryLoadError } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { useProjects } from '../../ui/projects.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, INPUT, Segmented, Tag, Toggle } from '../controls.js';
@@ -177,7 +178,7 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
           <QueryLoadError what="the catalog" q={catalog} />
         </Card>
       ) : !catalog.data ? (
-        <CatalogSkeleton />
+        <Skeleton title="Catalog" control />
       ) : (
         <CatalogCard
           rows={rows}
@@ -211,23 +212,6 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
         />
       ) : null}
     </>
-  );
-}
-
-function CatalogSkeleton() {
-  return (
-    <Card>
-      <CardHeader title="Catalog" right={<span>Loading…</span>} />
-      <ul aria-label="Loading the catalog" className="divide-y divide-bd">
-        {[0, 1, 2, 3, 4].map((i) => (
-          <li key={i} className="flex items-center gap-3 px-4 py-3">
-            <span className="h-3 w-28 animate-pulse rounded bg-s3" />
-            <span className="h-3 flex-1 animate-pulse rounded bg-s2" />
-            <span className="h-5 w-9 animate-pulse rounded-full bg-s3" />
-          </li>
-        ))}
-      </ul>
-    </Card>
   );
 }
 

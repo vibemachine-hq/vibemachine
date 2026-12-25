@@ -59,9 +59,15 @@ export const projectRefQuery = (ref: string) =>
     filter: { ...(ULID_REF.test(ref) ? { id: ref } : { slug: ref }), status: PROJECT_STATUSES.join(',') },
   }) as const;
 
-/** The project behind a route's `:slug`; null = no such project (VM-616: an empty page, not a 404). */
+/**
+ * The project behind a route's `:slug`; null = no such project (VM-616: an empty page, not a 404). Until its own request
+ * answers it is the project of the list, when the sidebar or a page has loaded that (VM-2815).
+ */
 export function useProjectByRef(slug: string, enabled = true) {
+  // Only listens to the list: a phone page has no sidebar and does not load it for this.
+  const listed = useProjects(false).data?.find((p) => p.slug === slug || p.id === slug);
   return useQuery({
+    placeholderData: listed,
     queryKey: projectKey(slug),
     queryFn: async () =>
       ((await api.ops.listProjects({ query: projectRefQuery(slug) })).items[0] ?? null) as Project | null,
@@ -69,8 +75,9 @@ export function useProjectByRef(slug: string, enabled = true) {
   });
 }
 
-export function useProjects() {
+export function useProjects(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: PROJECTS_KEY,
     queryFn: async () => (await api.ops.listProjects({ query: { limit: 200 } })).items as Project[],
     staleTime: 60_000,

@@ -20,6 +20,7 @@ import { Markdown } from '../../transcript/markdown.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, Chip, EmptyState, ErrorLine, Note, Pill, QueryRefreshError, QueryLoadError } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { SortBar, useTableSort } from '../../ui/sort.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { useLanesById } from '../board/Lanes.js';
@@ -380,7 +381,7 @@ export function MemoryPage({ project }: { project: Project }) {
             </li>
           ) : list.isPending ? (
             <li>
-              <Note>Loading…</Note>
+              <Skeleton cards={[6]} />
             </li>
           ) : blank ? (
             <li>

@@ -70,13 +70,13 @@ import {
   Chip,
   EmptyState,
   LoadError,
-  Note,
   Pill,
   QueryRefreshError,
   StatusPill,
   statusTone,
   toneVar,
 } from '../../ui/kit.js';
+import { BoardSkeleton, Skeleton } from '../../ui/Skeleton.js';
 import { useFillHeight } from '../../ui/fill.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../../ui/Sheet.js';
 import { LANDSCAPE_QUERY, PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
@@ -535,7 +535,11 @@ export function BoardPage({
                             onRetry={() => void tasks.refetch()}
                           />
                         ) : tasks.isPending ? (
-                          <Note>Loading tasks…</Note>
+                          view === 'list' ? (
+                            <Skeleton cards={[6]} />
+                          ) : (
+                            <BoardSkeleton />
+                          )
                         ) : all.length === 0 && view !== 'list' ? (
                           <NoTasksYet onNew={onNew} inMessage={bare} />
                         ) : view === 'lanes' ? (
