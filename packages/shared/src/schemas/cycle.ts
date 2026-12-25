@@ -178,7 +178,7 @@ export const CycleStats = named(
      */
     limited_runs: LimitedRuns.optional(),
   }),
-  'Work cycle measures of a project over a window (task VM-1600)',
+  'Work cycle measures of a project over a window',
 );
 export type CycleStats = z.infer<typeof CycleStats>;
 
@@ -283,6 +283,6 @@ export const ModelScorecard = named(
     rows: z.array(ModelScore),
     findings: z.array(ModelFinding),
   }),
-  'Model scorecard per mode × model × effort (VM-1659)',
+  'Model scorecard per mode × model × effort',
 );
 export type ModelScorecard = z.infer<typeof ModelScorecard>;

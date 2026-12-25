@@ -59,7 +59,7 @@ export function migrateAiRunModes(db: MasterDatabase, now: () => number = Date.n
     blocking: false,
     title: `AI run modes: research and design became dev on ${n} integration${n === 1 ? '' : 's'}`,
     context: [
-      'Research and design tasks run as dev runs now (VM-1839), so the run modes research and design no longer ' +
+      'Research and design tasks run as dev runs now, so the run modes research and design no longer ' +
         'exist. These AI integrations listed them in their run modes; they now serve dev runs instead:',
       '',
       ...describe,

@@ -377,7 +377,7 @@ export class LiveSmokeService {
     const names = [...new Set(skipped.flatMap((r) => r.missing_secrets))];
     const title = `Live smoke: ${skipped.length} provider${skipped.length === 1 ? '' : 's'} need test-account tokens`;
     const context = [
-      'Live smoke tests of cloud integrations (SPEC §17.44.9, task VM-822) skipped these providers because their',
+      'Live smoke tests of cloud integrations (SPEC §17.44.9) skipped these providers because their',
       'secrets are not in the vault. Create **test accounts** (never your main accounts: the run refuses a token that',
       'any integration, provider or account already uses), then store each token:',
       '',
@@ -422,7 +422,7 @@ export class LiveSmokeService {
       key: LIVE_SMOKE_FAILING_KEY,
       title: `Live smoke failing: ${bad.map((r) => r.label).join(', ')}`,
       context: [
-        'Live smoke tests of cloud integrations (task VM-822) failed:',
+        'Live smoke tests of cloud integrations failed:',
         '',
         ...bad.map((r) => `- ${r.label}: ${r.error ?? r.status}`),
         '',

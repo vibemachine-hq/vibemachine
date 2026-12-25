@@ -49,7 +49,7 @@ export const ProjectYaml = z
      */
     environments: z
       .array(z.unknown())
-      .max(0, 'environments were removed (VM-991): describe deploys as pipelines (vibem pipeline add)')
+      .max(0, 'environments were removed: describe deploys as pipelines (vibem pipeline add)')
       .optional(),
     milestones: z.array(ProjectYamlMilestone).max(500).optional(),
   })

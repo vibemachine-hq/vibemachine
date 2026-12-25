@@ -73,6 +73,7 @@ import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
 import { deviceForm, type DeviceForm, devicePatch, rebaseDeviceForm } from './deviceForm.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
+import { NodeConsoleCard } from './NodeConsoleCard.js';
 import { NodeLogsCard } from './NodeLogsCard.js';
 import { NodeHistoryCard } from './NodeHistoryCard.js';
 import { freeDiskBlocked, freeDiskHref } from './NodeFreeDisk.js';
@@ -852,6 +853,7 @@ function NodeDetail() {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-w-0 flex-col gap-4">
             <NodeSystemCard node={n} />
+            <NodeConsoleCard key={n.id} node={n} />
             {/* A card like System (VM-705), not a bare heading over a dashed box. */}
             <section aria-label="Docker" className="min-w-0">
               <ContainersPanel nodeId={n.id} card="Docker" />

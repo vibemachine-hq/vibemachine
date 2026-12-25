@@ -70,7 +70,7 @@ describe('verification settings become a level (VM-1756)', () => {
     expect(notice.title).toBe('Verification settings became a verification level (2 layers)');
     expect(notice.context).toContain('- project Shop: thorough');
     expect(notice.context).toContain(
-      '`prompt_builder.dev.verification` full → `verification.level` thorough (its preset sets the same, VM-1756)',
+      '`prompt_builder.dev.verification` full → `verification.level` thorough (its preset sets the same)',
     );
     expect(notice.context).toContain(
       '`prompt_builder.dev.ui_checks` off (the value it had) set as an exception of this project',

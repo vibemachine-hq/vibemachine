@@ -6663,6 +6663,7 @@ export async function buildApp({
                     nodeService.inspectHost(nodeId, command, timeoutS, actor),
                 }
               : {}),
+            redact: (text) => redactor.redactString(text),
             ...(globalController ? { say: (text: string, actor: string) => globalController.say(text, actor) } : {}),
           }),
         );
@@ -6680,6 +6681,7 @@ export async function buildApp({
                   db.repos.runs.list({ node_id: nodeId, status }),
                 ),
               ...(bus ? { publish: (event) => bus.publish(event) } : {}),
+              redact: (text) => redactor.redactString(text),
               now,
             }),
           );

@@ -158,7 +158,7 @@ describe('Settings v2: only differences are stored (VM-1683)', () => {
       ['network', 'network.default'],
     ]);
     expect(global!.changes[0]!.note).toBe(
-      '`run_as` set root for every mode → `run_as.default` (one value; modes listed later are exceptions, VM-1683)',
+      '`run_as` set root for every mode → `run_as.default` (one value; modes listed later are exceptions)',
     );
     const data = db.repos.config.get()!.data;
     expect(data).toEqual({
@@ -193,7 +193,7 @@ describe('one finish timeout (VM-1739)', () => {
     ]);
     expect(global!.changes[0]!.note).toBe(
       '`modes.*.finish_timeout_minutes` set 45 for every mode → `modes.default.finish_timeout_minutes` (one value; ' +
-        'modes listed later are exceptions, VM-1739)',
+        'modes listed later are exceptions)',
     );
     const data = db.repos.config.get()!.data;
     expect(data).toEqual({ modes: { default: { finish_timeout_minutes: 45 }, dev: { max_run_minutes: 90 } } });
@@ -346,7 +346,7 @@ describe('parallel.* → workflow.* (VM-1723; was VM-1642)', () => {
     const project = db.repos.inbox.list({ type: 'notice' }).find((n) => n.project_id === shop.id)!;
     expect(project.context).toContain(
       '- `permissions.design` {"*":"allow"} dropped: design tasks run as dev runs and use the dev role ' +
-        '(`permissions.dev`, Settings › Permissions); set what they need there (VM-1890)',
+        '(`permissions.dev`, Settings › Permissions); set what they need there',
     );
     expect(sweepConfigLayers(deps)).toEqual([]);
   });
@@ -381,7 +381,7 @@ describe('parallel.* → workflow.* (VM-1723; was VM-1642)', () => {
     expect(db.repos.accounts.list().map((r) => r.id)).toEqual([c.id, a.id, b.id, x.id]);
     expect(swept[0]!.changes[0]!.note).toBe(
       '`limits.account_order` ["claude-c","gone","claude-a"] → account priorities (claude-c 0, claude-a 1, ' +
-        "claude-b 2, codex-x 3): an account's priority picks among the accounts of a provider (VM-1728)",
+        "claude-b 2, codex-x 3): an account's priority picks among the accounts of a provider",
     );
     expect(db.repos.config.get()!.data).toEqual({ limits: { on_limit: 'fallback' } });
     expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({});
@@ -598,7 +598,7 @@ describe('skills.controller without the built-in file-bug (VM-1733)', () => {
     expect(resolveConfig({}).config.skills.controller).toEqual(NEW);
     expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ skills: { controller: own } });
     const [notice] = db.repos.inbox.list({ type: 'notice' });
-    expect(notice!.context).toContain('the built-in skill `file-bug` was removed from VibeMachine (VM-1733)');
+    expect(notice!.context).toContain('the built-in skill `file-bug` was removed from VibeMachine');
     expect(sweep()).toEqual([]);
     db.close();
   });

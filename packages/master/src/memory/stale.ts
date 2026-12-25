@@ -184,7 +184,7 @@ export function migrateLaneDecisions(
     }
     for (const m of repos.memory.list(project.id, { kind: 'decision', current_only: true })) {
       if (m.lane_id !== null || m.keep || !m.tags.includes('lane') || !LANE_DECISION_TITLE.test(m.title)) continue;
-      repos.memory.update(m.id, { stale_at: at, stale_reason: 'lane decision: kept in the lane history (VM-1595)' });
+      repos.memory.update(m.id, { stale_at: at, stale_reason: 'lane decision: kept in the lane history' });
       stale++;
     }
     stale += sweepStaleMemory({ repos, now }, project.id).length;

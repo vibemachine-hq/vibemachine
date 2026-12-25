@@ -70,7 +70,7 @@ export const TestMachine = named(
      */
     probe_id: Ulid.nullable(),
   }),
-  'A node-managed privileged test machine of a run (task VM-534)',
+  'A node-managed privileged test machine of a run',
 );
 export type TestMachine = z.infer<typeof TestMachine>;
 

@@ -665,7 +665,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     });
     if (!created) return;
     if (run.task_ids.length) inbox.update(item.id, { task_ids: [...run.task_ids] });
-    const note = `Push refused by the node (${lfs ? 'VM-2410' : 'VM-675'}):\n${lines}`;
+    const note = `Push refused by the node (${lfs ? 'Git LFS contents did not reach the remote' : 'huge file or core dump'}):\n${lines}`;
     for (const id of run.task_ids) {
       const task = this.opts.repos.tasks.get(id);
       if (!task) continue;
@@ -1363,7 +1363,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       detail:
         `MCP server${dropped.length > 1 ? 's' : ''} ${dropped.join(', ')} left out: ` +
         (regular
-          ? 'the Gitea token is not a site admin (regular mode), so runs get no per-run Gitea token (VM-238)'
+          ? 'the Gitea token is not a site admin (regular mode), so runs get no per-run Gitea token'
           : 'the run has no Gitea URL and token'),
     });
   }

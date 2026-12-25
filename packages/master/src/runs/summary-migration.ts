@@ -81,7 +81,7 @@ export function migrateRunSummaries(db: MasterDatabase, now: () => number = Date
     title: `Run summaries moved out of memory: ${report.deleted} entries`,
     context: [
       'Dev, test, merge, research and design runs keep their summary on the run now (run page, `vibem run show`); ' +
-        'memory keeps decisions, facts and the controller and chat summaries (VM-1762). The summaries these runs ' +
+        'memory keeps decisions, facts and the controller and chat summaries. The summaries these runs ' +
         `had written into memory were moved onto their runs (${report.moved}) and deleted from memory, per project:`,
       '',
       ...projects,

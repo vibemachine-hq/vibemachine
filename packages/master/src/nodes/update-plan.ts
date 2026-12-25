@@ -32,7 +32,7 @@ import {
   type Run,
 } from '@vibem/shared';
 import { parseUpdateOutput, UPDATE_SCRIPT } from '@vibem/node';
-import { checkPlanSteps, probeOfNode, skippedNote } from '../doctor/diagnostics.js';
+import { checkPlanSteps, probeOfNode, redactResult, skippedNote } from '../doctor/diagnostics.js';
 import { HttpError } from '../errors.js';
 import { describeCommand } from './probes.js';
 import { PROBE_REMOVE_SCRIPT } from './provision-agent.js';
@@ -46,7 +46,7 @@ export interface UpdatePlanProbes {
     probeId: string,
     sessionId: string,
     command: ProbeCommand,
-    opts: { timeout_s: number; actor: string },
+    opts: { timeout_s: number; actor: string; node_id?: string | undefined },
   ): Promise<ProbeExecResult>;
   remove(probeId: string, actor: string): boolean;
 }
@@ -62,6 +62,8 @@ export interface NodeUpdatePlansOptions {
   /** Runs at work on the node (queued, starting, running); `idle` ones have no container there (VM-2358). */
   activeRuns: (nodeId: string) => Run[];
   publish?: (event: { type: string; actor: string; node_id: string; summary: string; data: JsonObject }) => void;
+  /** Redacts secrets in the steps' output that is answered, as the job log does (VM-2841). */
+  redact?: (text: string) => string;
   now?: () => number;
   /** Waits between drain checks (tests shorten it). */
   sleep?: (ms: number) => Promise<void>;
@@ -216,8 +218,8 @@ export class NodeUpdatePlans {
           continue;
         }
         // A probe that went away (a reboot step, a lost connection) fails the step instead of the call.
-        const result = await this.opts.probes
-          .exec(probe.id, session, step.command, { timeout_s: step.timeout_s, actor })
+        const raw = await this.opts.probes
+          .exec(probe.id, session, step.command, { timeout_s: step.timeout_s, actor, node_id: node.id })
           .catch((err: unknown): ProbeExecResult => ({
             ok: false,
             exit_code: null,
@@ -228,6 +230,7 @@ export class NodeUpdatePlans {
             truncated: false,
             error: err instanceof Error ? err.message : String(err),
           }));
+        const result = redactResult(raw, this.opts.redact);
         failed = !result.ok;
         steps.push({ ...base, status: result.ok ? 'ok' : 'failed', result });
         this.publish(

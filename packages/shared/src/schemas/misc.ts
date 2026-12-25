@@ -340,7 +340,7 @@ export const Schedule = named(
     created_by: z.string(),
     created_at: Timestamp,
   }),
-  'Cron-like recurring action (SPEC §17.38, task 104)',
+  'Cron-like recurring action (SPEC §17.38)',
 );
 export type Schedule = z.infer<typeof Schedule>;
 

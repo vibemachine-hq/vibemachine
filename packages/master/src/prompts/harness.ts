@@ -265,6 +265,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '703da8b05d359aef3ae79b9c1458e3c5e0b0141cb71306a6baa598ac30971951', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
     '1ea8e277d8bfbc8ed2c12c20e0f14d1ef4ac9cf697d3f2e3bd84a30a1cd87aa0', // task VM-1840 (task_types.research.guards; the dev builder options apply)
     'a0dc35b367c85f88ddaa403494c2027993a516d4654f8e331d1b1f44a462dcd6', // VM-1954 (deployed:<KEY> = the running master contains it)
+    '560201ef98dc95bc5377a099af155dcd22cb2c0375e81b9ec51ff9fcd3aad9cb', // VM-2994 (no backlog task numbers)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -291,6 +292,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'e21707fda720e20eb6f717558c5ad4ae9b4315f28ba069b15fc4ce980ca86e43', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
     '55bcc2829e9e67f64d71299a83fd20dbd2aa3c1baf4f8583f05fa7efa2f0e307', // task VM-1840 (the dev builder options apply)
     '935036d27f80664652b0996654ecc81a2165daa326f51e370af31558af475bb9', // VM-1954 (deployed:<KEY> = the running master contains it)
+    '44c6c415c8c0d82994b3b27c66b3588a0a4bcf5eb597f3fe4784f89d8b7bec43', // VM-2994 (no backlog task numbers)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

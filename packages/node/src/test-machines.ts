@@ -32,7 +32,7 @@ import { LineSink, type NodeExecOutput, type NodeExecStream } from './node-exec.
  * The test machine image's Dockerfile, verbatim from `images/vibemachine-test-machine/Dockerfile` (a unit test keeps
  * both equal). Embedded so a node builds it without the source tree.
  */
-export const TEST_MACHINE_DOCKERFILE = `# Test machine (task VM-534, SPEC §17.43): a throwaway "machine" for runs — systemd as PID 1 and its own dockerd.
+export const TEST_MACHINE_DOCKERFILE = `# Test machine (SPEC §17.43): a throwaway "machine" for runs — systemd as PID 1 and its own dockerd.
 # The node agent builds it natively on first use (classic builder, memory capped) as vibem-test-machine:<hash> and
 # starts it privileged with a private cgroup namespace; it is never pushed. packages/node/src/test-machines.ts embeds
 # this file verbatim (a unit test keeps both equal): change both together.

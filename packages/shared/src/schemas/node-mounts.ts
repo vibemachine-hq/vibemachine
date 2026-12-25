@@ -19,7 +19,7 @@ export const NodeMountScope = named(
     /** Modes (`dev`, `test`, `merge`, `controller`, `chat`, `terminal`); absent/empty = every mode. */
     modes: z.array(z.enum(NODE_RUN_MODES)).max(NODE_RUN_MODES.length).optional(),
   }),
-  'Scope of a node mount or env var (task VM-135): projects and/or modes; absent = all',
+  'Scope of a node mount or env var: projects and/or modes; absent = all',
 );
 export type NodeMountScope = z.infer<typeof NodeMountScope>;
 
@@ -38,7 +38,7 @@ export const NodeMount = named(
     required: z.boolean(),
     description: z.string().max(300).optional(),
   }),
-  'A host path a node mounts into runs automatically (task VM-135)',
+  'A host path a node mounts into runs automatically',
 );
 export type NodeMount = z.infer<typeof NodeMount>;
 
@@ -54,7 +54,7 @@ export const NodeMountInput = named(
     required: z.boolean().default(false),
     description: z.string().max(300).optional(),
   }),
-  'A new node mount (task VM-135; path checks: nodeMountSourceProblem, nodeMountTargetProblem)',
+  'A new node mount (path checks: nodeMountSourceProblem, nodeMountTargetProblem)',
 );
 export type NodeMountInput = z.input<typeof NodeMountInput>;
 
@@ -71,7 +71,7 @@ export const NodeEnvVar = named(
     secret: z.string().min(1).max(600).optional(),
     scope: NodeMountScope,
   }),
-  'An env var a node passes into runs automatically (task VM-135)',
+  'An env var a node passes into runs automatically',
 );
 export type NodeEnvVar = z.infer<typeof NodeEnvVar>;
 
@@ -92,6 +92,6 @@ export const NodeEnvInput = named(
     .refine((v) => (v.value === undefined) !== (v.secret === undefined), {
       message: 'give exactly one of value or secret',
     }),
-  'Value (or vault secret reference) and scope of a node env var (task VM-135)',
+  'Value (or vault secret reference) and scope of a node env var',
 );
 export type NodeEnvInput = z.input<typeof NodeEnvInput>;
