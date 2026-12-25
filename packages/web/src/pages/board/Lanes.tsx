@@ -27,6 +27,7 @@ import { LaneOrder } from './LaneOrder.js';
 import { boardKey, laneSaved, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
 import { useBackCloses } from '../../ui/backClose.js';
 import { AREA, INPUT } from '../../ui/fields.js';
+import { fetchActiveRuns, type ListRuns, type RunPage } from '../../ui/slots.js';
 
 /**
  * Lane colours from the status-neutral set (DESIGN §5): blue and teal; gray stays the main stream's (VM-424). A third
@@ -109,16 +110,27 @@ export function useMaxLanesQuery(projectId: string) {
 
 export const useMaxLanes = (projectId: string): MaxLanes => useMaxLanesQuery(projectId).maxLanes;
 
-/** Recent runs of a project (lane grouping and live run pills). */
+/**
+ * A project's newest 60 runs and every active one, newest first (VM-2735: a long run lost its live mark on the card once
+ * 60 newer runs existed).
+ */
+export async function fetchProjectRuns(projectId: string, list: ListRuns): Promise<Run[]> {
+  const [newest, active] = await Promise.all([
+    list({ project: projectId, limit: 60 }),
+    fetchActiveRuns((query) => list({ ...query, project: projectId })),
+  ]);
+  const known = new Set(newest.items.map((r) => r.id));
+  return [...newest.items, ...active.filter((r) => !known.has(r.id))].sort((a, b) =>
+    b.created_at.localeCompare(a.created_at),
+  );
+}
+
+/** Recent and active runs of a project (lane grouping and live run pills). */
 export function useProjectRuns(projectId: string) {
   return useQuery({
     queryKey: ['runs', 'project', projectId, 'lanes'],
-    queryFn: async () =>
-      (
-        (await api.ops.listRuns({ query: { project: projectId, limit: 60 } as never })) as {
-          items: Run[];
-        }
-      ).items,
+    queryFn: () =>
+      fetchProjectRuns(projectId, async (query) => (await api.ops.listRuns({ query: query as never })) as RunPage),
     refetchInterval: 15_000,
   });
 }
@@ -1477,8 +1489,8 @@ export function RunsByLane({
   // Active runs first, then the newest.
   const work = runs
     .filter((r) => ['dev', 'test', 'merge'].includes(r.mode))
-    .slice(0, 30)
-    .sort((a, b) => Number(ACTIVE.has(b.status)) - Number(ACTIVE.has(a.status)));
+    .sort((a, b) => Number(ACTIVE.has(b.status)) - Number(ACTIVE.has(a.status)))
+    .slice(0, 30);
   const key = new Map(tasks.map((t) => [t.id, `${t.key} ${t.title}`]));
   const byLane = new Map(lanes.map((l) => [l.id, l]));
   const groups: { label: LaneView | null | 'all'; runs: Run[] }[] = [

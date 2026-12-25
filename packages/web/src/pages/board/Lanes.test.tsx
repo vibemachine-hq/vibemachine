@@ -517,3 +517,49 @@ describe('live runs of tasks (VM-397)', () => {
     expect(index.has(b)).toBe(false);
   });
 });
+
+describe('runs of a project (VM-2735)', () => {
+  // A dev run at work, then 70 short test runs that ended.
+  const at = (min: number) => new Date(Date.UTC(2026, 11, 20, 8, min)).toISOString();
+  const long = run('01JRUNLONG0000000000000000', {
+    status: 'running',
+    mode: 'dev',
+    task_ids: [tasks[0]!.id],
+    created_at: at(0),
+  });
+  const ended = Array.from({ length: 70 }, (_, i) =>
+    run(`01JRUNENDED00000000000${String(i).padStart(4, '0')}`, {
+      status: 'succeeded',
+      mode: 'test',
+      created_at: at(70 - i),
+    }),
+  );
+  const all = [...ended, long];
+
+  it('has the active run though 60 newer ones ended, each run once', async () => {
+    const { fetchProjectRuns, liveRunIndex } = await import('./Lanes.js');
+    const list = async (q: Record<string, string | number>) => {
+      expect(q.project).toBe(P);
+      const wanted = q['filter[status]'] ? String(q['filter[status]']).split(',') : null;
+      return { items: all.filter((r) => !wanted || wanted.includes(r.status)).slice(0, Number(q.limit)) };
+    };
+    const runs = await fetchProjectRuns(P, list);
+    expect(runs).toHaveLength(61);
+    expect(runs.at(-1)!.id).toBe(long.id);
+    expect(liveRunIndex(runs, () => 'pi5').get(tasks[0]!.id)?.run.id).toBe(long.id);
+    // Among the newest already: not twice.
+    all.splice(0, 40);
+    const fewer = await fetchProjectRuns(P, list);
+    expect(fewer.filter((r) => r.id === long.id)).toHaveLength(1);
+  });
+
+  it('Runs by lane lists an active run before its cut', async () => {
+    const { RunsByLane } = await import('./Lanes.js');
+    const html = renderToString(
+      <StaticRouter location="/">
+        <RunsByLane project={project} lanes={[]} runs={[...ended, long]} tasks={tasks} />
+      </StaticRouter>,
+    );
+    expect(html).toContain(long.id);
+  });
+});
