@@ -39,6 +39,7 @@ import {
   fixBody,
   newestJob,
   planGap,
+  refusalText,
   shownJobs,
   updatePlanBody,
   wholeIn,
@@ -282,7 +283,7 @@ function InspectPanel({ node, onStarted }: PanelProps) {
           Inspect…
         </Button>
       </div>
-      {inspect.error ? <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(inspect.error)}</ErrorLine> : null}
+      {inspect.error ? <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(inspect.error)}</ErrorLine> : null}
       {asking ? (
         <ConfirmRun
           title={`Inspect ${node.name}?`}
@@ -418,8 +419,8 @@ function FixPanel({ node, onStarted }: PanelProps) {
         </Button>
         {gap ? <span className="text-[12px] text-tx3">{gap}</span> : null}
       </div>
-      {check.error ? <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(check.error)}</ErrorLine> : null}
-      {run.error ? <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(run.error)}</ErrorLine> : null}
+      {check.error ? <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(check.error)}</ErrorLine> : null}
+      {run.error ? <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(run.error)}</ErrorLine> : null}
       {checked ? (
         <ConfirmRun
           title={`Run this plan on ${node.name}?`}
@@ -516,7 +517,7 @@ function RunPanel({ node, onStarted }: PanelProps) {
         </Button>
         {gap ? <span className="text-[12px] text-tx3">{gap}</span> : null}
       </div>
-      {start.error ? <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(start.error)}</ErrorLine> : null}
+      {start.error ? <ErrorLine className="[overflow-wrap:anywhere]">{refusalText(start.error)}</ErrorLine> : null}
       {asking && timeout_s !== null && memory_mb !== null ? (
         <ConfirmRun
           title={`Run this command on ${node.name}?`}

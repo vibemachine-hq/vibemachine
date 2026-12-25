@@ -8,6 +8,7 @@ import type {
   ProbeExecResult,
   ProvisionDanger,
 } from '@vibem/shared';
+import { ApiError, errorMessage } from '../lib/api.js';
 
 /** The audited commands on a machine: through its probe, read-only through the node, as jobs. */
 export const CONSOLE_EVENTS = 'probe.exec,node.inspect,node.exec';
@@ -21,6 +22,38 @@ const DANGER_WORDS: Record<ProvisionDanger, string> = {
 /** `Changes disks and the kernel, drivers or bootloader`; null without a danger. */
 export function dangerText(dangers: readonly ProvisionDanger[]): string | null {
   return dangers.length ? `Changes ${dangers.map((d) => DANGER_WORDS[d]).join(' and ')}` : null;
+}
+
+/**
+ * Why the master refused a command or a plan, in the console's words: its own messages name the CLI's options and API
+ * operations (VM-3039). Anything else reads as everywhere.
+ */
+export function refusalText(err: unknown): string {
+  const d = err instanceof ApiError ? (err.details as RefusalDetails | null | undefined) : null;
+  if (d?.reason === 'not_inspection') {
+    return 'This command changes the machine; Inspect only runs commands that read. Put it in a Fix plan instead.';
+  }
+  if (d?.reason === 'no_probe') {
+    const skipped = (d.skipped_probes ?? []).map((p) => `“${p.name}” (${p.why})`).join(', ');
+    return (
+      `No probe is connected on the machine${d.node ? ` of ${d.node}` : ''}. Run the line of Nodes › Add node there, ` +
+      'named like this node, and try again. To only read, use Inspect, “Through the node”.' +
+      (skipped ? ` Not used, although the host name is the same: probe ${skipped}.` : '')
+    );
+  }
+  if (d?.reason === 'danger_needs_own_plan' && d.step) {
+    const changes = dangerText(d.dangers ?? [])?.replace(/^C/, 'c') ?? 'is dangerous';
+    return `Step ${d.step} ${changes}: it needs a plan of its own, with only that step.`;
+  }
+  return errorMessage(err);
+}
+
+interface RefusalDetails {
+  reason?: string;
+  node?: string;
+  skipped_probes?: { name: string; why: string }[];
+  step?: number;
+  dangers?: ProvisionDanger[];
 }
 
 /** How a command ended: `exit 0`, `timed out`, `killed (SIGKILL)` or why it did not run. */

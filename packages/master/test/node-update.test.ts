@@ -210,6 +210,11 @@ describe("node updates on the owner's approval (task VM-196)", () => {
     expect(busy.body.error!.details!.runs).toEqual([run.id]);
     expect(mdb.repos.nodes.get(node.id)!.status).toBe('ready');
     expect(ran.filter((c) => c.startsWith('apt-get'))).toEqual([]);
+    // As a job (the Machine console) the refusal names no option of the API (VM-3039).
+    const refused = await api<JobAccepted>('POST', '/nodes/gpu-box/update', { ...plan, wait: false });
+    const refusal = () => mdb.repos.jobs.get(refused.body.job_id)!;
+    await until(() => refusal().status === 'failed');
+    expect(refusal().error).toMatch(new RegExp(`still active on gpu-box \\(${run.id}\\): run the plan again`));
 
     // The run ended: the same call runs the plan.
     mdb.repos.runs.update(run.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);

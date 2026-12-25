@@ -94,6 +94,16 @@ const OUTPUT_TAIL = 2000;
 
 const tail = (text: string, max = OUTPUT_TAIL) => (text.length > max ? `…${text.slice(-(max - 1))}` : text);
 
+/** A plan that runs as a job is read in the Machine console: its refusal names no option of the API (VM-3039). */
+function jobRefusal(err: unknown, node: string): unknown {
+  const d = err instanceof HttpError ? (err.details as { reason?: unknown; runs?: string[] } | undefined) : undefined;
+  if (d?.reason !== 'runs_active') return err;
+  const runs = d.runs ?? [];
+  return new Error(
+    `runs are still active on ${node} (${runs.slice(0, 5).join(', ')}): run the plan again when they ended, or wait longer for them`,
+  );
+}
+
 export class NodeUpdatePlans {
   /** Nodes with a plan running: a second plan for the same node waits for the first (409 `busy`). */
   private readonly running = new Set<string>();
@@ -125,7 +135,9 @@ export class NodeUpdatePlans {
       MACHINE_UPDATE_JOB,
       { node_id: node.id, actor, params: { ...planParams(req.reason, steps), downtime: req.downtime } },
       async (log) => {
-        const r = await this.apply(nodeRef, req, actor, callerRun, log);
+        const r = await this.apply(nodeRef, req, actor, callerRun, log).catch((err: unknown) => {
+          throw jobRefusal(err, node.name);
+        });
         return planEnd(r.steps, {
           probe_name: r.probe_name,
           probe_removed: r.probe_removed,

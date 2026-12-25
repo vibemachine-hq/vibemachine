@@ -3,6 +3,7 @@ import type { ActivityEntry, Job, Node } from '@vibem/shared';
 import type { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../auth/AuthGate.js';
+import { ApiError } from '../lib/api.js';
 import { renderBothModes, renderInMode } from '../ui/renderModes.js';
 import {
   ConfirmRun,
@@ -25,6 +26,7 @@ import {
   fixBody,
   planGap,
   plainCommand,
+  refusalText,
   updatePlanBody,
   shownJobs,
   wholeIn,
@@ -175,6 +177,18 @@ describe('Machine console (VM-2841)', () => {
       null,
       null,
     ]);
+  });
+
+  it('says a refusal in the words of the console, not of the CLI or the API (VM-3039)', () => {
+    const refused = (details: object) => refusalText(new ApiError(409, 'conflict', 'give --probe (applyFix)', details));
+    expect(refused({ reason: 'not_inspection' })).toMatch(/only runs commands that read\. Put it in a Fix plan/);
+    const probe = refused({ reason: 'no_probe', node: 'deck', skipped_probes: [{ name: 'old', why: 'another arch' }] });
+    expect(probe).toMatch(/^No probe is connected on the machine of deck\. .*Nodes › Add node.*“Through the node”/);
+    expect(probe).toContain('probe “old” (another arch).');
+    expect(refused({ reason: 'danger_needs_own_plan', step: 2, dangers: ['disk'] })).toBe(
+      'Step 2 changes disks: it needs a plan of its own, with only that step.',
+    );
+    expect(refusalText(new ApiError(503, 'unavailable', 'this master runs no jobs'))).toBe('This master runs no jobs.');
   });
 
   it('reads the audit and log texts', () => {
