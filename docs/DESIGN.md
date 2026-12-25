@@ -576,10 +576,12 @@ palette still jumps to Activity, Jobs and History by name.
   shows a second pill `cordoned` and Uncordon; a lost connection alone is not repeated by the Problems card and the
   self-test, VM-2786), cordoned (yellow, Drain…/Uncordon), provisioning (blue, link to the session).
 - **Node detail · Resources** (`NodeResources`): node header (arch/cores/RAM/GPU tag, runtimes, `run_user: root`
-  pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; table of
-  `ResourceStack` rows for CPU, Memory, Disk, PIDs with Total, Reserve, Allocatable, Requested, Used, Per-run max
-  (editable cells; a changed cell gets an orange border, Save shows the count); GPU table (`GpuRow`) with the VRAM
-  enforcement note; sessions on the node with requests / limits / used per resource. The Disk card's **Free disk
+  pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; a table (VM-2799)
+  with one row per resource (CPU, Memory, Disk, PIDs; its unit beside the name, a `ResourceStack` bar below it) and the
+  columns Total, Reserve, Allocatable, Requested, Used, Per-run max: right-aligned text, memory and disk in GB with one
+  decimal, bold when set on the node. Nothing is edited here: **Edit in Settings** opens the Settings tab. In a narrow
+  card each row is a block with its numbers three by three. Full width, history charts two side by side from 1024 px;
+  GPU table (`GpuRow`) with the VRAM enforcement note. The disk row lists what fills the disk, and its **Free disk
   space…** (VM-2822) opens a dialog that runs the dry run first: the items by step with sizes, then "Delete N items,
   about X"; expert mode can set the target size. The node's disk problem links to it (`?free=disk`) and the
   self-test's disk check opens it; a node that is not connected shows the button disabled with the reason.
