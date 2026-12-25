@@ -829,14 +829,19 @@ export const NodePackageProfileSpec = z.object({
     .optional(),
   /** nixpkgs attribute paths, optionally `@<commit>` (a pin); the profile is made to hold exactly these. */
   attrs: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}(?:@[0-9a-f]{40})?$/)).max(500),
+  /**
+   * Shell commands that must exit 0 once their package is in the profile, by attribute (the checks of custom catalog
+   * entries, VM-2844). Optional: a node from before it ignores them.
+   */
+  smoke: z.record(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/), z.string().min(1).max(300)).optional(),
 });
 export type NodePackageProfileSpec = z.infer<typeof NodePackageProfileSpec>;
 
 /**
  * Master → node (protocol 11, task 297): make the named Nix profiles hold exactly their packages from nixpkgs
  * `revision` (bootstraps Nix on first use); answered by `command.result {revision, profiles[{scope, project_id?,
- * packages[{attr, version, revision, store_paths}], installed[], removed[], failed[{attr, error}]}]}`. Profiles not
- * named are left alone.
+ * packages[{attr, version, revision, store_paths}], installed[], removed[], failed[{attr, error}],
+ * failed_checks?[{attr, command, output, at}]}]}`. Profiles not named are left alone.
  */
 export const NodePackagesConvergeMessage = z.object({
   type: z.literal('packages.converge'),

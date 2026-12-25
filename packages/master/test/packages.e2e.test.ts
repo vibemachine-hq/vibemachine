@@ -1,6 +1,7 @@
 // Nix packages, master side (SPEC §17.32, task 298): `/packages` lists in config, package_sync jobs converge the
 // in-process node, pins, removal, failures → inbox, GC. The node's Nix runner is a fake that plays `nix profile`
 // against manifests in the node data dir (the real Nix run is packages/node/test/nix.it.test.ts).
+import type { ToolCatalog } from '@vibem/shared';
 import { mkdir, mkdtemp, readFile, readlink, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -515,6 +516,10 @@ describe('Nix packages over the master API (task 298)', { timeout: HANG_MS }, ()
     expect(
       (await t.call('POST', '/tools/catalog/custom', { name: 'ripgrep', attr: 'x', description: 'x' })).status,
     ).toBe(409);
+    // Replacing an entry keeps nothing that is left out (VM-2844).
+    const cow = { name: 'cowsay', attr: 'cowsay', description: 'Cow' };
+    const replaced = (await t.call('POST', '/tools/catalog/custom', cow)).body as unknown as ToolCatalog;
+    expect(replaced.tools.find((e) => e.name === 'cowsay')).toMatchObject({ description: 'Cow', smoke: null });
     await t.call('PATCH', '/config', { tools: { preinstall: ['jq', 'cowsay'] } });
     await t.settled();
     const shared = (await t.call('GET', '/packages')).body as unknown as Overview;

@@ -6925,6 +6925,10 @@ System-level packages (what one would `apt install`) are installed **without roo
   (config `tools.agent_policy`, VM-1732; formerly `packages.agent_policy`): `catalog` (packages from the tool catalog install automatically, others need
   approval — default), `ask` (everything needs approval), `allow`.
   Approvals are inbox items with package name, version, size, and the requesting task.
+- **Checks** (VM-2844): the `smoke` command of a custom catalog entry (`tools.custom`) goes with `packages.converge` to
+  each profile that holds its package. After the converge the node runs it in a throwaway container with the store
+  read-only (profile first on `PATH`, 60 s, no stdin); a failure leaves the package installed and is reported with its
+  output (`failed_checks`). A passed check runs again only for a new command or package, a failed one at every sync.
 - **Visibility and control** — **Packages UI**, since VM-875 part of the one **Tools** section (§17.32.1: Settings →
   Tools with Tools / Projects / Advanced (Nix), Project → Settings → Tools, the node page's Tools tab; the old Packages
   links redirect there):

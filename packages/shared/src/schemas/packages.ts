@@ -17,6 +17,10 @@ export const PackageNodeState = named(
     installed: z.array(z.object({ attr: z.string(), version: z.string().nullable(), revision: z.string().nullable() })),
     missing: z.array(z.string()),
     error: z.string().nullable(),
+    /** Checks of custom catalog entries (`tools.custom.<name>.smoke`) that failed there, with their output (VM-2844). */
+    failed_checks: z
+      .array(z.object({ attr: z.string(), command: z.string(), output: z.string(), at: z.string() }))
+      .optional(),
   }),
   'What one node has of a package list',
 );
