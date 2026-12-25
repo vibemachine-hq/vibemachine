@@ -1401,7 +1401,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           <span className="min-w-0 break-words">Your filters hide this card; it is shown anyway.</span>
           <button
             type="button"
-            className="font-semibold text-ac hover:underline max-md:min-h-11"
+            className="font-semibold text-blue hover:underline max-md:min-h-11"
             onClick={() =>
               setParams(
                 (prev) => {
@@ -2083,7 +2083,7 @@ function StalePill({ count, project, mutations }: { count: number; project: stri
           type="button"
           disabled={clear.isPending}
           onClick={() => clear.mutate(project)}
-          className="ml-1 font-semibold text-ac hover:underline disabled:opacity-60"
+          className="ml-1 font-semibold text-blue hover:underline disabled:opacity-60"
         >
           {clear.isPending ? 'Clearing…' : 'Clear'}
         </button>

@@ -161,7 +161,7 @@ function PendingPlan({ request, spec }: { request: ChatRequest; spec: ChatReques
         <div className="flex items-center gap-2 text-[12px] text-tx3">
           <button
             type="button"
-            className="text-ac hover:underline disabled:opacity-60 max-md:min-h-11"
+            className="text-blue hover:underline disabled:opacity-60 max-md:min-h-11"
             disabled={busy}
             onClick={() =>
               setState((s) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, { ...v, checked: !all }])))
@@ -254,7 +254,7 @@ function PlanItemRow({
             {state.checked ? (
               <button
                 type="button"
-                className="shrink-0 text-[12px] text-ac hover:underline disabled:opacity-60 max-md:min-h-11"
+                className="shrink-0 text-[12px] text-blue hover:underline disabled:opacity-60 max-md:min-h-11"
                 aria-expanded={editing}
                 aria-label={`${editing ? 'Done editing' : 'Edit'} ${item.title}`}
                 disabled={disabled}

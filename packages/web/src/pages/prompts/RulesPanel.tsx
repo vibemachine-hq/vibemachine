@@ -79,7 +79,7 @@ export function RulesPanel({ project }: { project: Project | null }) {
               'these. Each save is a new version; older versions can be restored. '
             : 'What runs of every project are told, besides the built-in prompt; a project adds its own rules after ' +
               'these. Each save is a new version; older versions can be restored. '}
-          <Link className="text-ac hover:underline" to={preview}>
+          <Link className="text-blue hover:underline" to={preview}>
             Prompt builder
           </Link>
           {' shows the whole prompt of a mode with each block’s source. The workspace file '}
@@ -209,7 +209,7 @@ function RuleCard({
               <span className="flex flex-wrap items-center gap-1.5 text-[12px] text-tx3">
                 <ProvenanceBadge source="global" />
                 <span>{`every project, v${inherited.version}`}</span>
-                <Link className="text-ac hover:underline" to="/settings/rules">
+                <Link className="text-blue hover:underline" to="/settings/rules">
                   Edit
                 </Link>
               </span>

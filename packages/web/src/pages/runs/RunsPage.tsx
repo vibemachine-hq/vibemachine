@@ -306,7 +306,7 @@ export function RunsPage({ project }: { project: Project }) {
       {tests > 1 && !(filter.group === 'active' && filter.mode === 'test') ? (
         <p className="mb-3 text-[13px] text-tx2" data-testid="test-sessions">
           {tests} test sessions are verifying the review queue in parallel.{' '}
-          <Link to={`${base}?status=active&mode=test`} className="text-ac hover:underline">
+          <Link to={`${base}?status=active&mode=test`} className="text-blue hover:underline">
             Show them
           </Link>
         </p>

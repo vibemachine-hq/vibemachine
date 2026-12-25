@@ -335,7 +335,7 @@ export function BulkBar({
               <span className="text-tx3">{result.results.find((r) => r.outcome === 'failed')?.message ?? ''}</span>
               <button
                 type="button"
-                className="font-semibold text-ac hover:underline max-md:min-h-11"
+                className="font-semibold text-blue hover:underline max-md:min-h-11"
                 onClick={() => retry(result)}
               >
                 Retry

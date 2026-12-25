@@ -58,7 +58,7 @@ export function SshPublicKey({ value, remote, intro }: { value: string; remote: 
               href={page.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-ac hover:underline"
+              className="inline-flex items-center gap-1 text-blue hover:underline"
             >
               {`${page.provider} deploy keys`}
               <ExternalLink size={11} aria-hidden="true" />

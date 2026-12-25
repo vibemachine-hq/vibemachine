@@ -349,7 +349,7 @@ export function ProjectScopeNote({
       {onRetry && state !== 'unknown' ? (
         <>
           {' '}
-          <button type="button" className="font-semibold text-ac hover:underline max-md:py-2" onClick={onRetry}>
+          <button type="button" className="font-semibold text-blue hover:underline max-md:py-2" onClick={onRetry}>
             Retry
           </button>
         </>

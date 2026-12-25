@@ -62,6 +62,13 @@ export default tseslint.config(
             "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/]:matches([arguments.length=0], [arguments.0.type='ArrayExpression'], [arguments.0.type='Identifier'][arguments.0.name='undefined'])",
           message: "Name the locale: fullTime/clock/shortDay from ui/format, else 'en-GB' for dates (VM-2692).",
         },
+        {
+          // VM-2796: orange is the main action and what waits for the owner; a text link (or a button that looks like
+          // one) is blue. Seen by its underline, in a plain string or a template.
+          selector:
+            ':matches(Literal[value=/(^| )text-ac( |$)/][value=/underline/], TemplateElement[value.raw=/(^| )text-ac( |$)/][value.raw=/underline/])',
+          message: 'Text links are blue: text-blue hover:underline, not text-ac (VM-2796).',
+        },
       ],
     },
   },

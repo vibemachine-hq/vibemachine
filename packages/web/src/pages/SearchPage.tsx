@@ -648,7 +648,7 @@ export function SearchPage() {
                 {' '}
                 <button
                   type="button"
-                  className="font-semibold text-ac hover:underline"
+                  className="font-semibold text-blue hover:underline"
                   onClick={() => set({ types: null, project: null, since: null })}
                 >
                   Clear filters

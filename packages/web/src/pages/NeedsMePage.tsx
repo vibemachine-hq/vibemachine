@@ -237,7 +237,7 @@ export function NeedsMePage() {
       {q.data && !all.length ? (
         <EmptyState title="Nothing needs you">
           Questions, approvals, owner checks, chat requests and health problems of every project show up here.{' '}
-          <Link className="text-ac underline" to="/inbox">
+          <Link className="text-blue underline" to="/inbox">
             Open the Inbox
           </Link>
         </EmptyState>
