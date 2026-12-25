@@ -12,12 +12,12 @@ import { Check } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ME_KEY, useMe } from '../auth/AuthGate.js';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
 import { Card, CardHeader } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { addNodeLabel, nodesFix, reasonWords } from '../ui/runRefusal.js';
-import { useKitMode } from '../ui/simple.js';
+import { useErrorText, useKitMode } from '../ui/simple.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog, loginConfirmed } from './AccountLogins.js';
 import { Button, buttonLook, Dialog } from './controls.js';
@@ -203,6 +203,7 @@ function Checklist({ onState }: { onState: ((state: ChecklistState) => void) | u
   const client = useQueryClient();
   const navigate = useNavigate();
   const mode = useKitMode();
+  const errorText = useErrorText();
   const [dialog, setDialog] = useState<'machine' | 'account' | 'login' | 'project' | null>(null);
   const accounts = useQuery({
     queryKey: ['accounts', 'first-run'],
@@ -265,7 +266,7 @@ function Checklist({ onState }: { onState: ((state: ChecklistState) => void) | u
     // `/auth/me` is cached for a minute: a succeeded run or a task in review already counts. Either read alone can
     // say yes; "no" needs both.
     firstRun: firstRunSeen ? true : project === null || (tasks.data && runs.data) ? false : null,
-    ...(failed ? { failed: errorMessage(failed) } : {}),
+    ...(failed ? { failed: errorText(failed) } : {}),
   });
   const readyTask = taskList.find((t) => t.status === 'ready') ?? null;
   const next = nextStep(steps);

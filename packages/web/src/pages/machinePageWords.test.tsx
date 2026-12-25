@@ -9,8 +9,11 @@ import { jumpTargets, rankJumps } from '../shell/CommandPalette.js';
 import { titleOf } from '../shell/nav.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { LoadError, RefreshError } from '../ui/kit.js';
+import { PROJECTS_KEY } from '../ui/projects.js';
 import { plainErrorText, useNodeText } from '../ui/simple.js';
 import { RUNS_OVERVIEW_KEY } from '../ui/slots.js';
+import { ME_KEY } from '../auth/AuthGate.js';
+import { FirstRunChecklist } from './FirstRunChecklist.js';
 import { refusalText } from './nodeConsole.js';
 import { FreeDiskView } from './NodeFreeDisk.js';
 import { DeleteLoginsView } from './NodeLoginsDialog.js';
@@ -205,6 +208,20 @@ describe('the Machines page in simple mode (VM-3055)', () => {
       expect(simple).toContain('the logs: The machine is not connected.');
       expect(expert).toContain('the logs: The node is not connected.');
     }
+  });
+
+  it("the first-run checklist's machine step whose read failed (VM-3072)", () => {
+    const error = new ApiError(409, 'conflict', 'the node is not connected: run vibem node ls');
+    const { simple, expert } = texts(<FirstRunChecklist />, (c) => {
+      c.setDefaultOptions({ queries: { retryOnMount: false } });
+      c.setQueryData(ME_KEY, { authenticated: true, first_run: { run_at: null } });
+      c.setQueryData(['accounts', 'first-run'], []);
+      c.setQueryData(PROJECTS_KEY, []);
+      const nodes = c.getQueryCache().build(c, { queryKey: NODES_KEYS.list });
+      nodes.setState({ status: 'error', error, fetchStatus: 'idle' });
+    });
+    expect(simple).toContain('Could not check: The machine is not connected: run vibem node ls.');
+    expect(expert).toContain('Could not check: The node is not connected: run vibem node ls.');
   });
 
   it('the update: its changes and the active runs; image tags stay (VM-3070)', () => {
