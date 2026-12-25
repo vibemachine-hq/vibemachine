@@ -23,7 +23,7 @@ import {
 } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
 import { usePhoneFrame } from '../../ui/media.js';
-import { useKitMode } from '../../ui/simple.js';
+import { OnDemand, useKitMode, usePlain } from '../../ui/simple.js';
 import { ago } from '../../ui/format.js';
 import { Card, EmptyState, ErrorLine, Note, RunStatusPill } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
@@ -79,7 +79,7 @@ export const chatProbeQuery = (projectId: string, chatId: string): RunListQuery 
   filter: { id: chatId },
 });
 
-/** `GET /runs` query of the New chat dialog's "A run is active" note: this project's running runs. */
+/** `GET /runs` query of this project's running runs. */
 export const liveRunsQuery = (projectId: string): RunListQuery => ({ project: projectId, status: 'running', limit: 5 });
 
 function useChats(project: Project) {
@@ -525,8 +525,26 @@ function WorkshopStart({
 
 const FIELD = INPUT;
 
-/** Provider, model, effort and node of a new chat: the New chat dialog and the workshop's start box. */
-function ChatOptionFields({ value, onChange }: { value: ChatOptions; onChange: (o: ChatOptions) => void }) {
+const PROVIDER_LABELS = { default: 'Default', ...PROVIDER_NAMES };
+
+/**
+ * Provider, model, effort and node of a new chat: the workshop's start box, and the New chat dialog, where they share
+ * one row (`row`, two by two on phones; VM-2770).
+ */
+function ChatOptionFields({
+  value,
+  onChange,
+  row = false,
+}: {
+  value: ChatOptions;
+  onChange: (o: ChatOptions) => void;
+  row?: boolean;
+}) {
+  const plain = usePlain();
+  const word = (term: string) => {
+    const w = plain(term);
+    return w[0]!.toUpperCase() + w.slice(1);
+  };
   const nodes = useQuery({
     queryKey: ['nodes', 'list'],
     queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
@@ -536,54 +554,90 @@ function ChatOptionFields({ value, onChange }: { value: ChatOptions; onChange: (
   // One control style in the dialog (VM-709, DESIGN §2 inputs on s1): the model picker is mono (ids), so are the
   // selects beside it.
   const selectClass = `${FIELD} font-mono`;
+  const pickProvider = (p: 'default' | 'claude' | 'codex') => onChange(withProvider(value, p === 'default' ? '' : p));
+  const model = value.provider ? (
+    <label className="flex min-w-0 flex-col gap-1">
+      Model
+      <ModelPicker
+        value={value.model}
+        onChange={(m) => set({ model: m })}
+        provider={value.provider}
+        label="Model"
+        placeholder={row ? 'default' : 'default of the project'}
+        inputClassName={FIELD}
+        compact={row}
+      />
+    </label>
+  ) : null;
+  const effort = (
+    <label className="flex min-w-0 flex-col gap-1">
+      {word('effort')}
+      <select
+        value={value.effort}
+        onChange={(e) => set({ effort: e.target.value as EffortChoice })}
+        className={selectClass}
+      >
+        {EFFORT_CHOICES.map((e) => (
+          <option key={e} value={e}>
+            {e}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const node = (
+    <label className="flex min-w-0 flex-col gap-1">
+      {word('node')}
+      <select value={value.node} onChange={(e) => set({ node: e.target.value })} className={selectClass}>
+        <option value="">auto</option>
+        {(nodes.data ?? []).map((n) => (
+          <option key={n.id} value={n.name}>
+            {n.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  if (row) {
+    return (
+      <div
+        className={`grid grid-cols-2 gap-3 ${
+          model ? 'md:grid-cols-[1fr_minmax(0,1.7fr)_1fr_1fr]' : 'max-md:[&>:first-child]:col-span-2 md:grid-cols-3'
+        }`}
+      >
+        <label className="flex min-w-0 flex-col gap-1">
+          Provider
+          <select
+            value={value.provider || 'default'}
+            onChange={(e) => pickProvider(e.target.value as 'default' | 'claude' | 'codex')}
+            className={selectClass}
+          >
+            {(['default', 'claude', 'codex'] as const).map((p) => (
+              <option key={p} value={p}>
+                {PROVIDER_LABELS[p]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {model}
+        {effort}
+        {node}
+      </div>
+    );
+  }
   return (
     <>
       <Segmented
         label="Provider"
         value={value.provider || 'default'}
         options={['default', 'claude', 'codex'] as const}
-        labels={{ default: 'Default', ...PROVIDER_NAMES }}
-        onChange={(p) => onChange(withProvider(value, p === 'default' ? '' : p))}
+        labels={PROVIDER_LABELS}
+        onChange={pickProvider}
       />
-      {value.provider ? (
-        <label className="flex flex-col gap-1">
-          Model
-          <ModelPicker
-            value={value.model}
-            onChange={(model) => set({ model })}
-            provider={value.provider}
-            label="Model"
-            placeholder="default of the project"
-            inputClassName={FIELD}
-          />
-        </label>
-      ) : null}
+      {model}
       <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
-        <label className="flex flex-col gap-1">
-          Effort
-          <select
-            value={value.effort}
-            onChange={(e) => set({ effort: e.target.value as EffortChoice })}
-            className={selectClass}
-          >
-            {EFFORT_CHOICES.map((e) => (
-              <option key={e} value={e}>
-                {e}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1">
-          Node
-          <select value={value.node} onChange={(e) => set({ node: e.target.value })} className={selectClass}>
-            <option value="">auto</option>
-            {(nodes.data ?? []).map((n) => (
-              <option key={n.id} value={n.name}>
-                {n.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {effort}
+        {node}
       </div>
     </>
   );
@@ -685,7 +739,11 @@ function ChatNotFound({ project }: { project: Project }) {
   );
 }
 
-/** The New chat dialog. It opens on the project's defaults: the master then takes the provider that can run (VM-2613). */
+/**
+ * The New chat dialog: the message first, then what runs it (under More options in simple mode), one line about the
+ * branch; the Controller's (`GlobalChats`) has the same order (VM-2770). It opens on the project's defaults: the master
+ * then takes the provider that can run (VM-2613).
+ */
 export function NewChatDialog({
   project,
   onClose,
@@ -699,12 +757,10 @@ export function NewChatDialog({
   const navigate = useNavigate();
   const [options, setOptions] = useState<ChatOptions>(DEFAULT_OPTIONS);
   const [text, setText] = useState('');
+  const message = useRef<HTMLTextAreaElement>(null);
+  // Not `autoFocus`: opened from the phone's Sections sheet, the page is still inert when the field mounts.
+  useEffect(() => message.current?.focus(), []);
   const att = useComposerAttachments(null);
-  const liveRun = useQuery({
-    queryKey: ['projects', project.id, 'live-runs'],
-    queryFn: async () => (await api.ops.listRuns({ query: liveRunsQuery(project.id) })).items as Run[],
-  });
-  const active = (liveRun.data ?? []).some((r) => ['dev', 'test', 'merge'].includes(r.mode));
   const start = useMutation({
     mutationFn: async (force: boolean = false) =>
       (await api.ops.startChat({
@@ -725,7 +781,7 @@ export function NewChatDialog({
   return (
     <Dialog
       size="form"
-      title="New chat"
+      title={`New chat · ${project.name}`}
       onClose={onClose}
       actions={
         <>
@@ -741,12 +797,12 @@ export function NewChatDialog({
       }
     >
       <div className="flex flex-col gap-3 text-[12px] text-tx2">
-        <ChatOptionFields value={options} onChange={setOptions} />
         <div className="relative flex flex-col gap-1" {...att.dropProps}>
           <DropOverlay att={att} />
           <label className="flex flex-col gap-1">
             First message
             <textarea
+              ref={message}
               value={text}
               rows={3}
               maxLength={20_000}
@@ -763,12 +819,16 @@ export function NewChatDialog({
             <AttachButtons att={att} disabled={start.isPending} />
           </div>
         </div>
-        <p className="text-tx3">
-          {active ? 'A run is active: the chat' : 'The chat'} works on its own branch{' '}
-          <span className="font-mono text-tx2">vibem/chat-…</span> and merges like a run when it ends.
+        <OnDemand label="More options">
+          <div className="flex flex-col gap-2">
+            <ChatOptionFields value={options} onChange={setOptions} row />
+            {/* Which rights the chat has (VM-893). */}
+            <p className="text-tx3">{chatRightsNote(project.internal === true)}</p>
+          </div>
+        </OnDemand>
+        <p className="text-tx3" title="Branch vibem/chat-…, merged like a run's">
+          The chat works on its own branch, merged when it ends.
         </p>
-        {/* Which rights the chat has (VM-893). */}
-        <p className="text-tx3">{chatRightsNote(project.internal === true)}</p>
         {start.error ? <ErrorLine>{errorMessage(start.error)}</ErrorLine> : null}
         {forceableOf(start.error) ? (
           <StartAnyway
