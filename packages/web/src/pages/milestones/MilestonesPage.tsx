@@ -229,14 +229,16 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
       ) : milestones.isPending ? (
         <Note>Loading milestones…</Note>
       ) : ms.length === 0 ? (
-        <EmptyState title="No milestones yet">
-          Milestones group tasks into steps with acceptance criteria a test run checks. Add one with{' '}
-          <span className="font-semibold">+ Milestone</span>, or ask the project controller to plan them.
-          <div className="mt-4 flex justify-center">
+        <EmptyState
+          title="No milestones yet"
+          action={
             <Button kind="primary" onClick={() => setForm({ milestone: null })}>
               <Plus size={14} aria-hidden="true" /> Milestone
             </Button>
-          </div>
+          }
+        >
+          Milestones group tasks into steps with acceptance criteria a test run checks. Add the first one, or ask the
+          project controller to plan them.
         </EmptyState>
       ) : graph ? (
         <MilestoneGraph project={project} tasks={tasks.data} milestones={ms} />

@@ -314,6 +314,8 @@ export function JobsPage() {
   // Ties keep the live-first order of `sortJobs` (task 392).
   const shown = table.sorted(sortJobs(jobs.filter((j) => matchesStatus(j, status) && (!kind || j.kind === kind))));
   const selected = open ? (listed ?? one.data ?? null) : null;
+  // No job yet (VM-2742): nothing to count or filter.
+  const blank = jobs.length === 0 && status === 'all' && !kind;
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <QueryRefreshError what="the jobs" q={refreshOf(q)} />
@@ -321,30 +323,34 @@ export function JobsPage() {
       {open && !selected && one.error ? (
         <ErrorLine>{isNotFound(one.error) ? `Job ${open} not found.` : errorMessage(one.error)}</ErrorLine>
       ) : null}
-      <p className="text-[13px] text-tx2" aria-label="Jobs summary">
-        {stats ? jobsSummary(stats) : counts.error ? 'Could not count the jobs' : 'Counting the jobs…'}
-      </p>
-      <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}>
-        {JOB_STATUS_FILTERS.map((f) => (
-          <Chip
-            key={f}
-            active={status === f}
-            onClick={() => set('status', f === 'all' ? null : f)}
-            count={stats ? statusCount(stats, f) : undefined}
-          >
-            {f === 'all' ? 'All' : f[0]!.toUpperCase() + f.slice(1)}
-          </Chip>
-        ))}
-        {kinds.length > 1 ? <span className="mx-1 h-5 w-px shrink-0 bg-bd" aria-hidden="true" /> : null}
-        {kinds.length > 1
-          ? kinds.map((k) => (
-              <Chip key={k} active={kind === k} onClick={() => set('kind', kind === k ? null : k)}>
-                <span className="font-mono">{k}</span>
+      {blank ? null : (
+        <>
+          <p className="text-[13px] text-tx2" aria-label="Jobs summary">
+            {stats ? jobsSummary(stats) : counts.error ? 'Could not count the jobs' : 'Counting the jobs…'}
+          </p>
+          <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}>
+            {JOB_STATUS_FILTERS.map((f) => (
+              <Chip
+                key={f}
+                active={status === f}
+                onClick={() => set('status', f === 'all' ? null : f)}
+                count={stats ? statusCount(stats, f) : undefined}
+              >
+                {f === 'all' ? 'All' : f[0]!.toUpperCase() + f.slice(1)}
               </Chip>
-            ))
-          : null}
-      </div>
-      {jobs.length === 0 && status === 'all' && !kind ? (
+            ))}
+            {kinds.length > 1 ? <span className="mx-1 h-5 w-px shrink-0 bg-bd" aria-hidden="true" /> : null}
+            {kinds.length > 1
+              ? kinds.map((k) => (
+                  <Chip key={k} active={kind === k} onClick={() => set('kind', kind === k ? null : k)}>
+                    <span className="font-mono">{k}</span>
+                  </Chip>
+                ))
+              : null}
+          </div>
+        </>
+      )}
+      {blank ? (
         <EmptyState title="No jobs yet">
           Image builds, MCP and tool installs, prunes and exports run as background jobs and show up here with their
           logs.

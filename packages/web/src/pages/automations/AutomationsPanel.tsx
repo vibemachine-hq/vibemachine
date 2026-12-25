@@ -124,30 +124,34 @@ export function AutomationsPanel({
     .sort((a, b) => b.e.started_at.localeCompare(a.e.started_at))
     .slice(0, 30);
   const blank: Draft = { name: '', when: { events: ['run.ended'] }, then: { kind: 'create_task', title: '' } };
+  const none = all.data !== undefined && rules.length === 0;
+  // The add actions share the secondary style (VM-426, DESIGN §4 Button: one primary per view).
+  const add = (
+    <>
+      <Button onClick={() => setTemplates(true)}>From template</Button>
+      <Button onClick={() => setEditing({ rule: null, draft: blank })} label="Add rule">
+        <Plus size={14} aria-hidden="true" />
+        <span>Rule</span>
+      </Button>
+    </>
+  );
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <AutomationSection
         id="Automations"
         title="Rules"
-        count={`${all.data ? `${rules.length} · ` : ''}${project ? 'this project' : 'every project'}`}
-        actions={
-          <>
-            <Button onClick={() => setTemplates(true)}>From template</Button>
-            {/* The add actions share the secondary style (VM-426, DESIGN §4 Button: one primary per view). */}
-            <Button onClick={() => setEditing({ rule: null, draft: blank })} label="Add rule">
-              <Plus size={14} aria-hidden="true" />
-              <span>Rule</span>
-            </Button>
-          </>
-        }
+        count={`${rules.length ? `${rules.length} · ` : ''}${project ? 'this project' : 'every project'}`}
+        actions={none ? undefined : add}
         empty={
-          all.isPending || all.error || rules.length > 0 ? undefined : (
-            <span>
-              No rules yet. A rule reacts to events —{' '}
-              <span className="text-tx">when a dev run succeeds, start a test run</span>;{' '}
-              <span className="text-tx">when a run fails, ask me</span>.
-            </span>
-          )
+          none ? (
+            <>
+              <span>
+                No rules yet. A rule reacts to events: when a dev run succeeds, start a test run; when a run fails, ask
+                me.
+              </span>
+              {add}
+            </>
+          ) : undefined
         }
       >
         {all.error && !all.data ? (

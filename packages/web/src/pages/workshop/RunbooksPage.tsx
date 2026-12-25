@@ -13,7 +13,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { REOPEN_WAY, saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { ErrorLine, faultProps, LoadError, Note, Pill } from '../../ui/kit.js';
+import { EmptyState, ErrorLine, faultProps, LoadError, Note, Pill } from '../../ui/kit.js';
 import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations/SchedulesSection.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { Button, Dialog, Segmented } from '../controls.js';
@@ -76,24 +76,34 @@ export function RunbooksPage({
   const schedules = useProjectSchedules(project.id);
   const [editing, setEditing] = useState<Runbook | 'new' | null>(null);
   const items = list.data ?? [];
+  const none = list.data?.length === 0;
+  const add = (
+    <Button kind={primary ? 'primary' : 'secondary'} onClick={() => setEditing('new')} label="Add runbook">
+      <Plus size={14} aria-hidden="true" />
+      <span>Runbook</span>
+    </Button>
+  );
   return (
     <AutomationSection
       id="Runbooks"
       title="Runbooks"
-      count={list.data ? items.length : undefined}
+      count={items.length || undefined}
       empty={
-        list.isPending || list.error || items.length > 0 ? undefined : (
-          <span>
-            <span className="text-tx">No runbooks yet.</span> {runbooksEmptyText(project.kind)}
-          </span>
-        )
+        none && !primary ? (
+          <>
+            <span>No runbooks yet. {runbooksEmptyText(project.kind)}</span>
+            {add}
+          </>
+        ) : undefined
       }
-      actions={
-        <Button kind={primary ? 'primary' : 'secondary'} onClick={() => setEditing('new')} label="Add runbook">
-          <Plus size={14} aria-hidden="true" />
-          <span>Runbook</span>
-        </Button>
+      page={
+        none && primary ? (
+          <EmptyState title="No runbooks yet" action={add}>
+            {runbooksEmptyText(project.kind)}
+          </EmptyState>
+        ) : undefined
       }
+      actions={none ? undefined : add}
       dialog={
         editing ? (
           <RunbookDialog

@@ -83,7 +83,7 @@ import { LANDSCAPE_QUERY, PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
-import { Segmented } from '../controls.js';
+import { Button, Segmented } from '../controls.js';
 import { milestonesQuery } from '../ProjectsPage.js';
 import { NotePrompt, TaskDrawer } from './TaskDrawer.js';
 import { AttachmentCounts, useTaskAttachmentCounts } from './TaskAttachments.js';
@@ -371,6 +371,10 @@ export function BoardPage({
   }, [wantsNew]);
   const all = tasks.data ?? [];
   const shown = all.filter((t) => matchesFilter(t, filter));
+  // Nothing to search, filter or count yet (VM-2742): the view switch and the message with its + Task are enough. A
+  // filter a link brought keeps the toolbar, so it can be cleared.
+  const bare = tasks.data?.length === 0 && !filter.q && activeFilters(filter, new Map()).length === 0;
+  const onNew = trashed ? null : () => setForm({ task: null });
   const open = openKey ? all.find((t) => t.key === openKey || t.id === openKey) : undefined;
   const ms = [...(milestones.data ?? [])].sort((a, b) => a.order - b.order);
   const msKey = new Map(ms.map((m) => [m.id, m.key]));
@@ -471,7 +475,8 @@ export function BoardPage({
                           stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
                           prefs={prefs}
                           setPrefs={setPrefs}
-                          onNew={trashed ? null : () => setForm({ task: null })}
+                          onNew={onNew}
+                          bare={bare}
                         />
                         {view === 'lanes' ? (
                           // Board › Lanes has its lane controls on top (VM-1442), then the filter chips.
@@ -490,7 +495,7 @@ export function BoardPage({
                           >
                             <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
                           </div>
-                        ) : simple ? (
+                        ) : simple || bare ? (
                           // Simple mode (VM-1779): no lanes strip, only the filters that are on.
                           <div
                             className="flex flex-wrap items-center gap-2 empty:hidden"
@@ -532,7 +537,7 @@ export function BoardPage({
                         ) : tasks.isPending ? (
                           <Note>Loading tasks…</Note>
                         ) : all.length === 0 && view !== 'list' ? (
-                          <NoTasksYet trashed={trashed} />
+                          <NoTasksYet onNew={onNew} inMessage={bare} />
                         ) : view === 'lanes' ? (
                           <>
                             {shown.length === 0 ? (
@@ -600,7 +605,7 @@ export function BoardPage({
                               all.length ? (
                                 <EmptyState title="No task matches">Try other filters.</EmptyState>
                               ) : (
-                                <NoTasksYet trashed={trashed} />
+                                <NoTasksYet onNew={onNew} inMessage={bare} />
                               )
                             }
                           />
@@ -676,6 +681,7 @@ export function BoardPage({
 function Toolbar({
   lanes,
   viewExtra,
+  bare,
   view,
   filter,
   set,
@@ -713,6 +719,8 @@ function Toolbar({
   lanes: ReactNode;
   /** Board › Lanes' lane controls: in the View sheet on phones (VM-1633). */
   viewExtra?: ReactNode;
+  /** A board without tasks (VM-2742): only the view switch. */
+  bare: boolean;
 }) {
   // No number before the tasks loaded (VM-2087): the list below says Loading… or why it failed.
   const countText = !known ? '' : count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
@@ -725,58 +733,62 @@ function Toolbar({
     // One 40 px row on phones (design VM-1598 §2): View ▾ · search with the count · Filters · +.
     return (
       <div className="flex min-w-0 items-center gap-2" data-testid="board-toolbar">
-        <ViewSheetButton view={view} set={set} prefs={prefs} setPrefs={setPrefs} extra={viewExtra} />
-        <label className="relative flex min-w-0 flex-1 items-center">
-          <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search tasks"
-            placeholder="Search"
-            value={filter.q}
-            onChange={(e) => set('q', e.target.value)}
-            className="h-11 w-full rounded-md border border-bd bg-s1 pr-8 pl-8 text-[13px] text-tx placeholder:text-tx3"
-          />
-          {/* Keep the compact count visible; its title and screen-reader text explain the number. */}
-          <span
-            className="pointer-events-none absolute right-2.5 font-mono text-[12px] text-tx3"
-            aria-hidden="true"
-            title={countText}
-          >
-            {!known ? '' : count === total ? total : `${count}/${total}`}
-          </span>
-          <span className="sr-only">{countText}</span>
-        </label>
-        <FiltersButton
-          filter={filter}
-          set={set}
-          clear={clear}
-          milestones={milestones}
-          labels={labels}
-          cycles={cycles}
-          stuck={stuck}
-          extra={
-            <>
-              {lanes ? <div className="flex min-w-0 flex-col gap-2 empty:hidden">{lanes}</div> : null}
-              {view === 'kanban' && !simple ? <ColumnSetting prefs={prefs} setPrefs={setPrefs} /> : null}
-            </>
-          }
-        />
-        {onNew ? (
-          <button
-            type="button"
-            onClick={onNew}
-            title="New task"
-            aria-label="Task"
-            className="inline-flex size-11 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2"
-          >
-            <Plus size={16} aria-hidden="true" />
-          </button>
-        ) : null}
+        <ViewSheetButton view={view} set={set} prefs={prefs} setPrefs={setPrefs} extra={viewExtra} bare={bare} />
+        {bare ? null : (
+          <>
+            <label className="relative flex min-w-0 flex-1 items-center">
+              <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search tasks"
+                placeholder="Search"
+                value={filter.q}
+                onChange={(e) => set('q', e.target.value)}
+                className="h-11 w-full rounded-md border border-bd bg-s1 pr-8 pl-8 text-[13px] text-tx placeholder:text-tx3"
+              />
+              {/* Keep the compact count visible; its title and screen-reader text explain the number. */}
+              <span
+                className="pointer-events-none absolute right-2.5 font-mono text-[12px] text-tx3"
+                aria-hidden="true"
+                title={countText}
+              >
+                {!known ? '' : count === total ? total : `${count}/${total}`}
+              </span>
+              <span className="sr-only">{countText}</span>
+            </label>
+            <FiltersButton
+              filter={filter}
+              set={set}
+              clear={clear}
+              milestones={milestones}
+              labels={labels}
+              cycles={cycles}
+              stuck={stuck}
+              extra={
+                <>
+                  {lanes ? <div className="flex min-w-0 flex-col gap-2 empty:hidden">{lanes}</div> : null}
+                  {view === 'kanban' && !simple ? <ColumnSetting prefs={prefs} setPrefs={setPrefs} /> : null}
+                </>
+              }
+            />
+            {onNew ? (
+              <button
+                type="button"
+                onClick={onNew}
+                title="New task"
+                aria-label="Task"
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2"
+              >
+                <Plus size={16} aria-hidden="true" />
+              </button>
+            ) : null}
+          </>
+        )}
       </div>
     );
   }
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2" data-testid="board-toolbar">
       <div className="max-md:basis-full">
         <Segmented<BoardTabView>
           label="View"
@@ -788,46 +800,48 @@ function Toolbar({
         />
       </div>
       {/* One group: it wraps as a whole, so no button ends up alone at the left of a second row. */}
-      <div className="flex min-w-min flex-1 items-center gap-2">
-        <label className="relative flex min-w-[180px] flex-[99_1_0%] items-center min-[900px]:max-w-[280px]">
-          <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search tasks"
-            placeholder="Search key, title, text"
-            value={filter.q}
-            onChange={(e) => set('q', e.target.value)}
-            className="h-8 w-full rounded-md border border-bd bg-s1 pr-2 pl-8 text-[12px] text-tx placeholder:text-tx3 max-md:h-10 max-md:pr-20"
+      {bare ? null : (
+        <div className="flex min-w-min flex-1 items-center gap-2">
+          <label className="relative flex min-w-[180px] flex-[99_1_0%] items-center min-[900px]:max-w-[280px]">
+            <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search tasks"
+              placeholder="Search key, title, text"
+              value={filter.q}
+              onChange={(e) => set('q', e.target.value)}
+              className="h-8 w-full rounded-md border border-bd bg-s1 pr-2 pl-8 text-[12px] text-tx placeholder:text-tx3 max-md:h-10 max-md:pr-20"
+            />
+            {/* Phones: the count sits inside the search box, so the row keeps its icon buttons (VM-424, VM-1441). */}
+            <span className="pointer-events-none absolute right-2.5 text-[12px] text-tx3 md:hidden" aria-hidden="true">
+              {countText}
+            </span>
+          </label>
+          <FiltersButton
+            filter={filter}
+            set={set}
+            clear={clear}
+            milestones={milestones}
+            labels={labels}
+            cycles={cycles}
+            stuck={stuck}
           />
-          {/* Phones: the count sits inside the search box, so the row keeps its icon buttons (VM-424, VM-1441). */}
-          <span className="pointer-events-none absolute right-2.5 text-[12px] text-tx3 md:hidden" aria-hidden="true">
-            {countText}
-          </span>
-        </label>
-        <FiltersButton
-          filter={filter}
-          set={set}
-          clear={clear}
-          milestones={milestones}
-          labels={labels}
-          cycles={cycles}
-          stuck={stuck}
-        />
-        <span className="text-[12px] whitespace-nowrap text-tx3 max-xl:sr-only">{countText}</span>
-        <span className="grow max-[900px]:hidden" />
-        {view === 'kanban' && !simple ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
-        {onNew ? (
-          <button
-            type="button"
-            onClick={onNew}
-            title="New task"
-            className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:size-10 max-md:px-0"
-          >
-            <Plus size={14} aria-hidden="true" />
-            <span className="max-md:sr-only">Task</span>
-          </button>
-        ) : null}
-      </div>
+          <span className="text-[12px] whitespace-nowrap text-tx3 max-xl:sr-only">{countText}</span>
+          <span className="grow max-[900px]:hidden" />
+          {view === 'kanban' && !simple ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
+          {onNew ? (
+            <button
+              type="button"
+              onClick={onNew}
+              title="New task"
+              className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:size-10 max-md:px-0"
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span className="max-md:sr-only">Task</span>
+            </button>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -1180,12 +1194,15 @@ function ViewSheetButton({
   prefs,
   setPrefs,
   extra,
+  bare,
 }: {
   view: BoardView;
   set: (key: string, value: string | null) => void;
   prefs: BoardPrefs;
   setPrefs: (change: Partial<BoardPrefs>) => void;
   extra?: ReactNode;
+  /** No cards yet: nothing about their density and moves. */
+  bare: boolean;
 }) {
   const views = useBoardViews(view);
   const simple = useSimple();
@@ -1231,23 +1248,25 @@ function ViewSheetButton({
               {extra}
             </div>
           ) : null}
-          <div className="flex flex-col gap-1.5 px-4 pt-3">
-            {simple ? null : (
-              <>
-                <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Cards</span>
-                <Segmented<Density>
-                  label="Card density"
-                  value={prefs.density}
-                  options={['comfortable', 'compact']}
-                  labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
-                  onChange={(density) => setPrefs({ density })}
-                />
-              </>
-            )}
-            <p className="text-[12px] text-tx3" data-testid="board-move-hint">
-              Move a card by holding it and dragging it onto a status chip above the board, or with its ⋮ menu.
-            </p>
-          </div>
+          {bare ? null : (
+            <div className="flex flex-col gap-1.5 px-4 pt-3">
+              {simple ? null : (
+                <>
+                  <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Cards</span>
+                  <Segmented<Density>
+                    label="Card density"
+                    value={prefs.density}
+                    options={['comfortable', 'compact']}
+                    labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
+                    onChange={(density) => setPrefs({ density })}
+                  />
+                </>
+              )}
+              <p className="text-[12px] text-tx3" data-testid="board-move-hint">
+                Move a card by holding it and dragging it onto a status chip above the board, or with its ⋮ menu.
+              </p>
+            </div>
+          )}
         </Sheet>
       ) : null}
     </>
@@ -2484,11 +2503,21 @@ function MoveSheet({
   );
 }
 
-function NoTasksYet({ trashed }: { trashed: boolean }) {
-  if (trashed) return <EmptyState title="No tasks" />;
+/** `onNew` null: a project in the trash. `inMessage`: the toolbar has no + Task, so the message has it. */
+function NoTasksYet({ onNew, inMessage }: { onNew: (() => void) | null; inMessage: boolean }) {
+  if (!onNew) return <EmptyState title="No tasks" />;
   return (
-    <EmptyState title="No tasks yet">
-      Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the work.
+    <EmptyState
+      title="No tasks yet"
+      action={
+        inMessage ? (
+          <Button kind="primary" onClick={onNew}>
+            <Plus size={14} aria-hidden="true" /> Task
+          </Button>
+        ) : null
+      }
+    >
+      Add the first one, or ask the project controller to plan the work.
     </EmptyState>
   );
 }

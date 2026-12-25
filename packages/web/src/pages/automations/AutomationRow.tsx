@@ -27,6 +27,7 @@ export function AutomationSection({
   count,
   actions,
   empty,
+  page,
   dialog,
   children,
 }: {
@@ -38,6 +39,8 @@ export function AutomationSection({
   actions?: ReactNode;
   /** The one-line empty state (with its add action) when there are no rows. */
   empty?: ReactNode;
+  /** The section is the whole page or tab and has no rows: its `EmptyState`, in place of header and rows (VM-2742). */
+  page?: ReactNode;
   /**
    * The section's add/edit dialog: mounted with or without rows (VM-1815: inside `children` it never opened from the
    * empty state, which replaces them).
@@ -45,6 +48,14 @@ export function AutomationSection({
   dialog?: ReactNode;
   children?: ReactNode;
 }) {
+  if (page) {
+    return (
+      <section className="flex min-w-0 flex-col gap-2" aria-label={id}>
+        {page}
+        {dialog}
+      </section>
+    );
+  }
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={id}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -54,7 +65,7 @@ export function AutomationSection({
       </div>
       {empty ? (
         <Card>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-[13px] text-tx2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-3 text-[13px] text-tx3 [&>span]:min-w-0 [&>span]:flex-[1_1_20rem] max-md:[&>span]:basis-full">
             {empty}
           </div>
         </Card>

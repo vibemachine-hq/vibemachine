@@ -305,7 +305,16 @@ describe('integrations page (VM-1037)', () => {
   });
 
   it('empty tabs and loading say so', () => {
-    expect(render('/integrations/secrets')).toContain('No secrets integrations yet');
+    // An own title per tab, the tab's text and its one add button in the message (VM-2742).
+    for (const [path, title, button] of [
+      ['secrets', 'No external secret stores yet', 'Add secret store'],
+      ['trackers', 'No issue trackers yet', 'Add tracker'],
+      ['deploy', 'No deploy targets yet', 'Add deploy target'],
+    ] as const) {
+      const html = render(`/integrations/${path}`, []);
+      expect(html).toContain(title);
+      expect(html.split(button)).toHaveLength(2);
+    }
     expect(render('/integrations/trackers', null)).toContain('Loading…');
   });
 });
