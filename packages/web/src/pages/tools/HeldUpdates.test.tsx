@@ -17,7 +17,7 @@ function render(status: 'ready' | 'cordoned' | 'draining' | 'unreachable') {
   client.setQueryData(['nodes', 'list'], [{ id: 'node-1', name: 'pi5-master', status }] as Node[]);
   return renderToString(
     <QueryClientProvider client={client}>
-      <HeldUpdates items={[update]} policy={{}} />
+      <HeldUpdates items={[update, { ...update, tool: 'playwright' }]} />
     </QueryClientProvider>,
   );
 }
@@ -30,7 +30,10 @@ describe('HeldUpdates', () => {
   it('disables install with a reason when its node is unreachable', () => {
     const html = render('unreachable');
 
-    expect(html).toContain('pi5-master is unreachable');
+    expect(html).toContain('on pi5-master (unreachable)');
+    expect(installButton(html)).toContain('title="pi5-master is unreachable"');
+    // What holds for every update is said once (VM-2797).
+    expect(html.match(/smoke-tested/g)).toHaveLength(1);
     expect(installButton(html)).toContain('disabled=""');
     expect(html).toContain('Skip 1.2.0');
   });
@@ -38,7 +41,7 @@ describe('HeldUpdates', () => {
   it('keeps install available when the target is connected, even if it is cordoned or draining', () => {
     for (const status of ['ready', 'cordoned', 'draining'] as const) {
       const html = render(status);
-      expect(html).not.toContain('pi5-master is unreachable');
+      expect(html).not.toContain('unreachable');
       expect(html).not.toContain('Checking node connection');
       expect(installButton(html)).not.toContain('disabled=""');
     }

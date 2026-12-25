@@ -170,7 +170,7 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
   return (
     <>
       <ToolRequests project={null} />
-      <HeldUpdates items={held.data ?? []} policy={cfg.policy} />
+      <HeldUpdates items={held.data ?? []} />
       {catalog.error ? (
         <Card>
           <CardHeader title="Catalog" />
@@ -431,7 +431,9 @@ function CatalogCard({
                     <span className="font-normal normal-case">
                       {items.every((t) => t.source === 'image')
                         ? 'built in'
-                        : `${items.filter((t) => wanted(t.name)).length} of ${items.length} on every node`}
+                        : items.some((t) => wanted(t.name))
+                          ? `${items.filter((t) => wanted(t.name)).length} of ${items.length} on every node`
+                          : null}
                     </span>
                   </li>,
                   ...visible.map((t) => (
@@ -450,7 +452,7 @@ function CatalogCard({
                           <span className="text-[11px] whitespace-nowrap text-tx3">in the run image</span>
                         ) : (
                           <span className="flex items-center gap-2">
-                            <span className="text-[11px] whitespace-nowrap text-tx3 @max-[660px]:hidden">
+                            <span className="text-[11px] whitespace-nowrap text-tx3">
                               {wanted(t.name) ? 'every node' : 'on demand'}
                             </span>
                             <Toggle
