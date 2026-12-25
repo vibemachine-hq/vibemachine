@@ -4,12 +4,14 @@
  * the secret is never shown again. Queries are keyed under `['tokens', …]` like the API tokens of Settings.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, ApiToken } from '@vibem/shared';
+import type { ActivityEvent, ApiToken, UiMode } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { useNow } from '../lib/pageClock.js';
 import { ago } from '../ui/format.js';
 import { Card, CardHeader, Note, Pill, QueryLoadError, errorWithoutData, QueryRefreshError } from '../ui/kit.js';
+import { addNodeLabel } from '../ui/runRefusal.js';
+import { plainTerm, useKitMode } from '../ui/simple.js';
 import { Button, Dialog } from './controls.js';
 
 export const JOIN_TOKENS_KEY = ['tokens', 'join'] as const;
@@ -73,11 +75,11 @@ export function notJoinedYet(t: Pick<ApiToken, 'created_at' | 'expires_at'>, now
  * What to check when a machine has not joined (task VM-2196): its own log names the cause (`vibem-node join` since
  * VM-2196), then reachability, the address the master gives (VIBEM_PUBLIC_HOSTS) and the CA pin.
  */
-export function joinHints(masterUrl?: string): ReactNode[] {
+export function joinHints(masterUrl?: string, mode: UiMode = 'expert'): ReactNode[] {
   const url = masterUrl?.replace(/\/+$/, '');
   return [
     <>
-      Read the node&apos;s log on the machine (
+      {mode === 'simple' ? 'Read its log on the machine' : "Read the node's log on the machine"} (
       <code className="font-mono [overflow-wrap:anywhere]">docker compose -p vibem-node logs node</code>
       ): a failed join names the master URL, the cause and the next step.
     </>,
@@ -112,6 +114,7 @@ export function NotJoinedHints({
   /** In a dialog: a bordered box; in a card: a padded row. */
   boxed?: boolean;
 }) {
+  const mode = useKitMode();
   return (
     <div
       role="status"
@@ -123,7 +126,7 @@ export function NotJoinedHints({
         <span className="min-w-0">{lead}</span>
       </p>
       <ul className="ml-4 list-disc space-y-1 text-[12px] text-tx2">
-        {joinHints(masterUrl).map((h, i) => (
+        {joinHints(masterUrl, mode).map((h, i) => (
           <li key={i} className="break-words">
             {h}
           </li>
@@ -146,6 +149,7 @@ export function expiryLabel(expiresAt: string | null, now = Date.now()): { text:
 }
 
 export function JoinTokensCard() {
+  const mode = useKitMode();
   const qc = useQueryClient();
   const q = useQuery(joinTokensQuery);
   const now = useNow(30_000);
@@ -170,7 +174,8 @@ export function JoinTokensCard() {
       {q.isPending ? <Note>Loading…</Note> : null}
       {q.data && tokens.length === 0 ? (
         <Note>
-          No unused join tokens. Manual <b>Add node</b> creates one; it is used up when its node joins.
+          No unused join tokens. Manual <b>{addNodeLabel(mode)}</b> creates one; it is used up when its{' '}
+          {plainTerm('node', mode)} joins.
         </Note>
       ) : null}
       {tokens.length > 0 ? (
@@ -223,7 +228,10 @@ export function JoinTokensCard() {
             </>
           }
         >
-          <p>A machine that has not joined yet cannot join with this token any more. Nodes already joined stay.</p>
+          <p>
+            A machine that has not joined yet cannot join with this token any more.{' '}
+            {mode === 'simple' ? 'Machines' : 'Nodes'} already joined stay.
+          </p>
           {revoke.error ? <Note tone="red">{errorMessage(revoke.error)}</Note> : null}
         </Dialog>
       ) : null}

@@ -16,7 +16,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
 import { Card, CardHeader } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
-import { addNodeLabel, nodesFix } from '../ui/runRefusal.js';
+import { addNodeLabel, nodesFix, reasonWords } from '../ui/runRefusal.js';
 import { useKitMode } from '../ui/simple.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog, loginConfirmed } from './AccountLogins.js';
@@ -380,6 +380,7 @@ function Checklist({ onState }: { onState: ((state: ChecklistState) => void) | u
  * login the device login on a ready node (the first one; Accounts › Logins per node picks another).
  */
 export function FinishLoginDialog({ account, onClose }: { account: Account; onClose: () => void }) {
+  const mode = useKitMode();
   const nodes = useNodeList();
   if (account.secret) return <CredentialDialog account={account} onClose={onClose} />;
   const node = (nodes.data ?? []).find((n) => n.status === 'ready');
@@ -387,7 +388,9 @@ export function FinishLoginDialog({ account, onClose }: { account: Account; onCl
   return (
     <Dialog title={`Log in ${account.name}`} onClose={onClose} actions={<Button onClick={onClose}>Close</Button>}>
       <p className="text-[13px] text-tx2">
-        {nodes.isPending ? 'Loading nodes…' : 'No node is ready: a node runs the login. Add or start a node first.'}
+        {nodes.isPending
+          ? 'Loading nodes…'
+          : reasonWords('No node is ready: a node runs the login. Add or start a node first.', mode)}
       </p>
     </Dialog>
   );

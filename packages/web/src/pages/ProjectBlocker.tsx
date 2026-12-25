@@ -4,11 +4,13 @@
  * (DESIGN.md §6: say what will appear and offer the one next action).
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Account, Node, Project } from '@vibem/shared';
+import type { Account, Node, Project, UiMode } from '@vibem/shared';
 import { CalendarClock, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../lib/api.js';
+import { addNodeLabel } from '../ui/runRefusal.js';
+import { plainTerm, useKitMode } from '../ui/simple.js';
 import { AddAccountDialog } from './AccountAdd.js';
 import { Button } from './controls.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
@@ -21,14 +23,16 @@ export interface ProjectBlocker {
   reason: string;
 }
 
-/** The first blocker that is known; unknown parts (still loading) count as no blocker. */
+/** The first blocker that is known; unknown parts (still loading) count as no blocker. `mode`: its word for node. */
 export function projectBlocker(
   openTasks: number | null,
   nodes: readonly unknown[] | undefined,
   accounts: readonly unknown[] | undefined,
+  mode: UiMode = 'expert',
 ): ProjectBlocker | null {
   if (openTasks === 0) return { kind: 'no_task', reason: 'no task yet — a run needs one to work on.' };
-  if (nodes && nodes.length === 0) return { kind: 'no_node', reason: 'no node has joined yet — runs need one.' };
+  if (nodes && nodes.length === 0)
+    return { kind: 'no_node', reason: `no ${plainTerm('node', mode)} has joined yet — runs need one.` };
   if (accounts && accounts.length === 0)
     return { kind: 'no_account', reason: 'no provider account yet — add a Claude or Codex account.' };
   return null;
@@ -36,6 +40,7 @@ export function projectBlocker(
 
 /** Nodes and accounts in the caches the Nodes and Accounts pages use. */
 export function useProjectBlocker(openTasks: number | null, enabled: boolean): ProjectBlocker | null {
+  const mode = useKitMode();
   const nodes = useQuery({
     queryKey: ['nodes', 'list'],
     queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
@@ -47,10 +52,13 @@ export function useProjectBlocker(openTasks: number | null, enabled: boolean): P
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
     enabled,
   });
-  return enabled ? projectBlocker(openTasks, nodes.data, accounts.data) : null;
+  return enabled ? projectBlocker(openTasks, nodes.data, accounts.data, mode) : null;
 }
 
-const ACTION_LABEL: Record<BlockerKind, string> = { no_task: 'Task', no_node: 'Add node', no_account: 'Add account' };
+function actionLabel(kind: BlockerKind, mode: UiMode): string {
+  if (kind === 'no_node') return addNodeLabel(mode);
+  return kind === 'no_task' ? 'Task' : 'Add account';
+}
 
 /** The blocker's next action as the button of an empty page (VM-2742: Runs without runs, where Run now is off). */
 export function ProjectBlockerButton({
@@ -61,6 +69,7 @@ export function ProjectBlockerButton({
   blocker: ProjectBlocker;
 }) {
   const navigate = useNavigate();
+  const mode = useKitMode();
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -72,7 +81,7 @@ export function ProjectBlockerButton({
             : setOpen(true)
         }
       >
-        <Plus size={14} aria-hidden="true" /> {ACTION_LABEL[blocker.kind]}
+        <Plus size={14} aria-hidden="true" /> {actionLabel(blocker.kind, mode)}
       </Button>
       <BlockerDialog kind={open ? blocker.kind : null} onClose={() => setOpen(false)} />
     </>
@@ -98,6 +107,7 @@ export function ProjectBlockerLine({
   /** The desktop header's status line (VM-2756): cut to one line, the whole reason in its title. */
   oneLine?: boolean;
 }) {
+  const mode = useKitMode();
   const [open, setOpen] = useState(false);
   return (
     <p
@@ -115,7 +125,7 @@ export function ProjectBlockerLine({
         </Link>
       ) : (
         <button type="button" onClick={() => setOpen(true)} className={ACTION_CLASS}>
-          <Plus size={12} aria-hidden="true" /> {ACTION_LABEL[blocker.kind]}
+          <Plus size={12} aria-hidden="true" /> {actionLabel(blocker.kind, mode)}
         </button>
       )}
       <BlockerDialog kind={open ? blocker.kind : null} onClose={() => setOpen(false)} />

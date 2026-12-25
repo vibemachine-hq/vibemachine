@@ -44,7 +44,8 @@ import {
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, ConfirmDialog, Dialog } from '../controls.js';
 import { INPUT_FIT } from '../../ui/fields.js';
-import { ExpertOnly } from '../../ui/simple.js';
+import { addNodeLabel } from '../../ui/runRefusal.js';
+import { ExpertOnly, plainTerm, useKitMode } from '../../ui/simple.js';
 
 export const PROVISION_KEYS = {
   sessions: ['provisions', 'list'] as const,
@@ -557,6 +558,7 @@ export function ProvisionInboxLink({
 
 /** After a machine joined (task 511): the node smoke test, the saved node recipe and the probe's removal. */
 function AfterJoinCard({ session: s }: { session: ProvisionSessionDetail }) {
+  const mode = useKitMode();
   const smoke = s.smoke!;
   const tone: Tone = smoke.status === 'passed' ? 'green' : smoke.status === 'failed' ? 'red' : 'blue';
   return (
@@ -572,13 +574,13 @@ function AfterJoinCard({ session: s }: { session: ProvisionSessionDetail }) {
             <span className="min-w-0 break-words font-mono text-[12px] text-tx2">{c.detail}</span>
           </li>
         ))}
-        {smoke.status === 'running' ? <li className="text-tx3">Checking the new node…</li> : null}
+        {smoke.status === 'running' ? <li className="text-tx3">Checking the new {plainTerm('node', mode)}…</li> : null}
       </ul>
       {s.recipe_runbook_id || s.probe_removed_at ? (
         <div className="flex flex-col gap-1 border-t border-bd px-4 py-3 text-[12px] text-tx2">
           {s.recipe_runbook_id ? (
             <p className="break-words">
-              Node recipe saved. For a similar machine, start Add node, then ask the{' '}
+              {`${mode === 'simple' ? 'Machine' : 'Node'} recipe saved. For a similar machine, start ${addNodeLabel(mode)}, then ask the`}{' '}
               <Link to="/controller" className="text-blue hover:underline">
                 Controller
               </Link>{' '}

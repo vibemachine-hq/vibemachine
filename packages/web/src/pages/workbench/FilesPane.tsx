@@ -12,6 +12,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { DiffBlocks } from '../../transcript/Transcript.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
 import { plural } from '../../ui/format.js';
+import { plainTerm, useKitMode } from '../../ui/simple.js';
 import { Button } from '../controls.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { reposKey } from '../repos/ReposPage.js';
@@ -45,6 +46,7 @@ const field = BAR_INPUT;
 const STATUS_TONE: Record<string, Tone> = { A: 'green', M: 'teal', D: 'red', R: 'blue', '?': 'yellow' };
 
 export function FilesPane({ project }: { project: Project }) {
+  const node = plainTerm('node', useKitMode());
   const [params, setParams] = useLiveSearchParams();
   const state = parseFilesState(params);
   // Opening another file drops the line anchor of a search hit unless the patch sets one.
@@ -211,7 +213,7 @@ export function FilesPane({ project }: { project: Project }) {
             <div className="max-lg:hidden">
               <EmptyState title="No file open">
                 {noNode
-                  ? 'Files and the diff open here once a node is ready.'
+                  ? `Files and the diff open here once a ${node} is ready.`
                   : 'Pick a file in the tree, search the contents, or show the diff against the merge target.'}
               </EmptyState>
             </div>

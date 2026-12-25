@@ -88,7 +88,8 @@ import { EntityLink } from '../ui/EntityLink.js';
 import { useSimple } from '../ui/uiMode.js';
 import { DeleteLoginsDialog } from './NodeLoginsDialog.js';
 import { BAR_INPUT } from '../ui/fields.js';
-import { ExpertOnly } from '../ui/simple.js';
+import { addNodeLabel } from '../ui/runRefusal.js';
+import { ExpertOnly, plainTerm, useKitMode } from '../ui/simple.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -370,11 +371,12 @@ export function NodesPage() {
 
 /** "+ Add node" and its dialog (task 422). */
 function AddNodeButton() {
+  const mode = useKitMode();
   const [open, setOpen] = useState(false);
   return (
     <>
       <Button kind="primary" onClick={() => setOpen(true)}>
-        <Plus size={16} aria-hidden /> Add node
+        <Plus size={16} aria-hidden /> {addNodeLabel(mode)}
       </Button>
       {open ? <AddNodeDialog onClose={() => setOpen(false)} /> : null}
     </>
@@ -389,6 +391,7 @@ export function listedNodes(all: readonly Node[], showTest: boolean): { nodes: N
 }
 
 function NodeList() {
+  const mode = useKitMode();
   const q = useNodeList();
   const config = useGlobalEffectiveConfig();
   const runs = useRunsOverview();
@@ -435,7 +438,7 @@ function NodeList() {
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
         {stale}
         {/* The one next action sits inside the empty state, full width like the cards below (VM-703). */}
-        <EmptyState title="No node has joined yet" wide>
+        <EmptyState title={`No ${plainTerm('node', mode)} has joined yet`} wide>
           <span className="flex flex-col items-center gap-3">
             <span>
               Paste a one-line bootstrap on the machine and let an agent set it up, or join a machine you set up

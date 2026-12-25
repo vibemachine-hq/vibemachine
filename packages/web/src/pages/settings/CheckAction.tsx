@@ -13,6 +13,7 @@ import type {
   DoctorState,
   Job,
   Node,
+  UiMode,
 } from '@vibem/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -21,7 +22,8 @@ import { api, errorMessage } from '../../lib/api.js';
 import { CommandLine } from '../../ui/CommandLine.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { nodeReports, useNodesQuery } from '../../ui/nodeDown.js';
-import { ExpertOnly } from '../../ui/simple.js';
+import { addNodeLabel } from '../../ui/runRefusal.js';
+import { ExpertOnly, useKitMode } from '../../ui/simple.js';
 import { CredentialDialog } from '../AccountAdd.js';
 import { DeviceLoginDialog, loginCheckOutcome } from '../AccountLogins.js';
 import { Button, Dialog, INPUT } from '../controls.js';
@@ -47,6 +49,7 @@ const PAGE: Record<Of<'open'>['params']['page'], { label: string; to: (node: str
 /** How an action is offered: a link to a page, a button that does it at once, or one that opens a dialog. */
 export function actionControl(
   a: DoctorAction,
+  mode: UiMode = 'expert',
 ): { as: 'link'; label: string; to: string } | { as: 'run' | 'dialog'; label: string } {
   switch (a.kind) {
     case 'open': {
@@ -67,7 +70,7 @@ export function actionControl(
     case 'replace_credential':
       return { as: 'dialog', label: 'Replace the credential' };
     case 'add_node':
-      return { as: 'dialog', label: 'Add node' };
+      return { as: 'dialog', label: addNodeLabel(mode) };
     case 'free_disk':
       return { as: 'dialog', label: 'Free disk space' };
     case 'uncordon':
@@ -134,7 +137,7 @@ export function CheckActionView({
   result?: string | null;
   onAct: () => void;
 }) {
-  const control = actionControl(action);
+  const control = actionControl(action, useKitMode());
   return (
     <div className="mt-1.5 flex min-w-0 flex-col items-start gap-1.5" data-testid="check-action">
       {control.as === 'link' ? (

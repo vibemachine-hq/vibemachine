@@ -25,7 +25,7 @@ import { Button, Dialog, Segmented } from '../controls.js';
 import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
 import { fullTime, until } from '../../ui/format.js';
 import { addNodeLabel } from '../../ui/runRefusal.js';
-import { useKitMode } from '../../ui/simple.js';
+import { plainTerm, useKitMode } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { AddAccountDialog } from '../AccountAdd.js';
 import { NotJoinedHints, notJoinedYet, useTokenEnd } from '../JoinTokensCard.js';
@@ -270,6 +270,7 @@ const nameInput =
   'h-8 min-w-[min(100%,12rem)] flex-1 rounded-md border border-bd bg-s1 px-2 text-[13px] placeholder:text-tx3 hover:border-tx3 max-md:h-11 max-md:text-[16px]';
 
 function Autonomous({ onClose }: { onClose: () => void }) {
+  const mode = useKitMode();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const simple = useSimple();
@@ -332,7 +333,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
     <div className="flex flex-col gap-4">
       <p className="text-[13px] text-tx2">
         Paste one line on the new machine: an agent inspects it, proposes a plan for your approval, sets it up and joins
-        it as a node.
+        it {mode === 'simple' ? 'to VibeMachine' : 'as a node'}.
       </p>
       <Section n={1} title="Before you start">
         {/* Plain bullets: "☐" glyphs looked like checkboxes that cannot be ticked (VM-703). */}
@@ -479,12 +480,13 @@ export function JoinProgress({
   joined: boolean;
   masterUrl: string;
 }) {
+  const node = plainTerm('node', useKitMode());
   const now = useNow(15_000);
   if (joined) {
     return (
       <p role="status" className="text-[12px]" style={{ color: 'var(--green)' }}>
         <Check size={12} className="mr-1 inline" aria-hidden />
-        Joined: the token is used up and the node is in the list.
+        Joined: the token is used up and the {node} is in the list.
       </p>
     );
   }
@@ -499,12 +501,13 @@ export function JoinProgress({
   }
   return (
     <p className="text-[12px] text-tx3">
-      The node shows up in the list within seconds of its first start; the token is used up then.
+      The {node} shows up in the list within seconds of its first start; the token is used up then.
     </p>
   );
 }
 
 function Manual() {
+  const node = plainTerm('node', useKitMode());
   const qc = useQueryClient();
   const simple = useSimple();
   const now = useNow();
@@ -570,7 +573,7 @@ function Manual() {
                 · pins the master CA <span className="break-all font-mono">{created.ca_fingerprint}</span>
               </>
             ) : (
-              ' · no internal TLS: the node joins over plain HTTP'
+              ` · no internal TLS: the ${node} joins over plain HTTP`
             )}
           </p>
         )}
@@ -592,7 +595,7 @@ function Manual() {
           </p>
           <CommandBlock text={QEMU_INSTALL} label="QEMU install command" />
           <p className="text-[12px] text-tx3">
-            Check: the foreign entry&apos;s flags include F; the node page then lists the platform as QEMU.
+            Check: the foreign entry&apos;s flags include F; the {node} page then lists the platform as QEMU.
           </p>
           <CommandBlock text={QEMU_CHECK} label="QEMU check command" />
         </Section>

@@ -10,7 +10,7 @@
 import { ExpertOnly, OnDemand, plainTerm, useKitMode } from '../ui/simple.js';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { inboxNeedsMe, needsMeKindLabel, nodeDockerState, type NeedsMeItem } from '@vibem/shared';
-import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
+import type { Account, InboxItem, Node, Run, SchedulerStatus, UiMode, UsageReport } from '@vibem/shared';
 import { itemHref, needsMeKey } from './needs-me/model.js';
 import { useNeedsMe } from './needs-me/query.js';
 import {
@@ -165,8 +165,12 @@ export function idleText(
   nodes: readonly Node[] | undefined,
   accounts: readonly Account[] | undefined,
   scheduler: SchedulerStatus | undefined,
+  mode: UiMode = 'expert',
 ): string {
-  if (nodes && nodes.length === 0) return 'Nothing running: no node has joined yet. Add a node to run tasks on.';
+  if (nodes && nodes.length === 0) {
+    const node = plainTerm('node', mode);
+    return `Nothing running: no ${node} has joined yet. Add a ${node} to run tasks on.`;
+  }
   if (accounts && accounts.length === 0)
     return 'Nothing running: no provider account yet. Add a Claude or Codex account.';
   if (scheduler?.locked_by) {
@@ -582,13 +586,14 @@ function LiveRuns({
   accounts: Account[] | undefined;
   config: EffectiveConfig | undefined;
 }) {
+  const mode = useKitMode();
   const scheduler = useSchedulerStatus();
   return (
     <Card>
       <CardHeader title="Live runs" right={runs.length ? <span className="font-mono">{runs.length}</span> : null} />
       <Loading what="the live runs" read={read}>
         {runs.length === 0 ? (
-          <Note>{idleText(nodes, accounts, scheduler.data)}</Note>
+          <Note>{idleText(nodes, accounts, scheduler.data, mode)}</Note>
         ) : (
           <ul className="divide-y divide-bd">
             {runs.map((r) => (

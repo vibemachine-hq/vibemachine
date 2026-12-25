@@ -61,7 +61,8 @@ import { useBackCloses } from '../../ui/backClose.js';
 import { useFollowEnd } from '../../ui/useFollowEnd.js';
 import { useMenuPlacement } from '../../ui/useMenuPlacement.js';
 import { appendTail, EMPTY_TAIL, tailLines, type LogTail } from './logTail.js';
-import { useKitMode } from '../../ui/simple.js';
+import { addNodeLabel } from '../../ui/runRefusal.js';
+import { plainTerm, useKitMode } from '../../ui/simple.js';
 import { DetailsDialog } from './ContainerDetails.js';
 import { runTaskRef } from '../runs/model.js';
 import { useProjectTaskNames } from '../runs/taskNames.js';
@@ -137,6 +138,7 @@ function ContainersView(props: PanelProps) {
   const card = props.card;
   const q = useContainers(scope);
   const nodeList = useProjectNodes(!!scope.project);
+  const mode = useKitMode();
   const [addingNode, setAddingNode] = useState(false);
   const [node, setNode] = useState<string | null>(null);
   const [pruning, setPruning] = useState(false);
@@ -253,13 +255,13 @@ function ContainersView(props: PanelProps) {
   }
   if (scope.project && empty && known && (known.length === 0 || silent.length === known.length)) {
     return known.length === 0 ? (
-      <EmptyState title="No node yet">
+      <EmptyState title={`No ${plainTerm('node', mode)} yet`}>
         <p>
-          Runs, test stacks and browser sessions of this project start their containers on a node; add one to run them.
+          {`Runs, test stacks and browser sessions of this project start their containers on a ${plainTerm('node', mode)}; add one to run them.`}
         </p>
         <div className="mt-3 flex justify-center">
           <Button kind="primary" onClick={() => setAddingNode(true)}>
-            <Plus size={14} aria-hidden /> Add node
+            <Plus size={14} aria-hidden /> {addNodeLabel(mode)}
           </Button>
         </div>
         {addingNode ? <AddNodeDialog onClose={() => setAddingNode(false)} /> : null}
