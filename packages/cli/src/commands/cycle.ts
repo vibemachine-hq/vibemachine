@@ -115,7 +115,7 @@ export const cycleCommands: readonly Command[] = [
   {
     path: ['cycle', 'show'],
     summary:
-      'the filling work cycle and the one a test pass verifies: seq, state, size and its tasks in progress, in review and verified (VM-1607)',
+      'the filling work cycle and the one a test pass verifies: seq, state, size and its tasks in progress, in review and verified',
     options: {
       project: { type: 'string', short: 'p', value: '<slug>', description: 'the project (default $VIBEM_PROJECT)' },
     },
@@ -128,7 +128,7 @@ export const cycleCommands: readonly Command[] = [
   {
     path: ['cycle', 'stats'],
     summary:
-      'work cycle measures of a project over the last days: merge runs, run-end merge conflicts by mode, lane and dev run length, review → verified, tasks and context per dev run, gate-session failures, tasks released after failed runs, hot files and footprint overlap predicted vs actual (VM-1610)',
+      'work cycle measures of a project over the last days: merge runs, run-end merge conflicts by mode, lane and dev run length, review → verified, tasks and context per dev run, gate-session failures, tasks released after failed runs, hot files and footprint overlap predicted vs actual',
     options: {
       project: { type: 'string', short: 'p', value: '<slug>', description: 'the project (default $VIBEM_PROJECT)' },
       days: { type: 'string', value: '<n>', description: 'days back (default 7, max 90)' },
@@ -149,7 +149,7 @@ export const cycleCommands: readonly Command[] = [
   {
     path: ['cycle', 'models'],
     summary:
-      'model scorecard of a project per mode × model × effort: runs, failed runs, median cost and share of the 5 h window, rejection and reopen rates, and cheaper profiles judged as well as dearer ones (VM-1659)',
+      'model scorecard of a project per mode × model × effort: runs, failed runs, median cost and share of the 5 h window, rejection and reopen rates, and cheaper profiles judged as well as dearer ones',
     options: {
       project: { type: 'string', short: 'p', value: '<slug>', description: 'the project (default $VIBEM_PROJECT)' },
       days: { type: 'string', value: '<n>', description: 'days back (default 30, max 90)' },

@@ -506,7 +506,7 @@ export function deviceProjectsPatch(
 
 /** What `vibem node image …` answers since VM-1581. */
 export const NODE_IMAGE_GONE =
-  'vibem node image is gone (VM-1581): VibeMachine images come from GHCR (ghcr.io/vibemachine-hq/vibemachine and ' +
+  'vibem node image is gone: VibeMachine images come from GHCR (ghcr.io/vibemachine-hq/vibemachine and ' +
   'vibemachine-run, published and digest-pinned); nodes never build them. vibem node update <node> moves a node to ' +
   'the published images the master runs; a master on a local build updates its nodes with the deploy scripts.';
 
@@ -622,7 +622,7 @@ export const nodeCommands: Command[] = [
   {
     path: ['node', 'logs'],
     summary:
-      "the node agent's own log (last 200 lines, redacted; also of a disconnected or cordoned node: what it sent last); -f follows it live (task VM-470)",
+      "the node agent's own log (last 200 lines, redacted; also of a disconnected or cordoned node: what it sent last); -f follows it live",
     args: [{ name: 'node', required: true }],
     options: {
       tail: { type: 'string', value: '<n>', description: `last n lines (default 200, max ${NODE_LOG_KEEP_LINES})` },
@@ -641,7 +641,7 @@ export const nodeCommands: Command[] = [
   },
   {
     path: ['node', 'cordon'],
-    summary: 'cordon a node: no new runs, active runs go on; stays until `vibem node uncordon` (task VM-450)',
+    summary: 'cordon a node: no new runs, active runs go on; stays until `vibem node uncordon`',
     args: [{ name: 'node', required: true }],
     async run(ctx) {
       const n = await ctx.call('cordonNode', { params: { id: ctx.arg('node') as string } });
@@ -651,13 +651,13 @@ export const nodeCommands: Command[] = [
   {
     path: ['node', 'drain'],
     summary:
-      'drain a node: no new runs, its active runs finish; draining until they ended, then cordoned until `vibem node uncordon` (task VM-5); --finish asks each running task run to finish its current task and end',
+      'drain a node: no new runs, its active runs finish; draining until they ended, then cordoned until `vibem node uncordon`; --finish asks each running task run to finish its current task and end',
     args: [{ name: 'node', required: true }],
     options: {
       finish: {
         type: 'boolean',
         description:
-          'Finish and stop each running task run on it (VM-1713): it finishes its current task, takes no new one, ends',
+          'Finish and stop each running task run on it: it finishes its current task, takes no new one, ends',
       },
       wait: {
         type: 'string',
@@ -762,7 +762,7 @@ export const nodeCommands: Command[] = [
     path: ['node', 'update'],
     summary:
       "update the node to the master's image as a job (the published images the master runs, drain, self-replace, smoke; also a node " +
-      'cordoned for a protocol mismatch, task VM-448); with --step: apply an OS update plan as root through a probe ' +
+      'cordoned for a protocol mismatch); with --step: apply an OS update plan as root through a probe ' +
       '(controllers: the owner approves it; the probe is removed afterwards)',
     args: [{ name: 'node', required: true }],
     options: {
@@ -773,7 +773,7 @@ export const nodeCommands: Command[] = [
       drain: {
         type: 'boolean',
         description:
-          'image update: ask the running task runs to finish their current task and end first (Finish and stop, VM-1713)',
+          'image update: ask the running task runs to finish their current task and end first (Finish and stop)',
       },
       wait: { type: 'boolean', short: 'w', description: 'image update: follow the job until it ends' },
       timeout: { type: 'string', value: '<s>', description: 'with --wait: give up after this long (default 3600)' },
@@ -845,7 +845,7 @@ export const nodeCommands: Command[] = [
   {
     path: ['node', 'update-packages'],
     summary:
-      'update packages on a node or every node (task VM-489): catalog tools to their latest versions (smoke-tested) ' +
+      'update packages on a node or every node: catalog tools to their latest versions (smoke-tested) ' +
       'and the Nix profiles converged to the cluster revision; --os lists pending OS updates (applied only as an ' +
       'approved plan, vibem node update --step)',
     args: [{ name: 'node' }],
@@ -917,7 +917,7 @@ export const nodeCommands: Command[] = [
   {
     // VM-1581: VibeMachine's own images are no longer built on nodes; the old subcommands answer with where they are.
     path: ['node', 'image'],
-    summary: 'removed (task VM-1581): VibeMachine node and run images come from GHCR, nodes never build them',
+    summary: 'removed: VibeMachine node and run images come from GHCR, nodes never build them',
     args: [{ name: 'subcommand', rest: true }],
     options: Object.fromEntries(
       ['all-arches', 'manifest', 'no-push', 'run', 'wait'].map((o) => [
@@ -932,7 +932,7 @@ export const nodeCommands: Command[] = [
   },
   {
     path: ['registry', 'test'],
-    summary: 'test the container registry setting through a node: login, push and pull of a tiny image (task VM-206)',
+    summary: 'test the container registry setting through a node: login, push and pull of a tiny image',
     options: {
       project: {
         type: 'string',
@@ -964,7 +964,7 @@ export const nodeCommands: Command[] = [
   {
     path: ['registry', 'usage'],
     summary:
-      'what the project images take in the container registry: images, versions, size and the versions beyond the cleanup policy, per project (task VM-317)',
+      'what the project images take in the container registry: images, versions, size and the versions beyond the cleanup policy, per project',
     options: { refresh: { type: 'boolean', description: 'measure again instead of the 5-minute cache' } },
     async run(ctx) {
       const res = await ctx.call('getRegistryUsage', { query: ctx.flag('refresh') ? { refresh: true } : {} });
@@ -974,7 +974,7 @@ export const nodeCommands: Command[] = [
   {
     path: ['registry', 'cleanup'],
     summary:
-      'delete project image versions beyond --keep per image (default 2: current + previous) as a job; fewer than 2 lists them and needs --yes (task VM-317)',
+      'delete project image versions beyond --keep per image (default 2: current + previous) as a job; fewer than 2 lists them and needs --yes',
     options: {
       keep: { type: 'string', value: '<n>', description: 'versions to keep per image (default 2)' },
       'dry-run': { type: 'boolean', description: 'only list what would be deleted (in the job log)' },
@@ -1008,7 +1008,7 @@ export const nodeCommands: Command[] = [
   },
   {
     path: ['node', 'settings'],
-    summary: "a node's settings: effective value, default and whether the owner set it, per group (task VM-134)",
+    summary: "a node's settings: effective value, default and whether the owner set it, per group",
     args: [{ name: 'node', required: true }],
     async run(ctx) {
       const n = await ctx.call('getNode', { params: { id: ctx.arg('node') as string } });
@@ -1120,7 +1120,7 @@ export const nodeCommands: Command[] = [
   },
   {
     path: ['node', 'mount', 'ls'],
-    summary: "a node's automatic mounts: host path → path in runs, ro|rw, scope, required (task VM-135)",
+    summary: "a node's automatic mounts: host path → path in runs, ro|rw, scope, required",
     args: [{ name: 'node', required: true }],
     async run(ctx) {
       const n = await ctx.call('getNode', { params: { id: ctx.arg('node') as string } });
@@ -1186,7 +1186,7 @@ export const nodeCommands: Command[] = [
   },
   {
     path: ['node', 'env', 'ls'],
-    summary: "a node's automatic env vars: name, value or vault secret, scope (task VM-135)",
+    summary: "a node's automatic env vars: name, value or vault secret, scope",
     args: [{ name: 'node', required: true }],
     async run(ctx) {
       const n = await ctx.call('getNode', { params: { id: ctx.arg('node') as string } });
@@ -1292,7 +1292,7 @@ export const nodeCommands: Command[] = [
   },
   {
     path: ['node', 'token', 'ls'],
-    summary: 'list the join tokens not used yet (single use; expired ones fail to join), task VM-181',
+    summary: 'list the join tokens not used yet (single use; expired ones fail to join)',
     list: true,
     async run(ctx) {
       await ctx.list(
@@ -1330,7 +1330,7 @@ export const nodeCommands: Command[] = [
       wipe: {
         type: 'boolean',
         description:
-          'also wipe the machine (task VM-275): the node stops its runs, deletes its data dir and removes its own container',
+          'also wipe the machine: the node stops its runs, deletes its data dir and removes its own container',
       },
     },
     write: true,

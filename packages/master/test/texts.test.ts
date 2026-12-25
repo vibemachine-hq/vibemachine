@@ -1,6 +1,7 @@
-// Texts the master and the nodes write (inbox items, notices, config and migration notes, errors, prompts, API schemas) name no
-// task of VibeMachine's own backlog: the numbers mean nothing on another installation (VM-2994). Most of them are built
-// from templates, so the sources' string literals are read instead of the results; comments may name tasks.
+// Texts the master and the nodes write (inbox items, notices, config and migration notes, errors, prompts, API schemas
+// and route summaries, vibem --help) name no task of VibeMachine's own backlog: the numbers mean nothing on another
+// installation (VM-2994, VM-3037). Most of them are built from templates, so the sources' string literals are read
+// instead of the results; comments may name tasks. An example of a task key uses another prefix (`APP-12`).
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +45,7 @@ describe('texts written for people name no backlog task', () => {
     expect(backlogNumbers(source).map((f) => f.split(':')[0])).toEqual(['3', '4', '5']);
   });
 
-  it.each(['master/src', 'node/src', 'shared/src/config', 'shared/src/schemas'])(
+  it.each(['master/src', 'node/src', 'cli/src', 'shared/src/api', 'shared/src/config', 'shared/src/schemas'])(
     '%s',
     (dir) => {
       const files = readdirSync(join(PACKAGES, dir), { recursive: true, encoding: 'utf8' }).filter(

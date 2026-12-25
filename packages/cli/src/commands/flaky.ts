@@ -55,7 +55,7 @@ export const flakyCommands: readonly Command[] = [
   {
     path: ['test', 'flaky'],
     summary:
-      'report a test that failed and passed on the rerun to the flaky-test registry: the second occurrence files one task (label flaky), later ones note it (VM-1669)',
+      'report a test that failed and passed on the rerun to the flaky-test registry: the second occurrence files one task (label flaky), later ones note it',
     args: [
       { name: 'file', required: true },
       { name: 'name', required: true },
@@ -93,7 +93,7 @@ export const flakyCommands: readonly Command[] = [
   {
     path: ['test', 'flakes'],
     summary:
-      "list the project's flaky-test registry, most recently seen first: occurrences, quarantine, task, last seen, file › name (VM-1669)",
+      "list the project's flaky-test registry, most recently seen first: occurrences, quarantine, task, last seen, file › name",
     list: true,
     options: {
       project: projectOpt,
@@ -112,7 +112,7 @@ export const flakyCommands: readonly Command[] = [
   {
     path: ['test', 'quarantine'],
     summary:
-      'owner: quarantine a flaky test (the gate still runs and reports it but does not fail on it), or lift it with --off (VM-1669)',
+      'owner: quarantine a flaky test (the gate still runs and reports it but does not fail on it), or lift it with --off',
     args: [
       { name: 'file', required: true },
       { name: 'name', required: true },

@@ -577,7 +577,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/native-bundles',
     summary:
-      'Native release bundles this master serves for `vibem self-update` (SPEC §3.4, task VM-590): the files ' +
+      'Native release bundles this master serves for `vibem self-update` (SPEC §3.4): the files ' +
       '`vibemachine-<version>-linux-<arch>.tar.gz` with a valid `.sha256` beside them in `VIBEM_NATIVE_BUNDLE_DIR`, ' +
       'newest first; `master_build` marks the master’s own build',
     tags: ['system'],
@@ -588,7 +588,7 @@ const coreRoutes = defineRoutes({
   getNativeBundle: {
     method: 'GET',
     path: '/native-bundles/:file',
-    summary: 'Download a native release bundle listed by `GET /native-bundles` (task VM-590)',
+    summary: 'Download a native release bundle listed by `GET /native-bundles`',
     tags: ['system'],
     scopes: [O, CG, N],
     params: z.object({ file: z.string().min(1).max(200).describe('Bundle file name') }),
@@ -609,7 +609,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/auth/setup',
     summary:
-      'First-run setup wizard data (task 379): tool catalog, default preinstall list and git provider — public, only while no owner password is set (409 afterwards)',
+      'First-run setup wizard data: tool catalog, default preinstall list and git provider — public, only while no owner password is set (409 afterwards)',
     tags: ['auth'],
     scopes: [PUBLIC],
     response: AuthSetupInfo,
@@ -629,7 +629,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/auth/setup/git-test',
     summary:
-      'First-run setup: check a Gitea instance before choosing it (task VM-44) — public, only while no owner password is set, needs the setup code (403 without it, 409 afterwards)',
+      'First-run setup: check a Gitea instance before choosing it — public, only while no owner password is set, needs the setup code (403 without it, 409 afterwards)',
     tags: ['auth'],
     scopes: [PUBLIC],
     body: AuthSetupGitTest,
@@ -736,7 +736,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/projects/:id/secret-needs',
     summary:
-      'Secrets and the git provider the project uses that this master lacks, with where each is used (task VM-1517): ' +
+      'Secrets and the git provider the project uses that this master lacks, with where each is used: ' +
       'while any is missing, the scheduler starts none of its runs and manual starts answer 409 `needs_secrets`',
     tags: ['projects'],
     scopes: [O, C, R],
@@ -758,7 +758,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/git-provider',
     summary:
-      "Switch a project to another git provider after its repos were moved there by hand (task VM-1355): every repo the old provider served must be hosted by the new one; repos get the new provider's access, the old provider's PR/issue links are dropped",
+      "Switch a project to another git provider after its repos were moved there by hand: every repo the old provider served must be hosted by the new one; repos get the new provider's access, the old provider's PR/issue links are dropped",
     tags: ['projects'],
     scopes: [O],
     destructive: true,
@@ -813,7 +813,7 @@ const coreRoutes = defineRoutes({
     method: 'DELETE',
     path: '/projects/:id',
     summary:
-      "Move a project to the trash (`confirm` = its slug or name): hidden and frozen, restorable for trash.retention_days, then purged. The owner; the global controller only a workshop (or archived project) it created itself, with the owner's confirmation (VM-1423)",
+      "Move a project to the trash (`confirm` = its slug or name): hidden and frozen, restorable for trash.retention_days, then purged. The owner; the global controller only a workshop (or archived project) it created itself, with the owner's confirmation",
     tags: ['projects'],
     scopes: [O, CG],
     destructive: true,
@@ -869,7 +869,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/import-folder',
     summary:
-      'Import a folder as a new workshop (SPEC §17.34, VM-2833): the raw body is a .zip or .tar.gz of it (at most ' +
+      'Import a folder as a new workshop (SPEC §17.34): the raw body is a .zip or .tar.gz of it (at most ' +
       '256 MB, 1 GB unpacked); `.gitignore` applies, secret-looking and too large files are left out with the reason; ' +
       '`dry_run=true` only reports',
     tags: ['projects'],
@@ -882,7 +882,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/settings/export',
     summary:
-      "Export the master's settings for a new install (SPEC §17.16.1, VM-1543): global config, integrations, global prompts, skills, MCP servers, automations, schedules, pipelines, node settings; secret names only",
+      "Export the master's settings for a new install (SPEC §17.16.1): global config, integrations, global prompts, skills, MCP servers, automations, schedules, pipelines, node settings; secret names only",
     tags: ['config'],
     scopes: [O],
     response: SettingsArchive,
@@ -891,7 +891,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/settings/import',
     summary:
-      'Import a settings archive (SPEC §17.16.1, VM-1543): creates what is missing, keeps what exists; `dry_run` only reports',
+      'Import a settings archive (SPEC §17.16.1): creates what is missing, keeps what exists; `dry_run` only reports',
     tags: ['config'],
     scopes: [O],
     body: SettingsImport,
@@ -1083,7 +1083,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/repos/:repo/test-access',
     summary:
-      "Test a repo's remote from the master (VM-2176): git ls-remote with the repo's key or credential (ssh: else the project deploy key) and the pinned host keys; an unknown or changed SSH host key comes back with its fingerprints to accept",
+      "Test a repo's remote from the master: git ls-remote with the repo's key or credential (ssh: else the project deploy key) and the pinned host keys; an unknown or changed SSH host key comes back with its fingerprints to accept",
     tags: ['repos'],
     scopes: [O],
     params: RepoParams,
@@ -1095,7 +1095,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/projects/:id/git-links',
     summary:
-      'Pull requests VibeMachine opened (integration pull_request) and issues it synced into tasks (SPEC §17.13, task VM-21), newest first',
+      'Pull requests VibeMachine opened (integration pull_request) and issues it synced into tasks (SPEC §17.13), newest first',
     tags: ['repos'],
     scopes: [O, C, R],
     params: ProjectParams,
@@ -1106,7 +1106,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/git/sync',
     summary:
-      'Sync pull requests and issues with the git provider now (comments → task notes, merged → tasks done, new issues → tasks; task VM-21)',
+      'Sync pull requests and issues with the git provider now (comments → task notes, merged → tasks done, new issues → tasks)',
     tags: ['repos'],
     scopes: [O, C],
     params: ProjectParams,
@@ -1117,7 +1117,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/git/webhooks',
     summary:
-      "Install (or update) the project's webhooks on its git provider repos (task VM-14): issue/PR events trigger a sync at once, CI failures become tasks",
+      "Install (or update) the project's webhooks on its git provider repos: issue/PR events trigger a sync at once, CI failures become tasks",
     tags: ['repos'],
     scopes: [O],
     params: ProjectParams,
@@ -1129,7 +1129,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/repos/:repo/mirrors/:mirror/push',
     summary:
-      'Push a branch (default merge_to) of a repo to one of its mirrors, as a job; `reset_from` overwrites a diverged mirror branch (owner only, tasks 335/VM-1561)',
+      'Push a branch (default merge_to) of a repo to one of its mirrors, as a job; `reset_from` overwrites a diverged mirror branch (owner only)',
     tags: ['repos'],
     scopes: [O],
     params: RepoParams.extend({ mirror: z.string().min(1).max(63) }),
@@ -1153,7 +1153,7 @@ const coreRoutes = defineRoutes({
     returnsSecret: true,
     path: '/projects/:id/repos/:repo/push-token',
     summary:
-      "A short-lived write token for a repo on the project's git provider, for the owner's own push (folder import, task 330); revoke it with DELETE",
+      "A short-lived write token for a repo on the project's git provider, for the owner's own push (folder import); revoke it with DELETE",
     tags: ['repos'],
     scopes: [O],
     params: RepoParams,
@@ -1164,7 +1164,7 @@ const coreRoutes = defineRoutes({
     method: 'DELETE',
     path: '/projects/:id/repos/:repo/push-token',
     summary:
-      'Revoke the owner push token (task 330); `?merge=vibem/import-…` first merges that branch into merge_to and deletes it',
+      'Revoke the owner push token; `?merge=vibem/import-…` first merges that branch into merge_to and deletes it',
     tags: ['repos'],
     scopes: [O],
     params: RepoParams,
@@ -1180,7 +1180,7 @@ const coreRoutes = defineRoutes({
   getDeployKey: {
     method: 'GET',
     path: '/projects/:id/deploy-key',
-    summary: "The project's SSH deploy key (public part; generated on first use, task 323)",
+    summary: "The project's SSH deploy key (public part; generated on first use)",
     tags: ['repos'],
     scopes: [O, C],
     params: ProjectParams,
@@ -1199,7 +1199,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/projects/:id/git-account',
     summary:
-      "The project's machine account on its git provider and its per-run token state (task VM-795); read-only, never touches the account",
+      "The project's machine account on its git provider and its per-run token state; read-only, never touches the account",
     tags: ['repos'],
     scopes: [O, C],
     params: ProjectParams,
@@ -1209,7 +1209,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/git-account/reissue',
     summary:
-      "Revoke every token of the project's machine account after a suspected leak (deletes the account; the next run creates it again with fresh tokens). 409 while runs of the project are live or without a machine account (task VM-795)",
+      "Revoke every token of the project's machine account after a suspected leak (deletes the account; the next run creates it again with fresh tokens). 409 while runs of the project are live or without a machine account",
     tags: ['repos'],
     scopes: [O],
     params: ProjectParams,
@@ -1218,7 +1218,7 @@ const coreRoutes = defineRoutes({
   listKnownHosts: {
     method: 'GET',
     path: '/known-hosts',
-    summary: 'Pinned SSH host keys of git remotes, with pending changes (task 323)',
+    summary: 'Pinned SSH host keys of git remotes, with pending changes',
     tags: ['repos'],
     scopes: [O],
     query: listQuery({ host: 'string' }),
@@ -1250,7 +1250,7 @@ const coreRoutes = defineRoutes({
     deprecated: integrationAlias('GET /projects/:id/integrations', '/integrations?kind=git'),
     summary:
       "The master's default git provider (new projects are hosted there): kind, reachability and capability flags " +
-      '(task 324; all providers: GET /git/providers)',
+      '(all providers: GET /git/providers)',
     tags: ['repos'],
     scopes: [O, C],
     response: GitProviderInfo,
@@ -1259,7 +1259,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/git/providers',
     deprecated: integrationAlias('GET /integrations?kind=git', '/integrations?kind=git'),
-    summary: 'Configured git providers (decision 59, task 411): builtin, none, env-seeded and added Gitea instances',
+    summary: 'Configured git providers (decision 59): builtin, none, env-seeded and added Gitea instances',
     tags: ['repos'],
     scopes: [O, C],
     query: listQuery({ name: 'string', kind: 'enum', is_default: 'boolean' }),
@@ -1325,7 +1325,7 @@ const coreRoutes = defineRoutes({
   testGitRemote: {
     method: 'POST',
     path: '/git/test',
-    summary: 'Test an http(s) remote from the master: git ls-remote with an optional vault credential (task 324)',
+    summary: 'Test an http(s) remote from the master: git ls-remote with an optional vault credential',
     tags: ['repos'],
     scopes: [O],
     body: GitRemoteTest,
@@ -1336,7 +1336,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/git/remote-access',
     summary:
-      'Test a remote before it is saved (VM-2185, New project): git ls-remote from the master with the given vault ' +
+      'Test a remote before it is saved (New project): git ls-remote from the master with the given vault ' +
       'secret or pasted credential / ssh key (never stored) and the pinned host keys; an unknown or changed SSH host ' +
       'key comes back with its fingerprints to accept; an ssh remote without a key gets only its host key checked',
     tags: ['repos'],
@@ -1435,7 +1435,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/integrations/:ref/notify-test',
     summary:
-      'Send one real test message through a notify integration the owner added (task VM-2194): `{ok, error}`; its ' +
+      'Send one real test message through a notify integration the owner added: `{ok, error}`; its ' +
       "result is the integration's last delivery too",
     tags: ['push'],
     scopes: [O],
@@ -1447,7 +1447,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/integration-providers',
     summary:
-      'Providers an integration can be added for (task VM-1037): the spec table plus registered adapters, with kinds, ' +
+      'Providers an integration can be added for: the spec table plus registered adapters, with kinds, ' +
       'whether this master has an adapter, its auth methods and presets',
     tags: ['integrations'],
     scopes: [O, C],
@@ -1458,7 +1458,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/integrations/smoke',
     summary:
-      'Live smoke tests of cloud providers (task VM-822): one read-only call each with the test-account tokens under ' +
+      'Live smoke tests of cloud providers: one read-only call each with the test-account tokens under ' +
       'the fixed SMOKE_* vault secrets; missing tokens skip with one owner-check item, main-account tokens are refused',
     tags: ['integrations'],
     scopes: [O, CG],
@@ -1478,7 +1478,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/integrations/:ref/ops',
     summary:
-      'Ops agents can run on an integration through the master (SPEC §17.44.6, task VM-821): name, kind, read/write, ' +
+      'Ops agents can run on an integration through the master (SPEC §17.44.6): name, kind, read/write, ' +
       'args and whether the caller may run it now. Runs see the integrations their project may use',
     tags: ['integrations'],
     scopes: [O, C, R],
@@ -1503,7 +1503,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/integrations/:ref/mcp',
     summary:
-      '"MCP for agents" proxy (Streamable HTTP, JSON answers; task VM-821): forwards JSON-RPC to the integration\'s MCP ' +
+      '"MCP for agents" proxy (Streamable HTTP, JSON answers): forwards JSON-RPC to the integration\'s MCP ' +
       "server with the credential added by the master, filters tools by the allowlist and the caller's permissions " +
       "and audits each tool call. Runs of the allowed projects in the toggle's modes only",
     tags: ['integrations'],
@@ -1541,7 +1541,7 @@ const coreRoutes = defineRoutes({
     path: '/projects/:id/task-costs',
     summary:
       "Cost, work runs and attempts of the project's tasks (each run's cost split equally among its tasks), the median " +
-      'cost of done tasks per size and which tasks cost more than `budget.task_cost_outlier` × that median (VM-1748)',
+      'cost of done tasks per size and which tasks cost more than `budget.task_cost_outlier` × that median',
     tags: ['tasks'],
     scopes: [O, C, R],
     params: ProjectParams,
@@ -1590,7 +1590,7 @@ const coreRoutes = defineRoutes({
   updateTask: {
     method: 'PATCH',
     path: '/tasks/:id',
-    summary: 'Update task fields; owner/controller also status (with reason), source and attempts (task VM-344)',
+    summary: 'Update task fields; owner/controller also status (with reason), source and attempts',
     tags: ['tasks'],
     scopes: [O, C, R],
     params: TaskParams,
@@ -1622,7 +1622,7 @@ const coreRoutes = defineRoutes({
   reviewTask: {
     method: 'POST',
     path: '/tasks/:id/review',
-    summary: 'in_progress → review: dev claims done (dev runs); `integrate` merges the named commits first (VM-1603)',
+    summary: 'in_progress → review: dev claims done (dev runs); `integrate` merges the named commits first',
     tags: ['tasks'],
     scopes: [O, C, R],
     params: TaskParams,
@@ -1645,7 +1645,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/tasks/:id/pre-gate',
     summary:
-      'Result of the pre-merge gate on a gate hold task (VM-1704): passed merges the held branches, failed sends the ' +
+      'Result of the pre-merge gate on a gate hold task: passed merges the held branches, failed sends the ' +
       "run's review tasks back (owner or a test run)",
     tags: ['tasks'],
     scopes: [O, R],
@@ -1700,7 +1700,7 @@ const coreRoutes = defineRoutes({
   unreadyTask: {
     method: 'POST',
     path: '/tasks/:id/unready',
-    summary: 'Move a ready task back to the backlog (not picked until it is ready again; task 542)',
+    summary: 'Move a ready task back to the backlog (not picked until it is ready again)',
     tags: ['tasks'],
     scopes: [O, C],
     params: TaskParams,
@@ -1712,7 +1712,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/tasks/:id/cancel',
     summary:
-      'Cancel a task (runs: only a backlog/ready duplicate not held by another run, with note and duplicate_of; the owner gets a notice with reopen; tasks VM-243, VM-885)',
+      'Cancel a task (runs: only a backlog/ready duplicate not held by another run, with note and duplicate_of; the owner gets a notice with reopen)',
     tags: ['tasks'],
     scopes: [O, C, R],
     params: TaskParams,
@@ -1724,7 +1724,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/tasks/:id/release',
     summary:
-      'Give a task back: in_progress → ready with a required note; a run releases only a task it holds, which leaves its task_ids (task VM-885)',
+      'Give a task back: in_progress → ready with a required note; a run releases only a task it holds, which leaves its task_ids',
     tags: ['tasks'],
     scopes: [O, C, R],
     params: TaskParams,
@@ -1758,7 +1758,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/tasks/:id/revert',
     summary:
-      "Undo the caller's own last write on a task (restores the version before it; refused when someone wrote since; task VM-886)",
+      "Undo the caller's own last write on a task (restores the version before it; refused when someone wrote since)",
     tags: ['tasks'],
     scopes: [O, R, C],
     params: TaskParams,
@@ -1768,8 +1768,7 @@ const coreRoutes = defineRoutes({
   previewTaskRevert: {
     method: 'GET',
     path: '/tasks/:id/revert',
-    summary:
-      "What undoing the caller's own last write on a task would change; refused like the undo itself (task VM-2826)",
+    summary: "What undoing the caller's own last write on a task would change; refused like the undo itself",
     tags: ['tasks'],
     scopes: [O, R, C],
     params: TaskParams,
@@ -1778,7 +1777,7 @@ const coreRoutes = defineRoutes({
   addTaskNote: {
     method: 'POST',
     path: '/tasks/:id/notes',
-    summary: 'Append a signed note to a task (evidence, a remark; never edited or deleted; task VM-879)',
+    summary: 'Append a signed note to a task (evidence, a remark; never edited or deleted)',
     tags: ['tasks'],
     scopes: [O, R, C],
     params: TaskParams,
@@ -1788,7 +1787,7 @@ const coreRoutes = defineRoutes({
   getTaskNotes: {
     method: 'GET',
     path: '/tasks/:id/notes',
-    summary: 'Notes of a task, newest first (task VM-879)',
+    summary: 'Notes of a task, newest first',
     tags: ['tasks'],
     scopes: [O, R, C],
     params: TaskParams,
@@ -1808,7 +1807,7 @@ const coreRoutes = defineRoutes({
   lookupTasks: {
     method: 'GET',
     path: '/tasks/lookup',
-    summary: 'Previews of tasks by key, for task-key links in the UI (unknown keys left out; task VM-159)',
+    summary: 'Previews of tasks by key, for task-key links in the UI (unknown keys left out)',
     tags: ['tasks'],
     scopes: [O],
     query: TaskLookupQuery,
@@ -2002,7 +2001,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/needs-me',
     summary:
-      "The 'Needs me' queue (task VM-1752): every open owner action across projects — inbox items that wait for the " +
+      "The 'Needs me' queue: every open owner action across projects — inbox items that wait for the " +
       'owner (questions, decisions, approvals, assumptions, owner checks, proposals, blocked, health, limits, nodes; ' +
       'not stale, not muted) and pending chat requests the owner answers (plans, diffs, owner actions, sign-ins, ' +
       'secrets, forms) — most blocking first, then most urgent, then newest, each with what it blocks, the ' +
@@ -2027,8 +2026,7 @@ const coreRoutes = defineRoutes({
   listFollowups: {
     method: 'GET',
     path: '/projects/:id/followups',
-    summary:
-      "The project's deferred follow-ups, oldest first, with the task or inbox item each waits for (task VM-2827)",
+    summary: "The project's deferred follow-ups, oldest first, with the task or inbox item each waits for",
     tags: ['tasks'],
     scopes: [O, C, R],
     params: ProjectParams,
@@ -2040,7 +2038,7 @@ const coreRoutes = defineRoutes({
     path: '/projects/:id/followups',
     summary:
       'File a deferred follow-up: a backlog task that becomes ready (or a message to the project controller) when a ' +
-      'task merges, is deployed or an inbox item is answered (task VM-887)',
+      'task merges, is deployed or an inbox item is answered',
     tags: ['tasks'],
     scopes: [O, C, R],
     params: ProjectParams,
@@ -2053,7 +2051,7 @@ const coreRoutes = defineRoutes({
     path: '/projects/:id/notices',
     summary:
       'Post a notice: a heads-up or information nobody has to answer (no controller turn; --lane shows it to the ' +
-      "lane's next dev runs, --task adds a task note; task VM-882)",
+      "lane's next dev runs, --task adds a task note)",
     tags: ['inbox'],
     scopes: [O, C, R],
     params: ProjectParams,
@@ -2066,7 +2064,7 @@ const coreRoutes = defineRoutes({
     path: '/projects/:id/diagnoses',
     summary:
       "The project's failure diagnoses, newest first: failed runs and merge problems sent to the controller, grouped " +
-      'per cause, with the outcome (task VM-1022)',
+      'per cause, with the outcome',
     tags: ['runs'],
     scopes: [O, C, CG],
     params: ProjectParams,
@@ -2085,7 +2083,7 @@ const coreRoutes = defineRoutes({
     path: '/diagnoses/:id/outcome',
     summary:
       "Record a failure diagnosis' outcome (retry, reopen, fix, report, none, bug) with one line for the owner, who gets " +
-      "it as a notice (task VM-1022); the owner's own outcome closes the open notice instead (VM-2828)",
+      "it as a notice; the owner's own outcome closes the open notice instead",
     tags: ['runs'],
     scopes: [O, C, CG],
     params: IdParams,
@@ -2096,7 +2094,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/diagnoses/:id/send',
     summary:
-      'Send a held failure diagnosis to its controller now (task VM-2828): status `sent`, its open notice closes; ' +
+      'Send a held failure diagnosis to its controller now: status `sent`, its open notice closes; ' +
       '409 `conflict` (reason `not_held`, `no_controller` or `controller_failed`)',
     tags: ['runs'],
     scopes: [O],
@@ -2109,7 +2107,7 @@ const coreRoutes = defineRoutes({
     summary:
       "Ask the project controller for an action this run cannot do (cancel, merge or reprioritise others' tasks, " +
       'settings): an inbox item linked to the run, sent to the controller, which does it if the rules allow or ' +
-      'leaves it to the owner (task VM-244). Every "needs you" point of a run goes here; run tokens: their own run',
+      'leaves it to the owner. Every "needs you" point of a run goes here; run tokens: their own run',
     tags: ['inbox'],
     scopes: [R],
     params: IdParams,
@@ -2130,7 +2128,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/confirmations/:id',
     summary:
-      'The pending call of a confirmation item (task VM-1035): its state (pending, running, done, failed, rejected, ' +
+      'The pending call of a confirmation item: its state (pending, running, done, failed, rejected, ' +
       'expired, invalid) and, once the owner approved and the master executed it as the caller, its result; ' +
       '`?wait=<s>` waits while it is pending or running. Controllers and runs: only their own',
     tags: ['inbox'],
@@ -2143,7 +2141,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/inbox/:id/secret',
     summary:
-      'The owner-only value of an item (`has_owner_value`, task VM-437): the join token or bootstrap line a global ' +
+      'The owner-only value of an item (`has_owner_value`): the join token or bootstrap line a global ' +
       'controller created; 404 when the item has none or is closed (the value is dropped then)',
     tags: ['inbox'],
     scopes: [O],
@@ -2185,7 +2183,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/inbox/:id/acknowledge',
     summary:
-      '"Got it" on a health item (task VM-447): resolves it as acknowledged; its check stays quiet until the ' +
+      '"Got it" on a health item: resolves it as acknowledged; its check stays quiet until the ' +
       'condition clears, at most 24 h (only health items: 400 otherwise; an item already resolved is returned as is)',
     tags: ['inbox'],
     scopes: [O, CG],
@@ -2195,8 +2193,7 @@ const coreRoutes = defineRoutes({
   acknowledgeInboxItems: {
     method: 'POST',
     path: '/inbox/acknowledge',
-    summary:
-      '"Got it" on several health items at once (task VM-447); ids that are not health items → 400, nothing changed',
+    summary: '"Got it" on several health items at once; ids that are not health items → 400, nothing changed',
     tags: ['inbox'],
     scopes: [O, CG],
     body: InboxAcknowledgeRequest,
@@ -2206,7 +2203,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/inbox/bulk',
     summary:
-      'One action on many items (task VM-933): acknowledge, accept_recommended, resolve or discuss; per-item results ' +
+      'One action on many items: acknowledge, accept_recommended, resolve or discuss; per-item results ' +
       '(applied, skipped with why, failed with the error), each item audited on its own. Gated approvals and owner ' +
       'checks are never approved in bulk, only resolved with a reason',
     tags: ['inbox'],
@@ -2218,7 +2215,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/inbox/stale/clear',
     summary:
-      'Clear stale items (task VM-934): resolves every open item marked stale (its tasks done or cancelled, its run ' +
+      'Clear stale items: resolves every open item marked stale (its tasks done or cancelled, its run ' +
       'ended, answered elsewhere) — of one project or all — with a note',
     tags: ['inbox'],
     scopes: [O, C, CG],
@@ -2229,7 +2226,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/inbox/:id/mute',
     summary:
-      'Mute the check of a health item (task VM-145): resolves the item, and code raises no new item for its key ' +
+      'Mute the check of a health item: resolves the item, and code raises no new item for its key ' +
       'until the mute ends (`minutes`: 0 lifts it)',
     tags: ['inbox'],
     scopes: [O],
@@ -2242,7 +2239,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/inbox/:id/discuss',
     summary:
-      'Discuss an item (task 79): noted in its thread; from the owner it also goes to the project controller (global ' +
+      'Discuss an item: noted in its thread; from the owner it also goes to the project controller (global ' +
       'items: the global controller) as a message — `run_id` is that session',
     tags: ['inbox'],
     scopes: [O, C],
@@ -2253,7 +2250,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/inbox/:id/suggestion',
     summary:
-      'Suggest an answer (task VM-932): a controller proposes an option and/or a note for an open item after ' +
+      'Suggest an answer: a controller proposes an option and/or a note for an open item after ' +
       'discussing it; the inbox shows it with Apply (the owner answers with it) and Ignore. Replaces an earlier one',
     tags: ['inbox'],
     scopes: [O, C, CG],
@@ -2264,7 +2261,7 @@ const coreRoutes = defineRoutes({
   dismissInboxSuggestion: {
     method: 'DELETE',
     path: '/inbox/:id/suggestion',
-    summary: "Ignore the controller's suggested answer (task VM-932): clears it, noted in the thread",
+    summary: "Ignore the controller's suggested answer: clears it, noted in the thread",
     tags: ['inbox'],
     scopes: [O, C, CG],
     params: IdParams,
@@ -2274,7 +2271,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/inbox/:id/take',
     summary:
-      'Take this check (task VM-460): hands an open owner check to the global controller while danger mode is on; ' +
+      'Take this check: hands an open owner check to the global controller while danger mode is on; ' +
       'it runs the steps on the host and answers Done/Failed with evidence — `run_id` is its session',
     tags: ['inbox'],
     scopes: [O],
@@ -2361,7 +2358,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/diagnose',
     summary:
-      'Diagnose with controller: send the global controller a brief about a failing check, node, run or job (SPEC §17.37, task VM-30)',
+      'Diagnose with controller: send the global controller a brief about a failing check, node, run or job (SPEC §17.37)',
     tags: ['doctor'],
     scopes: [O],
     body: DiagnoseRequest,
@@ -2392,7 +2389,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/nodes/:id/update',
     summary:
-      "Apply an update plan as root on a node's machine through a probe there (cordoned meanwhile; the probe is removed afterwards, task VM-196); wait false answers with a job",
+      "Apply an update plan as root on a node's machine through a probe there (cordoned meanwhile; the probe is removed afterwards); wait false answers with a job",
     tags: ['nodes'],
     scopes: [O, CG],
     destructive: true,
@@ -2427,7 +2424,7 @@ const coreRoutes = defineRoutes({
   similarMemory: {
     method: 'GET',
     path: '/projects/:id/memory/similar',
-    summary: 'Current decisions most like a draft decision, to supersede (task VM-1765)',
+    summary: 'Current decisions most like a draft decision, to supersede',
     tags: ['memory'],
     scopes: [O, C, R],
     params: ProjectParams,
@@ -2437,7 +2434,7 @@ const coreRoutes = defineRoutes({
   getMemory: {
     method: 'GET',
     path: '/memory/:id',
-    summary: 'Get a memory entry (task VM-1422)',
+    summary: 'Get a memory entry',
     tags: ['memory'],
     scopes: [O, C, R],
     params: IdParams,
@@ -2468,7 +2465,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/memory/:id/supersede',
     summary:
-      'Mark entries as replaced by this one after it was added (task VM-1938: the similar decisions a new one was ' +
+      'Mark entries as replaced by this one after it was added (the similar decisions a new one was ' +
       'offered; the same right as `supersedes` on create, runs too); all or none',
     tags: ['memory'],
     scopes: [O, C, R],
@@ -2480,7 +2477,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/memory/:id/confirm',
     summary:
-      'Confirm a memory entry is still true (VM-1764): restarts its review clock; a fact that went stale for want of ' +
+      'Confirm a memory entry is still true: restarts its review clock; a fact that went stale for want of ' +
       'review is current again',
     tags: ['memory'],
     scopes: [O, C, R],
@@ -2492,7 +2489,7 @@ const coreRoutes = defineRoutes({
     path: '/projects/:id/memory/prune',
     summary:
       'Delete memory entries of one kind (older than N days, only retired ones); dry run by default, a real delete ' +
-      'by a controller asks the owner (task VM-1926)',
+      'by a controller asks the owner',
     tags: ['memory'],
     scopes: [O, C],
     destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run === false,
@@ -2599,7 +2596,7 @@ const coreRoutes = defineRoutes({
   getProjectHarness: {
     method: 'GET',
     path: '/projects/:id/harness',
-    summary: 'The assembled harness of a run mode for the project (prompt builder blocks, sources, tokens; task 142)',
+    summary: 'The assembled harness of a run mode for the project (prompt builder blocks, sources, tokens)',
     tags: ['prompts'],
     scopes: [O, C, R],
     params: ProjectParams,
@@ -2609,7 +2606,7 @@ const coreRoutes = defineRoutes({
   previewProjectHarness: {
     method: 'POST',
     path: '/projects/:id/harness/preview',
-    summary: "The project's harness with a draft prompt_builder for the project layer (nothing is saved; task 143)",
+    summary: "The project's harness with a draft prompt_builder for the project layer (nothing is saved)",
     tags: ['prompts'],
     scopes: [O, C],
     params: ProjectParams,
@@ -2645,7 +2642,7 @@ const coreRoutes = defineRoutes({
     path: '/projects/:id/files/raw',
     summary:
       'Download one file (`path`) as is, as an attachment (any kind, up to 32 MB; 413 above, 409 when the node is ' +
-      'older than VM-692)',
+      'too old for it)',
     tags: ['files'],
     scopes: [O, C],
     params: ProjectParams,
@@ -2677,7 +2674,7 @@ const coreRoutes = defineRoutes({
   getHarness: {
     method: 'GET',
     path: '/harness',
-    summary: 'The assembled global harness of a run mode (prompt builder defaults + global layer; task 142)',
+    summary: 'The assembled global harness of a run mode (prompt builder defaults + global layer)',
     tags: ['prompts'],
     scopes: [O, C],
     query: HarnessQuery,
@@ -2686,7 +2683,7 @@ const coreRoutes = defineRoutes({
   previewHarness: {
     method: 'POST',
     path: '/harness/preview',
-    summary: 'The global harness with a draft prompt_builder for the global layer (nothing is saved; task 143)',
+    summary: 'The global harness with a draft prompt_builder for the global layer (nothing is saved)',
     tags: ['prompts'],
     scopes: [O, C],
     body: HarnessDraft,
@@ -2738,7 +2735,7 @@ const coreRoutes = defineRoutes({
   listRuns: {
     method: 'GET',
     path: '/runs',
-    summary: 'List runs (run tokens: every run of their project, VM-883, VM-1773)',
+    summary: 'List runs (run tokens: every run of their project)',
     tags: ['runs'],
     scopes: [O, C, R],
     query: RunListQuery,
@@ -2756,8 +2753,7 @@ const coreRoutes = defineRoutes({
   getProjectMemoryStats: {
     method: 'GET',
     path: '/projects/:id/memory-stats',
-    summary:
-      "Peak memory of the project's last runs per mode (p50/p95/max) and a suggested memory request/limit (task VM-442)",
+    summary: "Peak memory of the project's last runs per mode (p50/p95/max) and a suggested memory request/limit",
     tags: ['runs'],
     scopes: [O, C],
     params: ProjectParams,
@@ -2768,8 +2764,8 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/projects/:id/cycle/stats',
     summary:
-      'Work cycle measures over the last `days` (default 7) up to `until` (default now; task VM-1600, proposal ' +
-      'VM-1592 §8): merge runs, run-end merges and conflicts by run group and dev run length, review → verified, ' +
+      'Work cycle measures over the last `days` (default 7) up to `until` (default now): merge ' +
+      'runs, run-end merges and conflicts by run group and dev run length, review → verified, ' +
       'tasks and context per dev run, gate-session failures, tasks released after failed runs; workflow v2 ' +
       'measures not recorded yet are null',
     tags: ['runs'],
@@ -2785,7 +2781,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/projects/:id/cycle/models',
     summary:
-      'Model scorecard over the last `days` (default 30) up to `until` (task VM-1659): per mode × model × effort the ' +
+      'Model scorecard over the last `days` (default 30) up to `until`: per mode × model × effort the ' +
       'ended runs, failed runs, median cost, median share of the 5 h window, rejection and reopen rates; findings name ' +
       'cheaper profiles judged like dearer ones over at least `min_verdicts` verdicts',
     tags: ['runs'],
@@ -2801,7 +2797,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/projects/:id/cycle',
     summary:
-      'The filling work cycle and the one a test pass verifies (task VM-1607): seq, state, size, when it opened, ' +
+      'The filling work cycle and the one a test pass verifies: seq, state, size, when it opened, ' +
       'filled, started testing and ended, and its tasks in progress, in review and verified',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -2812,7 +2808,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/projects/:id/flaky-tests',
     summary:
-      "The project's flaky-test registry (task VM-1669): one record per test that failed and passed on the rerun, " +
+      "The project's flaky-test registry: one record per test that failed and passed on the rerun, " +
       'with occurrences, runs, its task and quarantine; most recently seen first',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -2830,7 +2826,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/flaky-tests',
     summary:
-      'Report a test that failed and passed on the rerun (task VM-1669, `vibem test flaky`): the second occurrence ' +
+      'Report a test that failed and passed on the rerun (`vibem test flaky`): the second occurrence ' +
       'opens or updates the one task of the test (label flaky)',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -2841,9 +2837,7 @@ const coreRoutes = defineRoutes({
   updateFlakyTest: {
     method: 'PATCH',
     path: '/projects/:id/flaky-tests/:fid',
-    summary:
-      "The owner's quarantine of a flaky test (task VM-1669): the gate still runs and reports it but does not fail " +
-      'on it',
+    summary: "The owner's quarantine of a flaky test: the gate still runs and reports it but does not fail " + 'on it',
     tags: ['runs'],
     scopes: [O],
     params: FlakyTestParams,
@@ -2863,7 +2857,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/runs/:id/git',
     summary:
-      "The run's own branch per writable repo (task VM-944): its local commits (count, newest sha) and the tip the " +
+      "The run's own branch per writable repo: its local commits (count, newest sha) and the tip the " +
       'remote has (`Run.pushed`, recorded at each push through the git proxy and each push on demand). A running ' +
       "run's node reads the session (frozen briefly; at most every 20 s per run, else the last answer); ended runs " +
       'answer from their post-run git. A node that cannot answer gives the recorded state with `error`. Run tokens: ' +
@@ -2888,7 +2882,7 @@ const coreRoutes = defineRoutes({
     path: '/runs/:id/log',
     summary:
       'System log of a run: lifecycle steps of the master and the node (placement, workspace, image, container, push, ' +
-      'merge, …) with times, durations, redacted output and a fix hint for a failed step (task VM-54); format=text ' +
+      'merge, …) with times, durations, redacted output and a fix hint for a failed step; format=text ' +
       'adds the log as plain text',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -2900,7 +2894,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/runs/:id/activity',
     summary:
-      "What the run's session is doing from its transcript alone (task VM-240): last tool call, subagent calls, " +
+      "What the run's session is doing from its transcript alone: last tool call, subagent calls, " +
       'background tasks (Claude `run_in_background` Bash/Agent, Monitor; status, exit code, output file), the wake-up it ' +
       'scheduled (`ScheduleWakeup`, cleared when the next turn starts) and whether it waits between turns. Any run; ' +
       'run tokens: their own run',
@@ -2914,7 +2908,7 @@ const coreRoutes = defineRoutes({
     path: '/runs/:id/monitor',
     summary:
       'What an active run is doing right now: processes, background jobs, listening ports (with preview links), ' +
-      'child containers, container memory, and the last tool call from the transcript (SPEC §17.29, task 183)',
+      'child containers, container memory, and the last tool call from the transcript (SPEC §17.29)',
     tags: ['runs'],
     scopes: [O, C],
     params: IdParams,
@@ -2955,7 +2949,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/scheduler',
     summary:
-      'Whether the scheduler starts runs (Settings switch, env lock) and, per project, why a run is active, starts next or waits (task 530)',
+      'Whether the scheduler starts runs (Settings switch, env lock) and, per project, why a run is active, starts next or waits',
     tags: ['runs'],
     scopes: [O, C],
     response: SchedulerStatus,
@@ -2974,7 +2968,7 @@ const coreRoutes = defineRoutes({
     path: '/nodes/:id/prune',
     summary:
       'Remove unused managed containers/images/volumes on a node as a job; dry run (preview in the job log) by ' +
-      'default (SPEC §17.28, task 247)',
+      'default (SPEC §17.28)',
     tags: ['nodes'],
     scopes: [O, CG],
     destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run === false,
@@ -2999,7 +2993,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/stop',
     summary:
-      'Stop a run: interrupt + grace period, or at once with `kill` (task 184); `finish` = "Finish and stop" (VM-1713): ' +
+      'Stop a run: interrupt + grace period, or at once with `kill`; `finish` = "Finish and stop": ' +
       'the run finishes its current task, takes no new one and ends; `cancel_finish` lifts it',
     tags: ['runs'],
     scopes: [O, C],
@@ -3011,7 +3005,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/takeover',
     summary:
-      'Take over a running dev/test/merge run (SPEC §6.6, task 81): the agent is interrupted, the session kept (idle) ' +
+      'Take over a running dev/test/merge run (SPEC §6.6): the agent is interrupted, the session kept (idle) ' +
       'and the project loop paused; your messages (`POST /runs/:id/input`) resume the same provider session',
     tags: ['runs'],
     scopes: [O],
@@ -3021,8 +3015,7 @@ const coreRoutes = defineRoutes({
   releaseRun: {
     method: 'POST',
     path: '/runs/:id/release',
-    summary:
-      'Release a taken-over run (task 81): the session ends, what it committed merges like a run, the loop resumes',
+    summary: 'Release a taken-over run: the session ends, what it committed merges like a run, the loop resumes',
     tags: ['runs'],
     scopes: [O],
     params: IdParams,
@@ -3032,7 +3025,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/steer',
     summary:
-      'Send a message into a running session without takeover (SPEC §17.29, task 316): the agent sees it at its next ' +
+      'Send a message into a running session without takeover (SPEC §17.29): the agent sees it at its next ' +
       'turn; Claude sessions only (Codex exec takes no live input → 409); audited (`run.steer`)',
     tags: ['runs'],
     scopes: [O, C],
@@ -3044,7 +3037,7 @@ const coreRoutes = defineRoutes({
   getProjectController: {
     method: 'GET',
     path: '/projects/:id/controller',
-    summary: "The project's pinned controller session (task 76): its current controller run (404 when there is none)",
+    summary: "The project's pinned controller session: its current controller run (404 when there is none)",
     tags: ['runs'],
     scopes: [O],
     params: ProjectParams,
@@ -3054,7 +3047,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/projects/:id/controller/pending',
     summary:
-      'Messages held for the project controller while it is at its usage limit (task VM-645), oldest first, and until when it is limited',
+      'Messages held for the project controller while it is at its usage limit, oldest first, and until when it is limited',
     tags: ['runs'],
     scopes: [O],
     params: ProjectParams,
@@ -3064,7 +3057,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/controller',
     summary:
-      'A message to the project controller (task 76): delivered to its session, resuming an idle one, or starting ' +
+      'A message to the project controller: delivered to its session, resuming an idle one, or starting ' +
       'a new interactive controller run (scope `controller:<project>`) with it',
     tags: ['runs'],
     scopes: [O],
@@ -3077,8 +3070,8 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/controller',
     summary:
-      "The global controller's session (task 77): its current controller run (404 when there is none). " +
-      'Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats (VM-2120)',
+      "The global controller's session: its current controller run (404 when there is none). " +
+      'Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats',
     tags: ['runs'],
     scopes: [O],
     query: ControllerChatQuery,
@@ -3088,8 +3081,8 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/controller/pending',
     summary:
-      'Messages held for the global controller while it is at its usage limit (task VM-645), oldest first. ' +
-      'Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats (VM-2120)',
+      'Messages held for the global controller while it is at its usage limit, oldest first. ' +
+      'Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats',
     tags: ['runs'],
     scopes: [O],
     query: ControllerChatQuery,
@@ -3099,8 +3092,8 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/controller',
     summary:
-      'A message to the global controller (task 77): delivered to its session, resuming an idle one, or starting a new ' +
-      'interactive controller run (scope `controller:global`) in the internal project. Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats (VM-2120); a ' +
+      'A message to the global controller: delivered to its session, resuming an idle one, or starting a new ' +
+      'interactive controller run (scope `controller:global`) in the internal project. Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats; a ' +
       'closed or unknown chat → 404',
     tags: ['runs'],
     scopes: [O],
@@ -3113,7 +3106,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/controller/chats',
     summary:
-      "The global controller's open chats (VM-2120), the main chat first: each its own provider session and " +
+      "The global controller's open chats, the main chat first: each its own provider session and " +
       'history; memory, inbox and the workspace repo are shared',
     tags: ['runs'],
     scopes: [O, CG],
@@ -3123,7 +3116,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/controller/chats',
     summary:
-      'A new chat with the global controller (VM-2120), started with `text` when given; at most 5 open chats (the ' +
+      'A new chat with the global controller, started with `text` when given; at most 5 open chats (the ' +
       'main one included): another → 409 `chat_limit`',
     tags: ['runs'],
     scopes: [O],
@@ -3134,7 +3127,7 @@ const coreRoutes = defineRoutes({
     method: 'PATCH',
     path: '/controller/chats/:chat',
     summary:
-      'Rename a chat with the global controller (VM-2117; `main` for the main chat), or make it the main chat ' +
+      'Rename a chat with the global controller (`main` for the main chat), or make it the main chat ' +
       '(`main: true`): its sessions become the main chat (id `main`, where events nobody addressed land) and the ' +
       "former main chat's take its id; a closed or unknown chat → 404",
     tags: ['runs'],
@@ -3147,7 +3140,7 @@ const coreRoutes = defineRoutes({
     method: 'DELETE',
     path: '/controller/chats/:chat',
     summary:
-      'Close a chat with the global controller (VM-2120): its session ends (refresh summary, its branch merged) and ' +
+      'Close a chat with the global controller: its session ends (refresh summary, its branch merged) and ' +
       'the chat leaves the list; the main chat → 409 `main_chat`, an unknown one → 404',
     tags: ['runs'],
     scopes: [O],
@@ -3158,7 +3151,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/chats',
     summary:
-      'Start a manual chat (task 80): a free interactive session in the project (claude or codex) on its own ' +
+      'Start a manual chat: a free interactive session in the project (claude or codex) on its own ' +
       '`vibem/chat-<id>` branch, opened with the first message; list chats with `GET /runs?mode=chat`. The global ' +
       'controller may open chats in workshops only (quick create, SPEC §17.34)',
     tags: ['runs'],
@@ -3173,7 +3166,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/controller/refresh',
     summary:
-      'Refresh the project controller (task 78): end its session after writing a summary (open items, recent ' +
+      'Refresh the project controller: end its session after writing a summary (open items, recent ' +
       'decisions, last messages); the next message starts a fresh session with it',
     tags: ['runs'],
     scopes: [O],
@@ -3184,8 +3177,8 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/controller/refresh',
     summary:
-      'Refresh the global controller (task 78): end its session after writing a summary; the next message starts ' +
-      'a fresh session with it. Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats (VM-2120)',
+      'Refresh the global controller: end its session after writing a summary; the next message starts ' +
+      'a fresh session with it. Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats',
     tags: ['runs'],
     scopes: [O],
     query: ControllerChatQuery,
@@ -3195,7 +3188,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/compact',
     summary:
-      "Compact a controller/chat session's context in place (task VM-79): the provider's /compact goes in like a " +
+      "Compact a controller/chat session's context in place: the provider's /compact goes in like a " +
       'message (a running turn finishes first; an idle session is resumed with it), the session and its run stay. ' +
       '409 not_supported for providers without compaction (Codex)',
     tags: ['runs'],
@@ -3208,7 +3201,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/controller/compact',
     summary:
-      "Compact the project's controller session in place (task VM-79; unlike refresh, the same session goes on). " +
+      "Compact the project's controller session in place (unlike refresh, the same session goes on). " +
       'A controller may compact its own session',
     tags: ['runs'],
     scopes: [O, C],
@@ -3220,8 +3213,8 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/controller/compact',
     summary:
-      'Compact the global controller session in place (task VM-79); the global controller may compact its own session. ' +
-      'Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats (VM-2120)',
+      'Compact the global controller session in place; the global controller may compact its own session. ' +
+      'Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats',
     tags: ['runs'],
     scopes: [O, CG],
     query: ControllerChatQuery,
@@ -3232,7 +3225,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/input',
     summary:
-      'A user message to a controller/chat session (task 360): delivered to a running session, or resumes an idle ' +
+      'A user message to a controller/chat session: delivered to a running session, or resumes an idle ' +
       'one on its node with the provider session id (same run, branch and worktree; transcript continues). 409 for ' +
       'other modes or states',
     tags: ['runs'],
@@ -3268,7 +3261,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/chat-files',
     summary:
-      'Hand files to the owner in your chat (task VM-1414; agents: `{path}` of a local file): a ruleset JSON to import, a ' +
+      'Hand files to the owner in your chat (agents: `{path}` of a local file): a ruleset JSON to import, a ' +
       'script, an exported report, a binary — instead of pasting more than ~30 lines. Validated like message ' +
       'attachments (config `attachments`: count, sizes, types), stored as artifacts of the session and shown as one ' +
       'card (name, size, type, Download, a preview of text, JSON and images); answered at once, nothing comes back. ' +
@@ -3288,7 +3281,7 @@ const coreRoutes = defineRoutes({
     summary:
       "List a session's chat requests, oldest first (run tokens: their own run); a controller session's list also " +
       "has the waiting follow-ups of its project's other controller sessions (they fire into it) and the pending " +
-      'requests of its ended ones (VM-1265: their answers go into the current session)',
+      'requests of its ended ones (their answers go into the current session)',
     tags: ['runs'],
     scopes: [O, C, R],
     params: IdParams,
@@ -3324,7 +3317,7 @@ const coreRoutes = defineRoutes({
     summary:
       "Answer a pending chat request: the answer goes to the session as a message (a refreshed controller's to its " +
       "current session). `note` (text, questions, form, owner_action, plan, diff): the owner's note with the answer, " +
-      'stored in it as `note` and delivered with it (VM-1417). ' +
+      'stored in it as `note` and delivered with it. ' +
       'A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
       '`{source: existing, name}` stores the value in the vault; the session and the request get only the name. ' +
       'A started setup-token login card is answered with `{code}`: the token goes into the vault, the code is not ' +
@@ -3357,8 +3350,8 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/chat-requests/:id/results',
     summary:
-      'Report what became of the approved items of an answered plan request (task VM-999), of an approved diff ' +
-      '(item change) or of a follow-up that fired (VM-1002, item result): `{results: [{item, ' +
+      'Report what became of the approved items of an answered plan request, of an approved diff ' +
+      '(item change) or of a follow-up that fired (item result): `{results: [{item, ' +
       'status applied|failed|skipped, ref?, note?}]}`, merged by item (the newest wins) and shown in the plan window. ' +
       'The session that sent it (run tokens: their own) or the owner; 409 not_answered, not_a_plan; 400 for an item ' +
       'that was not approved',
@@ -3372,7 +3365,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/chat-requests/:id/progress',
     summary:
-      'What a progress card shows now (task VM-1001): the job or run it follows with status, progress, times, the ' +
+      'What a progress card shows now: the job or run it follows with status, progress, times, the ' +
       'last log lines and whether Stop and Retry apply. The session that sent it (run tokens: their own) or the owner',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -3383,10 +3376,10 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/chat-requests/:id/data',
     summary:
-      'What a table or chart in a chat shows (task VM-1003): its inline rows, or its dataset (account usage, account ' +
+      'What a table or chart in a chat shows: its inline rows, or its dataset (account usage, account ' +
       'limit windows, node history, run stats) read now, with columns, formats, the x axis and series. The session ' +
       'that sent it (run tokens: their own; account limits of a project session: the owner only; node history: with ' +
-      '`nodes.read`, VM-1942) or ' +
+      '`nodes.read`) or ' +
       'the owner. 409 not_data',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -3397,7 +3390,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/chat-requests/:id/retry',
     summary:
-      'Retry the job or run of a finished progress card that ended without success (task VM-1001), with the ' +
+      'Retry the job or run of a finished progress card that ended without success, with the ' +
       "owner's own rights: the job again (POST /jobs/:id/retry), or a new run with the same mode, task and lane " +
       '(POST /projects/:id/runs). The card goes back to pending and follows it; the session gets the next outcome. ' +
       '409 not_progress, not_retryable',
@@ -3410,7 +3403,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/chat-requests/:id/login',
     summary:
-      "Start (or start again) the sign-in of a login card (task VM-1005) with the owner's rights: a Codex device " +
+      "Start (or start again) the sign-in of a login card with the owner's rights: a Codex device " +
       "login of its node account on a node (`{node?}`, default the card's), or a Claude setup-token on a node; the " +
       'card then shows the sign-in URL, the device code, the node and the expiry. A setup-token finishes with the ' +
       'code through POST /chat-requests/:id/answer `{answer: {code}}`; a device login when the node reports it. ' +
@@ -3425,7 +3418,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/runs/:id/inputs',
     summary:
-      'Messages to an interactive session and their delivery (task VM-172): queued (held while a turn runs), ' +
+      'Messages to an interactive session and their delivery: queued (held while a turn runs), ' +
       'delivered or dropped; `busy` = a turn is running as far as the master knows',
     tags: ['runs'],
     scopes: [O, C],
@@ -3436,7 +3429,7 @@ const coreRoutes = defineRoutes({
     method: 'PATCH',
     path: '/runs/:id/inputs/:input_id',
     summary:
-      'New text of a message that is still queued (task VM-172): its sender or the owner; 409 not_queued once ' +
+      'New text of a message that is still queued: its sender or the owner; 409 not_queued once ' +
       'delivered or dropped',
     tags: ['runs'],
     scopes: [O, C],
@@ -3448,7 +3441,7 @@ const coreRoutes = defineRoutes({
     method: 'DELETE',
     path: '/runs/:id/inputs/:input_id',
     summary:
-      'Remove a queued message before it reaches the session (task VM-172): dropped as cancelled; its sender or the ' +
+      'Remove a queued message before it reaches the session: dropped as cancelled; its sender or the ' +
       'owner; 409 not_queued once delivered or dropped',
     tags: ['runs'],
     scopes: [O, C],
@@ -3459,7 +3452,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/turn/stop',
     summary:
-      'Stop the reply in progress of a controller or chat session (task VM-1415): its node interrupts the agent and ' +
+      'Stop the reply in progress of a controller or chat session: its node interrupts the agent and ' +
       'keeps the session (idle, resumable); what it wrote stays, marked stopped (`run.turn_stopped`); the next ' +
       'message resumes it. 409 not_busy when no turn runs',
     tags: ['runs'],
@@ -3471,7 +3464,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/inputs/:input_id/rerun',
     summary:
-      "Edit the owner's last message already sent (task VM-1415): a running turn is stopped first, then the edited " +
+      "Edit the owner's last message already sent: a running turn is stopped first, then the edited " +
       'text goes in as a new message that replaces it; the answer to the old one is superseded ' +
       '(`run.input.superseded`). Its sender or the owner; 409 not_last when a later message exists',
     tags: ['runs'],
@@ -3484,7 +3477,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/control',
     summary:
-      'Manual control of a running run (SPEC §17.29, task 184): pause/resume, kill a process (group), stop a child ' +
+      'Manual control of a running run (SPEC §17.29): pause/resume, kill a process (group), stop a child ' +
       'container, live CPU/memory limits within the node per-run max, time limit; audited (`run.control`)',
     tags: ['runs'],
     scopes: [O, C],
@@ -3496,7 +3489,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/guards/raise',
     summary:
-      'A run raises its own `tasks_created` guard once (VM-445): to `to` (above its current limit, at most ' +
+      'A run raises its own `tasks_created` guard once: to `to` (above its current limit, at most ' +
       '`guards.run.<mode>.self_raise_max`; research only by default), with a reason; afterwards its limit is exactly ' +
       '`to`. Stamped on the run (`stamps.guard_raise`), a `run.guard_raised` event and a low-urgency info item. Run ' +
       'tokens of that run only (403 otherwise); a second raise, a too large or too small `to`, or a mode without ' +
@@ -3511,7 +3504,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/guards/decide',
     summary:
-      'Decide a run paused at a guard (VM-1763, SPEC §17.19): `raise` its limit once to `to` (above the limit, at most ' +
+      'Decide a run paused at a guard (SPEC §17.19): `raise` its limit once to `to` (above the limit, at most ' +
       '`stamps.guard_hold.max`, bounded by `guards.level`) or `end` it cleanly (a soft stop: it commits, hands off and ' +
       'pushes). The project controller or the owner; an owner-only hold (a controller session, `guards.level: strict`) ' +
       'only the owner (403). No pending hold, or `to` out of range → 409',
@@ -3525,7 +3518,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/push',
     summary:
-      "Push on demand (task VM-154): the run's node pushes the run's own branch (`vibem/run-<id>`) of every writable " +
+      "Push on demand: the run's node pushes the run's own branch (`vibem/run-<id>`) of every writable " +
       'code repo of the session to its remote now — committed work only, never force, never another branch — with ' +
       'the push credentials only the node holds; per-repo results. Running runs only (409), at most once a minute ' +
       'per run (429 with `retry_after_s`); run tokens: their own run. Post-run git still pushes and merges at the end',
@@ -3548,7 +3541,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/verdict',
     summary:
-      "A pipeline agent step's verdict (task VM-1190, `vibem verdict pass|fail -m <why>`): the run itself, only a run " +
+      "A pipeline agent step's verdict (`vibem verdict pass|fail -m <why>`): the run itself, only a run " +
       'of an `agent` step (409 otherwise); a later verdict replaces the earlier one. The step passes on `pass` once ' +
       'the run ended',
     tags: ['runs'],
@@ -3572,7 +3565,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/usage/breakdown',
     summary:
-      'Usage of a period grouped by project, mode, lane, milestone, task, account, model or run, most expensive first; work and controller/chat sessions apart (task VM-1007)',
+      'Usage of a period grouped by project, mode, lane, milestone, task, account, model or run, most expensive first; work and controller/chat sessions apart',
     tags: ['usage'],
     scopes: [O, C],
     query: UsageBreakdownQuery,
@@ -3581,8 +3574,7 @@ const coreRoutes = defineRoutes({
   getUsageEfficiency: {
     method: 'GET',
     path: '/usage/efficiency',
-    summary:
-      'Wasted spend, cost per finished task (by type), cache savings and daily throughput of a period (task VM-1007)',
+    summary: 'Wasted spend, cost per finished task (by type), cache savings and daily throughput of a period',
     tags: ['usage'],
     scopes: [O, C],
     query: UsageEfficiencyQuery,
@@ -3593,7 +3585,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/usage/accounts',
     summary:
-      'Per account: 5 h and weekly use with resets, plan, capacity and a forecast of running out, and the history of use and limit time over 24 h / 7 d / 30 d (task VM-1008)',
+      'Per account: 5 h and weekly use with resets, plan, capacity and a forecast of running out, and the history of use and limit time over 24 h / 7 d / 30 d',
     tags: ['usage'],
     scopes: [O, C],
     query: AccountUsageQuery,
@@ -3603,7 +3595,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/usage/nodes',
     summary:
-      'Per node: CPU, memory used vs reserved by runs, disk and run counts over 24 h / 7 d / 30 d, with the runs placed in the range (task VM-1011)',
+      'Per node: CPU, memory used vs reserved by runs, disk and run counts over 24 h / 7 d / 30 d, with the runs placed in the range',
     tags: ['usage'],
     scopes: [O, CG],
     query: NodeUsageQuery,
@@ -3615,7 +3607,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/uploads',
     summary:
-      'Upload a file for a message or task attachment (task VM-2106): the raw body is the content, Content-Type its ' +
+      'Upload a file for a message or task attachment: the raw body is the content, Content-Type its ' +
       'mime type; streamed to disk within config `attachments.file_max_mb` (413 past it). Attach it with ' +
       '`{name, upload_id}` in `attachments` within 6 hours (only the caller who uploaded it)',
     tags: ['artifacts'],
@@ -3692,7 +3684,7 @@ const coreRoutes = defineRoutes({
   deleteArtifact: {
     method: 'DELETE',
     path: '/artifacts/:id',
-    summary: 'Remove an artifact (controllers: of their project, task VM-344)',
+    summary: 'Remove an artifact (controllers: of their project)',
     tags: ['artifacts'],
     scopes: [O, C],
     params: IdParams,
@@ -3824,7 +3816,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/terminals/:id/history',
     summary:
-      "The commands typed in a terminal's shell (last 500; bash terminals) — e.g. to turn them into Dockerfile lines (task 497)",
+      "The commands typed in a terminal's shell (last 500; bash terminals) — e.g. to turn them into Dockerfile lines",
     tags: ['terminals'],
     scopes: [O],
     params: z.object({ id: Ulid }),
@@ -3884,7 +3876,7 @@ const coreRoutes = defineRoutes({
     path: '/automations/:id',
     summary:
       'Remove an automation rule and its execution log. Reports the auto-created webhook secret it leaves unused; ' +
-      '`delete_secret=true` deletes it (task VM-82)',
+      '`delete_secret=true` deletes it',
     tags: ['automations'],
     scopes: [O, CG],
     params: z.object({ id: Ulid }),
@@ -3895,7 +3887,7 @@ const coreRoutes = defineRoutes({
   listRunbooks: {
     method: 'GET',
     path: '/projects/:id/runbooks',
-    summary: "A project's runbooks (SPEC §17.34, task 456): repeatable procedures run as a chat",
+    summary: "A project's runbooks (SPEC §17.34): repeatable procedures run as a chat",
     tags: ['runbooks'],
     scopes: [O, C],
     params: ProjectParams,
@@ -3959,7 +3951,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/schedules',
     summary:
-      'Schedules (task 104): cron-like recurring actions, global or per project (`?project=`); controllers see their project',
+      'Schedules: cron-like recurring actions, global or per project (`?project=`); controllers see their project',
     tags: ['schedules'],
     scopes: [O, C],
     query: listQuery(
@@ -4022,7 +4014,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/pipelines',
     summary:
-      'Pipelines (SPEC §17.45, task VM-987): triggers, rules and steps on targets, global or per project (`?project=`); controllers see their project',
+      'Pipelines (SPEC §17.45): triggers, rules and steps on targets, global or per project (`?project=`); controllers see their project',
     tags: ['pipelines'],
     scopes: [O, C, R],
     query: listQuery(
@@ -4094,7 +4086,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/pipelines/:id/run',
     summary:
-      'Start a manual run (SPEC §17.45.5, task VM-988): a `pipeline_run` job; the concurrency rule (queue, replace, ' +
+      'Start a manual run (SPEC §17.45.5): a `pipeline_run` job; the concurrency rule (queue, replace, ' +
       'skip) applies. Runs may start only pipelines with runs_may_run',
     tags: ['pipelines'],
     scopes: [O, C, R],
@@ -4159,7 +4151,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/skills',
     summary:
-      'Skills library (SPEC §13.2, task 145): built-ins, global skills and project skills (`?project=` adds one ' +
+      'Skills library (SPEC §13.2): built-ins, global skills and project skills (`?project=` adds one ' +
       "project's own; confined tokens see their project's)",
     tags: ['skills'],
     scopes: [O, C],
@@ -4224,8 +4216,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/mcp/:name/check',
     summary:
-      'Check an MCP server on nodes: start it, list its tools and estimate their context cost; stores the result ' +
-      '(task 137)',
+      'Check an MCP server on nodes: start it, list its tools and estimate their context cost; stores the result',
     tags: ['mcp'],
     scopes: [O, CG],
     params: z.object({ name: NonEmptyString }),
@@ -4237,7 +4228,7 @@ const coreRoutes = defineRoutes({
     path: '/mcp/:name/install',
     summary:
       "Install an MCP server's pinned version (install.kind npx → npm, uvx/pip → uv) into tools/mcp-<name>/<version> " +
-      'on one node or every connected node, then check it there; runs as an mcp_install job (task 257)',
+      'on one node or every connected node, then check it there; runs as an mcp_install job',
     tags: ['mcp'],
     scopes: [O, CG],
     params: z.object({ name: NonEmptyString }),
@@ -4248,7 +4239,7 @@ const coreRoutes = defineRoutes({
   getMcpChecks: {
     method: 'GET',
     path: '/mcp/:name/checks',
-    summary: 'The latest check of an MCP server per node (task 137)',
+    summary: 'The latest check of an MCP server per node',
     tags: ['mcp'],
     scopes: [O, C],
     params: z.object({ name: NonEmptyString }),
@@ -4301,7 +4292,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/permissions',
     summary:
-      'Effective permissions per run type and controller (task VM-897): value, shipped default and the layer that ' +
+      'Effective permissions per run type and controller: value, shipped default and the layer that ' +
       'decided it; `project` adds its layer, `role` one role, `changed=1` only values that differ from the default',
     tags: ['config'],
     scopes: [O, C, R],
@@ -4314,7 +4305,7 @@ const coreRoutes = defineRoutes({
     path: '/config/check',
     summary:
       'Names in the global config and every project override that no account, secret, MCP server or skill answers ' +
-      'to (task VM-124)',
+      'to',
     tags: ['config'],
     scopes: [O, CG],
     response: ConfigCheck,
@@ -4322,7 +4313,7 @@ const coreRoutes = defineRoutes({
   getDangerSwitches: {
     method: 'GET',
     path: '/config/danger',
-    summary: 'Danger switches that are on right now (controllers may approve / change security settings; task 319)',
+    summary: 'Danger switches that are on right now (controllers may approve / change security settings)',
     tags: ['config'],
     scopes: [O, CG, C],
     response: DangerState,
@@ -4343,7 +4334,7 @@ const coreRoutes = defineRoutes({
   listJobs: {
     method: 'GET',
     path: '/jobs',
-    summary: 'List jobs, newest first (project controllers and run tokens: their project only, VM-1773)',
+    summary: 'List jobs, newest first (project controllers and run tokens: their project only)',
     tags: ['jobs'],
     scopes: [O, C, R],
     query: JobListQuery,
@@ -4352,7 +4343,7 @@ const coreRoutes = defineRoutes({
   getJobStats: {
     method: 'GET',
     path: '/jobs/stats',
-    summary: 'Count all jobs by status and kind (project controllers and run tokens: their project only, VM-2537)',
+    summary: 'Count all jobs by status and kind (project controllers and run tokens: their project only)',
     tags: ['jobs'],
     scopes: [O, C, R],
     query: JobStatsQuery,
@@ -4363,7 +4354,7 @@ const coreRoutes = defineRoutes({
     path: '/wait',
     summary:
       'Wait until a run ends (or runs), a node is online, a provisioning session or step gets somewhere, a job ends or ' +
-      'an artifact appears; answers when reached, when it never can be, or after timeout_s (at most 120 s; task VM-809)',
+      'an artifact appears; answers when reached, when it never can be, or after timeout_s (at most 120 s)',
     tags: ['wait'],
     scopes: [O, C, R],
     body: WaitRequest,
@@ -4423,7 +4414,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/system/storage',
     summary:
-      "The master's data dir (task VM-26): its path, the size of everything under it (measured on demand, cached " +
+      "The master's data dir: its path, the size of everything under it (measured on demand, cached " +
       '10 minutes, capped) and the free space of its filesystem; owner only (the path is not on the public /version)',
     tags: ['system'],
     scopes: [O],
@@ -4433,7 +4424,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/system/environment',
     summary:
-      'The documented VIBEM_* variables of the master (VM-2847): the value in effect since its start, whether it is ' +
+      'The documented VIBEM_* variables of the master: the value in effect since its start, whether it is ' +
       'the default, and the file and command that change it for this kind of install; secrets only as set or not set',
     tags: ['system'],
     scopes: [O, CG],
@@ -4443,7 +4434,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/system/storage/use',
     summary:
-      'What each Storage and retention setting governs now (VM-1737): activity log and entity history rows and ' +
+      'What each Storage and retention setting governs now: activity log and entity history rows and ' +
       'bytes, transcripts, backups, deleted projects and workshops; measured on demand, cached 10 minutes; owner only',
     tags: ['system'],
     scopes: [O],
@@ -4453,7 +4444,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/system/updates',
     summary:
-      "What's new after each master update (task VM-1024): the builds the master started on, newest first, each with " +
+      "What's new after each master update: the builds the master started on, newest first, each with " +
       'the tasks whose runs were merged between the build before and it (notable fixes first)',
     tags: ['system'],
     scopes: [O, CG],
@@ -4463,9 +4454,9 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/system/update',
     summary:
-      'The master update check (task VM-1334): the running build, the newest release of the channel on GHCR with its ' +
+      'The master update check: the running build, the newest release of the channel on GHCR with its ' +
       'release notes, whether it is newer, the last and next check and the command that installs it (`how`: config ' +
-      '`updates.command`, or the install.sh --update line; VM-1582: the master never updates itself)',
+      '`updates.command`, or the install.sh --update line; the master never updates itself)',
     tags: ['system'],
     scopes: [O, CG, C],
     response: MasterUpdateStatus,
@@ -4474,7 +4465,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/system/update/check',
     summary:
-      'Check for a newer master release now (task VM-1334; also with `updates.check` off) and answer the new status; ' +
+      'Check for a newer master release now (also with `updates.check` off) and answer the new status; ' +
       'the Updates inbox item follows',
     tags: ['system'],
     scopes: [O, CG],
@@ -4484,7 +4475,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/system/db',
     summary:
-      "The master database's statistics (task VM-1135): file and WAL size, pages and free pages, the biggest tables " +
+      "The master database's statistics: file and WAL size, pages and free pages, the biggest tables " +
       'with rows, bytes and growth per day, the tables that grow without bound with the retention setting of each, ' +
       'and the history (sampled every minute; range 24h|7d|30d). The owner and both controllers; no SQL',
     tags: ['system'],
@@ -4496,7 +4487,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/system/db/queries/reset',
     summary:
-      'Forget the per-statement query timing of `GET /system/db` (task VM-1136): the slow statement list starts again ' +
+      'Forget the per-statement query timing of `GET /system/db`: the slow statement list starts again ' +
       'from now; the per-minute history stays. Owner only',
     tags: ['system'],
     scopes: [O],
@@ -4506,7 +4497,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/system/git-proxy',
     summary:
-      "Load of the master's git proxy (task VM-857): pack transfers holding a slot and waiting for one, the limits " +
+      "Load of the master's git proxy: pack transfers holding a slot and waiting for one, the limits " +
       '(config git.proxy_*), peaks, counters and bytes since the master started',
     tags: ['system'],
     scopes: [O, CG],
@@ -4516,7 +4507,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/system/history',
     summary:
-      "The master's own memory history (task VM-723): RSS, V8 heap, live heap, cgroup working set and file cache of " +
+      "The master's own memory history: RSS, V8 heap, live heap, cgroup working set and file cache of " +
       'the master process, sampled every 15 s into 1-minute buckets (kept 24 h) or 15-minute buckets (kept 30 days), ' +
       'oldest first; also without an in-process node',
     tags: ['system'],
@@ -4528,7 +4519,7 @@ const coreRoutes = defineRoutes({
     method: 'GET',
     path: '/system/logs',
     summary:
-      "The master's own recent log lines, oldest first, secrets redacted (task VM-892; kept in memory since its start, " +
+      "The master's own recent log lines, oldest first, secrets redacted (kept in memory since its start, " +
       'at most 1000); `follow=true` streams NDJSON lines live (not over MCP)',
     tags: ['system'],
     scopes: [O, CG],
@@ -4540,7 +4531,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/backup',
     summary:
-      'Back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, transcripts; SPEC §15); `parts`/`repos` pick a subset (VM-1530)',
+      'Back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, transcripts; SPEC §15); `parts`/`repos` pick a subset',
     tags: ['jobs'],
     scopes: [O],
     body: BackupRequest,
@@ -4558,7 +4549,7 @@ const coreRoutes = defineRoutes({
   getBackupEstimate: {
     method: 'GET',
     path: '/backups/estimate',
-    summary: 'What each backup part would take now, and the built-in git repos with their size (VM-1530)',
+    summary: 'What each backup part would take now, and the built-in git repos with their size',
     tags: ['jobs'],
     scopes: [O],
     response: BackupEstimate,
@@ -4566,8 +4557,7 @@ const coreRoutes = defineRoutes({
   downloadBackup: {
     method: 'GET',
     path: '/backups/:name/download',
-    summary:
-      'A complete backup as a tar archive (`<name>.tar`; owner only: one with the vault key opens every secret, VM-1530)',
+    summary: 'A complete backup as a tar archive (`<name>.tar`; owner only: one with the vault key opens every secret)',
     tags: ['jobs'],
     scopes: [O],
     params: BackupNameParams,
@@ -4576,7 +4566,7 @@ const coreRoutes = defineRoutes({
   deleteBackup: {
     method: 'DELETE',
     path: '/backups/:name',
-    summary: 'Deletes a complete backup from the backup directory (VM-1530)',
+    summary: 'Deletes a complete backup from the backup directory',
     tags: ['jobs'],
     scopes: [O],
     params: BackupNameParams,
@@ -4696,7 +4686,7 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/logs',
     summary:
       "The node agent's own log as the master kept it (last 500 lines / 24 h, redacted; also of a disconnected or " +
-      'cordoned node); `follow=true` streams NDJSON lines live from the connected node (protocol ≥ 36, task VM-470)',
+      'cordoned node); `follow=true` streams NDJSON lines live from the connected node (protocol ≥ 36)',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams,
@@ -4707,9 +4697,9 @@ const nodeRoutes = defineRoutes({
     method: 'GET',
     path: '/nodes/:id/history',
     summary:
-      'Resource history of a node (task VM-310): CPU, load, memory, disk and temperature from its heartbeats in ' +
+      'Resource history of a node: CPU, load, memory, disk and temperature from its heartbeats in ' +
       '1-minute buckets (kept 24 h) or 15-minute buckets (kept 30 days), oldest first; readable with `nodes.read` like ' +
-      'the node itself (VM-1942: project controllers and runs too)',
+      'the node itself (project controllers and runs too)',
     tags: ['nodes'],
     scopes: [O, C, R],
     params: NodeParams,
@@ -4778,7 +4768,7 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/images/:image',
     summary:
       'Remove a managed image (?force=true even when tagged/used). Run tokens: images their run or an ended run of ' +
-      'their project built through the Docker proxy (VM-884)',
+      'their project built through the Docker proxy',
     tags: ['nodes'],
     scopes: [O, C, R],
     params: ImageParams,
@@ -4790,7 +4780,7 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/volumes/:volume',
     summary:
       'Remove a managed volume (?force=true even when in use). Run tokens: volumes their run or an ended run of ' +
-      'their project created through the Docker proxy (VM-884)',
+      'their project created through the Docker proxy',
     tags: ['nodes'],
     scopes: [O, C, R],
     destructive: true,
@@ -4811,8 +4801,8 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/nodes/:id/image-update',
     summary:
-      "Update the node to the master's image, as a job node.update (task VM-448): the published node and run images " +
-      'the master runs (VM-1581: never built), drain (unless force), the node replaces its own container — also a ' +
+      "Update the node to the master's image, as a job node.update: the published node and run images " +
+      'the master runs (never built), drain (unless force), the node replaces its own container — also a ' +
       'node cordoned for a protocol mismatch, through the update offer on its next connect — then the job waits for ' +
       "it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force or reinstall), in_process, " +
       'not_connected, update_running, local_build (the master runs an unpublished build)',
@@ -4827,7 +4817,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/registry/test',
     summary:
-      'Test the effective container registry through a node: login, push and pull of a tiny image (task VM-206); ' +
+      'Test the effective container registry through a node: login, push and pull of a tiny image; ' +
       'the result is a verdict and the three steps, never a credential',
     tags: ['nodes'],
     scopes: [O, CG],
@@ -4840,7 +4830,7 @@ const nodeRoutes = defineRoutes({
     summary:
       'What the project images take in the container registry: per project images, versions, bytes and the versions ' +
       'beyond the cleanup policy (current + previous per image), with the last cleanup job; cached 5 min, ' +
-      '?refresh=true measures again (task VM-317)',
+      '?refresh=true measures again',
     tags: ['nodes'],
     scopes: [O, CG],
     query: z.object({ refresh: QueryFlag.optional() }),
@@ -4851,7 +4841,7 @@ const nodeRoutes = defineRoutes({
     path: '/registry/cleanup',
     summary:
       'Delete project image versions beyond keep (default 2: current + previous per image) as job registry.cleanup; ' +
-      'keep < 2 answers 409 confirmation_required with the preview unless confirm_prune is true (task VM-317)',
+      'keep < 2 answers 409 confirmation_required with the preview unless confirm_prune is true',
     tags: ['nodes'],
     scopes: [O, CG],
     destructive: ({ body }) => {
@@ -4867,7 +4857,7 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/gc',
     summary:
       'Disk GC on the node in the SPEC §4.7.1 order (dangling images, old run images, inactive caches, archived ' +
-      'workspaces) down to a target; dry run by default (task 132)',
+      'workspaces) down to a target; dry run by default',
     tags: ['nodes'],
     scopes: [O, CG],
     destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run === false,
@@ -4878,7 +4868,7 @@ const nodeRoutes = defineRoutes({
   getNodeTools: {
     method: 'GET',
     path: '/nodes/:id/tools',
-    summary: 'Tools in the node data dir (claude, codex, …): installed versions and current (task 211)',
+    summary: 'Tools in the node data dir (claude, codex, …): installed versions and current',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams,
@@ -4888,7 +4878,7 @@ const nodeRoutes = defineRoutes({
     method: 'GET',
     path: '/nodes/:id/packages',
     summary:
-      'Every Nix profile on one node (VM-1267): the shared profile and each project profile with its generation, ' +
+      'Every Nix profile on one node: the shared profile and each project profile with its generation, ' +
       'installed versions, missing packages and what the last sync failed on (with log lines), and the newest sync job',
     tags: ['nodes'],
     scopes: [O, CG],
@@ -4900,7 +4890,7 @@ const nodeRoutes = defineRoutes({
     path: '/settings/preview',
     summary:
       'Host suffix of per-run preview origins and where it comes from: config preview.host, VIBEM_PREVIEW_HOST or ' +
-      'the <master ip>.sslip.io default (decision 47, task 271)',
+      'the <master ip>.sslip.io default (decision 47)',
     tags: ['system'],
     scopes: [O, CG],
     response: PreviewSettings,
@@ -4919,7 +4909,7 @@ const nodeRoutes = defineRoutes({
     path: '/tools/catalog',
     summary:
       'Tools nodes can install (provider CLIs, Playwright + Chromium, MCP servers) and the master-level preinstall ' +
-      'list every node installs on join (config tools.preinstall / tools.exclude; task 266)',
+      'list every node installs on join (config tools.preinstall / tools.exclude)',
     tags: ['nodes'],
     scopes: [O, CG],
     response: ToolCatalog,
@@ -4929,7 +4919,7 @@ const nodeRoutes = defineRoutes({
     path: '/tools/catalog/custom',
     summary:
       'Add or replace a custom catalog entry (a nixpkgs package under a catalog name, config tools.custom); ' +
-      'selectable for the preinstall list like seed entries (task 296)',
+      'selectable for the preinstall list like seed entries',
     tags: ['nodes'],
     scopes: [O, CG],
     body: ToolCatalogCustom,
@@ -4949,7 +4939,7 @@ const nodeRoutes = defineRoutes({
     path: '/tools/catalog/:name/latest',
     summary:
       "The registry's newest version of a catalog tool (source tool) and when it was checked: the newer of the last " +
-      'tool_update check of any node and the last Check now (task VM-1268)',
+      'tool_update check of any node and the last Check now',
     tags: ['nodes'],
     scopes: [O, CG],
     params: ToolCatalogNameParams,
@@ -4959,7 +4949,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/tools/catalog/:name/latest',
     summary:
-      "Check now (task VM-1268): asks the npm registry for the tool's newest version at once; a failed check keeps the " +
+      "Check now: asks the npm registry for the tool's newest version at once; a failed check keeps the " +
       'older answer and says why in error. Nothing is installed',
     tags: ['nodes'],
     scopes: [O, CG],
@@ -4970,7 +4960,7 @@ const nodeRoutes = defineRoutes({
     method: 'GET',
     path: '/tools/list',
     summary:
-      'A tool list (SPEC §17.32.1, task VM-872): the global list every node has (config tools.preinstall) or ' +
+      'A tool list (SPEC §17.32.1): the global list every node has (config tools.preinstall) or ' +
       "?project= a project's own (tools.project); entries are catalog names or nix:<attr>",
     tags: ['nodes'],
     scopes: [O, C],
@@ -4993,8 +4983,8 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/tools/migrate',
     summary:
-      'Move the legacy package lists (packages.shared, packages.project) into the tool lists (SPEC §17.32.1, task ' +
-      'VM-873): dry_run (default) returns the config diff per layer and the derived Nix profiles before/after; ' +
+      'Move the legacy package lists (packages.shared, packages.project) into the tool lists (SPEC §17.32.1): ' +
+      'dry_run (default) returns the config diff per layer and the derived Nix profiles before/after; ' +
       'apply refuses when a profile would lose a package (409 profiles_shrink)',
     tags: ['nodes'],
     scopes: [O],
@@ -5006,7 +4996,7 @@ const nodeRoutes = defineRoutes({
     path: '/tools/requests',
     summary:
       'An agent asks for tools (Nix packages) for its project: tools.agent_policy decides — listed in tools.project ' +
-      'at once or after an approval inbox item (alias of POST /packages/requests, task VM-872)',
+      'at once or after an approval inbox item (alias of POST /packages/requests)',
     tags: ['nodes'],
     scopes: [O, C, R],
     body: PackageRequest,
@@ -5016,7 +5006,7 @@ const nodeRoutes = defineRoutes({
     method: 'GET',
     path: '/packages',
     summary:
-      'Nix packages (SPEC §17.32, task 298): the shared list (or ?project= a project list), nixpkgs revision, pins, ' +
+      'Nix packages (SPEC §17.32): the shared list (or ?project= a project list), nixpkgs revision, pins, ' +
       'agent policy and what every node has of the list',
     tags: ['nodes'],
     scopes: [O, C],
@@ -5028,7 +5018,7 @@ const nodeRoutes = defineRoutes({
     path: '/packages/search',
     summary:
       'Search nixpkgs (the cluster revision) by attribute and description; 409 index_building with the ' +
-      'nixpkgs_index job while the revision is being indexed (task 304)',
+      'nixpkgs_index job while the revision is being indexed',
     tags: ['nodes'],
     scopes: [O, C],
     query: PackageSearchQuery,
@@ -5039,7 +5029,7 @@ const nodeRoutes = defineRoutes({
     path: '/packages/requests',
     summary:
       'An agent asks for packages for its project: tools.agent_policy decides — added at once (allow, catalog ' +
-      'packages) or an approval inbox item (gate package_install) whose approval adds them (task 305)',
+      'packages) or an approval inbox item (gate package_install) whose approval adds them',
     tags: ['nodes'],
     scopes: [O, C, R],
     body: PackageRequest,
@@ -5050,7 +5040,7 @@ const nodeRoutes = defineRoutes({
     path: '/packages/requests/state',
     summary:
       "Whether requested packages are installed on the requesting run's node (else every connected node), still " +
-      'waiting for approval, rejected or failed (task 305)',
+      'waiting for approval, rejected or failed',
     tags: ['nodes'],
     scopes: [O, C, R],
     query: PackageRequestStateQuery,
@@ -5099,7 +5089,7 @@ const nodeRoutes = defineRoutes({
   pinPackage: {
     method: 'POST',
     path: '/packages/pins',
-    summary: 'Keep a package at a nixpkgs commit (config tools.pins, VM-1732), or unpin it with revision null',
+    summary: 'Keep a package at a nixpkgs commit (config tools.pins), or unpin it with revision null',
     tags: ['nodes'],
     scopes: [O, CG],
     body: PackagePinRequest,
@@ -5131,7 +5121,7 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/tools/check',
     summary:
       'Queue a tool_update job for the node now: compare each tool with the registry and act on tools.policy ' +
-      '(auto installs, notify asks in the inbox; task 279)',
+      '(auto installs, notify asks in the inbox)',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams,
@@ -5142,7 +5132,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/nodes/:id/packages/update',
     summary:
-      'Update packages on the node (task VM-489): a packages_update job — catalog tools to their latest versions ' +
+      'Update packages on the node: a packages_update job — catalog tools to their latest versions ' +
       '(smoke-tested) and the Nix profiles converged to the cluster revision; OS packages are only listed',
     tags: ['nodes'],
     scopes: [O, CG],
@@ -5154,7 +5144,7 @@ const nodeRoutes = defineRoutes({
   updateAllNodePackages: {
     method: 'POST',
     path: '/nodes/packages/update',
-    summary: 'Update packages on every connected ready node (task VM-489): one packages_update job per node',
+    summary: 'Update packages on every connected ready node: one packages_update job per node',
     tags: ['nodes'],
     scopes: [O, CG],
     body: PackagesUpdateRequest,
@@ -5165,7 +5155,7 @@ const nodeRoutes = defineRoutes({
     method: 'GET',
     path: '/updates/tools',
     summary:
-      'Held tool updates (task VM-1266): per tool and offered version the nodes whose newest check found it (policy ' +
+      'Held tool updates: per tool and offered version the nodes whose newest check found it (policy ' +
       'notify), without versions skipped in tools.skip — the Tools tab\'s "Updates waiting for you" row',
     tags: ['nodes'],
     scopes: [O, CG],
@@ -5175,7 +5165,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/updates/apply',
     summary:
-      '"Update all" of the updates digest (task VM-486): queue a tool_update job with apply for every node the digest ' +
+      '"Update all" of the updates digest: queue a tool_update job with apply for every node the digest ' +
       'offers tool versions on — offered versions are installed like policy auto (smoke-tested); OS updates stay manual',
     tags: ['nodes'],
     scopes: [O, CG],
@@ -5187,7 +5177,7 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/tools/:name/update',
     summary:
       'Install a tool version (default: latest) on the node, smoke-test it and make it current; sessions keep their ' +
-      'version (task 211)',
+      'version',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeToolParams,
@@ -5197,7 +5187,7 @@ const nodeRoutes = defineRoutes({
   rollbackNodeTool: {
     method: 'POST',
     path: '/nodes/:id/tools/:name/rollback',
-    summary: 'Make an installed older tool version current again (default: the newest older one; task 211)',
+    summary: 'Make an installed older tool version current again (default: the newest older one)',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeToolParams,
@@ -5207,7 +5197,7 @@ const nodeRoutes = defineRoutes({
   getNodeDevices: {
     method: 'GET',
     path: '/nodes/:id/devices',
-    summary: 'Devices of a node: discovered over sysfs, with the owner settings (task 518, SPEC §4.8)',
+    summary: 'Devices of a node: discovered over sysfs, with the owner settings (SPEC §4.8)',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams,
@@ -5216,14 +5206,11 @@ const nodeRoutes = defineRoutes({
   patchNodeDevice: {
     method: 'PATCH',
     path: '/nodes/:id/devices/:dev',
-    summary: 'Name a device and set expose / exclusive / protect / projects (owner; tasks 518, 521)',
+    summary: 'Name a device and set expose / exclusive / protect / projects (owner)',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams.extend({
-      dev: described(
-        z.string().min(1).max(100),
-        'Device ULID, label (case-insensitive) or kind when unique (task 522)',
-      ),
+      dev: described(z.string().min(1).max(100), 'Device ULID, label (case-insensitive) or kind when unique'),
     }),
     body: DevicePatch,
     ifMatch: true,
@@ -5244,8 +5231,7 @@ const nodeRoutes = defineRoutes({
   cordonNode: {
     method: 'POST',
     path: '/nodes/:id/cordon',
-    summary:
-      'Cordon a node: it takes no new runs, active runs go on (task VM-450); only the owner or the global controller lifts it',
+    summary: 'Cordon a node: it takes no new runs, active runs go on; only the owner or the global controller lifts it',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams,
@@ -5255,7 +5241,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/nodes/:id/uncordon',
     summary:
-      'Uncordon a node, whatever cordoned it (owner, protocol mismatch, an update, a drain): it takes runs again (task VM-450)',
+      'Uncordon a node, whatever cordoned it (owner, protocol mismatch, an update, a drain): it takes runs again',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams,
@@ -5266,7 +5252,7 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/drain',
     summary:
       'Drain a node: no new runs and its active runs finish — `draining` until they ended, then `cordoned` ' +
-      '(`cordon_reason: drain`) until uncordoned (task VM-5). `finish=1` (VM-1713) also asks each running task run ' +
+      '(`cordon_reason: drain`) until uncordoned. `finish=1` also asks each running task run ' +
       'on it to "Finish and stop": finish its current task, take no new one, end',
     tags: ['nodes'],
     scopes: [O, CG],
@@ -5278,7 +5264,7 @@ const nodeRoutes = defineRoutes({
     method: 'GET',
     path: '/runs/:id/test-machines',
     summary:
-      "The run's node-managed test machines (privileged containers with systemd and their own dockerd; task VM-534), " +
+      "The run's node-managed test machines (privileged containers with systemd and their own dockerd), " +
       'asked from every connected node; run tokens: their own run',
     tags: ['runs'],
     scopes: [O, R],
@@ -5289,7 +5275,7 @@ const nodeRoutes = defineRoutes({
     method: 'GET',
     path: '/nodes/:id/test-machines',
     summary:
-      'The test machines on a node, of every run (VM-2829); a node that is not connected or could not answer is in ' +
+      'The test machines on a node, of every run; a node that is not connected or could not answer is in ' +
       '`errors`. Remove one through its run: DELETE /runs/:run_id/test-machines/:tm',
     tags: ['nodes'],
     scopes: [O, CG],
@@ -5301,7 +5287,7 @@ const nodeRoutes = defineRoutes({
     path: '/runs/:id/test-machines',
     summary:
       'Create a throwaway privileged test machine for the run on a node (systemd PID 1, own dockerd, memory capped, ' +
-      'removed at run end, TTL or by orphan reaping; task VM-534). Needs the node setting runtime.allow_test_machines ' +
+      'removed at run end, TTL or by orphan reaping). Needs the node setting runtime.allow_test_machines ' +
       'and the project setting test_machines.enabled (both owner-only; else 403 test_machines_not_allowed); one per ' +
       'run; refused under a restricted egress policy. Run tokens: their own run',
     tags: ['runs'],
@@ -5316,7 +5302,7 @@ const nodeRoutes = defineRoutes({
     path: '/runs/:id/test-machines/:tm/exec',
     summary:
       'Run a shell script as root inside a test machine as a job (output = job log, redacted; follow it with GET ' +
-      '.../exec/:job); audited as test_machine.exec. Run tokens: their own run (task VM-534)',
+      '.../exec/:job); audited as test_machine.exec. Run tokens: their own run',
     tags: ['runs'],
     scopes: [O, R],
     params: TestMachineParams,
@@ -5329,7 +5315,7 @@ const nodeRoutes = defineRoutes({
   copyIntoTestMachine: {
     method: 'PUT',
     path: '/runs/:id/test-machines/:tm/files',
-    summary: 'Stream a tar archive into a path of this run’s test machine; run tokens: own run only (VM-1534)',
+    summary: 'Stream a tar archive into a path of this run’s test machine; run tokens: own run only',
     tags: ['runs'],
     scopes: [O, R],
     params: TestMachineParams,
@@ -5340,7 +5326,7 @@ const nodeRoutes = defineRoutes({
   copyOutOfTestMachine: {
     method: 'GET',
     path: '/runs/:id/test-machines/:tm/files',
-    summary: 'Stream a path from this run’s test machine as a Docker tar archive; run tokens: own run only (VM-1534)',
+    summary: 'Stream a path from this run’s test machine as a Docker tar archive; run tokens: own run only',
     tags: ['runs'],
     scopes: [O, R],
     params: TestMachineParams,
@@ -5350,7 +5336,7 @@ const nodeRoutes = defineRoutes({
   getTestMachineExec: {
     method: 'GET',
     path: '/runs/:id/test-machines/:tm/exec/:job',
-    summary: "A test machine script's job and its log lines after `after` (task VM-534); run tokens: their own run",
+    summary: "A test machine script's job and its log lines after `after`; run tokens: their own run",
     tags: ['runs'],
     scopes: [O, R],
     params: TestMachineExecParams,
@@ -5362,7 +5348,7 @@ const nodeRoutes = defineRoutes({
     returnsSecret: true,
     path: '/runs/:id/test-machines/:tm/bootstrap',
     summary:
-      "A one-time bootstrap line bound to the run's own test machine (task VM-535): run it inside the machine (vibem " +
+      "A one-time bootstrap line bound to the run's own test machine: run it inside the machine (vibem " +
       "test-machine exec); its probe is then the run's to provision itself (sessions without an agent, self-approved " +
       'plan, join token, finish); the node it joins as is tainted vibem.test-machine. Run tokens: their own run',
     tags: ['runs'],
@@ -5374,8 +5360,7 @@ const nodeRoutes = defineRoutes({
   removeTestMachine: {
     method: 'DELETE',
     path: '/runs/:id/test-machines/:tm',
-    summary:
-      'Remove a test machine: its container and its Docker volume, nothing else (task VM-534); run tokens: their own run',
+    summary: 'Remove a test machine: its container and its Docker volume, nothing else; run tokens: their own run',
     tags: ['runs'],
     scopes: [O, R],
     params: TestMachineParams,
@@ -5386,7 +5371,7 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/exec',
     summary:
       "Run a shell command on a node as a job (output = job log, redacted): as node (default) = the node's own user, no " +
-      'root; as host = root on the machine, only where the owner set runtime.allow_host_exec (task VM-347)',
+      'root; as host = root on the machine, only where the owner set runtime.allow_host_exec',
     tags: ['nodes'],
     scopes: [O, CG],
     // Root on a machine: every controller call needs the owner's approval (task VM-347).
@@ -5400,7 +5385,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/nodes/:id/mounts',
     summary:
-      'Add an automatic mount: a host path of the node passed into runs of its scope (ro by default; a controller needs the owner to confirm rw; task VM-135)',
+      'Add an automatic mount: a host path of the node passed into runs of its scope (ro by default; a controller needs the owner to confirm rw)',
     tags: ['nodes'],
     scopes: [O, CG],
     destructive: ({ body }) => (body as { mode?: string } | undefined)?.mode === 'rw',
@@ -5413,8 +5398,8 @@ const nodeRoutes = defineRoutes({
     method: 'DELETE',
     path: '/nodes/:id',
     summary:
-      'Remove a joined node (task VM-274): its token is revoked and its record deleted; the machine keeps its data, ' +
-      'unless `wipe` (task VM-275): the node then stops its runs, deletes its data dir and removes its own container',
+      'Remove a joined node: its token is revoked and its record deleted; the machine keeps its data, ' +
+      'unless `wipe`: the node then stops its runs, deletes its data dir and removes its own container',
     tags: ['nodes'],
     scopes: [O, CG, R],
     destructive: true,
@@ -5436,7 +5421,7 @@ const nodeRoutes = defineRoutes({
   removeNodeMount: {
     method: 'DELETE',
     path: '/nodes/:id/mounts/:mount',
-    summary: 'Remove an automatic mount of the node (task VM-135)',
+    summary: 'Remove an automatic mount of the node',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams.extend({
@@ -5447,7 +5432,7 @@ const nodeRoutes = defineRoutes({
   setNodeEnv: {
     method: 'PUT',
     path: '/nodes/:id/env/:name',
-    summary: 'Set an env var the node passes into runs of its scope: a value or a vault secret reference (task VM-135)',
+    summary: 'Set an env var the node passes into runs of its scope: a value or a vault secret reference',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams.extend({ name: described(z.string().min(1).max(128), 'Env var name') }),
@@ -5457,7 +5442,7 @@ const nodeRoutes = defineRoutes({
   unsetNodeEnv: {
     method: 'DELETE',
     path: '/nodes/:id/env/:name',
-    summary: 'Remove an env var of the node (task VM-135)',
+    summary: 'Remove an env var of the node',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams.extend({ name: described(z.string().min(1).max(128), 'Env var name') }),
@@ -5469,7 +5454,7 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/tokens',
     summary:
       'Create a single-use node join token (with the internal CA fingerprint to pin). The global controller gets no ' +
-      'value: the token and the join line go to an owner-only inbox item (task VM-437)',
+      'value: the token and the join line go to an owner-only inbox item',
     tags: ['nodes'],
     scopes: [O, CG],
     body: NodeJoinTokenCreate,
@@ -5482,7 +5467,7 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/provision-tokens',
     summary:
       'Create a one-time provisioning token for the autonomous bootstrap line (SPEC §17.36; 1 h, single use; 409 ' +
-      'without node TLS). The global controller gets no value: the line goes to an owner-only inbox item (task VM-437)',
+      'without node TLS). The global controller gets no value: the line goes to an owner-only inbox item',
     tags: ['nodes'],
     scopes: [O, CG],
     body: ProvisionTokenCreate,
@@ -5493,7 +5478,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     returnsSecret: true,
     path: '/probes/register',
-    summary: 'A provisioning probe registers with its one-time provisioning token (SPEC §17.36, task 503; secret once)',
+    summary: 'A provisioning probe registers with its one-time provisioning token (SPEC §17.36; secret once)',
     tags: ['nodes'],
     // Public: the provisioning token in the body is the credential (single use).
     scopes: [PUBLIC],
@@ -5504,7 +5489,7 @@ const nodeRoutes = defineRoutes({
   listProbes: {
     method: 'GET',
     path: '/probes',
-    summary: 'Provisioning probes: machines being added autonomously, their inventory and open sessions (task 503)',
+    summary: 'Provisioning probes: machines being added autonomously, their inventory and open sessions',
     tags: ['nodes'],
     scopes: [O],
     query: listQuery({ status: 'string', created_at: 'time' }),
@@ -5514,7 +5499,7 @@ const nodeRoutes = defineRoutes({
     method: 'DELETE',
     path: '/probes/:id',
     summary:
-      'Owner removes a machine being added (task VM-182): cancels and deletes its provisioning sessions, revokes the probe; `undo` first runs the rollback of every executed step and uninstalls the probe on the (online) machine',
+      'Owner removes a machine being added: cancels and deletes its provisioning sessions, revokes the probe; `undo` first runs the rollback of every executed step and uninstalls the probe on the (online) machine',
     tags: ['nodes'],
     scopes: [O],
     params: IdParams,
@@ -5524,7 +5509,7 @@ const nodeRoutes = defineRoutes({
   deleteProvision: {
     method: 'DELETE',
     path: '/provisions/:id',
-    summary: 'Owner deletes an ended provisioning session (done, failed or cancelled; task VM-182)',
+    summary: 'Owner deletes an ended provisioning session (done, failed or cancelled)',
     tags: ['nodes'],
     scopes: [O],
     params: IdParams,
@@ -5533,7 +5518,7 @@ const nodeRoutes = defineRoutes({
   clearProvisions: {
     method: 'POST',
     path: '/provisions/clear',
-    summary: 'Owner deletes every ended provisioning session (cancelled and failed; task VM-182)',
+    summary: 'Owner deletes every ended provisioning session (cancelled and failed)',
     tags: ['nodes'],
     scopes: [O],
     body: z.object({}).strict(),
@@ -5542,7 +5527,7 @@ const nodeRoutes = defineRoutes({
   createProvision: {
     method: 'POST',
     path: '/provisions',
-    summary: 'Start a provisioning session on a probe (SPEC §17.36, task 509): opens the probe for its root commands',
+    summary: 'Start a provisioning session on a probe (SPEC §17.36): opens the probe for its root commands',
     tags: ['nodes'],
     scopes: [O, R],
     body: ProvisionSessionCreate,
@@ -5600,8 +5585,7 @@ const nodeRoutes = defineRoutes({
   retryProvisionStep: {
     method: 'POST',
     path: '/provisions/:id/steps/:step/retry',
-    summary:
-      'Owner approves running a failed step again, or reopens a done one (VM-294); the agent is told to run it again (VM-204)',
+    summary: 'Owner approves running a failed step again, or reopens a done one; the agent is told to run it again',
     tags: ['nodes'],
     scopes: [O, R],
     params: z.object({ id: Ulid, step: z.string().max(20) }),
@@ -5641,7 +5625,7 @@ const nodeRoutes = defineRoutes({
   startProvisionAgent: {
     method: 'POST',
     path: '/provisions/:id/agent',
-    summary: "Owner (re)starts the session's provisioning agent when it has none running (task 510)",
+    summary: "Owner (re)starts the session's provisioning agent when it has none running",
     tags: ['nodes'],
     scopes: [O],
     params: IdParams,
@@ -5653,7 +5637,7 @@ const nodeRoutes = defineRoutes({
     returnsSecret: true,
     path: '/provisions/:id/join-token',
     summary:
-      'The agent gets a single-use node join token and the script that starts the node service on the machine (task 510; after approval)',
+      'The agent gets a single-use node join token and the script that starts the node service on the machine (after approval)',
     tags: ['nodes'],
     scopes: [O, R],
     params: IdParams,
@@ -5665,7 +5649,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/provisions/:id/join',
     summary:
-      'The master mints the node join token and runs the node-service script inside an approved step; the step is done once the node connected (VM-867: the token never reaches the agent)',
+      'The master mints the node join token and runs the node-service script inside an approved step; the step is done once the node connected (the token never reaches the agent)',
     tags: ['nodes'],
     scopes: [O, R],
     params: IdParams,
@@ -5684,7 +5668,7 @@ const nodeRoutes = defineRoutes({
   getNodeCa: {
     method: 'GET',
     path: '/nodes/ca',
-    summary: 'The internal CA certificate of the node channel (task 260); 404 without TLS',
+    summary: 'The internal CA certificate of the node channel; 404 without TLS',
     tags: ['nodes'],
     // Public: a joining node fetches it and checks it against the fingerprint of its join token.
     scopes: [PUBLIC],
@@ -5714,8 +5698,7 @@ const nodeRoutes = defineRoutes({
   getProviderModels: {
     method: 'GET',
     path: '/provider-models',
-    summary:
-      "Claude models read daily from Anthropic's Models API with an API-key account; empty without one (VM-2218)",
+    summary: "Claude models read daily from Anthropic's Models API with an API-key account; empty without one",
     tags: ['accounts'],
     scopes: [O, CG],
     response: ProviderModelList,
@@ -5767,7 +5750,7 @@ const nodeRoutes = defineRoutes({
     path: '/accounts/:id/login',
     summary:
       'Start the device login of a node account on a node (Codex): returns the URL and one-time code; the login ' +
-      'finishes on the node when the owner confirms (task 281)',
+      'finishes on the node when the owner confirms',
     tags: ['accounts'],
     scopes: [O],
     params: AccountParams,
@@ -5779,7 +5762,7 @@ const nodeRoutes = defineRoutes({
     path: '/accounts/:id/refresh-limits',
     summary:
       'Refresh the account\'s provider-reported limits with one tiny call (cheapest model, low effort, "reply OK") ' +
-      'on a node; waits for the answer (task 541)',
+      'on a node; waits for the answer',
     tags: ['accounts'],
     scopes: [O],
     params: AccountParams,
@@ -5790,7 +5773,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/accounts/:id/check-login',
     summary:
-      "Check the account's logins now (VM-2209): the vault credential and each connected node holding it, with calls " +
+      "Check the account's logins now: the vault credential and each connected node holding it, with calls " +
       'that spend no limits; a refused login turns invalid with its re-login item. 409 (reason `busy`) while one runs',
     tags: ['accounts'],
     scopes: [O],
@@ -5801,8 +5784,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/accounts/setup-token',
     summary:
-      'Claude "Log in here": run `claude setup-token` on a node and return its sign-in URL; finish with the code ' +
-      '(task 545)',
+      'Claude "Log in here": run `claude setup-token` on a node and return its sign-in URL; finish with the code',
     tags: ['accounts'],
     scopes: [O],
     body: SetupTokenStart,
@@ -5813,7 +5795,7 @@ const nodeRoutes = defineRoutes({
     path: '/accounts/setup-token/:login_id',
     summary:
       'Finish a Claude "Log in here" with the pasted code: the token goes straight into the vault of a new or an ' +
-      'existing Claude account (task 545)',
+      'existing Claude account',
     tags: ['accounts'],
     scopes: [O],
     params: SetupTokenParams,
@@ -5823,7 +5805,7 @@ const nodeRoutes = defineRoutes({
   cancelSetupToken: {
     method: 'DELETE',
     path: '/accounts/setup-token/:login_id',
-    summary: 'Stop a pending Claude "Log in here" (task 545)',
+    summary: 'Stop a pending Claude "Log in here"',
     tags: ['accounts'],
     scopes: [O],
     params: SetupTokenParams,
@@ -5910,7 +5892,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/secrets/ssh-key',
     summary:
-      'Generate an ed25519 SSH key pair (VM-2176): the private key goes to the vault, the answer has the public key to add on the remote',
+      'Generate an ed25519 SSH key pair: the private key goes to the vault, the answer has the public key to add on the remote',
     tags: ['secrets'],
     scopes: [O],
     body: SshKeyGenerate,
@@ -5941,7 +5923,7 @@ const nodeRoutes = defineRoutes({
     path: '/secrets/export',
     summary:
       'Export every vault secret (names, values, project scopes) into one file encrypted with a key derived from ' +
-      '`passphrase` (scrypt + AES-256-GCM), to move them to a new master (VM-1481); owner only, never opened to ' +
+      '`passphrase` (scrypt + AES-256-GCM), to move them to a new master; owner only, never opened to ' +
       'controllers; event `secret.exported`',
     tags: ['secrets'],
     scopes: [O],
@@ -5966,7 +5948,7 @@ const nodeRoutes = defineRoutes({
     method: 'GET',
     path: '/preferences',
     summary:
-      "The owner's preferences synced across devices (SPEC §17.39, task 539): pinned sidebar projects in order " +
+      "The owner's preferences synced across devices (SPEC §17.39): pinned sidebar projects in order " +
       '(archived and trashed projects left out)',
     tags: ['preferences'],
     scopes: [O],
@@ -5987,7 +5969,7 @@ const nodeRoutes = defineRoutes({
   getPushKey: {
     method: 'GET',
     path: '/push/key',
-    summary: "Web Push (task 86): the master's VAPID public key, for `pushManager.subscribe`",
+    summary: "Web Push: the master's VAPID public key, for `pushManager.subscribe`",
     tags: ['push'],
     scopes: [O],
     response: PushKey,
@@ -6032,7 +6014,7 @@ const nodeRoutes = defineRoutes({
   testTelegram: {
     method: 'POST',
     path: '/notifications/telegram/test',
-    summary: 'Send a test message through the Telegram bot (task 88): `{ok, error}`',
+    summary: 'Send a test message through the Telegram bot: `{ok, error}`',
     tags: ['push'],
     scopes: [O],
     response: TelegramTestResult,
@@ -6040,7 +6022,7 @@ const nodeRoutes = defineRoutes({
   testNtfy: {
     method: 'POST',
     path: '/notifications/ntfy/test',
-    summary: 'Publish a test notification to the ntfy topic (task 289): `{ok, error}`',
+    summary: 'Publish a test notification to the ntfy topic: `{ok, error}`',
     tags: ['push'],
     scopes: [O],
     response: TelegramTestResult,
@@ -6048,7 +6030,7 @@ const nodeRoutes = defineRoutes({
   testDiscord: {
     method: 'POST',
     path: '/notifications/discord/test',
-    summary: 'Post a test notification to the Discord channel (task VM-839): `{ok, error}`',
+    summary: 'Post a test notification to the Discord channel: `{ok, error}`',
     tags: ['push'],
     scopes: [O],
     response: TelegramTestResult,
@@ -6056,7 +6038,7 @@ const nodeRoutes = defineRoutes({
   testSlack: {
     method: 'POST',
     path: '/notifications/slack/test',
-    summary: 'Post a test notification to the Slack channel (task VM-840): `{ok, error}`',
+    summary: 'Post a test notification to the Slack channel: `{ok, error}`',
     tags: ['push'],
     scopes: [O],
     response: TelegramTestResult,
@@ -6064,7 +6046,7 @@ const nodeRoutes = defineRoutes({
   testMatrix: {
     method: 'POST',
     path: '/notifications/matrix/test',
-    summary: 'Post a test notification to the Matrix room (task VM-840): `{ok, error}`',
+    summary: 'Post a test notification to the Matrix room: `{ok, error}`',
     tags: ['push'],
     scopes: [O],
     response: TelegramTestResult,
@@ -6072,7 +6054,7 @@ const nodeRoutes = defineRoutes({
   testSmtp: {
     method: 'POST',
     path: '/notifications/smtp/test',
-    summary: 'Send a test email to the recipients (task VM-841): `{ok, error}`',
+    summary: 'Send a test email to the recipients: `{ok, error}`',
     tags: ['push'],
     scopes: [O],
     response: TelegramTestResult,
@@ -6080,7 +6062,7 @@ const nodeRoutes = defineRoutes({
   testWebhook: {
     method: 'POST',
     path: '/notifications/webhook/test',
-    summary: 'Post a signed test notification to the webhook receiver (task VM-841): `{ok, error}`',
+    summary: 'Post a signed test notification to the webhook receiver: `{ok, error}`',
     tags: ['push'],
     scopes: [O],
     response: TelegramTestResult,
@@ -6089,7 +6071,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/notifications/answer/:token',
     summary:
-      'Answer an inbox item from an ntfy button (task 289): the signed, expiring token names the item and option; ' +
+      'Answer an inbox item from an ntfy button: the signed, expiring token names the item and option; ' +
       'it works once (the item is answered afterwards); approvals are refused',
     tags: ['push'],
     scopes: [PUBLIC],

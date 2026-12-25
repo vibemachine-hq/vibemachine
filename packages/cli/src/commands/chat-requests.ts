@@ -182,7 +182,7 @@ export const chatRequestCommands: Command[] = [
   {
     path: ['chat', 'login'],
     summary:
-      'ask the owner to sign in an account from your chat (VM-1005): flow device = a Codex device login of the node ' +
+      'ask the owner to sign in an account from your chat: flow device = a Codex device login of the node ' +
       'account <account>; flow setup-token = a Claude setup-token for the Claude subscription account <account> ' +
       '(re-login) or a new one (--create <name>). The card shows the owner Start, then the sign-in URL, the code, the ' +
       'node and the live status; a setup-token code goes straight to the vault. Account logins are owner-only: you ' +
@@ -458,14 +458,14 @@ export const chatRequestCommands: Command[] = [
     summary:
       'report what became of an approved item of your answered plan request, or of an approved diff (item change), ' +
       'shown in its window: status ' +
-      'applied, failed or skipped, with what it became (--ref VM-12) or why (-m); again for the same item replaces it',
+      'applied, failed or skipped, with what it became (--ref APP-12) or why (-m); again for the same item replaces it',
     args: [
       { name: 'id', required: true },
       { name: 'item', required: true },
       { name: 'status', required: true },
     ],
     options: {
-      ref: { type: 'string', value: '<ref>', description: 'what it became, e.g. VM-12' },
+      ref: { type: 'string', value: '<ref>', description: 'what it became, e.g. APP-12' },
       note: { type: 'string', short: 'm', value: '<text>', description: 'why it failed or was skipped' },
     },
     async run(ctx) {

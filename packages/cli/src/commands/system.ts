@@ -136,7 +136,7 @@ export const systemCommands: readonly Command[] = [
   {
     path: ['system', 'update', 'check'],
     summary:
-      'look for a newer VibeMachine release now (GHCR + GitHub release notes; channel and schedule: config updates.*) and show it (task VM-1334)',
+      'look for a newer VibeMachine release now (GHCR + GitHub release notes; channel and schedule: config updates.*) and show it',
     options: {
       cached: { type: 'boolean', description: 'show the last check without checking again' },
       'no-notes': { type: 'boolean', description: 'leave the release notes out' },
@@ -153,7 +153,7 @@ export const systemCommands: readonly Command[] = [
   {
     path: ['system', 'update', 'skip'],
     summary:
-      'skip a VibeMachine release (default: the available one): no update notice and no Updates inbox item for it or older ones; a newer release notifies again (config updates.skipped_version, task VM-2125)',
+      'skip a VibeMachine release (default: the available one): no update notice and no Updates inbox item for it or older ones; a newer release notifies again (config updates.skipped_version)',
     args: [{ name: 'version' }],
     async run(ctx) {
       let version = (ctx.arg('version') as string | undefined)?.replace(/^v(?=\d)/, '');
@@ -171,7 +171,7 @@ export const systemCommands: readonly Command[] = [
   },
   {
     path: ['system', 'update', 'unskip'],
-    summary: 'undo a skipped VibeMachine release: its update notice and Updates inbox item come back (task VM-2125)',
+    summary: 'undo a skipped VibeMachine release: its update notice and Updates inbox item come back',
     async run(ctx) {
       await ctx.call('patchConfig', { body: { updates: { skipped_version: null } } } as never);
       const s = (await ctx.call('getMasterUpdate', {})) as MasterUpdateStatus;
@@ -181,7 +181,7 @@ export const systemCommands: readonly Command[] = [
   {
     path: ['system', 'env'],
     summary:
-      "the master's settings from the environment (VIBEM_*): the values in effect, which are defaults, and where to change them; secrets only as set or not set (VM-2847)",
+      "the master's settings from the environment (VIBEM_*): the values in effect, which are defaults, and where to change them; secrets only as set or not set",
     async run(ctx) {
       const e = (await ctx.call('getServerEnvironment', {})) as ServerEnvironment;
       ctx.print(e, () => serverEnvLines(e));
@@ -190,7 +190,7 @@ export const systemCommands: readonly Command[] = [
   {
     path: ['system', 'history'],
     summary:
-      "the master's own history per bucket, oldest first: RSS, V8 heap, live heap, working set, file cache, event-loop delay and handles (task VM-892)",
+      "the master's own history per bucket, oldest first: RSS, V8 heap, live heap, working set, file cache, event-loop delay and handles",
     options: {
       since: { type: 'string', value: '<iso|10m|2h|1d>', description: 'start of the range (default 24 h ago)' },
       by: { type: 'string', value: '<1m|15m>', description: 'bucket size (default 1m within 24 h, else 15m)' },
@@ -205,8 +205,7 @@ export const systemCommands: readonly Command[] = [
   },
   {
     path: ['system', 'logs'],
-    summary:
-      "the master's own recent log (last 200 lines, redacted, kept since its start); -f follows it live (task VM-892)",
+    summary: "the master's own recent log (last 200 lines, redacted, kept since its start); -f follows it live",
     options: {
       tail: {
         type: 'string',

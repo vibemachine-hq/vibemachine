@@ -147,7 +147,7 @@ const memoryListOptions: Command['options'] = {
     description: 'only entries with one of these tags (a,b)',
   },
   superseded: { type: 'boolean', description: 'include superseded entries' },
-  stale: { type: 'boolean', description: 'include stale entries (VM-1595)' },
+  stale: { type: 'boolean', description: 'include stale entries' },
   retired: { type: 'boolean', description: 'only superseded and stale entries' },
   body: { type: 'boolean', short: 'b', description: 'print the bodies too' },
 };
@@ -206,7 +206,7 @@ export const knowledgeCommands: Command[] = [
         type: 'string',
         multiple: true,
         value: '<id>',
-        description: 'an entry this one replaces (repeatable; a decision answers with similar ones, VM-1765)',
+        description: 'an entry this one replaces (repeatable; a decision answers with similar ones)',
       },
       lane: {
         type: 'string',
@@ -248,7 +248,7 @@ export const knowledgeCommands: Command[] = [
   },
   {
     path: ['memory', 'similar'],
-    summary: 'current decisions most like a draft decision, to supersede (VM-1765), best first',
+    summary: 'current decisions most like a draft decision, to supersede, best first',
     args: [{ name: 'title', required: true }],
     options: {
       project: projectOpt,
@@ -271,7 +271,7 @@ export const knowledgeCommands: Command[] = [
     path: ['memory', 'prune'],
     summary:
       'delete memory entries of one kind (older than N days, only retired ones): lists them first; --dry-run stops ' +
-      'there; a controller asks the owner once (VM-1926)',
+      'there; a controller asks the owner once',
     write: 'unversioned',
     options: {
       project: projectOpt,
@@ -310,7 +310,7 @@ export const knowledgeCommands: Command[] = [
   },
   {
     path: ['memory', 'supersede'],
-    summary: 'mark older entries as replaced by a newer one, e.g. the similar decisions memory add named (VM-1938)',
+    summary: 'mark older entries as replaced by a newer one, e.g. the similar decisions memory add named',
     args: [
       { name: 'new', required: true },
       { name: 'old', required: true, rest: true },
@@ -394,7 +394,7 @@ export const knowledgeCommands: Command[] = [
   },
   {
     path: ['memory', 'review'],
-    summary: 'facts due for review: they go stale within 7 days unless confirmed (VM-1764), soonest first',
+    summary: 'facts due for review: they go stale within 7 days unless confirmed, soonest first',
     list: true,
     options: { project: projectOpt },
     async run(ctx) {

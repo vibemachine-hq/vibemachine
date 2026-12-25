@@ -1,4 +1,4 @@
-// GENERATED from routes.ts by manifest-gen.ts (task 227) — do not edit; see manifest.test.ts.
+// GENERATED from routes.ts by manifest-gen.ts — do not edit; see manifest.test.ts.
 // Method and path of every operation without zod, so light clients (the vibem CLI) start fast.
 import type { Deprecation } from '../deprecation.js';
 import type { HttpMethod } from './route.js';
@@ -10,9 +10,9 @@ export interface RouteMeta {
   path: string;
   /** The operation takes a JSON body. */
   body: boolean;
-  /** The write checks `If-Match` (VM-2948); any other write refuses it. */
+  /** The write checks `If-Match`; any other write refuses it. */
   ifMatch?: true;
-  /** Deprecated (task VM-862): the CLI warns before calling it. */
+  /** Deprecated: the CLI warns before calling it. */
   deprecated?: Deprecation;
 }
 

@@ -242,7 +242,7 @@ export const provisionCommands: Command[] = [
       report: {
         type: 'boolean',
         description:
-          'with --step: also mark the step done (exit 0) or failed after the command, the output tail as its note (VM-867: one call per step)',
+          'with --step: also mark the step done (exit 0) or failed after the command, the output tail as its note (one call per step)',
       },
       note: {
         type: 'string',
@@ -395,7 +395,7 @@ export const provisionCommands: Command[] = [
   },
   {
     path: ['provision', 'rm'],
-    summary: 'delete an ended provisioning session (done, failed or cancelled; task VM-182)',
+    summary: 'delete an ended provisioning session (done, failed or cancelled)',
     args: [{ name: 'id', required: true }],
     async run(ctx) {
       const res = await ctx.call('deleteProvision', { params: { id: ctx.arg('id')! } });
@@ -413,7 +413,7 @@ export const provisionCommands: Command[] = [
   {
     path: ['probe', 'rm'],
     summary:
-      'remove a machine being added: cancel and delete its provisioning sessions and revoke its probe (task VM-182); ' +
+      'remove a machine being added: cancel and delete its provisioning sessions and revoke its probe; ' +
       '--undo first runs the rollback of every executed step on the machine and uninstalls the probe (needs it online)',
     args: [{ name: 'probe', required: true }],
     options: {

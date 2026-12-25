@@ -90,8 +90,7 @@ export const GLOBAL_OPTIONS: Record<string, OptionSpec> = {
   why: {
     type: 'string',
     value: '<text>',
-    description:
-      'sessions: why you make an owner-only call, shown on the owner_action card it becomes in your chat (VM-1419)',
+    description: 'sessions: why you make an owner-only call, shown on the owner_action card it becomes in your chat',
   },
 };
 

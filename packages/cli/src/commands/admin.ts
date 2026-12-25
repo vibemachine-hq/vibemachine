@@ -812,7 +812,7 @@ export const adminCommands: Command[] = [
   {
     path: ['project', 'move-git'],
     summary:
-      'switch a project to another git provider after its repos were moved there by hand (owner, VM-1355): push each repo to the new provider and point its remote there first (vibem repo set <repo> --remote …); --dry-run shows what it would do',
+      'switch a project to another git provider after its repos were moved there by hand (owner): push each repo to the new provider and point its remote there first (vibem repo set <repo> --remote …); --dry-run shows what it would do',
     args: [{ name: 'project' }],
     options: {
       project: projectOpt,
@@ -1037,7 +1037,7 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['repo', 'test'],
-    summary: "test a repo's remote from the master: git ls-remote with the repo's key or credential (owner; VM-2176)",
+    summary: "test a repo's remote from the master: git ls-remote with the repo's key or credential (owner)",
     args: [{ name: 'repo', required: true }],
     options: {
       project: projectOpt,
@@ -1145,7 +1145,7 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['git', 'account', 'show'],
-    summary: "the project's machine account on its git provider and its per-run token state (task VM-795)",
+    summary: "the project's machine account on its git provider and its per-run token state",
     options: { project: projectOpt },
     async run(ctx) {
       const a = await ctx.call('getGitAccount', { params: { id: ctx.project() } });
@@ -1521,7 +1521,7 @@ export const adminCommands: Command[] = [
         type: 'string',
         value: '<mirror sha>',
         description:
-          'overwrite a diverged mirror branch that is still at this commit (the failed push lists it and the commits it drops; VM-1561)',
+          'overwrite a diverged mirror branch that is still at this commit (the failed push lists it and the commits it drops)',
       },
     },
     async run(ctx) {
@@ -1562,11 +1562,11 @@ export const adminCommands: Command[] = [
       auto: { type: 'boolean', description: 'push merge_to after every merge (through the push_public gate)' },
       private: {
         type: 'boolean',
-        description: 'a private backup mirror: auto pushes skip the push_public gate (still scanned; VM-1365)',
+        description: 'a private backup mirror: auto pushes skip the push_public gate (still scanned)',
       },
       force: {
         type: 'boolean',
-        description: 'a one-way mirror: a diverged branch is overwritten, the dropped commits logged (VM-1561)',
+        description: 'a one-way mirror: a diverged branch is overwritten, the dropped commits logged',
       },
     },
     async run(ctx) {
@@ -1611,7 +1611,7 @@ export const adminCommands: Command[] = [
       public: { type: 'boolean', description: 'a public mirror: auto pushes go through the push_public gate' },
       force: {
         type: 'boolean',
-        description: 'a one-way mirror: a diverged branch is overwritten, the dropped commits logged (VM-1561)',
+        description: 'a one-way mirror: a diverged branch is overwritten, the dropped commits logged',
       },
       'no-force': { type: 'boolean', description: 'a diverged branch fails the push and asks the owner (default)' },
     },
@@ -1785,7 +1785,7 @@ export const adminCommands: Command[] = [
 
   {
     path: ['config', 'check'],
-    summary: 'settings in any layer that name a missing account, secret, MCP server or skill (task VM-124)',
+    summary: 'settings in any layer that name a missing account, secret, MCP server or skill',
     async run(ctx) {
       const res = await ctx.call('checkConfig', {});
       ctx.print(res, () =>
