@@ -306,7 +306,7 @@ export function GlobalSettings() {
                   rows={rows}
                   editing={editing}
                   keyName="notifications"
-                  title="Other notification keys"
+                  title="Reports and alerts"
                   exclude={[...NOTIFICATION_CARD_KEYS, ...SCHEDULE_TIME_KEYS]}
                 />
               </>
@@ -364,7 +364,7 @@ export const configGroupRows = (rows: readonly ConfigRow[], keyName: string): Co
     DEDICATED_PREFIXES,
   );
 
-/** The key table of one config group beside the explain panel. */
+/** The key table of one config group. */
 export function ConfigGroup({
   rows,
   editing,
@@ -383,7 +383,6 @@ export function ConfigGroup({
   return (
     <ConfigSectionPanel
       title={title ?? s.label}
-      hint="Global overrides apply to every project"
       rows={configGroupRows(rows, keyName).filter(
         (r) => !exclude.some((p) => r.path === p || r.path.startsWith(`${p}.`)),
       )}

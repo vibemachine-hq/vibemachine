@@ -87,6 +87,9 @@ describe('every setting and section is found where it is edited (VM-2595)', () =
     expect(at('notifications.approvals.telegram')).toBe(
       '/settings/notifications?setting=notifications.approvals.telegram',
     );
+    expect(at('notifications.routes.run_failed')).toBe(
+      '/settings/notifications?setting=notifications.routes.run_failed',
+    );
     expect(projectHref({ kind: 'setting', id: 'permissions.dev' }, 'shop')).toBe(
       '/projects/shop/settings?section=permissions&role=dev',
     );

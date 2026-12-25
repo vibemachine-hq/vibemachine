@@ -38,7 +38,7 @@ export const HTTPS_DOCS_URL =
   'https://github.com/vibemachine-hq/vibemachine/blob/main/docs/INSTALL.md#7-https-optional';
 
 /**
- * The `notifications.*` keys the cards of this page edit (prefixes): "Other notification keys" leaves them out, so each
+ * The `notifications.*` keys the cards of this page edit (prefixes): "Reports and alerts" leaves them out, so each
  * setting is edited in one place with one label and one look (task VM-360). A new card key belongs here too.
  */
 export const NOTIFICATION_CARD_KEYS = [
@@ -466,16 +466,16 @@ export const APPROVALS_WARNING =
  * (`notifications.approvals.<channel>`). Per-event cards on phones.
  */
 /**
- * The keys the notification table edits (VM-1758: the settings groups leave their rows out, so the table is the one
- * editor of them there too): a row per event and the "approve from here" flags.
+ * The keys the notification table edits (VM-1758: the settings groups leave their rows out, so the table is their one
+ * editor): a row per event and the "approve from here" flags.
  */
 export function notificationTableKeys(rows: readonly ConfigRow[]): string[] {
   return rows.map((r) => r.path).filter((p) => p.startsWith('notifications.routes.') || p.startsWith(`${APPROVALS}.`));
 }
 
 /**
- * The event x channel table (VM-1734); also the Notifications control of Settings › General (VM-1758). An event's row
- * and a flag's cell carry its key (`data-setting`), so search results and `?setting=` links land on them.
+ * The event x channel table (VM-1734). An event's row and a flag's cell carry its key (`data-setting`), so search
+ * results and `?setting=` links land on them. Settings › General has one line instead (`NotificationsLine`).
  */
 /** The events simple mode always lists (VM-2206); the rest are on demand unless ticked. */
 export const PLAIN_EVENTS: readonly NotifyEvent[] = [
@@ -816,6 +816,41 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
           </p>
         </ExpertOnly>
       </div>
+    </Card>
+  );
+}
+
+/**
+ * Settings › General (VM-2804): one line with the channels that notify now — ticked for an event and set up — and the
+ * way to the table that decides it.
+ */
+export function NotificationsLine({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const routed = new Set(
+    NOTIFY_EVENTS.flatMap(
+      (e) => (configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? [],
+    ),
+  );
+  const names = notifyColumns(useIntegrations().data, routed)
+    .filter((c) => routed.has(c.key) && c.off === null)
+    .map((c) => c.name);
+  return (
+    <Card>
+      <p
+        className="flex min-h-11 min-w-0 items-center justify-between gap-3 px-4 text-[13px]"
+        data-testid="notifications-line"
+      >
+        <span className="min-w-0 break-words">
+          <span className="font-semibold">Notifications:</span>{' '}
+          {names.length ? new Intl.ListFormat('en-GB').format(names) : 'nothing is sent'}
+        </span>
+        <Link
+          to="/settings/notifications"
+          aria-label="Change notifications"
+          className="text-[12px] whitespace-nowrap text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+        >
+          Change ›
+        </Link>
+      </p>
     </Card>
   );
 }

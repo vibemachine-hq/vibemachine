@@ -1,4 +1,5 @@
 // Owner checks in the inbox (task VM-139): steps as a checklist, what the run verified, Done / Failed with a note.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
@@ -6,9 +7,10 @@ import {
   OwnerCheckAnswer,
   OwnerChecklist,
   buildBlocks,
-  evidenceSummary,
   ownerCheckParts,
+  splitArtifactIds,
   stepsOf,
+  TestedBox,
 } from './OwnerCheck.js';
 
 // As `TaskService.waitOwner` writes it (packages/master/src/tasks/service.ts).
@@ -17,6 +19,18 @@ const CONTEXT = [
   '## Already verified by run:01ABC\nUnit tests and the e2e on fixtures.',
   'Answer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.',
 ].join('\n\n');
+
+const ARTIFACT = '01M9TESTARTFACT00000000000';
+const box = (context: string) => {
+  const client = new QueryClient();
+  client.setQueryData(['artifacts', 'one', ARTIFACT], { id: ARTIFACT, name: 'join.log' });
+  return renderToString(
+    <QueryClientProvider client={client}>
+      <TestedBox parts={ownerCheckParts(context)} />
+    </QueryClientProvider>,
+  );
+};
+const text = (html: string) => html.replace(/<[^>]+>/g, '');
 
 describe('owner checks (task VM-139)', () => {
   it('parses steps (continuations joined), what was verified, and drops the answer hint', () => {
@@ -47,7 +61,6 @@ describe('owner checks (task VM-139)', () => {
     const open = renderToString(<OwnerChecklist item={{ id: 'I1', status: 'open' }} parts={parts} />);
     expect(open.match(/type="checkbox"/g)).toHaveLength(3);
     expect(open).toContain('0 of 3 checked');
-    expect(open).toContain('Already verified by');
     const done = renderToString(<OwnerChecklist item={{ id: 'I1', status: 'answered' }} parts={parts} />);
     expect(done.match(/disabled=""/g)).toHaveLength(3);
     expect(done).toContain('3 steps');
@@ -57,30 +70,36 @@ describe('owner checks (task VM-139)', () => {
     const evidence = [
       '## Evidence',
       '- Verified in: test_machine',
-      '- Reference: artifact 01M9TESTARTIFACT (journal of the join)',
+      `- Reference: artifact ${ARTIFACT} (journal of the join)`,
       '- Left for the owner: real Pi',
     ].join('\n');
     const p = ownerCheckParts(`${CONTEXT.replace('## Already', `${evidence}\n\n## Already`)}`);
     expect(p.evidence).toEqual({
       verifiedIn: 'test_machine',
-      reference: 'artifact 01M9TESTARTIFACT (journal of the join)',
+      reference: `artifact ${ARTIFACT} (journal of the join)`,
       why: null,
       left: 'real Pi',
     });
     expect(p.rest).toBe('');
-    expect(evidenceSummary(p.evidence!)).toBe('Verified in a test machine; left: real Pi');
-    const html = renderToString(<OwnerChecklist item={{ id: 'I1', status: 'open' }} parts={p} />);
-    expect(html).toContain('Verified in a test machine; left: real Pi');
-    expect(html).toContain('01M9TESTARTIFACT');
-    expect(html.indexOf('Run evidence')).toBeLessThan(html.indexOf('type="checkbox"'));
+    // One box (VM-2813): what was tested, what is left, the evidence by its name.
+    const html = box(`${evidence}\n\n${CONTEXT}`);
+    expect(text(html)).toBe(
+      'Tested by the run: in a test machine. Unit tests and the e2e on fixtures.' +
+        'Left for you: real PiEvidence: artifact join.log (journal of the join)',
+    );
+    expect(html).toContain(`href="/api/v1/artifacts/${ARTIFACT}/content"`);
 
-    const none = ownerCheckParts(
-      '## Evidence\n- Verified in: none\n- Why not: needs the USB camera on the host\n- Left for the owner: the camera',
-    );
-    expect(evidenceSummary(none.evidence!)).toBe('Not verified in a run; left: the camera');
-    expect(renderToString(<OwnerChecklist item={{ id: 'I2', status: 'open' }} parts={none} />)).toContain(
-      'needs the USB camera on the host',
-    );
+    const none =
+      '## Evidence\n- Verified in: none\n- Why not: needs the USB camera on the host\n- Left for the owner: the camera';
+    expect(text(box(none))).toBe('Not tested by the run: needs the USB camera on the hostLeft for you: the camera');
+    // Items made before the evidence section, and what the controller tested.
+    expect(text(box('## Already verified by controller:global\nThe API.'))).toBe('Tested by the controller: The API.');
+    // A run's id is no artifact.
+    expect(splitArtifactIds(`run ${ARTIFACT} lines 3-9`)).toEqual([`run ${ARTIFACT} lines 3-9`]);
+    expect(splitArtifactIds(`run ${ARTIFACT}, artifact ${ARTIFACT}`)).toEqual([
+      `run ${ARTIFACT}, artifact `,
+      { artifact: ARTIFACT },
+    ]);
     // An unknown place is not evidence: the section stays as text.
     expect(ownerCheckParts('## Evidence\n- Verified in: vibes').evidence).toBeNull();
   });

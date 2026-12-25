@@ -11,8 +11,10 @@ type ReasonItem = Pick<InboxItem, 'type' | 'gate' | 'title' | 'options'> &
   Partial<Pick<InboxItem, 'tasks' | 'run_id' | 'created_by'>>;
 
 export interface ReasonAction {
-  /** "Reject", "Decline", "Failed", "Request changes" — the dialog title's lead and the send button's. */
+  /** "Reject", "Decline", "Failed", "Request changes" — the dialog title's lead. */
   verb: string;
+  /** The send button: "Reject", "Send change" (VM-2813). */
+  send: string;
   /** "Reject: Deploy shop 2.4.0 to prod". */
   title: string;
   /** "Approval · gate deploy · run 01M95K8". */
@@ -36,6 +38,28 @@ const VERBS: Record<string, string> = {
   changes: 'Request changes',
   discard: 'Discard',
 };
+
+/** Send buttons whose verb does not say what a click does. */
+const SENDS: Record<string, string> = { failed: 'Send as failed', change: 'Send change' };
+
+/** The words `vibem task wait-owner` puts before the task in an owner check's title. */
+const OWNER_CHECK_LEAD = /^Owner check needed:\s*/;
+
+/**
+ * An owner check's title without what stands beside it (VM-2813): the tag says "owner check" and the card names the
+ * task's key, so the title is the task's own. `null` for another item or a title written by hand.
+ */
+export function ownerCheckTask(item: Pick<InboxItem, 'type' | 'title' | 'tasks'>): string | null {
+  const key = item.tasks?.length === 1 ? item.tasks[0]!.key : null;
+  if (item.type !== 'owner_task' || !key || !OWNER_CHECK_LEAD.test(item.title)) return null;
+  const rest = item.title.replace(OWNER_CHECK_LEAD, '');
+  return rest.startsWith(`${key} `) ? rest.slice(key.length + 1).trim() || null : null;
+}
+
+/** The title a card or dialog shows. */
+export function itemTitle(item: Pick<InboxItem, 'type' | 'title' | 'tasks'>): string {
+  return ownerCheckTask(item) ?? item.title;
+}
 
 /** "01M95K8" from a run id: the first 7 characters, as the run pills show it. */
 export function shortRun(id: string): string {
@@ -61,11 +85,13 @@ export function reasonAction(item: ReasonItem, key: string): ReasonAction {
   const task = item.tasks?.[0];
   const parts = [typeName(item)];
   if (item.gate && !isDesignReview(item)) parts.push(`gate ${item.gate}`);
-  if (task) parts.push(`${task.key} ${task.title}`);
+  const own = ownerCheckTask(item);
+  if (task) parts.push(own ? task.key : `${task.key} ${task.title}`);
   else if (item.run_id) parts.push(`from run ${shortRun(item.run_id)}`);
   const base = {
     verb,
-    title: `${verb}: ${item.title}`,
+    send: SENDS[key] ?? verb,
+    title: `${verb}: ${own ?? item.title}`,
     subtitle: parts.join(' · '),
     danger: key === 'reject' || key === 'failed',
     attach: item.type === 'owner_task' || isDesignReview(item),

@@ -16,10 +16,11 @@ import { api, ApiError, conflictVersion, errorMessage } from '../lib/api.js';
 import { readSecrets } from '../lib/secrets.js';
 import { ChoiceButton } from '../ui/ChoiceButton.js';
 import { allowedIds, CHOOSE_PROJECTS, choiceOf, noneChosen, ProjectsField } from '../ui/ProjectsField.js';
-import { LOGIN_HELP, SetupTokenLogin } from './AccountAddLogin.js';
+import { LOGIN_HELP, LoginNeedsNode, SetupTokenLogin } from './AccountAddLogin.js';
 import { CopyRow, DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { useNodeList } from './NodesPage.js';
+import { useHasReadyNode } from './NoReadyNode.js';
 import { ErrorLine } from '../ui/kit.js';
 import { fromIntegrationTest } from '../ui/connectionTest.js';
 import { TestConnection, useConnectionTest } from '../ui/TestConnection.js';
@@ -39,6 +40,9 @@ export type Method = 'claude-login' | 'claude-token' | 'anthropic-key' | 'codex-
 
 export const DEFAULT_METHOD: Method = 'claude-login';
 
+/** "Log in here" is recommended while it can be used: not when no node is ready to run it (VM-2818). */
+const recommended = (label: string, hasNode: boolean | null) => (hasNode === false ? label : `${label} (recommended)`);
+
 /** The wizard's methods in display order (Claude first: "Log in here" is recommended and the default). */
 export const METHODS: Record<
   Method,
@@ -56,7 +60,7 @@ export const METHODS: Record<
   'claude-login': {
     provider: 'claude',
     kind: 'subscription',
-    title: 'Claude subscription — Log in here (recommended)',
+    title: 'Claude subscription — Log in here',
     heading: 'Claude subscription',
     hint: 'A node runs claude setup-token; you sign in in a new tab and paste the code it shows.',
   },
@@ -199,6 +203,7 @@ export function AddAccountDialog({
   const [device, setDevice] = useState<{ account: Account; node: Node } | null>(null);
   const m = METHODS[method];
   const nodes = useNodeList();
+  const hasNode = useHasReadyNode();
   const ready = (nodes.data ?? []).filter((n) => n.status === 'ready');
   const node = ready.find((n) => n.id === nodeId) ?? ready[0];
   const secrets = useQuery({
@@ -283,7 +288,11 @@ export function AddAccountDialog({
         <ul className="grid grid-cols-2 gap-2 max-md:grid-cols-1" aria-label="Sign-in methods">
           {(Object.keys(METHODS) as Method[]).map((k) => (
             <li key={k} className={k === DEFAULT_METHOD ? 'col-span-2 max-md:col-span-1' : undefined}>
-              <ChoiceButton title={METHODS[k].title} hint={METHODS[k].hint} onClick={() => chooseMethod(k)} />
+              <ChoiceButton
+                title={k === DEFAULT_METHOD ? recommended(METHODS[k].title, hasNode) : METHODS[k].title}
+                hint={METHODS[k].hint}
+                onClick={() => chooseMethod(k)}
+              />
             </li>
           ))}
           {onOther ? (
@@ -547,12 +556,18 @@ export function accountError(err: unknown): string {
 /**
  * Re-login of a vault account (task 527): paste a fresh token/key; the master replaces the secret's value and sets the
  * account back to ok. Claude subscriptions can instead "Log in here" (task 545, the default): the token from a node's
- * `claude setup-token` replaces the credential the same way. Then the same optional test.
+ * `claude setup-token` replaces the credential the same way. Without a ready node it opens on the paste (VM-2818). Then
+ * the same optional test.
  */
 export function CredentialDialog({ account, onClose }: { account: Account; onClose: () => void }) {
   const qc = useQueryClient();
   const modes = reloginModes(account);
-  const [mode, setMode] = useState<ReloginMode>(modes[0]!);
+  const hasNode = useHasReadyNode();
+  // Decided once the nodes are known, then the owner's: a node that goes away must not take a started login with it.
+  const [picked, setMode] = useState<ReloginMode | null>(null);
+  if (picked === null && hasNode !== null) setMode(hasNode ? modes[0]! : 'paste');
+  const mode = picked ?? modes[0]!;
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [value, setValue] = useState('');
   const [done, setDone] = useState<Account | null>(null);
   // Changed meanwhile (VM-2571): the next Save goes to the account as it is now.
@@ -590,7 +605,10 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
             <Button kind="primary" disabled={!value.trim() || save.isPending} onClick={() => submit()}>
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>
-          ) : null}
+          ) : (
+            // The login's Start goes here (a portal from SetupTokenLogin).
+            <span ref={setActionSlot} className="contents" />
+          )}
         </>
       }
     >
@@ -601,20 +619,21 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
             value={mode}
             options={modes}
             onChange={setMode}
-            labels={{ login: 'Log in here (recommended)', paste: 'Paste a setup token' }}
+            labels={{ login: recommended('Log in here', hasNode), paste: 'Paste a setup token' }}
           />
         </div>
       ) : null}
       {mode === 'login' ? (
         <div className="flex min-w-0 flex-col gap-3">
           <p className="text-[12px] text-tx2">{LOGIN_HELP}</p>
-          <SetupTokenLogin target={{ account: account.id }} onDone={setDone} onFallback={() => setMode('paste')} />
+          <SetupTokenLogin target={{ account: account.id }} onDone={setDone} actionSlot={actionSlot} />
           <p className="text-[12px] text-tx3">
             {`Replaces the value of ${account.secret ?? 'its vault secret'}; the account is back to ok.`}
           </p>
         </div>
       ) : (
         <form className="flex flex-col gap-3" onSubmit={submit}>
+          {claude && hasNode === false ? <LoginNeedsNode /> : null}
           {claude ? (
             <div className="flex flex-col gap-1.5 text-[12px] text-tx2">
               <span>Create a fresh token with Claude Code and paste it below:</span>

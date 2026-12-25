@@ -103,7 +103,7 @@ describe('last delivery per channel (VM-2188)', () => {
   });
 });
 
-describe('other notification keys (VM-360)', () => {
+describe('reports and alerts: the keys no card edits (VM-360)', () => {
   it('lists only what no card and no Schedule block edits: the digest inbox item and the watchdog (VM-1736)', () => {
     const leaves = (o: object, at: string): string[] =>
       Object.entries(o).flatMap(([k, v]) =>

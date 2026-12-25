@@ -446,14 +446,14 @@ describe('global settings (task 326)', () => {
       expect(html).not.toContain(`data-setting="${key}"`);
     // Each group shown links to its full section; groups without a Basic control are left out, one line leads there.
     expect(html).toContain('href="/settings?advanced=1&amp;group=limits"');
-    expect(html).toContain('aria-label="All Notifications settings"');
+    expect(html).toContain('aria-label="All Limits, accounts and budget settings"');
     expect(html).toContain('data-testid="settings-more-groups"');
     expect(html).not.toContain('aria-label="Interface"');
-    // The notification table is the Notifications control (VM-1734).
-    expect(html).toContain('What notifies, where');
-    // Its row is the key's one element (no generic row beside it), so `?setting=` links land on it.
-    expect(html.split('data-setting="notifications.routes.run_failed"')).toHaveLength(2);
-    expect(html).toMatch(/<tr data-setting="notifications\.routes\.run_failed"/);
+    // The notifications are one line with a link; the table is in their own section only (VM-2804).
+    expect(html).not.toContain('What notifies, where');
+    expect(html).toContain('data-testid="notifications-line"');
+    expect(html).toContain('href="/settings/notifications"');
+    expect(html).not.toContain('data-setting="notifications.routes.run_failed"');
     // The Schedule block (VM-1736): the timezone row says the zone of every time once (VM-2814).
     expect(html).toContain('Times of day');
     expect(html).not.toContain('Times in Europe/Lisbon');
@@ -478,8 +478,9 @@ describe('global settings (task 326)', () => {
     expect(adv).toContain('change on Accounts →');
     expect(adv).not.toContain('aria-label="Move claude-main up"');
     expect(adv).not.toContain('limits.account_order');
-    expect(adv).toContain('What notifies, where');
-    expect(adv.split('data-setting="notifications.routes.run_failed"')).toHaveLength(2);
+    expect(adv).not.toContain('What notifies, where');
+    expect(adv).toContain('data-testid="notifications-line"');
+    expect(adv).not.toContain('data-setting="notifications.routes.run_failed"');
     expect(adv).not.toContain('All settings ›');
     expect(adv).toContain('stall.cooldown_minutes');
     expect(adv).toMatch(/role="radio" aria-checked="true"[^>]*>Advanced</);
