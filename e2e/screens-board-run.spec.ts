@@ -2103,9 +2103,9 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.reload();
       await settle(page);
       const panel = page.getByRole('region', { name: 'Lanes' });
-      const toggle = panel.getByRole('button', { name: /^Lanes: 5 open/ });
+      const toggle = panel.getByRole('button', { name: /^Lanes 5 of 5/ });
       const viewport = page.viewportSize()!;
-      // Collapsed to one "Lanes: 5 open" chip by default at every width (VM-1441); the first card on the first screen.
+      // Collapsed to one "Lanes 5 of 5" chip by default at every width (VM-1441); the first card on the first screen.
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(panel.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
       const card = page.locator('article [data-task-key]').filter({ visible: true }).first();
@@ -2113,7 +2113,6 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       expect((await card.boundingBox())!.y, 'first card on the first screen').toBeLessThan(viewport.height - 60);
       await check(page, w, info, 'vm481-lanes-collapsed-default');
       await toggle.click();
-      await expect(panel).toContainText('5 of 5');
       // Open: one compact item per lane, the strip at most ~120 px with the header; the toolbar on the first screen.
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       const items = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem');
@@ -2158,7 +2157,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.reload();
       await settle(page);
       await expect(
-        page.getByRole('region', { name: 'Lanes' }).getByRole('button', { name: /^Lanes: 5 open/ }),
+        page.getByRole('region', { name: 'Lanes' }).getByRole('button', { name: /^Lanes 5 of 5/ }),
       ).toHaveAttribute('aria-expanded', 'false');
       await expect(page.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
       await check(page, w, info, 'vm481-lanes-collapsed');
@@ -2200,9 +2199,8 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.reload();
       await settle(page);
       const panel = page.getByRole('region', { name: 'Lanes' });
-      // Collapsed by default (VM-1441): the chip's dot says a lane is paused and stuck.
-      await expect(panel.getByLabel('1 paused, stuck')).toHaveCount(1);
-      await panel.getByRole('button', { name: /^Lanes: \d+ open/ }).click();
+      // Collapsed by default (VM-1441): the chip says a lane is stuck.
+      await panel.getByRole('button', { name: /^Lanes \d.* · 1 stuck/ }).click();
       const item = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem').filter({ hasText: 'paused' });
       await expect(item).toContainText('paused (stuck): merge conflict:');
       await expect(item.getByRole('link', { name: key! })).toHaveAttribute('href', new RegExp(`board\\?task=${key}$`));
@@ -2312,7 +2310,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
   );
   await step(
     page,
-    'board lanes: an expanded lane collapses on an outside click; the counter opens the Lanes tab with every lane setting (VM-1014)',
+    'board lanes: an expanded lane collapses on an outside click; the panel links the Lanes view with every lane setting (VM-1014)',
     async () => {
       type L = {
         version: number;
@@ -2348,8 +2346,8 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await expect(details).toBeHidden();
       await check(page, w, info, 'vm1014-lane-collapsed');
 
-      // The counter opens Board › Lanes, with every lane setting (VM-1440).
-      await panel.getByRole('link', { name: /lanes in use/ }).click();
+      // The panel's link opens Board › Lanes, with every lane setting (VM-1440).
+      await panel.getByRole('link', { name: 'Open the Lanes view' }).click();
       await expect(page).toHaveURL(/\/projects\/sync-music\/board\?view=lanes$/);
       const tab = page.getByRole('region', { name: 'Lane controls' });
       await expect(tab.getByTestId('lanes-limit')).toContainText('lanes in use');
@@ -2385,16 +2383,16 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
           })
           .toEqual([`${before.name} renamed`, 'docs/lane-a.md', 'claude-haiku-5-5']);
         await expect(a.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-        // Order settings: policy and wait-for-merge, then unordered and ordered again.
+        // Order settings: policy and wait-for-merge, then by priority and in order again.
         const order = a.getByRole('region', { name: 'Lane A task order' });
         const policy = before.order_policy === 'stop' ? 'skip' : 'stop';
         await order.getByRole('combobox', { name: 'When the first task is held' }).selectOption(policy);
         await expect.poll(async () => (await now()).order_policy).toBe(policy);
         await order.getByRole('checkbox', { name: 'wait for merge' }).click(); // controlled: flips once the master answers
         await expect.poll(async () => (await now()).wait_for_merge).toBe(!before.wait_for_merge);
-        await order.getByRole('button', { name: 'Unordered' }).click();
+        await order.getByRole('radio', { name: 'By priority' }).click();
         await expect.poll(async () => (await now()).ordered).toBe(false);
-        await order.getByRole('button', { name: 'Run in this order' }).click();
+        await order.getByRole('radio', { name: 'In this order' }).click();
         await expect.poll(async () => (await now()).ordered).toBe(true);
         // Close lane… asks first; Cancel keeps it open.
         await a.getByRole('button', { name: 'Close lane…' }).click();

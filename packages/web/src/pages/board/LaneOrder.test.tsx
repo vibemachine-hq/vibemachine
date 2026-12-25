@@ -69,7 +69,7 @@ describe('LaneOrder', () => {
   it('an ordered lane: numbered list, next marked, drag handles and moves only for its explicit list', () => {
     const html = render(lane());
     expect(html).toContain('aria-label="Lane A task order"');
-    expect(html).toContain('strict: runs take the first unfinished task');
+    expect(html).toContain('Runs take the first unfinished task of the list.');
     expect(html).toContain('data-drop-zone="lane-order-A"');
     expect(html.match(/data-drag-item=/g)).toHaveLength(4);
     expect(html).toContain('aria-label="Move SH-3 up"');
@@ -79,19 +79,21 @@ describe('LaneOrder', () => {
     expect(html).toMatch(/>1\.</);
     expect(html).toMatch(/>SH-3<\/a>.*>next</);
     expect(html).toContain('<option value="stop" selected="">stop (wait)</option>');
-    expect(html).toContain('Unordered');
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>In this order</);
+    expect(html).toMatch(/role="radio" aria-checked="false"[^>]*>By priority</);
     expect(html).toContain('<option value="SH-9">SH-9 Free task</option>');
     expect(html).toContain('<option value="start">first</option>');
   });
 
-  it('an unordered lane: by priority, no drag, a switch to run in this order', () => {
+  it('an unordered lane: by priority, no drag, no order settings', () => {
     const html = render(lane({ ordered: false }), []);
-    expect(html).toContain('by priority');
-    expect(html).toContain('Run in this order');
+    expect(html).toContain('Runs take the ready task with the highest priority.');
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>By priority</);
     expect(html).not.toContain('data-drag-item');
     expect(html).not.toContain('>next<');
     expect(html).not.toMatch(/>1\.</);
     expect(html).not.toContain('Add a task');
+    expect(html).not.toContain('When the first task is held');
     expect(html).toContain('aria-label="Remove SH-3 from the lane"');
   });
 });

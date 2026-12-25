@@ -104,7 +104,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `Button` | primary (orange, one per view), secondary, danger (outlined red), icon-only (needs aria-label) |
 | `SplitButton` | "Run now ▾" → auto/dev/test/merge (one click each; VM-1841: research and design are task types of dev runs, no mode) + "Start a run…" (task VM-956: the start dialog below without a task — Mode select, a Task select filtered to the mode: review tasks for test, merge tasks for merge, every other ready task — research and design too — for dev, "Any" = the agent picks) |
 | `Card` | s1 + 1 px border; selected = orange or tx3 border |
-| `TaskCard` | key (mono), priority P0–P3 (red/orange/tx2/tx3), source tag (owner/controller/agent/test/project:X), title, optional flag pill (blocked/waiting/rejected/owner review), meta line (run, node, attempts) |
+| `TaskCard` | key (mono), priority P0–P3 (red/orange/tx2/tx3), title, optional flag pill (blocked/waiting/rejected/owner review; in Review `merged 1a2b3c4` once merged), meta line (run, node, attempts, source: controller/agent/test/project:X, only when it is not the owner; VM-2751) |
 | `TaskDrawer` | 380 px right drawer (VM-1017: desktop resizes it by dragging the left edge — a `separator`, arrow keys ±16 px, Home or double-click = 380 px — between 320 px and the window minus 240 px, at most 1200 px, the width remembered per browser; the header's ↗ "Open in a separate window" opens the standalone task page `/projects/<slug>/tasks/<KEY>`: the same content in a 960 px card under the Board tab with "← Board" and Edit, deep-linkable). **One order at every width and on the task page** (VM-2755, the phone drawer's of VM-1630): key + status, title, a row of chips with the facts that say something (priority, type, size other than M, lane, milestone, attempts above 0, cost, flags), one action row, description, acceptance, handoff (mono block), notes, assumptions, then 48 px rows that open in place: All fields, Runs, Commits, Inbox, Attachments, Dependencies, Subtasks. **All fields** leaves out values that are only the default; Run profile and Model override keep an Edit link. **Action row** (the phone drawer has its sticky bar instead): Start a run… in the accent, Mark done (and Reject in review; Reopen for a done or cancelled task), then ⋯ with every other status move, Pause after this…, Undo my last change… (VM-2826: a preview of what it puts back, or who wrote since), Cancel task… (asks which task it duplicates, optional, and a note) and Delete task… in red; Verify asks "No browser check needed" with a reason in expert mode; a cancelled duplicate and its original link to each other under the title; a waiting follow-up says there "Waits until SH-1 is merged", with a link to what it waits for and who gets it then (VM-2827); the menu opens to the left where it would leave the panel, Escape closes only it. A set pause point shows below the row with Remove. The panel itself has no focus frame. **Start a run** (task VM-499, VM-956: a primary "▶ Start a run…" for a ready task — or one in review, which gets a test run — opening a small confirm dialog with the master's preview of that start: a Mode select (VM-956: auto, dev, test, merge, research, design; on a task preselected from it — "Design (from the task)" — and sent as `mode` only when changed) with the preview's mode pill + why, `provider · model · effort` (+ the model policy's reason when not the mode profile), Node select "Auto (<node>)" + the ready nodes (VM-956: each with its free memory for runs and "<mode> not allowed"; below it one line per node with the modes it takes and its memory — free of allocatable for runs, host RAM used), Lane badge + name or main stream; refusals in red in place; when only the allocatable requests are short, the owner gets a "Start anyway (overcommit)" checkbox (= `--force`) with a yellow line beside it naming the node and what is short, for that choice only (VM-2758); Model and Lane are left out until the preview knows them; on success a green "Dev run started. Open the run" note under the button. A task a run holds shows a bordered "Run on it" link (mode, status, the model where it fits) in its place; done/verified/cancelled and backlog/blocked/waiting tasks show nothing; a paused or archived project shows the button disabled with the reason beside it. The same entry sits in a "Run" section of the card ⋮ menu below "Move to" and in a ⋮ on List rows). **Attachments** (task VM-148: image thumbnails 3 per row opening the `Lightbox`, file chips with size and download, a remove button on the task's own files; a dashed paste/drop box with the file and photo pickers and "Attach n"; artifacts runs linked to the task listed below it per run). The board card shows a paperclip + count in its meta line when the task has attachments |
 | `Lightbox` | full-size image viewer: near-opaque terminal-surface overlay, name + `2 / 5` + download + close on top, image fitted, ‹ › buttons and ←/→ keys, Esc or a backdrop click closes (Esc never reaches the drawer below) |
 | `InboxCard` | type pill (urgent red / approval orange / question blue / proposal yellow / blocked orange / limit red), blocking pill, project, age, title, meta. Expanded: context block, **option buttons** (letter + label + hint; the recommended option, else the default, has the orange border and the closed card's ★ Recommended; a default that is another option a grey "default", in simple mode "if no answer"; a lone option has no letter and no heading), one note field with one help line, Discuss, Dismiss, the rest of the help behind "How answering works" in both modes, the thread once it has a message (VM-2759). In the list (VM-2760) a task's only item is one card whose first line is the task (key, title, status); the task row starts with the second item and has no count or age (a closed one shows its count). A closed digest or report is title and Open. After an answer Undo is in the card; the floating box shows only while the card is out of view, or for a bulk batch. Type chips show only with items or when chosen, the "Showing" line leaves the status out. Phones: the project is a sticky heading, stale items are cleared in the Filter and sort sheet |
@@ -195,7 +195,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `SummaryStrip` | s2 box above a chat: "Where we left off" label + summary of the last session |
 | `LaneBadge` | micro caps badge "lane A" in the lane colour (blue, teal; lanes C, D: a deeper tone of the same hues with an outlined badge; gray = main stream only) |
 | `LaneCard` | 3 px top border in lane colour, badge, name, live run pill, owned-path chips (`PathChip`, mono outlined), justification, Close lane |
-| `LaneLimit` | "n of max lanes in use" (accent pill in the board's chip row, plain text on Board › Lanes) |
+| `LaneLimit` | "n of max lanes in use" as plain grey text on Board › Lanes; on the board part of the lanes chip "Lanes 3 of 8" (VM-2751). Never the accent colour for the limit itself |
 | `CommandBlock` | dark terminal-surface code block with a Copy button in the corner |
 | `JoinProgress` | checklist rows (✓ green / ● blue running / ○ pending) with timestamps; nested per-tool progress bars |
 | `AccountNodeMatrix` | accounts × nodes; cell = state pill + meta line + optional action (Re-login), accent tint while logging in |
@@ -248,9 +248,9 @@ No emoji in UI.
   the milestone, cycle (VM-1647: "Cycle 14", `?cycle=14`, shown once a task belongs to a work cycle), source, mode,
   type and label selects and the chips "Blocked / waiting ·N" and "Cancelled", Clear
   filters), the task count, **View** (board settings) popover, + Task; the search keeps at least 180 px (VM-2746): below
-  1280 px the count goes, below 900 px Filters and View are icon buttons, then the row wraps; under it one chip row: the lanes as one "Lanes: N open
-  ▾" chip (below), the active filters as removable `FilterChips` ("Milestone: M5 ×", Clear filters) and the "N of M
-  lanes in use" limit. Phones: a full-width view switch, then search (count inside) with icon buttons Filters,
+  1280 px the count goes, below 900 px Filters and View are icon buttons, then the row wraps; under it one chip row: the lanes as one "Lanes 3 of 8
+  ▾" chip while a lane is open (below) and the active filters as removable `FilterChips` ("Milestone: M5 ×", Clear
+  filters); with neither there is no row. Phones: a full-width view switch, then search (count inside) with icon buttons Filters,
   Board, +; the column switch replaces the column headers; the first card at ~440 px with the scheduler banner.
   Earlier: the filter selects on a second row (behind a Filters toggle on phones). Drawer open on SM-312. Kanban since
   task 535 (supersedes the artboard's seven columns with horizontal scroll):
@@ -260,7 +260,7 @@ No emoji in UI.
     owner** — `waiting` on an open inbox item, e.g. a `wait-owner` "Owner check" — go below the working cards under a
     yellow "Waiting for you ·N" divider, task VM-339) · **Review** (verified
     cards stay here with a green `verified` badge; VM-1647: every review card says whether its work reached the merge
-    branch — green `merged 1a2b3c4` (newest repo merge, `+N` more repos) or gray `not merged yet`) · **Done** (the last 7 days by done time, VM-1441: "Done in the last 7 days · 41 of
+    branch — green `merged 1a2b3c4` (newest repo merge, `+N` more repos); before the merge no mark, VM-2751) · **Done** (the last 7 days by done time, VM-1441: "Done in the last 7 days · 41 of
     1263 · Show all 1263" / "Show the last 7 days"; earlier the latest 10). Cancelled appears as a last column only with the Cancelled chip. The **Classic** set (Board settings) shows
     one column per status — backlog, ready, in progress, review, verified, done, blocked, waiting.
   - **Waiting for you** (task VM-339): a card waiting for the owner has a yellow tint and left border (`--yellow`
@@ -274,7 +274,7 @@ No emoji in UI.
     own (max height = viewport − header/toolbar) under a sticky 40 px header (colour dot, name, count, "N ready" on To
     do, collapse `«`). A collapsed column is a 44 px strip (expand `»`, dot, count, vertical name) and still accepts
     drops. Board settings: Columns Simple/Classic, Cards Comfortable/Compact (compact = one-line title, flags inline, no
-    source tag or meta line), "Expand N collapsed columns". Column set, density and collapsed columns are remembered
+    meta line), "Expand N collapsed columns". Column set, density and collapsed columns are remembered
     per browser (localStorage `vm-board`).
   - **Phone** (≤ 767 px): one column at a time; a segmented switcher (40 px, label + count per column) above it opens
     the first column with cards by default; collapse is off.
@@ -872,12 +872,16 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
   icon button, and the order tag and run profile stand on a second row; wider, they are cut before the name.
   **Settings** opens the **LaneDrawer**
   (`?lane_settings=<key>`; 420 px side drawer at 1280, a full-screen sheet on phones; ✕ or Escape closes it) with
-  every setting of the old Lanes tab: name, preferred model and node, owned paths (Save / Discard), the paused line,
-  the task order (Ordered / Unordered, policy, wait for merge, drag, add/remove), why it is independent, Close lane….
-- **Board with lanes** (`Lanes`): `LaneLimit` chip "2 of 2 lanes in use" with Change max lanes… and
-  + Lane (off at the limit, with the reason as its tooltip); the **Lanes panel** (VM-481, VM-1441): one "Lanes: N open ▾" chip in the
-  board's chip row, with a yellow/red (paused/stuck) and a blue (running) dot, that opens the panel; it starts collapsed
-  at every width, the choice is remembered per browser (`vm-lanes-panel`). Open: Change max lanes… and + Lane, then a
+  every setting of the lane (VM-2752): the title "Lane A · <name>" with the state and progress beside it, the paused
+  line, section "Lane" (name, preferred model and node, owned paths, ending in Save / Discard), section "Order" (saved
+  at once: "In this order | By priority", for an order what happens when the first task is held and wait for merge, then
+  the tasks with the title on a line of its own, drag, add/remove), why it is independent, and at the very end Close
+  lane… as a red button.
+- **Board with lanes** (`Lanes`): the **Lanes panel** (VM-481, VM-1441, VM-2751): while a lane is open, one grey "Lanes
+  3 of 8 · 1 stuck, 1 running ▾" chip in the board's chip row (orange only while a lane is stuck; the states in words,
+  no dots) that opens the panel; no lane open = no chip, + Lane lives in Board › Lanes. It starts collapsed
+  at every width, the choice is remembered per browser (`vm-lanes-panel`). Open: Open the Lanes view, Change max dev
+  runs…, then a
   wrapping strip of compact `LaneItem`s (lane-colour left border,
   badge + name as the expand button, state: "paused: <reason>" with its task key as a link to the merge task, the live
   run "dev · running 9 min" as a link, idle or open, progress n/m in mono); a click shows one lane's `LaneDetails` in

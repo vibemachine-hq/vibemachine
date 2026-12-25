@@ -10,6 +10,7 @@ import {
   LANES_PANEL_KEY,
   LaneBadge,
   LaneDetails,
+  lanesChipText,
   MAIN_STREAM_COLOR,
   laneColor,
   lanesKey,
@@ -143,18 +144,29 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toMatch(/role="radio"[^>]*>Lanes</);
   });
 
-  it('lanes allowed but none open: the limit chip, + Lane and a hint', () => {
-    const html = render('/projects/shop/board', { max: 2, open: true });
-    expect(html).toContain('0 of 2');
-    expect(html).toContain('lanes in use');
-    expect(html).toContain('+ Lane</button>');
-    expect(html).toContain('the project works in one stream');
-    expect(html).toContain('href="/projects/shop/settings?setting=workflow.max_dev_runs"');
+  it('no lane open: no lanes row, whatever the limit (VM-2751); the Lanes view opens the first one', () => {
+    const html = render('/projects/shop/board', { max: 8, open: true });
+    expect(html).not.toContain('aria-label="Lanes"');
+    expect(html).not.toContain('+ Lane');
+    expect(html).not.toContain('of 8');
   });
 
-  it('lanes off with a lane still open (dev_runs lowered to 1, VM-1259): no + Lane, the chip says lanes off', () => {
+  it('the chip in words: lanes of the limit, stuck, paused and running ones (VM-2751)', () => {
+    const paused = { paused: { reason: 'merge conflict', task_id: null, at: now } };
+    const open = { paused: null };
+    const text = (l: object[], max: number | null | undefined, running: number) =>
+      lanesChipText(l as LaneView[], max, running);
+    expect(text([open, open, open], 8, 0)).toBe('Lanes 3 of 8');
+    expect(text([{ ...paused, stuck: 'its run was lost' }, open], 8, 1)).toBe('Lanes 2 of 8 · 1 stuck, 1 running');
+    expect(text([paused, open], 2, 0)).toBe('Lanes 2 of 2 · 1 paused');
+    // Off or not read: no limit is named.
+    expect(text([open], 1, 0)).toBe('Lanes 1');
+    expect(text([open], null, 0)).toBe('Lanes 1');
+  });
+
+  it('lanes off with a lane still open (dev_runs lowered to 1, VM-1259): the chip names no limit', () => {
     const html = render('/projects/shop/board', { lanes: [lanes[0]!], max: 1, open: true });
-    expect(html).toContain('1 open · lanes off');
+    expect(html).toContain('>Lanes 1<');
     expect(html).not.toContain('1 of 1');
     expect(html).not.toContain('+ Lane');
     expect(html).toContain('Change max dev runs…');
@@ -168,8 +180,9 @@ describe('lanes on the board (task 476)', () => {
       open: true,
     });
     expect(html).toContain('2 of 2');
-    // At the limit + Lane is off and its tooltip says why (VM-2750).
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="All 2 lanes are in use[^"]*"[^>]*>\+ Lane</);
+    // + Lane lives in the Lanes view (VM-2751).
+    expect(html).not.toContain('+ Lane');
+    expect(html).toMatch(/href="\/projects\/shop\/board\?view=lanes"[^>]*>Open the Lanes view</);
     // The panel is open (the stored choice) with its chip; one item per lane.
     expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-controls="lanes-panel-body"/);
     expect(html).toContain('aria-label="Open lanes"');
@@ -188,14 +201,15 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('>Lanes<');
   });
 
-  it('collapsed by default (VM-1441): one "Lanes: N open" chip in the filter chip row, no lane list', () => {
+  it('collapsed by default (VM-1441): one "Lanes N of M" chip in the filter chip row, no lane list', () => {
     const html = render('/projects/shop/board?milestone=nope', { lanes, max: 2 });
-    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-controls="lanes-panel-body"[^>]*>Lanes: 2 open/);
+    expect(html).toMatch(
+      /<button[^>]*aria-expanded="false"[^>]*aria-controls="lanes-panel-body"[^>]*>Lanes 2 of 2 · 1 paused</,
+    );
     expect(html).not.toContain('aria-label="Open lanes"');
     expect(html).not.toContain('+ Lane');
     // The board's active filters share the row.
     expect(html).toContain('aria-label="Remove filter Milestone: ?"');
-    expect(html).toContain('2 of 2');
   });
 
   it('lane details: owned paths, why, the paused reason linking its merge task, its tasks link, Close lane… (VM-481)', () => {
@@ -275,6 +289,8 @@ describe('lanes on the board (task 476)', () => {
     expect(pausedText(stuck)).toBe('paused: merge conflict: SH-9 · stuck: its run was lost (SH-9 in review)');
     const html = render('/projects/shop/board', { lanes: [lanes[0]!, stuck], max: 2, runs: [], open: true });
     expect(html).toContain('(stuck)');
+    // Orange only while a lane is stuck (VM-2751).
+    expect(html).toMatch(/border-ac text-ac[^>]*>Lanes 2 of 2 · 1 stuck</);
     expect(html).toContain('title="paused: merge conflict: SH-9 · stuck: its run was lost (SH-9 in review)"');
     // Not stuck: no stuck text.
     expect(render('/projects/shop/board', { lanes, max: 2, runs: [] })).not.toContain('stuck');
