@@ -1,6 +1,6 @@
 /**
- * Projects list (task 62, DESIGN §5 `Projects` / `ProjectsPhone`): counters, status chips, sort, a table on desktop
- * (name + priority, status, current task, milestone progress, last run, tokens today) and cards on phones; the
+ * Projects list (task 62, DESIGN §5 `Projects` / `ProjectsPhone`): status chips, sort, a table on desktop
+ * (name + priority, current task, milestone progress, last run, tokens today, actions) and cards on phones; the
  * New project dialog shares the guided setup's new or existing repository form, provider choice and templates.
  */
 import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useDiscardGuard } from './DiscardGuard.js';
 import { Link, useNavigate } from 'react-router';
 import { api, ApiError, errorField, errorMessage } from '../lib/api.js';
-import { ago, plural, tokens } from '../ui/format.js';
+import { ago, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, LoadError, ModePill, Note, StatusPill } from '../ui/kit.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
 import {
@@ -24,7 +24,10 @@ import {
   useTrash,
 } from '../ui/projects.js';
 import { usePins } from '../ui/pins.js';
+import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
+import { Sheet, SHEET_ROW } from '../ui/Sheet.js';
 import { useKitMode } from '../ui/simple.js';
+import { useMenuPlacement } from '../ui/useMenuPlacement.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
 import { loadMilestones } from './milestones/model.js';
@@ -75,44 +78,40 @@ export function visibleProjects(
   return [...shown].sort((a, b) => pin(a) - pin(b) || order(a, b));
 }
 
-/** The line above the chips: the total is the All chip's, so archived projects are named apart (VM-2526). */
-export function projectsSummary(list: readonly Project[]): string {
-  const n = (s: Project['status']) => list.filter((p) => p.status === s).length;
-  const archived = n('archived');
-  return [
-    plural(list.length - archived, 'project'),
-    `${n('active')} active`,
-    `${n('paused')} paused`,
-    ...(archived > 0 ? [`${archived} archived`] : []),
-  ].join(' · ');
-}
-
-/** The list's columns: expert mode has six; simple mode (VM-2204) four, plus Milestone when a project has one. */
-export type ProjectColumn = 'project' | 'status' | 'task' | 'milestone' | 'run' | 'today';
+/**
+ * The list's columns: expert mode has six; simple mode (VM-2204) four, plus Milestone when a project has one. The
+ * status has no column: only a project that is not active says so, beside its key (VM-2753).
+ */
+export type ProjectColumn = 'project' | 'task' | 'milestone' | 'run' | 'today' | 'menu';
 export function projectColumns(simple: boolean, anyMilestone: boolean): ProjectColumn[] {
-  if (!simple) return ['project', 'status', 'task', 'milestone', 'run', 'today'];
-  return anyMilestone ? ['project', 'status', 'task', 'milestone', 'run'] : ['project', 'status', 'task', 'run'];
+  if (!simple) return ['project', 'task', 'milestone', 'run', 'today', 'menu'];
+  return anyMilestone ? ['project', 'task', 'milestone', 'run', 'menu'] : ['project', 'task', 'run', 'menu'];
 }
 
 /** The desktop grid of a column set (static class names, so Tailwind sees them; phones stack the row). */
 export function projectGrid(columns: readonly ProjectColumn[]): string {
+  // Last run has the room for mode, result and age on one line (VM-2753).
   if (columns.includes('today')) {
-    return 'grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.1fr)_64px]';
+    return 'grid-cols-[minmax(0,1.95fr)_minmax(0,1.85fr)_minmax(0,1.5fr)_minmax(0,1.95fr)_56px_32px]';
   }
   return columns.includes('milestone')
-    ? 'grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.1fr)]'
-    : 'grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1.1fr)]';
+    ? 'grid-cols-[minmax(0,1.8fr)_minmax(0,2.1fr)_minmax(0,1.5fr)_minmax(0,1.5fr)_32px]'
+    : 'grid-cols-[minmax(0,1.9fr)_minmax(0,2.4fr)_minmax(0,1.4fr)_32px]';
 }
 
-/** The status chips shown: every one in expert mode; in simple mode (VM-2204) only those with a project, and the active one. */
-export function shownFilters(
-  simple: boolean,
-  active: ProjectFilter,
-  count: (f: ProjectFilter) => number | undefined,
-): ProjectFilter[] {
-  if (!simple) return [...PROJECT_FILTERS];
+/** The status chips shown: All, the chosen one and those with a project (VM-2204, in both modes since VM-2753). */
+export function shownFilters(active: ProjectFilter, count: (f: ProjectFilter) => number | undefined): ProjectFilter[] {
   return PROJECT_FILTERS.filter((f) => f === 'all' || f === active || (count(f) ?? 0) > 0);
 }
+
+/** What an empty list says under each chip (VM-2753); the trash has its own list. */
+const EMPTY_FILTER: Record<Exclude<ProjectFilter, 'trash'>, { title: string; hint: string }> = {
+  all: { title: 'All projects are archived', hint: 'They are under Archived.' },
+  active: { title: 'No active projects', hint: 'Paused and done projects are under All.' },
+  paused: { title: 'No paused projects', hint: 'Projects you pause appear here.' },
+  done: { title: 'No done projects', hint: 'Projects marked as done appear here.' },
+  archived: { title: 'No archived projects', hint: 'Projects you archive appear here.' },
+};
 
 /** A project's milestones (the list rows and simple mode's column choice share the query). */
 export const milestonesQuery = (projectId: string) => ({
@@ -217,43 +216,40 @@ export function ProjectsPage() {
 
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
-      <header className="flex flex-wrap items-center gap-3">
-        <p className="min-w-0 flex-1 text-[13px] text-tx2" data-testid="projects-summary">
-          {projects.data ? projectsSummary(all) : projects.error ? 'Could not load the projects' : 'Loading projects…'}
-        </p>
-        <NewMenu onPick={setCreating} />
-      </header>
       <div className="flex flex-wrap items-center gap-1.5">
-        {shownFilters(simple, filter, count).map((f) => (
+        {shownFilters(filter, count).map((f) => (
           <Chip key={f} active={filter === f} onClick={() => set('status', f === 'all' ? null : f)} count={count(f)}>
             {f === 'all' ? 'All' : f[0]!.toUpperCase() + f.slice(1)}
           </Chip>
         ))}
-        {simple && !sorting && sort === 'priority' ? (
-          <button
-            type="button"
-            aria-expanded={false}
-            onClick={() => setSorting(true)}
-            className="ml-auto inline-flex h-8 items-center gap-1 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-md:h-11"
-          >
-            Sort
-          </button>
-        ) : (
-          <label className="ml-auto flex items-center gap-1.5 text-[12px] text-tx2">
-            Sort
-            <select
-              value={sort}
-              onChange={(e) => set('sort', e.target.value === 'priority' ? null : e.target.value)}
-              className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11"
+        <div className="ml-auto flex items-center gap-3">
+          {simple && !sorting && sort === 'priority' ? (
+            <button
+              type="button"
+              aria-expanded={false}
+              onClick={() => setSorting(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-md:h-11"
             >
-              {Object.entries(PROJECT_SORTS).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+              Sort
+            </button>
+          ) : (
+            <label className="flex items-center gap-1.5 text-[12px] text-tx2">
+              Sort
+              <select
+                value={sort}
+                onChange={(e) => set('sort', e.target.value === 'priority' ? null : e.target.value)}
+                className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11"
+              >
+                {Object.entries(PROJECT_SORTS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <NewMenu onPick={setCreating} />
+        </div>
       </div>
       {filter === 'trash' ? (
         <TrashList />
@@ -267,9 +263,11 @@ export function ProjectsPage() {
       ) : projects.isPending ? (
         <Note>Loading…</Note>
       ) : list.length === 0 ? (
-        <EmptyState title={all.length === 0 ? 'No projects yet' : 'No project matches'}>
-          {all.length === 0 ? 'Create one with New, or describe it to the Controller.' : 'Try another status.'}
-        </EmptyState>
+        all.length === 0 && filter === 'all' ? (
+          <EmptyState title="No projects yet">Create one with New, or describe it to the Controller.</EmptyState>
+        ) : (
+          <EmptyState title={EMPTY_FILTER[filter].title}>{EMPTY_FILTER[filter].hint}</EmptyState>
+        )
       ) : (
         <Card>
           <div
@@ -277,11 +275,12 @@ export function ProjectsPage() {
             className={`grid ${grid} gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden`}
           >
             <span>Project</span>
-            <span>Status</span>
             <span>Current task</span>
             {columns.includes('milestone') ? <span>Milestone</span> : null}
             <span>Last run</span>
             {columns.includes('today') ? <span className="text-right">Today</span> : null}
+            {/* The menu's column has no name; the cell keeps header and rows on the same tracks. */}
+            <span />
           </div>
           <ul className="divide-y divide-bd">
             {list.map((p) => (
@@ -346,7 +345,7 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
     </button>
   );
   return (
-    <div ref={box} className="relative ml-auto">
+    <div ref={box} className="relative">
       <button
         type="button"
         aria-haspopup="menu"
@@ -391,9 +390,19 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
 
 type RowRead = Pick<UseQueryResult, 'data' | 'error'>;
 
-/** In place of a value whose read has no answer (VM-2738): '…' while it is out, a dash with the reason once it failed. */
-function Unread({ q }: { q: RowRead }) {
-  if (!q.error) return <>…</>;
+/** In place of a value whose read has no answer (VM-2738): a grey bar while it is out, a dash with the reason once it failed. */
+function Unread({ q, bar = 'w-20' }: { q: RowRead; bar?: string }) {
+  if (!q.error) {
+    return (
+      <span data-testid="unread">
+        <span
+          aria-hidden="true"
+          className={`inline-block h-3 max-w-full animate-pulse rounded bg-s3 align-middle ${bar}`}
+        />
+        <span className="sr-only">Loading…</span>
+      </span>
+    );
+  }
   const why = `Could not load: ${errorMessage(q.error)}`;
   return (
     <span title={why}>
@@ -460,13 +469,10 @@ function ProjectRow({
               {project.key_prefix} · P{project.priority}
             </span>
           )}
+          {project.status === 'active' ? null : <StatusPill status={project.status} />}
           <KindPill kind={project.kind} />
           <DormantPill project={project} />
         </div>
-      </div>
-      <div className="flex items-center gap-1 max-lg:justify-self-end">
-        <StatusPill status={project.status} />
-        <RowMenu project={project} pinned={pinned} onTogglePin={onTogglePin} />
       </div>
       <div className="line-clamp-2 min-w-0 text-tx2 [overflow-wrap:anywhere] max-lg:col-span-2">
         {task.data ? (
@@ -479,7 +485,9 @@ function ProjectRow({
             {task.data.title}
           </>
         ) : (
-          <span className="text-tx3">{task.data === undefined ? <Unread q={task} /> : 'no task in progress'}</span>
+          <span className="text-tx3">
+            {task.data === undefined ? <Unread q={task} bar="w-40" /> : 'no task in progress'}
+          </span>
         )}
       </div>
       {columns.includes('milestone') ? (
@@ -496,44 +504,60 @@ function ProjectRow({
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             {simple ? null : <ModePill mode={lastRun.mode} />}
             <StatusPill status={lastRun.status} />
-            <span className="whitespace-nowrap lg:basis-full">
+            <span className="whitespace-nowrap">
               {ago(lastRun.ended_at ?? lastRun.started_at ?? lastRun.created_at)}
             </span>
           </div>
         ) : runs.data === undefined ? (
-          <Unread q={runs} />
+          <Unread q={runs} bar="w-32" />
         ) : (
           'no runs yet'
         )}
       </div>
       {columns.includes('today') ? (
         <div className="text-right font-mono text-[12px] text-tx2 max-lg:text-start">
-          {stats.data === undefined ? <Unread q={stats} /> : tokens(today)}
+          {stats.data === undefined ? <Unread q={stats} bar="w-9" /> : tokens(today)}
           <span className="text-tx3 lg:hidden"> tok today</span>
         </div>
       ) : null}
+      {/* At the row's right end; below lg in the corner beside the name. */}
+      <div className="justify-self-end max-lg:col-start-2 max-lg:row-start-1 max-lg:self-start">
+        <RowMenu project={project} pinned={pinned} onTogglePin={onTogglePin} />
+      </div>
     </li>
   );
 }
 
-/** The row's "⋯" menu (task 539): Pin / Unpin, Resume / Unarchive / Reopen (VM-2099), Open board, Settings. */
+/** The row's "⋯" menu (task 539): Pin / Unpin, Resume / Unarchive / Reopen (VM-2099), Open board, Settings; a bottom sheet on phones. */
 function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: boolean; onTogglePin: () => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const phone = useMediaQuery(PHONE_QUERY);
+  // The phone's sheet has its own focus, Escape, Back and outside click.
+  const listed = open && !phone;
+  const { button, menu, style } = useMenuPlacement(listed);
+  const placed = listed && style.visibility !== 'hidden';
   useEffect(() => {
-    if (!open) return;
-    box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    // A hidden entry takes no focus: only once the menu has its place.
+    if (placed) menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+  }, [placed, menu]);
+  useEffect(() => {
+    if (!listed) return;
     const close = (e: MouseEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      button.current?.focus();
+    };
     document.addEventListener('mousedown', close);
     document.addEventListener('keydown', esc);
     return () => {
       document.removeEventListener('mousedown', close);
       document.removeEventListener('keydown', esc);
     };
-  }, [open]);
-  useBackCloses(open, () => setOpen(false));
+  }, [listed, button]);
+  useBackCloses(listed, () => setOpen(false));
   const qc = useQueryClient();
   const reactivate = project.kind === 'workshop' ? null : reactivateLabel(project.status);
   const resume = useMutation({
@@ -548,11 +572,27 @@ function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: b
     { label: 'Open board', run: () => void navigate(`${href}/board`) },
     { label: 'Settings', run: () => void navigate(`${href}/settings`) },
   ];
+  const entries = (className: string, role?: 'menuitem') =>
+    items.map((it) => (
+      <button
+        key={it.label}
+        type="button"
+        role={role}
+        onClick={() => {
+          setOpen(false);
+          it.run();
+        }}
+        className={className}
+      >
+        {it.label}
+      </button>
+    ));
   return (
     <div ref={box} className="relative shrink-0" data-row-stop="">
       <button
+        ref={button}
         type="button"
-        aria-haspopup="menu"
+        aria-haspopup={phone ? 'dialog' : 'menu'}
         aria-expanded={open}
         aria-label={`${project.name} actions`}
         onClick={() => setOpen((o) => !o)}
@@ -560,24 +600,24 @@ function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: b
       >
         <MoreHorizontal size={16} aria-hidden="true" />
       </button>
-      {open && (
-        <div role="menu" className="absolute right-0 z-30 mt-1 w-44 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
-          {items.map((it) => (
-            <button
-              key={it.label}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                it.run();
-              }}
-              className="flex h-9 w-full items-center px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
-            >
-              {it.label}
-            </button>
-          ))}
+      {listed ? (
+        <div
+          ref={menu}
+          role="menu"
+          style={style}
+          className="z-30 w-44 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
+        >
+          {entries(
+            'flex h-9 w-full items-center px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none',
+            'menuitem',
+          )}
         </div>
-      )}
+      ) : null}
+      {open && phone ? (
+        <Sheet title={project.name} label={`${project.name} actions`} onClose={() => setOpen(false)}>
+          {entries(SHEET_ROW)}
+        </Sheet>
+      ) : null}
       {resume.isError && !open ? (
         <p
           role="alert"

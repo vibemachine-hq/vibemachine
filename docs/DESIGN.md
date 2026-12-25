@@ -328,8 +328,9 @@ below Usage (VM-2740; in More on phones), opening one page with the three as tab
 `/activity/history`. The old `/jobs` and `/history` links redirect to their tab with their query and hash; the command
 palette still jumps to Activity, Jobs and History by name.
 
-- **Projects** (`Projects`): counters line, Import archive + New project; status chips + sort; table (name + prio/repos,
-  status, current task, milestone bar, last run, next mode pill, tokens today, template tag). **New project dialog**
+- **Projects** (`Projects`): one row with the status chips (All, the chosen one and those with a project), sort and New; table
+  (name + key · prio, the status only when it is not active; current task, milestone bar, last run with mode, result and
+  age on one line, tokens today, the ⋯ menu at the right end, a bottom sheet on phones; VM-2753). **New project dialog**
   (Tweak `dialog`): name field with live slug ("folder and repos are created automatically · rename any time"),
   optional `TemplatePicker` (generic, node-ts, python-uv, rust, android, docs-only, then the owner's custom templates;
   tiles, a select on phones; task VM-776, VM-2747), hint to describe it to the
@@ -634,7 +635,7 @@ palette still jumps to Activity, Jobs and History by name.
 - Skeletons for loading; errors inline with retry.
 - A failed read has one look (VM-2738): `LoadError` / `QueryLoadError`, "Could not load the nodes: <reason> Retry", inside
   the card it belongs to. When all reads of a page failed, `PageReads` says it once at the top instead of once per card.
-  A value whose read has no answer is `…` while loading and a dash with the reason in its title after an error, never
+  A value whose read has no answer is `…` (in the Projects table a grey bar, VM-2753) while loading and a dash with the reason in its title after an error, never
   "none" or 0.
 
 ## Palette rule (owner 2026-11-24)

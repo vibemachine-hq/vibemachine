@@ -195,7 +195,8 @@ test(
       // One task done today: pace 1/14 per day (the milestone's own), 5 left → about 70 days, a range of dates.
       const row = page.getByRole('region', { name: 'Milestones' }).locator('article').first();
       await expect(row.getByTestId('milestone-status-line')).toContainText('pace 0.07/day');
-      await expect(row.getByTestId('milestone-eta')).toHaveText(/^≈ \w{3} \d{1,2}/);
+      // "≈ 3–20 Mar", "≈ 29 Jan 2027 – May 2027" or "≈ Jun 2027 – …" (VM-2538), depending on today.
+      await expect(row.getByTestId('milestone-eta')).toHaveText(/^≈ (\d{1,2}(–\d{1,2})? )?[A-Z][a-z]{2}/);
       await shot(page, info, 'milestones1023-forecast');
 
       await sortAndGraph();

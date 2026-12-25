@@ -1393,7 +1393,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
             await expect(rows.first()).toBeVisible();
             const list = await shown();
             const taskCells = await rows.evaluateAll((els) =>
-              els.map((e) => (e.children[2] as HTMLElement | undefined)?.innerText ?? ''),
+              els.map((e) => (e.children[1] as HTMLElement | undefined)?.innerText ?? ''),
             );
             const chips = main.locator('button[aria-pressed]');
             const sortSelect = main.getByRole('combobox');
@@ -1407,18 +1407,8 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
               if (wide) {
                 expect(headers).not.toContain('TODAY');
                 // Milestone only when a project has one; then no "no milestone" filler either way.
-                expect(headers.filter((h) => h !== 'MILESTONE')).toEqual([
-                  'PROJECT',
-                  'STATUS',
-                  'CURRENT TASK',
-                  'LAST RUN',
-                ]);
+                expect(headers.filter((h) => h !== 'MILESTONE')).toEqual(['PROJECT', 'CURRENT TASK', 'LAST RUN', '']);
                 if (!headers.includes('MILESTONE')) expect(list).not.toContain('no milestone');
-              }
-              // Zero-count chips stay away (All and the chosen one excepted).
-              for (const c of await chips.allInnerTexts()) {
-                if (/^All/.test(c)) continue;
-                expect(Number(/(\d+)\s*$/.exec(c)?.[1] ?? '0'), `simple chip "${c}"`).toBeGreaterThan(0);
               }
               // Sort is one click away.
               await expect(sortSelect).toHaveCount(0);
@@ -1430,12 +1420,14 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
                 taskCells.some((t) => /^[A-Z][A-Z0-9]*-\d+\s/.test(t)),
                 'expert Projects: task key',
               ).toBe(true);
-              if (wide)
-                expect(headers).toEqual(['PROJECT', 'STATUS', 'CURRENT TASK', 'MILESTONE', 'LAST RUN', 'TODAY']);
+              if (wide) expect(headers).toEqual(['PROJECT', 'CURRENT TASK', 'MILESTONE', 'LAST RUN', 'TODAY', '']);
               else expect(list).toMatch(/tok today/);
-              for (const name of ['Paused', 'Done', 'Archived', 'Trash'])
-                await expect(chips.filter({ hasText: name })).toHaveCount(1);
               await expect(sortSelect).toBeVisible();
+            }
+            // Zero-count chips stay away in both modes (All and the chosen one excepted, VM-2753).
+            for (const c of await chips.allInnerTexts()) {
+              if (/^All/.test(c)) continue;
+              expect(Number(/(\d+)\s*$/.exec(c)?.[1] ?? '0'), `${mode} chip "${c}"`).toBeGreaterThan(0);
             }
             if (wide) {
               // The header and the rows share one grid: as many tracks as header cells, the cells in their columns.
