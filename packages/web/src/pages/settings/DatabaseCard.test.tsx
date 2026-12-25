@@ -1,4 +1,4 @@
-// Settings › About › Database (task VM-1137): formatting, chart paths and scale, and the card with tiles, tables,
+// Settings › Diagnostics › Database statistics (task VM-1137): formatting, chart paths and scale, and the card with tiles, tables,
 // unbounded tables with their setting link, slow statements, timing off.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { DbStats, DbStatsSample } from '@vibem/shared';
@@ -126,8 +126,8 @@ function render(data?: DbStats) {
   if (data) qc.setQueryData(dbStatsKey('24h'), data);
   return renderToString(
     <QueryClientProvider client={qc}>
-      <StaticRouter location="/settings/about">
-        <DatabaseCard />
+      <StaticRouter location="/settings/diagnostics">
+        <DatabaseCard startOpen />
       </StaticRouter>
     </QueryClientProvider>,
   );
@@ -181,6 +181,16 @@ describe('DatabaseCard (VM-1137)', () => {
     expect(html).toContain('140 distinct statements');
     expect(html).toContain('&quot;status&quot; in (?…)');
     expect(html).toContain('>Reset<');
+  });
+
+  it('the scale label stands above the plot, not on its line (VM-2790)', () => {
+    const html = render(STATS);
+    const chart = html.slice(
+      html.indexOf('aria-label="Database size history"'),
+      html.indexOf('aria-label="WAL (highest)'),
+    );
+    expect(chart.indexOf('>55 MB<')).toBeGreaterThan(0);
+    expect(chart.indexOf('>55 MB<')).toBeLessThan(chart.indexOf('role="img"'));
   });
 
   it('table names wrap (never cut); on phones Growth sits under the name, from md in its column (VM-1254)', () => {

@@ -2591,7 +2591,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Database growth alert (MiB per day)',
       description:
         "An inbox item opens when the master's database file grows faster than this over the last 24 hours (Settings " +
-        '→ About → Database shows what grows). Master-wide. Empty = off.',
+        '→ Diagnostics → Database statistics shows what grows). Master-wide. Empty = off.',
       control: num(1),
       effect: 'immediate',
       unit: 'MiB/day',

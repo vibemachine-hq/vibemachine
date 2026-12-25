@@ -831,10 +831,13 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
 - **Settings → Security** (`Security`): change-password card (current / new / confirm, rule hint, "other sessions are
   signed out"), active sessions table (device, IP, last activity, expires, Sign out; "this device" pill; CLI tokens
   point to API tokens) with **Sign out all others**; Danger zone (see section above) and the global `DangerBanner`.
-- **Settings → About** (`About`): product header (logo, version, MIT, update state, Copy diagnostics); key/value grid
-  with Copy buttons (version, commit, build time UTC + owner timezone, image digest, node protocol range, uptime, data
+- **Settings → About** (`About`): product header (logo, version, MIT, update state linking to Updates, Copy diagnostics);
+  key/value grid with Copy buttons (version, build and commit in one line with one Copy, build time UTC + owner timezone, image digest, node protocol range, uptime, data
   dir size); nodes table (version, protocol, runtimes, uptime, update-available pill + Update); licence card with
-  LICENSE / THIRD_PARTY.md links and licence counts.
+  LICENSE / THIRD_PARTY.md links and licence counts. No figures of the master's memory or database here (VM-2790).
+- **Settings → Diagnostics**: self-test report, then in expert mode only database maintenance and two cards that are one
+  line until opened (`FoldCard`): Database statistics and Master memory (VM-2790); the master log last. A chart's scale
+  label stands on a line above the plot, never inside it.
 - **Settings → Secrets** (`Secrets`): vault info strip (one sentence: encrypted, never shown again, back up `master.key`) with export, import and, when there are some, "Delete N unused secrets…" (VM-2836)
   with Export / Import; table (whole name in mono with a scope pill under it only for project (blue) and system (gray)
   secrets, used by, updated, Rename / Replace / Delete), stacked rows while the card is under 768 px wide (VM-2782); **Add
