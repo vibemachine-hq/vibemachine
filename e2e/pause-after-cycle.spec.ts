@@ -66,11 +66,17 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
       await shot(page, info, 'vm945-pause-menu');
 
       await menu.getByRole('menuitem', { name: /Pause after cycle/ }).click();
+      // Expert mode asks what happens to fixes (VM-2846).
+      const ask = page.getByRole('dialog', { name: 'Pause after cycle' });
+      await ask.getByRole('radio', { name: /Fix it before the pause/ }).check();
+      await ask.getByRole('button', { name: 'Pause after cycle' }).click();
+      await expect(ask).toHaveCount(0);
       // The header keeps one status line (VM-2756): the draining line with Cancel opens on a click.
       await openProjectStatus(page);
       const line = page.getByTestId('draining');
       await expect(line).toContainText('Draining');
       await expect(line).toContainText(`${task.key} in review, waits for a test run`);
+      await expect(line).toContainText('fixes of this cycle’s tasks');
       await expect(head).toContainText('draining');
       await shot(page, info, 'vm945-draining');
 
@@ -89,6 +95,7 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
       await post(page, `/tasks/${task.key}/verify`);
       await head.getByRole('button', { name: 'Pause' }).click();
       await page.getByRole('menuitem', { name: /Pause after cycle/ }).click();
+      await ask.getByRole('button', { name: 'Pause after cycle' }).click();
       await expect(head.getByRole('button', { name: 'Resume' })).toBeVisible();
       await expect(head).toContainText('paused');
       await shot(page, info, 'vm945-paused-at-once');

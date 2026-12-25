@@ -5,10 +5,19 @@
  */
 import { chatHref } from '../chats/ChatsPage.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Project, Run, Runbook, RunbookInput, RunbookTrigger, Schedule } from '@vibem/shared';
-import { TEXT_LIMITS } from '@vibem/shared';
+import type {
+  Node,
+  Project,
+  Run,
+  Runbook,
+  RunbookInput,
+  RunbookTrigger,
+  Schedule,
+  ServiceReservation,
+} from '@vibem/shared';
+import { isTestNode, TEXT_LIMITS } from '@vibem/shared';
 import { BookOpen, Play, Plus, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { REOPEN_WAY, saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
@@ -20,6 +29,11 @@ import { Button, Dialog, Segmented } from '../controls.js';
 import { AREA, INPUT } from '../../ui/fields.js';
 import { FormMessage } from '../../ui/FormMessage.js';
 import { useFormProblems, type FormProblem } from '../../ui/formProblems.js';
+import { useNodesQuery } from '../../ui/nodeDown.js';
+import { useKitMode } from '../../ui/simple.js';
+import { useMe } from '../../auth/AuthGate.js';
+import { nodeOption, useReadyNodes } from '../board/StartRun.js';
+import { NOT_ALLOWED } from '../settings/CheckAction.js';
 
 /**
  * One schedule on a runbook card: the cron in words, prefixed with the schedule's name when another schedule of the
@@ -165,10 +179,13 @@ function RunbookRow({
     mutationFn: () => api.ops.deleteRunbook({ params: { id: rb.id } }),
     onSuccess: done,
   });
+  const expert = useKitMode() !== 'simple';
+  const reserved = expert ? reservationText(rb.requires.resources) : null;
   const needs = [...rb.requires.tools, ...rb.requires.devices];
   const details = [
     rb.inputs.length ? `Inputs ${inputsText(rb.inputs)}` : null,
     needs.length ? `Needs ${needs.join(', ')}` : null,
+    reserved ? `Reserves ${reserved}` : null,
     rb.expected_result ? `Expect ${rb.expected_result}` : null,
   ].filter(Boolean);
   const trigger = [
@@ -257,7 +274,10 @@ export function RunbookLastRun({ project, runbook: rb }: { project: Project; run
   );
 }
 
-/** Run now: asks for the inputs when the runbook has any, then opens the chat it started. */
+/**
+ * Run now: asks for the inputs when the runbook has any, in expert mode also for the node (VM-2846), then opens the
+ * chat it started.
+ */
 export function RunbookRunNow({
   project,
   runbook: rb,
@@ -274,12 +294,10 @@ export function RunbookRunNow({
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [running, setRunning] = useState(false);
+  const expert = useKitMode() !== 'simple';
   const run = useMutation({
-    mutationFn: async (inputs: Record<string, string>) =>
-      (await api.ops.runRunbook({
-        params: { id: rb.id },
-        body: Object.keys(inputs).length ? { inputs } : {},
-      })) as Run,
+    mutationFn: async ({ inputs, node }: { inputs: Record<string, string>; node: string }) =>
+      (await api.ops.runRunbook({ params: { id: rb.id }, body: runbookRunBody(inputs, node) })) as Run,
     onSuccess: (r) => {
       onError?.(null);
       void qc.invalidateQueries({ queryKey: runbooksKey(project.id) });
@@ -290,7 +308,7 @@ export function RunbookRunNow({
   });
   const start = () => {
     onError?.(null);
-    return rb.inputs.length ? setRunning(true) : run.mutate({});
+    return rb.inputs.length || expert ? setRunning(true) : run.mutate({ inputs: {}, node: '' });
   };
   return (
     <>
@@ -319,7 +337,7 @@ export function RunbookRunNow({
           runbook={rb}
           pending={run.isPending}
           error={run.error}
-          onRun={(inputs) => run.mutate(inputs)}
+          onRun={(inputs, node) => run.mutate({ inputs, node })}
           onClose={() => {
             run.reset();
             setRunning(false);
@@ -357,7 +375,12 @@ export function RunbookPolicy({ project, runbook: rb }: { project: Project; runb
   );
 }
 
-function RunDialog({
+/** `POST /runbooks/:id/run`: what was left out is the master's choice. */
+export function runbookRunBody(inputs: Record<string, string>, node: string) {
+  return { ...(Object.keys(inputs).length ? { inputs } : {}), ...(node ? { node } : {}) };
+}
+
+export function RunDialog({
   runbook: rb,
   pending,
   error,
@@ -367,10 +390,14 @@ function RunDialog({
   runbook: Runbook;
   pending: boolean;
   error: unknown;
-  onRun: (inputs: Record<string, string>) => void;
+  onRun: (inputs: Record<string, string>, node: string) => void;
   onClose: () => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
+  const [node, setNode] = useState('');
+  const expert = useKitMode() !== 'simple';
+  const nodes = useReadyNodes(expert);
+  const refused = useRunbookRefusal();
   const missing = rb.inputs.filter((i) => i.default === undefined && !values[i.name]?.trim()).map((i) => i.name);
   const { shown, form, attempt } = useFormProblems(
     missing.length ? [{ field: missing[0]!, text: `Fill ${missing.join(', ')}.` }] : [],
@@ -388,7 +415,11 @@ function RunDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={pending} onClick={() => attempt(() => onRun(inputs))}>
+          <Button
+            kind="primary"
+            disabled={pending || refused !== null}
+            onClick={() => attempt(() => onRun(inputs, node))}
+          >
             <Play size={13} aria-hidden="true" /> Run now
           </Button>
         </>
@@ -414,6 +445,25 @@ function RunDialog({
             />
           </label>
         ))}
+        {expert ? (
+          <label className="flex flex-col gap-1">
+            Node
+            <select value={node} onChange={(e) => setNode(e.target.value)} className={INPUT}>
+              <option value="">
+                {nodes.isPending ? 'Any node (loading the list…)' : 'Any node (the master picks one with room)'}
+              </option>
+              {(nodes.data ?? []).map((n) => (
+                <option key={n.id} value={n.id}>
+                  {`${nodeOption(n, '')}${canHold(n, rb.requires.resources ?? {}) ? '' : ' · too small for what it reserves'}`}
+                </option>
+              ))}
+            </select>
+            {nodes.error && !nodes.data ? (
+              <span className="text-red">{`The nodes could not be loaded: ${errorMessage(nodes.error)}`}</span>
+            ) : null}
+          </label>
+        ) : null}
+        {refused ? <p>{refused}</p> : null}
         <p className="text-tx3">It opens a chat with the steps; you can follow and answer it there.</p>
         <FormMessage id={errId} problem={shown?.text} error={error ? errorMessage(error) : null} />
       </div>
@@ -470,7 +520,144 @@ export function runbookFormProblems(
   ].filter((p): p is FormProblem => p.text !== null);
 }
 
-function RunbookDialog({
+/** Why the reader may not change or run runbooks; null when they may (the master has the last word). */
+function useRunbookRefusal(): string | null {
+  const me = useMe().data;
+  return me && me.scope !== 'owner' ? NOT_ALLOWED : null;
+}
+
+/** The typed amounts of More options; empty = nothing reserved. */
+export type ReserveForm = { memory_mb: string; cpus: string; pids: string };
+
+const RESERVE_FIELDS = [
+  { key: 'memory_mb', label: 'Memory, MB', placeholder: '6144', max: 1_048_576, whole: true },
+  { key: 'cpus', label: 'CPUs', placeholder: '2', max: 1024, whole: false },
+  { key: 'pids', label: 'Processes', placeholder: '4096', max: 1_048_576, whole: true },
+] as const;
+
+export const reserveForm = (r: ServiceReservation | undefined): ReserveForm => ({
+  memory_mb: r?.memory_mb ? String(r.memory_mb) : '',
+  cpus: r?.cpus ? String(r.cpus) : '',
+  pids: r?.pids ? String(r.pids) : '',
+});
+
+/** The first amount the master would refuse. */
+export function reserveProblem(form: ReserveForm): { field: string; text: string } | null {
+  for (const f of RESERVE_FIELDS) {
+    const text = form[f.key].trim();
+    const ok = (f.whole ? /^\d+$/ : /^\d+(\.\d+)?$/).test(text) && Number(text) <= f.max;
+    if (text && !ok) {
+      return { field: f.key, text: `${f.label}: a ${f.whole ? 'whole number' : 'number'} from 0 to ${f.max}.` };
+    }
+  }
+  return null;
+}
+
+/** What the form reserves; null = nothing. */
+export function reservationOf(form: ReserveForm): ServiceReservation | null {
+  const out: ServiceReservation = {};
+  for (const { key } of RESERVE_FIELDS) if (Number(form[key].trim()) > 0) out[key] = Number(form[key].trim());
+  return Object.keys(out).length ? out : null;
+}
+
+/** `6144 MB, 2 CPUs, 4096 processes`, or null when nothing is reserved. */
+export function reservationText(r: ServiceReservation | null | undefined): string | null {
+  const parts = [
+    r?.memory_mb ? `${r.memory_mb} MB` : null,
+    r?.cpus ? `${r.cpus} ${r.cpus === 1 ? 'CPU' : 'CPUs'}` : null,
+    r?.pids ? `${r.pids} processes` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(', ') : null;
+}
+
+type NodeSize = Pick<Node, 'name'> & { effective_resources?: Pick<Node['effective_resources'], 'allocatable'> };
+
+/** Whether the node could hold all of it when empty; an amount the node did not report is no refusal. */
+export function canHold(n: NodeSize, r: ServiceReservation): boolean {
+  const has = n.effective_resources?.allocatable;
+  return RESERVE_FIELDS.every(({ key }) => (r[key] ?? 0) <= (has?.[key] ?? Infinity));
+}
+
+/** The warning when no node could hold the reservation even when empty; null when one can or none is known. */
+export function reservationWarning(
+  r: ServiceReservation | null,
+  nodes: readonly NodeSize[] | undefined,
+): string | null {
+  if (!r || !nodes?.length || nodes.some((n) => canHold(n, r))) return null;
+  const sizes = nodes.slice(0, 4).map((n) => {
+    const has = n.effective_resources!.allocatable;
+    const asked = Object.fromEntries(RESERVE_FIELDS.filter((f) => r[f.key]).map((f) => [f.key, has[f.key] ?? 0]));
+    return `${n.name} has ${reservationText(asked) ?? 'none of it'}`;
+  });
+  const more = nodes.length > 4 ? `; ${nodes.length - 4} more are too small too` : '';
+  return `No node can hold this, so the runbook would not start: ${sizes.join('; ')}${more}.`;
+}
+
+/** Runbook dialog › More options (VM-2846, expert mode): what the test services its run starts need. */
+export function ReserveFields({
+  value,
+  onChange,
+  problem,
+  errId,
+  initiallyOpen = false,
+}: {
+  value: ReserveForm;
+  onChange: (v: ReserveForm) => void;
+  /** The field shown as wrong: the fold opens with it. */
+  problem: string | null;
+  errId: string;
+  initiallyOpen?: boolean;
+}): ReactNode {
+  const [open, setOpen] = useState(initiallyOpen);
+  const nodes = useNodesQuery();
+  const warning = reserveProblem(value)
+    ? null
+    : reservationWarning(
+        reservationOf(value),
+        nodes.data?.filter((n) => !isTestNode(n)),
+      );
+  return (
+    <details className="group" open={open || problem !== null} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="inline-flex min-h-8 cursor-pointer items-center gap-1 text-tx2 hover:text-tx max-md:min-h-11">
+        <span aria-hidden className="inline-block transition-transform group-open:rotate-90">
+          ›
+        </span>
+        More options
+      </summary>
+      <fieldset className="mt-1 flex min-w-0 flex-col gap-2">
+        <legend className="mb-1">
+          Reserve for the test services it starts, on top of the run itself (empty = none)
+        </legend>
+        <div className="grid min-w-0 grid-cols-3 gap-2 max-md:grid-cols-1">
+          {RESERVE_FIELDS.map((f) => (
+            <label key={f.key} className="flex min-w-0 flex-col gap-1">
+              {f.label}
+              <input
+                value={value[f.key]}
+                data-field={f.key}
+                inputMode={f.whole ? 'numeric' : 'decimal'}
+                {...(problem === f.key ? { 'aria-invalid': true, 'aria-describedby': errId } : {})}
+                onChange={(e) => onChange({ ...value, [f.key]: e.target.value })}
+                placeholder={f.placeholder}
+                className={INPUT}
+              />
+            </label>
+          ))}
+        </div>
+        {warning ? (
+          <p role="status" className="break-words text-yellow">
+            {warning}
+          </p>
+        ) : null}
+        {nodes.error && !nodes.data && reservationOf(value) ? (
+          <p className="text-tx3">The nodes could not be loaded, so it is not checked whether one can hold this.</p>
+        ) : null}
+      </fieldset>
+    </details>
+  );
+}
+
+export function RunbookDialog({
   project,
   runbook,
   onClose,
@@ -493,7 +680,15 @@ function RunbookDialog({
   const [needs, setNeeds] = useState(runbook?.requires.tools.join(', ') ?? '');
   const [expect, setExpect] = useState(runbook?.expected_result ?? '');
   const [device, setDevice] = useState(runbook?.trigger?.device ?? '');
-  const { shown, form, attempt } = useFormProblems(runbookFormProblems(name, steps, rows, device));
+  // Simple mode does not show the reservation: it is left out of the save, so the stored one stays.
+  const expert = useKitMode() !== 'simple';
+  const refused = useRunbookRefusal();
+  const [reserve, setReserve] = useState(() => reserveForm(runbook?.requires.resources));
+  const reserveWrong = expert ? reserveProblem(reserve) : null;
+  const { shown, form, attempt } = useFormProblems([
+    ...runbookFormProblems(name, steps, rows, device),
+    ...(reserveWrong ? [reserveWrong] : []),
+  ]);
   const errId = `${useId()}-err`;
   const bad = (field: string) => (shown?.field === field ? { 'aria-invalid': true, 'aria-describedby': errId } : {});
   const base = useBaseVersion(runbook?.version, true);
@@ -513,6 +708,7 @@ function RunbookDialog({
             .map((t) => t.trim())
             .filter(Boolean),
           devices: runbook?.requires.devices ?? [],
+          ...(expert ? { resources: reservationOf(reserve) } : {}),
         },
         expected_result: expect.trim(),
         ...(device.trim()
@@ -544,7 +740,11 @@ function RunbookDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={save.isPending} onClick={() => attempt(() => save.mutate())}>
+          <Button
+            kind="primary"
+            disabled={save.isPending || refused !== null}
+            onClick={() => attempt(() => save.mutate())}
+          >
             {runbook ? 'Save' : 'Add runbook'}
           </Button>
         </>
@@ -660,6 +860,16 @@ function RunbookDialog({
             className={INPUT}
           />
         </label>
+        {expert ? (
+          <ReserveFields
+            value={reserve}
+            onChange={setReserve}
+            problem={RESERVE_FIELDS.find((f) => f.key === shown?.field)?.key ?? null}
+            errId={errId}
+            initiallyOpen={reservationOf(reserve) !== null}
+          />
+        ) : null}
+        {refused ? <p>{refused}</p> : null}
         {runbook?.requires.devices.length ? (
           <p className="text-tx3">
             Devices: <Pill tone="teal">{runbook.requires.devices.join(', ')}</Pill>

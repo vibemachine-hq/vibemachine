@@ -9,7 +9,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageReads } from '../ui/PageReads.js';
 import type { Automation, HistoryEntry, HistoryUndoResult, Pipeline, Skill, Task } from '@vibem/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
@@ -34,6 +34,10 @@ import { UndoTaskDialog } from './board/TaskDialogs.js';
 import { loadMilestones } from './milestones/model.js';
 import { Button, Dialog } from './controls.js';
 import { BAR_INPUT } from '../ui/fields.js';
+import { useFormProblems, type FormProblem } from '../ui/formProblems.js';
+import { useKitMode } from '../ui/simple.js';
+import { useMe } from '../auth/AuthGate.js';
+import { NOT_ALLOWED } from './settings/CheckAction.js';
 
 export type HistoryKind = 'config' | 'project' | 'task' | 'milestone' | 'skill' | 'pipeline';
 
@@ -154,9 +158,29 @@ export const UNDO_RANGES = [
   { id: '7d', label: 'Last 7 days', minutes: 10_080 },
 ] as const;
 type UndoRange = (typeof UNDO_RANGES)[number]['id'];
-const sinceOf = (range: UndoRange) =>
-  new Date(Date.now() - UNDO_RANGES.find((r) => r.id === range)!.minutes * 60_000).toISOString();
-export const undoActorsKey = (range: UndoRange) => ['history', 'actors', range] as const;
+/** `from`: a start of its own (expert mode, VM-2846); the times are `datetime-local` values, local time. */
+export type UndoSpan = { range: UndoRange | 'from'; from: string; until: string };
+
+/** The span as the API takes it, in UTC; the presets count back from now. */
+export function undoTimes({ range, from, until }: UndoSpan, now = Date.now()): { since: string; until?: string } {
+  const preset = UNDO_RANGES.find((r) => r.id === range);
+  const since = preset ? new Date(now - preset.minutes * 60_000) : new Date(from);
+  return { since: since.toISOString(), ...(until ? { until: new Date(until).toISOString() } : {}) };
+}
+
+/** What is wrong with the span, by field. */
+export function undoSpanProblems(span: UndoSpan, now = Date.now()): FormProblem[] {
+  if (span.range === 'from') {
+    if (!span.from) return [{ field: 'from', text: 'Pick the start of the range.' }];
+    if (new Date(span.from).getTime() > now) return [{ field: 'from', text: 'From is in the future.' }];
+  }
+  if (!span.until) return [];
+  if (new Date(span.until).getTime() > now) return [{ field: 'until', text: 'Until is in the future.' }];
+  const { since, until } = undoTimes(span, now);
+  return until! <= since ? [{ field: 'until', text: 'Until must be after the start of the range.' }] : [];
+}
+
+export const undoActorsKey = (span: UndoSpan) => ['history', 'actors', span.range, span.from, span.until] as const;
 
 /** The actors to choose from (VM-2645): everyone with a change in the range, the owner and the present choice. */
 export function undoActors(changed: readonly { actor: string }[], chosen: string): string[] {
@@ -708,35 +732,44 @@ export function UndoTarget({ entity, id, label }: { entity: string; id: string; 
 
 const ACTION_TONE: Record<string, Tone> = { revert: 'blue', delete: 'red', skip: 'gray' };
 
-/** An undo plan on the page: the start of its range stays the one of the preview (VM-2543). */
-export type UndoPlan = HistoryUndoResult & { since: string; changed?: boolean };
+/** An undo plan on the page: its range stays the one of the preview (VM-2543). */
+export type UndoPlan = HistoryUndoResult & { since: string; until?: string; changed?: boolean };
 
-/** Previews what `actor` changed since `since`. */
-export async function previewUndo(actor: string, since: string): Promise<UndoPlan> {
-  const res = (await api.ops.undoHistory({ body: { actor, since, dry_run: true } })) as HistoryUndoResult;
-  return { ...res, since };
+/** Previews what `actor` changed from `since` to `until` (without it: to now). */
+export async function previewUndo(actor: string, since: string, until?: string): Promise<UndoPlan> {
+  const range = { since, ...(until ? { until } : {}) };
+  const res = (await api.ops.undoHistory({ body: { actor, ...range, dry_run: true } })) as HistoryUndoResult;
+  return { ...res, ...range };
 }
 
 /** Undoes exactly the previewed plan; when it no longer holds, nothing is undone and the new plan comes back. */
-export async function applyUndo(actor: string, { since, plan }: UndoPlan): Promise<UndoPlan> {
+export async function applyUndo(actor: string, { since, until, plan }: UndoPlan): Promise<UndoPlan> {
+  const range = { since, ...(until ? { until } : {}) };
   try {
-    const res = (await api.ops.undoHistory({ body: { actor, since, plan, dry_run: false } })) as HistoryUndoResult;
-    return { ...res, since };
+    const res = (await api.ops.undoHistory({ body: { actor, ...range, plan, dry_run: false } })) as HistoryUndoResult;
+    return { ...res, ...range };
   } catch (err) {
     const reason = err instanceof ApiError ? (err.details as { reason?: string } | undefined)?.reason : undefined;
     if (reason !== 'plan_changed') throw err;
-    return { ...(await previewUndo(actor, since)), changed: true };
+    return { ...(await previewUndo(actor, since, until)), changed: true };
   }
 }
 
-function UndoCard() {
+export function UndoCard() {
   const qc = useQueryClient();
   const [actor, setActor] = useState('owner');
-  const [range, setRange] = useState<UndoRange>('1h');
+  const [span, setSpan] = useState<UndoSpan>({ range: '1h', from: '', until: '' });
+  const expert = useKitMode() !== 'simple';
+  const me = useMe().data;
+  const refused = me && me.scope !== 'owner' ? NOT_ALLOWED : null;
+  const problems = undoSpanProblems(span);
+  const { shown, form, attempt } = useFormProblems(problems);
+  const errId = `${useId()}-err`;
   // Under ['history']: an undo or a revert refreshes it.
   const changed = useQuery({
-    queryKey: undoActorsKey(range),
-    queryFn: async () => (await api.ops.getHistoryActors({ query: { since: sinceOf(range) } })).items,
+    queryKey: undoActorsKey(span),
+    queryFn: async () => (await api.ops.getHistoryActors({ query: undoTimes(span) })).items,
+    enabled: problems.length === 0,
   });
   const actors = undoActors(changed.data ?? [], actor);
   const automations = useQuery({
@@ -749,8 +782,11 @@ function UndoCard() {
   const [plan, setPlan] = useState<UndoPlan | null>(null);
   const [confirm, setConfirm] = useState(false);
   const run = useMutation({
-    mutationFn: (previewed: UndoPlan | null) =>
-      previewed ? applyUndo(actor, previewed) : previewUndo(actor, sinceOf(range)),
+    mutationFn: (previewed: UndoPlan | null) => {
+      if (previewed) return applyUndo(actor, previewed);
+      const { since, until } = undoTimes(span);
+      return previewUndo(actor, since, until);
+    },
     onSuccess: (res) => {
       setPlan(res);
       setConfirm(false);
@@ -769,10 +805,28 @@ function UndoCard() {
     setPlan(null);
     run.reset();
   };
+  const change = (patch: Partial<UndoSpan>) => {
+    setSpan((v) => ({ ...v, ...patch }));
+    reset();
+  };
+  const timeField = (key: 'from' | 'until', label: string) => (
+    <label className="flex min-w-0 flex-col gap-1 max-md:w-full">
+      <span className="text-[12px] text-tx3">{label}</span>
+      <input
+        type="datetime-local"
+        aria-label={label}
+        data-field={key}
+        {...(shown?.field === key ? { 'aria-invalid': true, 'aria-describedby': errId } : {})}
+        className={`${field} md:w-[200px]`}
+        value={span[key]}
+        onChange={(e) => change({ [key]: e.target.value })}
+      />
+    </label>
+  );
   return (
     <Card>
       <CardHeader title="Undo by actor / time range" />
-      <div className="flex flex-wrap items-end gap-2.5 px-4 py-3">
+      <div {...form} className="flex flex-wrap items-end gap-2.5 px-4 py-3">
         <label className="flex min-w-0 flex-col gap-1 max-md:w-full">
           <span className="text-[12px] text-tx3">Actor</span>
           <select
@@ -796,10 +850,10 @@ function UndoCard() {
           <select
             aria-label="Range"
             className={`${field} md:w-[180px]`}
-            value={range}
+            value={span.range}
             onChange={(e) => {
-              setRange(e.target.value as UndoRange);
-              reset();
+              const range = e.target.value as UndoSpan['range'];
+              change({ range, ...(range === 'from' ? {} : { from: '' }) });
             }}
           >
             {UNDO_RANGES.map((r) => (
@@ -807,12 +861,27 @@ function UndoCard() {
                 {r.label}
               </option>
             ))}
+            {expert ? <option value="from">From a time…</option> : null}
           </select>
         </label>
-        <Button disabled={run.isPending} onClick={() => run.mutate(null)}>
+        {expert && span.range === 'from' ? timeField('from', 'From') : null}
+        {expert ? timeField('until', 'Until (empty = now)') : null}
+        <Button disabled={run.isPending || refused !== null} onClick={() => attempt(() => run.mutate(null))}>
           Preview
         </Button>
       </div>
+      {shown ? (
+        <ErrorLine id={errId} className="px-4 pb-3 text-[12px]">
+          {shown.text}
+        </ErrorLine>
+      ) : null}
+      {refused ? <p className="px-4 pb-3 text-[12px] text-tx2">{refused}</p> : null}
+      {span.until ? (
+        <p className="px-4 pb-3 text-[12px] text-tx3">
+          Only items changed in this range are undone. Each goes back to before its first change there, so what the same
+          actor changed on it after the range is undone too.
+        </p>
+      ) : null}
       {changed.error ? <QueryLoadError what="who changed something in this range" q={changed} /> : null}
       {run.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(run.error)}</ErrorLine> : null}
       {plan ? (

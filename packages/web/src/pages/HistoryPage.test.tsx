@@ -8,8 +8,12 @@ import { ApiError, api } from '../lib/api.js';
 import { PROJECTS_KEY, projectKey } from '../ui/projects.js';
 import { sortRows } from '../ui/sort.js';
 import { boardKey } from './board/model.js';
+import { ME_KEY } from '../auth/AuthGate.js';
+import { renderBothModes } from '../ui/renderModes.js';
+import { NOT_ALLOWED } from './settings/CheckAction.js';
 import {
   HistoryPage,
+  UndoCard,
   UndoTarget,
   VERSION_SORT_COLUMNS,
   actorLabel,
@@ -24,6 +28,8 @@ import {
   previewUndo,
   scopedItems,
   undoActors,
+  undoSpanProblems,
+  undoTimes,
   versionSummary,
   versionsKey,
 } from './HistoryPage.js';
@@ -381,5 +387,60 @@ describe('undo of a previewed plan (VM-2543)', () => {
     const other = new ApiError(409, 'conflict', 'dangerous', { reason: 'dangerous_grant' });
     spy.mockRejectedValueOnce(other);
     await expect(applyUndo('owner', old)).rejects.toBe(other);
+  });
+
+  it('keeps the end of the range from the preview to the undo and to a new plan (VM-2846)', async () => {
+    const until = '2026-12-23T11:00:00.000Z';
+    const spy = vi.spyOn(api.ops, 'undoHistory');
+    spy
+      .mockResolvedValueOnce(result('7.aa', true) as never)
+      .mockRejectedValueOnce(new ApiError(409, 'conflict', 'changed', { reason: 'plan_changed' }))
+      .mockResolvedValueOnce(result('9.bb', true) as never);
+    const plan = await applyUndo('owner', await previewUndo('owner', since, until));
+    expect(plan).toMatchObject({ plan: '9.bb', since, until, changed: true });
+    expect(spy.mock.calls.map(([a]) => a.body)).toEqual([
+      { actor: 'owner', since, until, dry_run: true },
+      { actor: 'owner', since, until, plan: '7.aa', dry_run: false },
+      { actor: 'owner', since, until, dry_run: true },
+    ]);
+  });
+});
+
+describe('range of an undo (VM-2846)', () => {
+  // Typed times are local; so is this clock.
+  const now = new Date('2026-12-23T12:00').getTime();
+  const span = (over: Partial<Parameters<typeof undoTimes>[0]> = {}) => ({
+    range: '1h' as const,
+    from: '',
+    until: '',
+    ...over,
+  });
+  const problem = (over: Partial<Parameters<typeof undoTimes>[0]>) => undoSpanProblems(span(over), now)[0]?.text;
+
+  it('a preset counts back from now; typed times go out in UTC', () => {
+    expect(undoTimes(span(), now)).toEqual({ since: new Date(now - 3_600_000).toISOString() });
+    expect(undoTimes(span({ range: 'from', from: '2026-12-20T09:00', until: '2026-12-20T10:00' }), now)).toEqual({
+      since: new Date('2026-12-20T09:00').toISOString(),
+      until: new Date('2026-12-20T10:00').toISOString(),
+    });
+  });
+
+  it('refuses a missing start, times in the future and an end before the start', () => {
+    expect(problem({})).toBeUndefined();
+    expect(problem({ until: '2026-12-23T11:30' })).toBeUndefined();
+    expect(problem({ until: '2026-12-23T10:30' })).toBe('Until must be after the start of the range.');
+    expect(problem({ until: '2026-12-23T12:30' })).toBe('Until is in the future.');
+    expect(problem({ range: 'from' })).toBe('Pick the start of the range.');
+    expect(problem({ range: 'from', from: '2026-12-24T09:00' })).toBe('From is in the future.');
+  });
+
+  it('offers Until in expert mode only, and nothing to a reader without the right', () => {
+    const card = (scope: string) => renderBothModes(<UndoCard />, { seed: (qc) => qc.setQueryData(ME_KEY, { scope }) });
+    const owner = card('owner');
+    expect(owner.expert).toContain('Until (empty = now)');
+    expect(owner.expert).toContain('From a time…');
+    expect(owner.simple).not.toContain('Until');
+    expect(owner.expert).not.toContain(NOT_ALLOWED);
+    expect(card('run').expert).toContain(NOT_ALLOWED);
   });
 });

@@ -164,7 +164,7 @@ export const runPreviewKey = (projectId: string, c: StartChoice, version = 0) =>
 const field = INPUT;
 
 /** Nodes a run can be placed on now: ready ones (placement still checks the rest and says why). */
-function useReadyNodes(enabled: boolean) {
+export function useReadyNodes(enabled: boolean) {
   return useQuery({
     queryKey: ['nodes', 'start-run'],
     queryFn: async () =>

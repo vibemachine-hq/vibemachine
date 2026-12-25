@@ -70,6 +70,7 @@ import { ComposersClosed } from '../ui/Composer.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
 import {
   DrainingLine,
+  PauseAfterCycleDialog,
   PendingPausePoints,
   pauseChoices,
   useDraining,
@@ -767,10 +768,27 @@ function ProjectHeader({
   const draining = useDraining(project.id) !== null;
   // The phone frame's status strip (VM-1626) takes the scheduler line, draining, pause points and missing secrets.
   const { inStrip, items, limited } = useProjectStatusStrip(project, { blocker, liveRuns: stats.liveRuns, draining });
+  // Expert mode asks first what happens to fixes the tests ask for (VM-2846).
+  const [askCycle, setAskCycle] = useState(false);
   const afterCycle = usePauseAfterCycle(project.id, () => {
+    setAskCycle(false);
     void client.invalidateQueries({ queryKey: projectKey(project.slug) });
   });
-  const error = latestError(pause, run, afterCycle);
+  const startAfterCycle = () => {
+    if (simple) return afterCycle.mutate(undefined);
+    afterCycle.reset();
+    setAskCycle(true);
+  };
+  const cycleDialog = askCycle ? (
+    <PauseAfterCycleDialog
+      pending={afterCycle.isPending}
+      error={afterCycle.error}
+      onPause={(fixups) => afterCycle.mutate(fixups)}
+      onClose={() => setAskCycle(false)}
+    />
+  ) : null;
+  // The open dialog shows its own refusal.
+  const error = askCycle ? latestError(pause, run) : latestError(pause, run, afterCycle);
   // A refusal belongs to the page it was given on: another tab of the project starts without it (VM-2697).
   const actionsNow = useRef([pause, run, afterCycle]);
   useEffect(() => {
@@ -818,9 +836,10 @@ function ProjectHeader({
               disabled={pause.isPending || afterCycle.isPending}
               draining={draining}
               onPause={() => pause.mutate()}
-              onAfterCycle={() => afterCycle.mutate()}
+              onAfterCycle={startAfterCycle}
             />
           )}
+          {cycleDialog}
           <RunNowButton
             // Paused stops only automatic starts (VM-939): Run now works.
             disabled={
@@ -927,7 +946,7 @@ function ProjectHeader({
                       disabled: pause.isPending || afterCycle.isPending,
                       draining,
                       onPause: () => pause.mutate(),
-                      onAfterCycle: () => afterCycle.mutate(),
+                      onAfterCycle: startAfterCycle,
                       onResume: () => pause.mutate(),
                     }
               }
@@ -971,6 +990,7 @@ function ProjectHeader({
           </div>
         </div>
         {notice}
+        {cycleDialog}
         {choose ? (
           <StartRunDialog
             project={project}
