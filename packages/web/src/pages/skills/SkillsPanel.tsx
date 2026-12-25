@@ -56,7 +56,7 @@ const FILTERS: { key: KindFilter; label: string }[] = [
 ];
 
 const area =
-  'block w-full min-w-0 resize-y rounded-none border-0 bg-s2 px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-tx outline-none focus-visible:ring-2 focus-visible:ring-ac disabled:text-tx2';
+  'block w-full min-w-0 resize-y rounded-none border-0 bg-s2 px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-tx outline-none! focus-visible:ring-2 focus-visible:ring-ac focus-visible:ring-inset disabled:text-tx2';
 
 function useSkills(project: Project | null) {
   return useQuery({
