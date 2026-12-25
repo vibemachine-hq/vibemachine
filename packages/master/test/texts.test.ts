@@ -1,7 +1,8 @@
 // Texts the master and the nodes write (inbox items, notices, config and migration notes, errors, prompts, API schemas
-// and route summaries, vibem --help) name no task of VibeMachine's own backlog: the numbers mean nothing on another
-// installation (VM-2994, VM-3037). Most of them are built from templates, so the sources' string literals are read
-// instead of the results; comments may name tasks. An example of a task key uses another prefix (`APP-12`).
+// and route summaries, vibem --help, the UI) name no task of VibeMachine's own backlog: the numbers mean nothing on
+// another installation (VM-2994, VM-3037, VM-3042). Most of them are built from templates, so the sources' string
+// literals are read instead of the results; comments may name tasks. An example of a task key uses another prefix
+// (`APP-12`).
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,13 +15,13 @@ const BACKLOG_NUMBER = /\bVM-\d+|\btasks? \d{2,}\b/;
 const MIGRATION_ID = /^VM-\d+(-[a-z]+)+$/;
 
 /** The string literals and template parts of a source that name a backlog task, as `line: text`. */
-function backlogNumbers(source: string): string[] {
-  const file = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest);
+function backlogNumbers(source: string, name = 'x.ts'): string[] {
+  const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest);
   const hits = [...source.matchAll(new RegExp(BACKLOG_NUMBER, 'g'))].map((m) => m.index);
   const found: string[] = [];
   const visit = (n: ts.Node): void => {
     if (!hits.some((i) => i >= n.pos && i < n.end)) return;
-    if (ts.isStringLiteralLike(n) || ts.isTemplateHead(n) || ts.isTemplateMiddleOrTemplateTail(n)) {
+    if (ts.isStringLiteralLike(n) || ts.isTemplateHead(n) || ts.isTemplateMiddleOrTemplateTail(n) || ts.isJsxText(n)) {
       const at = BACKLOG_NUMBER.exec(n.text);
       if (at && !MIGRATION_ID.test(n.text)) {
         const line = file.getLineAndCharacterOfPosition(n.getStart(file)).line + 1;
@@ -43,19 +44,20 @@ describe('texts written for people name no backlog task', () => {
       'const c = `log in (task 215)`;',
     ].join('\n');
     expect(backlogNumbers(source).map((f) => f.split(':')[0])).toEqual(['3', '4', '5']);
+    expect(backlogNumbers('const d = <p>Gone since VM-78.</p>;', 'x.tsx')).toHaveLength(1);
   });
 
-  it.each(['master/src', 'node/src', 'cli/src', 'shared/src/api', 'shared/src/config', 'shared/src/schemas'])(
+  it.each(['master/src', 'node/src', 'cli/src', 'shared/src', 'agent-adapters/src', 'web/src'])(
     '%s',
     (dir) => {
       const files = readdirSync(join(PACKAGES, dir), { recursive: true, encoding: 'utf8' }).filter(
-        (f) => f.endsWith('.ts') && !f.endsWith('.test.ts'),
+        (f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f),
       );
       expect(files.length).toBeGreaterThan(0);
       const found = files.flatMap((f) => {
         const source = readFileSync(join(PACKAGES, dir, f), 'utf8');
         if (!BACKLOG_NUMBER.test(source)) return [];
-        return backlogNumbers(source).map((hit) => `${dir}/${f}:${hit}`);
+        return backlogNumbers(source, f).map((hit) => `${dir}/${f}:${hit}`);
       });
       expect(found).toEqual([]);
     },

@@ -55,7 +55,7 @@ export function multipleQuestionsMessage(found: readonly string[]): string {
   return (
     `this item asks ${found.length} questions (${found.join(', ')}): file one question/decision item per question, ` +
     'each with options that answer that question, a default and a recommendation (vibem ask … --opt … --default … ' +
-    '--recommend …), and give them one --group (e.g. the task key plus a short topic, VM-823-ai-setup) so the inbox ' +
+    '--recommend …), and give them one --group (e.g. the task key plus a short topic, APP-12-ai-setup) so the inbox ' +
     'shows them together; put shared background in a proposal doc and link it in each context'
   );
 }

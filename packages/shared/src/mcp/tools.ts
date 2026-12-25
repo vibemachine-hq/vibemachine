@@ -226,7 +226,7 @@ function openedByDangerMode(caller: McpCaller, tool: McpTool): boolean {
  */
 export const MCP_TOOL_EXAMPLES: Readonly<Record<string, Record<string, unknown>>> = {
   create_task: { id: '<project>', body: { title: 'Fix login', description: '…' } },
-  update_task: { id: 'VM-12', body: { priority: 1 } },
+  update_task: { id: 'APP-12', body: { priority: 1 } },
   bulk_tasks: { body: { ops: [{ op: 'create', project_id: '<project ULID>', task: { title: '…' } }] } },
   create_memory: { id: '<project>', body: { kind: 'decision', title: '…', body: '…' } },
   update_memory: { id: '<memory ULID>', body: { body: '…' } },
