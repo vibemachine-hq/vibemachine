@@ -498,6 +498,9 @@ palette still jumps to Activity, Jobs and History by name.
   `Add deploy target`, `Add secret store`, `Add MCP server`); other actions go into the ⋮ menu beside it. AI and MCP ask
   for the kind in the dialog's first step. The git form shows the fields of the chosen sign-in and folds the rest under
   "More options" (open when it holds a stored value or a problem).
+- **Integrations · Notifications** (VM-2800): Web push, then the channels that are set up as cards (events routed to it,
+  Check = sign-in and abilities, Send test = one real message; disabled while the channel is off), then one line
+  "Add a channel:" with a button per kind that opens the Add dialog on it. A kind that is not set up has no row.
 - **Integrations · Git** (VM-2789): one card with the providers and the button "Test a remote" (a dialog). A click on a
   row opens its details: abilities, webhooks and polling, Test; "Make default for new projects" is in its ⋮ menu. Below
   it two folds, "Commit author and polling" and "Limits" (not in simple mode; a `?setting=` link opens the fold of its

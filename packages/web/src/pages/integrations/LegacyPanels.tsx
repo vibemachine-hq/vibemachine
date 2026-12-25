@@ -2,7 +2,7 @@
  * The panels the Integrations tabs took over (task VM-1038, SPEC §17.44.7): until the adapters move (M14–M17) the
  * legacy records stay the source of truth, so each tab hosts the page that edits them — Git: git providers, remote
  * test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage; Notifications: web
- * push devices and the built-in channels' switches and tests (their settings are integrations since VM-1693); AI: the Accounts page; MCP: the MCP catalog; Trackers: the issue intake (VM-1757). Config cards share one Save bar.
+ * push devices (the channels are the tab's cards, VM-2800); AI: the Accounts page; MCP: the MCP catalog; Trackers: the issue intake (VM-1757). Config cards share one Save bar.
  */
 import type { ReactNode } from 'react';
 import type { ConfigRow } from '../../ui/config.js';
@@ -14,7 +14,7 @@ import { IssueIntakeCard } from './IssueIntake.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { GitSettings } from '../settings/GitSettings.js';
 import { useGlobalSettingsEditing } from '../settings/GlobalSettings.js';
-import { NotificationChannels } from '../settings/NotificationsSettings.js';
+import { WebPushCard } from '../settings/NotificationsSettings.js';
 import { RegistrySettings } from '../settings/RegistrySettings.js';
 import { GitConfigFolds } from './GitConfigFolds.js';
 import { RegistryUsageCard } from '../settings/RegistryUsageCard.js';
@@ -60,11 +60,7 @@ export function LegacyPanel({ tab, onAdd }: { tab: string; onAdd?: () => void })
         </ConfigPanel>
       );
     case 'notifications':
-      return (
-        <ConfigPanel>
-          {(rows, editing) => <NotificationChannels rows={rows} editing={editing} onAdd={onAdd} />}
-        </ConfigPanel>
-      );
+      return <WebPushCard />;
     case 'ai':
       return <AccountsPage />;
     // Not a panel tab (its cards stay as they are): the Trackers tab shows the issue intake under them (VM-1757).
