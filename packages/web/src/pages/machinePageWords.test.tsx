@@ -8,6 +8,7 @@ import { ApiError } from '../lib/api.js';
 import { jumpTargets, rankJumps } from '../shell/CommandPalette.js';
 import { titleOf } from '../shell/nav.js';
 import { renderBothModes } from '../ui/renderModes.js';
+import { RUNS_OVERVIEW_KEY } from '../ui/slots.js';
 import { refusalText } from './nodeConsole.js';
 import { FreeDiskView } from './NodeFreeDisk.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
@@ -104,6 +105,56 @@ describe('the Machines page in simple mode (VM-3055)', () => {
       'Run the line of Machines › Add machine there, named like this machine',
     );
     expect(refusalText(err)).toContain('Run the line of Nodes › Add node there, named like this node');
+  });
+
+  it('the run line without a ready machine (VM-3065)', () => {
+    const base = { labels: {}, taints: [], problems: [], capacity: { max_runs: 1 }, vibem_version: '0.5.0' };
+    const at = new Date().toISOString();
+    const nodes = [
+      { ...base, id: 'U', name: 'pi', status: 'unreachable', last_heartbeat: null },
+      { ...base, id: 'C', name: 'deck', status: 'cordoned', last_heartbeat: { at } },
+    ] as unknown as Node[];
+    const { simple, expert } = texts(
+      page,
+      (c) => {
+        c.setQueryData(NODES_KEYS.list, nodes);
+        c.setQueryData(
+          RUNS_OVERVIEW_KEY,
+          ['U', 'U', 'C'].map((node_id) => ({ mode: 'dev', status: 'running', node_id })),
+        );
+      },
+      '/nodes',
+    );
+    expect(simple).toContain(
+      'no run slots while no machine is ready · 2 on unreachable machines · 1 on cordoned machine',
+    );
+    expect(expert).toContain('no run slots while no node is ready · 2 on unreachable nodes · 1 on cordoned node');
+  });
+
+  it('the disk clean-up the master refuses (VM-3065)', () => {
+    const noop = () => undefined;
+    const err = new ApiError(409, 'conflict', 'the node is not connected', { reason: 'node_unavailable' });
+    const plan = { items: [], before_mb: 10, after_mb: 10, target_mb: 20, over_target: false };
+    const view = (state: object) =>
+      texts(
+        <FreeDiskView
+          node={{ name: 'pi' } as Node}
+          usage={undefined}
+          plan={undefined}
+          expert={false}
+          onTarget={noop}
+          onRetry={noop}
+          onDelete={noop}
+          onClose={noop}
+          {...state}
+        />,
+      );
+    for (const state of [{ planError: err }, { plan, deleteError: err }]) {
+      const { simple, expert } = view(state);
+      expect(simple).toContain('The machine is not connected.');
+      expect(simple).not.toMatch(NODE);
+      expect(expert).toContain('The node is not connected.');
+    }
   });
 
   it('the cards of its tabs (VM-3057)', () => {

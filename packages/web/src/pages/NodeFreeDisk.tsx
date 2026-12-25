@@ -9,7 +9,7 @@ import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { plural } from '../ui/format.js';
 import { ErrorLine } from '../ui/kit.js';
-import { plainTerm, useKitMode } from '../ui/simple.js';
+import { plainTerm, useCatalogText, useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { Button, Dialog, INPUT } from './controls.js';
 
@@ -167,6 +167,8 @@ export interface FreeDiskViewProps {
 /** The dialog in one of its states: measuring, refused, nothing to delete, the list, deleting, done. */
 export function FreeDiskView(p: FreeDiskViewProps) {
   const node = plainTerm('node', useKitMode());
+  // The master's refusals say node: "the node is not connected" (VM-3065).
+  const words = useCatalogText();
   const { plan, result } = p;
   const count = plan?.items.length ?? 0;
   // How much of the Nix store is unused is known only while collecting: a dry run does not list it.
@@ -215,7 +217,7 @@ export function FreeDiskView(p: FreeDiskViewProps) {
         ) : p.planError ? (
           <div className="flex flex-wrap items-center gap-3">
             <ErrorLine className="min-w-0 [overflow-wrap:anywhere]">
-              {`Could not list what can go: ${errorMessage(p.planError)}`}
+              {`Could not list what can go: ${words(errorMessage(p.planError))}`}
             </ErrorLine>
             <Button onClick={p.onRetry}>Retry</Button>
           </div>
@@ -238,7 +240,7 @@ export function FreeDiskView(p: FreeDiskViewProps) {
             )}
             {p.deleting ? <p role="status">Deleting… It goes on when you close this window.</p> : null}
             {p.deleteError ? (
-              <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(p.deleteError)}</ErrorLine>
+              <ErrorLine className="[overflow-wrap:anywhere]">{words(errorMessage(p.deleteError))}</ErrorLine>
             ) : null}
             {!p.deleting && plan.target_mb > 0 && !plan.over_target ? (
               <div>

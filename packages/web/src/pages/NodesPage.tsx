@@ -490,7 +490,7 @@ function NodeList() {
             // No ready node = no capacity right now; "2/0 slots" read like a bug (task 410).
             <span data-testid="nodes-run-summary">
               <b className="font-mono text-tx">{runLine.value}</b>
-              {runLine.text}
+              {words(runLine.text)}
             </span>
           ) : null}
           {versions.length > 0 ? (
