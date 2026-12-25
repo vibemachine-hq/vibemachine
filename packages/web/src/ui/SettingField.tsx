@@ -13,6 +13,7 @@ import {
   contextShare,
   DEFAULT_CONFIG,
   EFFORTS,
+  ISSUE_TRUST_LEVELS,
   MODE_DEFAULT_KEY,
   modeDefaultGroup,
   PROVIDER_EFFORTS,
@@ -28,6 +29,8 @@ import {
   validateSetting,
   valueAtPath,
   type Account,
+  type IssueIntakeRule,
+  type IssueTrustLevel,
   type Node,
   type Provider,
   type SettingControl,
@@ -68,7 +71,7 @@ import { BAR_INPUT } from './fields.js';
  * Controls whose field fills the row's value column up to its own cap (`w-full max-w-[420px]`): their wrapper grows, else
  * it shrinks to the input's default ~20 characters and cuts values off (VM-1339: a commit e-mail).
  */
-const GROW_KINDS: ReadonlySet<string> = new Set(['text', 'cron', 'slider']);
+const GROW_KINDS: ReadonlySet<string> = new Set(['text', 'cron', 'slider', 'intake_rules']);
 
 const FIELD = BAR_INPUT;
 
@@ -1363,11 +1366,126 @@ function timezones(): string[] {
   }
 }
 
+/** Who files the issue, as the start of a rule's sentence. */
+const INTAKE_WHO: Record<IssueTrustLevel, string> = {
+  owner: 'The repo owner',
+  collaborator: 'Collaborators',
+  contributor: 'Past contributors',
+  anyone: 'Everyone',
+};
+/** What happens, as its end; `auto` in two: where the task goes is part of the choice. */
+const INTAKE_THEN = {
+  backlog: 'becomes a task at once',
+  ready: 'becomes a ready task',
+  confirm: 'you are asked first',
+  ignore: 'is ignored',
+};
+type IntakeThen = keyof typeof INTAKE_THEN;
+const intakeThen = (r: IssueIntakeRule): IntakeThen => (r.mode === 'auto' ? (r.status ?? 'backlog') : r.mode);
+
+/** The further conditions of a rule, set as JSON only; null = none. */
+function intakeOnly(r: IssueIntakeRule): string | null {
+  const parts = [
+    r.labels?.length ? `with the label ${r.labels.join(' or ')}` : '',
+    r.repos?.length ? `in ${r.repos.join(' or ')}` : '',
+    r.trust === 'contributor' && (r.min_merged_prs ?? 1) > 1 ? `from ${r.min_merged_prs} merged pull requests` : '',
+  ].filter(Boolean);
+  return parts.length ? `Only ${parts.join(', ')}` : null;
+}
+
+/** A rule for everybody without a further condition: the rules after it never match. */
+const intakeCatchAll = (r: IssueIntakeRule) => r.trust === 'anyone' && !intakeOnly(r);
+
+/**
+ * `integrations.issue_intake.rules` (VM-2803): one line per rule in words, tried from the top, with a select for who
+ * and one for what happens. Labels, repos and the order are JSON, in expert mode behind a link.
+ */
+function IntakeRules({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const expert = useKitMode() !== 'simple';
+  const rules = (Array.isArray(value) ? value : []) as IssueIntakeRule[];
+  const put = (i: number, rule: IssueIntakeRule) => onChange(rules.map((r, j) => (j === i ? rule : r)));
+  const setThen = (i: number, then: IntakeThen) => {
+    const { status: _status, ...rest } = rules[i]!;
+    put(i, then === 'confirm' || then === 'ignore' ? { ...rest, mode: then } : { ...rest, mode: 'auto', status: then });
+  };
+  const add = () => {
+    const last = rules.findIndex(intakeCatchAll);
+    const at = last < 0 ? rules.length : last;
+    const free = (['collaborator', 'contributor', 'owner'] as const).find((t) => !rules.some((r) => r.trust === t));
+    onChange([...rules.slice(0, at), { trust: free ?? 'contributor', mode: 'confirm' }, ...rules.slice(at)]);
+  };
+  return (
+    <div className="flex w-full max-w-[640px] min-w-0 flex-col gap-2 max-md:gap-4" role="group" aria-label={label}>
+      {rules.map((r, i) => {
+        const n = `${label} ${i + 1}`;
+        const only = intakeOnly(r);
+        return (
+          <div key={i} className="flex min-w-0 flex-col gap-1" data-rule={i}>
+            <div className="flex min-w-0 items-start gap-2">
+              <span className="flex min-w-0 flex-1 flex-wrap gap-2">
+                <SelectBox
+                  grow
+                  value={r.trust}
+                  options={ISSUE_TRUST_LEVELS}
+                  labels={{ ...INTAKE_WHO, ...(i > 0 ? { anyone: 'Everyone else' } : {}) }}
+                  onChange={(v) => put(i, { ...r, trust: v as IssueTrustLevel })}
+                  label={`${n}: who`}
+                  disabled={disabled}
+                />
+                <SelectBox
+                  grow
+                  value={intakeThen(r)}
+                  options={Object.keys(INTAKE_THEN)}
+                  labels={INTAKE_THEN}
+                  onChange={(v) => setThen(i, v as IntakeThen)}
+                  label={`${n}: what happens`}
+                  disabled={disabled}
+                />
+              </span>
+              <Button
+                square
+                label={`Remove ${n}`}
+                disabled={disabled}
+                onClick={() => onChange(rules.filter((_, j) => j !== i))}
+              >
+                <X size={14} aria-hidden="true" />
+              </Button>
+            </div>
+            {only ? <span className="text-[12px] [overflow-wrap:anywhere] text-tx3">{only}</span> : null}
+          </div>
+        );
+      })}
+      {rules.some(intakeCatchAll) ? null : (
+        <span className="text-[12px] text-tx3">
+          {rules.length ? 'Issues of everyone else are ignored.' : 'No rule: every new issue is ignored.'}
+        </span>
+      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <Button disabled={disabled || rules.length >= 50} onClick={add}>
+          <Plus size={14} aria-hidden="true" /> Add rule
+        </Button>
+        {expert ? <JsonInput link value={value} onChange={onChange} label={label} disabled={disabled} /> : null}
+      </div>
+    </div>
+  );
+}
+
 function JsonInput({
   value,
   onChange,
   label,
   words,
+  link = false,
   disabled,
 }: {
   value: unknown;
@@ -1375,6 +1493,8 @@ function JsonInput({
   label: string;
   /** The value in words, shown instead of its JSON until it is edited. */
   words?: string;
+  /** Closed it is only a text link: the value is shown by the form it belongs to. */
+  link?: boolean;
   disabled?: boolean | undefined;
 }) {
   const [text, setText] = useState<string | null>(null);
@@ -1385,6 +1505,18 @@ function JsonInput({
     } catch {
       parsed = { ok: false };
     }
+  }
+  if (text === null && link) {
+    return (
+      <button
+        type="button"
+        className="text-[12px] text-blue hover:underline disabled:opacity-50 max-md:min-h-11"
+        disabled={disabled}
+        onClick={() => setText(editText(value))}
+      >
+        Edit as JSON
+      </button>
+    );
   }
   if (text === null) {
     return (
@@ -1802,6 +1934,9 @@ export function SettingInput({
       break;
     case 'policy_rules':
       widget = <PolicyRules value={value} onChange={onChange} label={label} disabled={disabled} />;
+      break;
+    case 'intake_rules':
+      widget = <IntakeRules value={value} onChange={onChange} label={label} disabled={disabled} />;
       break;
     case 'context':
       widget = <ContextBox value={value} onChange={onChange} label={label} nullable={nullable} disabled={disabled} />;

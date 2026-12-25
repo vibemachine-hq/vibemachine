@@ -239,7 +239,7 @@ export class RegistryService {
       const own = r.url ? new URL(r.url).host : builtin.host();
       if (!own) {
         throw conflict(
-          'the address of the built-in registry is unknown: set the URL of its integration (Integrations › builtin) to https://<master host>:<port>',
+          'the address of the built-in registry is unknown: enter the address nodes use (Integrations › Registry), https://<master host>:<port>',
           'incomplete',
         );
       }

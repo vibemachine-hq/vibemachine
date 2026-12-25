@@ -4,16 +4,18 @@
  * or a stdio command run in a memory-capped sidecar on a node with the credential in an env variable (VM-1058) — the run modes,
  * a tool allowlist and whether write tools are offered. Runs get the generated catalog entry `integration-<name>`
  * pointing at the master's proxy; the credential stays on the master. Others see the state read-only (the API keeps
- * `mcp` the owner's unless permissions open `integrations.edit`).
+ * `mcp` the owner's unless permissions open `integrations.edit`). While it is off the card shows nothing of it but one
+ * line in its ⋮ menu (VM-2806).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SESSION_MODES, type Integration, type IntegrationMcpInput, type RunMode } from '@vibem/shared';
 import { Settings2 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMe } from '../../auth/AuthGate.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { ErrorLine, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
+import type { RowMenuItem } from '../automations/AutomationRow.js';
 import {
   headerProblem,
   integrationMcpName,
@@ -34,12 +36,13 @@ import { INPUT } from '../../ui/fields.js';
 
 const field = INPUT;
 
-export function McpForAgents({ entry: i }: { entry: Integration }) {
+/** The line for the card's ⋮ menu (null when it is on or not this user's to change) and the section on the card. */
+export function useMcpForAgents(i: Integration): { item: RowMenuItem | null; section: ReactNode } {
   const qc = useQueryClient();
   const owner = useMe().data?.scope === 'owner';
   const view = mcpView(i);
   const [dialog, setDialog] = useState<{ enable: boolean } | null>(null);
-  // Like the card's Enabled switch: show the requested state at once, the server's once the list is fresh again.
+  // Like the card's enabled switch: show the requested state at once, the server's once the list is fresh again.
   const [wanted, setWanted] = useState<boolean | null>(null);
   const on = wanted ?? view.enabled;
   const toggle = useMutation({
@@ -53,25 +56,35 @@ export function McpForAgents({ entry: i }: { entry: Integration }) {
   const fixed = i.source === 'builtin' || i.source === 'env' ? managedElsewhere(i) : null;
   const editable = owner && fixed === null;
   const flip = (next: boolean) => {
-    // Switching on without a server asks for one first (the API refuses an enabled toggle without `server`).
-    if (next && !view.transport && !view.catalog) {
-      setDialog({ enable: true });
-      return;
-    }
     setWanted(next);
     toggle.mutate(next);
   };
   const entryName = integrationMcpName(i.name);
-  return (
+  const item: RowMenuItem | null =
+    on || !editable || toggle.isPending
+      ? null
+      : view.catalog
+        ? { label: 'Turn on MCP for agents', onSelect: () => flip(true) }
+        : // Its server is set (the API refuses it without one) or looked over first.
+          { label: 'Turn on MCP for agents…', onSelect: () => setDialog({ enable: true }) };
+  const error = toggle.error ? (
+    <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{errorMessage(toggle.error)}</ErrorLine>
+  ) : null;
+  const form = dialog ? (
+    <McpDialog entry={i} view={view} enable={dialog.enable} onClose={() => setDialog(null)} />
+  ) : null;
+  const section = !on ? (
+    <>
+      {error}
+      {form}
+    </>
+  ) : (
     <section
       aria-label={`MCP for agents of ${i.name}`}
       className="flex min-w-0 flex-col gap-1.5 rounded-md bg-s2 px-3 py-2"
     >
       <div className="flex min-w-0 items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-[650] text-tx">
-          MCP for agents
-          {on ? <Pill tone="teal">on</Pill> : null}
-        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-[650] text-tx">MCP for agents</span>
         <span className="flex shrink-0 items-center gap-1">
           {editable && !view.catalog ? (
             <Button square label={`Configure MCP for agents of ${i.name}`} onClick={() => setDialog({ enable: false })}>
@@ -86,27 +99,16 @@ export function McpForAgents({ entry: i }: { entry: Integration }) {
           />
         </span>
       </div>
-      <McpSummary view={view} on={on} entryName={entryName} credential={i.auth.method !== 'none'} />
+      <McpSummary view={view} entryName={entryName} credential={i.auth.method !== 'none'} />
       {!owner ? <p className="text-[11px] text-tx3">Only the owner changes it.</p> : null}
-      {toggle.error ? (
-        <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{errorMessage(toggle.error)}</ErrorLine>
-      ) : null}
-      {dialog ? <McpDialog entry={i} view={view} enable={dialog.enable} onClose={() => setDialog(null)} /> : null}
+      {error}
+      {form}
     </section>
   );
+  return { item, section };
 }
 
-function McpSummary({
-  view,
-  on,
-  entryName,
-  credential,
-}: {
-  view: McpToggleView;
-  on: boolean;
-  entryName: string;
-  credential: boolean;
-}) {
+function McpSummary({ view, entryName, credential }: { view: McpToggleView; entryName: string; credential: boolean }) {
   if (view.catalog) {
     return (
       <p className="text-[12px] text-tx2">
@@ -116,11 +118,7 @@ function McpSummary({
     );
   }
   if (!view.transport) {
-    return (
-      <p className="text-[12px] text-tx3">
-        {on ? 'No MCP server set yet.' : "Give agents this service's MCP server through the master."}
-      </p>
-    );
+    return <p className="text-[12px] text-tx3">No MCP server set yet.</p>;
   }
   return (
     <>
@@ -165,19 +163,17 @@ function McpSummary({
           }${view.trustedAnswers ? ' · answers trusted' : ''}`}
         </dd>
       </dl>
-      {on ? (
-        <p className="text-[11px] text-tx3">
-          {view.transport === 'container'
-            ? 'A token enters runs: each run gets its own short-lived token minted from the integration, scoped to the project’s repos; never the integration’s credential.'
-            : view.transport === 'stdio'
-              ? credential
-                ? `Runs reach it through the master with their own session token; the credential is only in the sidecar's ${view.credentialEnv}, never in a run container.`
-                : 'Runs reach it through the master with their own session token.'
-              : credential
-                ? 'Runs reach it through the master with their own session token; the credential stays on the master.'
-                : 'Runs reach it through the master with their own session token.'}
-        </p>
-      ) : null}
+      <p className="text-[11px] text-tx3">
+        {view.transport === 'container'
+          ? 'A token enters runs: each run gets its own short-lived token minted from the integration, scoped to the project’s repos; never the integration’s credential.'
+          : view.transport === 'stdio'
+            ? credential
+              ? `Runs reach it through the master with their own session token; the credential is only in the sidecar's ${view.credentialEnv}, never in a run container.`
+              : 'Runs reach it through the master with their own session token.'
+            : credential
+              ? 'Runs reach it through the master with their own session token; the credential stays on the master.'
+              : 'Runs reach it through the master with their own session token.'}
+      </p>
     </>
   );
 }
