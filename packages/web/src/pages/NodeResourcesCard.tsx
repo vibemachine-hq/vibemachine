@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { ago } from '../ui/format.js';
 import { Card, CardHeader, Pill } from '../ui/kit.js';
+import { useCatalogText } from '../ui/simple.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { Button } from './controls.js';
 import { FREE_DISK_PARAM, FreeDiskDialog, freeDiskBlocked } from './NodeFreeDisk.js';
@@ -78,6 +79,7 @@ const NARROW_ROW =
 const NARROW_WIDE = '@max-[620px]:col-span-3 @max-[620px]:p-0';
 
 export function ResourcesCard({ node }: { node: Node }) {
+  const words = useCatalogText();
   const rows = resourceRows(node);
   // The live "used" share of an unreachable node is an old heartbeat: greyed like the meters (task 342).
   const stale = nodeState(node) === 'unreachable';
@@ -142,7 +144,7 @@ export function ResourcesCard({ node }: { node: Node }) {
                   return (
                     <td
                       key={c.label}
-                      title={set ? 'set on this node' : undefined}
+                      title={set ? words('set on this node') : undefined}
                       className={`px-2 py-3 text-end font-mono text-[12px] whitespace-nowrap tabular-nums last:pr-4 @max-[620px]:p-0 @max-[620px]:text-start @max-[620px]:last:pr-0 ${set ? 'font-semibold text-tx' : 'text-tx2'}`}
                     >
                       <span className="block font-sans font-normal text-tx3 @min-[620px]:hidden">{c.label}</span>
@@ -169,8 +171,8 @@ export function ResourcesCard({ node }: { node: Node }) {
         </table>
       </div>
       <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3" data-testid="reserve-explanation">
-        {anySet ? 'Bold numbers are set on this node. ' : null}
-        Reserve: {reserveExplanation(node.resources)}{' '}
+        {anySet ? words('Bold numbers are set on this node. ') : null}
+        Reserve: {words(reserveExplanation(node.resources))}{' '}
         <Link to={`${settings}per_run`} className="text-blue hover:underline">
           Per-run limits
         </Link>

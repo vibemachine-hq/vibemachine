@@ -1204,6 +1204,7 @@ export function nodeTiles(
 }
 
 function StatTiles({ node: n }: { node: Node }) {
+  const words = useCatalogText();
   const doctor = useDoctor();
   const report = doctor.data?.report;
   const checks = report ? report.checks.filter((c) => c.node_id === n.id) : null;
@@ -1226,8 +1227,8 @@ function StatTiles({ node: n }: { node: Node }) {
             {t.value}
           </span>
           {/* Two lines before it is cut (VM-704): '1 security · reboot required' must stay readable. */}
-          <span className="line-clamp-2 text-[12px] break-words text-tx2" title={t.title ?? t.sub}>
-            {t.sub}
+          <span className="line-clamp-2 text-[12px] break-words text-tx2" title={words(t.title ?? t.sub)}>
+            {words(t.sub)}
           </span>
         </div>
       ))}
@@ -1444,6 +1445,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
 
 /** The facts line of the header (VM-220): GPU, runtimes, the agent's version and the heartbeat. */
 function NodeFacts({ node: n }: { node: Node }) {
+  const words = useCatalogText();
   const hb = n.last_heartbeat;
   const gpus = n.devices.filter((d) => d.kind === 'gpu');
   const runtimes = nodeOfferedRuntimes(n);
@@ -1475,7 +1477,7 @@ function NodeFacts({ node: n }: { node: Node }) {
         vibem <span className="font-mono text-tx">{n.build ?? (n.vibem_version || '?')}</span>
       </span>
       {n.auto_update && n.auto_update.channel !== 'off' ? (
-        <span title={n.auto_update.reason} data-testid="auto-update">
+        <span title={words(n.auto_update.reason)} data-testid="auto-update">
           {n.auto_update.channel === 'follow_master' ? (
             'updates with the master'
           ) : (
@@ -1837,7 +1839,7 @@ function GpusCard({ node }: { node: Node }) {
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="min-w-0 font-[600] break-words">{title}</span>
                     {blocker ? (
-                      <Pill tone={d.expose ? 'yellow' : 'gray'}>{blocker}</Pill>
+                      <Pill tone={d.expose ? 'yellow' : 'gray'}>{words(blocker)}</Pill>
                     ) : (
                       <Pill tone="green">schedulable</Pill>
                     )}
@@ -2165,6 +2167,7 @@ const PROTECT_HELP: Record<Device['protect'], string> = {
 
 /** Device settings (task 518): label, expose, exclusive, protect, the projects that may use it (task 521) — owner only. */
 function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device; onClose: () => void }) {
+  const words = useCatalogText();
   const qc = useQueryClient();
   // GPUs (task VM-273): how runs get it — one at a time, or up to `max_shared_runs` at once.
   const isGpu = d.kind === 'gpu';
@@ -2197,7 +2200,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
     mutationFn: async () => {
       const { items } = await api.ops.getNodeDevices({ params: { id: node.id } });
       const now = (items as Device[]).find((x) => x.id === d.id);
-      if (!now) throw new Error('The device is not on this node any more.');
+      if (!now) throw new Error(words('The device is not on this node any more.'));
       const next = rebase(now);
       if (Object.keys(next.newer).length) return false;
       const body = devicePatch(now, next.form);

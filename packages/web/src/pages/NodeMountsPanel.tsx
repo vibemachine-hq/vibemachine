@@ -25,6 +25,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { ErrorLine, Pill } from '../ui/kit.js';
+import { useCatalogText } from '../ui/simple.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { INPUT as FORM_INPUT } from '../ui/fields.js';
 import { useProjects } from '../ui/projects.js';
@@ -43,6 +44,7 @@ function scopeOf(
 }
 
 export function NodeMountsPanel({ node: n }: { node: Node }) {
+  const words = useCatalogText();
   const qc = useQueryClient();
   const [dialog, setDialog] = useState<
     | { kind: 'mount' }
@@ -76,9 +78,9 @@ export function NodeMountsPanel({ node: n }: { node: Node }) {
           </Button>
         </div>
         <p className="px-4 pt-1 text-[12px] text-tx2">
-          Host paths of this node in runs of their scope. Read-only unless rw; logins, system trees and the Docker
-          socket are never mounted. The node reports whether it finds each path; runs of the scope skip this node while
-          a required one is missing.
+          {words(
+            'Host paths of this node in runs of their scope. Read-only unless rw; logins, system trees and the Docker socket are never mounted. The node reports whether it finds each path; runs of the scope skip this node while a required one is missing.',
+          )}
         </p>
         <ul className="mt-1.5 divide-y divide-bd">
           {NODE_BUILTIN_MOUNTS.map((m) => (
@@ -275,6 +277,7 @@ function MountDialog({
   busy: boolean;
   error: unknown;
 }) {
+  const words = useCatalogText();
   const [source, setSource] = useState('');
   const [target, setTarget] = useState('');
   const [mode, setMode] = useState<'ro' | 'rw'>('ro');
@@ -317,7 +320,7 @@ function MountDialog({
     >
       <form className="flex flex-col gap-2.5" onSubmit={submit}>
         <label className="flex flex-col gap-1">
-          <span className="text-[12px] text-tx3">Host path on the node</span>
+          <span className="text-[12px] text-tx3">{words('Host path on the node')}</span>
           <input
             className={INPUT}
             value={source}
@@ -361,8 +364,8 @@ function MountDialog({
         ) : null}
         <p className="text-[12px] text-tx3">
           {required
-            ? 'A run of the scope fails before it starts when the path is missing on the node.'
-            : 'Skipped (with a note in the run log) when the path is missing on the node.'}
+            ? words('A run of the scope fails before it starts when the path is missing on the node.')
+            : words('Skipped (with a note in the run log) when the path is missing on the node.')}
         </p>
         <ScopeFields projects={projects} setProjects={setProjects} modes={modes} setModes={setModes} />
         <label className="flex flex-col gap-1">

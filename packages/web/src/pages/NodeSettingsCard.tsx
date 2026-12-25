@@ -25,6 +25,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { SettingsSubNav } from '../ui/ConfigEditor.js';
 import { Card, CardHeader, ErrorLine } from '../ui/kit.js';
+import { useCatalogText } from '../ui/simple.js';
 import { Button, Dialog, TagListEditor, Toggle } from './controls.js';
 import { NodeMountsPanel } from './NodeMountsPanel.js';
 import { STICKY_SAVE_BAR } from '../ui/phoneBars.js';
@@ -211,6 +212,7 @@ export function NodeSettingsCard({
   /** Which node actions the page header offers (the Cordon / drain row says where to find them). */
   actions?: { cordon: boolean; drain: boolean };
 }) {
+  const words = useCatalogText();
   const qc = useQueryClient();
   const [query, setQuery] = useState('');
   const [params, setParams] = useLiveSearchParams();
@@ -297,7 +299,7 @@ export function NodeSettingsCard({
   const resetError = resetting ? errorAbout(sectionKeys(resetting)) : null;
   const conflict =
     patch.error instanceof ApiError && patch.error.code === 'version_conflict'
-      ? 'The node changed meanwhile — reloaded, try again.'
+      ? words('The node changed meanwhile — reloaded, try again.')
       : patch.error
         ? errorMessage(patch.error)
         : null;
@@ -339,7 +341,9 @@ export function NodeSettingsCard({
           />
         </label>
         <p className="-mt-2 text-[12px] text-tx3">
-          A ceiling for this node’s runs: projects ask, the node caps. An empty field uses the default it shows.
+          {words(
+            'A ceiling for this node’s runs: projects ask, the node caps. An empty field uses the default it shows.',
+          )}
         </p>
         {conflict && !editing && changed.length === 0 ? (
           <ErrorLine className="text-[12px]">{conflict}</ErrorLine>

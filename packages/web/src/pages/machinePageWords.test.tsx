@@ -10,8 +10,10 @@ import { titleOf } from '../shell/nav.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { refusalText } from './nodeConsole.js';
 import { FreeDiskView } from './NodeFreeDisk.js';
+import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NODES_KEYS, NodesPage } from './NodesPage.js';
 import { actionControl, CheckActionDialog } from './settings/CheckAction.js';
+import { ContainersPanel, containersKey } from './containers/ContainersPanel.js';
 import { DiagnosticsSettings } from './settings/DiagnosticsSettings.js';
 
 const NODE = /\bnodes?\b/i;
@@ -102,5 +104,18 @@ describe('the Machines page in simple mode (VM-3055)', () => {
       'Run the line of Machines › Add machine there, named like this machine',
     );
     expect(refusalText(err)).toContain('Run the line of Nodes › Add node there, named like this node');
+  });
+
+  it('the cards of its tabs (VM-3057)', () => {
+    const docker = texts(<ContainersPanel nodeId="N1" card="Docker" />, (c) =>
+      c.setQueryData(containersKey({ nodeId: 'N1' }), { containers: [], images: [], volumes: [], error: 'no socket' }),
+    );
+    expect(docker.simple).toMatch(/The machine cannot read Docker: no socket/);
+    expect(docker.simple).not.toMatch(NODE);
+    expect(docker.expert).toMatch(/The node cannot read Docker: no socket/);
+    const node = { id: 'N1', name: 'pi', status: 'unreachable', last_heartbeat: null } as unknown as Node;
+    const targets = texts(<NodeDeployTargetsCard node={node} />);
+    expect(targets.simple).toContain('Not connected: the machine lists its deploy targets when it connects.');
+    expect(targets.expert).toContain('Not connected: the node lists its deploy targets when it connects.');
   });
 });

@@ -62,7 +62,7 @@ import { useFollowEnd } from '../../ui/useFollowEnd.js';
 import { useMenuPlacement } from '../../ui/useMenuPlacement.js';
 import { appendTail, EMPTY_TAIL, tailLines, type LogTail } from './logTail.js';
 import { addNodeLabel } from '../../ui/runRefusal.js';
-import { plainTerm, useKitMode } from '../../ui/simple.js';
+import { plainTerm, useKitMode, useCatalogText } from '../../ui/simple.js';
 import { DetailsDialog } from './ContainerDetails.js';
 import { runTaskRef } from '../runs/model.js';
 import { useProjectTaskNames } from '../runs/taskNames.js';
@@ -134,6 +134,7 @@ export function ContainersPanel(props: PanelProps) {
 }
 
 function ContainersView(props: PanelProps) {
+  const words = useCatalogText();
   const scope = scopeOf(props);
   const card = props.card;
   const q = useContainers(scope);
@@ -162,9 +163,13 @@ function ContainersView(props: PanelProps) {
     const failed = (
       // The ErrorLine is the alert; the box around it is not one too (VM-2114).
       <div className="flex min-w-0 flex-col items-start gap-2">
-        <ErrorLine className="text-[13px] break-words">{`The node cannot read Docker: ${all.error}`}</ErrorLine>
+        <ErrorLine className="text-[13px] break-words">{`${words('The node cannot read Docker')}: ${all.error}`}</ErrorLine>
         <p className="text-[12px] text-tx2">
-          Start Docker on the machine (or let the node user reach its socket); the node reports again within a minute.
+          {words(
+            mode === 'simple'
+              ? 'Start Docker on the machine (or let the user VibeMachine runs as reach its socket); it reports again within a minute.'
+              : 'Start Docker on the machine (or let the node user reach its socket); the node reports again within a minute.',
+          )}
           {'receivedAt' in all && all.receivedAt ? (
             <span className="text-tx3" title={fullTime(all.receivedAt)}>{` Last report ${ago(all.receivedAt)}.`}</span>
           ) : null}
@@ -188,8 +193,8 @@ function ContainersView(props: PanelProps) {
   const silent = known ? silentNodes(known) : [];
   const emptyText = scope.project
     ? // The body says what will appear, not the title again (VM-412).
-      `Runs, test stacks and browser sessions of this project create them on ${silent.length ? 'the reachable nodes' : 'its nodes'}; they show here while they exist.`
-    : 'This node reported no containers, images or volumes.';
+      `Runs, test stacks and browser sessions of this project create them on ${silent.length ? words('the reachable nodes') : words('its nodes')}; they show here while they exist.`
+    : words('This node reported no containers, images or volumes.');
   const head = (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <p className="min-w-0 flex-1 text-[13px] text-tx2" aria-label="Containers summary">
@@ -198,7 +203,7 @@ function ContainersView(props: PanelProps) {
         {'truncated' in all && all.truncated ? (
           <span
             className="text-ac"
-            title={`The node reports at most ${INVENTORY_MAX_ITEMS} containers, images and volumes each; counts at that number are lower bounds.`}
+            title={`${words('The node')} reports at most ${INVENTORY_MAX_ITEMS} containers, images and volumes each; counts at that number are lower bounds.`}
           >
             {` · lists capped at ${INVENTORY_MAX_ITEMS}`}
           </span>
@@ -210,11 +215,11 @@ function ContainersView(props: PanelProps) {
       {/* Nothing reported on any node → nothing to prune (task 73 review). */}
       {nodes.length === 0 ? null : (
         <>
-          {pruneNode ? null : <span className="text-[12px] text-tx3">Pick a node below to clean up</span>}
+          {pruneNode ? null : <span className="text-[12px] text-tx3">{words('Pick a node below to clean up')}</span>}
           <Button
             onClick={() => setPruning(true)}
             disabled={!pruneNode}
-            title={pruneNode ? undefined : 'Pick a node first: the objects live on several nodes'}
+            title={pruneNode ? undefined : words('Pick a node first: the objects live on several nodes')}
           >
             Clean up…
           </Button>
@@ -244,7 +249,9 @@ function ContainersView(props: PanelProps) {
           <CardHeader title={card} />
           <div className="flex min-w-0 flex-col gap-2 px-4 py-3">
             {head}
-            {'error' in all && all.error ? <Note tone="red">{`The node cannot read Docker: ${all.error}`}</Note> : null}
+            {'error' in all && all.error ? (
+              <Note tone="red">{`${words('The node cannot read Docker')}: ${all.error}`}</Note>
+            ) : null}
             {empty ? <p className="text-[13px] text-tx3">{emptyText}</p> : null}
           </div>
         </Card>
@@ -268,7 +275,7 @@ function ContainersView(props: PanelProps) {
       </EmptyState>
     ) : (
       <EmptyState title="Containers unknown">
-        <ul className="flex flex-col gap-1" aria-label="Nodes that cannot report">
+        <ul className="flex flex-col gap-1" aria-label={words('Nodes that cannot report')}>
           {silent.map((n) => (
             <li key={n.id}>
               <Link to={`/nodes/${encodeURIComponent(n.id)}`} className="text-blue hover:underline">
@@ -278,7 +285,7 @@ function ContainersView(props: PanelProps) {
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-tx3">They show here once the node reports again.</p>
+        <p className="mt-2 text-tx3">{words('They show here once the node reports again.')}</p>
       </EmptyState>
     );
   }
@@ -287,7 +294,7 @@ function ContainersView(props: PanelProps) {
       {silent.length ? (
         <ul
           role="status"
-          aria-label="Nodes that cannot report"
+          aria-label={words('Nodes that cannot report')}
           className="flex flex-col gap-0.5 text-[13px] text-yellow"
         >
           {silent.map((n) => (
@@ -302,9 +309,9 @@ function ContainersView(props: PanelProps) {
       ) : null}
       {head}
       {scope.project && nodes.length > 1 ? (
-        <div className={`flex gap-1.5 overflow-x-auto pb-0.5 ${SCROLL_FADE}`} aria-label="Node filter">
+        <div className={`flex gap-1.5 overflow-x-auto pb-0.5 ${SCROLL_FADE}`} aria-label={words('Node filter')}>
           <Chip active={node === null} onClick={() => setNode(null)}>
-            All nodes
+            {words('All nodes')}
           </Chip>
           {nodes.map((n) => (
             <Chip key={n.id} active={node === n.id} onClick={() => setNode(n.id)}>
@@ -313,7 +320,9 @@ function ContainersView(props: PanelProps) {
           ))}
         </div>
       ) : null}
-      {'error' in all && all.error ? <Note tone="red">{`The node cannot read Docker: ${all.error}`}</Note> : null}
+      {'error' in all && all.error ? (
+        <Note tone="red">{`${words('The node cannot read Docker')}: ${all.error}`}</Note>
+      ) : null}
       {empty ? <EmptyState title="No containers, images or volumes">{emptyText}</EmptyState> : tables}
       {dialogs}
     </div>
@@ -431,6 +440,7 @@ function ContainerTable({
   scope: Scope;
   onLogs: (c: CContainer) => void;
 }) {
+  const words = useCatalogText();
   const tasks = useRunTasks(scope.project, data.containers);
   // Sortable headers (VM-1015): within each group; default newest container first.
   const table = useTableSort<CContainer>(
@@ -473,7 +483,7 @@ function ContainerTable({
               <thead>
                 <tr className="border-b border-bd">
                   <SortTh className={`${th} pl-4`} label="Name" k="name" {...sortProps} />
-                  {scope.project ? <SortTh className={th} label="Node" k="node" {...sortProps} /> : null}
+                  {scope.project ? <SortTh className={th} label={words('Node')} k="node" {...sortProps} /> : null}
                   <SortTh className={th} label={compact ? 'Image · ports' : 'Image'} k="image" {...sortProps} />
                   <SortTh className={th} label="State" k="state" {...sortProps} />
                   {compact ? null : <th className={th}>Ports</th>}
@@ -1074,6 +1084,7 @@ function useRemove(scope: Scope, kind: 'image' | 'volume', nodeId: string, ref: 
 }
 
 function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boolean }) {
+  const words = useCatalogText();
   const rm = useRemove(scope, 'image', i.node_id, i.id);
   const [confirm, setConfirm] = useState(false);
   const name = imageName(i);
@@ -1087,7 +1098,7 @@ function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boo
       </span>
       <span className="flex w-[150px] flex-wrap items-center justify-end gap-1 max-md:w-auto max-md:justify-start">
         {current ? (
-          <Pill tone="green" title="Newest image of the project on this node: Clean up keeps it">
+          <Pill tone="green" title={words('Newest image of the project on this node: Clean up keeps it')}>
             current
           </Pill>
         ) : null}
@@ -1247,6 +1258,7 @@ function PruneDialog({
   data: ContainersData;
   onClose: () => void;
 }) {
+  const words = useCatalogText();
   const qc = useQueryClient();
   const [opts, setOpts] = useState({ containers: true, images: true, volumes: false });
   const [age, setAge] = useState('');
@@ -1295,7 +1307,7 @@ function PruneDialog({
     setJobId(null);
     start.reset();
   };
-  const nodeName = nodesOf(data).find((n) => n.id === nodeId)?.name ?? 'the node';
+  const nodeName = nodesOf(data).find((n) => n.id === nodeId)?.name ?? words('the node');
   const chosen = preview?.filter((i) => selected.has(i.target)) ?? [];
   const frees = pruneFrees(chosen, data);
   return (
@@ -1359,7 +1371,9 @@ function PruneDialog({
         {done && done.status !== 'succeeded' ? (
           <ErrorLine>{`The job ${done.status}: ${done.error ?? ''}`}</ErrorLine>
         ) : null}
-        {running && jobId ? <p className="text-tx3">{job.data?.progress.message || 'Waiting for the node…'}</p> : null}
+        {running && jobId ? (
+          <p className="text-tx3">{job.data?.progress.message || words('Waiting for the node…')}</p>
+        ) : null}
         {preview && !applied ? (
           preview.length === 0 ? (
             <p className="text-tx2">Nothing to clean up.</p>

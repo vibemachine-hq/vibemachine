@@ -294,6 +294,7 @@ function NewTerminal({
   onOpened: (t: Terminal) => void;
   onClose?: () => void;
 }) {
+  const words = useCatalogText();
   const qc = useQueryClient();
   const config = useProjectConfig(project.id);
   const [params] = useSearchParams();
@@ -354,12 +355,12 @@ function NewTerminal({
     for (const n of nodes.data ?? []) {
       out.push({
         value: `node:${n.id}`,
-        label: `Node shell · ${n.name} (audited)`,
+        label: `${words('Node shell')} · ${n.name} (audited)`,
         target: { kind: 'node', node: n.id },
       });
     }
     return out;
-  }, [runs.data, containers.data, nodes.data, project.id]);
+  }, [runs.data, containers.data, nodes.data, project.id, words]);
   const asked = askedTarget(params);
   const wanted = asked && ('run' in asked ? `run:${asked.run}` : `container:${asked.node}:${asked.container}`);
   const [choice, setChoice] = useState<{ value: string; label: string } | null>(null);

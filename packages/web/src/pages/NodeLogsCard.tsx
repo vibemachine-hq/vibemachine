@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { ago } from '../ui/format.js';
 import { Note, QueryLoadError, errorWithoutData, QueryRefreshError } from '../ui/kit.js';
+import { useCatalogText } from '../ui/simple.js';
 import { followLog, LIVE_KEEP, LogCard, type LogFilter } from './LogCard.js';
 import { nodeQueryEnabled } from './node-removal.js';
 
@@ -28,6 +29,7 @@ export function nodeLogsNote(n: Pick<Node, 'name' | 'status'>, logs: NodeLogs | 
 }
 
 export function NodeLogsCard({ node: n }: { node: Node }) {
+  const words = useCatalogText();
   const [filter, setFilter] = useState<LogFilter>('all');
   const [live, setLive] = useState(false);
   const [streamed, setStreamed] = useState<NodeLogLine[]>([]);
@@ -51,7 +53,7 @@ export function NodeLogsCard({ node: n }: { node: Node }) {
           signal: ctl.signal,
           onLines: (fresh) => setStreamed((s) => [...s, ...fresh].slice(-LIVE_KEEP)),
         });
-        if (!ctl.signal.aborted) setStreamError('The live follow ended: the node disconnected.');
+        if (!ctl.signal.aborted) setStreamError(words('The live follow ended: the node disconnected.'));
       } catch (err) {
         if (!ctl.signal.aborted) setStreamError(errorMessage(err));
       }
@@ -70,21 +72,21 @@ export function NodeLogsCard({ node: n }: { node: Node }) {
   const note = nodeLogsNote(n, stored.data);
   return (
     <LogCard
-      title="Node log"
+      title={words('Node log')}
       file={`${n.name}-node`}
       lines={all}
       loading={stored.isPending || (live && streamed.length === 0 && !streamError)}
-      empty="No log lines from this node yet. Nodes send their log from protocol 36 on."
+      empty={words('No log lines from this node yet. Nodes send their log from protocol 36 on.')}
       filter={filter}
       onFilter={setFilter}
       live={live}
       onLive={setLive}
       canLive={canLive}
-      liveTitle={canLive ? 'Follow the node live' : (stored.data?.live_reason ?? undefined)}
+      liveTitle={canLive ? words('Follow the node live') : words(stored.data?.live_reason ?? '') || undefined}
     >
       {note ? <Note tone="yellow">{note}</Note> : null}
-      {errorWithoutData(stored) ? <QueryLoadError what="the node log" q={stored} /> : null}
-      <QueryRefreshError what="the node log" q={stored} />
+      {errorWithoutData(stored) ? <QueryLoadError what={words('the node log')} q={stored} /> : null}
+      <QueryRefreshError what={words('the node log')} q={stored} />
       {streamError ? <Note tone="red">{streamError}</Note> : null}
     </LogCard>
   );

@@ -6,6 +6,7 @@
 import type { Node, NodeSystemInfo } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { Card, CardHeader, Note } from '../ui/kit.js';
+import { useCatalogText, useKitMode } from '../ui/simple.js';
 import { ago } from '../ui/format.js';
 import { Field } from './controls.js';
 
@@ -110,6 +111,8 @@ export function agentMemoryText(m: NonNullable<NonNullable<Node['last_heartbeat'
 }
 
 export function NodeSystemCard({ node: n }: { node: Node }) {
+  const simple = useKitMode() === 'simple';
+  const words = useCatalogText();
   const hb = n.last_heartbeat;
   const sys = hb?.system as NodeSystemInfo | undefined;
   return (
@@ -122,7 +125,9 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
         <div className="px-4 py-3">
           <Note>
             {hb
-              ? 'This node does not report system facts yet (it runs an older VibeMachine, or the first collection is still running).'
+              ? words(
+                  'This node does not report system facts yet (it runs an older VibeMachine, or the first collection is still running).',
+                )
               : 'No heartbeat yet.'}
           </Note>
         </div>
@@ -150,7 +155,7 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
               </Field>
               {hb?.agent_memory ? (
                 // The in-process node of master+node shares the master's process and container (task VM-600).
-                <Field label={hb.agent_memory.with_master ? 'Master + node' : 'Node agent'}>
+                <Field label={hb.agent_memory.with_master ? words('Master + node') : words('Node agent')}>
                   {mono(agentMemoryText(hb.agent_memory))}
                 </Field>
               ) : null}
@@ -205,17 +210,19 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
                   </Field>
                   <Field label="Runtimes">{mono(sys.docker.runtimes.join(', ') || '—')}</Field>
                   <Field label="Platforms">
-                    {sys.platforms ? <PlatformsValue p={sys.platforms} /> : mono('not reported (older node)')}
+                    {sys.platforms ? <PlatformsValue p={sys.platforms} /> : mono(words('not reported (older node)'))}
                   </Field>
                 </>
               ) : (
-                <span className="text-[13px] text-tx3">not reachable from the node</span>
+                <span className="text-[13px] text-tx3">{words('not reachable from the node')}</span>
               )}
             </Group>
             <Group title="Host">
               <Field label="systemd">{mono(or(sys.host.systemd, 'none'))}</Field>
               <Field label="Host runtime">{mono(or(sys.host.host_runtime))}</Field>
-              <Field label="Node runs">{mono(sys.host.in_container ? 'in a container' : 'on the host')}</Field>
+              <Field label={simple ? 'VibeMachine runs' : 'Node runs'}>
+                {mono(sys.host.in_container ? 'in a container' : 'on the host')}
+              </Field>
               {sys.host.isolation_gaps?.length ? (
                 // What the host runtime cannot enforce (task VM-2170, macOS: VM-2167): shown, never silently skipped.
                 <Field label="Not enforced">

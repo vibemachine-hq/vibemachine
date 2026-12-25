@@ -14,6 +14,7 @@ import type { NodeHistoryResolution } from '@vibem/shared/light';
 import { useState, type PointerEvent } from 'react';
 import { api } from '../lib/api.js';
 import { Card, CardHeader, Note, QueryLoadError } from '../ui/kit.js';
+import { useCatalogText } from '../ui/simple.js';
 import { Segmented } from './controls.js';
 import { nodeQueryEnabled } from './node-removal.js';
 import { clock, shortDay } from '../ui/format.js';
@@ -188,6 +189,7 @@ export function agentMetrics(samples: readonly NodeHistorySample[]): { key: 'hea
 }
 
 export function NodeHistoryCard({ node: n }: { node: Node }) {
+  const words = useCatalogText();
   const [range, setRange] = useState<HistoryRange>('24h');
   const q = useQuery({
     queryKey: nodeHistoryKey(n.id, range),
@@ -203,11 +205,11 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
     <Card>
       <CardHeader wrap title="History" right={<HistoryRangeSwitch range={range} onChange={setRange} />} />
       {q.error ? (
-        <QueryLoadError what="the node history" q={q} />
+        <QueryLoadError what={words('the node history')} q={q} />
       ) : !h ? (
         <Note>Loading…</Note>
       ) : h.samples.length === 0 ? (
-        <Note>No heartbeats in this range yet: the history fills in while the node is connected.</Note>
+        <Note>{words('No heartbeats in this range yet: the history fills in while the node is connected.')}</Note>
       ) : (
         <HistoryCharts
           key={range}

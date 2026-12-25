@@ -16,6 +16,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { plural } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { useCatalogText } from '../../ui/simple.js';
 import { Button, Tag } from '../controls.js';
 import { useGlobalConfigExplain } from '../settings/GlobalSettings.js';
 import { recordValue } from '../settings/GeneralSettings.js';
@@ -60,6 +61,7 @@ interface Row {
 const projectHref = (slug: string) => `/projects/${encodeURIComponent(slug)}/settings?section=tools`;
 
 export function NodeToolsTab({ node: n }: { node: Node }) {
+  const words = useCatalogText();
   const refresh = useToolsRefresh();
   useInstallPasses();
   const reachable = n.status !== 'unreachable';
@@ -152,8 +154,8 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
           : cell(t, true),
       from:
         t.source === 'nix'
-          ? 'every node · nixpkgs'
-          : `every node · ${policy[t.name] ?? 'notify'}${pins[t.name] ? ` · pin ${pins[t.name]}` : ''}`,
+          ? words('every node · nixpkgs')
+          : `${words('every node')} · ${policy[t.name] ?? 'notify'}${pins[t.name] ? ` · pin ${pins[t.name]}` : ''}`,
     }));
   const projectRows: Row[] = [];
   for (const l of lists) {
@@ -212,7 +214,7 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
       <p className="text-[13px] text-tx2">
         {`${plural(every.length + projectRows.length, 'tool')} from the lists`}
         {failed.length ? <span className="text-red">{` · ${failed.length} failed`}</span> : null}
-        {skipped.length ? ` · ${skipped.length} skipped on this node` : ''}
+        {skipped.length ? ` · ${skipped.length} ${words('skipped on this node')}` : ''}
         {unlisted.length ? ` · ${unlisted.length} on no list` : ''}
         {' · '}
         <Link className="text-blue hover:underline" to="/settings/tools">
@@ -222,12 +224,12 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
       <ActionNote result={note} className="px-4" />
       {error ? <Note tone="red">{errorMessage(error)}</Note> : null}
       <Card>
-        <CardHeader title="Tools on this node" />
+        <CardHeader title={words('Tools on this node')} />
         {!catalog.data ? (
           <Note>Loading…</Note>
         ) : (
-          <ul className="divide-y divide-bd" aria-label="Tools on this node">
-            <Group label="Every node" rows={every} />
+          <ul className="divide-y divide-bd" aria-label={words('Tools on this node')}>
+            <Group label={words('Every node')} rows={every} />
             {every.map((r) => (
               <ToolLine
                 key={r.key}
@@ -251,7 +253,7 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
             {unlisted.map((r) => (
               <ToolLine key={`unlisted:${r.key}`} row={r} disabled={!reachable} />
             ))}
-            {skipped.length ? <Group label="Skipped on this node" rows={skipped} /> : null}
+            {skipped.length ? <Group label={words('Skipped on this node')} rows={skipped} /> : null}
             {skipped.map((t) => (
               <li key={t.name} className="flex min-w-0 items-center gap-3 px-4 py-2 text-[13px] text-tx3">
                 <span className="min-w-0 flex-1 truncate font-mono">{t.name}</span>
@@ -269,7 +271,7 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
       </Card>
       <Card>
         <CardHeader
-          title="Nix on this node"
+          title={words('Nix on this node')}
           wrap
           right={
             <>
@@ -288,7 +290,7 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
           <dd className="font-mono">{store === undefined ? '—' : `${(store / 1024).toFixed(1)} GB`}</dd>
           {nix ? null : (
             <>
-              <dt className="text-tx3">Every-node profile</dt>
+              <dt className="text-tx3">{words('Every node')} profile</dt>
               <dd className="flex flex-wrap items-center gap-2">
                 {pk ? (
                   <>

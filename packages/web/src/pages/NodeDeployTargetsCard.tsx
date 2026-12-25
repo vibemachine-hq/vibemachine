@@ -6,19 +6,21 @@
  */
 import type { Node } from '@vibem/shared';
 import { Card, CardHeader, Note, Pill } from '../ui/kit.js';
+import { useCatalogText } from '../ui/simple.js';
 
 export function NodeDeployTargetsCard({ node: n }: { node: Node }) {
+  const words = useCatalogText();
   const t = n.deploy_targets;
   return (
     <Card>
       <CardHeader title="Deploy targets" right={<span className="text-tx3">read-only</span>} />
       {!t ? (
-        <Note>Not connected: the node lists its deploy targets when it connects.</Note>
+        <Note>{words('Not connected: the node lists its deploy targets when it connects.')}</Note>
       ) : t.names.length === 0 && t.refused.length === 0 ? (
         <Note>
-          None. The owner declares them on this node in <span className="font-mono">deploy-targets.json</span> (its data
-          dir); a pipeline node step with a <span className="font-mono">docker_target</span> runs only on a node that
-          lists it.
+          {words('None. The owner declares them on this node in')}{' '}
+          <span className="font-mono">deploy-targets.json</span> (its data dir); a pipeline node step with a{' '}
+          <span className="font-mono">docker_target</span> {words('runs only on a node that lists it.')}
         </Note>
       ) : (
         <div className="flex flex-col gap-3 px-4 py-3 text-[13px]">
@@ -46,8 +48,9 @@ export function NodeDeployTargetsCard({ node: n }: { node: Node }) {
             </ul>
           ) : null}
           <p className="text-[12px] text-tx3">
-            Edited only on the node (<span className="font-mono">deploy-targets.json</span> in its data dir); a change
-            shows after the node reconnects.
+            {words('Edited only on the node (')}
+            <span className="font-mono">deploy-targets.json</span>{' '}
+            {words('in its data dir); a change shows after the node reconnects.')}
           </p>
         </div>
       )}
