@@ -120,6 +120,16 @@ describe('Move to another provider (VM-2832)', () => {
     expect(movesSomething(own({ ...lib, provider_access: true, remote_trusted: true }))).toBe(true);
   });
 
+  it('on its own provider: no steps to do by hand, it says what Check and Connect do (VM-3044)', () => {
+    const html = view({ to: 'builtin' });
+    expect(html).toContain('The project is on Built-in already, so nothing is moved.');
+    expect(html).not.toMatch(/by hand first|git clone --mirror|New provider|missing on the new provider/);
+    expect(view()).toMatch(/New provider[^]*by hand first/);
+    const lib = { ...repo, name: 'lib', hosted: true, provider_access_before: false, provider_access: true };
+    const gains = view({ to: 'builtin', result: result({ to: 'builtin', repos: [lib] }) });
+    expect(gains).toContain('Connect repos gives access to those without it.');
+  });
+
   it('Connect sends the address the check showed, and refuses another one (VM-3021)', async () => {
     const row = { id: 'r1', name: 'lib', remote: repo.remote, version: 4 };
     const sent: unknown[][] = [];
