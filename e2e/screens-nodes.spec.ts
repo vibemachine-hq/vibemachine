@@ -1232,7 +1232,7 @@ test('nodes: node detail tabs, resource history, devices and logs', { tag: '@smo
     page,
     'machine console: inspect asks first, then shows the output, at 1280 and 390 px (VM-2841)',
     async () => {
-      const node = (await api<{ items: Item[] }>(page, '/nodes')).items[0]!;
+      const node = (await api<{ items: { id: string; name: string }[] }>(page, '/nodes')).items[0]!;
       // The seeded node has no agent: the machine's answer is a stand-in, the page and the question are real.
       const sent: unknown[] = [];
       await page.route('**/api/v1/diagnostics/inspect', async (r) => {

@@ -139,7 +139,7 @@ export function ConfirmRun({
   return (
     <Dialog
       title={title}
-      size="form"
+      size={steps.length > 1 ? 'form' : 'question'}
       onClose={onClose}
       actions={
         <>
@@ -325,7 +325,8 @@ function FixPanel({ node }: { node: Node }) {
     <div className="flex min-w-0 flex-col gap-3">
       <p className="text-[12px] text-tx3">
         Runs as root through the probe on the machine, in order, until a step fails. A step that changes the network,
-        disks or the kernel needs a plan of its own.
+        disks or the kernel needs a plan of its own. A machine without a probe gets one from the line of Nodes › Add
+        node.
       </p>
       <Labelled label="Reason">
         <input
@@ -678,7 +679,10 @@ export function EarlierList({ rows }: { rows: readonly EarlierCommand[] }) {
               </span>
             </div>
             {r.jobId ? (
-              <Button onClick={() => setOpen(open === r.id ? null : r.id)}>
+              <Button
+                label={`${open === r.id ? 'Hide' : 'Show'} output of ${r.command}`}
+                onClick={() => setOpen(open === r.id ? null : r.id)}
+              >
                 {open === r.id ? 'Hide output' : 'Show output'}
               </Button>
             ) : null}

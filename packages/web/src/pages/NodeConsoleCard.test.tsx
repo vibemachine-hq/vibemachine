@@ -103,7 +103,7 @@ describe('Machine console (VM-2841)', () => {
     expect(html).toContain('read only through the node');
     expect(html).toContain('no answer');
     // Only a job keeps its output.
-    expect(html.match(/Show output/g)).toHaveLength(1);
+    expect(html.match(/>Show output</g)).toHaveLength(1);
   });
 
   it('asks with the exact command, the target and the dangers', () => {
