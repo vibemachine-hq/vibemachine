@@ -3,6 +3,7 @@
  * connection test for a generic http(s) remote with an optional vault credential (owner only — it reveals whether a
  * secret opens a remote, never the secret).
  */
+import { maskUrlSecrets } from '../server-environment.js';
 import {
   filtersOf,
   resolveConfig,
@@ -107,7 +108,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
     return {
       kind: provider.name,
       ok: status.ok,
-      url: status.url ?? null,
+      url: status.url ? maskUrlSecrets(status.url) : null,
       owner: status.owner ?? null,
       version: status.version ?? null,
       error: status.error ?? null,
@@ -234,7 +235,7 @@ function fixedEntry(git: GitProvider): GitProviderEntry {
     name: git.name,
     version: 1,
     kind,
-    url: git.url ?? null,
+    url: git.url ? maskUrlSecrets(git.url) : null,
     owner: null,
     token_secret: null,
     is_default: true,

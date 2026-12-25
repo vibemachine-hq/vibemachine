@@ -529,7 +529,8 @@ function ProviderDialog({
           params: { name: entry.name },
           body: {
             ...(name !== entry.name ? { name } : {}),
-            url: url.trim(),
+            // Shown without the secrets in it: only a new one is sent.
+            ...(url.trim() !== (entry.url ?? '') ? { url: url.trim() } : {}),
             owner: owner.trim() || null,
             ...(token ? { token_secret: token } : {}),
           },

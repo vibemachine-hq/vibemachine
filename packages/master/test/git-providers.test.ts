@@ -407,6 +407,24 @@ describe('GitProviderService (task 411)', () => {
     await expect(projects.moveGitProvider(done.project, 'home-gitea')).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  it('a password or token in a provider URL is never shown; the masked URL sent back changes nothing (VM-3027)', () => {
+    bus = new EventBus({ repos: db.repos, transaction: db.transaction });
+    const seen: unknown[] = [];
+    bus.subscribe((e) => seen.push(e));
+    setup();
+    const url = 'https://gitea.example.com/?token=madeup';
+    const shown = 'https://gitea.example.com/?token=***';
+    expect(providers.create({ name: 'q', kind: 'gitea', url, token_secret: 'T' }, 'owner').url).toBe(shown);
+    expect(providers.list().find((p) => p.name === 'q')?.url).toBe(shown);
+    providers.patch('q', { url: shown, owner: 'team' }, undefined, 'owner');
+    expect(db.repos.gitProviders.get('q')).toMatchObject({ url, owner: 'team' });
+    // From VIBEM_GITEA_URL, where nothing refuses a user part.
+    db.repos.gitProviders.update('q', { url: 'https://bot:madeup@gitea.example.com' }); // secret-scan: allow (fake)
+    expect(providers.list().find((p) => p.name === 'q')?.url).toBe('https://***@gitea.example.com');
+    expect(seen.length).toBeGreaterThan(1);
+    expect(JSON.stringify(seen)).not.toContain('madeup');
+  });
+
   it('provider refs resolve against the project provider: gitea:… and <name>:… on an added Gitea (task VM-48)', async () => {
     setup();
     providers.create({ name: 'home-gitea', kind: 'gitea', url: 'http://gitea.lan:3000', token_secret: 'T' }, 'owner');

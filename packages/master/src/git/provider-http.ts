@@ -3,6 +3,7 @@
  * redirects (a token must never follow one to another host), errors mapped to {@link GitProviderError} without the
  * token or request bodies in the message.
  */
+import { maskUrlSecrets } from '../server-environment.js';
 import { createHash } from 'node:crypto';
 import { fetchFailure, type FetchLike } from './fetch.js';
 import { GitProviderError } from './provider.js';
@@ -126,7 +127,7 @@ export function providerBaseUrl(label: string, url: string): URL {
   try {
     parsed = new URL(url);
   } catch {
-    throw new GitProviderError('invalid', `invalid ${label} URL "${url}"`);
+    throw new GitProviderError('invalid', `invalid ${label} URL "${maskUrlSecrets(url)}"`);
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new GitProviderError('invalid', `${label} URL must be http(s)`);
