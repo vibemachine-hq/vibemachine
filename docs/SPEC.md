@@ -5279,7 +5279,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   number literals → `?`, `IN (?, ?)` → `(?…)`, at most 1000 statements, the rest as `(other statements)`): count,
   total, mean, p95 and max since the start or `POST /system/db/queries/reset` (owner; `vibem admin db reset-queries`);
   the stats show the 10 with the most total time.
-  UI (task VM-1137): Settings › About › Database, under the master's memory: tiles (size with growth per day, WAL,
+  UI (task VM-1137): Settings › Diagnostics › Database statistics (expert mode, closed until opened, VM-2790): tiles (size with growth per day, WAL,
   free pages, the last minute's write p95/max, read p95, lock failures), small multiples of size, highest WAL, write p95
   and read p95 over 24 h / 7 d / 30 d (one measure per chart on its own scale, a shared crosshair), the 10 biggest
   tables with growth per day, the tables growing with use with their retention (unbounded ones labelled, a link to
@@ -5378,8 +5378,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   use and its limit, the live heap after the last major GC, its cgroup's working set and file cache and the cgroup
   limit (null without cgroup v2) — into the same 1-minute / 15-minute buckets (table `master_samples`, same retention,
   pruned by the `gc` job), also when no node runs in-process (native install, nodes joined separately); `with_node`
-  says the in-process node shares that process. `GET /system/history` serves them; Settings › About charts "Master
-  heap" and "Master memory" ("Master + node agent …" with the in-process node) for 1 h / 24 h / 7 d / 30 d.
+  says the in-process node shares that process. `GET /system/history` serves them; Settings › Diagnostics › Master memory
+  (expert mode, closed until opened, VM-2790) charts "Master heap" and "Master memory" ("Master + node agent …" with the in-process node) for 1 h / 24 h / 7 d / 30 d.
   **Master observability for controllers** (task VM-892): each sample also has the event-loop delay of its 15 s
   window (`monitorEventLoopDelay`, p50 and p99; per bucket the averages and the highest p99) and the active handles and
   requests of the process (average, highest); `vibem system history [--since] [--by 1m|15m]` and the MCP tool
@@ -5390,7 +5390,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   "Master log" card (task VM-2821; the panel of a node's Logs tab): the last 200 lines, polled every 5 s, level filter,
   Live, download of the shown lines; when the master stops answering the lines stay with a note of when the log
   stopped, and it goes on by itself. A failing check of the master links to it.
-- **About** (tasks 371, VM-26): Settings › About shows `GET /version`, the data dir with its size and free space from
+- **About** (tasks 371, VM-26): Settings › About shows `GET /version` (version, build and commit in one line), the update state, the data dir with its size and free space from
   the owner-only `GET /system/storage` (a capped walk — 500 000 entries or 20 s, then `truncated` and a lower bound —
   cached 10 minutes; symlinks not followed; the path is never on the public `/version`), and per node its version,
   protocol, runtimes and how long its connection has been up (`Node.protocol`/`connected_at`, computed on read; offline

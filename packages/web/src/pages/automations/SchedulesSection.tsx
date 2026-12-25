@@ -148,14 +148,14 @@ export function SchedulesSection({ project }: { project: Project | null }) {
     <AutomationSection
       id="Schedules"
       title="Schedules"
-      count={`${list.data ? `${items.length} · ` : ''}times in ${tz}`}
+      count={`${items.length ? `${items.length} · ` : ''}times in ${tz}`}
       actions={items.length ? add : undefined}
       empty={
         list.isPending || list.error || items.length > 0 ? undefined : (
           <>
             <span>
-              No schedules yet. <span className="text-tx">Every night at 3, start a test run</span> ·{' '}
-              <span className="text-tx">every Monday, create a task</span>.
+              No schedules yet. A schedule acts at set times: every night at 3, start a test run; every Monday, create a
+              task.
             </span>
             {add}
           </>

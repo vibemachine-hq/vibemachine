@@ -1,4 +1,4 @@
-// Settings › About › Master memory (task VM-723): master buckets as node-history samples, the charts shown and their
+// Settings › Diagnostics › Master memory (task VM-723): master buckets as node-history samples, the charts shown and their
 // wording, rendered with the node page's charts.
 import type { MasterHistorySample } from '@vibem/shared';
 import { renderToStaticMarkup } from 'react-dom/server';

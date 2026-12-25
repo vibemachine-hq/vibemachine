@@ -7,12 +7,12 @@ import { CycleMetricsCard, cycleStatsKey } from './CycleMetrics.js';
 import { FailuresCard } from './Failures.js';
 import { FlakyTestsCard, flakyKey } from './FlakyTests.js';
 import { ModelScorecardCard, scorecardKey } from './ModelScorecard.js';
-import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
-import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronRight, Play, SlidersHorizontal } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
-import { Link } from 'react-router';
-import { api } from '../../lib/api.js';
+import { Link, useNavigate } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SortTh, statusRank, useTableSort, type SortColumns } from '../../ui/sort.js';
@@ -20,6 +20,7 @@ import { HeldItems, useLiveList } from '../../ui/liveList.js';
 import {
   Card,
   EmptyState,
+  ErrorLine,
   Note,
   Pill,
   RunPlacePills,
@@ -28,6 +29,9 @@ import {
   QueryLoadError,
 } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
+import { ProjectBlockerButton, useProjectBlocker } from '../ProjectBlocker.js';
+import { useSecretNeeds } from '../ProjectSecretNeeds.js';
+import { useBoardTasks } from '../board/BoardPage.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
 import { OomRetryPills } from './OomRetry.js';
@@ -221,10 +225,12 @@ export function RunsPage({ project }: { project: Project }) {
   const countText = q.data
     ? `${runs.length}${q.hasNextPage ? '+' : ''} run${runs.length === 1 && !q.hasNextPage ? '' : 's'}`
     : '';
+  // No run yet (VM-2742): nothing to filter, count or measure; the message and its button are the page.
+  const blank = q.data !== undefined && runs.length === 0 && live.held === 0 && !filtered;
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {phone ? (
+      {phone && !blank ? (
         <RunsPhoneBar
           group={filter.group}
           mode={filter.mode}
@@ -266,34 +272,36 @@ export function RunsPage({ project }: { project: Project }) {
           ))}
         </Sheet>
       ) : null}
-      <div className="flex flex-wrap items-center gap-2 max-md:hidden">
-        <div className="max-w-full overflow-x-auto max-md:w-full">
-          <Segmented<StatusGroup>
-            fill
-            label="Status"
-            value={filter.group}
-            options={STATUS_GROUPS.map((s) => s.key)}
-            labels={statusGroupLabels(mode)}
-            onChange={(v) => set('status', v)}
-          />
+      {blank ? null : (
+        <div className="flex flex-wrap items-center gap-2 max-md:hidden">
+          <div className="max-w-full overflow-x-auto max-md:w-full">
+            <Segmented<StatusGroup>
+              fill
+              label="Status"
+              value={filter.group}
+              options={STATUS_GROUPS.map((s) => s.key)}
+              labels={statusGroupLabels(mode)}
+              onChange={(v) => set('status', v)}
+            />
+          </div>
+          {modeFilter ? (
+            <select
+              aria-label="Mode"
+              value={filter.mode ?? ''}
+              onChange={(e) => set('mode', e.target.value)}
+              className={select}
+            >
+              <option value="">All modes</option>
+              {listModeOptions(filter.mode).map((m) => (
+                <option key={m} value={m}>
+                  {plainTerm(m, mode)}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <span className="ml-auto font-mono text-[12px] text-tx3">{countText}</span>
         </div>
-        {modeFilter ? (
-          <select
-            aria-label="Mode"
-            value={filter.mode ?? ''}
-            onChange={(e) => set('mode', e.target.value)}
-            className={select}
-          >
-            <option value="">All modes</option>
-            {listModeOptions(filter.mode).map((m) => (
-              <option key={m} value={m}>
-                {plainTerm(m, mode)}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        <span className="ml-auto font-mono text-[12px] text-tx3">{countText}</span>
-      </div>
+      )}
 
       {tests > 1 && !(filter.group === 'active' && filter.mode === 'test') ? (
         <p className="mb-3 text-[13px] text-tx2" data-testid="test-sessions">
@@ -312,25 +320,10 @@ export function RunsPage({ project }: { project: Project }) {
         <QueryLoadError what="the runs" q={q} />
       ) : q.isPending ? (
         <Note>Loading…</Note>
-      ) : runs.length === 0 ? (
-        <EmptyState title={filtered ? 'No runs match' : 'No runs yet'}>
-          {filtered ? (
-            'Try another status or mode.'
-          ) : project.kind === 'workshop' ? (
-            // A workshop has no scheduler and no Run now (DESIGN §5 Workshop: chat + runbooks, VM-394).
-            <>
-              Chat sessions and runbook runs of this workshop appear here.{' '}
-              <Link
-                to={`/projects/${encodeURIComponent(project.slug)}/chats`}
-                className="whitespace-nowrap text-ac hover:underline"
-              >
-                Open the chat
-              </Link>
-            </>
-          ) : (
-            'Runs appear here when the scheduler or “Run now” starts one for this project.'
-          )}
-        </EmptyState>
+      ) : blank ? (
+        <NoRunsYet project={project} />
+      ) : runs.length === 0 && live.held === 0 ? (
+        <EmptyState title="No runs match">Try another status or mode.</EmptyState>
       ) : (
         <div className="relative flex min-w-0 flex-col gap-3" {...live.hoverProps}>
           <HeldItems count={live.held} onShow={live.release} noun={live.held === 1 ? 'new run' : 'new runs'} />
@@ -391,7 +384,7 @@ export function RunsPage({ project }: { project: Project }) {
       )}
       {/* Work cycle, models, flaky tests (VM-1649) and failures (VM-2828) stand below the list at every width (VM-2757): the runs come
           first. A workshop has no work cycle. */}
-      {project.kind === 'workshop' ? null : (
+      {project.kind === 'workshop' || blank ? null : (
         <div className="flex min-w-0 flex-col gap-3 empty:hidden">
           {parts.cycle ? <CycleMetricsCard projectId={project.id} /> : null}
           {parts.models ? <ModelScorecardCard projectId={project.id} /> : null}
@@ -400,6 +393,74 @@ export function RunsPage({ project }: { project: Project }) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A project without runs (VM-2742): Run now, or — while nothing can start (VM-416) — the first thing it needs. The
+ * desktop header has its own orange Run now, so this one is grey there; a phone has it in the menu only.
+ */
+function NoRunsYet({ project }: { project: Project }) {
+  const workshop = project.kind === 'workshop';
+  const base = `/projects/${encodeURIComponent(project.slug)}`;
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const phone = useMediaQuery(PHONE_QUERY);
+  const tasks = useBoardTasks(project.id);
+  const openTasks = tasks.data
+    ? tasks.data.filter((t) => t.status !== 'done' && t.status !== 'cancelled').length
+    : null;
+  const blocker = useProjectBlocker(openTasks, !workshop && project.status === 'active');
+  const held = useSecretNeeds(project.id, !workshop).data?.hold ?? null;
+  const run = useMutation({
+    mutationFn: () => api.ops.startRun({ params: { id: project.id }, body: {} }),
+    onSuccess: (r) => {
+      void client.invalidateQueries({ queryKey: ['runs'] });
+      void navigate(`${base}/runs/${r.id}`);
+    },
+  });
+  if (workshop) {
+    // A workshop has no scheduler and no Run now (DESIGN §5 Workshop: chat + runbooks, VM-394).
+    return (
+      <EmptyState
+        title="No runs yet"
+        action={
+          <Button kind="primary" onClick={() => void navigate(`${base}/chats`)}>
+            Open the chat
+          </Button>
+        }
+      >
+        Chat sessions and runbook runs of this workshop appear here.
+      </EmptyState>
+    );
+  }
+  // Paused stops only automatic starts (VM-939); a finished, archived or deleted project starts nothing.
+  const startable = project.status === 'active' || project.status === 'paused';
+  return (
+    <EmptyState
+      title="No runs yet"
+      action={
+        blocker ? (
+          <ProjectBlockerButton project={project} blocker={blocker} />
+        ) : startable ? (
+          <Button
+            kind={phone ? 'primary' : 'secondary'}
+            disabled={run.isPending || held !== null}
+            {...(held ? { title: held } : {})}
+            onClick={() => run.mutate()}
+          >
+            <Play size={14} aria-hidden="true" /> {run.isPending ? 'Starting…' : 'Run now'}
+          </Button>
+        ) : null
+      }
+    >
+      {blocker
+        ? `Nothing can start yet: ${blocker.reason}`
+        : startable
+          ? 'Runs appear here when the scheduler or “Run now” starts one for this project.'
+          : 'This project has had no runs.'}
+      {run.error ? <ErrorLine className="mt-2 text-[13px]">{errorMessage(run.error)}</ErrorLine> : null}
+    </EmptyState>
   );
 }
 

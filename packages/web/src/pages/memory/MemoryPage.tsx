@@ -66,7 +66,17 @@ import { INPUT, MONO_AREA } from '../../ui/fields.js';
 
 type MemoryPageData = { items: Memory[]; next_cursor?: string | null };
 
-function useMemoryList(projectId: string, f: MemoryFilter) {
+/** Every entry there can be, retired ones too: an empty answer = the project has none at all. */
+const ANY_ENTRY: MemoryFilter = {
+  kinds: [...ALL_KINDS],
+  chosen: true,
+  q: '',
+  superseded: true,
+  stale: true,
+  review: false,
+};
+
+function useMemoryList(projectId: string, f: MemoryFilter, enabled = true) {
   return useInfiniteQuery({
     queryKey: memoryListKey(projectId, f),
     initialPageParam: undefined as string | undefined,
@@ -76,6 +86,7 @@ function useMemoryList(projectId: string, f: MemoryFilter) {
         query: memoryListQuery(f, pageParam) as never,
       })) as MemoryPageData,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled,
   });
 }
 
@@ -132,6 +143,12 @@ export function MemoryPage({ project }: { project: Project }) {
   // The current state entry is the pinned "Project state" row; State alone lists its history.
   const listed = listedKinds(filter) as string[];
   const loaded = (list.data?.pages.flatMap((p) => p.items) ?? []).filter((m) => listed.includes(m.kind));
+  // No entry at all (VM-2742): search and kinds have nothing to work on. The list itself leaves out run summaries,
+  // notes and retired entries, so an empty one asks for those before it hides the way to them.
+  const unfiltered = !filter.q && !q && !filter.chosen && !filter.review && !filter.superseded && !filter.stale;
+  const maybeNone = unfiltered && list.data !== undefined && loaded.length === 0;
+  const any = useMemoryList(project.id, ANY_ENTRY, maybeNone);
+  const blank = maybeNone && any.data !== undefined && any.data.pages.every((p) => p.items.length === 0);
   const table = useTableSort(memorySortColumns(loaded, filter.q), { fallback: memorySortFallback(filter.q) });
   const items = table.sorted(loaded);
   const selected = entryId && entryId !== 'state' ? items.find((m) => m.id === entryId) : undefined;
@@ -160,34 +177,38 @@ export function MemoryPage({ project }: { project: Project }) {
     <div className="grid min-w-0 grid-cols-[440px_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1 xl:grid-cols-[480px_minmax(0,1fr)]">
       <section className={`flex min-w-0 flex-col gap-2 ${detailOpen ? 'max-lg:hidden' : ''}`} aria-label="Entries">
         {/* Phones (VM-1633): search, a kind select and ⋮ (Superseded, Stale, sort, Export, New) in one row. */}
-        <div className="flex min-w-0 items-center gap-2">
-          <label className="relative min-w-0 flex-1">
-            <Search size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" aria-hidden="true" />
-            <input
-              aria-label="Search memory"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder={phone ? 'Search' : 'Search titles, tags and text'}
-              className="h-9 w-full rounded-md border border-bd bg-s1 pr-2.5 pl-8 text-[13px] text-tx placeholder:text-tx3 max-md:h-11 max-md:text-[16px]"
-            />
-          </label>
+        <div className={`flex min-w-0 items-center justify-end gap-2 ${blank && !phone ? 'hidden' : ''}`}>
+          {blank ? null : (
+            <label className="relative min-w-0 flex-1">
+              <Search size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" aria-hidden="true" />
+              <input
+                aria-label="Search memory"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder={phone ? 'Search' : 'Search titles, tags and text'}
+                className="h-9 w-full rounded-md border border-bd bg-s1 pr-2.5 pl-8 text-[13px] text-tx placeholder:text-tx3 max-md:h-11 max-md:text-[16px]"
+              />
+            </label>
+          )}
           {phone ? (
             <>
-              <select
-                aria-label="Kinds"
-                value={kindValue}
-                onChange={(e) => setKinds(kindsOfSelect(e.target.value))}
-                className="h-11 max-w-[40%] min-w-0 shrink-0 rounded-md border border-bd bg-s1 px-2 text-[14px] text-tx"
-              >
-                <option value="default">Decisions, facts</option>
-                <option value="all">All kinds</option>
-                {KIND_CHIPS.map((c) => (
-                  <option key={c.kind} value={c.kind}>
-                    {c.label}
-                  </option>
-                ))}
-                {kindValue === 'custom' ? <option value="custom">{`${filter.kinds.length} kinds`}</option> : null}
-              </select>
+              {blank ? null : (
+                <select
+                  aria-label="Kinds"
+                  value={kindValue}
+                  onChange={(e) => setKinds(kindsOfSelect(e.target.value))}
+                  className="h-11 max-w-[40%] min-w-0 shrink-0 rounded-md border border-bd bg-s1 px-2 text-[14px] text-tx"
+                >
+                  <option value="default">Decisions, facts</option>
+                  <option value="all">All kinds</option>
+                  {KIND_CHIPS.map((c) => (
+                    <option key={c.kind} value={c.kind}>
+                      {c.label}
+                    </option>
+                  ))}
+                  {kindValue === 'custom' ? <option value="custom">{`${filter.kinds.length} kinds`}</option> : null}
+                </select>
+              )}
               <button
                 type="button"
                 aria-label="More memory actions"
@@ -209,17 +230,19 @@ export function MemoryPage({ project }: { project: Project }) {
         </div>
         {phone && more ? (
           <Sheet title="Memory" label="Memory actions" onClose={() => setMore(false)}>
-            <button
-              type="button"
-              className={SHEET_ROW}
-              onClick={() => {
-                setMore(false);
-                setCreating({ supersedes: null });
-              }}
-            >
-              <Plus size={18} aria-hidden="true" className="shrink-0 text-tx2" />
-              New entry
-            </button>
+            {blank ? null : (
+              <button
+                type="button"
+                className={SHEET_ROW}
+                onClick={() => {
+                  setMore(false);
+                  setCreating({ supersedes: null });
+                }}
+              >
+                <Plus size={18} aria-hidden="true" className="shrink-0 text-tx2" />
+                New entry
+              </button>
+            )}
             <button
               type="button"
               className={SHEET_ROW}
@@ -263,18 +286,22 @@ export function MemoryPage({ project }: { project: Project }) {
         {cleaning ? <CleanUpDialog project={project} onClose={() => setCleaning(false)} /> : null}
         {/* One row at every width from 768 px: the column and the chip padding are cut for it (VM-2764). */}
         <div className={`flex flex-wrap gap-1 pb-0.5 [&>button]:px-2.5 ${phone ? 'hidden' : ''}`}>
-          <Chip active={filter.kinds.length === ALL_KINDS.length} onClick={() => setKinds(allKinds(filter))}>
-            All
-          </Chip>
-          {KIND_CHIPS.map((c) => (
-            <Chip
-              key={c.kind}
-              active={filter.kinds.includes(c.kind)}
-              onClick={() => setKinds(toggleKind(filter, c.kind))}
-            >
-              {c.label}
-            </Chip>
-          ))}
+          {blank ? null : (
+            <>
+              <Chip active={filter.kinds.length === ALL_KINDS.length} onClick={() => setKinds(allKinds(filter))}>
+                All
+              </Chip>
+              {KIND_CHIPS.map((c) => (
+                <Chip
+                  key={c.kind}
+                  active={filter.kinds.includes(c.kind)}
+                  onClick={() => setKinds(toggleKind(filter, c.kind))}
+                >
+                  {c.label}
+                </Chip>
+              ))}
+            </>
+          )}
           <MoreMenu active={moreOn}>
             {(close) => (
               <>
@@ -354,6 +381,19 @@ export function MemoryPage({ project }: { project: Project }) {
           ) : list.isPending ? (
             <li>
               <Note>Loading…</Note>
+            </li>
+          ) : blank ? (
+            <li>
+              <Card>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-[13px] text-tx3">
+                  <span className="min-w-0 flex-1 basis-48">
+                    No memory entries yet. What agents decide and find out appears here.
+                  </span>
+                  <Button kind="primary" onClick={() => setCreating({ supersedes: null })} label="New entry">
+                    <Plus size={14} aria-hidden="true" /> New
+                  </Button>
+                </div>
+              </Card>
             </li>
           ) : items.length === 0 ? (
             <li className="px-1 py-3 text-[13px] text-tx3">

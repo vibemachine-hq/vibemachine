@@ -217,7 +217,7 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
 
 /**
  * The range switch of a history card's header; `label` names it apart from other range switches on the same page
- * (Settings › About has the master's memory and the Database card, VM-1142).
+ * (Settings › Diagnostics has the master's memory and the database statistics, VM-1142).
  */
 export function HistoryRangeSwitch({
   range,
@@ -301,6 +301,8 @@ export function HistoryCharts({
                 {value ? text(value) : '–'}
               </span>
             </div>
+            {/* The scale's top, above the plot: inside it a high line runs through it (VM-2790). */}
+            <span className="text-right font-mono text-[10px] leading-none text-tx3">100%</span>
             <div
               className="relative h-[72px] touch-none border-b border-bd"
               role="img"
@@ -311,9 +313,6 @@ export function HistoryCharts({
               {/* Recessive grid: 50 % and 100 %. */}
               <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-bd opacity-60" />
               <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-bd opacity-60" />
-              <span className="pointer-events-none absolute top-0 right-0 font-mono text-[10px] leading-none text-tx3">
-                100%
-              </span>
               <svg
                 viewBox={`0 0 ${W} ${H}`}
                 preserveAspectRatio="none"

@@ -77,7 +77,11 @@ export const SETTINGS_SECTIONS: readonly SectionEntry[] = [
     label: 'Updates & backups',
     keywords: 'update version upgrade whats new release backup restore schedule',
   },
-  { key: 'diagnostics', label: 'Diagnostics', keywords: 'diagnostics log database health samples maintenance' },
+  {
+    key: 'diagnostics',
+    label: 'Diagnostics',
+    keywords: 'diagnostics log database health samples maintenance memory heap statistics wal slow statements',
+  },
   { key: 'about', label: 'About', keywords: 'version commit build image uptime' },
   {
     key: 'project-integrations',

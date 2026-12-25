@@ -18,7 +18,13 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, showValue } from '../../ui/config.js';
-import { ConfigSaveBar, SettingsSubNav, useConfigEditing, type ConfigEditing } from '../../ui/ConfigEditor.js';
+import {
+  ConfigSaveBar,
+  overrideBadge,
+  SettingsSubNav,
+  useConfigEditing,
+  type ConfigEditing,
+} from '../../ui/ConfigEditor.js';
 import { GATE_HOOKS_KEY } from './gateHooksModel.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { configValue } from './GeneralSettings.js';
@@ -44,6 +50,7 @@ import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { PromptOverrides } from '../prompts/PromptOverrides.js';
 import { RulesPanel } from '../prompts/RulesPanel.js';
 import { Secrets } from './GlobalSettings.js';
+import { SettingsHeader } from './VaultSettings.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { ProjectTools } from '../tools/ProjectTools.js';
 import { RegistrySettings } from './RegistrySettings.js';
@@ -172,6 +179,8 @@ export function ProjectSettings({ project }: { project: Project }) {
   // showing the platform defaults as this project's values.
   const loadError = doc.error && !doc.data ? <QueryLoadError what="the project's settings" q={doc} /> : null;
   const plainNav = useKitMode() === 'simple';
+  // Phones fold the search into an icon beside the section picker, as on the platform page (VM-2795).
+  const [searching, setSearching] = useState(false);
   const counts = new Map<string, number>();
   counts.set(
     'general',
@@ -202,16 +211,13 @@ export function ProjectSettings({ project }: { project: Project }) {
             value={section}
             onChange={go}
             history={historyHref}
+            phoneSelect
+            phoneSearch={{ open: searching, onToggle: () => setSearching((o) => !o) }}
             simpleKeys={SIMPLE_SECTIONS}
             items={NAV.map((n) => ({
               ...n,
               // The override count is a layering concept: expert only (VM-2206).
-              badge:
-                counts.get(n.key) && !plainNav ? (
-                  <span className="font-mono text-[11px] text-blue" title="Project overrides">
-                    {counts.get(n.key)}
-                  </span>
-                ) : undefined,
+              ...(plainNav ? {} : overrideBadge(counts.get(n.key) ?? 0, 'Project overrides')),
             }))}
           />
           <div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -219,7 +225,9 @@ export function ProjectSettings({ project }: { project: Project }) {
               project={project}
               valueOf={(p) => configValue(rows, editing, p)}
               sourceOf={rows.length ? sourcesOf(rows) : undefined}
+              phone={{ open: searching, onClose: () => setSearching(false) }}
             />
+            <SettingsHeader section={NAV.find((n) => n.key === section)!.label} />
             <UnknownSectionNote shown={NAV.find((n) => n.key === section)!.label} />
             {section === 'general' ? (
               <>

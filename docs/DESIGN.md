@@ -632,6 +632,10 @@ palette still jumps to Activity, Jobs and History by name.
   reason in gray with a ⊖, keeps the plain Add / Save, closes the dialog and leaves the card at "not checked".
 - Empty states say what will appear and offer the one next action (e.g. Inbox empty: "Agents need nothing from you
   right now").
+- While a list is empty and no filter is set (VM-2742), only the view switch (or the status that leads to other items)
+  and the message show: search, filters, sort, counters and statistics come with the first item. The message holds the
+  button that adds it (`EmptyState` › `action`), and the toolbar then has none. A whole empty page or tab is an
+  `EmptyState` card; an empty section inside a page is one grey line, with its button, in the section's card.
 - Skeletons for loading; errors inline with retry.
 - A failed read has one look (VM-2738): `LoadError` / `QueryLoadError`, "Could not load the nodes: <reason> Retry", inside
   the card it belongs to. When all reads of a page failed, `PageReads` says it once at the top instead of once per card.
@@ -812,7 +816,8 @@ that section: Permissions with the key's role, Tools, the notification table). A
 left out) and the sections it has — marks each key with its `ProvenanceBadge`, and ends the list with **Search in
 platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctrl K** palette adds up to 4 matching settings to
 "Jump to" (sliders icon), to the open project's value when you are in one, else to the platform's.
-*Task VM-2779:* on phones the platform page's section select is its title: one row with the section's main action (Add
+*Tasks VM-2779, VM-2795:* on phones the section select is the title of both Settings pages (platform and project), with
+every section and its count of changed settings ("General · 1 override"): one row with the section's main action (Add
 secret, Create token), the search folded into an icon ("Find a setting") and History & undo as an icon. The heading
 "Settings / <section>" is there for screen readers only, and a card that is the whole section shows no title
 (`CardHeader` `phone`).
@@ -832,10 +837,13 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
 - **Settings → Security** (`Security`): change-password card (current / new / confirm, rule hint, "other sessions are
   signed out"), active sessions table (device, IP, last activity, expires, Sign out; "this device" pill; CLI tokens
   point to API tokens) with **Sign out all others**; Danger zone (see section above) and the global `DangerBanner`.
-- **Settings → About** (`About`): product header (logo, version, MIT, update state, Copy diagnostics); key/value grid
-  with Copy buttons (version, commit, build time UTC + owner timezone, image digest, node protocol range, uptime, data
+- **Settings → About** (`About`): product header (logo, version, MIT, update state linking to Updates, Copy diagnostics);
+  key/value grid with Copy buttons (version, build and commit in one line with one Copy, build time UTC + owner timezone, image digest, node protocol range, uptime, data
   dir size); nodes table (version, protocol, runtimes, uptime, update-available pill + Update); licence card with
-  LICENSE / THIRD_PARTY.md links and licence counts.
+  LICENSE / THIRD_PARTY.md links and licence counts. No figures of the master's memory or database here (VM-2790).
+- **Settings → Diagnostics**: self-test report, then in expert mode only database maintenance and two cards that are one
+  line until opened (`FoldCard`): Database statistics and Master memory (VM-2790); the master log last. A chart's scale
+  label stands on a line above the plot, never inside it.
 - **Settings → Secrets** (`Secrets`): vault info strip (one sentence: encrypted, never shown again, back up `master.key`) with export, import and, when there are some, "Delete N unused secrets…" (VM-2836)
   with Export / Import; table (whole name in mono with a scope pill under it only for project (blue) and system (gray)
   secrets, used by, updated, Rename / Replace / Delete), stacked rows while the card is under 768 px wide (VM-2782); **Add

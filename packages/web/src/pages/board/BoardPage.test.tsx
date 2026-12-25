@@ -357,7 +357,19 @@ describe('task board (task 63)', () => {
   it('empty project and loading states', () => {
     const empty = new QueryClient();
     empty.setQueryData(boardKey(P), []);
-    expect(render('/projects/shop/board', empty)).toContain('No tasks yet');
+    // No task (VM-2742): the view switch and the message with the one + Task; no search, filters or count.
+    for (const path of ['/projects/shop/board', '/projects/shop/board?view=list']) {
+      const html = render(path, empty);
+      expect(html).toContain('No tasks yet');
+      expect(html).toContain('aria-label="View"');
+      expect(html).not.toContain('aria-label="Search tasks"');
+      expect(html).not.toContain('0 tasks');
+      expect(html).not.toContain('title="Filters"');
+      expect(html.match(/<\/svg>(?: |<!-- -->)*(?:<span[^>]*>)?Task</g)).toHaveLength(1);
+    }
+    // A search or filter from a link keeps the toolbar, so it can be cleared.
+    expect(render('/projects/shop/board?q=vat', empty)).toContain('aria-label="Search tasks"');
+    expect(render('/projects/shop/board?mode=test', empty)).toContain('title="Filters"');
     expect(render('/projects/shop/board', new QueryClient())).toContain('Loading tasks');
   });
 

@@ -41,6 +41,8 @@ export interface IntegrationTab {
   blurb: string;
   /** The tab's one add button, named after what it adds (VM-2784). */
   addLabel: string;
+  /** Title of the tab's empty state (VM-2742); the panel tabs have a list of their own. */
+  emptyTitle?: string;
   /** Title of the Add dialog on this tab (VM-1250: 'Add an AI provider', not 'Add a ai provider'). */
   addTitle: string;
 }
@@ -85,6 +87,7 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     blurb: 'Issue trackers whose issues become tasks.',
     addLabel: 'Add tracker',
     addTitle: 'Add an issue tracker',
+    emptyTitle: 'No issue trackers yet',
   },
   {
     path: 'deploy',
@@ -93,6 +96,7 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     blurb: 'Targets that pipelines deploy to.',
     addLabel: 'Add deploy target',
     addTitle: 'Add a deploy target',
+    emptyTitle: 'No deploy targets yet',
   },
   {
     path: 'secrets',
@@ -101,6 +105,7 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     blurb: 'External secret stores next to the built-in vault.',
     addLabel: 'Add secret store',
     addTitle: 'Add a secret store',
+    emptyTitle: 'No external secret stores yet',
   },
   {
     path: 'mcp',
