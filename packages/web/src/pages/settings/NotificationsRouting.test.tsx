@@ -10,8 +10,8 @@ import { INTEGRATIONS_KEY } from '../integrations/query.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { rowsOf, type PendingEdit } from '../../ui/config.js';
-import { GLOBAL_CONFIG_KEY, GlobalSettings } from './GlobalSettings.js';
-import { NotificationTableCard, tablePlacement } from './NotificationsSettings.js';
+import { ConfigGroup, GLOBAL_CONFIG_KEY, GlobalSettings } from './GlobalSettings.js';
+import { NotificationsLine, NotificationTableCard, tablePlacement } from './NotificationsSettings.js';
 
 const noEditing: ConfigEditing = {
   pending: new Map(),
@@ -265,5 +265,35 @@ describe('NotificationTableCard in simple mode (VM-2206)', () => {
       },
     );
     expect(events(main(simple))).toContain('node_offline');
+  });
+});
+
+describe('the Notifications line of Settings › General (VM-2804)', () => {
+  const line = (routes: Record<string, string[]>, integrations: Integration[]) => {
+    const { expert } = renderBothModes(<NotificationsLine rows={rowsOf(doc(routes))} editing={noEditing} />, {
+      seed: (c) => c.setQueryData(INTEGRATIONS_KEY, integrations),
+    });
+    expect(expert).toContain('href="/settings/notifications"');
+    return expert.replace(/<!-- -->/g, '').replace(/<[^>]+>/g, '');
+  };
+
+  it('names the channels an event is ticked for and that are set up', () => {
+    const ntfy = row('ntfy', { source: 'migrated' });
+    expect(line({ run_failed: ['webpush'], digest: ['ntfy'] }, [ntfy])).toContain('Notifications: web push and ntfy');
+    // Set up but ticked nowhere, or ticked but not set up: nothing is sent through it.
+    expect(line({ run_failed: ['webpush'] }, [ntfy])).toContain('Notifications: web pushChange');
+    expect(line({ run_failed: ['webpush', 'telegram'] }, [])).toContain('Notifications: web pushChange');
+    expect(line({}, [ntfy])).toContain('Notifications: nothing is sent');
+  });
+});
+
+describe('Reports and alerts (VM-2804)', () => {
+  it('no Explain card beside the settings', () => {
+    const { expert } = renderBothModes(
+      <ConfigGroup rows={rowsOf(doc({}))} editing={noEditing} keyName="notifications" title="Reports and alerts" />,
+    );
+    expect(expert).toContain('Reports and alerts');
+    expect(expert).not.toContain('Select a key to see');
+    expect(expert).not.toContain('Global overrides apply');
   });
 });

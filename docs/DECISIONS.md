@@ -5237,7 +5237,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   here: a channel that was on but routed nowhere sent nothing and now is off — it also leaves the master-down watchdog,
   which takes the channels the table names; the notify role rewrites the layer's rows (a target left out leaves every
   row, null leaves the table), since there is no switch list left to set. `urgent_bypass_quiet`, `digest_inbox` and
-  `watchdog` stay separate keys ("Other notification keys" on the same page): they are not per channel. Settings ›
+  `watchdog` stay separate keys ("Other notification keys" on the same page, "Reports and alerts" since VM-2804): they are not per channel. Settings ›
   Notifications shows a table at ≥ 768 px and one card per event below; Integrations › Notifications lists each
   built-in channel with the number of events it gets instead of a switch.
 - 2026-12-13 (task VM-1857): **The first-run wizard identifies the installation kind and prints one usable setup-code command.**

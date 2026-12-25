@@ -2,7 +2,8 @@
  * Settings edited outside the settings groups (task VM-1757): the integration roles are "Used for" on each
  * integration's card (a project's own choice in its Settings › Integrations), the issue intake sits on the Trackers tab
  * and in the project's Integrations section; the settings groups leave both out. Permissions, the tool records and the
- * approve-from-here flags have a section of their own (VM-2595). Search links go there.
+ * notification table (events per channel, approve-from-here flags) have a section of their own (VM-2595). Search links
+ * go there.
  */
 
 /** Integrations tab of each role's kind. */
@@ -66,7 +67,7 @@ export function settingHome(path: string): SettingHome | null {
       where: { global: 'in Settings › Tools', project: "in this project's Tools section" },
     };
   }
-  if (under(path, 'notifications.approvals')) {
+  if (under(path, 'notifications.approvals') || under(path, 'notifications.routes')) {
     return {
       global: `/settings/notifications?setting=${encodeURIComponent(path)}`,
       project: 'general',

@@ -2,7 +2,7 @@
  * Platform settings by intent (task 548, owner feedback 531): the config keys in the metadata's intent groups
  * (`SETTING_GROUPS`: How agents work, Work cycle, Limits …), each key a `SettingField`. **Basic**
  * (default; VM-1758: about ten controls — work cycle, model table, limit policy, daily budget, run access ladder,
- * verification level, guard level, timezone and quiet hours, notification table) shows only the groups holding one,
+ * verification level, guard level, timezone and quiet hours, a line for the notifications) shows only the groups holding one,
  * each card linking to its full section (`?advanced=1&group=<id>`); **Advanced** (`?advanced=1`, so links and search
  * can open it) shows every key. Groups can carry presets (test cadence Balanced / Thorough / Cheap) and extra cards
  * (scheduler state, account priority, trusted networks). Keys with their own section (MCP, Skills, Prompt builder) link
@@ -258,7 +258,9 @@ export function SettingsGroups({
   const targetMaster = !!target && !wholeMaster && masterOnlyKey(target) !== null;
   // A key edited on the Integrations page (VM-1757) or in its own section (VM-2595): a note links there instead of a row.
   const targetHome =
-    target && !targetMaster && (onIntegrationsPage(target) || !rows.some((r) => r.path === target))
+    target &&
+    !targetMaster &&
+    (onIntegrationsPage(target) || replaced.includes(target) || !rows.some((r) => r.path === target))
       ? settingHome(target)
       : null;
   const unknownTarget =
@@ -617,8 +619,16 @@ export function SettingsGroups({
           );
         }
         // Basic shows only the groups holding a Basic control (VM-1758); one whose controls are cards of their own
-        // (the model table, the run access ladder, the notification table) gets a title line instead of an empty card.
+        // (the model table, the run access ladder) gets a title line instead of an empty card. The notifications are one
+        // line that names itself (VM-2804).
         if (!advanced && list.length === 0) {
+          if (group === 'notifications' && extra) {
+            return (
+              <section key={group} id={`group-${group}`} aria-label={info.title} className="min-w-0">
+                {extra}
+              </section>
+            );
+          }
           return lead || extra ? (
             <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
               <div className="flex min-w-0 items-center justify-between gap-3 px-1">

@@ -790,6 +790,10 @@ to a closed group opens it. How agents work leads with the model table, then Mod
 JSON" behind the button), Context limits as one table (a row per kind of session, Warning and Critical, one field for
 `300,000`, `300k` or `40%`) and Task types.
 
+*VM-2804:* the notification table is in the **Notifications** section only; General has one line, "Notifications: web push
+and ntfy", with a link there, and a `?setting=` link to one of the table's keys gets a note that links to its cell. The
+section's other settings are one card like every setting list, "Reports and alerts"; Explain opens under a row.
+
 *Task VM-1646 (proposal VM-1592 §7):* the cadence group is the **Work cycle** section (global and project; it
 replaces "Testing and merging cadence"). Inside its card the rows are split into **subgroups**, each a small uppercase
 title on the `s1` band with an optional note line under it, then its rows: **Cycle** (cycle size, close after; on a

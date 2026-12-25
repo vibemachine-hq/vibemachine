@@ -628,47 +628,37 @@ export function useConfigEditing(
   };
 }
 
-/** A config section: the table of its keys beside the explain panel. */
+/** A config section: one card over the full width with a row per key; its label opens Explain under the row. */
 export function ConfigSectionPanel({
   title,
-  hint,
   rows,
   allRows,
   layer,
   editing,
 }: {
   title: string;
-  hint?: string;
   rows: readonly ConfigRow[];
   allRows: readonly ConfigRow[];
   layer: 'global' | 'project';
   editing: ConfigEditing;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_280px] items-start gap-3 max-lg:grid-cols-1">
-      <Card>
-        <CardHeader
-          title={title}
-          right={hint ? <span className="text-[12px] text-tx3 max-md:hidden">{hint}</span> : undefined}
-        />
-        <ConfigTable
-          rows={rows}
-          allRows={allRows}
-          layer={layer}
-          pending={editing.pending}
-          selected={editing.selected}
-          onSelect={editing.select}
-          onEdit={editing.edit}
-          onUndo={editing.undo}
-          errors={editing.fieldErrors}
-          saving={editing.saving}
-        />
-      </Card>
-      <Card className="sticky top-[var(--vm-head,0px)] max-lg:hidden">
-        <CardHeader title="Explain" />
-        <ExplainPanel row={allRows.find((r) => r.path === editing.selected)} />
-      </Card>
-    </div>
+    <Card>
+      <CardHeader title={title} />
+      <ConfigTable
+        rows={rows}
+        allRows={allRows}
+        layer={layer}
+        pending={editing.pending}
+        selected={editing.selected}
+        onSelect={editing.select}
+        onEdit={editing.edit}
+        onUndo={editing.undo}
+        errors={editing.fieldErrors}
+        saving={editing.saving}
+        explainInline
+      />
+    </Card>
   );
 }
 

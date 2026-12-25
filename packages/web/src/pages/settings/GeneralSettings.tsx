@@ -16,7 +16,7 @@ import { CleanUpCard } from './CleanUpCard.js';
 import { ParallelismNote } from './WorkCycle.js';
 import { FallbackReadiness, fallbackActive } from './FallbackReadiness.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
-import { NotificationTableCard, notificationTableKeys } from './NotificationsSettings.js';
+import { NotificationsLine, notificationTableKeys } from './NotificationsSettings.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill, LoadError } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
@@ -204,8 +204,8 @@ export function GeneralSettings({
                 <CleanUpCard />
               </ExpertOnly>
             ) : null,
-          // The event x channel table (VM-1734) is the one editor of the routes and approval flags (VM-1758).
-          notifications: <NotificationTableCard rows={rows} editing={editing} />,
+          // The routes and approval flags are edited in the Notifications section only (VM-2804).
+          notifications: <NotificationsLine rows={rows} editing={editing} />,
         }}
         replaced={[...MODEL_TABLE_KEYS, ...notificationTableKeys(rows)]}
       />

@@ -1641,7 +1641,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       expect(basic).toBeLessThan(40);
       await expect(page.locator('[data-setting="stall.cooldown_minutes"]')).toHaveCount(0);
       // VM-1758: about ten controls — the work cycle, the model table, the limit policy and budget, the run access
-      // ladder, the verification and guard levels, timezone and quiet hours, the notification table; nothing else.
+      // ladder, the verification and guard levels, timezone and quiet hours, one line for the notifications; nothing else.
       for (const key of [
         'workflow.mode',
         'verification.level',
@@ -1655,7 +1655,9 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       for (const key of ['workflow.max_dev_runs', 'cycle.max_hours', 'notifications.digest', 'ui.send_with'])
         await expect(page.locator(`[data-setting="${key}"]`)).toHaveCount(0);
       await expect(page.getByRole('radiogroup', { name: 'Preset' })).toHaveCount(0);
-      await expect(page.getByRole('table', { name: 'Notification routing' })).toBeVisible();
+      // The table is in the Notifications section only (VM-2804).
+      await expect(page.getByTestId('notifications-line')).toContainText('Notifications: web push');
+      await expect(page.getByRole('table', { name: 'Notification routing' })).toHaveCount(0);
       await expect(page.getByRole('region', { name: 'Interface' })).toHaveCount(0);
       await check(page, w, info, 'settings-general-basic');
       for (const width of [390, 1280]) {
@@ -2238,7 +2240,10 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       expect((await stored())?.routes?.run_failed).toEqual([]);
       await page.goto(`${base()}/settings?section=advanced&setting=notifications.approvals.webpush`);
       await settle(page);
-      // The notification table is the flag's editor on General too (VM-1758): the link lands on its cell.
+      // The flag is edited in the Notifications section only (VM-2804): General links to its cell there.
+      await page.getByRole('status').getByRole('link', { name: 'in Settings › Notifications' }).click();
+      await expect(page).toHaveURL(/\/settings\/notifications\?setting=notifications\.approvals\.webpush/);
+      await settle(page);
       const row = page.locator('[data-setting="notifications.approvals.webpush"]').locator('visible=true').first();
       await expect(row.getByRole('checkbox', { name: 'Approve from Web push' })).not.toBeChecked();
       // Back as it was for the steps after this one.
@@ -2317,7 +2322,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     'settings: simple mode shows plain rows on Settings and Project settings › General, expert the keys (VM-2206) — 1280 and 390 px',
     async () => {
       // Task VM-2206 (research VM-2180 E): simple mode drops raw keys, provenance badges, careful pills, group notes,
-      // Trusted networks and the versioned line; folds the rarer model kinds, access steps, notification events,
+      // Trusted networks and the versioned line; folds the rarer model kinds, access steps,
       // Recent changes and the project's template/export actions. Expert mode shows all of it as before.
       const w = watch(page);
       const setMode = async (mode: 'simple' | 'expert') => {
