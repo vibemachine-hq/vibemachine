@@ -469,6 +469,33 @@ export const forgeCommands: Command[] = [
     },
   },
   {
+    path: ['ci', 'rerun'],
+    summary:
+      'run a completed CI workflow run again: <run id> [--failed]; follow it with vibem ci wait (needs ' +
+      "integrations.ops_write: by default controllers; the GitHub App needs 'Actions: Read and write')",
+    args: [{ name: 'id', required: true }],
+    write: 'unversioned',
+    options: {
+      repo: repoOpt,
+      failed: { type: 'boolean', description: 'only the failed jobs and those that depend on them' },
+      project: projectOpt,
+    },
+    async run(ctx) {
+      const id = ctx.arg('id')!;
+      const failed = ctx.flag('failed');
+      const r = await op(ctx, 'repo_host', 'ci.rerun', {
+        repo: ctx.str('repo'),
+        id,
+        failed: failed || undefined,
+      });
+      const { run } = r.result as { run: CiRun | null };
+      ctx.print(r, () => [
+        `running ${failed ? 'the failed jobs of ' : ''}CI run ${id} again: vibem ci wait ${id}`,
+        ...(run ? [`url: ${run.url}`] : []),
+      ]);
+    },
+  },
+  {
     path: ['ci', 'logs'],
     summary:
       "a CI run's job logs: [<run id>] [--workflow f] [--ref branch] [--sha s] [--job name] [--tail n]; the newest " +

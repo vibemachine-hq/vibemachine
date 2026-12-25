@@ -8909,12 +8909,13 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 `integrations.ops_read` (default: every role) and `integrations.ops_write` (default: controllers) — separate from
 `integrations.read|edit`, which govern the integration records themselves. Until the git code reads the roles, a
 project's current git provider (its record, not its kind) counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
-`vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|wait|logs|jobs|checks` over the git ops
+`vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|rerun|wait|logs|jobs|checks` over the git ops
 `ci.runs`, `ci.run`, `ci.logs` (VM-1382: a run's failed or named jobs with their highlights and last lines; at most five, failed before cancelled ones, `omitted` = how many more, VM-2406), `ci.jobs` and
 `ci.checks` (VM-1769: a run's jobs; the checks of a branch, tag or commit), `repo.rulesets` (`vibem repo rulesets`) and
 `ci.dispatch` (start a `workflow_dispatch` workflow such as the Nightly on a ref, then follow the run to its
 conclusion; a write op, so by default controllers start workflows without an owner approval: it changes no code and
-costs only CI minutes; the App needs the repository permission Actions: Read and write) — call the ops on the role (`:ref` = `repo_host` / `issue_sources`, the latter falling back
+costs only CI minutes; the App needs the repository permission Actions: Read and write) and `ci.rerun` (VM-3073: run a
+completed run again, with `failed` only its failed jobs; a write op with the same permission) — call the ops on the role (`:ref` = `repo_host` / `issue_sources`, the latter falling back
 to the repo host until tracker adapters exist), with `repo` defaulting to the project's only repo on that integration,
 else its workspace repo. The stdio form (VM-1058): `mcp.server {transport: stdio, command, args, env, credential_env,
 memory_mb, node}` runs the server in the run image in a sidecar container on a node (kind `mcp_sidecar`, memory-capped,
@@ -9262,7 +9263,11 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   built-in host has none) is green, else the step fails naming the failing and still running ones (retries with a
   delay wait for running ones); none reported counts as green, but checks the token may not read, or more than can be
   read (GitHub: 2000 check runs or statuses; Gitea and Forgejo: 40 pages of statuses, VM-2892), fail the step (VM-2463; GitHub shows check runs to Apps with `Checks:
-  Read` and classic tokens, not to fine-grained ones); outputs `sha`. With `check` (VM-1388) only the checks
+  Read` and classic tokens, not to fine-grained ones); outputs `sha`. When a workflow ran more than once on the commit
+  (GitHub, VM-3073; whatever event started it), each check name counts by the newest run that has it: a green run
+  replaces a cancelled or failed one, a red or running one replaces a green one. An older result stays while the newer
+  run is not completed, when that run skipped the check or lacks it, when the order is unclear, and when the token may
+  not read Actions. With `check` (VM-1388) only the checks
   of that name count, and a commit without one fails the step (`no check named …`); GitHub reports a skipped check
   run as green, which is why the nightly gate job is never skipped (§17.45.9). Every run of the named check is read
   (VM-1563; GitHub `filter=all`) and the newest **completed** one decides: a green run counts while a newer run of

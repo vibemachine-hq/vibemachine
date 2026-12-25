@@ -224,7 +224,7 @@ The tag is out but the Images or the Release workflow failed: never move or re-p
 Images before Release. Every step may be repeated: the image copy is byte for byte, and an existing release gets its
 notes and assets replaced.
 
-- **Re-run** (GitHub › Actions): *Re-run failed jobs* on the tag's Images run; once it is green, *Re-run failed jobs* on
+- **Re-run** (GitHub › Actions, or `vibem ci rerun <run id> --failed`): *Re-run failed jobs* on the tag's Images run; once it is green, *Re-run failed jobs* on
   its Release run (started earlier it fails again, or waits if the Images re-run is already going). It uses the
   workflows and scripts of the tag. The bundles of the first attempt are kept for 3 days; later use *Re-run all jobs*
   or the dispatch.

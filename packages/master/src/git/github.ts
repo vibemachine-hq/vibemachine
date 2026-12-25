@@ -166,6 +166,9 @@ interface GhCheckRun {
   name: string;
   status?: string;
   conclusion?: string | null;
+  started_at?: string | null;
+  /** One suite per workflow run for GitHub Actions (`check_suite_id` of the run). */
+  check_suite?: { id?: number } | null;
   completed_at?: string | null;
   html_url?: string | null;
   details_url?: string | null;
@@ -1108,6 +1111,32 @@ export class GitHubProvider implements GitProvider {
     return { workflow: input.workflow, ref: input.ref, run, runs_url: runsUrl };
   }
 
+  /** Runs a completed workflow run again, all jobs or the failed ones with what depends on them (VM-3073). */
+  async rerunWorkflow(name: string, id: string, opts: { failed?: boolean } = {}): Promise<CiRunInfo | null> {
+    const repo = await this.repoPath(name);
+    const res = await this.request(
+      'POST',
+      `${repo}/actions/runs/${enc(id)}/${opts.failed ? 'rerun-failed-jobs' : 'rerun'}`,
+      { allow: [403, 404, 409, 422] },
+    );
+    if (res.status === 404) throw new GitProviderError('not_found', `GitHub: CI run ${id} not found in ${name}`, 404);
+    if (res.status === 403 && rateLimited(res)) {
+      throw new GitProviderError('unavailable', `GitHub rate limit reached (rerun of CI run ${id})`, 403);
+    }
+    // 403 is also GitHub's answer for a run that is still going or too old: only a missing right names the permission.
+    if (res.status === 403 && /not accessible|admin rights|permission/i.test(serverMessage(res.body))) {
+      throw actionsDenied(`run CI run ${id} again`, 'write');
+    }
+    if (res.status >= 400) {
+      throw new GitProviderError(
+        'invalid',
+        `GitHub refused to run CI run ${id} again${serverMessage(res.body)} (it must be completed and not too old)`,
+        res.status,
+      );
+    }
+    return this.ciRun(name, id);
+  }
+
   /** The names of a workflow run's failed jobs (empty when GitHub does not list them). */
   async failedJobs(repoOrName: string, runId: string): Promise<string[]> {
     const repo = repoOrName.startsWith('/repos/') ? repoOrName : await this.repoPath(repoOrName);
@@ -1248,12 +1277,24 @@ export class GitHubProvider implements GitProvider {
   ): Promise<BranchChecks> {
     const { history = false, partial = false } = opts;
     const commit = `${await this.repoPath(name)}/commits/${sha}`;
-    const runs = await this.checkPages<GhCheckRun>(
-      `${commit}/check-runs?filter=${history ? 'all' : 'latest'}`,
-      'check_runs',
-      ref,
-      partial,
-    );
+    const readRuns = () =>
+      this.checkPages<GhCheckRun>(
+        `${commit}/check-runs?filter=${history ? 'all' : 'latest'}`,
+        'check_runs',
+        ref,
+        partial,
+      );
+    let runs = await readRuns();
+    // `latest` is per check suite, so per workflow run: a second run on the commit adds its checks (VM-3073).
+    let unfinished: ProviderCheck[] = [];
+    if (!history && !partial && !runs.refused && repeatedAcrossSuites(runs.items)) {
+      const workflowRuns = await this.runsOfCommit(name, sha, ref);
+      if (workflowRuns) {
+        // Read again after the runs: the checks of a run listed as completed are final then.
+        runs = await readRuns();
+        ({ checks: runs.items, unfinished } = newestRunChecks(runs.items, workflowRuns));
+      }
+    }
     const statuses = await this.checkPages<GhStatus>(`${commit}/status?`, 'statuses', ref, partial);
     if (runs.refused === 403 && statuses.refused === 403) {
       throw new GitProviderError(
@@ -1286,9 +1327,29 @@ export class GitHubProvider implements GitProvider {
         const check = toCheck(c);
         return history && c.completed_at ? { ...check, completed_at: c.completed_at } : check;
       }),
+      ...unfinished,
       ...statuses.items.map(statusCheck),
     ];
     return { sha, checks };
+  }
+
+  /** The workflow runs on a commit; null when the token may not read Actions (then every check counts, VM-3073). */
+  private async runsOfCommit(name: string, sha: string, ref: string): Promise<GhWorkflowRun[] | null> {
+    const base = `${await this.repoPath(name)}/actions/runs?head_sha=${sha}&per_page=100`;
+    const out: GhWorkflowRun[] = [];
+    for (let page = 1; page <= WORKFLOW_RUN_PAGES; page++) {
+      const r = await this.request<{ workflow_runs?: GhWorkflowRun[] }>('GET', `${base}&page=${page}`, {
+        allow: [403, 404],
+      });
+      if (r.status === 403 && rateLimited(r)) {
+        throw new GitProviderError('unavailable', `GitHub rate limit reached (workflow runs of ${ref})`, 403);
+      }
+      if (r.status !== 200) return null;
+      const got = r.body?.workflow_runs ?? [];
+      out.push(...got);
+      if (got.length < 100) break;
+    }
+    return out;
   }
 
   /**
@@ -1465,6 +1526,8 @@ const RERUN_DAYS = 7;
 /** A GitHub Actions workflow run as `GET /repos/:o/:r/actions/runs` lists it (the fields VM-1421 reads). */
 interface GhWorkflowRun {
   id: number;
+  workflow_id?: number | null;
+  check_suite_id?: number | null;
   name?: string | null;
   display_title?: string | null;
   head_branch?: string | null;
@@ -1628,6 +1691,76 @@ function toCheck(c: GhCheckRun): ProviderCheck {
     url: c.html_url ?? c.details_url ?? null,
     description: state === 'failure' ? (c.output?.title ?? '').slice(0, 300) : '',
   };
+}
+
+/** Whether a check name appears in more than one check suite: the commit may have several runs of a workflow. */
+function repeatedAcrossSuites(checks: readonly GhCheckRun[]): boolean {
+  const suites = new Map<string, number>();
+  for (const c of checks) {
+    const suite = c.check_suite?.id;
+    if (suite === undefined) continue;
+    const seen = suites.get(c.name);
+    if (seen !== undefined && seen !== suite) return true;
+    suites.set(c.name, suite);
+  }
+  return false;
+}
+
+/**
+ * The checks of a commit without those a newer run of the same workflow answered again, whatever event started either
+ * (VM-3073). Strict where it could hide a failure: the newer run must have completed, a check it skipped answers
+ * nothing, and results whose order is unclear both stay. `unfinished`: workflows whose newest run still goes on
+ * while none of its checks says so (a job waiting for others has no check yet).
+ */
+function newestRunChecks(
+  checks: readonly GhCheckRun[],
+  runs: readonly GhWorkflowRun[],
+): { checks: GhCheckRun[]; unfinished: ProviderCheck[] } {
+  const bySuite = new Map(runs.flatMap((r) => (r.check_suite_id ? [[r.check_suite_id, r] as const] : [])));
+  const placed = checks.map((check) => {
+    const run = bySuite.get(check.check_suite?.id ?? -1);
+    return { check, run, when: run ? attemptSpan(check, run) : null };
+  });
+  type Placed = (typeof placed)[number];
+  const answers = (newer: Placed, older: Placed) =>
+    newer.check.name === older.check.name &&
+    !!newer.run?.workflow_id &&
+    newer.run.workflow_id === older.run?.workflow_id &&
+    newer.run.id !== older.run.id &&
+    newer.run.status === 'completed' &&
+    newer.check.conclusion !== 'skipped' &&
+    newer.when!.from > older.when!.to;
+  const kept = placed.filter((c) => !placed.some((o) => answers(o, c)));
+
+  const newest = new Map<number, GhWorkflowRun>();
+  const startOf = (r: GhWorkflowRun) => Date.parse(r.run_started_at ?? r.created_at ?? '') || 0;
+  for (const r of runs) {
+    const seen = r.workflow_id ? newest.get(r.workflow_id) : undefined;
+    if (r.workflow_id && (!seen || startOf(r) > startOf(seen))) newest.set(r.workflow_id, r);
+  }
+  const unfinished = [...newest.values()]
+    .filter((r) => r.status !== 'completed')
+    .filter((r) => !kept.some((c) => c.run?.id === r.id && toCheck(c.check).state === 'pending'))
+    .map((r): ProviderCheck => ({
+      name: r.name ?? 'workflow',
+      state: 'pending',
+      url: r.html_url ?? null,
+      description: 'the workflow run is not completed',
+    }));
+  return { checks: kept.map((c) => c.check), unfinished };
+}
+
+/**
+ * When the attempt of a run that gave this check started. "Re-run failed jobs" keeps the other jobs' results, so a
+ * check older than its run's newest attempt is of some earlier one: between the run's creation and the check's start.
+ */
+function attemptSpan(check: GhCheckRun, run: GhWorkflowRun): { from: number; to: number } {
+  const created = Date.parse(run.created_at ?? '');
+  if ((run.run_attempt ?? 1) <= 1) return { from: created, to: created };
+  const attempt = Date.parse(run.run_started_at ?? '');
+  const started = Date.parse(check.started_at ?? '');
+  if (started >= attempt) return { from: attempt, to: attempt };
+  return { from: created, to: Number.isNaN(started) ? attempt : started };
 }
 
 /** A commit status: `failure`/`error` → failure, `success` → success, `pending` → pending. */

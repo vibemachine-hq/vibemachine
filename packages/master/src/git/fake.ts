@@ -461,6 +461,18 @@ export class FakeGitProvider implements GitProvider {
     return { workflow: input.workflow, ref: input.ref, run, runs_url: `https://forge.example.com/${repo}/actions` };
   }
 
+  /** `rerunWorkflow` calls. */
+  readonly reruns: { repo: string; id: string; failed: boolean }[] = [];
+
+  async rerunWorkflow(repo: string, id: string, opts: { failed?: boolean } = {}): Promise<CiRunInfo | null> {
+    this.guard(`rerunWorkflow:${repo}:${id}`);
+    const run = this.ciRunList.get(repo)?.find((r) => r.id === id);
+    if (!run) throw new GitProviderError('not_found', `CI run ${id} not found in ${repo}`, 404);
+    this.reruns.push({ repo, id, failed: opts.failed === true });
+    Object.assign(run, { status: 'queued', conclusion: null, attempt: run.attempt + 1, failed_jobs: [] });
+    return run;
+  }
+
   async ensureWebhook(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }> {
     this.guard(`ensureWebhook:${input.repo}`);
     if (!this.repos.has(input.repo)) throw new GitProviderError('not_found', `repo ${input.repo} not found`, 404);

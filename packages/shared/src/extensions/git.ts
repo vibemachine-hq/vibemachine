@@ -718,12 +718,18 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
     input: { workflow: string; ref: string; inputs?: Record<string, string> },
   ): Promise<CiDispatchResult>;
   /**
+   * Runs a completed CI workflow run again (VM-3073), all its jobs or with `failed` only the failed ones and those that
+   * depend on them; answers the run as the host shows it right after. Needs the same permission as a start.
+   */
+  rerunWorkflow?(repo: string, id: string, opts?: { failed?: boolean }): Promise<CiRunInfo | null>;
+  /**
    * The CI checks of the commit `ref` names (a branch, tag or commit; task VM-1359, the pipeline `git` step's
    * `check_ci`); null when the ref does not exist. `history` (VM-1563): every run of each check, not only the newest
    * (GitHub: `filter=all`), so a completed run counts while a newer one of the same name still runs; hosts that keep
    * one result per name ignore it. The answer is complete: checks the token may not read, or too many to read, are an
    * error, as no checks count as green (VM-2463). `partial` takes what can be read, for a caller that only
-   * wants the commit.
+   * wants the commit. Without either, a check that a newer completed run of the same workflow answered again counts by
+   * that run only (GitHub, VM-3073).
    */
   commitChecks?(
     repo: string,
