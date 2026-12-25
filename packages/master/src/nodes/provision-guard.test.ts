@@ -737,3 +737,63 @@ describe('a command run through a chroot or another launcher is judged like the 
     expect(commandDangers(sh(cmd))).toEqual([]);
   });
 });
+
+describe('a script a shell reads from a here-document is judged like the command itself (VM-3060)', () => {
+  const doc = (command: string, body: string) => sh(`${command} <<EOF\n${body}\nEOF`);
+
+  it.each([
+    'bash',
+    'sudo bash -euo pipefail',
+    'bash -s -- a b',
+    'sh -',
+    'FOO=1 /bin/sh /dev/stdin',
+    'source /dev/stdin',
+    'sudo -i',
+    'sudo -u root -s',
+    'su - root',
+    'timeout 60 bash',
+    'chroot /mnt',
+    'chroot "$ROOT" /bin/bash',
+    'sudo arch-chroot -u root:root mnt',
+    'arch-chroot /mnt /usr/bin/env bash -x',
+    'systemd-nspawn -D /mnt',
+    'if true; then bash',
+  ])('%s <<EOF', (command) => {
+    expect(commandDangers(doc(command, 'apt-get upgrade'))).toEqual(['kernel']);
+    expect(commandDangers(doc(command, 'cd /srv\nrm -rf /etc'))).toEqual(['network', 'disk', 'kernel']);
+    expect(commandDangers(doc(command, 'apt-get install -y docker.io\nreboot'))).toEqual([]);
+    expect(mutatesMachine(doc(command, 'id'))).toBe(true);
+  });
+
+  it.each([
+    "bash <<'EOF'\npacman -Syu\nEOF",
+    'bash <<-EOF\n\tpacman -Syu\n\tEOF',
+    'bash <<EOF\npacman \\\n  -Syu\nEOF',
+    'cat <<EOF | sh\npacman -Syu\nEOF',
+    'cat <<EOF | tee /tmp/log | sudo bash\npacman -Syu\nEOF',
+    'bash <<< "pacman -Syu"',
+    'arch-chroot /mnt <<EOF\nbash <<IN\npacman -Syu\nIN\nEOF',
+    "bash -c 'bash <<EOF\npacman -Syu\nEOF'",
+    'echo "$(bash <<EOF\npacman -Syu\nEOF\n)"',
+    'cat <<A; bash <<B\ntext\nA\npacman -Syu\nB',
+  ])('kernel: %j', (script) => {
+    expect(commandDangers(sh(script))).toEqual(['kernel']);
+  });
+
+  it.each(['cat', 'grep x', 'tee /tmp/x', 'chroot /mnt /usr/bin/tee /tmp/x', 'sudo -n tee /tmp/x', 'bash -c cat'])(
+    'data: %s <<EOF',
+    (command) => {
+      expect(commandDangers(doc(command, 'apt-get upgrade\nrm -rf /etc'))).toEqual([]);
+    },
+  );
+
+  it('a shell after the here-document, but not fed by it', () => {
+    expect(commandDangers(sh('cat <<EOF || bash\napt-get upgrade\nEOF'))).toEqual([]);
+    expect(commandDangers(sh('cat <<EOF; echo id | bash\napt-get upgrade\nEOF'))).toEqual([]);
+    expect(commandDangers(sh('echo "bash <<EOF\napt-get upgrade\nEOF"'))).toEqual([]);
+  });
+
+  it('text that only names a package manager stays unjudged in the script too', () => {
+    expect(commandDangers(doc('bash', 'echo apt-get upgrade'))).toEqual([]);
+  });
+});

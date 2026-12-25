@@ -34,6 +34,12 @@ describe('parseShell', () => {
     expect(p.commands[0]!.words.slice(1).every((w) => w.dynamic)).toBe(true);
   });
 
+  it('keeps the text of here-documents as the command reads it, and which commands a pipe joins (VM-3060)', () => {
+    const p = parseShell("a <<X | b <<'Y' || c\n\\$x $y\nX\n\\$z\nY\nd <<-Z\n\t1\n\tZ")!;
+    expect(p.commands.map((c) => c.redirects.map((r) => r.body))).toEqual([['$x $y\n'], ['\\$z\n'], [], ['1\n']]);
+    expect(p.commands.map((c) => !!c.piped)).toEqual([true, false, false, false]);
+  });
+
   it('ignores comments', () => {
     expect(words('ls # rm -rf /\npwd')).toEqual([['ls'], ['pwd']]);
   });

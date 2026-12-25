@@ -11,6 +11,7 @@ import { posix } from 'node:path';
 import type { ProbeCommand, ProvisionDanger } from '@vibem/shared';
 import { inspectsOnly, isReadingTool } from './provision-inspect.js';
 import { parseShell, quoteArgv, type ShellWord } from './provision-shell.js';
+import { inputScripts } from './provision-stdin.js';
 import { KERNEL_GUARD, KERNEL_PACKAGES, NETWORK_GUARD, type ToolGuard } from './provision-tools.js';
 
 /** The command as a shell script (argv words quoted). */
@@ -316,14 +317,21 @@ export function mutatesMachine(c: ProbeCommand): boolean {
   return !inspectsOnly(scriptOf(c)) || changes(judged(c)) || commandDangers(c).length > 0;
 }
 
-/** The dangers the command carries (empty for inspection and ordinary installs). */
+const KINDS = ['network', 'disk', 'kernel'] as const;
+
+/** The dangers the command carries (empty for inspection and ordinary installs), scripts a shell reads from a here-document included. */
 export function commandDangers(c: ProbeCommand): ProvisionDanger[] {
+  const found = new Set([c, ...inputScripts(scriptOf(c)).map((script) => ({ script }))].flatMap(ownDangers));
+  return KINDS.filter((kind) => found.has(kind));
+}
+
+function ownDangers(c: ProbeCommand): ProvisionDanger[] {
   const cleaned = judged(c);
   // A danger path counts only when the command changes something (reading /etc/ssh/sshd_config is inspection).
   const changing = changes(cleaned) || !inspectsOnly(scriptOf(c));
   const paths = changing ? pathsOf(scriptOf(c)) : null;
   const out: ProvisionDanger[] = [];
-  for (const kind of ['network', 'disk', 'kernel'] as const) {
+  for (const kind of KINDS) {
     if (
       DANGER_COMMANDS[kind].some((r) => r.test(cleaned)) ||
       (kind === 'network' && toolDanger(NETWORK_GUARD, scriptOf(c))) ||
