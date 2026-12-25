@@ -2559,23 +2559,29 @@ test('settings: model picker and renames', async ({ page }, info) => {
 
   await step(page, 'limit an account to dev runs, and back (VM-2845)', async () => {
     const w = watch(page);
-    await page.goto(`${base()}/integrations/ai`);
-    await settle(page);
-    const only = page.getByText('only dev', { exact: true }).filter({ visible: true });
-    const dialog = page.getByRole('dialog', { name: 'Edit claude-max' });
-    await accountAction(page, 'claude-max', 'Edit claude-max');
-    await dialog.getByRole('checkbox', { name: 'dev', exact: true }).check();
-    await check(page, w, info, 'vm2845-use-for');
-    await dialog.getByRole('button', { name: 'Save' }).click();
-    await expect(dialog).toHaveCount(0);
-    await expect(only).toBeVisible();
-    await check(page, w, info, 'vm2845-pool');
-    // Other steps use the seeded account for every kind of run.
-    await accountAction(page, 'claude-max', 'Edit claude-max');
-    await dialog.getByRole('checkbox', { name: 'dev', exact: true }).uncheck();
-    await dialog.getByRole('button', { name: 'Save' }).click();
-    await expect(dialog).toHaveCount(0);
-    await expect(only).toHaveCount(0);
+    const size = page.viewportSize()!;
+    // The settings flows run on desktop only: the phone width is set here.
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: size.height });
+      await page.goto(`${base()}/integrations/ai`);
+      await settle(page);
+      const only = page.getByText('only dev', { exact: true }).filter({ visible: true });
+      const dialog = page.getByRole('dialog', { name: 'Edit claude-max' });
+      await accountAction(page, 'claude-max', 'Edit claude-max');
+      await dialog.getByRole('checkbox', { name: 'dev', exact: true }).check();
+      await check(page, w, info, `vm2845-use-for-${width}`);
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(only).toBeVisible();
+      await check(page, w, info, `vm2845-pool-${width}`);
+      // Other steps use the seeded account for every kind of run.
+      await accountAction(page, 'claude-max', 'Edit claude-max');
+      await dialog.getByRole('checkbox', { name: 'dev', exact: true }).uncheck();
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(only).toHaveCount(0);
+    }
+    await page.setViewportSize(size);
   });
 
   await step(
