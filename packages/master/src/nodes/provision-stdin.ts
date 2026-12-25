@@ -2,10 +2,11 @@
  * Commands behind launchers, shell arguments and literal pipes (VM-3062), and input scripts (VM-3060):
  * the here-document of `bash <<EOF`, `sudo -i <<EOF`,
  * `arch-chroot /mnt <<EOF` or `cat <<EOF | sh`, and the text of `bash <<< '…'`. The guard judges them like the command
- * itself. A here-document of any other program (`cat <<EOF`, `chroot /mnt tee /etc/x <<EOF`) is data.
+ * itself, also when the shell stands in a group that is fed (`(bash) <<EOF`, `{ id; bash; } <<EOF`, VM-3063).
+ * A here-document of any other program (`cat <<EOF`, `chroot /mnt tee /etc/x <<EOF`) is data.
  */
 import { posix } from 'node:path';
-import { parseShell, type ShellCommand, type ShellWord } from './provision-shell.js';
+import { parseShell, type ShellUnit, type ShellWord } from './provision-shell.js';
 
 const SHELL = /^(?:ba|da|z|k|a|mk)?sh$/;
 const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/;
@@ -129,21 +130,26 @@ export function invocation(words: ShellWord[]): Invocation {
   return { name: '', args: [], readsInput: false };
 }
 
-/** The text a command gets from a here-document or here-string; null for a file, undefined without redirection. */
-function inputOf(c: ShellCommand): string | null | undefined {
+/** The text a command or group gets from a here-document or here-string; null for a file, undefined without redirection. */
+function inputOf(c: ShellUnit): string | null | undefined {
   // The last redirection of the input wins.
   const r = c.redirects.filter((x) => x.op.startsWith('<') && x.op !== '<&').at(-1);
   if (!r) return undefined;
-  if (r.op === '<<<') return r.target.value;
+  if (r.op === '<<<') return `${r.target.value}\n`;
   return r.body ?? null;
 }
+
+/** The longest text put together from several parts. */
+const MAX_TEXT = 65536;
+/** Shell words that print nothing themselves: a bare `{` or `then`, assignments, the head of a loop or `case`. */
+const SILENT = /^(?:|for|select|case)$/;
 
 /** Common literal echo and printf forms. Never invoke a shell or expand arbitrary format widths. */
 function printed({ name, args }: Invocation): string | null {
   if (name === 'echo') {
     let i = 0;
     while (/^-[neE]+$/.test(args[i] ?? '')) i++;
-    return args.slice(i).join(' ');
+    return args.slice(i).join(' ') + (args.slice(0, i).some((v) => v.includes('n')) ? '' : '\n');
   }
   if (name !== 'printf') return null;
   let i = args[0] === '--' ? 1 : 0;
@@ -155,7 +161,7 @@ function printed({ name, args }: Invocation): string | null {
     const chunk = format.replace(/%[%s]/g, (spec) => (spec === '%%' ? '%' : (args[i++] ?? '')));
     size += chunk.length;
     // Reusing a long format for many short arguments can multiply the input size.
-    if (size > 65536) break;
+    if (size > MAX_TEXT) break;
     chunks.push(chunk);
     if (before === i) break;
   } while (i < args.length);
@@ -168,27 +174,35 @@ export function nestedScripts(script: string, depth = 0): string[] {
   const parsed = parseShell(script);
   if (!parsed) return [];
   const out: string[] = [];
-  const found = (text: string) => out.push(text, ...nestedScripts(text, depth + 1));
-  // Walk back from each shell through its pipeline (e.g. cat <<EOF | tee /tmp/log | sh).
-  let feedsShell = false;
-  for (const c of parsed.commands.reverse()) {
-    const cmd = invocation(c.words);
-    if (cmd.body) found(cmd.body);
-    feedsShell = !!c.piped && feedsShell;
-    if (feedsShell) {
-      const text = printed(cmd);
-      if (text !== null) {
-        found(text);
-        feedsShell = false;
+  const seen = new Set<string>();
+  const found = (text: string | null | undefined) => {
+    if (!text || seen.has(text)) return;
+    seen.add(text);
+    out.push(text, ...nestedScripts(text, depth + 1));
+  };
+  /** Follows known text through units that read `input`; the text they print, null when unknown. */
+  const follow = (units: ShellUnit[], input: string | null): string | null => {
+    const texts: string[] = [];
+    // What the pipe before a unit carries; undefined without one.
+    let pipe: string | null | undefined;
+    for (const unit of units) {
+      const own = inputOf(unit);
+      const text = own !== undefined ? own : pipe !== undefined ? pipe : input;
+      let output: string | null;
+      if ('units' in unit) output = follow(unit.units, text);
+      else {
+        const cmd = invocation(unit.words);
+        found(cmd.body);
+        if (cmd.readsInput) found(text);
+        // Other programs count as passing their input on (cat <<EOF | tee /tmp/log | sh).
+        output = SILENT.test(cmd.name) ? null : (printed(cmd) ?? text);
       }
+      pipe = unit.piped ? output : undefined;
+      if (!unit.piped && output !== null) texts.push(output);
     }
-    feedsShell ||= cmd.readsInput;
-    const input = inputOf(c);
-    if (input !== undefined) {
-      if (feedsShell && input !== null) found(input);
-      feedsShell = false;
-    }
-  }
+    return texts.length > 1 ? texts.join('').slice(0, MAX_TEXT) : (texts[0] ?? null);
+  };
+  follow(parsed.units, null);
   for (const s of parsed.substitutions) out.push(...nestedScripts(s, depth + 1));
   return out;
 }

@@ -55,3 +55,24 @@ describe('parseShell', () => {
     expect(words(quoteArgv(['echo', "it's", '$(x)', 'a b']))).toEqual([['echo', "it's", '$(x)', 'a b']]);
   });
 });
+
+describe('groups (VM-3063)', () => {
+  it('nests commands and gives a group its own redirections and pipe', () => {
+    const parsed = parseShell('a; (b; { c; } >x) <y | d')!;
+    const word = (value: string) => ({ value, dynamic: false, quoted: false });
+    const simple = (value: string) => ({ words: [word(value)], redirects: [] });
+    expect(parsed.units).toEqual([
+      simple('a'),
+      {
+        units: [
+          simple('b'),
+          // The parser keeps `{` with the first command in it.
+          { units: [{ words: [word('{'), word('c')], redirects: [] }], redirects: [{ op: '>', target: word('x') }] },
+        ],
+        redirects: [{ op: '<', target: word('y') }],
+        piped: true,
+      },
+      simple('d'),
+    ]);
+  });
+});
