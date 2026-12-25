@@ -7,6 +7,7 @@
 import type { FolderImportResult } from '@vibem/shared';
 import { IMPORT_ARCHIVE_MAX_BYTES, IMPORT_MAX_ENTRIES, IMPORT_UNPACKED_MAX_BYTES } from '@vibem/shared/light';
 import { formatSize } from '../../ui/attachmentsModel.js';
+import { capitalFirst } from '../../lib/capitalFirst.js';
 
 /** A file of a folder, its path starting with the folder's name. */
 export interface FolderFile {
@@ -217,5 +218,5 @@ export function sendFolder(
 /** The master's words as a sentence, or what the status means. */
 export function refusal(status: number, message?: string): string {
   if (!message) return `The import failed (HTTP ${status}).`;
-  return `${message[0]!.toUpperCase()}${message.slice(1).replace(/\.$/, '')}.`;
+  return `${capitalFirst(message).replace(/\.$/, '')}.`;
 }
