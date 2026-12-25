@@ -46,6 +46,7 @@ import {
   StatusPill,
   tempTone,
   type Tone,
+  ErrorLine,
 } from '../ui/kit.js';
 import { PageRefreshError } from '../ui/PageRefreshError.js';
 import { nodeDownText, nodeReports, runNodeDown } from '../ui/nodeDown.js';
@@ -799,37 +800,51 @@ function NeedsYou({
               'request' in i ? (
                 <ChatRequestRow key={i.id} item={i.request} projects={projects} />
               ) : (
-                // The item opens in the Inbox; its project is a link of its own under it (VM-2163).
-                <li key={i.id} {...rowProps()} className={`${ROW} relative`}>
-                  {i.type === 'health' ? <GotItButton id={i.id} /> : null}
-                  <RowLink
-                    to={`/inbox?item=${i.id}`}
-                    className={`block px-4 pt-2.5 pb-1 ${i.type === 'health' ? 'pr-20 max-md:pr-24' : ''}`}
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Pill tone={inboxTone(i)}>
-                        {i.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
-                        {i.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
-                        {i.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
-                        {i.type === 'report' ? <CalendarRange size={12} aria-hidden="true" /> : null}
-                        {i.urgency === 'urgent' ? `urgent ${typeLabel(i.type)}` : typeLabel(i.type)}
-                      </Pill>
-                      {i.blocking && <Pill tone="ac">blocking</Pill>}
-                    </div>
-                    <div className="mt-1 line-clamp-2 text-[13px] break-words">{i.title}</div>
-                  </RowLink>
-                  <div className="flex min-w-0 items-center gap-x-1 px-4 pb-2.5 text-[12px] text-tx3">
-                    <ProjectOf id={i.project_id} projects={projects} />
-                    <span aria-hidden="true">·</span>
-                    <span className="shrink-0">{ago(i.created_at)}</span>
-                  </div>
-                </li>
+                <InboxRow key={i.id} item={i} projects={projects} />
               ),
             )}
           </ul>
         )}
       </Loading>
     </Card>
+  );
+}
+
+/** An inbox item of the card: it opens in the Inbox; its project is a link of its own under it (VM-2163). */
+function InboxRow({ item: i, projects }: { item: InboxItem; projects: ProjectMap }) {
+  const qc = useQueryClient();
+  const ack = useMutation({
+    mutationFn: () => api.ops.acknowledgeInboxItem({ params: { id: i.id } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['inbox'] }),
+  });
+  return (
+    <li {...rowProps()} className={`${ROW} relative`}>
+      {i.type === 'health' ? <GotItButton ack={ack} /> : null}
+      <RowLink
+        to={`/inbox?item=${i.id}`}
+        className={`block px-4 pt-2.5 pb-1 ${i.type === 'health' ? 'pr-20 max-md:pr-24' : ''}`}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Pill tone={inboxTone(i)}>
+            {i.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
+            {i.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
+            {i.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
+            {i.type === 'report' ? <CalendarRange size={12} aria-hidden="true" /> : null}
+            {i.urgency === 'urgent' ? `urgent ${typeLabel(i.type)}` : typeLabel(i.type)}
+          </Pill>
+          {i.blocking && <Pill tone="ac">blocking</Pill>}
+        </div>
+        <div className="mt-1 line-clamp-2 text-[13px] break-words">{i.title}</div>
+      </RowLink>
+      <div className="flex min-w-0 items-center gap-x-1 px-4 pb-2.5 text-[12px] text-tx3">
+        <ProjectOf id={i.project_id} projects={projects} />
+        <span aria-hidden="true">·</span>
+        <span className="shrink-0">{ago(i.created_at)}</span>
+      </div>
+      {ack.isError ? (
+        <ErrorLine className="px-4 pb-2.5 text-[12px] [overflow-wrap:anywhere]">{errorMessage(ack.error)}</ErrorLine>
+      ) : null}
+    </li>
   );
 }
 
@@ -866,18 +881,13 @@ function ProjectOf({ id, projects }: { id: string | null; projects: ProjectMap }
 }
 
 /** "Got it" on a health item from the Dashboard (task VM-447): resolves it as acknowledged. */
-function GotItButton({ id }: { id: string }) {
-  const qc = useQueryClient();
-  const ack = useMutation({
-    mutationFn: () => api.ops.acknowledgeInboxItem({ params: { id } }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['inbox'] }),
-  });
+function GotItButton({ ack }: { ack: { isPending: boolean; mutate: () => void } }) {
   return (
     <button
       type="button"
       disabled={ack.isPending}
       onClick={() => ack.mutate()}
-      title={ack.isError ? errorMessage(ack.error) : 'Resolve as acknowledged'}
+      title="Resolve as acknowledged"
       className="absolute top-2 right-3 z-[1] h-7 rounded-md border border-bd bg-s1 px-2.5 text-[12px] font-semibold hover:bg-s2 disabled:opacity-50 max-md:h-9"
     >
       {ack.isPending ? '…' : 'Got it'}
