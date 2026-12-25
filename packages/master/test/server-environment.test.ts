@@ -6,6 +6,8 @@ import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
+import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
 
 const SETUP_CODE = 'made-up-setup-code'; // secret-scan: allow (fake)
@@ -21,7 +23,7 @@ beforeAll(async () => {
     VIBEM_SETUP_CODE: SETUP_CODE,
     VIBEM_GITEA_URL: 'https://bot:made-up-pass@gitea.example.com/', // secret-scan: allow (fake)
   });
-  app = await buildApp({ env, logger: false, db, tokens });
+  app = await buildApp({ env, logger: createLogger({ level: 'silent', redactor: new Redactor() }), db, tokens });
 });
 afterAll(async () => {
   await app?.close();
