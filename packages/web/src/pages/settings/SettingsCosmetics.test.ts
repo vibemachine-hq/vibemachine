@@ -1,6 +1,6 @@
 // Global Settings cosmetics (task VM-732): the small pure helpers behind them.
 import { describe, expect, it } from 'vitest';
-import { overrideCount } from './GlobalSettings.js';
+import { overrideCount } from '../../ui/ConfigEditor.js';
 import { sessionOrder } from './SecuritySettings.js';
 import { byCategory } from '../tools/model.js';
 

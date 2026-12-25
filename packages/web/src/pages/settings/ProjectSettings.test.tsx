@@ -9,7 +9,7 @@ import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { MCP_KEY, projectMcpKey } from '../mcp/model.js';
 import { packagesKey } from '../tools/packages-model.js';
 import { TOOL_CATALOG_KEY } from '../tools/model.js';
-import { projectConfigKey } from './ProjectSettings.js';
+import { NAV, projectConfigKey } from './ProjectSettings.js';
 import { INTEGRATIONS_KEY } from '../integrations/IntegrationsPage.js';
 import { projectRolesKey } from '../integrations/model.js';
 
@@ -236,7 +236,16 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('Danger zone');
     expect(html).toContain('SH');
     expect(html).toContain('href="/projects/shop/settings?setting=models.dev.claude.model"');
-    expect(html).toContain('title="Project overrides">1</span>');
+    expect(html).toContain('title="Project overrides">1 override</span>');
+    // Phones: the platform page's picker with every section, the search and History as icons (VM-2795).
+    const picker = html.slice(
+      html.indexOf('aria-label="Settings section"'),
+      html.indexOf('aria-label="Settings sections"'),
+    );
+    expect(picker).toContain('General · 3 overrides</option>');
+    expect(picker.match(/<option/g)).toHaveLength(NAV.length);
+    expect(picker).toContain('aria-label="Find a setting"');
+    expect(picker).toContain('aria-label="History &amp; undo"');
   });
 
   it('General: the settings follow the project facts, template and export close the page, memory numbers stand at the memory setting (VM-2778)', () => {
