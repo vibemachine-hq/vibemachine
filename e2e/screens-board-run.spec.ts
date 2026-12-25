@@ -2349,12 +2349,12 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await check(page, w, info, 'vm1014-lane-collapsed');
 
       // The counter opens Board › Lanes, with every lane setting (VM-1440).
-      await panel.getByRole('link', { name: /parallel lanes/ }).click();
+      await panel.getByRole('link', { name: /lanes in use/ }).click();
       await expect(page).toHaveURL(/\/projects\/sync-music\/board\?view=lanes$/);
       const tab = page.getByRole('region', { name: 'Lane controls' });
-      await expect(tab.getByTestId('lanes-limit')).toContainText('(owner-set)');
-      // VM-2077/VM-2110: the link names the setting's real place and opens it.
-      await expect(tab.getByRole('link', { name: 'Settings › General › Work cycle › Max dev runs' })).toHaveAttribute(
+      await expect(tab.getByTestId('lanes-limit')).toContainText('lanes in use');
+      // VM-2077/VM-2110: the link opens the setting itself.
+      await expect(tab.getByRole('link', { name: 'Change limit' })).toHaveAttribute(
         'href',
         '/projects/sync-music/settings?setting=workflow.max_dev_runs',
       );
