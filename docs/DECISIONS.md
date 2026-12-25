@@ -7326,3 +7326,25 @@ The page has to name the dangers before the start, and only the master's guard k
 takes `dry_run: true`: the same refusals, the probe and each step's dangers, without running anything and without an
 approval. The answers of inspect, fix and update plans went out as the machine sent them; they are now redacted like a
 job log, for controllers too. Their commands carry the node in the activity log (`GET /activity?node=`).
+
+### 2026-12-25 — Inspections and plans run as jobs only when asked (agent decision, VM-3036)
+
+The machine console needs output while a command runs and after a reload, so inspect, fix and update take `wait: false`
+and answer with a job. The default stays the synchronous answer: the CLI, controllers and stored approvals read the
+result from it, and a controller's many inspections would fill the job list. The exit code of such a job is an answer to
+whoever started it, so it raises neither a failure diagnosis nor a "keeps failing" item.
+
+### 2026-12-25 — An upgrade of the whole system is a kernel danger (agent decision, VM-3040)
+
+`apt-get install linux-image-amd64` needed a step of its own while `apt-get dist-upgrade`, which can replace the same
+package, did not. Every upgrade without a package selection now carries the `kernel` danger (apt, dnf/yum, zypper,
+pacman, apk; plain `apt-get upgrade` too, because it replaces a kernel package that keeps its name), and so does an
+upgrade that names a kernel package. Upgrades of named other packages, simulations and downloads do not. The package
+lists can be refreshed in the same step (`apt-get update && apt-get upgrade -y`), so one approved plan still does it.
+
+### 2026-12-25 — A pipeline run can be cancelled while its project is in the trash (agent decision, VM-3053)
+
+A run that already runs goes on to its end in the trash (VM-2423), with retries for hours and later deploy steps, and only
+Restore and then Cancel stopped it. `POST /pipeline-runs/:id/cancel` is now one of the few writes the trash allows, and the
+run's page keeps its Cancel button. The move to the trash is still not refused for a live pipeline run: a deploy may finish.
+`POST /jobs/:id/cancel` stays refused there, because it would also stop a purge half-way.

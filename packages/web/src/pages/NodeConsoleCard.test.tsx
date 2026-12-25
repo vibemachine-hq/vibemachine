@@ -1,12 +1,13 @@
 // The Machine console (VM-2841): empty, filled, refused (no right) and error states, the question before a run, texts.
-import type { ActivityEntry, FixPlanResult, Node, ProbeExecResult } from '@vibem/shared';
+import type { ActivityEntry, Job, Node } from '@vibem/shared';
 import type { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../auth/AuthGate.js';
+import { ApiError } from '../lib/api.js';
 import { renderBothModes, renderInMode } from '../ui/renderModes.js';
 import {
-  CommandOutput,
   ConfirmRun,
+  ConsoleOutput,
   ConsoleView,
   EarlierList,
   JobOutput,
@@ -14,9 +15,10 @@ import {
   nodeCommandsKey,
   NodeConsoleCard,
   ONLY_OWNER_CONSOLE,
-  PlanOutcome,
+  runningJobsKey,
 } from './NodeConsoleCard.js';
 import {
+  cancelNote,
   dangerText,
   earlierCommand,
   EMPTY_PLAN,
@@ -24,7 +26,9 @@ import {
   fixBody,
   planGap,
   plainCommand,
+  refusalText,
   updatePlanBody,
+  shownJobs,
   wholeIn,
 } from './nodeConsole.js';
 
@@ -40,18 +44,6 @@ const event = (over: Partial<ActivityEntry>): ActivityEntry =>
     data: { command: 'df -h', as: 'host', exit_code: 0, error: null, job_id: 'J1' },
     ...over,
   }) as ActivityEntry;
-
-const res = (over: Partial<ProbeExecResult> = {}): ProbeExecResult => ({
-  ok: true,
-  exit_code: 0,
-  signal: null,
-  timed_out: false,
-  stdout: 'up 3 days\n',
-  stderr: '',
-  truncated: false,
-  error: null,
-  ...over,
-});
 
 const listed = (items: ActivityEntry[]) => (qc: QueryClient) =>
   qc.setQueryData(nodeCommandsKey(node.id), { pages: [{ items, next_cursor: null }], pageParams: [undefined] });
@@ -124,21 +116,28 @@ describe('Machine console (VM-2841)', () => {
       expect(html).toContain(text);
   });
 
-  it('shows output with Copy, a failed command in red and a plan with its skipped steps', () => {
-    const out = renderInMode(<CommandOutput command="uptime" how="x" outcome="exit 0" ok text="up" />, 'expert');
-    expect(out).toContain('Copy output');
-    const plan = {
-      ok: false,
-      doctor: null,
-      steps: [
-        { title: 'a', command: 'a', dangers: [], status: 'failed', result: res({ ok: false, exit_code: 2 }) },
-        { title: 'b', command: 'b', dangers: [], status: 'skipped', result: null },
-      ],
-    } as unknown as FixPlanResult;
-    const html = renderInMode(<PlanOutcome result={plan} />, 'expert');
-    expect(html).toContain('A step failed');
-    expect(html).toMatch(/text-red">exit 2</);
-    expect(html).toContain('not run: an earlier step failed');
+  it('shows what runs on the machine, also after a reload, and keeps the last output (VM-3036)', () => {
+    const job = (id: string, over: Partial<Job>) =>
+      ({ id, kind: 'machine.fix', status: 'running', error: null, cancel_requested: false, ...over }) as Job;
+    const running = job('J2', { cancel_requested: true });
+    const html = renderInMode(<ConsoleOutput node={node} started="J1" />, 'expert', {
+      seed: (qc) => {
+        qc.setQueryData(runningJobsKey(node.id), { items: [running], next_cursor: null });
+        const lines = [
+          { seq: 1, line: 'Step 1/2: a' },
+          { seq: 2, line: 'out| half way' },
+        ];
+        qc.setQueryData(['jobs', 'node-console', 'J2'], { job: running, lines });
+      },
+    });
+    expect(html).toContain('Step 1/2: a\nhalf way');
+    expect(html).toContain('Copy output');
+    expect(html).toContain('Cancelling…');
+    expect(html).toContain('no further step starts');
+    expect(shownJobs([{ id: 'J1' }, { id: 'J3' }], 'J2')).toEqual(['J3', 'J2', 'J1']);
+    expect(shownJobs([], 'J2')).toEqual(['J2']);
+    expect(cancelNote('node.exec')).toBeNull();
+    expect(renderInMode(<ConsoleOutput node={node} started={null} />, 'expert')).toBe('');
   });
 
   it('error: a failed job names its reason and keeps its output', () => {
@@ -164,12 +163,13 @@ describe('Machine console (VM-2841)', () => {
     expect(planGap({ ...plan, update: true, downtime: 'none', waitMin: '31' })).toMatch(/0 to 30/);
     const steps = [{ title: 't', command: { script: 'a  b' } }];
     expect(fixBody('n', plan, true)).toEqual({ node: 'n', reason: 'r', steps, dry_run: true });
-    expect(fixBody('n', plan, false)).toEqual({ node: 'n', reason: 'r', steps });
+    expect(fixBody('n', plan, false)).toEqual({ node: 'n', reason: 'r', steps, wait: false });
     expect(updatePlanBody({ ...plan, update: true, downtime: 'none', waitMin: '2' })).toEqual({
       reason: 'r',
       downtime: 'none',
       steps,
       drain_wait_s: 120,
+      wait: false,
     });
     expect([wholeIn('60', 1, 600), wholeIn('0', 1, 600), wholeIn('1.5', 1, 600), wholeIn('', 0, 9)]).toEqual([
       60,
@@ -177,6 +177,18 @@ describe('Machine console (VM-2841)', () => {
       null,
       null,
     ]);
+  });
+
+  it('says a refusal in the words of the console, not of the CLI or the API (VM-3039)', () => {
+    const refused = (details: object) => refusalText(new ApiError(409, 'conflict', 'give --probe (applyFix)', details));
+    expect(refused({ reason: 'not_inspection' })).toMatch(/only runs commands that read\. Put it in a Fix plan/);
+    const probe = refused({ reason: 'no_probe', node: 'deck', skipped_probes: [{ name: 'old', why: 'another arch' }] });
+    expect(probe).toMatch(/^No probe is connected on the machine of deck\. .*Nodes › Add node.*“Through the node”/);
+    expect(probe).toContain('probe “old” (another arch).');
+    expect(refused({ reason: 'danger_needs_own_plan', step: 2, dangers: ['disk'] })).toBe(
+      'Step 2 changes disks: it needs a plan of its own, with only that step.',
+    );
+    expect(refusalText(new ApiError(503, 'unavailable', 'this master runs no jobs'))).toBe('This master runs no jobs.');
   });
 
   it('reads the audit and log texts', () => {

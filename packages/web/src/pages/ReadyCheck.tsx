@@ -5,9 +5,19 @@
  * dry run, `POST /projects/:id/runs/preview`) — each with a fix action, notes the tools installing in the background,
  * and starts the first run at once (`POST /projects/:id/runs` with the task: not on the next scheduler pass).
  */
-import { plainRefusal } from '../ui/runRefusal.js';
+import { nodesFix, plainRefusal, reasonWords, refusalText } from '../ui/runRefusal.js';
+import { plainTerm, useKitMode } from '../ui/simple.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, DoctorReport, DoctorState, Node, Run, RunPreview, RunPreviewRefused } from '@vibem/shared';
+import type {
+  Account,
+  DoctorReport,
+  DoctorState,
+  Node,
+  Run,
+  RunPreview,
+  RunPreviewRefused,
+  UiMode,
+} from '@vibem/shared';
 import { nodeDockerState } from '@vibem/shared';
 import { Check, CircleDashed, Play, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -61,8 +71,11 @@ function nodeRuns(n: Node, preview: ReadyInput['preview']): 'container' | 'host'
   return preview && 'node' in preview && preview.runtime === 'host' && preview.node.id === n.id ? 'host' : null;
 }
 
-/** The ready check's items, in order (VM-1750). */
-export function readyChecks(i: ReadyInput): ReadyItem[] {
+/** The ready check's items, in order (VM-1750); `mode`: simple mode says machine and Build (VM-3031). */
+export function readyChecks(i: ReadyInput, mode: UiMode = 'expert'): ReadyItem[] {
+  const word = plainTerm('node', mode);
+  const nodeLabel = mode === 'simple' ? 'Machine ready' : 'Node ready';
+  const status = (n: Node) => (mode === 'simple' && n.status === 'unreachable' ? 'offline' : n.status);
   const items: ReadyItem[] = [];
   const confirmed = (i.accounts ?? []).filter(loginConfirmed);
   const pending = (i.accounts ?? []).find((a) => !loginConfirmed(a));
@@ -99,11 +112,11 @@ export function readyChecks(i: ReadyInput): ReadyItem[] {
   const dockerDown = nodes.find((n) => n.status === 'ready' && nodeDockerState(n) === 'down');
   items.push(
     i.nodes === undefined
-      ? { key: 'node', label: 'Node ready', state: 'pending', detail: 'Checking…', fix: null }
+      ? { key: 'node', label: nodeLabel, state: 'pending', detail: 'Checking…', fix: null }
       : inContainers.length || onHost.length
         ? {
             key: 'node',
-            label: 'Node ready',
+            label: nodeLabel,
             state: 'ok',
             detail: [
               inContainers.length ? `${inContainers.join(', ')}: ready, container runtime running` : null,
@@ -115,14 +128,14 @@ export function readyChecks(i: ReadyInput): ReadyItem[] {
           }
         : {
             key: 'node',
-            label: 'Node ready',
+            label: nodeLabel,
             state: 'missing',
             detail: dockerDown
               ? `Docker on ${dockerDown.name} is not running: runs cannot start there.`
               : nodes.length
-                ? `No node is ready (${nodes.map((n) => `${n.name}: ${n.status}`).join(', ')}).`
-                : 'No node has joined yet: a node runs the agents.',
-            fix: { kind: 'link', href: '/nodes', label: 'Open Nodes' },
+                ? `No ${word} is ready (${nodes.map((n) => `${n.name}: ${status(n)}`).join(', ')}).`
+                : `No ${word} has joined yet: a ${word} runs the agents.`,
+            fix: { kind: 'link', ...nodesFix(mode) },
           },
   );
   const gitFailed = (i.doctor?.checks ?? []).filter((c) => c.id.startsWith('git.') && c.status === 'fail');
@@ -156,8 +169,8 @@ export function readyChecks(i: ReadyInput): ReadyItem[] {
           key: 'tools',
           label: 'Tools',
           state: 'pending',
-          detail: `${toolWarn.detail} Runs install a missing tool on first use.`,
-          fix: { kind: 'link', href: '/nodes', label: 'Open Nodes' },
+          detail: `${reasonWords(toolWarn.detail, mode)} Runs install a missing tool on first use.`,
+          fix: { kind: 'link', ...nodesFix(mode) },
         }
       : toolOk
         ? { key: 'tools', label: 'Tools', state: 'ok', detail: 'The recommended tools are installed.', fix: null }
@@ -197,12 +210,12 @@ export function readyChecks(i: ReadyInput): ReadyItem[] {
       p === undefined
         ? { key: 'start', label: 'Run can start', state: 'pending', detail: 'Checking…', fix: null }
         : 'refused' in p
-          ? refusedStart(p.refused.message)
+          ? refusedStart(p.refused.message, mode)
           : {
               key: 'start',
               label: 'Run can start',
               state: 'ok',
-              detail: `${p.mode} run on ${p.node.name} with ${p.provider} ${p.model}${p.account ? ` (${p.account.name})` : ''}`,
+              detail: `${plainTerm(p.mode, mode)} run on ${p.node.name} with ${p.provider} ${p.model}${p.account ? ` (${p.account.name})` : ''}`,
               fix: null,
             },
     );
@@ -214,13 +227,13 @@ export function readyChecks(i: ReadyInput): ReadyItem[] {
  * The start check of a refused dry run (VM-1850): the refusal in plain words with the page that fixes it, else the
  * message as it came with Check again.
  */
-function refusedStart(message: string): ReadyItem {
-  const plain = plainRefusal(message);
+function refusedStart(message: string, mode: UiMode): ReadyItem {
+  const plain = plainRefusal(message, mode);
   return {
     key: 'start',
     label: 'Run can start',
     state: 'missing',
-    detail: plain?.text ?? message,
+    detail: plain?.text ?? refusalText(message, mode),
     fix: plain?.fix ? { kind: 'link', href: plain.fix.href, label: plain.fix.label } : { kind: 'recheck' },
   };
 }
@@ -274,6 +287,7 @@ export function ReadyCheck({
   layout?: (parts: ReadyParts) => ReactNode;
 }) {
   const client = useQueryClient();
+  const mode = useKitMode();
   const [dialog, setDialog] = useState<'account' | Account | null>(null);
   const accounts = useQuery({
     queryKey: ['accounts', 'ready-check'],
@@ -312,18 +326,21 @@ export function ReadyCheck({
       onStarted(run, project!);
     },
   });
-  const items = readyChecks({
-    accounts: accounts.data,
-    nodes: nodes.isError ? [] : nodes.data,
-    doctor: doctor.isError ? null : doctor.data === undefined ? undefined : doctor.data.report,
-    project,
-    task,
-    preview: preview.isError
-      ? { refused: { code: 'error', message: errorMessage(preview.error) } }
-      : task
-        ? preview.data
-        : undefined,
-  });
+  const items = readyChecks(
+    {
+      accounts: accounts.data,
+      nodes: nodes.isError ? [] : nodes.data,
+      doctor: doctor.isError ? null : doctor.data === undefined ? undefined : doctor.data.report,
+      project,
+      task,
+      preview: preview.isError
+        ? { refused: { code: 'error', message: errorMessage(preview.error) } }
+        : task
+          ? preview.data
+          : undefined,
+    },
+    mode,
+  );
   const fixButton = (item: ReadyItem) => {
     const f = item.fix;
     if (!f) return null;
@@ -402,7 +419,7 @@ export function ReadyCheck({
       )}
       {start.error ? (
         <p ref={intoView} role="alert" className="text-[13px] text-red">
-          {errorMessage(start.error)}
+          {refusalText(errorMessage(start.error), mode)}
         </p>
       ) : null}
       {dialog === 'account' ? (

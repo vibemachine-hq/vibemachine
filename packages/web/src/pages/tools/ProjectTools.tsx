@@ -24,6 +24,7 @@ import {
   type CatalogTool,
 } from './model.js';
 import { cellsOf, NixSearch, ToolRequests, useCatalog, useNodeStates, usePackages } from './parts.js';
+import { useCatalogText } from '../../ui/simple.js';
 import { ToolRow } from './ToolsSection.js';
 
 type AddFilter = 'all' | 'not-every' | 'recommended' | 'added';
@@ -77,6 +78,7 @@ export function ProjectTools({
   const policy = configValue(rows, editing, 'tools.agent_policy') as string | null | undefined;
   const policyRow = rows.find((r) => r.path === 'tools.agent_policy');
   const tools = catalog.data?.tools ?? [];
+  const words = useCatalogText();
   const set = (next: string[]) => stageList(rows, editing, 'tools.project', next);
   const added = (t: CatalogTool) => list.includes(t.name) || (t.source === 'nix' && list.includes(`nix:${t.package}`));
   const q = text.trim().toLowerCase();
@@ -102,8 +104,8 @@ export function ProjectTools({
     <div className="flex min-w-0 flex-col gap-3">
       <p className="text-[13px] text-tx2">
         {platform.length
-          ? `${project.name}'s runs get the ${platform.length === 1 ? 'tool' : `${platform.length} tools`} of every node (set in `
-          : `${project.name}'s runs get the tools added here; no tool is on every node yet (set in `}
+          ? `${project.name}'s runs get the ${platform.length === 1 ? 'tool' : `${platform.length} tools`} ${words('of every node')} (set in `
+          : `${project.name}'s runs get the tools added here; ${words('no tool is on every node yet')} (set in `}
         <Link className="text-blue hover:underline" to="/settings/tools">
           Settings › Tools
         </Link>
@@ -163,7 +165,7 @@ export function ProjectTools({
                 control={
                   <span className="flex items-center gap-2">
                     <span className="text-[11px] text-tx3 @max-[660px]:hidden">
-                      {t.source === 'nix' ? 'every node · Nix' : 'before a run'}
+                      {t.source === 'nix' ? words('every node · Nix') : 'before a run'}
                     </span>
                     <Button square label={`Remove ${t.name}`} onClick={() => set(list.filter((e) => e !== t.name))}>
                       <X size={14} aria-hidden="true" />
@@ -178,7 +180,7 @@ export function ProjectTools({
       {platform.length ? (
         <Card>
           <CardHeader
-            title="From the platform (every node)"
+            title={words('From the platform (every node)')}
             right={<span>{`${platform.length} tool${platform.length === 1 ? '' : 's'}`}</span>}
           />
           <div className="flex flex-wrap gap-1 px-4 py-3">
@@ -215,7 +217,7 @@ export function ProjectTools({
               ] as const
             ).map(([k, label]) => (
               <Chip key={k} active={filter === k} onClick={() => setFilter(k)} count={counts[k]}>
-                {label}
+                {words(label)}
               </Chip>
             ))}
           </div>
@@ -243,7 +245,7 @@ export function ProjectTools({
                     wanted={every || on}
                     control={
                       every ? (
-                        <span className="text-[11px] text-tx3">every node</span>
+                        <span className="text-[11px] text-tx3">{words('every node')}</span>
                       ) : on ? (
                         <span className="flex items-center gap-2">
                           <span className="text-[11px] text-green">added</span>

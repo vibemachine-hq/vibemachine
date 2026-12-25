@@ -12,6 +12,7 @@ import { Link, useSearchParams } from 'react-router';
 import { Card } from './kit.js';
 import { ChangedBadge } from './Provenance.js';
 import { platformHref, platformSearchHref, projectHref, searchSettings } from './settingsSearchModel.js';
+import { useKitMode } from './simple.js';
 
 /** Results listed at first; the rest on demand. */
 export const SEARCH_LIMIT = 20;
@@ -39,17 +40,12 @@ export function SettingsSearch({
   const [params] = useSearchParams();
   // The platform page starts with the query a project page handed over (`?q=`).
   const [q, setQ] = useState(() => (project ? '' : (params.get('q') ?? '')));
-  const found = searchSettings(
-    q,
-    valueOf,
-    Infinity,
-    project
-      ? {
-          project: true,
-          ...(sourceOf ? { listed: (p: string) => sourceOf(p) !== undefined } : {}),
-        }
-      : {},
-  );
+  const mode = useKitMode();
+  const found = searchSettings(q, valueOf, Infinity, {
+    mode,
+    ...(project ? { project: true } : {}),
+    ...(project && sourceOf ? { listed: (p: string) => sourceOf(p) !== undefined } : {}),
+  });
   // A cut list says so (VM-2595); "Show all" holds for the query it was clicked on.
   const [wholeFor, setWholeFor] = useState<string | null>(null);
   const hits = wholeFor === q ? found : found.slice(0, SEARCH_LIMIT);

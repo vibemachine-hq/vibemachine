@@ -12,6 +12,7 @@ import {
   ActivityFeed,
   ActivityPage,
   ActivityRow,
+  linksOnlyFirstKey,
   SIMPLE_HIDDEN_DOMAINS,
   activityDomain,
   activityFilters,
@@ -515,6 +516,29 @@ describe('Recent activity in simple mode (VM-2204)', () => {
     expect(html(true)).not.toContain('title="task.created"');
     expect(html(true)).not.toContain('admin:local');
     for (const h of [html(true), html(false)]) expect(h).toContain('created');
+  });
+});
+
+describe('phones: a link in the summary stays clear of the links around it (VM-3043)', () => {
+  it('knows a summary whose only link is the key it starts with', () => {
+    expect(linksOnlyFirstKey('SHO-4 created: a title')).toBe(true);
+    expect(linksOnlyFirstKey('Task SHO-4 created')).toBe(false);
+    expect(linksOnlyFirstKey('SHO-4 duplicates SHO-3')).toBe(false);
+    expect(linksOnlyFirstKey('KB-1 taken by 01JSEED0000000000000000001')).toBe(false);
+  });
+
+  it('gives room only where another link is above or below', () => {
+    const row = (summary: string) =>
+      renderToString(
+        <StaticRouter location="/">
+          <ActivityRow
+            ev={ev({ type: 'task.created', summary, actor: 'owner', task_id: 'T1' })}
+            project={{ id: 'P1', slug: 'shop', name: 'Shop' } as never}
+          />
+        </StaticRouter>,
+      );
+    expect(row('Task SHO-4 created')).toMatch(/mt-\[22px\].*mb-\[22px\]/);
+    expect(row('SHO-4 created')).not.toMatch(/m[tb]-\[22px\]/);
   });
 });
 

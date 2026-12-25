@@ -67,6 +67,19 @@ describe('projectStatusItems', () => {
     expect(project({ entry: entry({}) })).toEqual([]);
   });
 
+  it('runs that cannot start: simple mode in plain words with the page that fixes it, expert mode the raw reason (VM-3031)', () => {
+    const reason = 'no node can take the run: pi: no usable claude account (no claude account for dev runs)';
+    const blocked = (mode: 'simple' | 'expert') =>
+      project({
+        mode,
+        entry: entry({ state: 'waiting', reason, cannot_start: { reason, since: '2026-12-12T00:00:00Z' } }),
+      })[0]!;
+    expect(blocked('simple').text).toMatch(/^Runs cannot start: No AI account can take Build runs yet\./);
+    expect(blocked('simple').action).toMatchObject({ label: 'Open Accounts', to: '/integrations/ai' });
+    expect(blocked('expert').text).toBe(`Runs cannot start: ${reason}`);
+    expect(blocked('expert').action).toMatchObject({ label: 'Settings', to: '/projects/shop/settings' });
+  });
+
   it('a node offline: one item per node with its runs and Open node', () => {
     const node = { id: 'N1', name: 'pi5-master', last_heartbeat: { at: '2026-12-12T00:53:00Z' } } as never;
     const items = project({

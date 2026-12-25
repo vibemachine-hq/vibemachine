@@ -7,6 +7,7 @@ import type { Node, SchedulerStatus, UiMode } from '@vibem/shared';
 import type { LiveState } from '../lib/events.js';
 import type { UpdateState } from '../lib/update.js';
 import { nodeDownText } from './nodeDown.js';
+import { cannotStartText, plainRefusal, reasonWords } from './runRefusal.js';
 import { plainTerm } from './simple.js';
 
 export type StatusTone = 'red' | 'yellow' | 'blue' | 'green' | 'gray';
@@ -166,6 +167,7 @@ export function projectStatusItems(input: {
   now?: number;
 }): StatusItem[] {
   const base = `/projects/${encodeURIComponent(input.slug)}`;
+  const mode = input.mode ?? 'expert';
   const out: StatusItem[] = [];
   const nodes = new Map<string, { node: Pick<Node, 'id' | 'name' | 'last_heartbeat'>; runs: number }>();
   for (const d of input.down) {
@@ -182,7 +184,7 @@ export function projectStatusItems(input: {
       order: STATUS_ORDER.node,
       action: {
         kind: 'link',
-        label: `Open ${plainTerm('node', input.mode ?? 'expert')}`,
+        label: `Open ${plainTerm('node', mode)}`,
         to: `/nodes/${encodeURIComponent(node.id)}`,
       },
     });
@@ -198,13 +200,19 @@ export function projectStatusItems(input: {
       detail: 'blocker',
     });
   } else if (cannot) {
+    // Simple mode says it as the desktop's banner does, with the page that fixes it (VM-3031).
+    const plain = mode === 'simple' ? plainRefusal(cannot.reason, mode) : null;
     out.push({
       key: 'blocked',
       tone: 'red',
       short: 'Runs cannot start',
-      text: `Runs cannot start: ${cannot.reason}`,
+      text: `Runs cannot start: ${plain?.text ?? cannotStartText(cannot.reason, mode)}`,
       order: STATUS_ORDER.blocked,
-      action: { kind: 'link', label: 'Settings', to: `${base}/settings` },
+      action: {
+        kind: 'link',
+        label: plain?.fix?.label ?? 'Settings',
+        to: plain?.fix?.href ?? `${base}/settings`,
+      },
     });
   }
   if (input.held) {
@@ -235,7 +243,10 @@ export function projectStatusItems(input: {
       key: 'running',
       tone: 'blue',
       short: `${n} running`,
-      text: entry?.state === 'running' ? `Running: ${entry.reason}` : `${n} run${n === 1 ? '' : 's'} running`,
+      text:
+        entry?.state === 'running'
+          ? `Running: ${reasonWords(entry.reason, mode)}`
+          : `${n} run${n === 1 ? '' : 's'} running`,
       order: STATUS_ORDER.running,
       action: { kind: 'link', label: 'Runs', to: `${base}/runs` },
       detail: 'scheduler',
@@ -250,7 +261,7 @@ export function projectStatusItems(input: {
       key: 'waiting',
       tone: 'yellow',
       short: 'Waiting',
-      text: `Waiting: ${entry.reason}`,
+      text: `Waiting: ${reasonWords(entry.reason, mode)}`,
       order: STATUS_ORDER.waiting,
       detail: 'scheduler',
     });

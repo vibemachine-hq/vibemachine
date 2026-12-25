@@ -114,9 +114,10 @@ export function DialogFrame({
         aria-modal="true"
         aria-labelledby={id}
         tabIndex={-1}
-        // Its own text colour: a dialog opened from a muted banner must not inherit it (task 499). Never taller than the
-        // screen: the body scrolls between the fixed title and buttons (VM-201).
-        className={`relative flex max-h-full w-full flex-col rounded-lg border border-bd bg-s1 text-tx shadow-lg outline-none ${SIZE[size]}`}
+        // Its own text colour, alignment and wrapping: a dialog opened from a muted banner (task 499), a centred empty
+        // state or a one-line status (VM-3056) must not inherit them. Never taller than the screen: the body scrolls
+        // between the fixed title and buttons (VM-201).
+        className={`relative flex max-h-full w-full flex-col rounded-lg border border-bd bg-s1 text-start whitespace-normal text-tx shadow-lg outline-none ${SIZE[size]}`}
       >
         {overlay}
         {size === 'question' ? (

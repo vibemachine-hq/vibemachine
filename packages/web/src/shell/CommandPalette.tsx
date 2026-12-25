@@ -9,7 +9,7 @@
  * the projects the query names) and New project / New workshop; Tab moves to the next group.
  */
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
-import type { Project, Run, SearchHit } from '@vibem/shared';
+import type { Project, Run, SearchHit, UiMode } from '@vibem/shared';
 import {
   CornerDownLeft,
   FolderKanban,
@@ -41,9 +41,10 @@ import {
 import { ErrorLine, Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { recentProjects, useChangePins, usePins } from '../ui/pins.js';
-import { NAV_TARGETS } from './nav.js';
+import { NAV_TARGETS, navLabel } from './nav.js';
 import { projectSlugOf } from './projectSlug.js';
 import { platformHref, projectHref, searchSettings } from '../ui/settingsSearchModel.js';
+import { useKitMode } from '../ui/simple.js';
 import { isImeKey } from '../ui/ime.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -66,6 +67,8 @@ export interface JumpTarget {
   hint: string;
   href: string;
   kind: 'nav' | 'project' | 'setting';
+  /** Another name it is found by: a page simple mode calls differently (VM-3055). */
+  also?: string;
 }
 
 /** Settings matching the query shown under Jump to (task 549). */
@@ -73,10 +76,15 @@ export const PALETTE_SETTINGS = 4;
 
 /**
  * Settings and settings sections matching `q` as jump targets: in a project to that project's value (keys only the
- * platform has stay on the platform page), elsewhere to the platform value.
+ * platform has stay on the platform page), elsewhere to the platform value. Named in the words of `mode` (VM-3035).
  */
-export function settingJumps(q: string, projectSlug: string | null, max = PALETTE_SETTINGS): JumpTarget[] {
-  return searchSettings(q, undefined, max).map((h) => {
+export function settingJumps(
+  q: string,
+  projectSlug: string | null,
+  mode: UiMode = 'expert',
+  max = PALETTE_SETTINGS,
+): JumpTarget[] {
+  return searchSettings(q, undefined, max, { mode }).map((h) => {
     const inProject = projectSlug ? projectHref(h, projectSlug) : null;
     return {
       id: `setting:${h.kind}:${h.id}`,
@@ -88,9 +96,16 @@ export function settingJumps(q: string, projectSlug: string | null, max = PALETT
   });
 }
 
-export function jumpTargets(projects: readonly { id: string; slug: string; name: string }[]): JumpTarget[] {
+export function jumpTargets(
+  projects: readonly { id: string; slug: string; name: string }[],
+  mode: UiMode = 'expert',
+): JumpTarget[] {
   return [
-    ...NAV_TARGETS.map((n) => ({ id: `nav:${n.to}`, label: n.label, hint: '', href: n.to, kind: 'nav' as const })),
+    ...NAV_TARGETS.map((n) => {
+      const label = navLabel(n, mode);
+      const also = label === n.label ? {} : { also: n.label };
+      return { id: `nav:${n.to}`, label, hint: '', href: n.to, kind: 'nav' as const, ...also };
+    }),
     ...projects.map((p) => ({
       id: `project:${p.id}`,
       label: p.name,
@@ -113,6 +128,7 @@ export function rankJumps(targets: readonly JumpTarget[], q: string, max = PALET
     if (label.startsWith(needle)) return 0;
     if (label.split(/[\s\-_/·]+/).some((w) => w.startsWith(needle))) return 1;
     if (label.includes(needle)) return 2;
+    if (t.also?.toLowerCase().startsWith(needle)) return 3;
     if (t.kind === 'project' && t.hint.toLowerCase().includes(needle)) return 3;
     return -1;
   };
@@ -449,6 +465,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   });
   const hits = search.data ?? [];
 
+  const mode = useKitMode();
   const { pathname } = useLocation();
   const currentSlug = projectSlugOf(pathname);
   const pins = usePins();
@@ -456,7 +473,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   const list = projects.data ?? [];
   const groups = text.trim()
     ? queryGroups(
-        [...rankJumps(jumpTargets(list), text), ...settingJumps(text, currentSlug)],
+        [...rankJumps(jumpTargets(list, mode), text), ...settingJumps(text, currentSlug, mode)],
         debounced ? hits : [],
         text,
         slugOf,
@@ -466,7 +483,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
         // Not before the projects are known: 'New project' would be there first and then change into other actions.
         projects.isPending ? [] : startActions(list, currentSlug, recent, pins.pinned),
         recentJumps(list, recent, currentSlug),
-        rankJumps(jumpTargets(list), ''),
+        rankJumps(jumpTargets(list, mode), ''),
       );
   const starts = groupStarts(groups);
   const options = groups.flatMap((g) => g.options);

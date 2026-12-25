@@ -29,10 +29,53 @@ export function secretName(name: string): boolean {
 const shapes = new Redactor();
 const MORE_SHAPES = /\b(?:github_pat_|glpat-|xox[abprs]-|npm_|AKIA|AIza|[sr]k_(?:live|test)_)[\w-]{8,}/g;
 
-/** URLs whose path is the secret: Slack, Discord, Teams, Zapier and other webhooks. */
-const HOOK_HOST = /(https?:\/\/(?:[\w.-]+\.)?(?:hooks|webhook)\.[\w.-]+(?::\d+)?\/)[^\s"'<>]+/gi;
-const HOOK_PATH = /(https?:\/\/[^\s"'<>?#]*\/webhooks?\/)[^\s"'<>]+/gi;
+/**
+ * URLs whose path is the secret: Slack, Discord, Teams, Zapier and other webhooks. The name is looked for ahead, once
+ * per URL: `hooks.hooks.…` would else be read again from each one.
+ */
+const HOOK_HOST = /(https?:\/\/(?=(?:[\w.-]+\.)?(?:hooks|webhook)\.[\w.-])[\w.-]+(?::\d+)?\/)[^\s"'<>]+/gi;
+/**
+ * `/webhook/<key>`; n8n also has `/webhook-test/` and `/webhook-waiting/`. Any other URL matches too, without `$1`, so
+ * the search goes on behind it: `https://https://…` would else be read to its end from each one (VM-3064).
+ */
+const HOOK_PATH = /(https?:\/\/[^\s"'<>?#]*\/webhooks?(?:-test|-waiting)?\/)[^\s"'<>]+|https?:\/\/[^\s"'<>?#]*/gi;
 const BOT_PATH = /(https?:\/\/[^\s"'<>/]+\/bot)\d+:[\w-]+/gi;
+
+/** The URL in a variable, label or flag whose name says webhook: its path is the key, the host tells which one it is. */
+function maskHook(name: string, value: string): string | null {
+  const m = /webhook/i.test(name) && /^(["']?https?:\/\/[^\s/?#]+[/?])[^]*?(["']?)$/i.exec(value);
+  return m && m[0].length > m[1]!.length + m[2]!.length ? `${maskShapes(m[1]!)}${HIDDEN}${m[2]}` : null;
+}
+
+/** `name=`, also `name = ` as a config file has it. Bounded: a long value without spaces would take seconds. */
+const PAIR = /([A-Za-z_][\w.-]{0,100})(?:[ \t]{1,8}={1,3}[ \t]{0,8}|=[ \t]{0,8})/g;
+/** With a space before the `=` the value goes on to the end of the line, else to the next space. */
+const WIDE_VALUE = /"[^"]*"|'[^']*'|[^\s;"'][^\r\n;"']*/y;
+const VALUE = /"[^"]*"|'[^']*'|[^\s&;"']+/y;
+const URL_START = /["']?https?:\/\//iy;
+
+/** The values of secret names hidden; the search goes on inside the others: `user = a password = b`. */
+function maskPairs(text: string): string {
+  let out = '';
+  let done = 0;
+  for (const m of text.matchAll(PAIR)) {
+    const at = m.index + m[0].length;
+    if (m.index < done) continue;
+    const name = m[1]!;
+    const secret = secretName(name);
+    // Read a value only where it may be hidden: in `a=a=a=…` each one goes on to the end of the text.
+    URL_START.lastIndex = at;
+    if (!secret && !(/webhook/i.test(name) && URL_START.test(text))) continue;
+    const value = /[ \t]/.test(m[0][name.length]!) ? WIDE_VALUE : VALUE;
+    value.lastIndex = at;
+    const found = value.exec(text)?.[0];
+    const hidden = found && (secret ? HIDDEN : maskHook(name, found));
+    if (!found || !hidden) continue;
+    out += text.slice(done, at) + hidden;
+    done = at + found.length;
+  }
+  return out + text.slice(done);
+}
 
 /** Password hashes of htpasswd and crypt; Compose writes `$$` for `$`. */
 const HASH = /\${1,2}(?:apr1|2[abxy]|argon2(?:id?|d))\$[^\s,"':]+|\${1,2}[156y]\$[^\s,"':]{8,}|\{S?SHA\d*\}[\w+/=]+/g;
@@ -53,11 +96,11 @@ export function maskText(text: string): string {
 
 /** Names are bounded: a long value without spaces would take seconds. */
 function maskShapes(text: string): string {
-  return shapes
+  const hidden = shapes
     .redactString(text)
     .replaceAll(REDACTED, HIDDEN)
     .replace(HOOK_HOST, `$1${HIDDEN}`)
-    .replace(HOOK_PATH, `$1${HIDDEN}`)
+    .replace(HOOK_PATH, (all, url?: string) => (url ? `${url}${HIDDEN}` : all))
     .replace(BOT_PATH, `$1${HIDDEN}`)
     .replace(HASH, HIDDEN)
     .replace(JSON_PAIR, (all, quote: string, name: string, colon: string) =>
@@ -70,13 +113,14 @@ function maskShapes(text: string): string {
     .replace(/([?&](?:sig|hmac|code)=)[^\s&#"']+/gi, `$1${HIDDEN}`)
     .replace(MORE_SHAPES, HIDDEN)
     .replace(/([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi, `$1${HIDDEN}@`)
-    .replace(/(authorization:\s*(?:\w+\s+)?)[^\s"']+/gi, `$1${HIDDEN}`)
-    .replace(/([A-Za-z_][\w.-]{0,100})=("[^"]*"|'[^']*'|[^\s&;"']+)/g, (all, name: string) =>
-      secretName(name) ? `${name}=${HIDDEN}` : all,
-    )
-    .replace(/(--?([A-Za-z][\w-]*)\s+)(?!-)("[^"]*"|'[^']*'|\S+)/g, (all, flag: string, name: string) =>
-      secretName(name) ? `${flag}${HIDDEN}` : all,
-    );
+    .replace(/(authorization:\s*(?:\w+\s+)?)[^\s"']+/gi, `$1${HIDDEN}`);
+  return maskPairs(hidden).replace(
+    /(--?([A-Za-z][\w-]{0,100})\s+)(?!-)("[^"]*"|'[^']*'|\S+)/g,
+    (all, flag: string, name: string, value: string) => {
+      const hidden = secretName(name) ? HIDDEN : maskHook(name, value);
+      return hidden === null ? all : `${flag}${hidden}`;
+    },
+  );
 }
 
 /** Programs whose short flags carry a password: glued to the flag, in the next word, or after `user:`. */
@@ -149,9 +193,8 @@ export function maskEnv(entry: string): string {
   const name = entry.slice(0, at);
   const value = entry.slice(at + 1);
   if (!value) return entry;
-  // The path of a webhook is its key; the host tells which one it is.
-  const hook = /webhook/i.test(name) && /^(https?:\/\/[^\s/?#]+[/?]).+/i.exec(value);
-  if (hook) return `${name}=${maskText(hook[1]!)}${HIDDEN}`;
+  const hook = maskHook(name, value);
+  if (hook !== null) return `${name}=${hook}`;
   const path = value.startsWith('/');
   return secretName(name) || (!path && RANDOM.test(value)) ? `${name}=${HIDDEN}` : `${name}=${maskText(value)}`;
 }
@@ -162,7 +205,8 @@ export function maskArgs(args: readonly string[], before: readonly string[] = []
   return args.map((a, i) => {
     if (flags[i] !== a) return flags[i]!;
     const flag = /^--?([A-Za-z][\w-]*)$/.exec(args[i - 1] ?? '')?.[1];
-    return flag && secretName(flag) && !a.startsWith('-') ? HIDDEN : maskText(a);
+    if (!flag || a.startsWith('-')) return maskText(a);
+    return secretName(flag) ? HIDDEN : (maskHook(flag, a) ?? maskText(a));
   });
 }
 
@@ -185,6 +229,8 @@ export function maskInspect(data: unknown, key = ''): unknown {
     Object.entries(d).map(([k, v]) => {
       if (typeof v === 'string' && v && secretName(k)) return [k, HIDDEN];
       if (typeof v === 'string' && USERS.test(k)) return [k, maskUsers(v)];
+      const hook = typeof v === 'string' ? maskHook(k, v) : null;
+      if (hook !== null) return [k, hook];
       if (program[k] && Array.isArray(v) && v.every((e) => typeof e === 'string')) return [k, maskArgs(v, program[k])];
       return [k, maskInspect(v, k)];
     }),

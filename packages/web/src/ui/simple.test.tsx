@@ -1,20 +1,25 @@
 // Simple mode kit (VM-2197): ExpertOnly, OnDemand, the plain-words glossary and ModePill in both modes; expert mode
 // renders exactly what the component rendered before the kit.
-import { isRunAccessKey, NOTIFY_EVENTS, settingsIndex } from '@vibem/shared';
+import { isRunAccessKey, NOTIFY_EVENTS, SETTING_GROUPS, SETTING_SUBGROUPS, settingsIndex } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { displayValue } from './config.js';
 import { ModePill } from './kit.js';
 import { renderBothModes } from './renderModes.js';
 import { nodeDownText } from './nodeDown.js';
 import { resolveSetting, SettingInput } from './SettingField.js';
 import { statusGroupLabels } from '../pages/runs/model.js';
+import { CONTEXT_ROWS } from '../pages/settings/ContextLimits.js';
+import { GUARD_SESSIONS } from '../pages/settings/guardLimitsModel.js';
 import { NOTIFY_LABELS, notifyLabel } from '../pages/settings/NotificationsSettings.js';
+import { CADENCE_PRESETS } from '../pages/settings/SettingsGroups.js';
 import {
   ExpertOnly,
   OnDemand,
   PLAIN_ON_LIMIT,
   PLAIN_SETTINGS,
   PLAIN_TERMS,
+  plainCatalogText,
   plainSetting,
   plainTerm,
   usePlain,
@@ -139,6 +144,56 @@ describe('texts of the settings simple mode shows (VM-2975)', () => {
       for (const text of [plain.label, plain.description, ...hints]) expect(text, path).not.toMatch(OLD);
       expect(plainSetting(path, meta, 'expert')).toBe(meta);
     }
+  });
+
+  it('every other setting too, as the search and a link show it (VM-3035)', () => {
+    const text = (path: string) => {
+      const m = plainSetting(path, settingsIndex().find((e) => e.path === path)!.meta, 'simple');
+      return `${m.label}: ${m.description}`;
+    };
+    // What may stay: a dev server, Node.js, config keys, tests and the task form's "Test run" field.
+    const kept =
+      /dev server|Node and browsers|full test run|Test run in its form|[\w-]+(\.[\w-]+)+|vibem [\w -]+|<[^>]*>/g;
+    for (const { path, meta } of settingsIndex()) {
+      const plain = plainSetting(path, meta, 'simple');
+      const hints = plain.control.kind === 'select' ? Object.values(plain.control.hints ?? {}) : [];
+      for (const t of [plain.label, plain.description, ...hints]) {
+        expect(t.replace(kept, ''), path).not.toMatch(
+          /\b(dev|nodes?|(test|merge) (runs?|sessions?)|merge and test)\b|\((test|merge)[,)]/i,
+        );
+      }
+    }
+    expect(text('modes.dev.max_run_minutes')).toMatch(/^Run length \(Build runs\): Longest a Build run may take/);
+    expect(text('cycle.max_hours')).toContain('the Merge in and Check phases follow');
+    expect(text('resources.oom_retry')).toContain('A Build, Check or Merge in run killed');
+    expect(text('placement.test.require')).toMatch(/^Required machine labels \(Check runs\): Machine labels a machine/);
+    expect(text('preview.ports')).toContain('a dev server on 5173');
+    expect(text('resources.limits.pids')).toContain('Node and browsers abort');
+    expect(text('task_types.design.guards.api_calls')).toContain('(guards.run.dev.api_calls)');
+    const notes = Object.values(SETTING_SUBGROUPS).flatMap((g) => g.flatMap((x) => (x.note ? [x.note] : [])));
+    expect(notes.map(plainCatalogText).join(' ')).toContain('how strictly Build and Check runs check work');
+    expect(notes.map(plainCatalogText).join(' ')).not.toMatch(/\b(dev|nodes?|test runs?)\b/i);
+    expect(plainCatalogText('Secret scan before merges; run the tests; a test machine')).toBe(
+      'Secret scan before merges; run the tests; a test machine',
+    );
+  });
+
+  it('the Advanced view a link opens: group notes, presets, names of choices and of an unset value (VM-3049)', () => {
+    const texts = [
+      ...SETTING_GROUPS.map((g) => g.description),
+      ...CADENCE_PRESETS.map((p) => p.hint),
+      ...[...CONTEXT_ROWS, ...GUARD_SESSIONS].map((r) => r.label),
+    ].map(plainCatalogText);
+    for (const { path, meta } of settingsIndex()) {
+      const { control, nullLabel } = plainSetting(path, meta, 'simple');
+      if (nullLabel) texts.push(nullLabel);
+      if (control.kind === 'select' || control.kind === 'chips') texts.push(...Object.values(control.labels ?? {}));
+    }
+    for (const t of texts) expect(t).not.toMatch(/\b(dev|nodes?|(test|merge) (runs?|pass(es)?))\b/i);
+    expect(texts).toContain('direct mode: a Build phase of at most 4 h');
+    expect(texts).toContain('Machine settings');
+    expect(displayValue('resources.limits.cpus', null, 'simple')).toBe('machine max (auto)');
+    expect(displayValue('resources.limits.cpus', null)).toBe('node max (auto)');
   });
 
   it('name existing settings and choices only', () => {

@@ -163,7 +163,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const needs = useNeedsMeCount();
   const counts: NavCounts = { inbox, needs };
   const live = useLiveState();
-  const title = titleOf(pathname);
+  const uiMode = useUiMode();
+  const title = titleOf(pathname, uiMode);
   // A deploy since this page loaded (task VM-343): reload by itself, or the banner while the owner is mid-edit.
   const update = useBuildWatch(useQueryClient(), live);
   // Notification taps route inside the running app (task VM-935): the inbox opens the card in its group.
@@ -171,7 +172,6 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => listenForWorkerNavigation((url) => void navigate(url)), [navigate]);
 
   const [pageTitle, setPageTitle] = useState<string | null>(null);
-  const uiMode = useUiMode();
 
   // The command palette (task 72) lives here, outside the top bar: the bar switches between its desktop and phone
   // forms when the phone frame starts or ends (a resize, a rotation, a full-page capture), and an open palette

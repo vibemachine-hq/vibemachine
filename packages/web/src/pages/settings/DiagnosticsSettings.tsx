@@ -15,7 +15,7 @@ import { Button } from '../controls.js';
 import { CheckAction, CheckActionDialog, checkAgain, DOCTOR_KEY, type DialogAction } from './CheckAction.js';
 import { DiagnoseButton } from './DiagnoseButton.js';
 import { CodeText } from '../../ui/CodeText.js';
-import { ExpertOnly } from '../../ui/simple.js';
+import { ExpertOnly, useCatalogText } from '../../ui/simple.js';
 import { DatabaseCard } from './DatabaseCard.js';
 import { DatabaseMaintenanceCard } from './DatabaseMaintenanceCard.js';
 import { GitProxyCard } from './GitProxyCard.js';
@@ -174,6 +174,7 @@ export function DiagnosticsSettings() {
 }
 
 function SelfTestReport() {
+  const words = useCatalogText();
   const q = useDoctor();
   const run = useRunDoctor();
   if (q.error) return <QueryLoadError what="the self-test" q={q} />;
@@ -200,7 +201,9 @@ function SelfTestReport() {
               </>
             ) : (
               <p className="max-w-[72ch] text-[13px] text-tx2">
-                No self-test yet. It runs daily and after each upgrade; run it now to check the master and every node.
+                {words(
+                  'No self-test yet. It runs daily and after each upgrade; run it now to check the master and every node.',
+                )}
               </p>
             )}
           </div>
@@ -245,6 +248,7 @@ export function NodeChecksCard({
   /** A check the page already shows elsewhere (the lost connection in the node's banner, VM-2786). */
   hide?: string | undefined;
 }) {
+  const words = useCatalogText();
   const q = useDoctor();
   const run = useRunDoctor();
   const report = q.data?.report;
@@ -269,9 +273,9 @@ export function NodeChecksCard({
       ) : (
         <Note>
           {all.length
-            ? 'The other checks need the node to be connected.'
+            ? words('The other checks need the node to be connected.')
             : report
-              ? 'The last self-test has no checks for this node yet.'
+              ? words('The last self-test has no checks for this node yet.')
               : 'No self-test yet.'}
         </Note>
       )}

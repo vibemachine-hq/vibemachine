@@ -23,6 +23,19 @@ describe('the project header names the most important fact (VM-2756)', () => {
     const cannot = { reason: 'no nodes have joined this master', since: '2026-12-23T00:00:00Z' };
     const blocked = projectHeadline({ ...base, entry: entry({ state: 'waiting', cannot_start: cannot }) });
     expect(blocked).toMatchObject({ kind: 'blocked', tone: 'red', action: { label: 'Open Nodes', to: '/nodes' } });
+    const simple = (over: Partial<Entry>) =>
+      projectHeadline({ ...base, items: [], limited: null, running: null, mode: 'simple', entry: entry(over) });
+    expect(simple({ state: 'waiting', cannot_start: cannot })).toMatchObject({
+      text: 'Runs cannot start: No machine has joined yet: add a machine so runs have somewhere to run.',
+      action: { label: 'Open Machines', to: '/nodes' },
+    });
+    const raw = { ...cannot, reason: 'no node can take the run: pi: unreachable' };
+    expect(simple({ state: 'waiting', cannot_start: raw }).text).toBe(
+      'Runs cannot start: No machine can take the run: pi is offline.',
+    );
+    expect(simple({ state: 'ready', reason: 'dev run starts on the next pass' }).text).toMatch(
+      /^Next: Build run starts/,
+    );
     expect(projectHeadline(base)).toEqual({ kind: 'node', tone: 'red', text: node.text });
     expect(projectHeadline({ ...base, items: [] })).toEqual({ kind: 'limited', tone: 'red', text: base.limited });
     expect(projectHeadline({ ...base, items: [], limited: null })).toEqual({

@@ -8,6 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { joinMaster, NodeAgent, nodeHello, ProbeClient, type ProbeRunFn } from '@vibem/node';
 import type {
+  JobAccepted,
+  Job,
+  JobLogLine,
   DiagnosticsInspectResult,
   DoctorState,
   FixPlanResult,
@@ -292,6 +295,66 @@ describe('diagnose with controller (task VM-30)', () => {
     const rejected = await api('POST', '/diagnostics/fix', alone, ctl, itemId);
     expect([rejected.status, rejected.body.error?.code]).toEqual([403, 'confirmation_rejected']);
     expect(ran).toEqual([]);
+  });
+
+  it('wait: false runs an inspection and a plan as jobs whose logs have the output while they run (VM-3036)', async () => {
+    const release: Record<string, () => void> = {};
+    await connectProbe((command, _t, onOutput) => {
+      const text = 'argv' in command ? command.argv.join(' ') : command.script;
+      // Cut inside a line, and the last line without its end.
+      onOutput('stdout', `${text}: fir`);
+      onOutput('stdout', 'st\nsecond');
+      return new Promise((resolve) => {
+        release[text] = () => resolve(result('', text.startsWith('false') ? 4 : 0));
+      });
+    });
+    const logOf = async (id: string) =>
+      (await api<{ items: JobLogLine[] }>('GET', `/jobs/${id}/logs`)).body.items.map((l) => l.line);
+    const jobOf = async (id: string) => (await api<Job>('GET', `/jobs/${id}`)).body;
+
+    // Refusals still come as the answer, without a job.
+    const changing = { node: 'gpu-box', command: { script: 'reboot' }, wait: false };
+    expect((await api('POST', '/diagnostics/inspect', changing)).body.error?.details?.reason).toBe('not_inspection');
+
+    const inspect = { node: 'gpu-box', command: { script: 'uptime' }, wait: false };
+    const started = await api<JobAccepted>('POST', '/diagnostics/inspect', inspect);
+    expect(started.body.job).toMatchObject({ kind: 'machine.inspect', status: 'running', node_id: node.id });
+    const id = started.body.job_id;
+    await until(async () => (await logOf(id)).includes('out| uptime: first'));
+    expect((await jobOf(id)).status).toBe('running');
+    release['uptime']!();
+    await until(async () => (await jobOf(id)).status === 'succeeded');
+    const lines = await logOf(id);
+    expect(lines).toEqual(expect.arrayContaining(['$ uptime', 'out| second', 'exit 0']));
+    const audited = mdb.repos.events.list({ type: 'probe.exec', limit: 1 })[0]!;
+    expect(audited.data).toMatchObject({ command: 'sh -c "uptime"', job_id: id });
+
+    const step = (script: string) => ({ title: `do ${script}`, command: { script } });
+    const plan = { node: 'gpu-box', reason: 'r', rerun_doctor: false, wait: false };
+    const failing = { ...plan, steps: [step('true a'), step('false b'), step('true c')] };
+    const fix = (await api<JobAccepted>('POST', '/diagnostics/fix', failing)).body.job_id;
+    await until(() => !!release['true a']);
+    release['true a']!();
+    await until(() => !!release['false b']);
+    expect(await logOf(fix)).toEqual(expect.arrayContaining(['Step 1/3: do true a', 'out| true a: first', 'exit 0']));
+    release['false b']!();
+    await until(async () => (await jobOf(fix)).status === 'failed');
+    expect(await jobOf(fix)).toMatchObject({
+      kind: 'machine.fix',
+      error: 'step 2 "do false b": exit 4',
+      result: { ok: false, exit_code: 4, steps: [{ status: 'ok' }, { status: 'failed' }, { status: 'skipped' }] },
+    });
+    expect(await logOf(fix)).toContain('Step 3/3: do true c (not run)');
+    expect(release['true c']).toBeUndefined();
+
+    // Cancelled: the running step ends, no further one starts.
+    const two = (await api<JobAccepted>('POST', '/diagnostics/fix', { ...plan, steps: [step('d'), step('e')] })).body;
+    await until(() => !!release['d']);
+    expect((await api('POST', `/jobs/${two.job_id}/cancel`, {})).status).toBe(200);
+    release['d']!();
+    await until(async () => (await jobOf(two.job_id)).status === 'cancelled');
+    expect(release['e']).toBeUndefined();
+    expect((await api<{ items: Probe[] }>('GET', '/probes')).body.items[0]!.sessions).toEqual([]);
   });
 
   it('without a probe on the machine inspect and fix say how to get one', async () => {

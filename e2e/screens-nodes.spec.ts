@@ -1234,21 +1234,41 @@ test('nodes: node detail tabs, resource history, devices and logs', { tag: '@smo
     async () => {
       const node = (await api<{ items: { id: string; name: string }[] }>(page, '/nodes')).items[0]!;
       // The seeded node has no agent: the machine's answer is a stand-in, the page and the question are real.
+      const at = new Date().toISOString();
+      const job = {
+        id: '01JQ0000000000000000000001',
+        version: 1,
+        kind: 'machine.inspect',
+        scope: 'node',
+        project_id: null,
+        node_id: node.id,
+        runs_on: 'master',
+        status: 'succeeded',
+        progress: { percent: 100, message: '' },
+        params: {},
+        result: {},
+        error: null,
+        attempts: 1,
+        max_attempts: 1,
+        next_attempt_at: null,
+        key: null,
+        cancel_requested: false,
+        created_by: 'owner',
+        created_at: at,
+        updated_at: at,
+        started_at: at,
+        ended_at: at,
+      };
       const sent: unknown[] = [];
       await page.route('**/api/v1/diagnostics/inspect', async (r) => {
         sent.push(r.request().postDataJSON());
-        const result = {
-          ok: true,
-          exit_code: 0,
-          signal: null,
-          timed_out: false,
-          stdout: ' 09:30:00 up 3 days,  2:11\n',
-          stderr: '',
-          truncated: false,
-          error: null,
-        };
-        const via = { via: 'node', probe_id: null, probe_name: null, node_id: node.id, node_name: node.name };
-        await r.fulfill({ json: { ...via, result } });
+        await r.fulfill({ json: { job_id: job.id, job } });
+      });
+      await page.route(`**/api/v1/jobs/${job.id}`, (r) => r.fulfill({ json: job }));
+      await page.route(`**/api/v1/jobs/${job.id}/logs**`, (r) => {
+        const lines = ['$ uptime', 'out|  09:30:00 up 3 days,  2:11', 'exit 0'];
+        const items = lines.map((line, i) => ({ seq: i + 1, at: job.created_at, attempt: 1, line }));
+        return r.fulfill({ json: { items, next_cursor: null } });
       });
       const viewport = page.viewportSize()!;
       for (const width of [1280, 390]) {
@@ -1273,7 +1293,7 @@ test('nodes: node detail tabs, resource history, devices and logs', { tag: '@smo
         await check(page, w, info, `node-console-${width}`);
       }
       await page.setViewportSize(viewport);
-      const body = { node: node.id, via: 'node', command: { script: 'uptime' } };
+      const body = { node: node.id, via: 'node', command: { script: 'uptime' }, wait: false };
       expect(sent).toEqual([body, body]);
     },
   );

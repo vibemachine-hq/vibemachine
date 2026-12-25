@@ -352,12 +352,12 @@ const listOptions = {
   },
   urgency: { type: 'string', multiple: true, value: '<urgency,…>', description: 'low|normal|urgent (a,b)' },
   project: { ...projectOpt, value: '<slug|global>', description: 'only this project, or global (default all)' },
-  group: { type: 'string', value: '<group>', description: 'only the questions of this group (VM-927)' },
+  group: { type: 'string', value: '<group>', description: 'only the questions of this group' },
   cause: {
     type: 'string',
     multiple: true,
     value: '<cause,…>',
-    description: 'run requests of this cause: missing_right|platform|decision|config|other (a,b; VM-888)',
+    description: 'run requests of this cause: missing_right|platform|decision|config|other (a,b)',
   },
 } as const;
 
@@ -502,7 +502,7 @@ export const inboxCommands: Command[] = [
   {
     path: ['inbox', 'ack'],
     summary:
-      '"Got it" on system health items (task VM-447): resolved as acknowledged; each check stays quiet until it ' +
+      '"Got it" on system health items: resolved as acknowledged; each check stays quiet until it ' +
       'recovers (at most 24 h)',
     args: [{ name: 'id', required: true, rest: true }],
     write: 'unversioned',
@@ -515,7 +515,7 @@ export const inboxCommands: Command[] = [
   {
     path: ['inbox', 'bulk'],
     summary:
-      'one action on many items (VM-933): ack (assumptions, health, digests, updates), accept (the recommended, else ' +
+      'one action on many items: ack (assumptions, health, digests, updates), accept (the recommended, else ' +
       'default option of questions/decisions/assumptions), resolve (gated approvals and owner checks only with ' +
       '--reason), discuss (together, one message per controller). Items by id or by --type/--project/--group/--stale; ' +
       'per-item results; gated approvals and owner checks are never approved in bulk',
@@ -527,7 +527,7 @@ export const inboxCommands: Command[] = [
       type: listOptions.type,
       project: listOptions.project,
       group: listOptions.group,
-      stale: { type: 'boolean', description: 'only items marked stale (VM-934)' },
+      stale: { type: 'boolean', description: 'only items marked stale' },
       reason: {
         type: 'string',
         short: 'm',
@@ -596,7 +596,7 @@ export const inboxCommands: Command[] = [
   {
     path: ['inbox', 'clear-stale'],
     summary:
-      'resolve every open stale item (tasks done or cancelled, the asking run ended, answered elsewhere; VM-934) with ' +
+      'resolve every open stale item (tasks done or cancelled, the asking run ended, answered elsewhere) with ' +
       'a note',
     options: { project: { ...projectOpt, value: '<slug|global>', description: 'only this project (default all)' } },
     write: 'unversioned',
@@ -655,7 +655,7 @@ export const inboxCommands: Command[] = [
   {
     path: ['inbox', 'wait'],
     summary:
-      'wait until the given items, or every question of --group, are answered (VM-927): exit 0 = all answered ' +
+      'wait until the given items, or every question of --group, are answered: exit 0 = all answered ' +
       '(also by auto-resolve), 1 = still open at the timeout',
     args: [{ name: 'id', rest: true }],
     options: {
@@ -679,11 +679,11 @@ export const inboxCommands: Command[] = [
     options: {
       ...createOptions,
       default: { type: 'string', value: '<key>', description: 'default option (assumed until answered)' },
-      recommend: { type: 'string', value: '<key>', description: 'the option you recommend (VM-927)' },
+      recommend: { type: 'string', value: '<key>', description: 'the option you recommend' },
       group: {
         type: 'string',
         value: '<group>',
-        description: 'question group: related questions share it, e.g. VM-823-ai-setup (VM-927)',
+        description: 'question group: related questions share it, e.g. APP-12-ai-setup',
       },
       'auto-resolve': {
         type: 'string',
@@ -715,7 +715,7 @@ export const inboxCommands: Command[] = [
     path: ['followup'],
     summary:
       'file a deferred follow-up: a backlog task that fires when a task merges, is deployed or an item is answered ' +
-      '(task VM-887) — not a controller request',
+      '— not a controller request',
     args: [{ name: 'what', required: true }],
     options: {
       project: projectOpt,
@@ -762,7 +762,7 @@ export const inboxCommands: Command[] = [
   },
   {
     path: ['followup', 'ls'],
-    summary: "the project's deferred follow-ups: what waits for what, and what fired (task VM-2827)",
+    summary: "the project's deferred follow-ups: what waits for what, and what fired",
     list: true,
     options: {
       project: projectOpt,
@@ -783,8 +783,7 @@ export const inboxCommands: Command[] = [
   },
   {
     path: ['notice'],
-    summary:
-      'post a heads-up or information nobody has to answer (no controller turn, no push; task VM-882) — not a question',
+    summary: 'post a heads-up or information nobody has to answer (no controller turn, no push) — not a question',
     args: [{ name: 'text', required: true }],
     options: {
       project: projectOpt,

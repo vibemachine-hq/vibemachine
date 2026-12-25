@@ -5,7 +5,7 @@
  * every 2 s (step progress has no event of its own); pipeline events refresh the rest.
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Pipeline, PipelineRun, PipelineRunDetail, PipelineRunStep } from '@vibem/shared';
+import type { Pipeline, PipelineRun, PipelineRunDetail, PipelineRunStep, Project } from '@vibem/shared';
 import { ArrowLeft, ChevronDown, ChevronRight, RotateCcw, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -14,9 +14,10 @@ import { ago, fullTime } from '../../ui/format.js';
 import { ENTITY_HIT, EntityLink, type EntityRef } from '../../ui/EntityLink.js';
 import { Pill, EmptyState, ErrorLine, Note, QueryRefreshError, QueryLoadError } from '../../ui/kit.js';
 import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../../ui/LoadOlder.js';
-import { useProjectMap } from '../../ui/projects.js';
+import { useProjectMap, useTrash } from '../../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
+import { inTrash } from '../ProjectTrash.js';
 import { usePickers } from './PipelineEditor.js';
 import {
   defaultRerunStep,
@@ -43,7 +44,16 @@ export function RunStatus({ status }: { status: string }) {
   return <Pill tone={runStatusTone(status)}>{statusLabel(status)}</Pill>;
 }
 
-export function PipelineRunsList({ pipeline, base }: { pipeline: Pipeline; base: string }) {
+export function PipelineRunsList({
+  pipeline,
+  base,
+  trashed = false,
+}: {
+  pipeline: Pipeline;
+  base: string;
+  /** Its project is in the trash: nothing starts it. */
+  trashed?: boolean;
+}) {
   const q = useInfiniteQuery({
     queryKey: runsKey(pipeline.id),
     initialPageParam: undefined as string | undefined,
@@ -67,7 +77,9 @@ export function PipelineRunsList({ pipeline, base }: { pipeline: Pipeline; base:
     return (
       <>
         {failed}
-        <EmptyState title="No runs yet">Press Run, or wait for a trigger.</EmptyState>
+        <EmptyState title="No runs yet">
+          {trashed ? 'Nothing starts it while the project is in the trash.' : 'Press Run, or wait for a trigger.'}
+        </EmptyState>
       </>
     );
   }
@@ -143,7 +155,18 @@ function StepDots({ steps }: { steps: PipelineRunStep[] }) {
   );
 }
 
-export function PipelineRunView({ base, name, runId }: { base: string; name: string; runId: string }) {
+export function PipelineRunView({
+  project = null,
+  base,
+  name,
+  runId,
+}: {
+  /** The project whose page this is; null on the global one. */
+  project?: Project | null;
+  base: string;
+  name: string;
+  runId: string;
+}) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const q = useQuery({
@@ -159,6 +182,10 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
       (await api.ops.getPipeline({ params: { id: name }, query: scope ? { project: scope } : {} })) as Pipeline,
     enabled: q.data !== undefined,
   });
+  // The trash is read-only (VM-3048): a run there is a record, but one that still runs can be cancelled
+  // (VM-3053). The global page has only the project's id.
+  const trash = useTrash(project === null && scope !== null);
+  const trashed = project ? inTrash(project) : (trash.data ?? []).some((p) => p.id === scope);
   const [rerunFrom, setRerunFrom] = useState<string | null>(null);
   const done = (r?: PipelineRun) => {
     void qc.invalidateQueries({ queryKey: ['pipelines', 'runs'] });
@@ -207,8 +234,8 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
   const run = q.data;
   if (!run) return <Note>Loading…</Note>;
   const active = isActiveRun(run);
-  const allowed = removed ? new Set<string>() : rerunnableSteps(run);
-  const firstFailed = removed ? null : defaultRerunStep(run);
+  const allowed = removed || trashed ? new Set<string>() : rerunnableSteps(run);
+  const firstFailed = removed || trashed ? null : defaultRerunStep(run);
   const rerunWhy = pipeline.data?.enabled === false ? PIPELINE_DISABLED : undefined;
   const main = run.steps.filter((s) => s.phase === 'main');
   const rollback = run.steps.filter((s) => s.phase === 'rollback');
@@ -262,7 +289,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
           </>
         ) : null}
         {/* In words too: a phone shows no tooltip on the greyed-out Rerun. */}
-        {!removed && !active && rerunWhy ? (
+        {!removed && !trashed && !active && rerunWhy ? (
           <>
             <dt className="text-tx3">Pipeline</dt>
             <dd className="min-w-0 break-words text-tx2">disabled: enable it to rerun</dd>
@@ -383,7 +410,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
           entities={entities}
         />
       ) : null}
-      {rerunFrom ? (
+      {rerunFrom && !trashed ? (
         <Dialog
           title={`Rerun from ${rerunFrom}?`}
           onClose={() => setRerunFrom(null)}

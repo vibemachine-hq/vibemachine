@@ -7,10 +7,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, Node, NodeAccountsWiped } from '@vibem/shared';
 import { useState } from 'react';
 import { useMe } from '../auth/AuthGate.js';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { plural } from '../ui/format.js';
 import { AccountLabel } from '../ui/accountColors.js';
 import { ErrorLine, Note } from '../ui/kit.js';
+import { useCatalogText, useErrorText } from '../ui/simple.js';
 import { Button, Dialog, INPUT } from './controls.js';
 
 /** The accounts with a login stored on the node; a key or token in the vault is not on it. */
@@ -48,6 +49,8 @@ export interface DeleteLoginsViewProps {
 }
 
 export function DeleteLoginsView(p: DeleteLoginsViewProps) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
   const { node, logins, result, blocked } = p;
   const names = (ids: readonly string[]) => ids.map(p.nameOf).join(', ');
   const some = (logins?.length ?? 0) > 0;
@@ -88,7 +91,7 @@ export function DeleteLoginsView(p: DeleteLoginsViewProps) {
           ) : null}
         </div>
       ) : p.loadError ? (
-        <ErrorLine className="break-words">{errorMessage(p.loadError)}</ErrorLine>
+        <ErrorLine className="break-words">{errorText(p.loadError)}</ErrorLine>
       ) : !logins ? (
         <Note>Loading…</Note>
       ) : !some ? (
@@ -104,8 +107,9 @@ export function DeleteLoginsView(p: DeleteLoginsViewProps) {
             ))}
           </ul>
           <p>
-            Runs on this node can no longer use {logins.length === 1 ? 'this account' : 'these accounts'} until you log
-            in again. Logins on other nodes and keys in the vault stay.
+            {words(
+              `Runs on this node can no longer use ${logins.length === 1 ? 'this account' : 'these accounts'} until you log in again. Logins on other nodes and keys in the vault stay.`,
+            )}
           </p>
           {blocked ? (
             <p role="status" className="break-words text-yellow">
@@ -120,13 +124,13 @@ export function DeleteLoginsView(p: DeleteLoginsViewProps) {
                 value={p.typed}
                 onChange={(e) => p.onTyped(e.target.value)}
                 data-discard-ok
-                aria-label="Node name to confirm deleting its logins"
+                aria-label={words('Node name to confirm deleting its logins')}
                 autoComplete="off"
                 className={`${INPUT} font-mono`}
               />
             </label>
           )}
-          {p.error ? <ErrorLine className="break-words">{errorMessage(p.error)}</ErrorLine> : null}
+          {p.error ? <ErrorLine className="break-words">{errorText(p.error)}</ErrorLine> : null}
         </div>
       )}
     </Dialog>

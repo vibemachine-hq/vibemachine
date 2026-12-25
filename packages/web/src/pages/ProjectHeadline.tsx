@@ -71,6 +71,7 @@ export function ProjectHeadline({
   const entry = scheduler?.projects.find((p) => p.project_id === project.id);
   const line = projectHeadline({
     slug: project.slug,
+    mode: simple ? 'simple' : 'expert',
     items,
     entry,
     limited,

@@ -12,6 +12,7 @@ import { ago } from '../../ui/format.js';
 import { Card, CardHeader } from '../../ui/kit.js';
 import { useNodeList } from '../NodesPage.js';
 import { Button } from '../controls.js';
+import { useCatalogText } from '../../ui/simple.js';
 import { HELD_UPDATES_KEY, heldFrom, installLabel, type HeldUpdate } from './model.js';
 import { latestError } from '../../lib/latestError.js';
 
@@ -26,14 +27,15 @@ export function useHeldUpdates() {
 }
 
 export function HeldUpdates({ items }: { items: readonly HeldUpdate[] }) {
+  const words = useCatalogText();
   const nodes = useNodeList();
   if (!items.length) return null;
   const checked = items.map((u) => u.checked_at).sort()[0]!;
   // Without the nodes nothing can be installed: the same reason for every row, said once.
   const unknown = nodes.isPending
-    ? 'Checking node connection…'
+    ? words('Checking node connection…')
     : nodes.isError || !nodes.data
-      ? 'Cannot check node connection. Reload this page before installing.'
+      ? words('Cannot check node connection. Reload this page before installing.')
       : null;
   return (
     <Card>
@@ -69,6 +71,7 @@ function HeldRow({
   /** Names of its nodes that are not connected. */
   unreachable: readonly string[];
 }) {
+  const words = useCatalogText();
   const qc = useQueryClient();
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['tools'] });
@@ -93,6 +96,8 @@ function HeldRow({
     mutationFn: () => api.ops.patchConfig({ body: { tools: { skip: { [u.tool]: u.latest } } } as never }),
     onSettled: refresh,
   });
+  // One node: its own name, never reworded.
+  const target = u.nodes.length === 1 ? installLabel(u) : words(installLabel(u));
   const busy = install.isPending || skip.isPending;
   const error = latestError(install, skip);
   const unavailable = unknown ?? (unreachable.map((name) => `${name} is unreachable`).join('; ') || null);
@@ -124,10 +129,10 @@ function HeldRow({
         <Button
           disabled={busy || !!unavailable}
           title={unavailable ?? undefined}
-          label={`${installLabel(u)}: ${u.tool} ${u.latest}`}
+          label={`${target}: ${u.tool} ${u.latest}`}
           onClick={() => install.mutate()}
         >
-          {installLabel(u)}
+          {target}
         </Button>
         <Button disabled={busy} onClick={() => skip.mutate()}>{`Skip ${u.latest}`}</Button>
       </div>

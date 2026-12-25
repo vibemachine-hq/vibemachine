@@ -108,7 +108,7 @@ export const artifactCommands: Command[] = [
         type: 'string',
         value: '<phase>',
         description:
-          'a before/after screenshot of UI work (VM-1777): before (merge target), after (your change), test (test run); ' +
+          'a before/after screenshot of UI work: before (merge target), after (your change), test (test run); ' +
           'names it ui-<phase>-<width>-<screen>.<ext> so the task page shows it beside its pair',
       },
       width: {
@@ -187,7 +187,7 @@ export const artifactCommands: Command[] = [
   },
   {
     path: ['artifact', 'preview'],
-    summary: 'record a link where the owner can try the change (a preview deploy) on the task page (VM-1777)',
+    summary: 'record a link where the owner can try the change (a preview deploy) on the task page',
     args: [{ name: 'url', required: true }],
     options: {
       run: { type: 'string', value: '<run-id>', description: 'the run (default $VIBEM_RUN_ID)' },
@@ -281,8 +281,7 @@ export const artifactCommands: Command[] = [
   },
   {
     path: ['task', 'files'],
-    summary:
-      "save a task's attached files into attachments/task-<KEY>/ (runs: the workspace; git-excluded there) — task VM-150",
+    summary: "save a task's attached files into attachments/task-<KEY>/ (runs: the workspace; git-excluded there)",
     args: [{ name: 'key', required: true }],
     options: {
       dir: { type: 'string', value: '<dir>', description: 'target directory (default attachments/task-<KEY>)' },

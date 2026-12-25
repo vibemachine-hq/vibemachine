@@ -162,14 +162,14 @@ doctorCommands.push(
       if (via && !(VIA as readonly string[]).includes(via)) {
         throw new UsageError(`--via must be one of ${VIA.join(', ')}`);
       }
-      const res: DiagnosticsInspectResult = await ctx.call('inspectMachine', {
+      const res = (await ctx.call('inspectMachine', {
         body: {
           ...targetOf(ctx),
           command: commandOf(ctx.args.command as string[]),
           ...(timeout ? { timeout_s: timeout } : {}),
           ...(via ? { via } : {}),
         },
-      });
+      })) as DiagnosticsInspectResult;
       ctx.print(res, () => [
         ...(res.via === 'node'
           ? [`(read-only through node ${res.node_name}: not root, the host's / is at /host, no network)`]
@@ -200,7 +200,7 @@ doctorCommands.push(
       if (!reason) throw new UsageError('--reason is required');
       const steps = ctx.strs('step').map(parseStep);
       if (!steps.length) throw new UsageError('give at least one --step "<title>=<command>"');
-      const res: FixPlanResult = await ctx.call('applyFix', {
+      const res = (await ctx.call('applyFix', {
         body: {
           ...targetOf(ctx),
           reason,
@@ -208,7 +208,7 @@ doctorCommands.push(
           ...(ctx.flag('no-doctor') ? { rerun_doctor: false } : {}),
           ...(ctx.flag('dry-run') ? { dry_run: true } : {}),
         },
-      });
+      })) as FixPlanResult;
       if (ctx.flag('dry-run')) {
         ctx.print(res, () => [
           `nothing ran; the plan would run as root through probe "${res.probe_name}"`,

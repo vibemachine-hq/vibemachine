@@ -96,6 +96,33 @@ describe('HostInspector (task VM-136)', () => {
     expect(ok).toMatchObject({ ok: true, exit_code: 0 });
   });
 
+  it('sends the output on while the command runs, and answers when a followed stream hangs (VM-3036)', async () => {
+    const { docker } = fakeDocker({ waitMs: 30 });
+    const got: string[] = [];
+    const out = (stream: string, lines: string[]) => got.push(...lines.map((l) => `${stream}: ${l}`));
+    let atStart = 0;
+    const live: HostInspectDocker = {
+      ...docker,
+      followSplit: async (_id, onData) => {
+        onData('stdout', Buffer.from('one\ntw'));
+        await vi.waitFor(() => expect(got).toEqual(['stdout: one']));
+        atStart = got.length;
+        onData('stdout', Buffer.from('o'));
+        onData('stderr', Buffer.from('oops\n'));
+      },
+    };
+    const r = await new HostInspector({ docker: live, image: 'img' }).run({ script: 'x' }, 10, out);
+    expect(atStart).toBe(1);
+    expect(got).toEqual(['stdout: one', 'stdout: two', 'stderr: oops']);
+    expect(r.stdout).toBe('out\n');
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const hung: HostInspectDocker = { ...fakeDocker().docker, followSplit: () => new Promise(() => undefined) };
+    const pending = new HostInspector({ docker: hung, image: 'img' }).run({ script: 'x' }, 10, out);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await pending).toMatchObject({ ok: true });
+  });
+
   it('kills a command past its limit and says so', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { docker, calls } = fakeDocker({ waitMs: 60_000 });

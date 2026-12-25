@@ -22,9 +22,10 @@ import {
 } from '@vibem/shared';
 import { CircleHelp, Pencil, Search } from 'lucide-react';
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { ApiError, api, errorMessage } from '../lib/api.js';
+import { ApiError, api } from '../lib/api.js';
 import { SettingsSubNav } from '../ui/ConfigEditor.js';
 import { Card, CardHeader, ErrorLine } from '../ui/kit.js';
+import { useCatalogText, useErrorText } from '../ui/simple.js';
 import { Button, Dialog, TagListEditor, Toggle } from './controls.js';
 import { NodeMountsPanel } from './NodeMountsPanel.js';
 import { STICKY_SAVE_BAR } from '../ui/phoneBars.js';
@@ -211,6 +212,8 @@ export function NodeSettingsCard({
   /** Which node actions the page header offers (the Cordon / drain row says where to find them). */
   actions?: { cordon: boolean; drain: boolean };
 }) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
   const qc = useQueryClient();
   const [query, setQuery] = useState('');
   const [params, setParams] = useLiveSearchParams();
@@ -297,9 +300,9 @@ export function NodeSettingsCard({
   const resetError = resetting ? errorAbout(sectionKeys(resetting)) : null;
   const conflict =
     patch.error instanceof ApiError && patch.error.code === 'version_conflict'
-      ? 'The node changed meanwhile — reloaded, try again.'
+      ? words('The node changed meanwhile — reloaded, try again.')
       : patch.error
-        ? errorMessage(patch.error)
+        ? errorText(patch.error)
         : null;
   return (
     <div className="flex min-w-0 gap-5 max-md:flex-col max-md:gap-3" data-testid="node-settings">
@@ -339,7 +342,9 @@ export function NodeSettingsCard({
           />
         </label>
         <p className="-mt-2 text-[12px] text-tx3">
-          A ceiling for this node’s runs: projects ask, the node caps. An empty field uses the default it shows.
+          {words(
+            'A ceiling for this node’s runs: projects ask, the node caps. An empty field uses the default it shows.',
+          )}
         </p>
         {conflict && !editing && changed.length === 0 ? (
           <ErrorLine className="text-[12px]">{conflict}</ErrorLine>
@@ -476,7 +481,7 @@ export function NodeSettingsCard({
               </li>
             ))}
           </ul>
-          {resetError ? <ErrorLine className="mt-2">{errorMessage(resetError)}</ErrorLine> : null}
+          {resetError ? <ErrorLine className="mt-2">{errorText(resetError)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -728,6 +733,7 @@ function SettingDialog({
   error: unknown;
   busy: boolean;
 }) {
+  const errorText = useErrorText();
   const current = n.effective_settings?.[m.key];
   const set = isSettingSet(n, m);
   const [text, setText] = useState(() => settingText(m, current));
@@ -814,7 +820,7 @@ function SettingDialog({
           {nodeSettingDefaultText(m)}. Applies to {m.applies}.
         </p>
         {problem ? <p className="text-[13px] text-red">{problem}</p> : null}
-        {!problem && error ? <ErrorLine className="text-[13px]">{errorMessage(error)}</ErrorLine> : null}
+        {!problem && error ? <ErrorLine className="text-[13px]">{errorText(error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

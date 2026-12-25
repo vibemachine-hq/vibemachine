@@ -6,9 +6,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Node, NodeDiskGcResult } from '@vibem/shared';
 import { useState, type FormEvent } from 'react';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { plural } from '../ui/format.js';
 import { ErrorLine } from '../ui/kit.js';
+import { plainTerm, useKitMode, useErrorText } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { Button, Dialog, INPUT } from './controls.js';
 
@@ -120,6 +121,7 @@ function ItemList({ result }: { result: NodeDiskGcResult }) {
 }
 
 function StillUsed({ usage, result: r }: { usage: DiskUsage | undefined; result: NodeDiskGcResult }) {
+  const node = plainTerm('node', useKitMode());
   const parts = stillUsed(usage, r);
   return (
     <div className="rounded-md border-l-[3px] border-yellow bg-s2 px-3 py-2" data-testid="free-disk-still-used">
@@ -139,7 +141,7 @@ function StillUsed({ usage, result: r }: { usage: DiskUsage | undefined; result:
         </dl>
       ) : null}
       <p className="mt-1.5 text-[12px]">
-        To free more, archive finished projects, or give the node a larger disk budget.
+        To free more, archive finished projects, or give the {node} a larger disk budget.
       </p>
     </div>
   );
@@ -164,6 +166,8 @@ export interface FreeDiskViewProps {
 
 /** The dialog in one of its states: measuring, refused, nothing to delete, the list, deleting, done. */
 export function FreeDiskView(p: FreeDiskViewProps) {
+  const errorText = useErrorText();
+  const node = plainTerm('node', useKitMode());
   const { plan, result } = p;
   const count = plan?.items.length ?? 0;
   // How much of the Nix store is unused is known only while collecting: a dry run does not list it.
@@ -205,14 +209,14 @@ export function FreeDiskView(p: FreeDiskViewProps) {
                 failed ? `, ${failed} failed` : ''
               }.`}
             </p>
-            <p>{`VibeMachine used ${size(result.before_mb)} on this node, now ${size(result.after_mb)}.`}</p>
+            <p>{`VibeMachine used ${size(result.before_mb)} on this ${node}, now ${size(result.after_mb)}.`}</p>
             {result.over_target ? <StillUsed usage={p.usage} result={result} /> : null}
             <ItemList result={result} />
           </>
         ) : p.planError ? (
           <div className="flex flex-wrap items-center gap-3">
             <ErrorLine className="min-w-0 [overflow-wrap:anywhere]">
-              {`Could not list what can go: ${errorMessage(p.planError)}`}
+              {`Could not list what can go: ${errorText(p.planError)}`}
             </ErrorLine>
             <Button onClick={p.onRetry}>Retry</Button>
           </div>
@@ -224,18 +228,18 @@ export function FreeDiskView(p: FreeDiskViewProps) {
           <>
             {count > 0 ? (
               <p className="text-tx">
-                {`VibeMachine uses ${size(plan.before_mb)} on this node. Deleting the items below leaves about ${size(plan.after_mb)}.`}
+                {`VibeMachine uses ${size(plan.before_mb)} on this ${node}. Deleting the items below leaves about ${size(plan.after_mb)}.`}
               </p>
             ) : plan.over_target ? (
-              <p className="text-tx">{`VibeMachine uses ${size(plan.before_mb)} on this node, and nothing of it can be deleted.`}</p>
+              <p className="text-tx">{`VibeMachine uses ${size(plan.before_mb)} on this ${node}, and nothing of it can be deleted.`}</p>
             ) : (
               <p className="text-tx">
-                {`Nothing needs to go: VibeMachine uses ${size(plan.before_mb)} on this node, within its target of ${size(plan.target_mb)}.`}
+                {`Nothing needs to go: VibeMachine uses ${size(plan.before_mb)} on this ${node}, within its target of ${size(plan.target_mb)}.`}
               </p>
             )}
             {p.deleting ? <p role="status">Deleting… It goes on when you close this window.</p> : null}
             {p.deleteError ? (
-              <ErrorLine className="[overflow-wrap:anywhere]">{errorMessage(p.deleteError)}</ErrorLine>
+              <ErrorLine className="[overflow-wrap:anywhere]">{errorText(p.deleteError)}</ErrorLine>
             ) : null}
             {!p.deleting && plan.target_mb > 0 && !plan.over_target ? (
               <div>

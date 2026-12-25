@@ -2,13 +2,15 @@
  * The no-ready-node state of actions that need a node (VM-401): Workbench Terminal, Browser and Files, Claude "Log in
  * here". They say so up front with the one next action and keep their Open/Start disabled, instead of failing only
  * after the click (DESIGN.md §6). The action depends on the node list (VM-619): with no node joined it is Add node;
- * with nodes that are down it names them (state, last heartbeat) and links to each.
+ * with nodes that are down it names them (state, last heartbeat) and links to each. In simple mode the callers' lines
+ * and the actions say machine (VM-3050).
  */
 import type { Node } from '@vibem/shared';
 import { Server } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ago } from '../ui/format.js';
+import { addNodeLabel, openNodeLabel, reasonWords } from '../ui/runRefusal.js';
+import { useKitMode } from '../ui/simple.js';
 import { useNodeList } from './NodesPage.js';
 
 /** Whether a node is ready: null while the node list loads (actions stay enabled then — no flash of the notice). */
@@ -40,7 +42,8 @@ export function noReadyNodeAction(
 }
 
 /** `plain`: only the lines, for inside another box (the empty Browser, VM-2769); nodes that are down speak for themselves. */
-export function NoReadyNode({ children, plain = false }: { children: ReactNode; plain?: boolean }) {
+export function NoReadyNode({ children, plain = false }: { children: string; plain?: boolean }) {
+  const mode = useKitMode();
   const nodes = useNodeList();
   const action = noReadyNodeAction(nodes.data);
   if (plain) {
@@ -48,9 +51,9 @@ export function NoReadyNode({ children, plain = false }: { children: ReactNode; 
       <div data-testid="no-ready-node">
         {action.kind === 'add' ? (
           <p>
-            {children}{' '}
+            {reasonWords(children, mode)}{' '}
             <Link to="/nodes" className="text-blue hover:underline">
-              Add node
+              {addNodeLabel(mode)}
             </Link>
           </p>
         ) : (
@@ -67,12 +70,12 @@ export function NoReadyNode({ children, plain = false }: { children: ReactNode; 
       <Server size={14} className="mt-0.5 shrink-0 text-tx3" aria-hidden="true" />
       <div className="min-w-0">
         <p>
-          {children}
+          {reasonWords(children, mode)}
           {action.kind === 'add' ? (
             <>
               {' '}
               <Link to="/nodes" className="text-blue hover:underline">
-                Add node
+                {addNodeLabel(mode)}
               </Link>
             </>
           ) : null}
@@ -84,27 +87,29 @@ export function NoReadyNode({ children, plain = false }: { children: ReactNode; 
 }
 
 /** The same in one line, for a dialog (VM-2818): the one node that is down, the list of several, or Add node. */
-export function NoReadyNodeLine({ children }: { children: ReactNode }) {
+export function NoReadyNodeLine({ children }: { children: string }) {
+  const mode = useKitMode();
   const action = noReadyNodeAction(useNodeList().data);
   const one = action.kind === 'open' && action.nodes.length === 1 ? action.nodes[0]! : null;
   return (
     <p data-testid="no-ready-node" className="text-[12px] text-tx2" title={one?.text}>
-      {children}{' '}
+      {reasonWords(children, mode)}{' '}
       <Link to={one ? `/nodes/${one.id}` : '/nodes'} className="whitespace-nowrap text-blue hover:underline">
-        {one ? 'Open node' : action.kind === 'open' ? 'Open nodes' : 'Add node'}
+        {one ? openNodeLabel(mode) : action.kind === 'open' ? `${openNodeLabel(mode)}s` : addNodeLabel(mode)}
       </Link>
     </p>
   );
 }
 
 function DownNodes({ nodes }: { nodes: readonly DownNode[] }) {
+  const mode = useKitMode();
   return (
     <>
       {nodes.map((n) => (
         <p key={n.id} className="mt-0.5 break-words">
           {`${n.text} — `}
           <Link to={`/nodes/${n.id}`} className="whitespace-nowrap text-blue hover:underline">
-            Open node
+            {openNodeLabel(mode)}
           </Link>
         </p>
       ))}

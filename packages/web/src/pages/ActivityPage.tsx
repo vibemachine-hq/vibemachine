@@ -470,6 +470,22 @@ export const SIMPLE_HIDDEN_DOMAINS = [
   'preferences',
 ] as const;
 
+/**
+ * Phones, stacked rows: a summary with a link in it keeps 44 px from the link lines above and below, so that no touch
+ * area covers the text of another link (VM-3043). Not when its only link is the task key it starts with: that one stands
+ * at the left, the project above it and the link at the end of the row farther right.
+ */
+const SUMMARY_ABOVE = 'max-md:@max-[560px]:has-[a]:mt-[22px]';
+const SUMMARY_BELOW = 'max-md:@max-[560px]:has-[a]:mb-[22px]';
+
+/** Whether the only thing a summary can link is the task key it starts with. */
+export function linksOnlyFirstKey(summary: string): boolean {
+  const rest = /^[A-Z][A-Z0-9]*-\d+\b([^]*)$/.exec(summary)?.[1];
+  return (
+    rest !== undefined && !/\b[A-Z][A-Z0-9]*-\d+\b/.test(rest) && splitIds(rest).every((p) => typeof p === 'string')
+  );
+}
+
 export function ActivityRow({
   ev,
   project,
@@ -498,6 +514,10 @@ export function ActivityRow({
   const actor = actorEntity(ev.actor, project, ev.actor === `run:${ev.run_id}` ? runMode(ev.data) : undefined);
   const actorExists = actor?.kind !== 'node' || !nodes || nodes.has(actor.id);
   const actorShown = !simple && namesActor(ev.actor);
+  const summary = readableSummary(ev.summary);
+  const keyFirst = linksOnlyFirstKey(summary);
+  const above = showProject && project !== undefined && !keyFirst;
+  const below = (link !== null && !keyFirst) || (actorShown && actor !== null);
   // One row from a 560 px container (VM-2748: the Dashboard's column has about 600 px). Below 768 px the type is only
   // the square's tooltip there, so the text keeps the room; narrower than 560 px the parts stack;
   // phones pad the rows so that the 44 px of the link at the end and of the next row's project do not overlap (VM-3009).
@@ -555,10 +575,10 @@ export function ActivityRow({
         ) : null}
       </div>
       <p
-        className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap"
+        className={`min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap ${above ? SUMMARY_ABOVE : ''} ${below ? SUMMARY_BELOW : ''}`}
         style={danger ? { color: toneVar('red') } : undefined}
       >
-        <SummaryText text={readableSummary(ev.summary)} entities={entities} />
+        <SummaryText text={summary} entities={entities} />
       </p>
       {actorShown || link ? (
         <div className="flex min-w-0 items-center gap-3 text-[12px] @min-[560px]:shrink-0 @min-[560px]:justify-end">
@@ -573,7 +593,10 @@ export function ActivityRow({
             </EntityLink>
           ) : null}
           {link ? (
-            <RowLink to={link.href} className="shrink-0 font-semibold text-blue hover:underline">
+            <RowLink
+              to={link.href}
+              className="ml-auto shrink-0 font-semibold text-blue hover:underline @min-[560px]:ml-0"
+            >
               {link.label} →
             </RowLink>
           ) : null}

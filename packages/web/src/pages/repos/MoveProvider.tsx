@@ -103,10 +103,12 @@ function MoveProviderDialog({ project, onClose }: { project: Project; onClose: (
   const result = check.data && check.variables === to ? check.data : null;
   const busy = check.isPending || move.isPending || connect.isPending;
   const movable = result !== null && movesSomething(result);
+  const own = to !== '' && to === project.git_provider;
+  const act = own ? ['Connect repos', 'Connecting…'] : ['Move project', 'Moving…'];
   const error = move.error ?? connect.error ?? (check.variables === to ? check.error : null) ?? providers.error;
   return (
     <Dialog
-      title={`Move ${project.name} to another provider`}
+      title={own ? `Connect the repos of ${project.name}` : `Move ${project.name} to another provider`}
       size="wide"
       onClose={onClose}
       actions={
@@ -125,7 +127,7 @@ function MoveProviderDialog({ project, onClose }: { project: Project; onClose: (
           </Button>
           {movable ? (
             <Button kind="primary" disabled={busy} onClick={() => move.mutate(to)}>
-              {move.isPending ? 'Moving…' : 'Move project'}
+              {move.isPending ? act[1] : act[0]}
             </Button>
           ) : null}
         </>
@@ -177,6 +179,9 @@ export function MoveProviderView({
   onConnect: (repo: ProjectGitProviderMoveRepo) => void;
 }) {
   const others = targets?.some((g) => g.name !== current) ?? false;
+  // Its own provider (VM-3044): nothing is moved, so none of the steps by hand apply.
+  const own = targets?.find((g) => g.name === to && g.name === current);
+  const target = targets?.find((g) => g.name === result?.to);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {targets && !others ? (
@@ -189,7 +194,7 @@ export function MoveProviderView({
       ) : null}
       {targets?.length ? (
         <label className="flex flex-col gap-1 text-[12px]">
-          New provider
+          {own ? 'Provider' : 'New provider'}
           <select className={INPUT} value={to} disabled={busy} onChange={(e) => onPick(e.target.value)}>
             {targets.map((g) => (
               <option key={g.name} value={g.name}>
@@ -199,21 +204,39 @@ export function MoveProviderView({
           </select>
         </label>
       ) : null}
-      <div>
-        <p className="font-semibold text-tx">Do this by hand first, for each repo</p>
-        <ol className="mt-1 flex list-decimal flex-col gap-1 pl-5">
-          <li>Create an empty repo on the new provider.</li>
-          <li>
-            {'Push the whole history there: '}
-            <code className="font-mono text-[12px] [overflow-wrap:anywhere]">{'git clone --mirror <old address>'}</code>
-            {', then in it '}
-            <code className="font-mono text-[12px] [overflow-wrap:anywhere]">{'git push --mirror <new address>'}</code>
-          </li>
-          <li>Change the repo's remote here to the new address (Edit in the list of repos).</li>
-        </ol>
-        <p className="mt-1">Then check. The move changes nothing while a repo is missing on the new provider.</p>
-      </div>
-      {result ? <MoveCheck result={result} busy={busy} connecting={connecting} onConnect={onConnect} /> : null}
+      {own ? (
+        <p>
+          {`The project is on ${providerLabel(own)} already, so nothing is moved. Check shows which of its repos have no access to the provider; Connect confirms the address of such a repo and gives it access.`}
+        </p>
+      ) : (
+        <div>
+          <p className="font-semibold text-tx">Do this by hand first, for each repo</p>
+          <ol className="mt-1 flex list-decimal flex-col gap-1 pl-5">
+            <li>Create an empty repo on the new provider.</li>
+            <li>
+              {'Push the whole history there: '}
+              <code className="font-mono text-[12px] [overflow-wrap:anywhere]">
+                {'git clone --mirror <old address>'}
+              </code>
+              {', then in it '}
+              <code className="font-mono text-[12px] [overflow-wrap:anywhere]">
+                {'git push --mirror <new address>'}
+              </code>
+            </li>
+            <li>Change the repo's remote here to the new address (Edit in the list of repos).</li>
+          </ol>
+          <p className="mt-1">Then check. The move changes nothing while a repo is missing on the new provider.</p>
+        </div>
+      )}
+      {result ? (
+        <MoveCheck
+          result={result}
+          toLabel={target ? providerLabel(target) : result.to}
+          busy={busy}
+          connecting={connecting}
+          onConnect={onConnect}
+        />
+      ) : null}
       {error ? <ErrorLine className="[overflow-wrap:anywhere]">{error}</ErrorLine> : null}
     </div>
   );
@@ -234,11 +257,14 @@ function repoState(r: ProjectGitProviderMoveRepo, to: string): string {
 
 function MoveCheck({
   result,
+  toLabel,
   busy,
   connecting,
   onConnect,
 }: {
   result: ProjectGitProviderMoveResult;
+  /** The name of the provider it was checked against, as the select shows it. */
+  toLabel: string;
   busy: boolean;
   connecting: string | null;
   onConnect: (repo: ProjectGitProviderMoveRepo) => void;
@@ -252,19 +278,21 @@ function MoveCheck({
     <div className="flex min-w-0 flex-col gap-2" data-testid="move-check">
       {blocking.size ? (
         <ErrorLine className="[overflow-wrap:anywhere]">
-          {`${result.blocking.join(', ')} ${blocking.size === 1 ? 'is' : 'are'} not on ${result.to}: nothing can be moved yet.`}
+          {`${result.blocking.join(', ')} ${blocking.size === 1 ? 'is' : 'are'} not on ${toLabel}: nothing can be moved yet.`}
         </ErrorLine>
       ) : noAccess.length ? (
         <p role="status" className="text-yellow [overflow-wrap:anywhere]">
           {own
-            ? `${stay} ${noAccess.length === 1 ? 'has' : 'have'} no access to ${result.to}.`
-            : `The project can move, but ${stay} ${noAccess.length === 1 ? 'stays' : 'stay'} without access to ${result.to}.`}
+            ? `${stay} ${noAccess.length === 1 ? 'has' : 'have'} no access to ${toLabel}.`
+            : `The project can move, but ${stay} ${noAccess.length === 1 ? 'stays' : 'stay'} without access to ${toLabel}.`}
         </p>
       ) : (
         <p role="status" className="text-green">
           {own
-            ? `The project is on ${result.to} already: there is nothing to move or connect.`
-            : 'Every repo is ready.'}
+            ? `The project is on ${toLabel} already: there is nothing to move or connect.`
+            : result.from === result.to
+              ? 'Every repo is ready: Connect repos gives access to those without it.'
+              : 'Every repo is ready.'}
         </p>
       )}
       {result.repos.length ? (
@@ -273,9 +301,9 @@ function MoveCheck({
             <li key={r.name} className="min-w-0 [overflow-wrap:anywhere]">
               <span className="font-mono text-tx">{r.name}</span>{' '}
               {blocking.has(r.name) ? (
-                <span className="text-red">{`is not on ${result.to}: blocks the move`}</span>
+                <span className="text-red">{`is not on ${toLabel}: blocks the move`}</span>
               ) : (
-                <span>{repoState(r, result.to)}</span>
+                <span>{repoState(r, toLabel)}</span>
               )}
               {noAccess.includes(r) ? (
                 <div className="mt-1 flex min-w-0 flex-col items-start gap-1.5">

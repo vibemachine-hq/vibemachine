@@ -3,9 +3,10 @@
  * `guards.controller.*` as one table of limits. A number no layer sets follows the guard level (its default); one a
  * layer sets is an exception for that kind.
  */
-import { guardLevelTable, guardLevelTypes, DEFAULT_CONFIG, valueAtPath } from '@vibem/shared';
+import { guardLevelTable, guardLevelTypes, DEFAULT_CONFIG, valueAtPath, type UiMode } from '@vibem/shared';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigLayer, ConfigRow } from '../../ui/config.js';
+import { plainCatalogText } from '../../ui/simple.js';
 
 export const GUARD_SESSIONS = [
   { id: 'dev', label: 'Dev runs', path: 'guards.run.dev' },
@@ -79,6 +80,8 @@ export function guardLimitRows(
   layer: ConfigLayer,
   /** The guard level with the staged edits. */
   level: unknown,
+  /** The interface mode whose words the kinds of session use (VM-3049). */
+  mode: UiMode = 'expert',
 ): GuardLimitRow[] {
   const by = new Map(rows.map((r) => [r.path, r]));
   return GUARD_LIMITS.map(({ key, label, ...more }) => ({
@@ -99,7 +102,7 @@ export function guardLimitRows(
       return [
         {
           id: s.id,
-          label: s.label,
+          label: mode === 'simple' ? plainCatalogText(s.label) : s.label,
           path,
           row,
           fallback,

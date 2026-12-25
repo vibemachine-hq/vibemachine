@@ -12,10 +12,12 @@ import { Check } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ME_KEY, useMe } from '../auth/AuthGate.js';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
 import { Card, CardHeader } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
+import { addNodeLabel, nodesFix, reasonWords } from '../ui/runRefusal.js';
+import { useErrorText, useKitMode } from '../ui/simple.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog, loginConfirmed } from './AccountLogins.js';
 import { Button, buttonLook, Dialog } from './controls.js';
@@ -200,6 +202,8 @@ export function FirstRunChecklist({ onState }: { onState?: (state: ChecklistStat
 function Checklist({ onState }: { onState: ((state: ChecklistState) => void) | undefined }) {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const mode = useKitMode();
+  const errorText = useErrorText();
   const [dialog, setDialog] = useState<'machine' | 'account' | 'login' | 'project' | null>(null);
   const accounts = useQuery({
     queryKey: ['accounts', 'first-run'],
@@ -262,7 +266,7 @@ function Checklist({ onState }: { onState: ((state: ChecklistState) => void) | u
     // `/auth/me` is cached for a minute: a succeeded run or a task in review already counts. Either read alone can
     // say yes; "no" needs both.
     firstRun: firstRunSeen ? true : project === null || (tasks.data && runs.data) ? false : null,
-    ...(failed ? { failed: errorMessage(failed) } : {}),
+    ...(failed ? { failed: errorText(failed) } : {}),
   });
   const readyTask = taskList.find((t) => t.status === 'ready') ?? null;
   const next = nextStep(steps);
@@ -293,8 +297,10 @@ function Checklist({ onState }: { onState: ((state: ChecklistState) => void) | u
         {label}
       </Link>
     );
-    if (s.key === 'machine')
-      return machines?.offline.length ? link('Open Nodes', '/nodes') : open('Add node', 'machine');
+    if (s.key === 'machine') {
+      const nodesPage = nodesFix(mode);
+      return machines?.offline.length ? link(nodesPage.label, nodesPage.href) : open(addNodeLabel(mode), 'machine');
+    }
     if (s.key === 'account') return pending ? open('Log in', 'login') : open('Add account', 'account');
     if (s.key === 'project') return open('New project', 'project');
     if (s.key === 'task' && project) return link('Open the board', board);
@@ -375,6 +381,7 @@ function Checklist({ onState }: { onState: ((state: ChecklistState) => void) | u
  * login the device login on a ready node (the first one; Accounts › Logins per node picks another).
  */
 export function FinishLoginDialog({ account, onClose }: { account: Account; onClose: () => void }) {
+  const mode = useKitMode();
   const nodes = useNodeList();
   if (account.secret) return <CredentialDialog account={account} onClose={onClose} />;
   const node = (nodes.data ?? []).find((n) => n.status === 'ready');
@@ -382,7 +389,9 @@ export function FinishLoginDialog({ account, onClose }: { account: Account; onCl
   return (
     <Dialog title={`Log in ${account.name}`} onClose={onClose} actions={<Button onClick={onClose}>Close</Button>}>
       <p className="text-[13px] text-tx2">
-        {nodes.isPending ? 'Loading nodes…' : 'No node is ready: a node runs the login. Add or start a node first.'}
+        {nodes.isPending
+          ? 'Loading nodes…'
+          : reasonWords('No node is ready: a node runs the login. Add or start a node first.', mode)}
       </p>
     </Dialog>
   );

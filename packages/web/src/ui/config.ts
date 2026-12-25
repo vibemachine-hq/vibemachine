@@ -10,6 +10,7 @@ import {
   VERIFICATION_KEYS,
   type ConfigDocument,
   type NetworkPolicy,
+  type UiMode,
 } from '@vibem/shared';
 import {
   configFreeKey,
@@ -20,6 +21,7 @@ import {
 } from '@vibem/shared/light';
 import { plainIssue } from '../lib/api.js';
 import { intakeText } from './intakeRules.js';
+import { plainSetting } from './simple.js';
 
 export type ConfigLayer = 'default' | 'global' | 'project' | 'mode' | 'task';
 
@@ -232,11 +234,15 @@ function withUnit(n: number, unit: Unit | null): string {
 /**
  * Readable value of a config key (task 349): `null` → `not set`, empty lists/objects → `none`, booleans `on`/`off`,
  * numbers with the unit the key name declares (`1440` minutes → `1 d`), lists of plain values comma-separated;
- * strings bare and other objects as compact JSON.
+ * strings bare and other objects as compact JSON. `mode` simple = the catalog's names in simple mode's words (VM-3049).
  */
-export function displayValue(path: string, v: unknown): string {
+export function displayValue(path: string, v: unknown, mode: UiMode = 'expert'): string {
+  const shownMeta = () => {
+    const meta = path ? settingMeta(path) : undefined;
+    return meta && plainSetting(path, meta, mode);
+  };
   // A nullable key's meaning of null (`node max (auto)`, `same as the limit`), else "not set".
-  if (v === null || v === undefined) return (path && settingMeta(path)?.nullLabel) || 'not set';
+  if (v === null || v === undefined) return shownMeta()?.nullLabel || 'not set';
   // A secret pasted into a secret setting (inline secrets, task VM-67) is never shown, not even while pending.
   if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1) {
     if ('value' in v) return '•••••••• (pasted, stored in the vault on save)';
@@ -246,7 +252,7 @@ export function displayValue(path: string, v: unknown): string {
   if (typeof v === 'number') return withUnit(v, keyUnit(path));
   if (typeof v === 'string') {
     if (v === '') return 'empty';
-    const control = settingMeta(path)?.control;
+    const control = shownMeta()?.control;
     if (control?.kind === 'select' && control.options.includes(v)) return control.labels?.[v] ?? v;
     // The built-in git integration is exposed by id in config but by this label in pickers.
     if (v === 'builtin') return 'Built-in';
@@ -386,11 +392,13 @@ export function invalidEdits(pending: ReadonlyMap<string, PendingEdit>): [string
 }
 
 /** The Save bar's line while staged edits are invalid: the first key by name, its message and how many more. */
-export function invalidEditsMessage(invalid: readonly [string, string][]): string | null {
+export function invalidEditsMessage(invalid: readonly [string, string][], mode: UiMode = 'expert'): string | null {
   if (invalid.length === 0) return null;
   const [path, message] = invalid[0]!;
   const more = invalid.length > 1 ? ` (+${invalid.length - 1} more)` : '';
-  return `${settingMeta(path)?.label ?? keyLabel(path)} (${path}) is not valid: ${message}${more}. Fix it or undo it to save.`;
+  const meta = settingMeta(path);
+  const label = meta ? plainSetting(path, meta, mode).label : keyLabel(path);
+  return `${label} (${path}) is not valid: ${message}${more}. Fix it or undo it to save.`;
 }
 
 /**
@@ -441,8 +449,9 @@ export function configIssueText(path: string, message: string): string {
 }
 
 /** A setting's readable name for a message ("Largest file"), else its config path. */
-export function configLabel(path: string): string {
-  return settingMeta(path)?.label ?? path;
+export function configLabel(path: string, mode: UiMode = 'expert'): string {
+  const meta = settingMeta(path);
+  return meta ? plainSetting(path, meta, mode).label : path;
 }
 
 /** The allowed range of a number setting as a hint beside its input (VM-2096): "0.1–24", "at least 1"; null if open. */

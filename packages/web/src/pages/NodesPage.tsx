@@ -24,7 +24,7 @@ import { AlertTriangle, ArrowLeft, Plus } from 'lucide-react';
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useActiveInView } from '../ui/scroll.js';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
-import { ApiError, api, errorMessage, isNotFound } from '../lib/api.js';
+import { ApiError, api, isNotFound } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, fullTime, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
@@ -88,7 +88,8 @@ import { EntityLink } from '../ui/EntityLink.js';
 import { useSimple } from '../ui/uiMode.js';
 import { DeleteLoginsDialog } from './NodeLoginsDialog.js';
 import { BAR_INPUT } from '../ui/fields.js';
-import { ExpertOnly } from '../ui/simple.js';
+import { addNodeLabel } from '../ui/runRefusal.js';
+import { ExpertOnly, plainTerm, useCatalogText, useKitMode, useErrorText, useNodeText } from '../ui/simple.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -370,11 +371,12 @@ export function NodesPage() {
 
 /** "+ Add node" and its dialog (task 422). */
 function AddNodeButton() {
+  const mode = useKitMode();
   const [open, setOpen] = useState(false);
   return (
     <>
       <Button kind="primary" onClick={() => setOpen(true)}>
-        <Plus size={16} aria-hidden /> Add node
+        <Plus size={16} aria-hidden /> {addNodeLabel(mode)}
       </Button>
       {open ? <AddNodeDialog onClose={() => setOpen(false)} /> : null}
     </>
@@ -389,6 +391,8 @@ export function listedNodes(all: readonly Node[], showTest: boolean): { nodes: N
 }
 
 function NodeList() {
+  const words = useCatalogText();
+  const mode = useKitMode();
   const q = useNodeList();
   const config = useGlobalEffectiveConfig();
   const runs = useRunsOverview();
@@ -403,9 +407,9 @@ function NodeList() {
       </div>
     );
   }
-  if (!q.data) return <QueryLoadError what="the nodes" q={q} />;
+  if (!q.data) return <QueryLoadError what={words('the nodes')} q={q} />;
   const stale = (
-    <RefreshError what="the nodes" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
+    <RefreshError what={words('the nodes')} error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
   );
   const { nodes, hidden } = listedNodes(q.data, showTest);
   const testCount = q.data.filter((n) => isTestNode(n)).length;
@@ -435,7 +439,7 @@ function NodeList() {
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
         {stale}
         {/* The one next action sits inside the empty state, full width like the cards below (VM-703). */}
-        <EmptyState title="No node has joined yet" wide>
+        <EmptyState title={`No ${plainTerm('node', mode)} has joined yet`} wide>
           <span className="flex flex-col items-center gap-3">
             <span>
               Paste a one-line bootstrap on the machine and let an agent set it up, or join a machine you set up
@@ -486,7 +490,7 @@ function NodeList() {
             // No ready node = no capacity right now; "2/0 slots" read like a bug (task 410).
             <span data-testid="nodes-run-summary">
               <b className="font-mono text-tx">{runLine.value}</b>
-              {runLine.text}
+              {words(runLine.text)}
             </span>
           ) : null}
           {versions.length > 0 ? (
@@ -504,7 +508,7 @@ function NodeList() {
       <div className="@container flex flex-col gap-4">
         <Card className="max-[1100px]:hidden @max-[900px]:hidden">
           <CardHeader
-            title="Nodes"
+            title={words('Nodes')}
             right={
               <span className="flex items-center gap-3">
                 {toggleTest}
@@ -516,7 +520,7 @@ function NodeList() {
             <table className="w-full text-[13px]">
               <thead className="text-[12px] text-tx3">
                 <tr className="border-b border-bd">
-                  <th className="px-4 py-2 font-normal">Node</th>
+                  <th className="px-4 py-2 font-normal">{words('Node')}</th>
                   <th className="px-2 py-2 font-normal">State</th>
                   <th className="px-2 py-2 font-normal">CPU</th>
                   <th className="px-2 py-2 font-normal">RAM</th>
@@ -769,6 +773,7 @@ export function nodeTab(segment: string | undefined): NodeTab {
 }
 
 function NodeDetail() {
+  const words = useCatalogText();
   const { id = '', tab: segment } = useParams();
   const tab = nodeTab(segment);
   const qc = useQueryClient();
@@ -778,22 +783,22 @@ function NodeDetail() {
   const n = q.data ?? listedNode(qc, id);
   const back = (
     <Link to="/nodes" className="mb-2 inline-flex h-8 items-center gap-1.5 text-[13px] text-tx2 hover:text-tx">
-      <ArrowLeft size={15} aria-hidden="true" /> Nodes
+      <ArrowLeft size={15} aria-hidden="true" /> {words('Nodes')}
     </Link>
   );
   if (q.error && (!n || isNotFound(q.error))) {
     // A 404 is an empty state with a way back, not red error text (VM-413).
     return (
-      <EmptyState title={isNotFound(q.error) ? 'Node not found' : 'Node not loaded'}>
+      <EmptyState title={words(isNotFound(q.error) ? 'Node not found' : 'Node not loaded')}>
         {isNotFound(q.error) ? (
           <>
-            There is no node “<span className="break-all">{id}</span>”.
+            {words('There is no node')} “<span className="break-all">{id}</span>”.
           </>
         ) : (
-          <QueryLoadError what="the node" q={q} />
+          <QueryLoadError what={words('the node')} q={q} />
         )}{' '}
         <Link className="text-blue hover:underline" to="/nodes">
-          All nodes
+          {words('All nodes')}
         </Link>
       </EmptyState>
     );
@@ -818,7 +823,12 @@ function NodeDetail() {
   }
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
-      <RefreshError what="this node" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
+      <RefreshError
+        what={words('this node')}
+        error={q.error}
+        retrying={q.isFetching}
+        onRetry={() => void q.refetch()}
+      />
       <div>
         {back}
         <NodeHeader node={n} nav={<NodeTabs id={n.id} node={n} tab={tab} />} />
@@ -872,6 +882,7 @@ function NodeDetail() {
 
 /** The tab row under the header: counts on Runs and Devices, a dot on Overview while OS updates are pending. */
 function NodeTabs({ id, node: n, tab }: { id: string; node?: Node; tab: NodeTab }) {
+  const words = useCatalogText();
   const updates = n?.last_heartbeat?.system?.updates?.count ?? 0;
   const count = (path: NodeTab): number | null =>
     path === 'runs' ? (n?.runs_resources?.runs.length ?? 0) : path === 'devices' ? (n?.devices.length ?? 0) : null;
@@ -880,7 +891,7 @@ function NodeTabs({ id, node: n, tab }: { id: string; node?: Node; tab: NodeTab 
   return (
     <nav
       ref={row}
-      aria-label="Node sections"
+      aria-label={words('Node sections')}
       className={`-mx-4 mt-2 -mb-3 flex gap-1 overflow-x-auto border-t border-bd px-4 ${SCROLL_FADE}`}
     >
       {NODE_TABS.map((t) => {
@@ -914,6 +925,8 @@ function NodeTabs({ id, node: n, tab }: { id: string; node?: Node; tab: NodeTab 
 
 /** Unreachable / cordoned / draining as a banner over every tab (VM-220): what it means for runs. */
 function StateBanner({ node: n }: { node: Node }) {
+  const simple = useKitMode() === 'simple';
+  const words = useCatalogText();
   const state = nodeState(n);
   if (state !== 'unreachable' && state !== 'cordoned' && state !== 'draining') return null;
   const red = state === 'unreachable';
@@ -937,14 +950,14 @@ function StateBanner({ node: n }: { node: Node }) {
               : 'Draining — no new runs; active runs finish, then it stays cordoned'}
         </p>
         {state === 'cordoned' && cordonReasonText(n.cordon_reason) ? (
-          <p className="mt-0.5 text-[12px] text-tx2">{cordonReasonText(n.cordon_reason)}</p>
+          <p className="mt-0.5 text-[12px] text-tx2">{words(cordonReasonText(n.cordon_reason)!)}</p>
         ) : null}
         {heldCordon(n) ? (
           <p className="mt-0.5 text-[12px] text-tx2">Cordoned: it takes no new runs when it is back either.</p>
         ) : null}
         <p className="mt-0.5 text-[12px] text-tx2">
           {red
-            ? `${hb ? 'Check that the machine is on and its node service runs; it reconnects by itself.' : 'Start the node on the machine (vibem-node).'} Until then new runs go to other nodes, and runs that were on it are marked lost after the grace period.${hb ? ' Values below are the last known ones.' : ''}`
+            ? `${hb ? (simple ? 'Check that the machine is on and its VibeMachine service runs; it reconnects by itself.' : 'Check that the machine is on and its node service runs; it reconnects by itself.') : simple ? 'Start VibeMachine on it (vibem-node).' : 'Start the node on the machine (vibem-node).'} Until then new runs go to other ${words('nodes')}, and runs that were on it are marked lost after the grace period.${hb ? ' Values below are the last known ones.' : ''}`
             : `${plural(activeRuns(n), 'active run')} on it ${activeRuns(n) === 1 ? 'finishes' : 'finish'} normally.`}
         </p>
       </div>
@@ -953,12 +966,13 @@ function StateBanner({ node: n }: { node: Node }) {
 }
 
 function Warnings({ node: n }: { node: Node }) {
+  const nodeText = useNodeText();
   if (!n.effective_resources.warnings.length) return null;
   return (
     <Card className="border-[color-mix(in_srgb,var(--yellow)_45%,var(--bd))] px-4 py-2.5">
       <ul className="text-[13px] text-yellow">
         {n.effective_resources.warnings.map((w) => (
-          <li key={w}>{w}</li>
+          <li key={w}>{nodeText(w)}</li>
         ))}
       </ul>
     </Card>
@@ -973,15 +987,16 @@ const PROBLEM_TONE = { error: 'red', warning: 'yellow', info: 'blue' } as const;
  * as the tooltip.
  */
 export function MainProblem({ node: n, className = '' }: { node: Node; className?: string }) {
+  const nodeText = useNodeText();
   const p = n.problems?.[0];
   if (!p) return null;
   return (
     <div
       className={`mt-1 max-w-[260px] truncate text-[11.5px] font-medium ${className}`}
       style={{ color: toneVar(PROBLEM_TONE[p.severity]) }}
-      title={p.message}
+      title={nodeText(p.message)}
     >
-      {p.title}
+      {nodeText(p.title)}
       {n.problems!.length > 1 ? <span className="text-tx3">{` · +${n.problems!.length - 1} more`}</span> : null}
     </div>
   );
@@ -1017,6 +1032,7 @@ function FreeDiskLink({ node: n }: { node: Node }) {
 }
 
 function UncordonFix({ node: n }: { node: Node }) {
+  const errorText = useErrorText();
   const qc = useQueryClient();
   const fix = useMutation({
     mutationFn: (action: 'uncordon') => nodeAction(n.id, action),
@@ -1031,7 +1047,7 @@ function UncordonFix({ node: n }: { node: Node }) {
       </Button>
       {fix.error ? (
         <span role="alert" className="text-[11.5px] text-red">
-          {errorMessage(fix.error)}
+          {errorText(fix.error)}
         </span>
       ) : null}
     </span>
@@ -1040,6 +1056,8 @@ function UncordonFix({ node: n }: { node: Node }) {
 
 /** Every problem of the node with what it means, since when and its fix (task VM-469). */
 function ProblemsCard({ node: n }: { node: Node }) {
+  const nodeText = useNodeText();
+  const errorText = useErrorText();
   const qc = useQueryClient();
   const fix = useMutation({
     mutationFn: (action: 'uncordon') => nodeAction(n.id, action),
@@ -1056,14 +1074,14 @@ function ProblemsCard({ node: n }: { node: Node }) {
             <div className="min-w-0 flex-1 basis-[260px]">
               <div className="flex flex-wrap items-center gap-2">
                 <Pill tone={PROBLEM_TONE[p.severity]}>{p.severity}</Pill>
-                <span className="font-[650] break-words">{p.title}</span>
+                <span className="font-[650] break-words">{nodeText(p.title)}</span>
                 {p.since ? (
                   <span className="text-[12px] text-tx3" title={fullTime(p.since)}>
                     since {ago(p.since)}
                   </span>
                 ) : null}
               </div>
-              <p className="mt-1 text-[13px] break-words text-tx2">{p.message}</p>
+              <p className="mt-1 text-[13px] break-words text-tx2">{nodeText(p.message)}</p>
             </div>
             {p.fix && NODE_ACTIONS_OFFERED ? (
               <Button disabled={fix.isPending} onClick={() => fix.mutate(p.fix!.action)}>
@@ -1074,7 +1092,7 @@ function ProblemsCard({ node: n }: { node: Node }) {
           </li>
         ))}
       </ul>
-      {fix.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(fix.error)}</ErrorLine> : null}
+      {fix.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorText(fix.error)}</ErrorLine> : null}
     </Card>
   );
 }
@@ -1191,6 +1209,7 @@ export function nodeTiles(
 }
 
 function StatTiles({ node: n }: { node: Node }) {
+  const words = useCatalogText();
   const doctor = useDoctor();
   const report = doctor.data?.report;
   const checks = report ? report.checks.filter((c) => c.node_id === n.id) : null;
@@ -1213,8 +1232,8 @@ function StatTiles({ node: n }: { node: Node }) {
             {t.value}
           </span>
           {/* Two lines before it is cut (VM-704): '1 security · reboot required' must stay readable. */}
-          <span className="line-clamp-2 text-[12px] break-words text-tx2" title={t.title ?? t.sub}>
-            {t.sub}
+          <span className="line-clamp-2 text-[12px] break-words text-tx2" title={words(t.title ?? t.sub)}>
+            {words(t.sub)}
           </span>
         </div>
       ))}
@@ -1291,6 +1310,8 @@ function PlacementSummary({ node: n }: { node: Node }) {
 }
 
 function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -1369,7 +1390,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
                         onSelect: () => setDeletingLogins(true),
                       },
                     ]),
-                { label: 'Remove node…', danger: true, onSelect: () => setRemoving(true) },
+                { label: words('Remove node…'), danger: true, onSelect: () => setRemoving(true) },
               ]}
             />
           </div>
@@ -1391,9 +1412,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
         </div>
         <NodeFacts node={n} />
       </div>
-      {action.error && !confirm ? (
-        <ErrorLine className="mt-2 text-[12px]">{errorMessage(action.error)}</ErrorLine>
-      ) : null}
+      {action.error && !confirm ? <ErrorLine className="mt-2 text-[12px]">{errorText(action.error)}</ErrorLine> : null}
       {nav}
       {confirm && (
         <Dialog
@@ -1403,7 +1422,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
             <>
               <Button onClick={() => setConfirm(false)}>Cancel</Button>
               <Button disabled={action.isPending} onClick={() => action.mutate('drain')}>
-                Drain node
+                {words('Drain node')}
               </Button>
               {activeRuns(n) > 0 ? (
                 <Button kind="primary" disabled={action.isPending} onClick={() => action.mutate('finish')}>
@@ -1413,7 +1432,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
             </>
           }
         >
-          The node takes no new runs; its {plural(activeRuns(n), 'active run')}{' '}
+          {words('The node takes no new runs; its')} {plural(activeRuns(n), 'active run')}{' '}
           {activeRuns(n) === 1 ? 'finishes' : 'finish'} first. Then it stays cordoned until you uncordon it.
           {activeRuns(n) > 0 ? (
             <p className="mt-2">
@@ -1421,7 +1440,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
               one and end, instead of working until its time limit.
             </p>
           ) : null}
-          {action.error ? <ErrorLine className="mt-2">{errorMessage(action.error)}</ErrorLine> : null}
+          {action.error ? <ErrorLine className="mt-2">{errorText(action.error)}</ErrorLine> : null}
         </Dialog>
       )}
     </Card>
@@ -1430,6 +1449,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
 
 /** The facts line of the header (VM-220): GPU, runtimes, the agent's version and the heartbeat. */
 function NodeFacts({ node: n }: { node: Node }) {
+  const nodeText = useNodeText();
   const hb = n.last_heartbeat;
   const gpus = n.devices.filter((d) => d.kind === 'gpu');
   const runtimes = nodeOfferedRuntimes(n);
@@ -1461,7 +1481,7 @@ function NodeFacts({ node: n }: { node: Node }) {
         vibem <span className="font-mono text-tx">{n.build ?? (n.vibem_version || '?')}</span>
       </span>
       {n.auto_update && n.auto_update.channel !== 'off' ? (
-        <span title={n.auto_update.reason} data-testid="auto-update">
+        <span title={nodeText(n.auto_update.reason)} data-testid="auto-update">
           {n.auto_update.channel === 'follow_master' ? (
             'updates with the master'
           ) : (
@@ -1470,7 +1490,7 @@ function NodeFacts({ node: n }: { node: Node }) {
             </>
           )}
           {n.auto_update.channel === 'follow_master' && !n.auto_update.target && !n.auto_update.in_progress ? null : (
-            <> · {autoUpdateText(n.auto_update)}</>
+            <> · {autoUpdateText(n.auto_update, nodeText)}</>
           )}
         </span>
       ) : null}
@@ -1482,11 +1502,11 @@ function NodeFacts({ node: n }: { node: Node }) {
 }
 
 /** The auto-update state in a few words (task VM-440); the full reason is the tooltip. */
-export function autoUpdateText(a: NonNullable<Node['auto_update']>): ReactNode {
+export function autoUpdateText(a: NonNullable<Node['auto_update']>, nodeText: (text: string) => string): ReactNode {
   const build = (t: { version: string; commit: string }) => `${t.version} (${t.commit.slice(0, 8)})`;
   if (a.in_progress) return <span className="text-blue">{`updating to ${build(a.in_progress)}`}</span>;
   if (a.update_available && a.target) return <span className="text-yellow">{`${build(a.target)} available`}</span>;
-  if (a.target) return a.reason === 'up to date' ? 'up to date' : a.reason;
+  if (a.target) return a.reason === 'up to date' ? 'up to date' : nodeText(a.reason);
   return <span className="text-tx3">no target yet</span>;
 }
 
@@ -1561,6 +1581,10 @@ function RemoveNode({
   /** Opens "Delete account logins" (VM-2830); absent in simple mode. */
   onDeleteLogins?: () => void;
 }) {
+  const errorText = useErrorText();
+  const simple = useKitMode() === 'simple';
+  const words = useCatalogText();
+  const nodeText = useNodeText();
   const qc = useQueryClient();
   const navigate = useNavigate();
   // `?remove=1` (a self-test fix, VM-2820) opens the dialog; removing still needs the typed name.
@@ -1631,7 +1655,7 @@ function RemoveNode({
   const ends = onNode.data
     ? removalEnds(onNode.data)
     : onNode.error
-      ? `Its runs could not be read (${errorMessage(onNode.error)}). Any still active or waiting for a usage limit end as lost; their unfinished tasks go back to ready.`
+      ? `Its runs could not be read (${errorText(onNode.error)}). Any still active or waiting for a usage limit end as lost; their unfinished tasks go back to ready.`
       : null;
   return (
     <>
@@ -1650,10 +1674,10 @@ function RemoveNode({
                 <Button
                   kind="danger"
                   disabled={remove.isPending || typed.trim() !== n.name || !!blocked}
-                  title={blocked ?? undefined}
+                  title={blocked ? words(blocked) : undefined}
                   onClick={() => remove.mutate()}
                 >
-                  {mode === 'wipe' ? 'Remove and wipe' : 'Remove node'}
+                  {mode === 'wipe' ? 'Remove and wipe' : words('Remove node')}
                 </Button>
               </>
             )
@@ -1663,13 +1687,13 @@ function RemoveNode({
             <div className="flex flex-col gap-2" data-testid="node-removed">
               <p>
                 {done.wiped
-                  ? `The machine is wiping ${done.wipe?.data_dir ?? 'its node data'}${done.wipe?.container ? ` and removing container ${done.wipe.container}` : ''}.`
+                  ? `The machine is wiping ${done.wipe?.data_dir ?? words('its node data')}${done.wipe?.container ? ` and removing container ${done.wipe.container}` : ''}.`
                   : 'Its data stays on the machine.'}
               </p>
               <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-tx2" aria-label="What stays">
                 {done.notes.map((note) => (
                   <li key={note} className="break-words">
-                    {note}
+                    {nodeText(note)}
                   </li>
                 ))}
               </ul>
@@ -1686,7 +1710,7 @@ function RemoveNode({
                   className="rounded-md border-l-[3px] bg-s2 px-3 py-2 text-[13px] break-words"
                   style={{ borderColor: toneVar('yellow') }}
                 >
-                  {blocked}
+                  {words(blocked)}
                 </p>
               ) : ends ? (
                 <p
@@ -1712,15 +1736,18 @@ function RemoveNode({
               </div>
               {mode === 'keep' ? (
                 <p>
-                  The machine keeps its data and the node process: stop it there (for example{' '}
-                  <span className="whitespace-nowrap font-mono text-[12px]">docker compose -p vibem-node down</span>).
-                  Joining again creates a new node.
+                  The machine keeps its data and {simple ? 'its VibeMachine service' : 'the node process'}: stop it
+                  there (for example{' '}
+                  <span className="whitespace-nowrap font-mono text-[12px]">docker compose -p vibem-node down</span>).{' '}
+                  {words('Joining again creates a new node.')}
                 </p>
               ) : (
                 <p className="text-red">
-                  The node kills its runs and deletes everything it keeps on the machine — workspaces with unpushed
-                  work, logins, caches, tools, its config — then removes its own container and its vibem- volumes. An
-                  offline or older node keeps its data. Docker images stay.
+                  {simple
+                    ? 'The machine kills its runs and deletes everything VibeMachine keeps on it'
+                    : 'The node kills its runs and deletes everything it keeps on the machine'}{' '}
+                  — workspaces with unpushed work, logins, caches, tools, its config — then removes its own container
+                  and its vibem- volumes. An offline or older {words('node')} keeps its data. Docker images stay.
                 </p>
               )}
               {mode === 'keep' && onDeleteLogins ? (
@@ -1743,12 +1770,12 @@ function RemoveNode({
                   value={typed}
                   onChange={(e) => setTyped(e.target.value)}
                   data-discard-ok
-                  aria-label="Node name to confirm"
+                  aria-label={words('Node name to confirm')}
                   autoComplete="off"
                   className={`${BAR_INPUT} font-mono`}
                 />
               </label>
-              {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}
+              {remove.error ? <ErrorLine>{errorText(remove.error)}</ErrorLine> : null}
             </div>
           )}
         </Dialog>
@@ -1777,6 +1804,8 @@ function gpuHolders(d: Device): string[] {
 
 /** GPUs on the Resources tab (DESIGN `GpuRow`): expose and share in the row, VRAM in use, who holds it. */
 function GpusCard({ node }: { node: Node }) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
   const qc = useQueryClient();
   const cfg = useGlobalEffectiveConfig();
   const gpus = node.devices.filter((d) => d.kind === 'gpu');
@@ -1798,7 +1827,7 @@ function GpusCard({ node }: { node: Node }) {
         right={gpus.length ? <span className="font-mono">{`${schedulable}/${gpus.length} schedulable`}</span> : null}
       />
       {gpus.length === 0 ? (
-        <Note>No GPU found on this node. GPUs show up here once the node reports them.</Note>
+        <Note>{words('No GPU found on this node. GPUs show up here once the node reports them.')}</Note>
       ) : (
         <ul className="divide-y divide-bd" aria-label="GPUs">
           {gpus.map((d) => {
@@ -1817,7 +1846,7 @@ function GpusCard({ node }: { node: Node }) {
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="min-w-0 font-[600] break-words">{title}</span>
                     {blocker ? (
-                      <Pill tone={d.expose ? 'yellow' : 'gray'}>{blocker}</Pill>
+                      <Pill tone={d.expose ? 'yellow' : 'gray'}>{words(blocker)}</Pill>
                     ) : (
                       <Pill tone="green">schedulable</Pill>
                     )}
@@ -1882,7 +1911,7 @@ function GpusCard({ node }: { node: Node }) {
           })}
         </ul>
       )}
-      {patch.error ? <Note tone="red">{errorMessage(patch.error)}</Note> : null}
+      {patch.error ? <Note tone="red">{errorText(patch.error)}</Note> : null}
       <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3" data-testid="vram-note">
         {`VRAM can't be hard-limited: a run above its GPU request's vram_mb ${
           enforce === 'stop' ? 'gets a warning, then is stopped' : 'gets a warning in its log and the inbox'
@@ -1907,13 +1936,14 @@ function NodeTestMachines({ node }: { node: Node }) {
 }
 
 function RunsCard({ node }: { node: Node }) {
+  const words = useCatalogText();
   const projects = useProjectMap();
   const runs = node.runs_resources?.runs ?? [];
   return (
     <Card>
       <CardHeader title="Active runs" right={runs.length ? <span className="font-mono">{runs.length}</span> : null} />
       {runs.length === 0 ? (
-        <Note>No run on this node right now.</Note>
+        <Note>{words('No run on this node right now.')}</Note>
       ) : (
         <ul className="divide-y divide-bd">
           {runs.map((r) => {
@@ -2144,6 +2174,8 @@ const PROTECT_HELP: Record<Device['protect'], string> = {
 
 /** Device settings (task 518): label, expose, exclusive, protect, the projects that may use it (task 521) — owner only. */
 function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device; onClose: () => void }) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
   const qc = useQueryClient();
   // GPUs (task VM-273): how runs get it — one at a time, or up to `max_shared_runs` at once.
   const isGpu = d.kind === 'gpu';
@@ -2176,7 +2208,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
     mutationFn: async () => {
       const { items } = await api.ops.getNodeDevices({ params: { id: node.id } });
       const now = (items as Device[]).find((x) => x.id === d.id);
-      if (!now) throw new Error('The device is not on this node any more.');
+      if (!now) throw new Error(words('The device is not on this node any more.'));
       const next = rebase(now);
       if (Object.keys(next.newer).length) return false;
       const body = devicePatch(now, next.form);
@@ -2304,7 +2336,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
           {newerNote('protect')}
         </label>
       </div>
-      {save.error ? <Note tone="red">{errorMessage(save.error)}</Note> : null}
+      {save.error ? <Note tone="red">{errorText(save.error)}</Note> : null}
       {save.data === false ? (
         <p role="alert" className="mt-3 text-[13px] text-red">
           Not saved: the device was changed elsewhere. Check the values and save again.
@@ -2319,6 +2351,8 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
  * still finds the node (API, CLI with a hint) and a re-join under the name in the machine's own config re-registers it.
  */
 function RenameNode({ node, onClose }: { node: Node; onClose: () => void }) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
   const qc = useQueryClient();
   const [name, setName] = useState(node.name);
   const save = useMutation({
@@ -2364,10 +2398,10 @@ function RenameNode({ node, onClose }: { node: Node; onClose: () => void }) {
           />
         </label>
         <p className="text-[12px] text-tx2">
-          Runs, logins, devices and placement keep the node. The machine may keep its old name in its own config: a
-          re-join under it re-registers this node.
+          {words('Runs, logins, devices and placement keep the node.')} The machine may keep its old name in its own
+          config: a re-join under it re-registers {words('this node')}.
         </p>
-        {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
+        {save.error ? <ErrorLine className="text-[13px]">{errorText(save.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

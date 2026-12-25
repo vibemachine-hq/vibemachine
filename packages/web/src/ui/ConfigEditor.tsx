@@ -5,7 +5,7 @@
  * merge patch.
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ConfigDocument } from '@vibem/shared';
+import type { ConfigDocument, UiMode } from '@vibem/shared';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { History, Search } from 'lucide-react';
 import { Link } from 'react-router';
@@ -45,6 +45,7 @@ import { Card, CardHeader, SCROLL_FADE } from './kit.js';
 import { ProvenanceBadge } from './Provenance.js';
 import { SettingField, type SettingContext } from './SettingField.js';
 import { useActiveInView } from './scroll.js';
+import { useKitMode, usePlain } from './simple.js';
 import { useSimple } from './uiMode.js';
 import { STICKY_SAVE_BAR } from './phoneBars.js';
 
@@ -216,6 +217,7 @@ export function ConfigTable({
   /** A save is running: the rows' controls are disabled until the refetched document lands (VM-650). */
   saving?: boolean;
 }) {
+  const uiMode = useKitMode();
   // VM-1756: verification keys show under their level only where a layer sets them, unless the owner asks for all.
   const [allVerification, setAllVerification] = useState(false);
   // VM-2814: danger mode's settings while it is off, the same way.
@@ -360,7 +362,7 @@ export function ConfigTable({
       <>
         {kept(r.path) ? <span data-testid="exception-kept">Stays an exception when you save. </span> : null}
         <button type="button" className="text-[12px] text-blue hover:underline" onClick={useDefault}>
-          {`Use the default (${displayValue(r.path, value)})`}
+          {`Use the default (${displayValue(r.path, value, uiMode)})`}
         </button>
       </>
     );
@@ -401,6 +403,7 @@ export function ConfigTable({
 
 /** "+ exception for <mode>" under a group's default row (VM-1682): stages the mode with the default value. */
 function AddException({ folded, onAdd }: { folded: FoldedDefault; onAdd: (row: ConfigRow) => void }) {
+  const plain = usePlain();
   if (folded.hidden.length === 0) return null;
   return (
     <select
@@ -415,7 +418,7 @@ function AddException({ folded, onAdd }: { folded: FoldedDefault; onAdd: (row: C
       <option value="">+ exception for…</option>
       {folded.hidden.map((m) => (
         <option key={m.mode} value={m.mode}>
-          {m.mode.replace(/_/g, ' ')}
+          {plain(m.mode).replace(/_/g, ' ')}
         </option>
       ))}
     </select>
@@ -424,6 +427,7 @@ function AddException({ folded, onAdd }: { folded: FoldedDefault; onAdd: (row: C
 
 /** Provenance chain of the selected key: every layer that set it, the winning value in orange. */
 export function ExplainPanel({ row, compact = false }: { row: ConfigRow | undefined; compact?: boolean }) {
+  const uiMode = useKitMode();
   if (!row) return <p className="px-4 py-3 text-[13px] text-tx3">Select a key to see where its value comes from.</p>;
   const chain = [...row.overridden, { source: row.source, value: row.value }];
   return (
@@ -446,7 +450,7 @@ export function ExplainPanel({ row, compact = false }: { row: ConfigRow | undefi
                 className={`min-w-0 font-mono text-[12px] [overflow-wrap:anywhere] ${last ? 'font-semibold text-ac' : 'text-tx3 line-through'}`}
                 title={showValue(c.value)}
               >
-                {displayValue(row.path, c.value)}
+                {displayValue(row.path, c.value, uiMode)}
               </span>
             </li>
           );
@@ -543,7 +547,7 @@ export interface ConfigEditing {
 
 const NO_FIELD_ERRORS: ReadonlyMap<string, string> = new Map();
 
-function saveError(err: unknown): string {
+function saveError(err: unknown, mode: UiMode): string {
   if (err instanceof ApiError && err.code === 'version_conflict') {
     return 'The config changed meanwhile — reloaded; check your edits and save again.';
   }
@@ -552,7 +556,7 @@ function saveError(err: unknown): string {
   // The setting's name and the reason in plain words (VM-2096: "Largest file: at most 24 MB.").
   const [path, message] = [...fields][0]!;
   const more = fields.size > 1 ? ` (+${fields.size - 1} more)` : '';
-  return `${configLabel(path)}: ${message.replace(/[.\s]+$/, '')}.${more}`;
+  return `${configLabel(path, mode)}: ${message.replace(/[.\s]+$/, '')}.${more}`;
 }
 
 /**
@@ -566,6 +570,7 @@ export function useConfigEditing(
   draftScope?: 'global' | `project:${string}`,
 ): ConfigEditing {
   const qc = useQueryClient();
+  const uiMode = useKitMode();
   const [staged, setPending] = useState<Map<string, PendingEdit>>(() => draftFromJson(readTabDraft(draftScope)));
   // Lists others write to follow the stored list until the save (VM-2591); everything else is as staged.
   const pending = useMemo(() => rebaseLists(staged, rowsOf(doc)), [staged, doc]);
@@ -630,7 +635,7 @@ export function useConfigEditing(
         ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true, sent: staged })
         : undefined,
     saving: save.isPending,
-    error: invalidEditsMessage(invalid) ?? (save.error ? saveError(save.error) : null),
+    error: invalidEditsMessage(invalid, uiMode) ?? (save.error ? saveError(save.error, uiMode) : null),
     invalid: blocked,
     fieldErrors: save.error instanceof ApiError ? configFieldErrors(save.error.details) : NO_FIELD_ERRORS,
   };

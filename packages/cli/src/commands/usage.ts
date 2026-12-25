@@ -30,11 +30,11 @@ export const usageCommands: Command[] = [
       since: { type: 'string', value: '<time>', description: 'ISO time or 90m/24h/7d back (default 24h)' },
       until: { type: 'string', value: '<time>', description: 'ISO time (default now)' },
       by: { type: 'string', value: '<size>', description: 'minute|hour|day (default hour)' },
-      'by-account': { type: 'boolean', description: 'one line per account too (VM-740)' },
+      'by-account': { type: 'boolean', description: 'one line per account too' },
       'group-by': {
         type: 'string',
         value: '<group>',
-        description: `totals per ${USAGE_GROUPS.join('|')} instead of the series (VM-1007)`,
+        description: `totals per ${USAGE_GROUPS.join('|')} instead of the series`,
       },
       kind: { type: 'string', value: '<kind>', description: 'with --group-by: all|work|sessions (default all)' },
       limit: { type: 'string', value: '<n>', description: 'with --group-by: most expensive groups shown (default 50)' },
@@ -100,7 +100,7 @@ export const usageCommands: Command[] = [
   },
   {
     path: ['usage', 'top'],
-    summary: 'the most expensive tasks (or --group-by …) of a period, work and sessions apart (VM-1007)',
+    summary: 'the most expensive tasks (or --group-by …) of a period, work and sessions apart',
     options: {
       project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       since: { type: 'string', value: '<time>', description: 'ISO time or 90m/24h/7d back (default 24h)' },
@@ -116,7 +116,7 @@ export const usageCommands: Command[] = [
   {
     path: ['usage', 'limits'],
     summary:
-      'per account: work runs that ended limited (per day and week), the time kept sessions waited on a limit and the minutes at the limit, every project (VM-1811)',
+      'per account: work runs that ended limited (per day and week), the time kept sessions waited on a limit and the minutes at the limit, every project',
     options: {
       range: { type: 'string', value: '<range>', description: '24h|7d|30d (default 7d)' },
       since: { type: 'string', value: '<iso-time>', description: 'a custom period instead of the range' },
@@ -143,7 +143,7 @@ export const usageCommands: Command[] = [
   },
   {
     path: ['usage', 'efficiency'],
-    summary: 'wasted spend, cost per finished task, cache savings and daily throughput of a period (VM-1007)',
+    summary: 'wasted spend, cost per finished task, cache savings and daily throughput of a period',
     options: {
       project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       since: { type: 'string', value: '<time>', description: 'ISO time or 90m/24h/7d back (default 24h)' },

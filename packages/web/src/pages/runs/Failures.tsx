@@ -139,7 +139,7 @@ export function OutcomeDialog({ diagnosis: d, onClose }: { diagnosis: Diagnosis;
           <input
             className={INPUT}
             maxLength={64}
-            placeholder="e.g. VM-123"
+            placeholder="e.g. APP-12"
             value={ref}
             onChange={(e) => setRef(e.target.value)}
           />

@@ -98,10 +98,10 @@ function labelOf(path: string, mode: UiMode): string {
  * A value in history. One wording for a key without a value (VM-2075): missing from this layer and `null` both read
  * `not set in this layer`, unless the key gives `null` a meaning of its own (`node max (auto)`, not a plain `not set`).
  */
-export function valueText(path: string, v: unknown): string {
+export function valueText(path: string, v: unknown, mode: UiMode = 'expert'): string {
   const nullLabel = settingMeta(path)?.nullLabel;
   const unset = v === undefined || (v === null && (!nullLabel || nullLabel === 'not set'));
-  return unset ? 'not set in this layer' : displayValue(path, v);
+  return unset ? 'not set in this layer' : displayValue(path, v, mode);
 }
 
 /** The shipped value of `permissions.<role>.<group>.<action>` (VM-2075: the capability catalogue, not `DEFAULT_CONFIG`). */
@@ -113,7 +113,7 @@ function permissionDefault(path: string): string | null {
 }
 
 /** Default value for a config path, used to explain what a global revert inherits when no override exists. */
-export function defaultValueText(path: string): string {
+export function defaultValueText(path: string, mode: UiMode = 'expert'): string {
   const permission = permissionDefault(path);
   if (permission) return `${permission} (default)`;
   let value: unknown = DEFAULT_CONFIG;
@@ -121,14 +121,14 @@ export function defaultValueText(path: string): string {
     if (!value || typeof value !== 'object' || !(part in value)) return 'the default';
     value = (value as Record<string, unknown>)[part];
   }
-  return `${displayValue(path, value)} (default)`;
+  return `${displayValue(path, value, mode)} (default)`;
 }
 
 /** Values longer than this are cut in the panel; the full value is the tooltip (long prompts, lists). */
 const CLIP = 160;
 
 function ClippedValue({ path, value, className }: { path: string; value: unknown; className: string }) {
-  const text = valueText(path, value);
+  const text = valueText(path, value, useKitMode());
   const long = text.length > CLIP;
   return (
     <span className={className} title={long ? text : undefined}>
@@ -178,8 +178,8 @@ function RevertDialog({
       <p className="font-mono text-[12px] break-all text-tx3">{change.path}</p>
       <p className="mt-2">
         {change.before === undefined
-          ? `Removes the value from this layer; it inherits ${defaultValueText(change.path)} again (now ${valueText(change.path, change.after)}).`
-          : `Sets it back to ${valueText(change.path, change.before)} (now ${valueText(change.path, change.after)}).`}{' '}
+          ? `Removes the value from this layer; it inherits ${defaultValueText(change.path, mode)} again (now ${valueText(change.path, change.after, mode)}).`
+          : `Sets it back to ${valueText(change.path, change.before, mode)} (now ${valueText(change.path, change.after, mode)}).`}{' '}
         The revert is saved as a new version; nothing is lost.
       </p>
       {error ? <ErrorLine className="mt-2 text-[12px]">{error}</ErrorLine> : null}

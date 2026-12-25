@@ -11,6 +11,7 @@ import { api } from '../lib/api.js';
 import { fullTime, until } from '../ui/format.js';
 import { EntityLink } from '../ui/EntityLink.js';
 import { Card, CardHeader, ErrorLine, LoadError, Note, QueryRefreshError, StatusPill } from '../ui/kit.js';
+import { useCatalogText } from '../ui/simple.js';
 import { Button, ConfirmDialog } from './controls.js';
 import { shortRun } from './runs/model.js';
 
@@ -96,6 +97,7 @@ export function TestMachinesView({
   runLink?: ((runId: string) => string | null) | undefined;
   onRemove: (tm: TestMachine) => void;
 }) {
+  const words = useCatalogText();
   return (
     <>
       {list.errors.map((e) => (
@@ -138,7 +140,7 @@ export function TestMachinesView({
           })}
         </ul>
       ) : list.errors.length ? null : (
-        <Note>{of === 'run' ? 'This run has no test machine.' : 'No test machine on this node.'}</Note>
+        <Note>{of === 'run' ? 'This run has no test machine.' : words('No test machine on this node.')}</Note>
       )}
     </>
   );

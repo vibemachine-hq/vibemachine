@@ -6,7 +6,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProbeClient, type ProbeRunFn } from '@vibem/node';
-import type { Confirmation, InboxItem, Node, NodeUpdatePlanResult, Probe, ProbeExecResult } from '@vibem/shared';
+import type {
+  Confirmation,
+  InboxItem,
+  JobAccepted,
+  Node,
+  NodeUpdatePlanResult,
+  Probe,
+  ProbeExecResult,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -202,6 +210,11 @@ describe("node updates on the owner's approval (task VM-196)", () => {
     expect(busy.body.error!.details!.runs).toEqual([run.id]);
     expect(mdb.repos.nodes.get(node.id)!.status).toBe('ready');
     expect(ran.filter((c) => c.startsWith('apt-get'))).toEqual([]);
+    // As a job (the Machine console) the refusal names no option of the API (VM-3039).
+    const refused = await api<JobAccepted>('POST', '/nodes/gpu-box/update', { ...plan, wait: false });
+    const refusal = () => mdb.repos.jobs.get(refused.body.job_id)!;
+    await until(() => refusal().status === 'failed');
+    expect(refusal().error).toMatch(new RegExp(`still active on gpu-box \\(${run.id}\\): run the plan again`));
 
     // The run ended: the same call runs the plan.
     mdb.repos.runs.update(run.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);
@@ -242,6 +255,27 @@ describe("node updates on the owner's approval (task VM-196)", () => {
     const again = await api('POST', '/nodes/gpu-box/update', plan);
     expect([again.status, again.body.error?.details?.reason]).toEqual([409, 'no_probe']);
     expect(again.body.error!.message).toMatch(/bootstrap line/);
+  });
+
+  it('wait: false runs the plan as a job with the output of its steps (VM-3036)', async () => {
+    await connectProbe((command, _t, onOutput) => {
+      const text = 'argv' in command ? command.argv.join(' ') : command.script;
+      if (text.includes('@manager apt')) return Promise.resolve(result(APT_AFTER));
+      onOutput('stdout', `ran ${text}\n`);
+      return Promise.resolve(result(''));
+    });
+    const started = await api<JobAccepted>('POST', '/nodes/gpu-box/update', { ...plan, wait: false });
+    expect(started.body.job).toMatchObject({ kind: 'machine.update', node_id: node.id });
+    const job = () => mdb.repos.jobs.get(started.body.job_id)!;
+    await until(() => job().status !== 'running');
+    expect(job()).toMatchObject({ status: 'succeeded', result: { ok: true, probe_removed: true, updates_after: 0 } });
+    const log = mdb.repos.jobs.logs(job().id).map((l) => l.line);
+    expect(log).toEqual(
+      expect.arrayContaining(['Step 1/2: Refresh package lists', 'out| ran apt-get update', 'The probe is removed.']),
+    );
+    expect(mdb.repos.nodes.get(node.id)!.status).toBe('ready');
+    const again = await api('POST', '/nodes/gpu-box/update', { ...plan, wait: false });
+    expect([again.status, again.body.error?.details?.reason]).toEqual([409, 'no_probe']);
   });
 
   it('a failed step skips the rest; the probe is removed anyway; a disk step needs a plan of its own', async () => {

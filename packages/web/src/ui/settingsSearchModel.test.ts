@@ -11,6 +11,30 @@ import {
   searchSettings,
 } from './settingsSearchModel.js';
 
+describe('simple mode (VM-3035)', () => {
+  const simple = (q: string) => searchSettings(q, undefined, Infinity, { mode: 'simple' });
+
+  it('names and explains the results in the words of the page', () => {
+    const cycle = simple('work cycle').find((h) => h.id === 'workflow.mode');
+    expect(cycle?.description).toContain('Build, Merge in and Check take turns');
+    expect(simple('longest build phase')[0]).toMatchObject({ id: 'cycle.max_hours', label: 'Longest Build phase' });
+    expect(
+      simple('offline')
+        .map((h) => h.description)
+        .join(' '),
+    ).not.toMatch(/\bnodes?\b/i);
+    expect(settingJumps('longest build', null, 'simple')[0]?.label).toBe('Longest Build phase');
+  });
+
+  it("still finds a setting by the catalog's words; expert mode keeps them", () => {
+    expect(simple('longest dev phase').map((h) => h.id)).toContain('cycle.max_hours');
+    expect(searchSettings('longest dev phase', undefined, 20, { mode: 'expert' })).toEqual(
+      searchSettings('longest dev phase'),
+    );
+    expect(settingJumps('longest dev phase', null)[0]?.label).toBe('Longest dev phase');
+  });
+});
+
 describe('searchSettings', () => {
   it("'cycle' finds the test cadence keys, label matches first", () => {
     const hits = searchSettings('cycle');

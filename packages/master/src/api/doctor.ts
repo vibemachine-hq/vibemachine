@@ -20,11 +20,20 @@ export function registerDiagnosticsRoutes(
 ): void {
   registerRoute(api, routes.diagnose, deps, ({ body, principal }) => diagnostics.diagnose(body, actorOf(principal)));
   registerRoute(api, routes.inspectMachine, deps, ({ body, principal }) =>
-    diagnostics.inspect(body, actorOf(principal)),
+    body.wait === false
+      ? diagnostics.startInspect(body, actorOf(principal))
+      : diagnostics.inspect(body, actorOf(principal)),
   );
-  registerRoute(api, routes.applyFix, deps, ({ body, principal }) => diagnostics.fix(body, actorOf(principal)), {
-    validate: ({ body }) => void diagnostics.checkPlan(body),
-  });
+  registerRoute(
+    api,
+    routes.applyFix,
+    deps,
+    ({ body, principal }) =>
+      body.wait === false && !body.dry_run
+        ? diagnostics.startFix(body, actorOf(principal))
+        : diagnostics.fix(body, actorOf(principal)),
+    { validate: ({ body }) => void diagnostics.checkPlan(body) },
+  );
 }
 
 /** `POST /nodes/:id/update` (task VM-196): an approved update plan run as root through a probe on the node's machine. */
@@ -33,7 +42,10 @@ export function registerNodeUpdateRoute(api: FastifyInstance, deps: RegisterDeps
     api,
     routes.updateNode,
     deps,
-    ({ params, body, principal }) => plans.apply(params.id, body, actorOf(principal), sessionRunId(principal)),
+    ({ params, body, principal }) =>
+      body.wait === false
+        ? plans.start(params.id, body, actorOf(principal), sessionRunId(principal))
+        : plans.apply(params.id, body, actorOf(principal), sessionRunId(principal)),
     { validate: ({ params, body }) => plans.check(params.id, body) },
   );
 }

@@ -9,6 +9,6 @@ exports[`vibem-mcp tools (task 144) > the write tools models guess most carry a 
   "create_memory": "Add a memory entry. E.g. {"id":"<project>","body":{"kind":"decision","title":"…","body":"…"}}",
   "create_task": "Create a task. E.g. {"id":"<project>","body":{"title":"Fix login","description":"…"}}",
   "update_memory": "Update a memory entry. E.g. {"id":"<memory ULID>","body":{"body":"…"}}",
-  "update_task": "Update task fields. E.g. {"id":"VM-12","body":{"priority":1}}",
+  "update_task": "Update task fields. E.g. {"id":"APP-12","body":{"priority":1}}",
 }
 `;

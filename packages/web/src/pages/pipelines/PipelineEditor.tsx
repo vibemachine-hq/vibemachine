@@ -26,6 +26,7 @@ import {
   useId,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -95,6 +96,25 @@ function useInvalid(): (path: string) => true | undefined {
   const paths = useContext(InvalidPaths);
   return (path) => (paths.has(path) ? true : undefined);
 }
+/** The definition is only looked at (its project is in the trash): folds and steps open, nothing can be changed. */
+const ReadOnly = createContext(false);
+
+/** Fields that cannot be changed while the editor is read-only; what opens a step or a section stays outside of it. */
+function Fields({ children }: { children: ReactNode }) {
+  if (!useContext(ReadOnly)) return children;
+  return (
+    // No examples: in a field that is off they read like stored values.
+    <fieldset disabled className="contents [&_::placeholder]:text-transparent">
+      {children}
+    </fieldset>
+  );
+}
+
+/** A button that changes the definition: not there while the editor is read-only. */
+function EditButton(props: ComponentProps<typeof Button>) {
+  return useContext(ReadOnly) ? null : <Button {...props} />;
+}
+
 /** A narrow input (numbers, times): the shared look without its full width. */
 const NARROW = INPUT.replace('w-full ', '');
 
@@ -180,6 +200,7 @@ export function PipelineEditor({
   initialYaml = null,
   invalid,
   switchSlot,
+  readOnly = false,
 }: {
   draft: Draft;
   onChange: (d: Draft) => void;
@@ -194,6 +215,8 @@ export function PipelineEditor({
   invalid?: ReadonlySet<string>;
   /** Where the Form | YAML switch goes: the page's row of views (VM-2783; null until it is there). Else above the form. */
   switchSlot?: HTMLElement | null;
+  /** Only to look at: `onChange` is never called. */
+  readOnly?: boolean;
 }) {
   const [view, setView] = useState<'form' | 'yaml'>(initialYaml === null ? 'form' : 'yaml');
   const [yamlText, setYamlText] = useState<string | null>(initialYaml);
@@ -225,7 +248,7 @@ export function PipelineEditor({
       setView('yaml');
       return;
     }
-    if (yamlText !== null && !(await applyYaml(yamlText))) return;
+    if (!readOnly && yamlText !== null && !(await applyYaml(yamlText))) return;
     setView('form');
   };
   const applyYaml = async (text: string): Promise<boolean> => {
@@ -261,149 +284,154 @@ export function PipelineEditor({
     />
   );
   return (
-    <InvalidPaths.Provider value={paths}>
-      <div className="flex min-w-0 flex-col gap-4">
-        <datalist id={listId}>
-          {secretList.map((n) => (
-            <option key={n} value={n} />
-          ))}
-        </datalist>
-        {switchSlot === undefined ? viewSwitch : switchSlot ? createPortal(viewSwitch, switchSlot) : null}
-        {view === 'yaml' ? (
-          <section aria-label="YAML" className="flex min-w-0 flex-col gap-2">
-            <p className="text-[12px] text-tx3">
-              The whole definition
-              <ExpertOnly>
-                , as <code className="font-mono">vibem pipeline add -f</code> reads it
-              </ExpertOnly>
-              . Edits apply when you switch back to the form or save.
-            </p>
-            <textarea
-              aria-label="Pipeline YAML"
-              spellCheck={false}
-              value={yamlText ?? ''}
-              onChange={(e) => {
-                setYamlText(e.target.value);
-                void applyYaml(e.target.value);
-              }}
-              rows={Math.min(40, Math.max(12, (yamlText ?? '').split('\n').length + 2))}
-              className={MONO_AREA}
-            />
-            {yamlError ? <YamlError message={yamlError} /> : null}
-          </section>
-        ) : (
-          <>
-            <Section title="General">
-              <Row label="Name">
-                <input
-                  aria-label="Name"
-                  aria-invalid={paths.has('name') || undefined}
-                  value={draft.name}
-                  onChange={(e) => set('name', e.target.value)}
-                  placeholder="deploy-web"
-                  className={`${INPUT} ${BAD} font-mono`}
-                />
-              </Row>
-              <Row label="Description">
-                <textarea
-                  aria-label="Description"
-                  aria-invalid={paths.has('description') || undefined}
-                  value={draft.description}
-                  onChange={(e) => set('description', e.target.value)}
-                  rows={2}
-                  placeholder="What it does and when"
-                  className={`${AREA} ${BAD}`}
-                />
-              </Row>
-              <Switch
-                label="Enabled"
-                on={draft.enabled}
-                onChange={(v) => set('enabled', v)}
-                help="Off: nothing starts it: no trigger, no Run, no Rerun."
+    <ReadOnly.Provider value={readOnly}>
+      <InvalidPaths.Provider value={paths}>
+        <div className="flex min-w-0 flex-col gap-4">
+          <datalist id={listId}>
+            {secretList.map((n) => (
+              <option key={n} value={n} />
+            ))}
+          </datalist>
+          {switchSlot === undefined ? viewSwitch : switchSlot ? createPortal(viewSwitch, switchSlot) : null}
+          {view === 'yaml' ? (
+            <section aria-label="YAML" className="flex min-w-0 flex-col gap-2">
+              <p className="text-[12px] text-tx3">
+                The whole definition
+                <ExpertOnly>
+                  , as <code className="font-mono">vibem pipeline add -f</code> reads it
+                </ExpertOnly>
+                .{readOnly ? null : ' Edits apply when you switch back to the form or save.'}
+              </p>
+              <textarea
+                aria-label="Pipeline YAML"
+                spellCheck={false}
+                readOnly={readOnly}
+                value={yamlText ?? ''}
+                onChange={(e) => {
+                  setYamlText(e.target.value);
+                  void applyYaml(e.target.value);
+                }}
+                rows={Math.min(40, Math.max(12, (yamlText ?? '').split('\n').length + 2))}
+                className={MONO_AREA}
               />
-              <Switch
-                label="Approval"
-                on={draft.approval}
-                onChange={(v) => set('approval', v)}
-                help="Triggered runs and runs started by others wait for your approval in the inbox; your own Run counts as approval. Only the owner can turn it off."
+              {yamlError ? <YamlError message={yamlError} /> : null}
+            </section>
+          ) : (
+            <>
+              <Section title="General">
+                <Fields>
+                  <Row label="Name">
+                    <input
+                      aria-label="Name"
+                      aria-invalid={paths.has('name') || undefined}
+                      value={draft.name}
+                      onChange={(e) => set('name', e.target.value)}
+                      placeholder="deploy-web"
+                      className={`${INPUT} ${BAD} font-mono`}
+                    />
+                  </Row>
+                  <Row label="Description">
+                    <textarea
+                      aria-label="Description"
+                      aria-invalid={paths.has('description') || undefined}
+                      value={draft.description}
+                      onChange={(e) => set('description', e.target.value)}
+                      rows={2}
+                      placeholder="What it does and when"
+                      className={`${AREA} ${BAD}`}
+                    />
+                  </Row>
+                  <Switch
+                    label="Enabled"
+                    on={draft.enabled}
+                    onChange={(v) => set('enabled', v)}
+                    help="Off: nothing starts it: no trigger, no Run, no Rerun."
+                  />
+                  <Switch
+                    label="Approval"
+                    on={draft.approval}
+                    onChange={(v) => set('approval', v)}
+                    help="Triggered runs and runs started by others wait for your approval in the inbox; your own Run counts as approval. Only the owner can turn it off."
+                  />
+                  {global ? null : (
+                    <Switch
+                      label="Runs may run it"
+                      on={draft.runs_may_run}
+                      onChange={(v) => set('runs_may_run', v)}
+                      help="Agent runs of the project may start it manually. Only the owner can turn it on."
+                    />
+                  )}
+                </Fields>
+              </Section>
+              <TriggersSection
+                triggers={draft.triggers}
+                onChange={(t) => set('triggers', t)}
+                secretsList={listId}
+                global={global}
+                pipelineId={pipelineId}
               />
-              {global ? null : (
-                <Switch
-                  label="Runs may run it"
-                  on={draft.runs_may_run}
-                  onChange={(v) => set('runs_may_run', v)}
-                  help="Agent runs of the project may start it manually. Only the owner can turn it on."
-                />
-              )}
-            </Section>
-            <TriggersSection
-              triggers={draft.triggers}
-              onChange={(t) => set('triggers', t)}
-              secretsList={listId}
-              global={global}
-              pipelineId={pipelineId}
-            />
-            <StepsSection
-              title="Steps"
-              zone="main"
-              steps={draft.steps}
-              onChange={(s) => set('steps', s)}
-              pickers={pickers}
-              listId={listId}
-              global={global}
-              projectId={projectId}
-              vars={draft.vars}
-              before={[]}
-              noRollback={draft.rollback_steps.length === 0}
-            />
-            <StepsSection
-              title="Rollback steps"
-              zone="rollback"
-              help="Run after a step that fails with “on failure: rollback”."
-              steps={draft.rollback_steps}
-              onChange={(s) => set('rollback_steps', s)}
-              pickers={pickers}
-              listId={listId}
-              global={global}
-              projectId={projectId}
-              vars={draft.vars}
-              before={draft.steps}
-            />
-            <FoldSection
-              title="Variables and secrets"
-              summary={varsText(draft)}
-              startOpen={varsText(draft) !== 'none'}
-              force={linesProblem(draft.vars) !== null || named(paths, ['vars', 'secrets'])}
-            >
-              <Row
-                label="Variables"
-                help={
-                  'KEY=value per line; steps get them as environment variables. Several lines: KEY="first\\nsecond".'
-                }
+              <StepsSection
+                title="Steps"
+                zone="main"
+                steps={draft.steps}
+                onChange={(s) => set('steps', s)}
+                pickers={pickers}
+                listId={listId}
+                global={global}
+                projectId={projectId}
+                vars={draft.vars}
+                before={[]}
+                noRollback={draft.rollback_steps.length === 0}
+              />
+              <StepsSection
+                title="Rollback steps"
+                zone="rollback"
+                help="Run after a step that fails with “on failure: rollback”."
+                steps={draft.rollback_steps}
+                onChange={(s) => set('rollback_steps', s)}
+                pickers={pickers}
+                listId={listId}
+                global={global}
+                projectId={projectId}
+                vars={draft.vars}
+                before={draft.steps}
+              />
+              <FoldSection
+                title="Variables and secrets"
+                summary={varsText(draft)}
+                startOpen={varsText(draft) !== 'none'}
+                force={linesProblem(draft.vars) !== null || named(paths, ['vars', 'secrets'])}
               >
-                <TextLines
+                <Row
                   label="Variables"
-                  value={linesText(draft.vars, kvText)}
-                  problem={linesProblem(draft.vars)}
-                  onChange={(t) => set('vars', parseKv(t))}
-                  placeholder={'APP_URL=https://app.example.com'}
-                />
-              </Row>
-              <Row label="Secrets" help="A vault secret by name, as an environment variable. Values never show here.">
-                <SecretRefs
-                  refs={draft.secrets}
-                  onChange={(s) => set('secrets', s)}
-                  listId={listId}
-                  empty={secretList.length === 0}
-                  read={pickers.reads.secrets}
-                />
-              </Row>
-            </FoldSection>
-            <RulesSection rules={draft.rules} onChange={(r) => set('rules', r)} />
-          </>
-        )}
-      </div>
-    </InvalidPaths.Provider>
+                  help={
+                    'KEY=value per line; steps get them as environment variables. Several lines: KEY="first\\nsecond".'
+                  }
+                >
+                  <TextLines
+                    label="Variables"
+                    value={linesText(draft.vars, kvText)}
+                    problem={linesProblem(draft.vars)}
+                    onChange={(t) => set('vars', parseKv(t))}
+                    placeholder={'APP_URL=https://app.example.com'}
+                  />
+                </Row>
+                <Row label="Secrets" help="A vault secret by name, as an environment variable. Values never show here.">
+                  <SecretRefs
+                    refs={draft.secrets}
+                    onChange={(s) => set('secrets', s)}
+                    listId={listId}
+                    empty={secretList.length === 0}
+                    read={pickers.reads.secrets}
+                  />
+                </Row>
+              </FoldSection>
+              <RulesSection rules={draft.rules} onChange={(r) => set('rules', r)} />
+            </>
+          )}
+        </div>
+      </InvalidPaths.Provider>
+    </ReadOnly.Provider>
   );
 }
 
@@ -466,7 +494,7 @@ function FoldSection({
           </span>
         </button>
       </h3>
-      {open ? children : null}
+      {open ? <Fields>{children}</Fields> : null}
     </section>
   );
 }
@@ -607,19 +635,19 @@ function SecretRefs({
             onChange={(e) => onChange(refs.map((x, j) => (j === i ? { ...x, secret: e.target.value } : x)))}
             className={`${INPUT} min-w-0 flex-1 font-mono`}
           />
-          <Button
+          <EditButton
             square
             label={`Remove secret ${r.env || i + 1}`}
             onClick={() => onChange(refs.filter((_, j) => j !== i))}
           >
             <Trash2 size={13} aria-hidden="true" />
-          </Button>
+          </EditButton>
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        <Button label="Add secret" onClick={() => onChange([...refs, { env: '', secret: '' }])}>
+        <EditButton label="Add secret" onClick={() => onChange([...refs, { env: '', secret: '' }])}>
           <Plus size={13} aria-hidden="true" /> Secret
-        </Button>
+        </EditButton>
         {empty && read.data !== undefined ? (
           <span className="text-[12px] text-tx3">
             No secret is usable here yet (<EntityLink to={{ kind: 'secret' }}>Settings › Secrets</EntityLink>).
@@ -661,47 +689,49 @@ function TriggersSection({
       help="When it runs. Each trigger fires once per event; events of pipelines never trigger."
     >
       {triggers.length === 0 ? <p className="text-[12px] text-tx3">No trigger: it never starts on its own.</p> : null}
-      <ul className="flex min-w-0 flex-col gap-2" aria-label="Triggers">
-        {triggers.map((t, i) => (
-          <li key={i} className="flex min-w-0 flex-wrap items-start gap-2 rounded-md border border-bd bg-s2 p-2">
-            <select
-              aria-label={`Trigger ${i + 1} type`}
-              value={t.type}
-              onChange={(e) => put(i, newTrigger(e.target.value as TriggerType))}
-              className={`${SELECT} md:w-44`}
-            >
-              {TRIGGER_TYPES.filter((type) => !(global && type === 'ci' && t.type !== 'ci')).map((type) => (
-                <option key={type} value={type}>
-                  {TRIGGER_LABELS[type]}
-                </option>
-              ))}
-            </select>
-            <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-              <TriggerFields
-                t={t}
-                i={i}
-                onChange={(x) => put(i, x)}
-                secretsList={secretsList}
-                pipelineId={pipelineId}
-              />
-            </div>
-            <Button
-              square
-              label={`Remove trigger ${i + 1}`}
-              onClick={() => onChange(triggers.filter((_, j) => j !== i))}
-            >
-              <Trash2 size={13} aria-hidden="true" />
-            </Button>
-          </li>
-        ))}
-      </ul>
+      <Fields>
+        <ul className="flex min-w-0 flex-col gap-2" aria-label="Triggers">
+          {triggers.map((t, i) => (
+            <li key={i} className="flex min-w-0 flex-wrap items-start gap-2 rounded-md border border-bd bg-s2 p-2">
+              <select
+                aria-label={`Trigger ${i + 1} type`}
+                value={t.type}
+                onChange={(e) => put(i, newTrigger(e.target.value as TriggerType))}
+                className={`${SELECT} md:w-44`}
+              >
+                {TRIGGER_TYPES.filter((type) => !(global && type === 'ci' && t.type !== 'ci')).map((type) => (
+                  <option key={type} value={type}>
+                    {TRIGGER_LABELS[type]}
+                  </option>
+                ))}
+              </select>
+              <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+                <TriggerFields
+                  t={t}
+                  i={i}
+                  onChange={(x) => put(i, x)}
+                  secretsList={secretsList}
+                  pipelineId={pipelineId}
+                />
+              </div>
+              <EditButton
+                square
+                label={`Remove trigger ${i + 1}`}
+                onClick={() => onChange(triggers.filter((_, j) => j !== i))}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+              </EditButton>
+            </li>
+          ))}
+        </ul>
+      </Fields>
       <div>
-        <Button
+        <EditButton
           label="Add trigger"
           onClick={() => onChange([...triggers, newTrigger(triggers.length ? 'merge' : 'manual')])}
         >
           <Plus size={13} aria-hidden="true" /> Trigger
-        </Button>
+        </EditButton>
       </div>
     </Section>
   );
@@ -900,19 +930,23 @@ function RulesSection({ rules, onChange }: { rules: Draft['rules']; onChange: (r
                 onChange={(e) => setWin(windows.map((x, j) => (j === i ? { ...x, to: e.target.value } : x)))}
                 className={`${NARROW} w-28`}
               />
-              <Button square label={`Remove window ${i + 1}`} onClick={() => setWin(windows.filter((_, j) => j !== i))}>
+              <EditButton
+                square
+                label={`Remove window ${i + 1}`}
+                onClick={() => setWin(windows.filter((_, j) => j !== i))}
+              >
                 <Trash2 size={13} aria-hidden="true" />
-              </Button>
+              </EditButton>
             </li>
           ))}
         </ul>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
+          <EditButton
             label="Add window"
             onClick={() => setWin([...windows, { days: 'mon-fri', from: '08:00', to: '20:00' }])}
           >
             <Plus size={13} aria-hidden="true" /> Window
-          </Button>
+          </EditButton>
           {windows.length ? (
             <Segmented
               label="Outside the windows"
@@ -991,6 +1025,7 @@ function StepsSection({
   /** Main steps of a pipeline without rollback steps: "on failure: rollback" has nothing to run (VM-1251). */
   noRollback?: boolean;
 }) {
+  const readOnly = useContext(ReadOnly);
   // Steps open for editing by index; a new step opens itself.
   const [open, setOpen] = useState<Set<number>>(() => new Set(steps.length === 1 ? [0] : []));
   // React keys that go along with a step when it moves, so the focus does too; never made of what the step's fields edit
@@ -1015,7 +1050,7 @@ function StepsSection({
     move(from, hit.index);
   });
   const move = (from: number, to: number) => {
-    if (to < 0 || to >= steps.length || from === to) return;
+    if (readOnly || to < 0 || to >= steps.length || from === to) return;
     onChange(moveItem(steps, from, to));
     setIds(moveItem(keys, from, to));
     setOpen((o) => {
@@ -1041,6 +1076,7 @@ function StepsSection({
   let seen = 0;
   return (
     <Section title={title} {...(help ? { help } : {})}>
+      {readOnly && steps.length === 0 ? <p className="text-[12px] text-tx3">None.</p> : null}
       <ol data-drop-zone={dropZone} aria-label={title} className="flex min-w-0 flex-col gap-2">
         {steps.map((s, i) => {
           if (i === dragging) return null;
@@ -1064,15 +1100,17 @@ function StepsSection({
                 }}
               >
                 <div
-                  {...dnd.bind(i, String(i))}
+                  {...(readOnly ? {} : dnd.bind(i, String(i)))}
                   className="flex min-w-0 items-center gap-1.5 px-2 py-1.5 max-md:py-0.5"
                 >
-                  <span
-                    title="Drag to reorder (or Alt+↑/↓)"
-                    className="flex cursor-grab touch-none items-center self-stretch text-tx3"
-                  >
-                    <GripVertical size={14} aria-hidden="true" />
-                  </span>
+                  {readOnly ? null : (
+                    <span
+                      title="Drag to reorder (or Alt+↑/↓)"
+                      className="flex cursor-grab touch-none items-center self-stretch text-tx3"
+                    >
+                      <GripVertical size={14} aria-hidden="true" />
+                    </span>
+                  )}
                   <span className="w-5 shrink-0 text-right font-mono text-[11px] text-tx3">{i + 1}.</span>
                   <button
                     type="button"
@@ -1096,18 +1134,18 @@ function StepsSection({
                     </span>
                   </button>
                   <span className="flex shrink-0 gap-1">
-                    <Button square label={`Move ${s.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}>
+                    <EditButton square label={`Move ${s.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}>
                       <ArrowUp size={13} aria-hidden="true" />
-                    </Button>
-                    <Button
+                    </EditButton>
+                    <EditButton
                       square
                       label={`Move ${s.name} down`}
                       disabled={i === steps.length - 1}
                       onClick={() => move(i, i + 1)}
                     >
                       <ArrowDown size={13} aria-hidden="true" />
-                    </Button>
-                    <Button
+                    </EditButton>
+                    <EditButton
                       square
                       label={`Remove step ${s.name}`}
                       onClick={() => {
@@ -1117,21 +1155,23 @@ function StepsSection({
                       }}
                     >
                       <Trash2 size={13} aria-hidden="true" />
-                    </Button>
+                    </EditButton>
                   </span>
                 </div>
                 {isOpen ? (
                   <StepPath.Provider value={`${zonePath}.${i}`}>
-                    <StepForm
-                      step={s}
-                      onChange={(x) => onChange(steps.map((y, j) => (j === i ? x : y)))}
-                      pickers={pickers}
-                      listId={listId}
-                      global={global}
-                      projectId={projectId}
-                      inputChoices={agentInputChoices(vars, [...before, ...steps.slice(0, i)])}
-                      failover={zone === 'rollback' ? 'none' : noRollback ? 'no-rollback-steps' : 'rollback'}
-                    />
+                    <Fields>
+                      <StepForm
+                        step={s}
+                        onChange={(x) => onChange(steps.map((y, j) => (j === i ? x : y)))}
+                        pickers={pickers}
+                        listId={listId}
+                        global={global}
+                        projectId={projectId}
+                        inputChoices={agentInputChoices(vars, [...before, ...steps.slice(0, i)])}
+                        failover={zone === 'rollback' ? 'none' : noRollback ? 'no-rollback-steps' : 'rollback'}
+                      />
+                    </Fields>
                   </StepPath.Provider>
                 ) : null}
               </li>
@@ -1143,7 +1183,7 @@ function StepsSection({
         ) : null}
       </ol>
       <div>
-        <Button
+        <EditButton
           label={zone === 'main' ? 'Add step' : 'Add rollback step'}
           onClick={() => {
             onChange([...steps, newStep(steps, global)]);
@@ -1152,7 +1192,7 @@ function StepsSection({
           }}
         >
           <Plus size={13} aria-hidden="true" /> Step
-        </Button>
+        </EditButton>
       </div>
       {dnd.drag ? (
         <div
@@ -1377,6 +1417,7 @@ function TargetFields({
   listId: string;
   inputChoices: string[];
 }) {
+  const readOnly = useContext(ReadOnly);
   const at = useContext(StepPath);
   const bad = useInvalid();
   // The node or integration the target names, as a link to its page (VM-2162).
@@ -1707,7 +1748,7 @@ function TargetFields({
                 value={t.inputs as string[] | undefined}
                 onChange={(v) => setT({ inputs: v })}
               />
-              {inputChoices.length ? (
+              {inputChoices.length && !readOnly ? (
                 <div className="flex min-w-0 flex-wrap gap-1" aria-label="Add an input">
                   {inputChoices
                     .filter((c) => !((t.inputs as string[] | undefined) ?? []).includes(c))
@@ -1752,7 +1793,7 @@ function HostKey({ value, onClear }: { value: string | null | undefined; onClear
           <code className="min-w-0 truncate font-mono text-[12px] text-tx2" title={value}>
             {value}
           </code>
-          <Button onClick={onClear}>Unpin</Button>
+          <EditButton onClick={onClear}>Unpin</EditButton>
         </div>
       ) : (
         <span className="pt-2 text-[12px] text-tx3">not pinned yet</span>

@@ -10,6 +10,7 @@ import { configIssueText, type ConfigRow } from '../../ui/config.js';
 import { ErrorLine, Pill } from '../../ui/kit.js';
 import { ProvenanceBadge, resetTitle } from '../../ui/Provenance.js';
 import { ContextBox } from '../../ui/SettingField.js';
+import { useCatalogText } from '../../ui/simple.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 
 export const CONTEXT_ROWS = [
@@ -35,6 +36,7 @@ export function ContextLimitsTable({
   editing: ConfigEditing;
   layer: 'global' | 'project';
 }) {
+  const words = useCatalogText();
   return (
     <div className="px-4 pt-1 pb-3">
       <p className="mb-2 max-w-[72ch] text-[12px] text-tx3">
@@ -57,7 +59,8 @@ export function ContextLimitsTable({
         <tbody>
           {/* A project's page has no rows for the Controller, which only the whole master has (VM-2840). */}
           {CONTEXT_ROWS.filter(({ kind }) => rows.some((r) => r.path.startsWith(`context_limits.${kind}.`))).map(
-            ({ kind, label }) => {
+            ({ kind, label: name }) => {
+              const label = words(name);
               const paths = COLUMNS.map((c) => `context_limits.${kind}.${c.field}`);
               const mine = paths.map((p) => rows.find((r) => r.path === p));
               const staged = paths.some((p) => editing.pending.has(p));

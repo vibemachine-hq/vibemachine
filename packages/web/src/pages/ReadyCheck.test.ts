@@ -133,6 +133,22 @@ describe('ready check (VM-1750)', () => {
     expect(canStart(refused)).toBe(false);
   });
 
+  it('simple mode says machine, offline and Build (VM-3031)', () => {
+    const simple = (over: Partial<ReadyInput>) =>
+      Object.fromEntries(readyChecks({ ...all, ...over }, 'simple').map((c) => [c.key, c]));
+    expect(simple({}).start!.detail).toBe('Build run on pi with claude sonnet (claude-main)');
+    expect(simple({ nodes: [] }).node).toMatchObject({
+      label: 'Machine ready',
+      detail: 'No machine has joined yet: a machine runs the agents.',
+      fix: { label: 'Open Machines' },
+    });
+    expect(simple({ nodes: [node({ status: 'unreachable' })] }).node!.detail).toBe(
+      'No machine is ready (pi: offline).',
+    );
+    const refused = { refused: { code: 'conflict', message: 'no node can take the run: pi: unreachable' } };
+    expect(simple({ preview: refused }).start!.detail).toBe('No machine can take the run: pi is offline.');
+  });
+
   it('loading or no self-test yet is pending, not missing; tool failures never block', () => {
     const loading = readyChecks({
       ...all,

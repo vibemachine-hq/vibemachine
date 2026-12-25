@@ -890,6 +890,8 @@ export class NodeService {
     command: ProbeCommand,
     timeoutS: number,
     actor: string,
+    /** Of a call that runs as a job (VM-3036): its output while it runs (a node before that sends none) and its id. */
+    opts: { onOutput?: OnExecOutput | undefined; job_id?: string | undefined } = {},
   ): Promise<{ node_id: string; node_name: string; result: ProbeExecResult }> {
     const node = this.load(ref);
     const res = await this.request<NodeCommandResultMessage>(
@@ -898,6 +900,9 @@ export class NodeService {
       'host inspection',
       timeoutS * 1000 + HOST_INSPECT_GRACE_MS,
       (request_id) => ({ type: 'host.inspect', request_id, command, timeout_s: timeoutS }),
+      opts.onOutput
+        ? (_percent, lines, stream, continues) => opts.onOutput?.(stream ?? 'stdout', lines, continues)
+        : undefined,
     );
     if (!res.ok && res.error?.code === 'unsupported') {
       throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
@@ -924,6 +929,7 @@ export class NodeService {
         exit_code: result.exit_code,
         timed_out: result.timed_out,
         error: result.error,
+        ...(opts.job_id ? { job_id: opts.job_id } : {}),
       },
     });
     return { node_id: node.id, node_name: node.name, result };

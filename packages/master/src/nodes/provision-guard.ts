@@ -11,7 +11,8 @@ import { posix } from 'node:path';
 import type { ProbeCommand, ProvisionDanger } from '@vibem/shared';
 import { inspectsOnly, isReadingTool } from './provision-inspect.js';
 import { parseShell, quoteArgv, type ShellWord } from './provision-shell.js';
-import { changesNetwork, NETWORK_TOOLS } from './provision-tools.js';
+import { invocation, nestedScripts } from './provision-stdin.js';
+import { KERNEL_GUARD, KERNEL_PACKAGES, NETWORK_GUARD, type ToolGuard } from './provision-tools.js';
 
 /** The command as a shell script (argv words quoted). */
 function scriptOf(c: ProbeCommand): string {
@@ -212,7 +213,7 @@ const DANGER_COMMANDS: Record<ProvisionDanger, RegExp[]> = {
     /\b(grub-install|grub2-install|update-grub2?|grub2?-mkconfig|grubby|bootctl\s+(install|update|remove|set-default)|efibootmgr\s+(.*\s)?-[cbBoaAnN]|kernel-install|update-initramfs|dracut|mkinitcpio|rpi-eeprom-update|rpi-eeprom-config|flash-kernel)\b/,
     /\b(modprobe\s+(?!-n\b|--dry-run\b)|rmmod|insmod|depmod|dkms\s+(install|remove|build|autoinstall))/,
     /\bsysctl\s+(.*\s)?(-w|-p|--system|--load|\S+=\S+)/,
-    /\b(install|in|add|remove|purge|erase|-S\S*|-R\S*)\s+(.*\s)?(linux-image|linux-headers|linux-modules|linux-generic|linux-firmware|kernel(-core|-devel|-modules)?|nvidia-(driver|dkms|open|kernel)\S*|akmod-nvidia|kmod-nvidia\S*|raspberrypi-kernel|linux(-lts|-zen)?)\b/,
+    new RegExp(`\\b(install|in|add|remove|purge|erase)\\s+(.*\\s)?${KERNEL_PACKAGES}`),
     /\bmokutil\s+--(import|delete|disable-validation|enable-validation)|\bsbctl\s+(enroll-keys|sign)\b/,
   ],
 };
@@ -248,31 +249,32 @@ function changes(cleaned: string, depth = 0): boolean {
 
 /** Programs that run another command given in their arguments. */
 const LAUNCHERS =
-  /^(sudo|doas|env|nice|ionice|timeout|nohup|time|exec|builtin|stdbuf|busybox|command|xargs|su|runuser|chroot|setsid|unshare|nsenter|watch|systemd-run|flock|eval|trap|(ba|da|z|k|a|mk)?sh)$/;
+  /^(sudo|doas|env|nice|ionice|timeout|nohup|time|exec|builtin|stdbuf|busybox|command|xargs|su|runuser|pkexec|run0|chroot|(arch|artix|manjaro)-chroot|systemd-nspawn|setsid|unshare|nsenter|watch|systemd-run|flock|script|eval|trap|(ba|da|z|k|a|mk)?sh)$/;
 const SHELL_WORDS = /^([A-Za-z_]\w*\+?=.*|[{}!]|if|then|else|elif|do|while|until)$/s;
 
-/** Whether this simple command runs a network tool in a changing form, directly or through launchers. */
-function runsNetworkChange(words: ShellWord[], depth: number): boolean {
+/** Whether this simple command runs a tool of the guard in an endangering form, directly or through launchers. */
+function runsDanger(guard: ToolGuard, words: ShellWord[], depth: number): boolean {
   let launched = false;
   let option = false;
   for (let i = 0; i < words.length; i++) {
     const v = words[i]!.value;
     const name = posix.basename(v);
-    if (Object.hasOwn(NETWORK_TOOLS, name)) return changesNetwork(name, words.slice(i + 1));
+    if (Object.hasOwn(guard.tools, name)) return guard.endangers(name, words.slice(i + 1));
     if (LAUNCHERS.test(name)) {
       if (name === 'command' && /^-p?[vV]$/.test(words[i + 1]?.value ?? '')) return false;
       launched = true;
-      option = false;
+      // The first word after a chroot is the new root, in any spelling (`mnt`, `"$ROOT"`), like an option's value.
+      option = name.endsWith('chroot');
     } else if (!launched) {
       if (name === 'find') {
         return words.some(
-          (w, k) => k > i && /^-(exec|execdir|ok|okdir)$/.test(w.value) && runsNetworkChange(execOf(words, k), depth),
+          (w, k) => k > i && /^-(exec|execdir|ok|okdir)$/.test(w.value) && runsDanger(guard, execOf(words, k), depth),
         );
       }
       if (!SHELL_WORDS.test(v)) return false;
     } else if (/\s/.test(v)) {
       // Code of a nested shell, `eval` or `trap`.
-      if (networkToolChanges(v, depth + 1)) return true;
+      if (toolDanger(guard, v, depth + 1)) return true;
     } else if (v.startsWith('-')) option = true;
     else if (!SHELL_WORDS.test(v)) {
       // Another program: what follows are its arguments. After an option it may be the option's value (`-u root`).
@@ -291,23 +293,23 @@ function execOf(words: ShellWord[], at: number): ShellWord[] {
 }
 
 /**
- * Whether the script runs a network tool in a changing form, short verbs included (`ip l se`, `nmcli d dis`): judged on
- * the words the shell sees, so text that only mentions such a command (`echo`, `grep`) does not count.
+ * Whether the script runs a network tool in a changing form, short verbs included (`ip l se`, `nmcli d dis`), or a
+ * package manager upgrade that can replace the kernel (`apt-get dist-upgrade`, VM-3040): judged on the words the shell sees, so text that only mentions such a command (`echo`, `grep`) does not count.
  */
-function networkToolChanges(script: string, depth = 0): boolean {
+function toolDanger(guard: ToolGuard, script: string, depth = 0): boolean {
   if (depth > 4) return false;
   const parsed = parseShell(script);
   if (parsed) {
     return (
-      parsed.commands.some((c) => runsNetworkChange(c.words, depth)) ||
-      parsed.substitutions.some((s) => networkToolChanges(s, depth + 1))
+      parsed.commands.some((c) => runsDanger(guard, c.words, depth)) ||
+      parsed.substitutions.some((s) => toolDanger(guard, s, depth + 1))
     );
   }
   // A script the reader cannot follow: its plain words, command by command.
   return script
     .split(/[;&|\n()`'"]+/)
     .map((part) => part.split(/\s+/).flatMap((value) => (value ? [{ value, dynamic: false, quoted: false }] : [])))
-    .some((words) => runsNetworkChange(words, depth));
+    .some((words) => runsDanger(guard, words, depth));
 }
 
 /** Whether the command changes the machine (anything beyond inspecting it). */
@@ -315,17 +317,25 @@ export function mutatesMachine(c: ProbeCommand): boolean {
   return !inspectsOnly(scriptOf(c)) || changes(judged(c)) || commandDangers(c).length > 0;
 }
 
-/** The dangers the command carries (empty for inspection and ordinary installs). */
+const KINDS = ['network', 'disk', 'kernel'] as const;
+
+/** The dangers the command carries (empty for inspection and ordinary installs), nested scripts included. */
 export function commandDangers(c: ProbeCommand): ProvisionDanger[] {
+  const found = new Set([c, ...nestedScripts(scriptOf(c)).map((script) => ({ script }))].flatMap(ownDangers));
+  return KINDS.filter((kind) => found.has(kind));
+}
+
+function ownDangers(c: ProbeCommand): ProvisionDanger[] {
   const cleaned = judged(c);
   // A danger path counts only when the command changes something (reading /etc/ssh/sshd_config is inspection).
   const changing = changes(cleaned) || !inspectsOnly(scriptOf(c));
   const paths = changing ? pathsOf(scriptOf(c)) : null;
   const out: ProvisionDanger[] = [];
-  for (const kind of ['network', 'disk', 'kernel'] as const) {
+  for (const kind of KINDS) {
     if (
       DANGER_COMMANDS[kind].some((r) => r.test(cleaned)) ||
-      (kind === 'network' && networkToolChanges(scriptOf(c))) ||
+      (kind === 'network' && toolDanger(NETWORK_GUARD, scriptOf(c))) ||
+      (kind === 'kernel' && toolDanger(KERNEL_GUARD, scriptOf(c))) ||
       (changing && (DANGER_PATHS[kind].test(cleaned) || pathDanger(kind, paths)))
     ) {
       out.push(kind);
@@ -359,11 +369,7 @@ function pathsOf(script: string, depth = 0): NamedPath[] {
   const out: NamedPath[] = [];
   let cwd: string | null = null;
   for (const { words } of parsed.commands) {
-    const values = words.filter((w) => !w.dynamic || w.value.startsWith('/')).map((w: ShellWord) => w.value);
-    let at = values.findIndex((v) => !/^([A-Za-z_]\w*=|sudo$|env$|nice$|nohup$|exec$|xargs$|-)/.test(v));
-    if (at < 0) at = values.length;
-    const name = posix.basename(values[at] ?? '');
-    const args = values.slice(at + 1);
+    const { name, args } = invocation(words);
     const recursive = RECURSIVE_CHANGE[name]?.(args) ?? false;
     for (const v of args) {
       if (v.startsWith('-') || v.startsWith('~') || v.includes('$')) continue;
@@ -377,11 +383,6 @@ function pathsOf(script: string, depth = 0): NamedPath[] {
         : target && cwd && /^[\w.]/.test(target)
           ? posix.normalize(`${cwd}/${target}`)
           : null;
-    }
-    // Nested shells: their own paths (and `cd`s).
-    if (/^(ba|da|z|k|a)?sh$/.test(name)) {
-      const c = args.findIndex((v) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(v));
-      if (c >= 0 && args[c + 1] !== undefined) out.push(...pathsOf(args[c + 1]!, depth + 1));
     }
   }
   for (const sub of parsed.substitutions) out.push(...pathsOf(sub, depth + 1));

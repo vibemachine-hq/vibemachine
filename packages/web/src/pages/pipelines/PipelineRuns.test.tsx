@@ -7,7 +7,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
-import { draftOf } from './model.js';
+import { draftOf, NEW_SEGMENT } from './model.js';
 import { PipelineRunView, PipelineRunsList, StepCode, ownStartApproved, runKey, runsKey } from './PipelineRuns.js';
 import { PipelinesPage } from './PipelinesPage.js';
 
@@ -176,6 +176,52 @@ describe('pipeline runs link their entities (VM-2162)', () => {
     expect(page(false, `deploy/runs/${run.id}`)).toContain('disabled: enable it to rerun');
     expect(off(page(true, 'deploy'))).toBe(0);
     expect(off(page(true, `deploy/runs/${run.id}`))).toBe(0);
+  });
+
+  it('in the trash a pipeline and its run are only looked at (VM-3048)', () => {
+    const page = (status: Project['status'], sub: string) => {
+      const c = new QueryClient();
+      const p = {
+        ...draftOf(pipeline),
+        ...pipeline,
+        enabled: true,
+        triggers: [{ type: 'manual' }],
+        rules: {},
+        vars: {},
+        secrets: [{ env: 'KEY', secret: 'DEPLOY' }],
+      };
+      const own = { ...project, status };
+      c.setQueryData(PROJECTS_KEY, [own]);
+      c.setQueryData(['pipelines', 'one', P, 'deploy'], p);
+      c.setQueryData(runsKey(pipeline.id), { pages: [{ items: [], next_cursor: null }], pageParams: [undefined] });
+      c.setQueryData(runKey(run.id), { ...run, status: 'failed', steps: [{ ...run.steps[0], status: 'failed' }] });
+      c.setQueryData(runKey('live'), { ...run, id: 'live', status: 'running' });
+      return renderToString(
+        <QueryClientProvider client={c}>
+          <StaticRouter location={`${base}/${sub}`}>
+            <PipelinesPage project={own} sub={sub} />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    const changes = /> (?:Test|Run)<|Delete deploy|aria-label="(?:Add|Remove|Move) |Drag to reorder|<\/svg> Rerun/;
+    for (const sub of ['deploy', 'deploy/runs', `deploy/runs/${run.id}`]) {
+      expect(page('active', sub), sub).toMatch(changes);
+      expect(page('deleted', sub), sub).not.toMatch(changes);
+    }
+    // Work that still runs can be stopped there too (VM-3053); an ended run has nothing to cancel.
+    expect(page('deleted', 'deploy/runs/live')).toMatch(/<\/svg> Cancel/);
+    expect(page('deleted', 'deploy/runs/live')).not.toMatch(changes);
+    expect(page('deleted', `deploy/runs/${run.id}`)).not.toMatch(/<\/svg> Cancel/);
+    const editor = page('deleted', 'deploy');
+    // The fields are off; the buttons that open a step stay outside of them.
+    expect(editor).toContain('<fieldset disabled=""');
+    const outside = editor.replace(/<fieldset.*?<\/fieldset>/gs, '');
+    expect(outside).not.toMatch(/<(?:input|select|textarea)/);
+    expect(outside.match(/aria-expanded="false"/g)!.length).toBeGreaterThanOrEqual(3);
+    expect(page('deleted', 'deploy/runs')).toContain('Nothing starts it while the project is in the trash.');
+    expect(page('deleted', NEW_SEGMENT)).toContain('restore it to add one');
+    expect(page('deleted', NEW_SEGMENT)).not.toContain('<input');
   });
 
   it('a node the pickers do not know is plain text, not a broken link', () => {

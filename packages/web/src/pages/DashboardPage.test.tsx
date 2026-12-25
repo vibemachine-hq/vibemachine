@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../auth/AuthGate.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { needsMeKey } from './needs-me/model.js';
+import { NODES_KEYS } from './NodesPage.js';
 import {
   sessionsNote,
   countDoneSince,
@@ -320,6 +321,28 @@ describe('until the first run the checklist leads (VM-2817)', () => {
     expect(html(null)).not.toMatch(/Add node<\/button>|Add account<\/button>/);
     expect(html(iso(0))).toMatch(/Add node<\/button>/);
     expect(html(iso(0))).toMatch(/Add account<\/button>/);
+  });
+
+  it('the machine step and the empty card say machine in simple mode, node in expert mode (VM-3046)', () => {
+    const html = (runAt: string | null, nodes: Partial<Node>[]) =>
+      renderBothModes(<DashboardPage />, {
+        seed: (c) => {
+          c.setQueryData(ME_KEY, { authenticated: true, first_run: { run_at: runAt } });
+          c.setQueryData(DASH_KEYS.nodes, nodes);
+          c.setQueryData(NODES_KEYS.list, nodes);
+          c.setQueryData(['accounts', 'first-run'], []);
+          c.setQueryData(PROJECTS_KEY, []);
+        },
+      });
+    const offline: Partial<Node> = { id: 'N1', name: 'pi', status: 'unreachable', labels: {}, last_heartbeat: null };
+    for (const none of [html(null, []), html(iso(0), [])]) {
+      expect(none.simple).toMatch(/Add machine<\/button>/);
+      expect(none.simple).not.toContain('Add node');
+      expect(none.expert).toMatch(/Add node<\/button>/);
+    }
+    const down = html(null, [offline]);
+    expect(down.simple).toMatch(/href="\/nodes"[^>]*>Open Machines</);
+    expect(down.expert).toMatch(/href="\/nodes"[^>]*>Open Nodes</);
   });
 
   it('the tiles stay away while all are 0; a failed read is not a 0', () => {

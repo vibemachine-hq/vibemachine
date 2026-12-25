@@ -481,7 +481,7 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
           'duplicate-of': {
             type: 'string' as const,
             value: '<KEY>',
-            description: 'the task this one duplicates (required when a run cancels a task, tasks VM-243, VM-885)',
+            description: 'the task this one duplicates (required when a run cancels a task)',
           },
         }
       : {}),
@@ -490,7 +490,7 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
           'no-merge': {
             type: 'boolean' as const,
             description:
-              'dev runs: hand over without merging now; the work merges when the run ends (task VM-1604; default: ' +
+              'dev runs: hand over without merging now; the work merges when the run ends (default: ' +
               'sync merge_to, push and merge the task first)',
           },
         }
@@ -499,8 +499,7 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
       ? {
           'no-browser': {
             type: 'boolean' as const,
-            description:
-              'verify a UI task without a browser check (tasks VM-161, VM-2826); -m gives the reason, kept in the history',
+            description: 'verify a UI task without a browser check; -m gives the reason, kept in the history',
           },
         }
       : {}),
@@ -651,7 +650,7 @@ const textCommand = (name: 'handoff' | 'assume', summary: string): Command => ({
         options: {
           risky: {
             type: 'boolean' as const,
-            description: 'risky or hard to undo: the owner gets an inbox card (task VM-1621)',
+            description: 'risky or hard to undo: the owner gets an inbox card',
           },
         },
       }
@@ -869,8 +868,7 @@ export const taskCommands: Command[] = [
       backlog: { type: 'boolean', description: 'create in backlog instead of ready' },
       start: {
         type: 'boolean',
-        description:
-          'runs: file it and start it for this run in one step (work you do yourself; no other run gets it, VM-1940)',
+        description: 'runs: file it and start it for this run in one step (work you do yourself; no other run gets it)',
       },
       'allow-duplicate': {
         type: 'boolean',
@@ -1068,7 +1066,7 @@ export const taskCommands: Command[] = [
       lane: { type: 'string', value: '<lane>', description: 'what a dev run of this open lane would get (key or id)' },
       start: {
         type: 'boolean',
-        description: 'runs: take it — the task is chosen and started in one call, so no other run gets it (VM-1895)',
+        description: 'runs: take it — the task is chosen and started in one call, so no other run gets it',
       },
     },
     async run(ctx) {
@@ -1125,7 +1123,7 @@ export const taskCommands: Command[] = [
       "else wrote since — their changes are the project controller's to revert",
     args: [{ name: 'key', required: true }],
     options: {
-      preview: { type: 'boolean', description: 'only show what it would put back (task VM-2826)' },
+      preview: { type: 'boolean', description: 'only show what it would put back' },
     },
     write: true,
     async run(ctx) {
@@ -1163,7 +1161,7 @@ export const taskCommands: Command[] = [
       'verified-in': {
         type: 'string',
         value: '<docker|test_machine|fixtures|none>',
-        description: 'required (VM-1662): where you checked it first; none needs --reason',
+        description: 'required: where you checked it first; none needs --reason',
       },
       evidence: {
         type: 'string',
@@ -1226,7 +1224,7 @@ export const taskCommands: Command[] = [
   {
     path: ['task', 'pre-gate'],
     summary:
-      'the pre-merge gate result on a gate hold task (test runs, owner; VM-1704): passed merges the held branches, failed sends the run’s review tasks back with the failures',
+      'the pre-merge gate result on a gate hold task (test runs, owner): passed merges the held branches, failed sends the run’s review tasks back with the failures',
     args: [
       { name: 'key', required: true },
       { name: 'result', required: true },
@@ -1246,7 +1244,7 @@ export const taskCommands: Command[] = [
         multiple: true,
         value: '<KEY,…>',
         description:
-          'more holds checked in the same batch (merged together, the commands once): the same report for each (VM-1707)',
+          'more holds checked in the same batch (merged together, the commands once): the same report for each',
       },
     },
     write: 'unversioned',
@@ -1667,7 +1665,7 @@ export const taskCommands: Command[] = [
       recurring: { type: 'boolean', description: 'keep the point after it fires' },
       'after-cycle': {
         type: 'boolean',
-        description: 'pause after the cycle (VM-945): no new tasks; the work in flight is merged and tested first',
+        description: 'pause after the cycle: no new tasks; the work in flight is merged and tested first',
       },
       fixups: {
         type: 'string',

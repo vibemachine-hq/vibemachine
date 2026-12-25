@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { renderBothModes } from '../../ui/renderModes.js';
 import { boardKey } from '../board/model.js';
 import { RUN_LIST_COLUMNS, runHoverText, runListColumns, runListParts, runsListKey, runTaskRef } from './model.js';
-import { narrowColumns, RunsPage, tableFit } from './RunsPage.js';
+import { cardSortKeys, narrowColumns, RunsPage, tableFit } from './RunsPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = {
@@ -170,6 +170,17 @@ describe('runs list sorted by a column simple mode hides (VM-2604)', () => {
   it('a sort by a column both modes show stays in simple mode', () => {
     const { simple } = render('-duration');
     expect([costlyFirst(simple), sortedBy(simple)]).toEqual([true, 'Duration']);
+  });
+
+  it('the cards name the sort and offer Started as the way back; newest first adds nothing (VM-3033)', () => {
+    const bar = (html: string) =>
+      /aria-label="Sort by"[\s\S]*?<\/div>/.exec(html)?.[0].replace(/<[^>]*>/g, ' ') ?? null;
+    for (const html of Object.values(render('-duration'))) expect(bar(html)).toMatch(/Duration.*Started/);
+    for (const html of Object.values(render('time'))) expect(bar(html)).toMatch(/Started/);
+    for (const html of Object.values(render('-time'))) expect(bar(html)).toBeNull();
+    // Hidden in simple mode: newest first there.
+    expect(bar(render('-cost').simple)).toBeNull();
+    expect(cardSortKeys({ key: 'cost', dir: 'asc' })).toEqual(['cost', 'time']);
   });
 });
 

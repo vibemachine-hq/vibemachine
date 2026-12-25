@@ -25,7 +25,7 @@ const FIELD_OPTIONS: Record<string, OptionSpec> = {
   'reserve-memory': {
     type: 'string',
     value: '<MB>',
-    description: 'memory its test services need beside the run (heavy suites, VM-860): placement reserves it',
+    description: 'memory its test services need beside the run (heavy suites): placement reserves it',
   },
   'reserve-pids': { type: 'string', value: '<n>', description: 'pids its test services need (per container cap too)' },
   'reserve-cpus': { type: 'string', value: '<n>', description: 'CPUs its test services need' },

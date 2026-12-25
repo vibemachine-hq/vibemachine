@@ -803,7 +803,7 @@ export const runCommands: Command[] = [
       finish: {
         type: 'boolean',
         description:
-          'Finish and stop (VM-1713): the run finishes its current task (tests, commit, review or handoff), takes no ' +
+          'Finish and stop: the run finishes its current task (tests, commit, review or handoff), takes no ' +
           'new one and ends; a soft stop after modes.<mode>.finish_timeout_minutes (30)',
       },
       'cancel-finish': { type: 'boolean', description: 'lift a pending --finish: the run carries on' },
@@ -993,8 +993,7 @@ export const runCommands: Command[] = [
   },
   {
     path: ['controller', 'chat', 'ls'],
-    summary:
-      "the global controller's open chats (VM-2117): id, main, state (working / active / sleeping), last activity, title",
+    summary: "the global controller's open chats: id, main, state (working / active / sleeping), last activity, title",
     async run(ctx) {
       const r = await ctx.call('getControllerChats', {});
       ctx.print(r, () => [
@@ -1084,7 +1083,7 @@ export const runCommands: Command[] = [
     path: ['controller', 'sleep'],
     options: { project: projectOpt, global: globalControllerOpt, chat: chatOpt },
     summary:
-      "put the controller's session to sleep after its current turn (task VM-957): its container goes and frees the node, the session is kept and the next message wakes it",
+      "put the controller's session to sleep after its current turn: its container goes and frees the node, the session is kept and the next message wakes it",
     write: 'unversioned',
     async run(ctx) {
       const current = globalOf(ctx)
@@ -1191,7 +1190,7 @@ export const runCommands: Command[] = [
   {
     path: ['guard', 'decide'],
     summary:
-      'decide a run paused at a guard (controller or owner, VM-1763): raise <n> lifts its limit once (at most the ' +
+      'decide a run paused at a guard (controller or owner): raise <n> lifts its limit once (at most the ' +
       "hold's maximum), end stops it cleanly (it commits, hands off and pushes)",
     args: [{ name: 'run', required: true }, { name: 'decision', required: true }, { name: 'n' }],
     options: {
@@ -1233,7 +1232,7 @@ export const runCommands: Command[] = [
   {
     path: ['run', 'sleep'],
     summary:
-      'put a controller or chat session to sleep after its current turn (task VM-957): its container goes and frees the node, the session is kept and the next message (vibem run say) wakes it',
+      'put a controller or chat session to sleep after its current turn: its container goes and frees the node, the session is kept and the next message (vibem run say) wakes it',
     args: [{ name: 'id', required: true }],
     write: 'unversioned',
     async run(ctx) {

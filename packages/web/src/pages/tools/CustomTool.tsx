@@ -11,6 +11,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useFormProblems, type FormProblem } from '../../ui/formProblems.js';
 import { ErrorLine, Pill } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
+import { useCatalogText } from '../../ui/simple.js';
 import { categoryLabel, ownCategories, TOOL_CATALOG_KEY, type CatalogTool, type NodeCell } from './model.js';
 import { useNixSearch, useToolsRefresh, type NixPackage } from './parts.js';
 
@@ -157,6 +158,7 @@ export function CustomToolForm({
   onClose: () => void;
   onSave: (d: CustomDraft) => void;
 }) {
+  const words = useCatalogText();
   const [draft, setDraft] = useState<CustomDraft>(initial ?? draftOfTool(tool));
   const set = (o: Partial<CustomDraft>) => setDraft((d) => ({ ...d, ...o }));
   const form = useFormProblems(customProblems(draft, tools, !!tool));
@@ -248,14 +250,16 @@ export function CustomToolForm({
             />
           </label>
           <p id="custom-tool-check" className="text-[12px] text-tx3">
-            Optional. Runs on each node after the package was installed or updated there and must exit with 0. A failure
-            shows its output on the tool.
+            {words(
+              'Optional. Runs on each node after the package was installed or updated there and must exit with 0. A failure shows its output on the tool.',
+            )}
           </p>
         </div>
         {tool ? null : (
           <p className="text-[12px] text-tx3">
-            Nothing is installed yet: choose Every node on the tool, or add it to a project's list. Updates come with
-            the nixpkgs revision.
+            {words(
+              "Nothing is installed yet: choose Every node on the tool, or add it to a project's list. Updates come with the nixpkgs revision.",
+            )}
           </p>
         )}
       </div>
@@ -384,6 +388,7 @@ export function RemoveCustomTool({
   onClose: () => void;
   onRemove: () => void;
 }) {
+  const words = useCatalogText();
   // A failed check still has the package installed: the version says so.
   const on = cells.filter((c) => c.state === 'installed' || c.version !== null).map((c) => c.node);
   const unknown = cells.filter((c) => c.state === 'unknown').map((c) => c.node);
@@ -403,11 +408,11 @@ export function RemoveCustomTool({
       }
     >
       <div className="flex min-w-0 flex-col gap-2 text-[13px] [overflow-wrap:anywhere]">
-        <p>{`Your own tool ${t.name} (Nix package ${t.package}) leaves the catalog and the every-node list.`}</p>
+        <p>{`Your own tool ${t.name} (Nix package ${t.package}) leaves the catalog and the ${words('every-node')} list.`}</p>
         <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-1">
-          <dt className="text-tx3">Nodes</dt>
+          <dt className="text-tx3">{words('Nodes')}</dt>
           <dd>
-            {on.length ? `Installed for every project on ${on.join(', ')}.` : 'On no node for every project.'}
+            {on.length ? `Installed for every project on ${on.join(', ')}.` : words('On no node for every project.')}
             {unknown.length ? <span className="text-yellow">{` Not known: ${unknown.join(', ')}.`}</span> : null}
           </dd>
           <dt className="text-tx3">Projects</dt>
@@ -429,7 +434,7 @@ export function RemoveCustomTool({
           </dd>
         </dl>
         <p className="text-tx2">
-          Nodes drop it from their profiles at the next sync; running sessions keep their store paths.
+          {words('Nodes drop it from their profiles at the next sync; running sessions keep their store paths.')}
         </p>
         {error ? <ErrorLine>{errorMessage(error)}</ErrorLine> : null}
       </div>

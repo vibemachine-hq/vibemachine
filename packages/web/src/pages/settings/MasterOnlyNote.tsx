@@ -10,6 +10,7 @@ import { useMe } from '../../auth/AuthGate.js';
 import { displayValue, type ConfigRow } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { Card, ErrorLine } from '../../ui/kit.js';
+import { plainSetting, useKitMode } from '../../ui/simple.js';
 import { Button } from '../controls.js';
 import { NOT_ALLOWED } from './CheckAction.js';
 
@@ -52,6 +53,7 @@ export function MasterOnlyNoteView({
   /** Why the reader may not remove a value (the button is disabled, with the reason in sight). */
   refused?: string | null;
 }) {
+  const mode = useKitMode();
   const stored = storedMasterOnly(rows);
   if (stored.length === 0) return null;
   return (
@@ -65,7 +67,8 @@ export function MasterOnlyNoteView({
         </p>
         <ul aria-label="Settings without effect in this project" className="divide-y divide-bd">
           {stored.map(({ key, values }) => {
-            const label = settingMeta(key)?.label ?? key;
+            const meta = settingMeta(key);
+            const label = meta ? plainSetting(key, meta, mode).label : key;
             const staged = editing.pending.get(key)?.kind === 'reset';
             const error = [...editing.fieldErrors].find(([p]) => p === key || p.startsWith(`${key}.`))?.[1];
             return (
@@ -116,13 +119,15 @@ export function MasterOnlyNoteView({
 
 /** A link to a whole-master key on a project page (an old bookmark, History): where it is set instead. */
 export function MasterOnlyTarget({ path }: { path: string }) {
+  const mode = useKitMode();
+  const meta = settingMeta(path);
   return (
     <p
       role="status"
       data-setting={path}
       className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2"
     >
-      {`${settingMeta(path)?.label ?? path} ${MASTER_ONLY_REASON.split(';')[0]}. `}
+      {`${meta ? plainSetting(path, meta, mode).label : path} ${MASTER_ONLY_REASON.split(';')[0]}. `}
       <Link
         className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
         to={platformHref({ kind: 'setting', id: path })}

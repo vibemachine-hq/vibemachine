@@ -186,6 +186,8 @@ export const DiagnosticsInspectRequest = named(
       command: ProbeCommand,
       timeout_s: z.int().min(1).max(300).default(60),
       via: z.enum(DIAGNOSTICS_VIA).default('auto'),
+      /** false (VM-3036): checks the call, then answers with a job that runs it; its log is the output, live. */
+      wait: z.boolean().optional(),
     })
     .strict()
     .refine(targetGiven, { message: 'node or probe is required' }),
@@ -207,6 +209,11 @@ export const DiagnosticsInspectResult = named(
   }),
 );
 export type DiagnosticsInspectResult = z.infer<typeof DiagnosticsInspectResult>;
+
+/** Kinds of the jobs that run an inspection, a fix plan and an update plan called with `wait: false` (VM-3036). */
+export const MACHINE_INSPECT_JOB = 'machine.inspect';
+export const MACHINE_FIX_JOB = 'machine.fix';
+export const MACHINE_UPDATE_JOB = 'machine.update';
 
 /** Most steps in one fix plan. */
 export const FIX_PLAN_MAX_STEPS = 20;
@@ -235,6 +242,8 @@ export const FixPlanRequest = named(
       rerun_doctor: z.boolean().default(true),
       /** Check only (VM-2841): the probe it would run through and each step's dangers; nothing runs, no approval. */
       dry_run: z.boolean().default(false),
+      /** false (VM-3036): checks the call, then answers with a job that runs it; its log is the output, live. */
+      wait: z.boolean().optional(),
     })
     .strict()
     .refine(targetGiven, { message: 'node or probe is required' }),
@@ -288,6 +297,8 @@ export const NodeUpdatePlanRequest = named(
        * 409 `runs_active`). The node is cordoned while the plan runs and gets its status back afterwards.
        */
       drain_wait_s: z.int().min(0).max(NODE_UPDATE_MAX_DRAIN_S).default(0),
+      /** false (VM-3036): checks the call, then answers with a job that runs it; its log is the output, live. */
+      wait: z.boolean().optional(),
     })
     .strict(),
 );

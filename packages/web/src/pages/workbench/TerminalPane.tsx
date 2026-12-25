@@ -22,6 +22,7 @@ import { Card, EmptyState, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { copyText, readClipboard } from '../../ui/clipboard.js';
 import { useFitHeight } from '../../ui/fitHeight.js';
 import { Button, Dialog, Toggle } from '../controls.js';
+import { useCatalogText } from '../../ui/simple.js';
 import { MONO_AREA } from '../../ui/fields.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { useProjectConfig } from '../settings/ProjectSettings.js';
@@ -71,6 +72,7 @@ function useTerminals(project: Project) {
 }
 
 export function TerminalPane({ project }: { project: Project }) {
+  const words = useCatalogText();
   const qc = useQueryClient();
   const terminals = useTerminals(project);
   // Terminals that ended while shown stay as a tab with the reason until closed (task 490: a takeover stops the run's
@@ -247,7 +249,7 @@ export function TerminalPane({ project }: { project: Project }) {
             />
           ) : (
             <EmptyState title="No terminal open">
-              Terminals keep running on their node when you leave this page.
+              {words('Terminals keep running on their node when you leave this page.')}
             </EmptyState>
           )}
           {close.error ? <Note tone="red">{errorMessage(close.error)}</Note> : null}
@@ -292,6 +294,7 @@ function NewTerminal({
   onOpened: (t: Terminal) => void;
   onClose?: () => void;
 }) {
+  const words = useCatalogText();
   const qc = useQueryClient();
   const config = useProjectConfig(project.id);
   const [params] = useSearchParams();
@@ -352,12 +355,12 @@ function NewTerminal({
     for (const n of nodes.data ?? []) {
       out.push({
         value: `node:${n.id}`,
-        label: `Node shell · ${n.name} (audited)`,
+        label: `${words('Node shell')} · ${n.name} (audited)`,
         target: { kind: 'node', node: n.id },
       });
     }
     return out;
-  }, [runs.data, containers.data, nodes.data, project.id]);
+  }, [runs.data, containers.data, nodes.data, project.id, words]);
   const asked = askedTarget(params);
   const wanted = asked && ('run' in asked ? `run:${asked.run}` : `container:${asked.node}:${asked.container}`);
   const [choice, setChoice] = useState<{ value: string; label: string } | null>(null);
@@ -535,6 +538,7 @@ function TerminalView({
   /** A run terminal can be opened again (a taken-over run gets a shell on its kept worktree, task 490). */
   reopen?: { pending: boolean; error: string | null; go: () => void };
 }) {
+  const words = useCatalogText();
   const box = useRef<HTMLDivElement | null>(null);
   const height = useFitHeight(box, true);
   const ws = useRef<WebSocket | null>(null);
@@ -709,7 +713,7 @@ function TerminalView({
         >
           <RotateCw size={13} aria-hidden="true" className="animate-spin" />
           <span className="min-w-0 flex-1">
-            Reconnecting to {terminal.node_name}… the scrollback is kept on the node, nothing is lost.
+            Reconnecting to {terminal.node_name}… {words('the scrollback is kept on the node, nothing is lost.')}
           </span>
           <button
             type="button"

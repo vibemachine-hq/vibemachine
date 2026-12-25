@@ -19,6 +19,7 @@ import { useAllProjects, useProjects } from '../../ui/projects.js';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { RowLink } from '../../ui/rowlink.js';
 import { AREA, Button, Dialog, Segmented } from '../controls.js';
+import { inTrash } from '../ProjectTrash.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { PipelineEditor } from './PipelineEditor.js';
 import { PipelineRunView, PipelineRunsList, RunStatus } from './PipelineRuns.js';
@@ -80,9 +81,19 @@ export function PipelinesPage({ project, sub }: { project: Project | null; sub: 
   const view = viewOf(sub);
   const base = pipelinesBase(project?.slug ?? null);
   if (view.kind === 'list') return <PipelineList project={project} base={base} />;
+  if (view.kind === 'new' && project && inTrash(project)) {
+    return (
+      <EmptyState title="No new pipeline here">
+        The project is in the trash: restore it to add one.{' '}
+        <Link className="text-blue hover:underline" to={base}>
+          All pipelines
+        </Link>
+      </EmptyState>
+    );
+  }
   if (view.kind === 'new') return <PipelineDetail project={project} base={base} name={null} tab="editor" />;
   if (view.kind === 'run') {
-    return <PipelineRunView base={base} name={view.name} runId={view.runId} />;
+    return <PipelineRunView project={project} base={base} name={view.name} runId={view.runId} />;
   }
   return <PipelineDetail project={project} base={base} name={view.name} tab={view.tab} />;
 }
@@ -96,7 +107,9 @@ function PipelineList({ project, base }: { project: Project | null; base: string
   const projectOf = (id: string | null) =>
     id ? (project?.id === id ? project : projects.data?.find((p) => p.id === id)) : undefined;
   // One primary per view: the global page's; on the Automation tab every add button is secondary (VM-1445).
-  const add = (
+  // The trash is read-only (VM-3034): its pipelines can be looked at, not run or changed.
+  const trashed = project !== null && inTrash(project);
+  const add = trashed ? null : (
     <Button
       kind={project ? 'secondary' : 'primary'}
       onClick={() => navigate(`${base}/${NEW_SEGMENT}`)}
@@ -117,7 +130,7 @@ function PipelineList({ project, base }: { project: Project | null; base: string
       empty={
         none && project ? (
           <>
-            <span>{`No pipelines yet. ${about} Ask the controller to plan one with you, or add one here.`}</span>
+            <span>{`No pipelines yet. ${about}${trashed ? '' : ' Ask the controller to plan one with you, or add one here.'}`}</span>
             {add}
           </>
         ) : undefined
@@ -150,7 +163,15 @@ function PipelineList({ project, base }: { project: Project | null; base: string
                 ? `${pipelinesBase(owner.slug)}/${p.name}`
                 : null
               : `${pipelinesBase(null)}/${p.name}`;
-            return <PipelineRow key={p.id} pipeline={p} href={href} owner={project ? undefined : (owner ?? null)} />;
+            return (
+              <PipelineRow
+                key={p.id}
+                pipeline={p}
+                href={href}
+                trashed={trashed}
+                owner={project ? undefined : (owner ?? null)}
+              />
+            );
           })}
         </AutomationRows>
       )}
@@ -163,12 +184,15 @@ function PipelineRow({
   pipeline: p,
   href,
   owner,
+  trashed,
 }: {
   pipeline: Pipeline;
   /** Its page; null when its project is not listed. */
   href: string | null;
   /** The global list: its project (null = a project not listed); undefined on a project's page. */
   owner?: Pick<Project, 'slug' | 'name'> | null | undefined;
+  /** Its project is in the trash: only its definition and runs open. */
+  trashed: boolean;
 }) {
   const navigate = useNavigate();
   const [dialog, setDialog] = useState<'test' | 'run' | 'delete' | null>(null);
@@ -224,7 +248,7 @@ function PipelineRow({
       }
       last={<LastRun pipeline={p} href={href} />}
       actions={
-        href ? (
+        href && !trashed ? (
           <button
             type="button"
             className={ROW_BUTTON}
@@ -240,16 +264,18 @@ function PipelineRow({
       }
       // Below the row: beside the name it would leave no room for it.
       extra={p.missing_secrets?.length ? <NeedsSecrets names={p.missing_secrets} /> : null}
-      menuLabel={`${p.name}: edit, test, runs, delete`}
+      menuLabel={trashed ? `${p.name}: runs` : `${p.name}: edit, test, runs, delete`}
       menu={
-        href
-          ? [
-              { label: 'Edit', aria: `Edit ${p.name}`, onSelect: () => navigate(href) },
-              { label: 'Test…', aria: `Test ${p.name}`, onSelect: () => setDialog('test') },
-              { label: 'Runs', aria: `Runs of ${p.name}`, onSelect: () => navigate(`${href}/runs`) },
-              { label: 'Delete…', aria: `Delete ${p.name}`, danger: true, onSelect: () => setDialog('delete') },
-            ]
-          : []
+        href && trashed
+          ? [{ label: 'Runs', aria: `Runs of ${p.name}`, onSelect: () => navigate(`${href}/runs`) }]
+          : href
+            ? [
+                { label: 'Edit', aria: `Edit ${p.name}`, onSelect: () => navigate(href) },
+                { label: 'Test…', aria: `Test ${p.name}`, onSelect: () => setDialog('test') },
+                { label: 'Runs', aria: `Runs of ${p.name}`, onSelect: () => navigate(`${href}/runs`) },
+                { label: 'Delete…', aria: `Delete ${p.name}`, danger: true, onSelect: () => setDialog('delete') },
+              ]
+            : []
       }
     >
       {dialog === 'test' ? <TestDialog pipeline={p} onClose={() => setDialog(null)} /> : null}
@@ -384,6 +410,9 @@ function PipelineScreen({
   const qc = useQueryClient();
   const navigate = useNavigate();
   const global = project === null;
+  // The trash is read-only (VM-3048): the stored definition and the runs. Unsaved edits wait in the tab for a restore.
+  const trashed = project !== null && inTrash(project);
+  const stored = useMemo(() => (trashed && pipeline ? draftOf(pipeline) : null), [trashed, pipeline]);
   // Unsaved edits outlive the page (VM-2685): coming back shows them again.
   const draftScope = pipelineDraftScope(project, pipeline?.id ?? 'new');
   const [kept] = useState(() => readTabJson<KeptPipeline>(draftScope, parseDraftJson));
@@ -523,21 +552,23 @@ function PipelineScreen({
         {pipeline ? <span className="text-[12px] text-tx3">v{pipeline.version}</span> : null}
         {pipeline && !pipeline.enabled ? <Pill tone="gray">disabled</Pill> : null}
         <NeedsSecrets names={pipeline?.missing_secrets} />
-        <span className="ml-auto flex flex-wrap gap-2">
-          {onRuns ? null : (
-            <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('test')}>
-              <FlaskConical size={13} aria-hidden="true" /> Test
+        {trashed ? null : (
+          <span className="ml-auto flex flex-wrap gap-2">
+            {onRuns ? null : (
+              <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('test')}>
+                <FlaskConical size={13} aria-hidden="true" /> Test
+              </Button>
+            )}
+            <Button disabled={!!runWhy} title={runWhy} onClick={() => setDialog('run')}>
+              <Play size={13} aria-hidden="true" /> Run
             </Button>
-          )}
-          <Button disabled={!!runWhy} title={runWhy} onClick={() => setDialog('run')}>
-            <Play size={13} aria-hidden="true" /> Run
-          </Button>
-          {pipeline && !onRuns ? (
-            <Button square label={`Delete ${pipeline.name}`} onClick={() => setDialog('delete')}>
-              <Trash2 size={13} aria-hidden="true" />
-            </Button>
-          ) : null}
-        </span>
+            {pipeline && !onRuns ? (
+              <Button square label={`Delete ${pipeline.name}`} onClick={() => setDialog('delete')}>
+                <Trash2 size={13} aria-hidden="true" />
+              </Button>
+            ) : null}
+          </span>
+        )}
       </div>
       {pipeline?.missing_secrets?.length ? (
         <p role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] break-words text-red">
@@ -545,10 +576,10 @@ function PipelineScreen({
           <Link to="/settings/secrets" className="text-blue hover:underline">
             Settings › Secrets
           </Link>
-          {', or pick other secrets below.'}
+          {trashed ? '.' : ', or pick other secrets below.'}
         </p>
       ) : null}
-      {unread.length ? (
+      {unread.length && !trashed ? (
         <div role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] text-red">
           <p className="font-semibold">Fix these lines before you save or switch to YAML:</p>
           <ul className="mt-1 list-disc pl-5">
@@ -560,7 +591,7 @@ function PipelineScreen({
           </ul>
         </div>
       ) : null}
-      {pipeline && dirty && (newer || waiting) ? (
+      {pipeline && dirty && !trashed && (newer || waiting) ? (
         <div ref={notice}>
           <NewerNotice
             version={pipeline.version}
@@ -572,7 +603,7 @@ function PipelineScreen({
           />
         </div>
       ) : null}
-      {save.error && conflict === null ? (
+      {save.error && conflict === null && !trashed ? (
         <div role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] text-red">
           {problems && problems.length > 0 ? (
             <>
@@ -602,9 +633,19 @@ function PipelineScreen({
         ) : null}
         <div ref={setSwitchSlot} className={onRuns ? 'hidden' : 'ml-auto'} />
       </div>
-      {onRuns ? <PipelineRunsList pipeline={pipeline} base={base} /> : null}
+      {onRuns ? <PipelineRunsList pipeline={pipeline} base={base} trashed={trashed} /> : null}
       {/* Behind the Runs tab the editor stays only for YAML that does not parse: the draft does not have its text. */}
-      {onRuns && !yamlInvalid ? null : (
+      {onRuns && (trashed || !yamlInvalid) ? null : stored ? (
+        <PipelineEditor
+          key="read"
+          draft={stored}
+          onChange={() => undefined}
+          projectId={project?.id ?? null}
+          pipelineId={pipeline?.id ?? null}
+          switchSlot={switchSlot}
+          readOnly
+        />
+      ) : (
         <div data-pipeline-editor data-edit-tracked className={onRuns ? 'hidden' : 'contents'}>
           <PipelineEditor
             draft={draft}
@@ -619,7 +660,7 @@ function PipelineScreen({
         </div>
       )}
       <SaveBar
-        count={dirty ? Math.max(1, changedCount(draft, saved)) : 0}
+        count={dirty && !trashed ? Math.max(1, changedCount(draft, saved)) : 0}
         saving={save.isPending}
         error={dirty ? barError : null}
         blocked={yamlInvalid || unread.length > 0}
@@ -637,11 +678,13 @@ function PipelineScreen({
           if (pipeline) void reload();
         }}
       />
-      {dialog === 'test' && pipeline ? <TestDialog pipeline={pipeline} onClose={() => setDialog(null)} /> : null}
-      {dialog === 'run' && pipeline ? (
+      {dialog === 'test' && pipeline && !trashed ? (
+        <TestDialog pipeline={pipeline} onClose={() => setDialog(null)} />
+      ) : null}
+      {dialog === 'run' && pipeline && !trashed ? (
         <RunDialog pipeline={pipeline} base={base} onClose={() => setDialog(null)} />
       ) : null}
-      {dialog === 'delete' && pipeline ? (
+      {dialog === 'delete' && pipeline && !trashed ? (
         <DeleteDialog pipeline={pipeline} base={base} onClose={() => setDialog(null)} />
       ) : null}
     </section>

@@ -36,6 +36,7 @@ import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { onIntegrationsPage, settingHome } from '../../ui/settingHomes.js';
+import { plainSetting, useCatalogText, useKitMode } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { GateHooks } from './GateHooks.js';
 import { isGateHookKey } from './gateHooksModel.js';
@@ -244,6 +245,9 @@ export function SettingsGroups({
   const [params, setParams] = useLiveSearchParams();
   // The key whose provenance is open under its row (VM-405).
   const [explained, setExplained] = useState<string | null>(null);
+  // The Advanced view a link opens in simple mode reads in its words too (VM-3049).
+  const mode = useKitMode();
+  const words = useCatalogText();
   const flag = params.get('advanced');
   // `?setting=<key>` (search results, "Platform setting" links) jumps to the key, opening Advanced if needed.
   const asked = params.get('setting');
@@ -519,7 +523,7 @@ export function SettingsGroups({
           data-setting={target}
           className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2"
         >
-          {`Edit “${targetMeta?.label ?? target}” `}
+          {`Edit “${targetMeta ? plainSetting(target!, targetMeta, mode).label : target}” `}
           {layer === 'project' ? (
             <Link className="text-blue hover:underline" to={sectionHref(targetHome.project)}>
               {targetHome.where.project}
@@ -563,7 +567,7 @@ export function SettingsGroups({
       {groups.map(({ group, shown: list, hidden }) => {
         const info = SETTING_GROUPS.find((g) => g.id === group)!;
         const plain = simple ? PLAIN_DESCRIPTIONS[group] : undefined;
-        const description = plain === undefined ? info.description : plain;
+        const description = plain === undefined ? words(info.description) : plain;
         // Presets set keys of the full section: Advanced only (VM-1758).
         const presets = advanced ? GROUP_PRESETS[group] : undefined;
         const extra = extraFor(group);
@@ -608,7 +612,7 @@ export function SettingsGroups({
                 {collapsedOpen ? (
                   <div id="settings-advanced-body" className="border-t border-bd">
                     <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
-                      <span className="block max-w-[72ch]">{info.description}</span>
+                      <span className="block max-w-[72ch]">{words(info.description)}</span>
                     </p>
                     {list.length ? table(list) : null}
                   </div>
@@ -791,6 +795,8 @@ function Subgroups({
   /** Simple mode's Basic view (VM-2206): no subgroup titles or notes (each holds one or two rows there). */
   plain?: boolean;
 }) {
+  // The Advanced view a link opens in simple mode has the notes, in its words (VM-3035).
+  const words = useCatalogText();
   return (
     <>
       {splitBySubgroup(subgroups, list, subgroupOf, Object.keys(leads)).map((p) => (
@@ -807,7 +813,7 @@ function Subgroups({
               </h3>
               {p.id && (notes[p.id] ?? p.note) ? (
                 <p className="mt-0.5 max-w-[72ch] text-[12px] text-tx3" data-testid={`subgroup-note-${p.id}`}>
-                  {notes[p.id] ?? <GlossaryText>{p.note!}</GlossaryText>}
+                  {notes[p.id] ?? <GlossaryText>{words(p.note!)}</GlossaryText>}
                 </p>
               ) : null}
             </div>
@@ -829,6 +835,7 @@ function PresetBar({
   active: Preset | null;
   onPick: (p: Preset) => void;
 }) {
+  const words = useCatalogText();
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-bd px-4 py-2.5">
       <span className="text-[13px] text-tx">Preset</span>
@@ -842,7 +849,7 @@ function PresetBar({
           if (p) onPick(p);
         }}
       />
-      <span className="text-[12px] text-tx3">{active ? active.hint : 'your own values'}</span>
+      <span className="text-[12px] text-tx3">{active ? words(active.hint) : 'your own values'}</span>
     </div>
   );
 }

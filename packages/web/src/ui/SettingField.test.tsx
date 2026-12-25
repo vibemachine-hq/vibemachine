@@ -584,6 +584,9 @@ describe('model rule conditions in words (VM-2780)', () => {
     );
     expect(ruleConditionText({ modes: ['dev'], min_attempts: 10 })).toContain('11th');
     expect(ruleConditionText({ other: 1 })).toBe('every run, other 1');
+    expect(ruleConditionText({ modes: ['dev', 'merge'], sizes: ['L'] }, 'simple')).toBe(
+      'Build or Merge in runs, size L',
+    );
   });
 });
 

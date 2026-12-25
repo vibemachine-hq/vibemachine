@@ -18,8 +18,10 @@
  */
 import { randomBytes } from 'node:crypto';
 import {
+  MACHINE_UPDATE_JOB,
   NodeUpdatePlanRequest,
   type FixStepResult,
+  type JobAccepted,
   type JsonObject,
   type Node,
   type NodeOsUpdates,
@@ -34,6 +36,15 @@ import {
 import { parseUpdateOutput, UPDATE_SCRIPT } from '@vibem/node';
 import { checkPlanSteps, probeOfNode, redactResult, skippedNote } from '../doctor/diagnostics.js';
 import { HttpError } from '../errors.js';
+import {
+  planEnd,
+  planParams,
+  skippedStep,
+  stepTitle,
+  type CommandLog,
+  type MachineJobs,
+  type RunningCommand,
+} from './machine-jobs.js';
 import { describeCommand } from './probes.js';
 import { PROBE_REMOVE_SCRIPT } from './provision-agent.js';
 
@@ -46,7 +57,13 @@ export interface UpdatePlanProbes {
     probeId: string,
     sessionId: string,
     command: ProbeCommand,
-    opts: { timeout_s: number; actor: string; node_id?: string | undefined },
+    opts: {
+      timeout_s: number;
+      actor: string;
+      node_id?: string | undefined;
+      onOutput?: RunningCommand['onChunk'] | undefined;
+      job_id?: string | undefined;
+    },
   ): Promise<ProbeExecResult>;
   remove(probeId: string, actor: string): boolean;
 }
@@ -64,6 +81,8 @@ export interface NodeUpdatePlansOptions {
   publish?: (event: { type: string; actor: string; node_id: string; summary: string; data: JsonObject }) => void;
   /** Redacts secrets in the steps' output that is answered, as the job log does (VM-2841). */
   redact?: (text: string) => string;
+  /** Runs a plan as a job (`wait: false`, VM-3036). */
+  machineJobs?: Pick<MachineJobs, 'start'>;
   now?: () => number;
   /** Waits between drain checks (tests shorten it). */
   sleep?: (ms: number) => Promise<void>;
@@ -74,6 +93,16 @@ export interface NodeUpdatePlansOptions {
 const OUTPUT_TAIL = 2000;
 
 const tail = (text: string, max = OUTPUT_TAIL) => (text.length > max ? `…${text.slice(-(max - 1))}` : text);
+
+/** A plan that runs as a job is read in the Machine console: its refusal names no option of the API (VM-3039). */
+function jobRefusal(err: unknown, node: string): unknown {
+  const d = err instanceof HttpError ? (err.details as { reason?: unknown; runs?: string[] } | undefined) : undefined;
+  if (d?.reason !== 'runs_active') return err;
+  const runs = d.runs ?? [];
+  return new Error(
+    `runs are still active on ${node} (${runs.slice(0, 5).join(', ')}): run the plan again when they ended, or wait longer for them`,
+  );
+}
 
 export class NodeUpdatePlans {
   /** Nodes with a plan running: a second plan for the same node waits for the first (409 `busy`). */
@@ -93,15 +122,33 @@ export class NodeUpdatePlans {
     return node;
   }
 
-  /** `callerRun`: the session run that made the call; it is at work itself and not waited for (VM-2890). */
-  async apply(
-    nodeRef: string,
-    input: NodeUpdatePlanRequest,
-    actor: string,
-    callerRun?: string,
-  ): Promise<NodeUpdatePlanResult> {
+  /** {@link apply} as a job (`wait: false`), after its checks: the probe, no other plan running there. */
+  start(nodeRef: string, input: NodeUpdatePlanRequest, actor: string, callerRun?: string): JobAccepted {
+    const jobs = this.opts.machineJobs;
+    if (!jobs) throw new HttpError(503, 'unavailable', 'this master runs no jobs');
     const req = NodeUpdatePlanRequest.parse(input);
-    const dangers = checkPlanSteps(req.steps);
+    checkPlanSteps(req.steps);
+    const { node } = this.ready(nodeRef);
+    const redact = this.opts.redact ?? String;
+    const steps = req.steps.map((s) => ({ title: s.title, command: redact(describeCommand(s.command)) }));
+    return jobs.start(
+      MACHINE_UPDATE_JOB,
+      { node_id: node.id, actor, params: { ...planParams(req.reason, steps), downtime: req.downtime } },
+      async (log) => {
+        const r = await this.apply(nodeRef, req, actor, callerRun, log).catch((err: unknown) => {
+          throw jobRefusal(err, node.name);
+        });
+        return planEnd(r.steps, {
+          probe_name: r.probe_name,
+          probe_removed: r.probe_removed,
+          updates_after: r.updates_after?.count ?? null,
+        });
+      },
+    );
+  }
+
+  /** The node and the probe a plan runs through; 409 `no_probe` or `busy`. */
+  private ready(nodeRef: string): { node: Node; probe: Probe } {
     const node = this.node(nodeRef);
     const { probe, skipped } = probeOfNode(this.opts.probes.list(), node, this.opts.nodes.list());
     if (!probe) {
@@ -116,6 +163,23 @@ export class NodeUpdatePlans {
     if (this.running.has(node.id)) {
       throw new HttpError(409, 'conflict', `an update plan is already running on ${node.name}`, { reason: 'busy' });
     }
+    return { node, probe };
+  }
+
+  /**
+   * `callerRun`: the session run that made the call; it is at work itself and not waited for (VM-2890). `log`: the job
+   * the plan runs as.
+   */
+  async apply(
+    nodeRef: string,
+    input: NodeUpdatePlanRequest,
+    actor: string,
+    callerRun?: string,
+    log?: CommandLog,
+  ): Promise<NodeUpdatePlanResult> {
+    const req = NodeUpdatePlanRequest.parse(input);
+    const dangers = checkPlanSteps(req.steps);
+    const { node, probe } = this.ready(nodeRef);
     this.running.add(node.id);
     const before = node.status;
     let cordoned = false;
@@ -125,19 +189,22 @@ export class NodeUpdatePlans {
         this.opts.nodes.setState(node.id, { status: 'cordoned', cordon_reason: 'update_plan' });
         cordoned = true;
         this.publish(actor, node, 'node.update.cordoned', `${node.name} cordoned for an update plan`, {});
+        log?.note(`${node.name} takes no new runs while the plan runs.`);
       }
-      await this.drain(node, req.drain_wait_s, callerRun);
+      await this.drain(node, req.drain_wait_s, callerRun, log);
       let steps: FixStepResult[];
       let updatesAfter: NodeOsUpdates | null = null;
       let removed = false;
       try {
-        steps = await this.run(node, probe, req, dangers, actor);
+        steps = await this.run(node, probe, req, dangers, actor, log);
         // The node's own check reports again only every 6 h: read the pending updates now.
         updatesAfter = await this.readUpdates(probe, actor);
       } finally {
         // Whatever happened once root was used: no root access stays behind.
         removed = await this.removeProbe(probe, actor);
       }
+      log?.note(removed ? 'The probe is removed.' : 'The probe could not be removed from the machine.');
+      if (updatesAfter) log?.note(`${updatesAfter.count} updates of the system are pending now.`);
       const ok = steps.every((s) => s.status === 'ok');
       const result: NodeUpdatePlanResult = {
         node_id: node.id,
@@ -179,11 +246,13 @@ export class NodeUpdatePlans {
   }
 
   /** Waits up to `waitS` for the node's runs except the caller's own to end; 409 `runs_active` when some are left. */
-  private async drain(node: Node, waitS: number, callerRun?: string): Promise<void> {
+  private async drain(node: Node, waitS: number, callerRun?: string, log?: CommandLog): Promise<void> {
     const now = this.opts.now ?? Date.now;
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const end = now() + waitS * 1000;
+    let told = false;
     for (;;) {
+      if (log?.signal.aborted) throw HttpError.conflict('cancelled before the plan started');
       const active = this.opts.activeRuns(node.id).filter((r) => r.id !== callerRun);
       if (active.length === 0) return;
       if (now() >= end) {
@@ -197,6 +266,8 @@ export class NodeUpdatePlans {
           { reason: 'runs_active', node: node.name, runs: active.slice(0, 20).map((r) => r.id) },
         );
       }
+      if (!told) log?.note(`Waiting for ${active.length} active run(s) to end, up to ${Math.round(waitS / 60)} min.`);
+      told = true;
       await sleep(Math.min(this.opts.drainPollMs ?? 5000, Math.max(1, end - now())));
     }
   }
@@ -207,19 +278,28 @@ export class NodeUpdatePlans {
     req: ReturnType<typeof NodeUpdatePlanRequest.parse>,
     dangers: ReturnType<typeof checkPlanSteps>,
     actor: string,
+    log?: CommandLog,
   ): Promise<FixStepResult[]> {
     const steps: FixStepResult[] = [];
+    log?.note(`(as root through the probe "${probe.name}")`);
     await this.inSession(probe, actor, async (session) => {
       let failed = false;
       for (const [i, step] of req.steps.entries()) {
         const base = { title: step.title, command: describeCommand(step.command), dangers: dangers[i]! };
-        if (failed) {
+        if (failed || log?.signal.aborted) {
+          log?.note(skippedStep(i, req.steps.length, step.title));
           steps.push({ ...base, status: 'skipped', result: null });
           continue;
         }
         // A probe that went away (a reboot step, a lost connection) fails the step instead of the call.
+        const running = log?.command(step.command, stepTitle(i, req.steps.length, step.title));
         const raw = await this.opts.probes
-          .exec(probe.id, session, step.command, { timeout_s: step.timeout_s, actor, node_id: node.id })
+          .exec(probe.id, session, step.command, {
+            timeout_s: step.timeout_s,
+            actor,
+            node_id: node.id,
+            ...(log ? { onOutput: running?.onChunk, job_id: log.jobId } : {}),
+          })
           .catch((err: unknown): ProbeExecResult => ({
             ok: false,
             exit_code: null,
@@ -230,6 +310,7 @@ export class NodeUpdatePlans {
             truncated: false,
             error: err instanceof Error ? err.message : String(err),
           }));
+        running?.end(raw);
         const result = redactResult(raw, this.opts.redact);
         failed = !result.ok;
         steps.push({ ...base, status: result.ok ? 'ok' : 'failed', result });

@@ -2,7 +2,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../lib/api.js';
-import { forceableOf, overMb, StartAnyway } from './StartAnyway.js';
+import { forceableOf, overcommitWarning, overMb, StartAnyway } from './StartAnyway.js';
 
 const SHORT = 'not enough allocatable resources (memory: 4096 MB requested by 2 active runs + 2048 MB > 6014 MB)';
 
@@ -38,5 +38,8 @@ describe('Start anyway (task VM-177)', () => {
     );
     expect(html).toContain('Starting anyway overcommits pi by 130 MB; runs may be OOM-killed.');
     expect(html).toContain('Start anyway');
+    const unnamed = { node: null, shortfall: SHORT };
+    expect(overcommitWarning(unnamed)).toContain('overcommits the node by');
+    expect(overcommitWarning(unnamed, 'simple')).toContain('overcommits the machine by');
   });
 });

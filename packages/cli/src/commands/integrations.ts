@@ -641,7 +641,7 @@ export const integrationCommands: Command[] = [
       'read-only': { type: 'boolean', description: 'only tools annotated read-only (the default)' },
       'trust-answers': {
         type: 'boolean',
-        description: "owner: runs that called its tools merge without the owner's review (VM-1306)",
+        description: "owner: runs that called its tools merge without the owner's review",
       },
       'untrusted-answers': {
         type: 'boolean',

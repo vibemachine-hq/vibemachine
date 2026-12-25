@@ -402,3 +402,140 @@ export function changesNetwork(tool: string, args: ShellWord[]): boolean {
   const object = ipWords(args)?.[0];
   return !object || !['netns', 'vrf', 'tuntap', 'addrlabel', 'macsec', 'token', 'mptcp', 'stats'].includes(object);
 }
+
+// --- package managers -------------------------------------------------------------------------------------------
+
+/** Kernel, firmware and driver packages, as a pattern for the start of a package name. */
+export const KERNEL_PACKAGES =
+  '(linux-image|linux-headers|linux-modules|linux-generic|linux-firmware|kernel(-core|-devel|-modules)?|nvidia-(driver|dkms|open|kernel)\\S*|akmod-nvidia|kmod-nvidia\\S*|raspberrypi-kernel|linux(-lts|-zen)?)\\b';
+const KERNEL_PACKAGE = new RegExp(`^${KERNEL_PACKAGES}`);
+
+interface PackageManager {
+  /** Verbs that upgrade the whole system, whatever packages they name. */
+  system: string[];
+  /** Verbs that upgrade the whole system without a package, else only the named ones. */
+  upgrade?: string[];
+  /** Further verbs that replace the packages they name (`install` and `remove` are patterns of the guard). */
+  replace?: string[];
+  /** Options with a value in the next word. */
+  valued: string[];
+  /** Options with which nothing is installed: simulated or only downloaded. */
+  dryShort: string;
+  dryLong: string[];
+}
+
+const APT: PackageManager = {
+  system: ['upgrade', 'dist-upgrade', 'full-upgrade', 'safe-upgrade'],
+  replace: ['reinstall'],
+  valued: ['-o', '-c', '-t', '--option', '--config-file', '--target-release', '--default-release'],
+  dryShort: 'sd',
+  dryLong: ['simulate', 'just-print', 'dry-run', 'recon', 'no-act', 'download-only'],
+};
+const DNF: PackageManager = {
+  system: ['system-upgrade', 'offline-upgrade'],
+  upgrade: 'upgrade update up upgrade-minimal update-minimal distro-sync distrosync dsync'.split(' '),
+  replace: ['reinstall', 'downgrade', 'swap'],
+  valued: (
+    '-x --exclude --excludepkgs -c --config --repo --repoid --enablerepo --disablerepo --setopt --releasever ' +
+    '--installroot --advisory --bz --cve --sec-severity --forcearch --comment'
+  ).split(' '),
+  dryShort: '',
+  dryLong: ['assumeno', 'downloadonly'],
+};
+const ZYPPER: PackageManager = {
+  system: ['dist-upgrade', 'dup', 'patch'],
+  upgrade: ['update', 'up'],
+  valued: ['-r', '--repo', '--from', '-t', '--type', '-R', '--root', '-c', '--config', '--releasever'],
+  dryShort: 'Dd',
+  dryLong: ['dry-run', 'download-only'],
+};
+const APK: PackageManager = {
+  system: [],
+  upgrade: ['upgrade'],
+  valued: ['-X', '--repository', '-p', '--root', '--repositories-file', '--keys-dir', '--wait'],
+  dryShort: 's',
+  dryLong: ['simulate'],
+};
+
+/** Options of pacman with a value in the next word. */
+const PACMAN_VALUED = (
+  '-b --dbpath -r --root --arch --cachedir --color --config --gpgdir --hookdir --logfile --sysroot --ignore ' +
+  '--ignoregroup --overwrite --assume-installed --print-format'
+).split(' ');
+
+/**
+ * Arch's kernels (`linux`, `linux-zen`, Manjaro's `linux612`, a vendor's `linux-…`), their headers and firmware, and
+ * the NVIDIA modules; not the user space packages named like them (`linux-api-headers`, `nvidia-utils`).
+ */
+const PACMAN_KERNEL =
+  /^(linux\d*(?!\w)(?!-(api-headers|atm|docs|tools)\b)|nvidia(-\d+xx)?(-(open|lts|dkms))*(?=$|[=<>]|-\d+\.))/;
+
+/**
+ * `pacman -Syu`, `-Su docker`, `--sync --sysupgrade`: always the whole system; `-S`, `-U` and `-R` change the packages
+ * they name (`core/linux`, a package file). Queries (`-Ss`, `-Si`, …), `-p` and `-w` change nothing.
+ */
+function pacmanChangesKernel(args: string[]): boolean {
+  let short = '';
+  const long: string[] = [];
+  const packages: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const v = args[i]!;
+    if (PACMAN_VALUED.includes(v)) i++;
+    else if (v.startsWith('--')) long.push(v.slice(2));
+    else if (v.startsWith('-')) short += v.slice(1);
+    else packages.push(v.replace(/^.*\//, ''));
+  }
+  const has = (s: string, l: string) => short.includes(s) || long.includes(l);
+  if (has('p', 'print') || has('w', 'downloadonly')) return false;
+  const sync = has('S', 'sync');
+  if (sync && has('u', 'sysupgrade')) return true;
+  const queries = has('s', 'search') || has('i', 'info') || has('l', 'list') || has('g', 'groups') || has('c', 'clean');
+  // `-s` and `-c` mean `--recursive` and `--cascade` with `-R`.
+  const changes = (sync && !queries) || has('U', 'upgrade') || has('R', 'remove');
+  return changes && packages.some((p) => PACMAN_KERNEL.test(p));
+}
+
+/** Package managers whose upgrades can replace the kernel (pacman has options for verbs: judged on its own). */
+const MANAGERS: Record<string, PackageManager | null> = {
+  apt: APT,
+  'apt-get': APT,
+  aptitude: APT,
+  dnf: DNF,
+  dnf5: DNF,
+  yum: DNF,
+  microdnf: DNF,
+  zypper: ZYPPER,
+  apk: APK,
+  pacman: null,
+};
+
+/** Whether a call of a package manager upgrades the whole system, the kernel with it, or replaces a kernel package. */
+export function upgradesKernel(tool: string, words: ShellWord[]): boolean {
+  const args = values(words);
+  const m = MANAGERS[tool];
+  if (!m) return pacmanChangesKernel(args);
+  const operands: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const v = args[i]!;
+    if (m.valued.includes(v)) i++;
+    else if (v.startsWith('--')) {
+      if (m.dryLong.includes(v.slice(2))) return false;
+    } else if (v.startsWith('-')) {
+      // A glued value (`-oDebug::x=1`, `-tstable`) is no bundle of flags.
+      if (!m.valued.includes(v.slice(0, 2)) && [...v.slice(1)].some((c) => m.dryShort.includes(c))) return false;
+    } else operands.push(v);
+  }
+  const [verb = '', ...packages] = operands;
+  if (m.system.includes(verb)) return true;
+  const upgrade = m.upgrade?.includes(verb) ?? false;
+  if (upgrade && packages.length === 0) return true;
+  return (upgrade || !!m.replace?.includes(verb)) && packages.some((p) => KERNEL_PACKAGE.test(p));
+}
+
+/** Tools the guard judges by their words, and which of their calls carry the danger. */
+export interface ToolGuard {
+  tools: Readonly<Record<string, unknown>>;
+  endangers: (tool: string, args: ShellWord[]) => boolean;
+}
+export const NETWORK_GUARD: ToolGuard = { tools: NETWORK_TOOLS, endangers: changesNetwork };
+export const KERNEL_GUARD: ToolGuard = { tools: MANAGERS, endangers: upgradesKernel };

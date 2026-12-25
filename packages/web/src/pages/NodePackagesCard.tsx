@@ -7,9 +7,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Job, Node, PackagesUpdateResult } from '@vibem/shared';
 import { useState } from 'react';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { ago, plural } from '../ui/format.js';
 import { Card, CardHeader, Note, Pill, QueryLoadError } from '../ui/kit.js';
+import { useCatalogText, useErrorText } from '../ui/simple.js';
 import { Button, Dialog } from './controls.js';
 
 export const PACKAGES_UPDATE_JOB = 'packages_update';
@@ -176,6 +177,8 @@ function ResultDetails({ job, result: r }: { job: Job; result: PackagesUpdateRes
 
 /** Overview card of one node: the button and the latest run of it. */
 export function NodePackagesCard({ node: n }: { node: Pick<Node, 'id' | 'name' | 'status'> }) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const latest = useLatestPackagesJob(n.id);
@@ -211,7 +214,7 @@ export function NodePackagesCard({ node: n }: { node: Pick<Node, 'id' | 'name' |
         <QueryLoadError what="the last package update" q={latest} />
       ) : !job ? (
         <p className="px-4 py-3 text-[12px] text-tx3">
-          Brings the tools and Nix packages of this node up to date in one go and lists what it did.
+          {words('Brings the tools and Nix packages of this node up to date in one go and lists what it did.')}
         </p>
       ) : running ? (
         <p className="px-4 py-3 text-[13px] text-tx2" data-testid="packages-running">
@@ -228,9 +231,9 @@ export function NodePackagesCard({ node: n }: { node: Pick<Node, 'id' | 'name' |
       {open ? (
         <StepsDialog
           title={`Update packages on ${n.name}`}
-          intro="One action that brings this node's software up to date and shows what it did."
+          intro={words("One action that brings this node's software up to date and shows what it did.")}
           pending={start.isPending}
-          error={start.error ? errorMessage(start.error) : null}
+          error={start.error ? errorText(start.error) : null}
           onClose={() => setOpen(false)}
           onSubmit={(steps) => start.mutate(steps)}
         />
@@ -241,6 +244,8 @@ export function NodePackagesCard({ node: n }: { node: Pick<Node, 'id' | 'name' |
 
 /** Nodes list: update every connected ready node; each node's card shows its result. */
 export function UpdateAllPackagesButton({ disabled = false }: { disabled?: boolean }) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [queued, setQueued] = useState<number | null>(null);
@@ -257,7 +262,7 @@ export function UpdateAllPackagesButton({ disabled = false }: { disabled?: boole
     <>
       {queued !== null ? (
         <span className="text-[12px] text-tx2" role="status">
-          {`Updating packages on ${plural(queued, 'node')} — each node's Tools tab shows the result.`}
+          {words(`Updating packages on ${plural(queued, 'node')} — each node's Tools tab shows the result.`)}
         </span>
       ) : null}
       <Button
@@ -271,10 +276,12 @@ export function UpdateAllPackagesButton({ disabled = false }: { disabled?: boole
       </Button>
       {open ? (
         <StepsDialog
-          title="Update packages on all nodes"
-          intro="Every connected ready node brings its software up to date; each node's Tools tab shows what it did."
+          title={words('Update packages on all nodes')}
+          intro={words(
+            "Every connected ready node brings its software up to date; each node's Tools tab shows what it did.",
+          )}
           pending={start.isPending}
-          error={start.error ? errorMessage(start.error) : null}
+          error={start.error ? errorText(start.error) : null}
           onClose={() => setOpen(false)}
           onSubmit={(steps) => start.mutate(steps)}
         />

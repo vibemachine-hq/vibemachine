@@ -28,6 +28,7 @@ import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { SECRETS_KEY } from '../settings/VaultSettings.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
+import { inTrash } from '../ProjectTrash.js';
 import { AutomationRow, AutomationRows, AutomationSection } from './AutomationRow.js';
 import {
   ACTION_LABELS,
@@ -127,7 +128,9 @@ export function AutomationsPanel({
   const blank: Draft = { name: '', when: { events: ['run.ended'] }, then: { kind: 'create_task', title: '' } };
   const none = all.data !== undefined && rules.length === 0;
   // The add actions share the secondary style (VM-426, DESIGN §4 Button: one primary per view).
-  const add = (
+  // The trash is read-only (VM-3034): nothing to add, switch or change until the project is restored.
+  const trashed = project !== null && inTrash(project);
+  const add = trashed ? null : (
     <>
       <Button onClick={() => setTemplates(true)}>From template</Button>
       <Button onClick={() => setEditing({ rule: null, draft: blank })} label="Add rule">
@@ -165,6 +168,7 @@ export function AutomationsPanel({
               <RuleRow
                 key={r.id}
                 rule={r}
+                trashed={trashed}
                 last={executions[i]?.data?.[0]}
                 ran={executions[i]?.data ? 'known' : executions[i]?.isError ? 'failed' : 'loading'}
                 onEdit={() => setEditing({ rule: r, draft: r })}
@@ -192,11 +196,14 @@ export function AutomationsPanel({
 
 function RuleRow({
   rule,
+  trashed,
   last,
   ran,
   onEdit,
 }: {
   rule: Automation;
+  /** Its project is in the trash. */
+  trashed: boolean;
   last: AutomationExecution | undefined;
   /** Whether its executions are read: else no last one does not mean it never ran (VM-2628). */
   ran: 'known' | 'loading' | 'failed';
@@ -263,24 +270,29 @@ function RuleRow({
       actions={
         <Toggle
           on={rule.enabled}
+          disabled={trashed}
           saving={toggle.isPending}
           onChange={() => toggle.mutate()}
           label={`${rule.name} enabled`}
         />
       }
       menuLabel={`${rule.name}: edit, delete`}
-      menu={[
-        { label: 'Edit…', aria: `Edit ${rule.name}`, onSelect: onEdit },
-        {
-          label: 'Delete…',
-          aria: `Delete ${rule.name}`,
-          danger: true,
-          onSelect: () => {
-            openClean(remove);
-            setRemoving(true);
-          },
-        },
-      ]}
+      menu={
+        trashed
+          ? []
+          : [
+              { label: 'Edit…', aria: `Edit ${rule.name}`, onSelect: onEdit },
+              {
+                label: 'Delete…',
+                aria: `Delete ${rule.name}`,
+                danger: true,
+                onSelect: () => {
+                  openClean(remove);
+                  setRemoving(true);
+                },
+              },
+            ]
+      }
       extra={
         last?.error || toggle.error ? (
           <span className="text-red">{toggle.error ? errorMessage(toggle.error) : last?.error}</span>

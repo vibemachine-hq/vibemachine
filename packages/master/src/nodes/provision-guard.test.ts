@@ -623,3 +623,351 @@ describe('VM-2900: options that arrive through a variable, a substitution or bra
     expect(commandDangers(sh(cmd))).toEqual([]);
   });
 });
+
+describe('upgrades that can replace the kernel need a step of their own (VM-3040)', () => {
+  it.each([
+    'apt-get dist-upgrade -y',
+    'apt-get upgrade -y linux-image-amd64',
+    'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::="--force-confold" full-upgrade',
+    'apt upgrade -y 2>&1 | tail -5',
+    'apt-get -y upgrade',
+    'apt-get reinstall linux-image-amd64',
+    'sudo -E nice -n 5 apt-get dist-upgrade',
+    'bash -c "apt-get update && apt-get dist-upgrade -y"',
+    'dnf upgrade -y --exclude docker-ce',
+    'dnf -y update kernel-core',
+    'yum distro-sync',
+    'zypper --non-interactive dup',
+    'pacman -Syu --noconfirm docker',
+    'apk upgrade',
+  ])('kernel: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual(['kernel']);
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it('argv commands count too', () => {
+    expect(commandDangers({ argv: ['apt-get', '-y', 'dist-upgrade'] })).toEqual(['kernel']);
+  });
+
+  it.each([
+    'apt-get update',
+    'apt-get install -y --only-upgrade openssl curl',
+    'apt-get install -y unattended-upgrades',
+    'apt list --upgradable',
+    'apt-get -s dist-upgrade',
+    'apt-get dist-upgrade --dry-run',
+    'apt-get update && apt-cache policy linux-image-amd64',
+    'echo "run apt-get dist-upgrade later"',
+    'dnf upgrade -y openssl',
+    'dnf check-update',
+    'pacman -S --noconfirm docker',
+    'pacman -Qu',
+    'apk upgrade openssl',
+  ])('no danger: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
+});
+
+describe('pacman calls that change the Arch kernel need a step of their own (VM-3051)', () => {
+  it.each([
+    'pacman -S linux',
+    'pacman -S linux-lts',
+    'sudo pacman -S --noconfirm --needed docker linux-zen linux-zen-headers',
+    'pacman --noconfirm --sync core/linux',
+    'pacman -Sy linux612',
+    'pacman -S nvidia-open-dkms',
+    'pacman -U /var/cache/pacman/pkg/linux-6.12.1.arch1-1-x86_64.pkg.tar.zst',
+    'pacman -Rs linux-lts',
+    'bash -c "pacman -S linux"',
+  ])('kernel: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual(['kernel']);
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it.each([
+    'pacman -Ss linux',
+    'pacman -Si linux',
+    'pacman -Qi linux',
+    'pacman -Sw linux',
+    'pacman -Sp linux',
+    'pacman -S --ignore linux docker',
+    'pacman -S linux-api-headers linux-tools',
+    'pacman -S nvidia-utils nvidia-580xx-utils nvidia-container-toolkit',
+    'pacman -Rs docker',
+    'echo "pacman -S linux"',
+  ])('no danger: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
+});
+
+describe('a command run through a chroot or another launcher is judged like the command itself (VM-3054)', () => {
+  it.each([
+    'arch-chroot /mnt pacman -S linux',
+    'arch-chroot /mnt pacman -Syu',
+    'arch-chroot /mnt apt-get upgrade',
+    'sudo arch-chroot -N /mnt pacman -S --noconfirm linux-lts',
+    'arch-chroot -u root:root /mnt pacman -Rs linux',
+    'arch-chroot /mnt bash -c "pacman -Syu --noconfirm"',
+    '/usr/bin/arch-chroot mnt pacman -S linux',
+    'arch-chroot "$ROOT" pacman -S linux',
+    'chroot "$ROOT" apt-get dist-upgrade -y',
+    'chroot mnt /usr/bin/pacman -S linux',
+    'manjaro-chroot /mnt pacman -Syu',
+    'artix-chroot /mnt pacman -Syu',
+    'systemd-nspawn -D /mnt pacman -S linux',
+    'pkexec pacman -S linux',
+    'run0 pacman -Syu',
+  ])('kernel: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual(['kernel']);
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it('argv commands count too', () => {
+    expect(commandDangers({ argv: ['arch-chroot', '/mnt', 'pacman', '-S', 'linux'] })).toEqual(['kernel']);
+  });
+
+  it.each([
+    'arch-chroot /mnt pacman -S docker',
+    'arch-chroot /mnt pacman -Qi linux',
+    'arch-chroot /mnt echo pacman -S linux',
+    'chroot mnt grep pacman -S linux',
+    'echo arch-chroot /mnt pacman -S linux',
+    'pacman -S --noconfirm arch-install-scripts',
+  ])('no danger: %s', (cmd) => {
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
+});
+
+describe('a script a shell reads from a here-document is judged like the command itself (VM-3060)', () => {
+  const doc = (command: string, body: string) => sh(`${command} <<EOF\n${body}\nEOF`);
+
+  it.each([
+    'bash',
+    'sudo bash -euo pipefail',
+    'bash -s -- a b',
+    'sh -',
+    'FOO=1 /bin/sh /dev/stdin',
+    'source /dev/stdin',
+    'sudo -i',
+    'sudo -u root -s',
+    'su - root',
+    'timeout 60 bash',
+    'chroot /mnt',
+    'chroot "$ROOT" /bin/bash',
+    'sudo arch-chroot -u root:root mnt',
+    'arch-chroot /mnt /usr/bin/env bash -x',
+    'systemd-nspawn -D /mnt',
+    'if true; then bash',
+  ])('%s <<EOF', (command) => {
+    expect(commandDangers(doc(command, 'apt-get upgrade'))).toEqual(['kernel']);
+    expect(commandDangers(doc(command, 'cd /srv\nrm -rf /etc'))).toEqual(['network', 'disk', 'kernel']);
+    expect(commandDangers(doc(command, 'apt-get install -y docker.io\nreboot'))).toEqual([]);
+    expect(mutatesMachine(doc(command, 'id'))).toBe(true);
+  });
+
+  it.each([
+    "bash <<'EOF'\npacman -Syu\nEOF",
+    'bash <<-EOF\n\tpacman -Syu\n\tEOF',
+    'bash <<EOF\npacman \\\n  -Syu\nEOF',
+    'cat <<EOF | sh\npacman -Syu\nEOF',
+    'cat <<EOF | tee /tmp/log | sudo bash\npacman -Syu\nEOF',
+    'bash <<< "pacman -Syu"',
+    'arch-chroot /mnt <<EOF\nbash <<IN\npacman -Syu\nIN\nEOF',
+    "bash -c 'bash <<EOF\npacman -Syu\nEOF'",
+    'echo "$(bash <<EOF\npacman -Syu\nEOF\n)"',
+    'cat <<A; bash <<B\ntext\nA\npacman -Syu\nB',
+  ])('kernel: %j', (script) => {
+    expect(commandDangers(sh(script))).toEqual(['kernel']);
+  });
+
+  it.each(['cat', 'grep x', 'tee /tmp/x', 'chroot /mnt /usr/bin/tee /tmp/x', 'sudo -n tee /tmp/x', 'bash -c cat'])(
+    'data: %s <<EOF',
+    (command) => {
+      expect(commandDangers(doc(command, 'apt-get upgrade\nrm -rf /etc'))).toEqual([]);
+    },
+  );
+
+  it('a shell after the here-document, but not fed by it', () => {
+    expect(commandDangers(sh('cat <<EOF || bash\napt-get upgrade\nEOF'))).toEqual([]);
+    expect(commandDangers(sh('cat <<EOF; echo id | bash\napt-get upgrade\nEOF'))).toEqual([]);
+    expect(commandDangers(sh('echo "bash <<EOF\napt-get upgrade\nEOF"'))).toEqual([]);
+  });
+
+  it('text that only names a package manager stays unjudged in the script too', () => {
+    expect(commandDangers(doc('bash', 'echo apt-get upgrade'))).toEqual([]);
+  });
+});
+
+describe('commands behind launchers and literal shell input (VM-3062)', () => {
+  it('resolves launchers in argv and preserves literal pipe arguments', () => {
+    expect(commandDangers({ argv: ['sudo', '-u', 'root', 'rm', '-rf', '/etc'] })).toEqual([
+      'network',
+      'disk',
+      'kernel',
+    ]);
+    expect(commandDangers({ argv: ['echo', 'apt-get upgrade', '|', 'bash'] })).toEqual([]);
+  });
+
+  it.each([
+    'chroot /mnt rm -rf /etc',
+    'sudo -u root rm -rf /etc',
+    'sudo -nu root timeout -k 2 10 arch-chroot "$ROOT" /bin/rm -rf /etc',
+    'env -u HOME nice -n 2 rm -rf /etc',
+    'xargs -n 1 rm -rf /etc',
+    'eval "rm -rf /etc"',
+    'eval rm -rf /etc',
+    'su - root -c "rm -rf /etc"',
+    'runuser --command="rm -rf /etc" root',
+    'sudo -u root bash -lc "cd / && rm -rf etc"',
+    'echo "rm -rf /etc" | sudo -u root bash',
+    "printf '%s\\n' 'rm -rf /etc' | sh",
+  ])('recursive change: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual(['network', 'disk', 'kernel']);
+  });
+
+  it.each([
+    'echo "apt-get upgrade" | bash',
+    'echo apt-get upgrade | sh',
+    "printf 'apt-get upgrade\\n' | bash",
+    "printf '%s %s\\n' apt-get upgrade | chroot /mnt",
+    "bash -c 'echo apt-get upgrade | sh'",
+  ])('kernel: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual(['kernel']);
+  });
+
+  it.each([
+    'echo chroot /mnt rm -rf /etc',
+    'bash script.sh -c "rm -rf /etc"',
+    'sudo -u root echo rm -rf /etc',
+    'echo "apt-get upgrade" | cat',
+    'echo "apt-get upgrade" || bash',
+    'echo "apt-get upgrade" | bash -c cat',
+    'echo "apt-get upgrade" | bash < /tmp/script',
+    'echo "echo apt-get upgrade" | bash',
+    'printf "%s" "rm -rf /etc" | tee /tmp/log',
+  ])('data: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual([]);
+  });
+});
+
+describe('a group hands its input to the shell inside it (VM-3063)', () => {
+  const all = ['network', 'disk', 'kernel'];
+
+  it.each([
+    '(bash)',
+    '{ bash; }',
+    '( (bash) )',
+    '{ { bash; } }',
+    '{ (sudo bash) }',
+    '(cd /srv; bash)',
+    '{\n  id\n  bash\n}',
+    '(bash) 2>/dev/null',
+    'time { bash; }',
+    'if true; then bash; fi',
+    'while true; do bash; break; done',
+    'for x in a b; do bash; done',
+    'case $x in a) id;; b) bash;; esac',
+    '(case $x in a) bash;; esac)',
+    '{ function f { id; }; bash; }',
+    '{ f() { id; }; bash; }',
+    '(cat | sh)',
+    '(cat) | tee /tmp/log | (sh)',
+  ])('%j reads the here-document', (group) => {
+    // A pipe after the group needs the here-document on its first part.
+    const [first, ...rest] = group.startsWith('(cat) |') ? ['(cat)', group.slice(5)] : [group];
+    const script = `${first} <<EOF${rest.join('')}\nrm -rf /etc\nEOF`;
+    expect(commandDangers(sh(script))).toEqual(all);
+    expect(mutatesMachine(sh(script))).toBe(true);
+  });
+
+  it.each([
+    '(bash) <<< "rm -rf /etc"',
+    'echo "rm -rf /etc" | (bash)',
+    'echo "rm -rf /etc" | { id; bash; }',
+    '(echo "rm -rf /etc") | bash',
+    '{ echo "rm -rf /etc"; } | bash',
+    '{ echo cd /; echo rm -rf etc; } | bash',
+    "{ printf 'rm -rf '; echo -n /etc; } | bash",
+    '(cat <<EOF\nrm -rf /etc\nEOF\n) | bash',
+    'bash -c "(bash) <<EOF\nrm -rf /etc\nEOF"',
+  ])('recursive change: %j', (script) => {
+    expect(commandDangers(sh(script))).toEqual(all);
+  });
+
+  it.each([
+    '(cat) <<EOF\nrm -rf /etc\nEOF',
+    '{ cat; } <<EOF\nrm -rf /etc\nEOF',
+    '{ cat; } <<EOF; bash\nrm -rf /etc\nEOF',
+    '(cat) <<EOF || (bash)\nrm -rf /etc\nEOF',
+    '(bash < /tmp/x) <<EOF\nrm -rf /etc\nEOF',
+    '{ echo id | bash; } <<EOF\nrm -rf /etc\nEOF',
+    '{\necho id\n} <<EOF | bash\nrm -rf /etc\nEOF',
+    '(bash); cat <<EOF\nrm -rf /etc\nEOF',
+    "'{' bash; cat <<EOF\nrm -rf /etc\nEOF",
+  ])('data: %j', (script) => {
+    expect(commandDangers(sh(script))).toEqual([]);
+  });
+
+  it('nesting too deep to follow is a change, not a crash', () => {
+    expect(mutatesMachine(sh('('.repeat(20_000) + 'id' + ')'.repeat(20_000)))).toBe(true);
+  });
+});
+
+describe('commands run by flock -c, watch and trap (VM-3068)', () => {
+  it.each([
+    'flock /tmp/l -c "rm -rf /etc"',
+    'sudo flock -w 5 /tmp/l --command "A=1 rm -rf /etc"',
+    'flock -n /tmp/l rm -rf /etc',
+    'watch -n1 rm -rf /etc',
+    'watch -n 1 -d "cd / && rm -rf etc"',
+    'watch "A=1 rm -rf /etc"',
+    'sudo watch --interval 5 -- rm -rf /etc',
+    'watch -tx -n 1 sh -c "rm -rf /etc"',
+    'trap "rm -rf /etc" EXIT',
+    'trap -- "rm -rf /etc" INT TERM',
+    'trap \'flock /tmp/l -c "rm -rf /etc"\' EXIT',
+  ])('recursive change: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual(['network', 'disk', 'kernel']);
+  });
+
+  it.each([
+    'flock /tmp/l -c "ls /etc"',
+    'flock -n 9',
+    'watch -n1 df -h',
+    'watch',
+    'trap - EXIT',
+    'trap -p',
+    'trap "" INT',
+    'trap "rm -rf /tmp/work" EXIT',
+    'echo "trap \'rm -rf /etc\' EXIT"',
+  ])('no danger: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual([]);
+  });
+});
+
+describe('commands run by env -S and script (VM-3069)', () => {
+  it.each([
+    'env -S "rm -rf /etc"',
+    'env "-Srm -rf /etc"',
+    'sudo env -iS "A=1 rm -rf" /etc',
+    'env --split-string="-u HOME rm -rf /etc"',
+    'env --split-string "bash -c" "cd / && rm -rf etc"',
+    'script -c "rm -rf /etc" /dev/null',
+    'script -qec "rm -rf /etc" /dev/null',
+    'script /dev/null -c "rm -rf /etc"',
+    'sudo script -q --command="rm -rf /etc" /dev/null',
+    'script -q -O /tmp/log "-crm -rf /etc"',
+    'script -q /dev/null rm -rf /etc',
+    'script -q /dev/null <<EOF\nrm -rf /etc\nEOF',
+  ])('recursive change: %s', (script) => {
+    expect(commandDangers(sh(script))).toEqual(['network', 'disk', 'kernel']);
+    expect(mutatesMachine(sh(script))).toBe(true);
+  });
+
+  it.each(['env -S "ls /etc"', 'env -S', 'env A=1 df -h', 'script -c "ls /etc" /dev/null', 'script -c', 'script'])(
+    'no danger: %s',
+    (script) => {
+      expect(commandDangers(sh(script))).toEqual([]);
+    },
+  );
+});

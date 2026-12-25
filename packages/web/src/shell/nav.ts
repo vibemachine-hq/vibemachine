@@ -1,4 +1,5 @@
 /** Global navigation (DESIGN §3, second batch): sidebar/rail items, phone tab bar, dense routes that use the rail. */
+import type { UiMode } from '@vibem/shared';
 import {
   Activity,
   BellDot,
@@ -96,8 +97,13 @@ export function badgeText(n: number | null | undefined): string | null {
   return n > 99 ? '99+' : String(n);
 }
 
+/** An entry's name in `mode`: simple mode calls the Nodes page Machines, as the links to it do (VM-3055). */
+export function navLabel(item: Pick<NavItem, 'to' | 'label'>, mode: UiMode): string {
+  return mode === 'simple' && item.to === '/nodes' ? 'Machines' : item.label;
+}
+
 /** Page title of a path for the top bar and `document.title`: the hub's tabs by their tab names (VM-1245). */
-export function titleOf(pathname: string): string {
+export function titleOf(pathname: string, mode: UiMode = 'expert'): string {
   if (pathname === '/more') return 'More';
   if (pathname.startsWith('/search')) return 'Search';
   if (pathname === '/share') return 'Share';
@@ -108,5 +114,5 @@ export function titleOf(pathname: string): string {
   if (isActive('/activity', pathname)) return 'Activity';
   const item = [...NAV].reverse().find((n) => isActive(n.to, pathname));
   if (pathname.startsWith('/projects/')) return 'Projects';
-  return item?.label ?? 'Not found';
+  return item ? navLabel(item, mode) : 'Not found';
 }

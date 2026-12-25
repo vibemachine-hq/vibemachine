@@ -646,7 +646,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         ...(input.nodeId ? { nodeId: input.nodeId } : {}),
         ...(input.log ? { log: input.log } : {}),
       });
-      return ({ command, timeout_s }) => inspector.run(command, timeout_s);
+      return ({ command, timeout_s }, out) => inspector.run(command, timeout_s, out);
     })(),
     // Commands on this node (task VM-347): as its own user, or root through the nsenter helper / itself / sudo.
     exec: (() => {

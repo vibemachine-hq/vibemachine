@@ -57,6 +57,15 @@ describe('shapes a name does not give away (VM-3026)', () => {
     ['WEBHOOK_URL=https://hooks.slack.com/services/T000/B000/madeup', `WEBHOOK_URL=https://hooks.slack.com/${HIDDEN}`],
     ['WEBHOOK=https://ci.example.com/madeup?x=madeup', `WEBHOOK=https://ci.example.com/${HIDDEN}`],
     ['WEBHOOK_PORT=9000', 'WEBHOOK_PORT=9000'],
+    ['N=https://n8n.example.com/webhook-test/madeup', `N=https://n8n.example.com/webhook-test/${HIDDEN}`],
+    ['N=https://n8n.example.com/webhook-waiting/madeup', `N=https://n8n.example.com/webhook-waiting/${HIDDEN}`],
+    ['CFG=password = madeup', `CFG=password = ${HIDDEN}`],
+    ['CFG=password = madeup & madeup', `CFG=password = ${HIDDEN}`],
+    ['CFG=password= madeup', `CFG=password= ${HIDDEN}`],
+    ['CFG=user = bob; password = "made up"; port = 1', `CFG=user = bob; password = ${HIDDEN}; port = 1`],
+    ['CFG=user = bob password = madeup', `CFG=user = bob password = ${HIDDEN}`],
+    ['CFG=user= password=madeup', `CFG=user= password=${HIDDEN}`],
+    ['CFG=[db]\npassword = madeup\nport = 5432', `CFG=[db]\npassword = ${HIDDEN}\nport = 5432`],
     ['NOTIFY=https://discord.com/api/webhooks/1/madeup', `NOTIFY=https://discord.com/api/webhooks/${HIDDEN}`],
     ['TG=https://api.telegram.org/bot12:madeup/send', `TG=https://api.telegram.org/bot${HIDDEN}/send`],
     ['CONFIG={"user":"a","password":"made\\"up","n":1}', `CONFIG={"user":"a","password":"${HIDDEN}","n":1}`],
@@ -85,6 +94,39 @@ describe('shapes a name does not give away (VM-3026)', () => {
     expect(maskText(`sh -c '${command}'`)).not.toContain('madeup');
   });
 
+  it('a URL whose name says webhook, in a label and in a command (VM-3047)', () => {
+    const url = 'https://example.com/h/madeup';
+    const hidden = `https://example.com/${HIDDEN}`;
+    const labels = { 'x.webhook': url, 'x.webhook.port': '9000', 'x.home': 'https://example.com/docs' };
+    expect(maskInspect({ Config: { Labels: labels } })).toEqual({
+      Config: { Labels: { ...labels, 'x.webhook': hidden } },
+    });
+    expect(maskArgs(['run', '--webhook-url', url, `--webhook-url=${url}`])).toEqual([
+      'run',
+      '--webhook-url',
+      hidden,
+      `--webhook-url=${hidden}`,
+    ]);
+    expect(maskText(`notify --webhook "${url}" now`)).toBe(`notify --webhook "${hidden}" now`);
+  });
+
+  it('a long value without spaces takes no time', () => {
+    // Long enough that time growing with the square of the length takes far more than the limit (20 s and more),
+    // and time growing with the length a small part of it, also on a busy node.
+    const started = performance.now();
+    for (const part of ['a', 'a=', 'a =', 'webhook=', '= ', 'a-', '-a', 'https://', 'https://a/'])
+      maskText(part.repeat(Math.ceil(200_000 / part.length)));
+    maskText(`https://${'hooks.'.repeat(33_000)}`);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  it('a webhook URL behind or inside another URL (VM-3064)', () => {
+    // secret-scan: allow (fake)
+    const hidden = `https://b.example.com/webhook/${HIDDEN}`;
+    for (const before of ['https://a.example.com/x ', 'https://a.example.com/?to=', 'https://https://'])
+      expect(maskText(`${before}https://b.example.com/webhook/madeup?x=1`)).toBe(`${before}${hidden}`);
+  });
+
   it('what only looks like them stays', () => {
     for (const text of [
       'registry.example.com/auth:1.2',
@@ -94,6 +136,9 @@ describe('shapes a name does not give away (VM-3026)', () => {
       'curl -u admin -o out http://web:80/x',
       'cannot read auth: permission denied',
       'https://ci.example.com/webhook',
+      'https://docs.example.com/webhook-guide/start',
+      'port = 5432',
+      'WEBHOOK_URL=https://ci.example.com/',
       'echo $1 $5',
     ])
       expect(maskText(text)).toBe(text);

@@ -12,6 +12,7 @@ import { Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Tag } from '../controls.js';
 import { configValue } from '../settings/GeneralSettings.js';
+import { useCatalogText } from '../../ui/simple.js';
 import { toolListKey } from './model.js';
 import { packageApprovals } from './packages-model.js';
 
@@ -44,6 +45,7 @@ export function useProjectLists(): {
 }
 
 export function ProjectsOverview({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const words = useCatalogText();
   const projects = useProjects();
   const lists = useProjectLists();
   const inbox = useQuery({
@@ -56,8 +58,9 @@ export function ProjectsOverview({ rows, editing }: { rows: readonly ConfigRow[]
       <Card>
         <CardHeader title="Project lists" right={<span>{`${lists.length} projects`}</span>} />
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx2">
-          What each project adds on top of the every-node list. Nix packages go into the project's profile on every
-          node; tools and MCP servers install on a node before a run of the project starts there.
+          {words(
+            "What each project adds on top of the every-node list. Nix packages go into the project's profile on every node; tools and MCP servers install on a node before a run of the project starts there.",
+          )}
         </p>
         {projects.error ? (
           <QueryLoadError what="the projects" q={projects} />
@@ -85,7 +88,7 @@ export function ProjectsOverview({ rows, editing }: { rows: readonly ConfigRow[]
                     ) : entries.length ? (
                       entries.map((e) => <Tag key={e.entry}>{e.entry}</Tag>)
                     ) : (
-                      <span className="text-[12px] text-tx3">nothing added — the every-node list only</span>
+                      <span className="text-[12px] text-tx3">{words('nothing added — the every-node list only')}</span>
                     )}
                   </span>
                   <Link

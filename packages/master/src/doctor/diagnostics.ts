@@ -15,6 +15,8 @@ import { randomBytes } from 'node:crypto';
 import {
   DiagnosticsInspectRequest,
   FixPlanRequest,
+  MACHINE_FIX_JOB,
+  MACHINE_INSPECT_JOB,
   type ActivityEvent,
   type DiagnoseRequest,
   type DiagnoseResult,
@@ -27,6 +29,7 @@ import {
   type FixPlanResult,
   type FixStepResult,
   type Job,
+  type JobAccepted,
   type Node,
   type Probe,
   type ProbeCommand,
@@ -36,6 +39,17 @@ import {
 } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import { commandDangers, commandText, mutatesMachine } from '../nodes/provision-guard.js';
+import type { OnExecOutput } from '../nodes/exec-output.js';
+import {
+  commandOutcome,
+  planEnd,
+  planParams,
+  skippedStep,
+  stepTitle,
+  type CommandLog,
+  type MachineJobs,
+  type RunningCommand,
+} from '../nodes/machine-jobs.js';
 import { normalArch } from '../nodes/node-image.js';
 import { nodeNameOf } from '../nodes/provision-sessions.js';
 import { describeCommand } from '../nodes/probes.js';
@@ -50,7 +64,13 @@ export interface DiagnosticsProbes {
     probeId: string,
     sessionId: string,
     command: ProbeCommand,
-    opts: { timeout_s: number; actor: string; node_id?: string | undefined },
+    opts: {
+      timeout_s: number;
+      actor: string;
+      node_id?: string | undefined;
+      onOutput?: RunningCommand['onChunk'] | undefined;
+      job_id?: string | undefined;
+    },
   ): Promise<ProbeExecResult>;
 }
 
@@ -74,7 +94,10 @@ export interface DiagnosticsServiceOptions {
     command: ProbeCommand,
     timeoutS: number,
     actor: string,
+    opts?: { onOutput?: OnExecOutput | undefined; job_id?: string | undefined },
   ) => Promise<{ node_id: string; node_name: string; result: ProbeExecResult }>;
+  /** Runs a call as a job (`wait: false`, VM-3036). */
+  machineJobs?: Pick<MachineJobs, 'start'>;
   /** Redacts secrets (vault values, known patterns) in the output that is answered, as the job log does (VM-2841). */
   redact?: (text: string) => string;
   /** Sends a message to the global controller (starting or resuming its session); returns the session. */
@@ -367,17 +390,50 @@ export class DiagnosticsService {
     }
   }
 
-  /** `POST /diagnostics/inspect`: a read-only command (the inspection allowlist of the provisioning guard). */
-  async inspect(input: DiagnosticsInspectRequest, actor: string): Promise<DiagnosticsInspectResult> {
+  private machineJobs(): Pick<MachineJobs, 'start'> {
+    if (!this.opts.machineJobs) throw new HttpError(503, 'unavailable', 'this master runs no jobs');
+    return this.opts.machineJobs;
+  }
+
+  /** {@link inspect} as a job (`wait: false`): what can be refused without the machine is refused here. */
+  startInspect(input: DiagnosticsInspectRequest, actor: string): JobAccepted {
     const req = DiagnosticsInspectRequest.parse(input);
-    if (mutatesMachine(req.command)) {
+    this.checkReads(req.command);
+    const node = req.node && !req.probe ? this.node(req.node) : undefined;
+    const throughNode =
+      node && this.opts.nodeInspect && (req.via === 'node' || (req.via === 'auto' && !this.probeOf(node).probe));
+    if (!throughNode && req.via !== 'node') this.target(req);
+    const shown = (this.opts.redact ?? String)(describeCommand(req.command));
+    return this.machineJobs().start(
+      MACHINE_INSPECT_JOB,
+      { node_id: node?.id, actor, params: { command: shown, via: req.via, timeout_s: req.timeout_s } },
+      async (log) => {
+        const r = await this.inspect(req, actor, log);
+        const { ok, exit_code, signal, timed_out, truncated, error } = r.result;
+        const result = { via: r.via, probe_name: r.probe_name, exit_code, signal, timed_out, truncated, error };
+        return ok ? { result } : { result, error: commandOutcome(r.result) };
+      },
+    );
+  }
+
+  private checkReads(command: ProbeCommand): void {
+    if (mutatesMachine(command)) {
       throw new HttpError(
         422,
         'validation_failed',
-        `only reading commands run without approval: \`${cut(commandText(req.command), 200)}\` changes the machine — propose it as a fix plan (applyFix)`,
+        `only reading commands run without approval: \`${cut(commandText(command), 200)}\` changes the machine — propose it as a fix plan (applyFix)`,
         { reason: 'not_inspection' },
       );
     }
+  }
+
+  /**
+   * `POST /diagnostics/inspect`: a read-only command (the inspection allowlist of the provisioning guard). `log`: the
+   * job it runs as.
+   */
+  async inspect(input: DiagnosticsInspectRequest, actor: string, log?: CommandLog): Promise<DiagnosticsInspectResult> {
+    const req = DiagnosticsInspectRequest.parse(input);
+    this.checkReads(req.command);
     if (req.node && !req.probe && req.via !== 'probe') {
       const node = this.node(req.node);
       const probe = req.via === 'node' ? undefined : this.probeOf(node).probe;
@@ -387,7 +443,16 @@ export class DiagnosticsService {
         } else {
           let r: Awaited<ReturnType<NonNullable<DiagnosticsServiceOptions['nodeInspect']>>>;
           try {
-            r = await this.opts.nodeInspect(node.id, req.command, req.timeout_s, actor);
+            log?.note(`(on ${node.name}, read only through the node; ${req.timeout_s} s)`);
+            const running = log?.command(req.command);
+            r = await this.opts.nodeInspect(
+              node.id,
+              req.command,
+              req.timeout_s,
+              actor,
+              log && { onOutput: running?.onLines, job_id: log.jobId },
+            );
+            running?.end(r.result);
           } catch (err) {
             // An offline node and no probe: nothing can reach the machine — say both.
             const reason = err instanceof HttpError ? (err.details as { reason?: unknown } | undefined)?.reason : null;
@@ -414,9 +479,17 @@ export class DiagnosticsService {
     }
     const probe = this.target(req);
     const node_id = this.nodeIdOf(req);
+    log?.note(`(as root through the probe "${probe.name}"; ${req.timeout_s} s)`);
+    const running = log?.command(req.command);
     const raw = await this.inSession(probe, actor, (s) =>
-      this.opts.probes!.exec(probe.id, s, req.command, { timeout_s: req.timeout_s, actor, node_id }),
+      this.opts.probes!.exec(probe.id, s, req.command, {
+        timeout_s: req.timeout_s,
+        actor,
+        node_id,
+        ...(log ? { onOutput: running?.onChunk, job_id: log.jobId } : {}),
+      }),
     );
+    running?.end(raw);
     const result = redactResult(raw, this.opts.redact);
     return { via: 'probe', probe_id: probe.id, probe_name: probe.name, node_id: null, node_name: null, result };
   }
@@ -432,9 +505,9 @@ export class DiagnosticsService {
   /**
    * `POST /diagnostics/fix` (the owner's approval of a controller's call is checked by the route's confirmation):
    * runs the steps in order, stops at the first failure, then re-runs the self-test. `dry_run` only checks: the same
-   * refusals, the probe and each step's dangers, and nothing runs (VM-2841).
+   * refusals, the probe and each step's dangers, and nothing runs (VM-2841). `log`: the job it runs as.
    */
-  async fix(input: FixPlanRequest, actor: string): Promise<FixPlanResult> {
+  async fix(input: FixPlanRequest, actor: string, log?: CommandLog): Promise<FixPlanResult> {
     const req = FixPlanRequest.parse(input);
     const dangers = this.checkPlan(req);
     const probe = this.target(req);
@@ -448,26 +521,34 @@ export class DiagnosticsService {
     }
     const node_id = this.nodeIdOf(req);
     const steps: FixStepResult[] = [];
+    log?.note(`(as root through the probe "${probe.name}")`);
     await this.inSession(probe, actor, async (session) => {
       let failed = false;
       for (const [i, step] of req.steps.entries()) {
         const base = { title: step.title, command: redact(describeCommand(step.command)), dangers: dangers[i]! };
-        if (failed) {
+        if (failed || log?.signal.aborted) {
+          log?.note(skippedStep(i, req.steps.length, step.title));
           steps.push({ ...base, status: 'skipped', result: null });
           continue;
         }
+        const running = log?.command(step.command, stepTitle(i, req.steps.length, step.title));
         const raw = await this.opts.probes!.exec(probe.id, session, step.command, {
           timeout_s: step.timeout_s,
           actor,
           node_id,
+          ...(log ? { onOutput: running?.onChunk, job_id: log.jobId } : {}),
         });
+        running?.end(raw);
         const result = redactResult(raw, this.opts.redact);
         failed = !result.ok;
         steps.push({ ...base, status: result.ok ? 'ok' : 'failed', result });
       }
     });
     const ok = steps.every((s) => s.status === 'ok');
-    const doctor = req.rerun_doctor ? (await this.opts.doctor.run('fix', actor)).report : null;
+    const again = req.rerun_doctor && !log?.signal.aborted;
+    if (again) log?.note('The self-test runs again.');
+    const doctor = again ? (await this.opts.doctor.run('fix', actor)).report : null;
+    if (doctor) log?.note(selfTestLine(doctor));
     const result: FixPlanResult = { probe_id: probe.id, probe_name: probe.name, ok, steps, doctor };
     // A controller gets the result as the call's answer (in its transcript); the owner's fix is posted to the session.
     if (!actor.startsWith('controller') && this.opts.say) {
@@ -475,7 +556,25 @@ export class DiagnosticsService {
     }
     return result;
   }
+
+  /** {@link fix} as a job (`wait: false`), after the checks of a dry run. */
+  async startFix(input: FixPlanRequest, actor: string): Promise<JobAccepted> {
+    const req = FixPlanRequest.parse(input);
+    const planned = await this.fix({ ...req, dry_run: true }, actor);
+    return this.machineJobs().start(
+      MACHINE_FIX_JOB,
+      { node_id: this.nodeIdOf(req), actor, params: planParams(req.reason, planned.steps) },
+      async (log) => {
+        const r = await this.fix(req, actor, log);
+        const doctor = r.doctor && { status: r.doctor.status, counts: r.doctor.counts };
+        return planEnd(r.steps, { probe_name: r.probe_name, doctor });
+      },
+    );
+  }
 }
+
+const selfTestLine = (r: DoctorReport) =>
+  `Self-test: ${r.counts.fail} failing, ${r.counts.warn} warnings, ${r.counts.ok} ok`;
 
 function eventLine(e: ActivityEvent): string {
   return `- ${e.ts} \`${e.type}\` ${cut(e.summary, 300)}`;

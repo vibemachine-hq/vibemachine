@@ -27,7 +27,7 @@ export interface ProxyAccess {
 /** Where this session reaches the read proxy, or an error message saying why it cannot. */
 export function proxyAccess(env: Readonly<Record<string, string | undefined>>): ProxyAccess | string {
   if (!env.VIBEM_GIT_READ_TOKEN && !(env.VIBEM_GIT_PROXY && env.VIBEM_GIT_TOKEN)) {
-    return 'this session has no git read token (VIBEM_GIT_READ_TOKEN): vibem repo clone/fetch work inside runs, chats and controllers started by a master with the read proxy (VM-804)';
+    return 'this session has no git read token (VIBEM_GIT_READ_TOKEN): vibem repo clone/fetch work inside runs, chats and controllers started by a master with the read proxy';
   }
   const own = env.VIBEM_GIT_PROXY_URL?.trim();
   if (own && /^https?:\/\//.test(own)) return { base: own.replace(/\/+$/, '') };

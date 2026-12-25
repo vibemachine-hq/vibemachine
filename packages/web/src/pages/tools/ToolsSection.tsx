@@ -19,7 +19,7 @@ import { useProjects } from '../../ui/projects.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, INPUT, Segmented, Tag, Toggle } from '../controls.js';
 import { configValue, recordValue, stageList, stageRecord } from '../settings/GeneralSettings.js';
-import { ExpertOnly } from '../../ui/simple.js';
+import { ExpertOnly, useCatalogText } from '../../ui/simple.js';
 import { AdvancedNix } from './AdvancedNix.js';
 import { CustomToolDialog } from './CustomTool.js';
 import { HeldUpdates, useHeldUpdates } from './HeldUpdates.js';
@@ -113,6 +113,7 @@ export function ToolsSection({
   editing: ConfigEditing;
   view: ToolsView;
 }) {
+  const words = useCatalogText();
   const projects = useProjects();
   const live = liveProjects(projects.data);
   return (
@@ -122,8 +123,8 @@ export function ToolsSection({
           'The machinery under the tool list. You rarely need it: the tool list decides what is installed; this page decides from which nixpkgs commit, and keeps the store tidy.'
         ) : (
           <>
-            One list of tools for every node. Nix installs the system packages underneath; its revision, store and
-            cleanup are under <ViewLink view="nix">Advanced (Nix)</ViewLink>.
+            {words('One list of tools for every node.')} Nix installs the system packages underneath; its revision,
+            store and cleanup are under <ViewLink view="nix">Advanced (Nix)</ViewLink>.
           </>
         )}
       </p>
@@ -148,6 +149,7 @@ function ViewLink({ view, children }: { view: ToolsView; children: string }) {
 }
 
 function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const words = useCatalogText();
   const [params, setParams] = useLiveSearchParams();
   const catalog = useCatalog();
   const states = useNodeStates();
@@ -202,7 +204,10 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
         revision={packages.data?.nixpkgs ?? null}
         channel={packages.data?.channel ?? null}
         initial={searchFor}
-        targets={[{ project: null, label: 'every node' }, ...live.map((p) => ({ project: p.id, label: p.name }))]}
+        targets={[
+          { project: null, label: words('every node') },
+          ...live.map((p) => ({ project: p.id, label: p.name })),
+        ]}
       />
       {openTool ? (
         <ToolDrawer
@@ -243,6 +248,7 @@ function CatalogCard({
   /** Tools with a held update (VM-1266): the Updates chip and an `update` pill on their rows. */
   updates: ReadonlySet<string>;
 }) {
+  const words = useCatalogText();
   const cfg = toolsConfig(rows, editing, catalogPreinstall);
   const [filter, setFilter] = useState<CatalogFilter>('all');
   const [source, setSource] = useState('any');
@@ -258,7 +264,8 @@ function CatalogCard({
       for (const n of states.ready) await api.ops.checkNodeTools({ params: { id: n.id } });
       return states.ready.length;
     },
-    onSuccess: (n) => setChecked(`Update check queued on ${n} node${n === 1 ? '' : 's'} — results arrive as jobs.`),
+    onSuccess: (n) =>
+      setChecked(words(`Update check queued on ${n} node${n === 1 ? '' : 's'} — results arrive as jobs.`)),
   });
   const stored = (rows.find((r) => r.path === 'tools.preinstall')?.value as string[] | undefined) ?? catalogPreinstall;
   const wanted = (name: string) => cfg.preinstall.includes(name);
@@ -284,7 +291,9 @@ function CatalogCard({
         title="Catalog"
         right={
           <span className="text-[12px] text-tx3 max-md:hidden">
-            {`${tools.length} tools · ${every.length} on every node${total ? ` · ≈ ${sizeLabel(total)} per node` : ''}`}
+            {words(
+              `${tools.length} tools · ${every.length} on every node${total ? ` · ≈ ${sizeLabel(total)} per node` : ''}`,
+            )}
           </span>
         }
       />
@@ -316,12 +325,12 @@ function CatalogCard({
           label="Layout"
           value={layout}
           options={['list', 'node'] as const}
-          labels={{ list: 'List', node: 'By node' }}
+          labels={{ list: 'List', node: words('By node') }}
           onChange={setLayout}
         />
         <Button
           disabled={states.ready.length === 0 || check.isPending}
-          title={noNode ? 'No node is ready: updates are checked on a node.' : undefined}
+          title={noNode ? words('No node is ready: updates are checked on a node.') : undefined}
           onClick={() => check.mutate()}
         >
           Check for updates
@@ -349,7 +358,7 @@ function CatalogCard({
                     : undefined
               }
             >
-              {f.label}
+              {words(f.label)}
             </span>
           </Chip>
         ))}
@@ -389,8 +398,9 @@ function CatalogCard({
           {filter === 'all' && source === 'any' && !text && every.length === 0 ? (
             <p className="border-b border-bd px-4 py-2.5 text-[13px] text-tx2">
               <span className="block max-w-[72ch]">
-                Nothing is on every node yet: tools install on a node the first time a run needs them. Switch on the ★
-                recommended ones to preinstall them.
+                {words(
+                  'Nothing is on every node yet: tools install on a node the first time a run needs them. Switch on the ★ recommended ones to preinstall them.',
+                )}
               </span>
             </p>
           ) : null}
@@ -401,7 +411,7 @@ function CatalogCard({
             >
               <span>Tool</span>
               <span>Source</span>
-              <span>Version on nodes</span>
+              <span>{words('Version on nodes')}</span>
               <span className="text-right">Size</span>
               <span className="text-right">Preinstall</span>
             </div>
@@ -431,7 +441,7 @@ function CatalogCard({
                       {items.every((t) => t.source === 'image')
                         ? 'built in'
                         : items.some((t) => wanted(t.name))
-                          ? `${items.filter((t) => wanted(t.name)).length} of ${items.length} on every node`
+                          ? words(`${items.filter((t) => wanted(t.name)).length} of ${items.length} on every node`)
                           : null}
                     </span>
                   </li>,
@@ -452,7 +462,7 @@ function CatalogCard({
                         ) : (
                           <span className="flex items-center gap-2">
                             <span className="text-[11px] whitespace-nowrap text-tx3">
-                              {wanted(t.name) ? 'every node' : 'on demand'}
+                              {wanted(t.name) ? words('every node') : 'on demand'}
                             </span>
                             <Toggle
                               label={`Preinstall ${t.name}`}
@@ -622,6 +632,7 @@ function VersionMatrix({
   states: NodeStates;
   onOpen: (name: string) => void;
 }) {
+  const words = useCatalogText();
   const cfg = toolsConfig(rows, editing);
   const tone = (c: NodeCell) =>
     c.state === 'failed'
@@ -645,7 +656,7 @@ function VersionMatrix({
               : '—';
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[560px] text-[13px]" aria-label="Versions by node">
+      <table className="w-full min-w-[560px] text-[13px]" aria-label={words('Versions by node')}>
         <thead>
           <tr className="border-b border-bd text-[11px] tracking-[.04em] text-tx3 uppercase">
             <th className="px-4 py-2 font-semibold">Tool</th>

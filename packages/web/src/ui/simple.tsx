@@ -13,7 +13,8 @@
  * that adopts the kit renders the same as before there.
  */
 import { createContext, useCallback, useContext, type ReactNode } from 'react';
-import type { RunAccessStep, SettingMeta, UiMode } from '@vibem/shared';
+import type { RunAccessStep, SettingControl, SettingMeta, UiMode } from '@vibem/shared';
+import { errorMessage } from '../lib/api.js';
 
 const UiModeContext = createContext<UiMode | null>(null);
 
@@ -135,17 +136,97 @@ export const PLAIN_ACCESS_LINES: Readonly<Partial<Record<RunAccessStep, string>>
   host: 'Runs execute directly on the machine as a systemd unit of the run user: weaker isolation, no egress allowlist.',
 };
 
+/** A run mode of the catalog's texts and its plain word; `dev` also begins sentences. */
+const plainMode = (word: string) => plainTerm(word.toLowerCase(), 'simple');
+
+/**
+ * A catalog text in simple mode's words (VM-3035): run modes and nodes by their plain names. For the many settings
+ * simple mode shows only when searched for or opened by a link; those it always shows have texts of their own in
+ * {@link PLAIN_SETTINGS}. Config keys (`guards.run.dev.api_calls`), tests, merges, `dev server` and Node.js stay.
+ */
+export function plainCatalogText(text: string): string {
+  return plainNodes(
+    text
+      .replace(/\b(dev), (test) or (merge)(?= runs?\b)/gi, (_, a: string, b: string, c: string) => {
+        return `${plainMode(a)}, ${plainMode(b)} or ${plainMode(c)}`;
+      })
+      .replace(/\b(merge) and (test)(?= (?:runs|phases)\b)/gi, (_, a: string, b: string) => {
+        return `${plainMode(a)} and ${plainMode(b)}`;
+      })
+      // "The nightly full test run" is a run of the tests, not of this mode; "Test run" is a field of the task form.
+      .replace(
+        /(?<![\w./-]|\bfull )(test|merge)(?= (?:runs?|sessions?|pass(?:es)?|verification)\b)(?! run in its form)/gi,
+        plainMode,
+      )
+      .replace(/(?<=\()(test|merge)(?=[,)])/g, plainMode)
+      .replace(/(?<![\w./-])dev(?![\w/-]|\.\w| server)/gi, plainMode),
+  );
+}
+
+/** Where node means the VibeMachine service on the machine, not the machine: `start the machine` would mislead. */
+const PLAIN_SERVICE: readonly (readonly [RegExp, string])[] = [
+  [/(?<![\w./+-]|\bvibem )node (?=(?:service|container)\b)/gi, 'VibeMachine '],
+  [/\b((?:re)?start) the node\b(?! agent|['’-])(?: on the machine\b)?/gi, '$1 VibeMachine on the machine'],
+  [/\bthe node (?=stops and exits\b)/gi, 'VibeMachine '],
+];
+
+/**
+ * Nodes as machines; Node.js, names (`node-1`, `my-node`), images (`node:22`), the role `master+node` and commands
+ * (`vibem node gc`) stay.
+ */
+function plainNodes(text: string): string {
+  return PLAIN_SERVICE.reduce((t, [from, to]) => t.replace(from, to), text).replace(
+    /(?<![\w./+]|\bvibem |(?<!\b(?:per|every))-)(n)ode(s?)(?![\w/-]|[.:]\w| and browsers)/gi,
+    (_, n: string, s: string) => `${n === 'N' ? 'M' : 'm'}achine${s}`,
+  );
+}
+
+/**
+ * `errorMessage` in the mode's words (VM-3067): the master's refusals say node ("the node is not connected"). Only
+ * that word: a message may quote names, and a machine can be called `dev`.
+ */
+export function plainErrorText(err: unknown, mode: UiMode): string {
+  const text = errorMessage(err);
+  return mode === 'simple' ? plainNodes(text) : text;
+}
+
+/** {@link plainErrorText} bound to the current mode: `const errorText = useErrorText(); errorText(q.error)`. */
+export function useErrorText(): (err: unknown) => string {
+  const mode = useKitMode();
+  return useCallback((err: unknown) => plainErrorText(err, mode), [mode]);
+}
+
+/**
+ * Only nodes as machines, the rest as it is (VM-3070): for texts with names, image tags or versions, where
+ * {@link useCatalogText} would also reword a `dev` that is a name (`vibemachine:dev`).
+ */
+export function useNodeText(): (text: string) => string {
+  return useKitMode() === 'simple' ? plainNodes : sameText;
+}
+
+/** The names and lines of a setting's choices in simple mode's words (`backups.parts`: Node settings). */
+function plainChoiceTexts(control: SettingControl): SettingControl {
+  const words = (texts: Readonly<Record<string, string>>) =>
+    Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, plainCatalogText(v)] as const));
+  if (control.kind !== 'select' && control.kind !== 'chips') return control;
+  const labels = control.labels && { labels: words(control.labels) };
+  return control.kind === 'select'
+    ? { ...control, ...labels, ...(control.hints && { hints: words(control.hints) }) }
+    : { ...control, ...labels, ...(control.descriptions && { descriptions: words(control.descriptions) }) };
+}
+
 /** A setting's metadata with the texts to show in `mode`: the plain ones in simple mode, `meta` itself in expert mode. */
 export function plainSetting(path: string, meta: SettingMeta, mode: UiMode): SettingMeta {
   if (mode !== 'simple') return meta;
-  // The model table's fields are named after their row: `Model (dev, Claude)`.
-  const row = /^models\.(dev|test|merge)\./.exec(path)?.[1];
-  if (row) return { ...meta, label: meta.label.replace(`(${row},`, `(${plainTerm(row, mode)},`) };
-  const text = Object.hasOwn(PLAIN_SETTINGS, path) ? PLAIN_SETTINGS[path] : undefined;
-  if (!text) return meta;
-  const { hints, ...own } = text;
-  const control = hints && meta.control.kind === 'select' ? { ...meta.control, hints } : meta.control;
-  return { ...meta, ...own, control };
+  const own: PlainSettingText = Object.hasOwn(PLAIN_SETTINGS, path) ? (PLAIN_SETTINGS[path] ?? {}) : {};
+  const control = plainChoiceTexts(meta.control);
+  return {
+    ...meta,
+    label: own.label ?? plainCatalogText(meta.label),
+    description: own.description ?? plainCatalogText(meta.description),
+    control: own.hints && control.kind === 'select' ? { ...control, hints: own.hints } : control,
+    ...(meta.nullLabel === undefined ? {} : { nullLabel: plainCatalogText(meta.nullLabel) }),
+  };
 }
 
 export type PlainTerm = keyof typeof PLAIN_TERMS;
@@ -158,6 +239,12 @@ export function plainTerm(term: string, mode: UiMode): string {
   if (mode !== 'simple') return term;
   return Object.hasOwn(PLAIN_TERMS, term) ? PLAIN_TERMS[term as PlainTerm] : term;
 }
+
+/** {@link plainCatalogText} in simple mode, the text itself in expert mode. */
+export function useCatalogText(): (text: string) => string {
+  return useKitMode() === 'simple' ? plainCatalogText : sameText;
+}
+const sameText = (text: string) => text;
 
 /** `plainTerm` bound to the current mode: `const plain = usePlain(); plain('dev')`. */
 export function usePlain(): (term: string) => string {

@@ -16,11 +16,12 @@ import {
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { readJobLog } from '../lib/jobLog.js';
 import { ENTITY_HIT, EntityLink } from '../ui/EntityLink.js';
 import { ago, plural } from '../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, StatusPill, toneVar } from '../ui/kit.js';
+import { useCatalogText, useErrorText, useNodeText } from '../ui/simple.js';
 import { useProjectMap } from '../ui/projects.js';
 import { useSimple } from '../ui/uiMode.js';
 import { useFollowEnd } from '../ui/useFollowEnd.js';
@@ -46,6 +47,7 @@ const jobActive = (u: UpdateState | undefined) => !!u?.job && ACTIVE.has(u.job.s
 
 /** The Nodes list pill: an update is available or running. */
 export function UpdatePill({ node: n }: { node: Node }) {
+  const nodeText = useNodeText();
   const u = n.update;
   if (!u || (!u.available && !jobActive(u))) return null;
   const running = jobActive(u);
@@ -55,7 +57,7 @@ export function UpdatePill({ node: n }: { node: Node }) {
     <span
       className="inline-flex h-5 shrink-0 items-center rounded-full border px-2 text-[11px] font-[550] text-blue"
       style={{ borderColor: `color-mix(in srgb, ${toneVar('blue')} 45%, transparent)` }}
-      title={running ? 'updating' : `${updateSummary(u) ?? u.reason} (${u.reason})`}
+      title={running ? 'updating' : nodeText(`${updateSummary(u) ?? u.reason} (${u.reason})`)}
       data-testid="update-pill"
     >
       {running ? 'updating' : 'update available'}
@@ -100,6 +102,8 @@ export function waitingRuns(n: Node, job: Pick<Job, 'status' | 'progress'> | und
 
 /** The runs an update waits for, and "Start at once" with its confirmation. */
 export function UpdateWaits({ node: n, runs }: { node: Node; runs: readonly ActiveRun[] }) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
   const projects = useProjectMap();
   const [asking, setAsking] = useState(false);
   const start = useStartUpdate(n, () => setAsking(false));
@@ -140,8 +144,8 @@ export function UpdateWaits({ node: n, runs }: { node: Node; runs: readonly Acti
             </>
           }
         >
-          <p className="text-red">{runsWarning(runs.length, true)}</p>
-          {start.error ? <ErrorLine className="mt-2 break-words">{errorMessage(start.error)}</ErrorLine> : null}
+          <p className="text-red">{words(runsWarning(runs.length, true) ?? '')}</p>
+          {start.error ? <ErrorLine className="mt-2 break-words">{errorText(start.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -161,7 +165,10 @@ function useStartUpdate(n: Node, onDone: () => void) {
 }
 
 /** The confirmation: what happens, and `force` (no waiting for active runs), never preselected. */
-function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void }) {
+export function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void }) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
+  const nodeText = useNodeText();
   const u = n.update!;
   const [force, setForce] = useState(false);
   const [finish, setFinish] = useState(false);
@@ -182,24 +189,27 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
             disabled={start.isPending}
             onClick={() => start.mutate(updateBody(u.available, force, finish))}
           >
-            Update node
+            {words('Update node')}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-2">
-        {summary ? <p className="break-words font-mono text-[12px]">{summary}</p> : null}
+        {summary ? <p className="break-words font-mono text-[12px]">{nodeText(summary)}</p> : null}
         <p>
           {u.protocol_mismatch
-            ? `The master refused this node (protocol ${u.protocol_mismatch.proto} ≠ ${u.protocol_mismatch.master_proto}). The update reaches it when it connects again — within a minute when its container restarts by itself.`
-            : 'The node is cordoned, pulls the published images the master runs and replaces its own container; its data and settings stay.'}{' '}
-          Afterwards the job checks that the node is back on the master&apos;s version, Docker works and the run image
-          is there.
+            ? `The master refused ${words('this node')} (protocol ${u.protocol_mismatch.proto} ≠ ${u.protocol_mismatch.master_proto}). The update reaches it when it connects again — within a minute when its container restarts by itself.`
+            : words(
+                'The node is cordoned, pulls the published images the master runs and replaces its own container; its data and settings stay.',
+              )}{' '}
+          {words(
+            "Afterwards the job checks that the node is back on the master's version, Docker works and the run image is there.",
+          )}
         </p>
         {kept > 0 ? <p>{kept === 1 ? '1 active run goes' : `${kept} active runs go`} on across the update.</p> : null}
         {warning ? (
           <p role="status" className={force ? 'text-red' : 'text-yellow'}>
-            {warning}
+            {words(warning)}
           </p>
         ) : null}
         {stopped > 0 && !simple ? (
@@ -228,7 +238,7 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
           />
           <span>Force: do not wait for active runs</span>
         </label>
-        {start.error ? <ErrorLine className="break-words">{errorMessage(start.error)}</ErrorLine> : null}
+        {start.error ? <ErrorLine className="break-words">{errorText(start.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   );
@@ -236,6 +246,8 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
 
 /** Over every tab of the node page while an update is available or running. */
 export function NodeUpdateBanner({ node: n }: { node: Node }) {
+  const words = useCatalogText();
+  const nodeText = useNodeText();
   const [open, setOpen] = useState(false);
   const u = n.update;
   const job = useUpdateJob(jobActive(u) ? u!.job!.id : null).data?.job;
@@ -258,9 +270,9 @@ export function NodeUpdateBanner({ node: n }: { node: Node }) {
       <div className="min-w-0 flex-1 text-[13px]">
         <p className="font-semibold">{running ? 'Updating' : 'Update available'}</p>
         <p className="mt-0.5 break-words text-[12px] text-tx2">
-          {summary ? <span className="font-mono">{summary}</span> : null}
+          {summary ? <span className="font-mono">{nodeText(summary)}</span> : null}
           {summary ? ' — ' : ''}
-          {u.reason}
+          {words(u.reason)}
         </p>
         {waits.length ? (
           <div className="mt-2 text-[12px]">
@@ -274,7 +286,7 @@ export function NodeUpdateBanner({ node: n }: { node: Node }) {
         </Link>
       ) : (
         <Button kind="primary" onClick={() => setOpen(true)}>
-          Update node
+          {words('Update node')}
         </Button>
       )}
       {open ? <UpdateDialog node={n} onClose={() => setOpen(false)} /> : null}
@@ -300,6 +312,9 @@ function useUpdateJob(jobId: string | null) {
 
 /** System tab: the update state, the button, and the latest update job with its log. */
 export function NodeUpdateCard({ node: n }: { node: Node }) {
+  const errorText = useErrorText();
+  const words = useCatalogText();
+  const nodeText = useNodeText();
   const [open, setOpen] = useState(false);
   const u = n.update;
   const q = useUpdateJob(u?.job?.id ?? null);
@@ -310,16 +325,16 @@ export function NodeUpdateCard({ node: n }: { node: Node }) {
   const summary = updateSummary(u);
   return (
     <Card>
-      <CardHeader title="Node update" />
+      <CardHeader title={words('Node update')} />
       <div className="flex flex-col gap-1.5 px-4 pt-3 text-[12px]">
         <p className={u.available ? 'font-[550] text-tx' : 'text-tx2'}>
-          {u.available ? 'Update available' : u.in_process ? 'Runs the master’s image' : capitalise(u.reason)}
+          {u.available ? 'Update available' : u.in_process ? 'Runs the master’s image' : words(capitalise(u.reason))}
         </p>
         {u.available ? (
           <p className="break-words text-tx2">
-            {summary ? <span className="font-mono">{summary}</span> : null}
+            {summary ? <span className="font-mono">{nodeText(summary)}</span> : null}
             {summary ? ' — ' : ''}
-            {u.reason}
+            {words(u.reason)}
           </p>
         ) : null}
       </div>
@@ -335,11 +350,13 @@ export function NodeUpdateCard({ node: n }: { node: Node }) {
           </div>
           {job && ACTIVE.has(job.status) && job.progress.message ? (
             <p className="break-words text-tx2">
-              {Math.round(job.progress.percent)}% · {job.progress.message}
+              {Math.round(job.progress.percent)}% · {nodeText(job.progress.message)}
             </p>
           ) : null}
-          {job?.status === 'failed' && job.error ? <ErrorLine className="break-words">{job.error}</ErrorLine> : null}
-          {q.error ? <ErrorLine className="break-words">{errorMessage(q.error)}</ErrorLine> : null}
+          {job?.status === 'failed' && job.error ? (
+            <ErrorLine className="break-words">{nodeText(job.error)}</ErrorLine>
+          ) : null}
+          {q.error ? <ErrorLine className="break-words">{errorText(q.error)}</ErrorLine> : null}
           {q.data?.lines.length ? (
             <pre
               {...follow}
@@ -351,12 +368,12 @@ export function NodeUpdateCard({ node: n }: { node: Node }) {
           ) : null}
         </div>
       ) : (
-        <Note>No update of this node yet.</Note>
+        <Note>{words('No update of this node yet.')}</Note>
       )}
       {!u.in_process ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-bd px-4 py-2.5">
           <Button disabled={running} onClick={() => setOpen(true)}>
-            {u.available ? 'Update node' : 'Update anyway'}
+            {u.available ? words('Update node') : 'Update anyway'}
           </Button>
           {running ? <p className="text-[12px] text-tx3">An update is running.</p> : null}
         </div>

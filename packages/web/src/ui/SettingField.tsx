@@ -35,6 +35,7 @@ import {
   type Provider,
   type SettingControl,
   type SettingMeta,
+  type UiMode,
   PROVIDER_NAMES,
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, ChevronDown, CircleHelp, Plus, X } from 'lucide-react';
@@ -64,7 +65,7 @@ import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
 import { FieldChangeLine } from './ConfigChanges.js';
-import { ExpertOnly, PLAIN_CHOICES, plainSetting, useKitMode } from './simple.js';
+import { ExpertOnly, PLAIN_CHOICES, plainSetting, plainTerm, useKitMode } from './simple.js';
 import { isImeKey } from './ime.js';
 import { BAR_INPUT } from './fields.js';
 
@@ -446,8 +447,8 @@ const ordinal = (n: number) => {
   return `${n}${tail}`;
 };
 
-/** A model rule's conditions in words (VM-2780): "dev runs, from the 3rd attempt". */
-export function ruleConditionText(when: Readonly<Record<string, unknown>>): string {
+/** A model rule's conditions in words (VM-2780): "dev runs, from the 3rd attempt"; simple mode's run modes (VM-3049). */
+export function ruleConditionText(when: Readonly<Record<string, unknown>>, mode: UiMode = 'expert'): string {
   const list = (key: string) =>
     Array.isArray(when[key]) && when[key].length ? (when[key] as unknown[]).map(String) : null;
   const or = (items: string[]) =>
@@ -460,7 +461,7 @@ export function ruleConditionText(when: Readonly<Record<string, unknown>>): stri
   const sizes = list('sizes');
   const { min_attempts: attempts, min_budget_pct: budget } = when;
   return [
-    modes ? `${or(modes)} runs` : 'every run',
+    modes ? `${or(modes.map((m) => plainTerm(m, mode)))} runs` : 'every run',
     providers ? `on ${or(providers.map(providerName))}` : null,
     types ? `${or(types)} tasks` : null,
     labels ? `label ${or(labels)}` : null,
@@ -492,6 +493,7 @@ function PolicyRules({
   label: string;
   disabled?: boolean | undefined;
 }) {
+  const mode = useKitMode();
   const rules = (Array.isArray(value) ? value : []) as PolicyRule[];
   const put = (i: number, rule: PolicyRule) => onChange(rules.map((r, j) => (j === i ? rule : r)));
   const setField = (i: number, key: 'provider' | 'model' | 'effort', v: string) => {
@@ -552,7 +554,7 @@ function PolicyRules({
                   value={r.when}
                   onChange={(w) => put(i, { ...r, when: (w ?? {}) as Record<string, unknown> })}
                   label={`${n}: conditions`}
-                  words={ruleConditionText(r.when)}
+                  words={ruleConditionText(r.when, mode)}
                   disabled={disabled}
                 />
               </div>
@@ -2193,7 +2195,7 @@ export function SettingField({
         <div className="col-span-2 min-w-0 @2xl:col-span-1 @2xl:col-start-2 @2xl:row-start-1">
           {readOnly ? (
             <span className="flex min-h-8 items-center gap-2 text-[12px]">
-              <span className="font-mono text-tx">{displayValue(row.path, row.value)}</span>
+              <span className="font-mono text-tx">{displayValue(row.path, row.value, mode)}</span>
               <Link to={dangerHref} className="text-blue hover:underline">
                 Danger zone
               </Link>
@@ -2222,7 +2224,7 @@ export function SettingField({
                   className="min-w-0 truncate font-mono text-[11px] text-tx3 line-through max-md:hidden"
                   title={`${PROVENANCE_WORD[lower.source]} value`}
                 >
-                  {displayValue(row.path, lower.value)}
+                  {displayValue(row.path, lower.value, mode)}
                 </span>
               ) : null}
             </div>
@@ -2251,7 +2253,7 @@ export function SettingField({
           {meta.description ? <p className="text-[13px] text-tx">{meta.description}</p> : null}
           <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-0.5 max-md:grid-cols-1">
             <dt className="text-tx3">Default</dt>
-            <dd className="font-mono [overflow-wrap:anywhere]">{displayValue(row.path, dflt)}</dd>
+            <dd className="font-mono [overflow-wrap:anywhere]">{displayValue(row.path, dflt, mode)}</dd>
             <dt className="text-tx3">Takes effect</dt>
             <dd>{EFFECT[meta.effect]}</dd>
             {meta.example ? (
@@ -2289,7 +2291,7 @@ export function SettingField({
                 <span key={`${c.source}-${i}`} className="inline-flex items-center gap-1">
                   <ProvenanceBadge source={c.source} />
                   <span className={`font-mono ${i === all.length - 1 ? 'text-ac' : 'text-tx3 line-through'}`}>
-                    {displayValue(row.path, c.value)}
+                    {displayValue(row.path, c.value, mode)}
                   </span>
                 </span>
               ))}

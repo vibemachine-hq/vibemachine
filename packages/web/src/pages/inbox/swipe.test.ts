@@ -1,5 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import { armedSide, gestureAxis, swipeActions, swipeOffset, type SwipeItem } from './swipe.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  armedSide,
+  CLICK_WAIT_MS,
+  clickEater,
+  gestureAxis,
+  swipeActions,
+  swipeOffset,
+  type SwipeItem,
+} from './swipe.js';
 import { inOverlay, inTextField } from './SwipeRow.js';
 
 const base: SwipeItem = {
@@ -171,5 +179,52 @@ describe('swipe row overlays (VM-1075)', () => {
     expect(inTextField(el('[contenteditable="true"]') as unknown as EventTarget)).toBe(true);
     expect(inTextField(el('button') as unknown as EventTarget)).toBe(false);
     expect(inTextField(null)).toBe(false);
+  });
+});
+
+describe('the click that ends a gesture (VM-3030)', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  const setup = (skip = false) => {
+    const win = new EventTarget();
+    const eater = clickEater(
+      () => win,
+      () => skip,
+    );
+    /** True: the event was swallowed. */
+    const fire = (type: string) => !win.dispatchEvent(new Event(type, { cancelable: true }));
+    return { eater, fire };
+  };
+
+  it('swallows one click wherever it lands, however long the finger was held', () => {
+    const { eater, fire } = setup();
+    expect(fire('click')).toBe(false);
+    eater.hold();
+    vi.advanceTimersByTime(CLICK_WAIT_MS * 5);
+    expect(fire('contextmenu')).toBe(true);
+    eater.release();
+    expect(fire('click')).toBe(true);
+    expect(fire('click')).toBe(false);
+    expect(fire('contextmenu')).toBe(false);
+  });
+
+  it('leaves later clicks alone: after the wait, after a new press, after the card is gone', () => {
+    const { eater, fire } = setup();
+    eater.release();
+    vi.advanceTimersByTime(CLICK_WAIT_MS);
+    expect(fire('click')).toBe(false);
+    eater.release();
+    expect(fire('pointerdown')).toBe(false);
+    expect(fire('click')).toBe(false);
+    eater.hold();
+    eater.disarm();
+    expect(fire('click')).toBe(false);
+  });
+
+  it('never swallows a click in a dialog the gesture opened', () => {
+    const { eater, fire } = setup(true);
+    eater.release();
+    expect(fire('click')).toBe(false);
   });
 });

@@ -330,7 +330,9 @@ export class ProbeService {
       actor: string;
       /** The node on the probe's machine, when the call named one: its page lists the command (VM-2841). */
       node_id?: string | undefined;
-      onOutput?: (stream: 'stdout' | 'stderr', data: string) => void;
+      onOutput?: ((stream: 'stdout' | 'stderr', data: string) => void) | undefined;
+      /** The job that runs the command: it keeps the output (VM-3036). */
+      job_id?: string | undefined;
     },
   ): Promise<ProbeExecResult> {
     const rec = this.opts.repos.probes.get(probeId);
@@ -374,6 +376,7 @@ export class ProbeService {
         exit_code: result.exit_code,
         timed_out: result.timed_out,
         error: result.error,
+        ...(opts.job_id ? { job_id: opts.job_id } : {}),
       },
       opts.node_id,
     );
