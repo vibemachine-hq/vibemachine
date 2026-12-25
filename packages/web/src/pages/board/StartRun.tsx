@@ -604,12 +604,16 @@ export function StartRunAction({
       ) : offer?.kind === 'held' ? (
         <Link
           to={runPath(project, offer.run.id)}
-          className="@container flex h-8 max-w-md min-w-0 flex-[1_1_150px] items-center gap-2 rounded-md border border-bd px-2.5 text-[13px] hover:bg-s2 max-md:h-11"
+          aria-label={detail ? `Run on it: ${offer.run.mode}, ${offer.run.status}` : undefined}
+          className="@container flex h-8 max-w-md min-w-0 flex-[1_1_180px] items-center gap-2 rounded-md border border-bd px-2.5 text-[13px] hover:bg-s2 max-md:h-11"
         >
           <Play size={13} aria-hidden="true" className="shrink-0 text-blue" />
           {detail ? (
             <>
-              <span className="shrink-0">Run on it</span>
+              {/* Beside Mark done on a phone the pills need the room (VM-3011). */}
+              <span className="shrink-0">
+                Run<span className="hidden @[240px]:inline"> on it</span>
+              </span>
               <ModePill mode={offer.run.mode} />
               <StatusPill status={offer.run.status} />
               <span className="hidden min-w-0 flex-1 truncate text-right font-mono text-[11px] text-tx3 @[290px]:block">

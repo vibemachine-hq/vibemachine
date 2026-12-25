@@ -173,7 +173,7 @@ describe('Start run on a task (task VM-499)', () => {
     const held = render(<StartRunAction task={task(1, { status: 'in_progress' })} project={project} runs={[run()]} />);
     expect(held).not.toContain('Start a run…');
     expect(held).toContain('href="/projects/shop/runs/01JRUN00000000000000000001"');
-    expect(held).toContain('Run on it');
+    expect(held).toMatch(/>Run<span[^>]*> on it</);
     const paused = render(<StartRunAction task={task(1)} project={{ ...project, status: 'paused' }} runs={[]} />);
     // VM-939: paused stops only automatic starts; a start by hand stays offered.
     expect(paused).not.toMatch(/<button[^>]*disabled=""[^>]*>.*Start a run…/);
@@ -196,7 +196,7 @@ describe('Start run on a task (task VM-499)', () => {
     expect(drawer([])).toContain('data-testid="task-start-run"');
     expect(drawer([])).toContain('Start a run…');
     const held = drawer([run()]);
-    expect(held).toContain('Run on it');
+    expect(held).toMatch(/>Run<span[^>]*> on it</);
   });
 
   it('the confirm dialog shows mode and why, provider/model/effort, auto node and lane from the preview', () => {

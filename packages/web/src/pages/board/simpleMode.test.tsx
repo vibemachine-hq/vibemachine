@@ -407,7 +407,7 @@ describe('simple mode, rest of page B (VM-2214)', () => {
       started_at: now,
     } as unknown as Run;
     const { simple, expert } = renderBothModes(<StartRunAction task={t} project={project} runs={[run]} />);
-    expect(expert).toContain('Run on it');
+    expect(expert).toMatch(/>Run<span[^>]*> on it</);
     expect(expert).toContain('claude-opus-5-5');
     expect(expert).toContain('>dev<');
     expect(simple).toContain('Working on it<');
