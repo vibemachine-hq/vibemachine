@@ -400,7 +400,12 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await dialog.getByLabel(/^Name/).fill(name);
       await dialog.getByLabel('URL', { exact: true }).fill('http://gitea.invalid:3000');
       await dialog.getByLabel(/token value/i).fill('fake-gitea-token-0123456789abcdef'); // secret-scan: allow (fake)
-      await dialog.getByRole('checkbox', { name: 'Shop', exact: true }).check();
+      // Selected with nothing chosen would mean every project: it cannot be saved (VM-2812).
+      await dialog.getByRole('radio', { name: 'Selected' }).click();
+      await expect(dialog.getByText('No project chosen: add one, or pick All projects.')).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+      await dialog.getByRole('combobox', { name: 'Add a project' }).fill('shop');
+      await dialog.getByRole('option', { name: 'Shop', exact: true }).click();
       await shot(page, info, 'git-provider-projects');
       await dialog.getByRole('button', { name: 'Add', exact: true }).click();
       await dialog.getByRole('button', { name: 'Done' }).click();
@@ -422,10 +427,10 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await expect(row.getByRole('list', { name: 'Capabilities' })).toBeVisible();
       await expect(row.getByRole('button', { name: `Test ${name}` })).toBeVisible();
       await row.getByRole('button', { name: `Details of ${name}` }).click();
-      // Edit: the stored choice is checked; back to all projects.
+      // Edit: the stored choice is shown; back to all projects.
       await row.getByRole('button', { name: `Edit ${name}` }).click();
-      await expect(dialog.getByRole('checkbox', { name: 'Shop', exact: true })).toBeChecked();
-      await dialog.getByRole('checkbox', { name: 'All projects' }).check();
+      await expect(dialog.getByRole('button', { name: 'Remove Shop', exact: true })).toBeVisible();
+      await dialog.getByRole('radio', { name: 'All projects' }).click();
       await dialog.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await page.reload();

@@ -22,7 +22,7 @@ it('AddMissingSecret stores the secret without a project scope and says so', asy
       <AddMissingSecret name="LIB_TOKEN" existing={[]} onClose={() => undefined} />
     </QueryClientProvider>,
   );
-  expect(html).toContain('By name only');
+  expect(html).toContain('No project chosen: stays on the master, by name only');
   let body: Record<string, unknown> = {};
   vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
     body = JSON.parse(String(init.body)) as Record<string, unknown>;

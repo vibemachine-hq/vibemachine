@@ -18,6 +18,7 @@ import {
   type NodeMount,
   type NodeMountScope,
   type NodeRunMode,
+  type Project,
   parseExternalSecretRef,
 } from '@vibem/shared';
 import { Plus, Trash2 } from 'lucide-react';
@@ -26,19 +27,18 @@ import { api, errorMessage } from '../lib/api.js';
 import { ErrorLine, Pill } from '../ui/kit.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { INPUT as FORM_INPUT } from '../ui/fields.js';
+import { useProjects } from '../ui/projects.js';
+import { allowedIds, choiceOf, noneChosen, ProjectsField, type ProjectChoice } from '../ui/ProjectsField.js';
 
 const INPUT = `${FORM_INPUT} font-mono`;
 
-/** `shop, lib` → ['shop', 'lib']. */
-function listOf(text: string): string[] {
-  return text
-    .split(/[\s,]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-function scopeOf(projects: string, modes: NodeRunMode[]): NodeMountScope {
-  const p = listOf(projects);
+/** The API takes slugs too, and the list prints a scope as it is stored: slugs read better there than ids. */
+function scopeOf(
+  choice: ProjectChoice,
+  modes: NodeRunMode[],
+  projects: readonly Project[] | undefined,
+): NodeMountScope {
+  const p = allowedIds(choice).map((id) => projects?.find((x) => x.id === id)?.slug ?? id);
   return { ...(p.length ? { projects: p } : {}), ...(modes.length ? { modes } : {}) };
 }
 
@@ -230,17 +230,14 @@ function ScopeFields({
   modes,
   setModes,
 }: {
-  projects: string;
-  setProjects: (v: string) => void;
+  projects: ProjectChoice;
+  setProjects: (v: ProjectChoice) => void;
   modes: NodeRunMode[];
   setModes: (v: NodeRunMode[]) => void;
 }) {
   return (
     <>
-      <label className="flex flex-col gap-1">
-        <span className="text-[12px] text-tx3">Projects (slugs, comma-separated; empty = all)</span>
-        <input className={INPUT} value={projects} placeholder="all" onChange={(e) => setProjects(e.target.value)} />
-      </label>
+      <ProjectsField choice={projects} onChange={setProjects} />
       <div className="flex flex-col gap-1">
         <span className="text-[12px] text-tx3">Modes (none ticked = all)</span>
         <div className="flex flex-wrap gap-x-4 gap-y-1" role="group" aria-label="Modes">
@@ -282,13 +279,14 @@ function MountDialog({
   const [target, setTarget] = useState('');
   const [mode, setMode] = useState<'ro' | 'rw'>('ro');
   const [required, setRequired] = useState(false);
-  const [projects, setProjects] = useState('');
+  const [projects, setProjects] = useState<ProjectChoice>(choiceOf([]));
+  const known = useProjects().data;
   const [modes, setModes] = useState<NodeRunMode[]>([]);
   const [description, setDescription] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (busy) return;
+    if (busy || noneChosen(projects)) return;
     const s = source.trim();
     const t = target.trim();
     const issue = nodeMountSourceProblem(s) ?? nodeMountTargetProblem(t || s);
@@ -299,7 +297,7 @@ function MountDialog({
       ...(t ? { target: t } : {}),
       mode,
       required,
-      scope: scopeOf(projects, modes),
+      scope: scopeOf(projects, modes, known),
       ...(description.trim() ? { description: description.trim() } : {}),
     });
   };
@@ -311,7 +309,7 @@ function MountDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={busy} onClick={() => submit()}>
+          <Button kind="primary" disabled={busy || noneChosen(projects)} onClick={() => submit()}>
             Add
           </Button>
         </>
@@ -400,12 +398,13 @@ function EnvDialog({
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'value' | 'secret'>('value');
   const [value, setValue] = useState('');
-  const [projects, setProjects] = useState('');
+  const [projects, setProjects] = useState<ProjectChoice>(choiceOf([]));
+  const known = useProjects().data;
   const [modes, setModes] = useState<NodeRunMode[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (busy) return;
+    if (busy || noneChosen(projects)) return;
     const nm = name.trim();
     const issue = nodeEnvNameProblem(nm);
     if (issue) return setProblem(issue);
@@ -416,7 +415,7 @@ function EnvDialog({
     setProblem(null);
     save(nm, {
       ...(kind === 'secret' ? { secret: value.trim() } : { value }),
-      scope: scopeOf(projects, modes),
+      scope: scopeOf(projects, modes, known),
     });
   };
   return (
@@ -427,7 +426,7 @@ function EnvDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={busy} onClick={() => submit()}>
+          <Button kind="primary" disabled={busy || noneChosen(projects)} onClick={() => submit()}>
             {taken.includes(name.trim()) ? 'Replace' : 'Add'}
           </Button>
         </>

@@ -15,6 +15,7 @@ import { useCopied } from '../../ui/clipboard.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
+import { projectName, ProjectsField } from '../../ui/ProjectsField.js';
 import { Button, Dialog } from '../controls.js';
 import { SecretName } from '../../ui/SecretName.js';
 import { ExpertOnly } from '../../ui/simple.js';
@@ -588,13 +589,10 @@ export function SecretDialog({
   // The API keeps the projects when they are left out. That is right only for a typed name that happens to exist, with
   // a scope nobody touched; otherwise what the dialog shows is sent, an empty list too (VM-2464).
   const keepsScope = !project && !replacing && !scopeTouched;
-  // The projects whose runs lose the secret with this save: said beside the button, once they are gone from Scope (VM-2565).
+  const nameOf = (id: string) => projectName(id, projects.data);
+  // The projects whose runs lose the secret with this save: said beside the button, once their tags are gone (VM-2565).
   const losing =
-    project || keepsScope
-      ? []
-      : (current?.project_ids ?? [])
-          .filter((id) => !scoped.includes(id))
-          .map((id) => projects.data?.find((p) => p.id === id)?.slug ?? id.slice(-6));
+    project || keepsScope ? [] : (current?.project_ids ?? []).filter((id) => !scoped.includes(id)).map(nameOf);
   const put = useMutation({
     mutationFn: () => {
       const project_ids = project ? [...new Set([...(current?.project_ids ?? []), project.id])] : scoped;
@@ -613,7 +611,6 @@ export function SecretDialog({
     e?.preventDefault();
     if (validName && value && !put.isPending) put.mutate();
   };
-  const others = (projects.data ?? []).filter((p) => !scoped.includes(p.id));
   return (
     <Dialog
       size="form"
@@ -660,49 +657,19 @@ export function SecretDialog({
           <span className="text-[12px] text-tx3">Write-only: after saving it can be replaced, never read back.</span>
         </label>
         {project ? null : (
-          <fieldset className="flex flex-col gap-1.5">
-            <legend className="mb-1 text-[12px] text-tx3">Scope</legend>
-            <p className="text-[12px] text-tx2">
-              {scoped.length
-                ? 'Injected as an environment variable into the runs of:'
+          <ProjectsField
+            withAll={false}
+            choice={{ all: false, selected: scoped }}
+            onChange={(c) => changeScope([...c.selected])}
+            none="stays on the master, by name only; repos, accounts and MCP servers refer to it."
+            note={
+              scoped.length
+                ? 'Their runs get it as an environment variable.'
                 : keepsScope && current?.project_ids.length
-                  ? `Stays with the runs of ${current.project_ids.map((id) => projects.data?.find((p) => p.id === id)?.slug ?? id.slice(-6)).join(', ')}. Projects chosen here replace them.`
-                  : 'By name only — stays on the master; repos, accounts and MCP servers refer to it. Add projects to inject it into their runs.'}
-            </p>
-            <span className="flex flex-wrap items-center gap-1.5">
-              {scoped.map((id) => (
-                <span
-                  key={id}
-                  className="inline-flex h-7 items-center gap-1 rounded bg-s3 pr-1 pl-2 font-mono text-[12px] text-tx2"
-                >
-                  {projects.data?.find((p) => p.id === id)?.slug ?? id.slice(-6)}
-                  <button
-                    type="button"
-                    aria-label={`Remove ${projects.data?.find((p) => p.id === id)?.slug ?? id}`}
-                    className="inline-flex size-5 items-center justify-center rounded hover:bg-s2"
-                    onClick={() => changeScope(scoped.filter((x) => x !== id))}
-                  >
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                </span>
-              ))}
-              {others.length ? (
-                <select
-                  aria-label="Add a project"
-                  value=""
-                  onChange={(e) => e.target.value && changeScope([...scoped, e.target.value])}
-                  className="h-7 rounded border border-bd bg-s1 px-1.5 text-[12px] text-tx2 max-md:h-11"
-                >
-                  <option value="">+ project</option>
-                  {others.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.slug}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-            </span>
-          </fieldset>
+                  ? `Stays with the runs of ${andList(current.project_ids.map(nameOf))}. Projects chosen here replace them.`
+                  : undefined
+            }
+          />
         )}
         {put.error ? (
           <ErrorLine className="text-[12px]">{errorMessage(put.error)}</ErrorLine>

@@ -1274,14 +1274,15 @@ test('nodes: node detail tabs, resource history, devices and logs', { tag: '@smo
     await dialog.getByPlaceholder('FTDI FT232R USB UART').fill('esp32 board');
     await dialog.getByLabel('Expose — runs may use it', { exact: false }).check();
     // Task 521: no run gets it until a project is picked; pick the first one.
-    const picker = dialog.getByRole('group', { name: 'Projects' });
-    await expect(picker.getByText('No run gets it until you pick a project.')).toBeVisible();
-    await picker.getByRole('checkbox').nth(1).check();
-    await expect(picker.getByText('No run gets it until you pick a project.')).toHaveCount(0);
+    const picker = dialog.getByRole('group', { name: 'Projects whose runs may use it' });
+    await expect(picker.getByText('No project chosen: no run gets it.')).toBeVisible();
+    await picker.getByRole('combobox', { name: 'Add a project' }).click();
+    await picker.getByRole('option').first().click();
+    await expect(picker.getByText('No project chosen: no run gets it.')).toHaveCount(0);
     // Long (Cyrillic) project names stay inside the dialog.
     expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     const box = (await dialog.boundingBox())!;
-    for (const label of await picker.locator('label').all()) {
+    for (const label of await picker.getByRole('listitem').all()) {
       const b = (await label.boundingBox())!;
       expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 1);
     }
@@ -1625,7 +1626,9 @@ test('nodes: node detail settings and resources', async ({ page }, info) => {
       await dialog.getByPlaceholder('HF_HOME').fill('HF_TOKEN');
       await dialog.getByRole('radio', { name: 'Vault secret' }).click();
       await dialog.getByPlaceholder('HF_TOKEN').fill('HUB_TOKEN');
-      await dialog.getByPlaceholder('all').fill('demo');
+      await dialog.getByRole('radio', { name: 'Selected' }).click();
+      await dialog.getByRole('combobox', { name: 'Add a project' }).fill('shop');
+      await dialog.getByRole('option', { name: 'Shop', exact: true }).click();
       await dialog.getByRole('button', { name: 'Add' }).click();
       await expect(dialog).toHaveCount(0);
       await expect(panel.locator('[data-env="HF_TOKEN"]')).toContainText('secret HUB_TOKEN');

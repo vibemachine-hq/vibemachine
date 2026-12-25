@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { api, ApiError, conflictVersion, errorMessage } from '../lib/api.js';
 import { readSecrets } from '../lib/secrets.js';
 import { ChoiceButton } from '../ui/ChoiceButton.js';
-import { useProjectMap } from '../ui/projects.js';
+import { allowedIds, CHOOSE_PROJECTS, choiceOf, noneChosen, ProjectsField } from '../ui/ProjectsField.js';
 import { LOGIN_HELP, SetupTokenLogin } from './AccountAddLogin.js';
 import { CopyRow, DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Dialog, Segmented } from './controls.js';
@@ -191,7 +191,9 @@ export function AddAccountDialog({
   const [advanced, setAdvanced] = useState(false);
   const [existingSecret, setExistingSecret] = useState('');
   const [priority, setPriority] = useState('');
-  const [projects, setProjects] = useState<string[]>([]);
+  const [projectChoice, setProjectChoice] = useState(() => choiceOf([]));
+  const projects = allowedIds(projectChoice);
+  const noProject = noneChosen(projectChoice);
   const [nodeId, setNodeId] = useState('');
   const [created, setCreated] = useState<Account | null>(null);
   const [device, setDevice] = useState<{ account: Account; node: Node } | null>(null);
@@ -205,7 +207,6 @@ export function AddAccountDialog({
     enabled: advanced && !!m.field,
   });
   const secretNames = (secrets.data ?? []).map((s) => s.name).filter((n) => !n.startsWith('VIBEM_DEPLOY_KEY_'));
-  const projectMap = useProjectMap();
 
   // An API key is checked first (VM-2189: the provider's model list, no tokens); a refused or unchecked key offers
   // "Add anyway", which sends it without the check.
@@ -256,6 +257,7 @@ export function AddAccountDialog({
   const login = method === 'claude-login';
   const valid =
     !login &&
+    !noProject &&
     name.trim().length > 0 &&
     (!needsCredential || credential.trim().length > 0) &&
     (method !== 'codex-device' || !!node);
@@ -417,32 +419,15 @@ export function AddAccountDialog({
                 onChange={(e) => setPriority(e.target.value.replace(/[^\d-]/g, ''))}
               />
             </label>
-            <fieldset className="flex flex-col gap-1">
-              <legend className="mb-1 text-[12px] text-tx3">Projects (none checked = all projects)</legend>
-              <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
-                {[...projectMap.values()]
-                  .filter((p) => !p.internal)
-                  .map((p) => (
-                    <label key={p.id} className="flex min-w-0 items-center gap-2 text-[13px] max-md:min-h-11">
-                      <input
-                        type="checkbox"
-                        checked={projects.includes(p.id)}
-                        onChange={(e) =>
-                          setProjects((cur) => (e.target.checked ? [...cur, p.id] : cur.filter((x) => x !== p.id)))
-                        }
-                      />
-                      <span className="truncate">{p.name}</span>
-                    </label>
-                  ))}
-              </div>
-            </fieldset>
+            <ProjectsField choice={projectChoice} onChange={setProjectChoice} />
           </div>
         </details>
+        {noProject && !advanced ? <p className="text-[12px] text-yellow">{CHOOSE_PROJECTS}</p> : null}
         {login ? (
           <>
             <p className="text-[12px] text-tx2">{LOGIN_HELP}</p>
             <SetupTokenLogin
-              target={loginTarget(name, priority, projects)}
+              target={noProject ? null : loginTarget(name, priority, projects)}
               onDone={added}
               onFallback={() => setMethod('claude-token')}
               actionSlot={actionSlot}

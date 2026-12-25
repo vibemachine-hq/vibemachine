@@ -237,7 +237,8 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Secret name').fill(name);
     await dialog.getByLabel('Secret value').fill('not-a-real-secret');
-    await dialog.getByLabel('Add a project').selectOption({ label: 'shop' });
+    await dialog.getByRole('combobox', { name: 'Add a project' }).fill('shop');
+    await dialog.getByRole('option', { name: 'Shop', exact: true }).click();
     await dialog.getByRole('button', { name: 'Save secret' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole('table').getByText(name, { exact: true })).toBeVisible();

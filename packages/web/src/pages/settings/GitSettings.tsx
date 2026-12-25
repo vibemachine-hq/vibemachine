@@ -27,7 +27,7 @@ import { Button, Dialog } from '../controls.js';
 import { EventsRows } from '../integrations/EventsRows.js';
 import { SECRETS_KEY } from './GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
-import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
+import { allowedIds, choiceOf, noneChosen, ProjectsField, type ProjectChoice } from '../../ui/ProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
 import { allowedText, gitProviderNameProblem, gitRemoteCredentials } from '../integrations/model.js';
 import { PermissionsList } from '../integrations/PermissionsList.js';
@@ -510,15 +510,15 @@ function ProviderDialog({
   // Projects (VM-1358): kept on the mirrored integration; an edit before the list loaded starts from "all projects"
   // and must not overwrite a stored limit, so the field waits for it.
   const integrations = useIntegrations();
-  const projects = useProjects().data ?? [];
   const mirror = mirrorOf(integrations.data, entry.name);
-  const [allowed, setAllowed] = useState<string[] | null>(null);
-  const shownAllowed = allowed ?? mirror?.allowed_projects ?? [];
+  const [edited, setEdited] = useState<ProjectChoice | null>(null);
+  const choice = edited ?? choiceOf(mirror?.allowed_projects ?? []);
+  const allowed = allowedIds(choice);
   const projectsReady = !integrations.isPending;
   const save = useMutation({
     mutationFn: async () => {
       // The projects first: a refused list leaves the provider unchanged (and says so), never half-saved.
-      if (allowed !== null && !sameIds(allowed, mirror?.allowed_projects ?? [])) {
+      if (edited !== null && !sameIds(allowed, mirror?.allowed_projects ?? [])) {
         if (!mirror) throw new Error(`${entry.name} has no integration to keep its projects in; nothing was saved.`);
         await api.ops.patchIntegration({ params: { ref: mirror.id }, body: { allowed_projects: allowed } });
       }
@@ -558,7 +558,7 @@ function ProviderDialog({
         : gitProviderNameProblem(name);
   const urlProblem = providerUrlProblem(url.trim());
   const validUrl = urlProblem === null;
-  const ok = nameErr === null && validUrl && projectsReady;
+  const ok = nameErr === null && validUrl && projectsReady && !noneChosen(choice);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
@@ -615,7 +615,7 @@ function ProviderDialog({
           hint={form.hint}
         />
         {projectsReady ? (
-          <AllowedProjectsField projects={projects} allowed={shownAllowed} onChange={setAllowed} />
+          <ProjectsField choice={choice} onChange={setEdited} />
         ) : (
           <p className="text-[12px] text-tx3">Loading projects…</p>
         )}

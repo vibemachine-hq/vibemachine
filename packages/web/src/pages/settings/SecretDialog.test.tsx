@@ -40,13 +40,13 @@ async function save(props: Partial<Parameters<typeof SecretDialog>[0]>) {
 describe('SecretDialog scope', () => {
   it('replacing without any project left takes the secret away from all of them', async () => {
     const { html, body } = await save({ replacing: { ...secret, project_ids: [] } });
-    expect(html).toContain('By name only');
+    expect(html).toContain('No project chosen: stays on the master, by name only');
     expect(body).toMatchObject({ name: 'STRIPE_KEY', project_ids: [] });
   });
 
   it('replacing sends the projects shown', async () => {
     const { html, body } = await save({ replacing: { ...secret, project_ids: [BLOG] } });
-    expect(html).toContain('Injected as an environment variable');
+    expect(html).toContain('Their runs get it as an environment variable.');
     // …and names the project that is no longer among them (VM-2565).
     expect(html).toContain('Runs of 00000A no longer get it.');
     expect(body.project_ids).toEqual([BLOG]);
@@ -55,7 +55,7 @@ describe('SecretDialog scope', () => {
   it('a typed name that already exists keeps its projects, and the dialog says so', async () => {
     const { html, body } = await save({ initialName: 'STRIPE_KEY' });
     expect(html).toContain('Stays with the runs of');
-    expect(html).not.toContain('By name only');
+    expect(html).not.toContain('No project chosen');
     expect(html).not.toContain('no longer get it');
     expect(body).not.toHaveProperty('project_ids');
   });

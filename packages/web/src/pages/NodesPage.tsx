@@ -53,7 +53,8 @@ import {
   toneVar,
   QueryLoadError,
 } from '../ui/kit.js';
-import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
+import { runHref, useProjectMap } from '../ui/projects.js';
+import { ProjectsField } from '../ui/ProjectsField.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import {
   ACTIVE_RUN,
@@ -2145,7 +2146,6 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
     share === 'shared' &&
     maxSharedNum !== null &&
     (!Number.isInteger(maxSharedNum) || maxSharedNum < 1 || maxSharedNum > MAX_SHARED_RUNS_LIMIT);
-  const projects = useProjects();
   const save = useMutation({
     // Compared with the device as it is now, not as this page last heard of it; false = check the form again.
     mutationFn: async () => {
@@ -2259,44 +2259,12 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
             </span>
           </label>
         )}
-        <fieldset className="flex min-w-0 flex-col gap-1.5" aria-label="Projects">
-          <legend className="mb-1 text-[12px] text-tx2">Projects — whose runs may use it</legend>
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              className={`${box} mt-0.5`}
-              checked={allProjects}
-              onChange={(e) => set({ all_projects: e.target.checked })}
-            />
-            <span>All projects</span>
-          </label>
-          {!allProjects ? (
-            <div className="flex max-h-40 min-w-0 flex-col gap-1.5 overflow-y-auto overflow-x-hidden pl-6">
-              {(projects.data ?? []).map((p) => (
-                <label key={p.id} className="flex min-w-0 items-center gap-2">
-                  <input
-                    type="checkbox"
-                    className={`${box} shrink-0`}
-                    checked={allowed.includes(p.id)}
-                    onChange={(e) =>
-                      set({
-                        allowed_projects: e.target.checked ? [...allowed, p.id] : allowed.filter((id) => id !== p.id),
-                      })
-                    }
-                  />
-                  <span className="min-w-0 truncate">{p.name}</span>
-                  <span className="min-w-0 max-w-[40%] shrink-0 truncate font-mono text-[11px] text-tx3">{p.slug}</span>
-                </label>
-              ))}
-              {projects.data && projects.data.length === 0 ? (
-                <span className="text-[12px] text-tx3">No projects yet.</span>
-              ) : null}
-            </div>
-          ) : null}
-          {!allProjects && allowed.length === 0 ? (
-            <span className="text-[12px] text-tx3">No run gets it until you pick a project.</span>
-          ) : null}
-        </fieldset>
+        <ProjectsField
+          legend="Projects whose runs may use it"
+          choice={{ all: allProjects, selected: allowed }}
+          onChange={(c) => set({ all_projects: c.all, allowed_projects: [...c.selected] })}
+          none="no run gets it."
+        />
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx2">Protect</span>
           <select

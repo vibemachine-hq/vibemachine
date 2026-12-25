@@ -31,7 +31,7 @@ import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE, QueryLoadError } from '../../ui/kit.js';
-import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
+import { allowedIds, choiceOf, noneChosen, ProjectsField } from '../../ui/ProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
 import { anywayLabel, fromError, fromIntegrationTest, type ConnectionResult } from '../../ui/connectionTest.js';
 import { ConnectionResultView, TestConnection, useConnectionTest } from '../../ui/TestConnection.js';
@@ -296,7 +296,6 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
           provider={editing.provider}
           taken={all.map((i) => i.name)}
           choices={choices}
-          projects={projects}
           sources={secretSources(all, editing.entry?.id)}
           onClose={() => setEditing(null)}
         />
@@ -784,7 +783,6 @@ export function IntegrationDialog({
   provider,
   taken,
   choices,
-  projects,
   sources,
   onClose,
 }: {
@@ -794,7 +792,6 @@ export function IntegrationDialog({
   provider?: string | undefined;
   taken: readonly string[];
   choices: readonly ProviderChoice[];
-  projects: readonly Project[];
   /** `secrets` integrations a credential may be read from (external refs, VM-1194). */
   sources: readonly string[];
   onClose: () => void;
@@ -823,7 +820,8 @@ export function IntegrationDialog({
   const [username, setUsername] = useState(entry?.auth.username ?? '');
   const [secret, setSecret] = useState<SecretInput | null>(null);
   const [secretProblem, setSecretProblem] = useState(false);
-  const [allowed, setAllowed] = useState<string[]>(entry?.allowed_projects ?? []);
+  const [projectChoice, setProjectChoice] = useState(() => choiceOf(entry?.allowed_projects ?? []));
+  const allowed = allowedIds(projectChoice);
   // Further secrets (VM-1210: a GitHub App's private key) as auth.extra; untouched ones keep their vault secret.
   const [extras, setExtras] = useState<Record<string, SecretInput | null>>({});
   const [removedExtras, setRemovedExtras] = useState<ReadonlySet<string>>(new Set());
@@ -1070,6 +1068,7 @@ export function IntegrationDialog({
     urlErr === null &&
     !needsSecret &&
     !secretProblem &&
+    !noneChosen(projectChoice) &&
     !(pollable && pollErr) &&
     Object.values(fieldErrs).every((e) => e === null);
   // Test connection (VM-2186): the draft as it would be stored; a result belongs to the form it was run for.
@@ -1391,7 +1390,7 @@ export function IntegrationDialog({
           ) : null}
           {shownFields.map(settingField)}
           {shownExtras.map(extraSecretField)}
-          <AllowedProjectsField projects={projects} allowed={allowed} onChange={setAllowed} />
+          <ProjectsField choice={projectChoice} onChange={setProjectChoice} />
           {offersDefault ? (
             <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
               <input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />

@@ -2,7 +2,8 @@
  * The fixed place of a small menu while it is open (VM-2097, `menuPlacement`): measured from its button, above the phone
  * tab bar and the on-screen keyboard, and again on resize and while anything scrolls. Until it is measured the menu is
  * laid out but hidden.
- * With `list` it is the list of a field, at most that many px high (`listPlacement`, VM-2811).
+ * With `list` it is the list of a field, at most that many px high (`listPlacement`, VM-2811). A new `content` value
+ * measures again: what is around the button or in the menu changed its size while it is open (VM-2812).
  */
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { PHONE_QUERY, useMediaQuery } from './media.js';
@@ -18,6 +19,7 @@ function keyboardInset(): number {
 export function useMenuPlacement<B extends HTMLElement = HTMLButtonElement, M extends HTMLElement = HTMLDivElement>(
   open: boolean,
   list?: number,
+  content?: string | number,
 ) {
   const button = useRef<B>(null);
   const menu = useRef<M>(null);
@@ -49,7 +51,7 @@ export function useMenuPlacement<B extends HTMLElement = HTMLButtonElement, M ex
       window.visualViewport?.removeEventListener('resize', measure);
       document.removeEventListener('scroll', measure, true);
     };
-  }, [open, phone, list]);
+  }, [open, phone, list, content]);
   const style: CSSProperties = place ?? { position: 'fixed', visibility: 'hidden' };
   return { button, menu, style };
 }

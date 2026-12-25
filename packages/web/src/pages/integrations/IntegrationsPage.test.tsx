@@ -448,7 +448,6 @@ describe('integrations model (VM-1037)', () => {
             entry={null}
             taken={[]}
             choices={providerChoices('git')}
-            projects={[]}
             sources={[]}
             onClose={() => undefined}
           />
@@ -486,7 +485,6 @@ describe('integrations model (VM-1037)', () => {
               entry={entry}
               taken={[]}
               choices={providerChoices('git')}
-              projects={[]}
               sources={[]}
               onClose={() => undefined}
             />
