@@ -71,6 +71,9 @@ export default defineConfig({
     // With every CPU busy (VIBEM_TEST_WORKERS) the default 5 s timeout failed tests that take < 1 s alone
     // (run-lifecycle.e2e, shared meta stale patterns): a hang still fails, after 15 s (task VM-530).
     testTimeout: 15_000,
+    // Hooks build whole masters (about 2 s alone, over vitest's default 10 s with the suite and other runs on the node,
+    // VM-3038); a failed hook fails every test of its file.
+    hookTimeout: 30_000,
     // Nodes started by tests never remove run containers of real VibeMachine instances on this host (task 269).
     env: { VIBEM_NODE_REAP_ORPHANS: '0' },
   },
