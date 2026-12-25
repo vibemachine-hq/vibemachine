@@ -43,7 +43,8 @@ import { ConfigSyncFact, ConfigSyncPanel, useConfigSync } from './ConfigSyncPane
 import { SaveAsTemplateRow } from '../templates/Templates.js';
 import { ExportProjectRow } from '../projects/ProjectArchive.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, ErrorLine, Note, StatusPill, QueryLoadError } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, StatusPill, QueryLoadError } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
@@ -238,7 +239,7 @@ export function ProjectSettings({ project }: { project: Project }) {
                   advancedByDefault={legacy}
                   failed={!!loadError}
                 />
-                {loadError ? <Card>{loadError}</Card> : !doc.data ? <Note>Loading…</Note> : null}
+                {loadError ? <Card>{loadError}</Card> : !doc.data ? <Skeleton title control /> : null}
                 <RecentChangesPanel />
               </>
             ) : section === 'integrations' ? (
@@ -260,7 +261,7 @@ export function ProjectSettings({ project }: { project: Project }) {
               loadError ? (
                 <Card>{loadError}</Card>
               ) : !doc.data ? (
-                <Note>Loading…</Note>
+                <Skeleton title control />
               ) : (
                 <ProjectTools project={project} rows={rows} editing={editing} />
               )
@@ -275,7 +276,7 @@ export function ProjectSettings({ project }: { project: Project }) {
               loadError ? (
                 <Card>{loadError}</Card>
               ) : !doc.data ? (
-                <Note>Loading…</Note>
+                <Skeleton title control />
               ) : (
                 <RegistrySettings rows={rows} editing={editing} layer="project" project={project.id} />
               )
@@ -286,7 +287,7 @@ export function ProjectSettings({ project }: { project: Project }) {
                 {loadError ? (
                   <Card>{loadError}</Card>
                 ) : !doc.data ? (
-                  <Note>Loading…</Note>
+                  <Skeleton cards={[2]} title control />
                 ) : (
                   <CommitIdentityCard
                     rows={rows}

@@ -49,6 +49,7 @@ import {
   ErrorLine,
   QueryLoadError,
 } from '../ui/kit.js';
+import { Skeleton } from '../ui/Skeleton.js';
 import { PageReads } from '../ui/PageReads.js';
 import { PageRefreshError } from '../ui/PageRefreshError.js';
 import { nodeDownText, nodeReports, runNodeDown } from '../ui/nodeDown.js';
@@ -304,32 +305,6 @@ function useTogether(loading: boolean): boolean {
   return shown || !loading;
 }
 
-/** Grey rows in place of the cards while the first screen loads (VM-2739). */
-function CardsLoading() {
-  return (
-    <div role="status" className="flex flex-col gap-4" data-testid="dashboard-loading">
-      <span className="sr-only">Loading…</span>
-      {[3, 3, 2].map((rows, i) => (
-        <Card key={i}>
-          <div aria-hidden="true">
-            <div className="flex h-11 items-center border-b border-bd px-4">
-              <span className="h-3 w-24 rounded bg-s3" />
-            </div>
-            <ul className="divide-y divide-bd">
-              {Array.from({ length: rows }, (_, r) => (
-                <li key={r} className="flex h-20 flex-col justify-center gap-2.5 px-4">
-                  <span className="h-3 w-3/4 rounded bg-s3" />
-                  <span className="h-3 w-2/5 rounded bg-s3" />
-                </li>
-              ))}
-            </ul>
-          </div>
-        </Card>
-      ))}
-    </div>
-  );
-}
-
 export function DashboardPage() {
   const d = useDashboard();
   // The cards appear together (VM-2739): one after the other each pushed those below it away, up to 480 px on a phone.
@@ -458,7 +433,8 @@ export function DashboardPage() {
             />
           </ExpertOnly>
         </div>
-        {together ? null : <CardsLoading />}
+        {/* Grey rows in place of the cards while the first screen loads (VM-2739). */}
+        {together ? null : <Skeleton cards={[3, 3, 2]} title testId="dashboard-loading" />}
         <div className={held}>
           {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
           unknown instead of looking like "all is well" (VM-2086). */}

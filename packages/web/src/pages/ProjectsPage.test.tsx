@@ -185,6 +185,30 @@ describe('ProjectsPage (task 62)', () => {
   });
 });
 
+describe('ProjectPage while the project loads (VM-2815)', () => {
+  const tabs = (html: string) => html.split('aria-label="Project sections"')[1]?.split('</nav>')[0] ?? '';
+
+  it('the tabs and grey blocks stand at once, the open tab is marked', () => {
+    const html = render('/projects/shop/board', () => {});
+    expect(tabs(html)).toMatch(/aria-current="page"[^>]*>Board/);
+    expect(tabs(html)).toContain('href="/projects/shop/runs"');
+    expect(html).toContain('data-testid="skeleton"');
+  });
+
+  it('a path only workshops have shows the tabs of a workshop', () => {
+    expect(tabs(render('/projects/tv/chats/R1', () => {}))).toMatch(/aria-current="page"[^>]*>Chat/);
+  });
+
+  it('a project the list knows already opens as itself; an unknown one keeps loading', () => {
+    const list = [project({ id: 'P1', slug: 'shop', status: 'paused' })];
+    const shop = render('/projects/shop/runs', (c) => c.setQueryData(PROJECTS_KEY, list));
+    expect(shop).toContain('>paused<');
+    const other = render('/projects/other/runs', (c) => c.setQueryData(PROJECTS_KEY, list));
+    expect(other).not.toContain('>paused<');
+    expect(other).toContain('data-testid="skeleton"');
+  });
+});
+
 describe('ProjectPage frame (task 62)', () => {
   it('old tab URLs move to their new homes with their query; workshops keep Chat and Runbooks (VM-1440)', () => {
     const moved = (rest: string, search = '', kind: Project['kind'] = 'product') =>

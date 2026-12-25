@@ -33,6 +33,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -144,7 +145,8 @@ const PageTitleContext = createContext<((title: string | null) => void) | null>(
 /** Sets the document title (`<title> · VibeMachine`) while the calling page is mounted. */
 export function useDocumentTitle(title: string | null): void {
   const set = useContext(PageTitleContext);
-  useEffect(() => {
+  // Before the paint: the top bar shows the project's name at once, not "Projects" first (VM-2815).
+  useLayoutEffect(() => {
     set?.(title);
     return () => set?.(null);
   }, [set, title]);

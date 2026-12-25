@@ -12,7 +12,8 @@ import { useDiscardGuard } from './DiscardGuard.js';
 import { Link, useNavigate } from 'react-router';
 import { api, ApiError, errorField, errorMessage } from '../lib/api.js';
 import { ago, tokens } from '../ui/format.js';
-import { Card, Chip, EmptyState, LoadError, ModePill, Note, StatusPill } from '../ui/kit.js';
+import { Card, Chip, EmptyState, LoadError, ModePill, StatusPill } from '../ui/kit.js';
+import { Skeleton } from '../ui/Skeleton.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
 import {
   LATEST_RUNS_KEY,
@@ -261,7 +262,7 @@ export function ProjectsPage() {
           onRetry={() => void projects.refetch()}
         />
       ) : projects.isPending ? (
-        <Note>Loading…</Note>
+        <Skeleton cards={[6]} />
       ) : list.length === 0 ? (
         all.length === 0 && filter === 'all' ? (
           <EmptyState title="No projects yet">Create one with New, or describe it to the Controller.</EmptyState>

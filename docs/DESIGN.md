@@ -648,7 +648,11 @@ palette still jumps to Activity, Jobs and History by name.
   and the message show: search, filters, sort, counters and statistics come with the first item. The message holds the
   button that adds it (`EmptyState` › `action`), and the toolbar then has none. A whole empty page or tab is an
   `EmptyState` card; an empty section inside a page is one grey line, with its button, in the section's card.
-- Skeletons for loading; errors inline with retry.
+- Skeletons for loading; errors inline with retry. A page or its main list loads as grey blocks in the size of its content
+  (`ui/Skeleton.tsx`: `Skeleton` for lists and cards, `BoardSkeleton`; VM-2815), never as the word "Loading…" alone; a
+  section inside a card that already stands keeps one grey line. What is known shows at once: a project page has its
+  title, way back and tabs from the start (from the projects list, else the slug stands in for the name), a node page its
+  way back and tabs.
 - A failed read has one look (VM-2738): `LoadError` / `QueryLoadError`, "Could not load the nodes: <reason> Retry", inside
   the card it belongs to. When all reads of a page failed, `PageReads` says it once at the top instead of once per card.
   A value whose read has no answer is `…` (in the Projects table a grey bar, VM-2753) while loading and a dash with the reason in its title after an error, never

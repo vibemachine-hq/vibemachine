@@ -210,6 +210,25 @@ export function ProjectPhoneBar({
   );
 }
 
+/** The bar while the project loads (VM-2815): back and the title from the start, in the same places; no menus yet. */
+export function ProjectPhoneBarLoading({ slug, rest, section }: { slug: string; rest: string; section: string }) {
+  const back = backTarget(slug, rest);
+  return (
+    <PhoneBar>
+      <div className={PHONE_BAR_ROW} data-testid="project-head">
+        <Link to={back.to} aria-label={back.label} title={back.label} className={ICON_BUTTON}>
+          <ArrowLeft size={20} strokeWidth={1.8} aria-hidden="true" />
+        </Link>
+        <h1 className="sr-only">{`${slug} · ${section}`}</h1>
+        <div aria-hidden="true" className="flex h-11 min-w-0 flex-1 flex-col justify-center px-1 leading-tight">
+          <span className="truncate text-[15px] font-[650]">{slug}</span>
+          <span className="truncate text-[12px] font-semibold">{section}</span>
+        </div>
+      </div>
+    </PhoneBar>
+  );
+}
+
 /** Section sheet (design VM-1598 Q1): the project's sections with their counts, then a switch to other projects. */
 function SectionSheet({
   project,
