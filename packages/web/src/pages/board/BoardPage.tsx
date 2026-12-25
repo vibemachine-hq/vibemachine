@@ -156,6 +156,7 @@ import {
   TASK_MODES,
   TASK_TYPES,
   taskFlags,
+  type Flag,
   toggleCollapsed,
   upsert,
   waitingAge,
@@ -547,7 +548,16 @@ export function BoardPage({
                                 tasks={shown}
                                 allTasks={all}
                                 runs={runs.data ?? []}
-                                onOpen={(t) => set('task', t.key)}
+                                renderCard={(t, flags) => (
+                                  <TaskCard
+                                    task={t}
+                                    msKey={msKey}
+                                    projectName={projectName}
+                                    density="compact"
+                                    flags={flags}
+                                    onOpen={() => set('task', t.key)}
+                                  />
+                                )}
                                 only={params.get('lane')}
                                 allHref={(() => {
                                   const p = new URLSearchParams(params);
@@ -1920,6 +1930,7 @@ export function TaskCard({
   onMove,
   phone = false,
   onMenu,
+  flags = taskFlags(task),
 }: {
   task: Task;
   msKey: Map<string, string>;
@@ -1937,8 +1948,9 @@ export function TaskCard({
   /** Alt+Arrow handler; returns true when it handled the key. */
   onKeyMove?: (e: KeyboardEvent) => boolean;
   onMove?: (to: TaskStatus) => void;
+  /** The badges; default: the Kanban's. */
+  flags?: Flag[];
 }) {
-  const flags = taskFlags(task);
   // What the card shows in this interface mode (VM-2199): simple mode drops the run tuning and provenance.
   const meta = cardMeta(task, useSimple() ? 'simple' : 'expert', useContext(HeldBy).get(task.id));
   // The task's own run profile (VM-1913); a lane's shows on its header.
@@ -2054,7 +2066,8 @@ export function TaskCard({
         </>
       ) : (
         <>
-          <div className="flex min-w-0 items-center gap-1.5">
+          {/* Compact badges wrap in a narrow column (a swimlane's at 768 px) instead of leaving the card (VM-2750). */}
+          <div className={`flex min-w-0 items-center gap-1.5 ${compact ? 'flex-wrap' : ''}`}>
             {/* The key never wraps or shrinks (VM-354): the source tag yields first. */}
             <span data-task-key className="shrink-0 font-mono text-[11px] whitespace-nowrap text-tx3">
               {task.key}

@@ -77,15 +77,14 @@ const render = (el: React.ReactElement, lanes: LaneView[], max = 3, path = '/pro
   );
 
 describe('Lanes tab (VM-1014)', () => {
-  it('the lane controls: the owner-set limit with where to change it and + Lane; the settings live in the drawer (VM-1442)', () => {
+  it('the lane controls: one row with the lanes in use, Change limit and + Lane (VM-2750); the settings live in the drawer (VM-1442)', () => {
     const both = [lane('A', 'Web'), lane('B', 'Node', { ordered: false })];
     const bar = render(<LanesTab project={project} />, both);
     expect(bar).toContain('2 of 3');
-    expect(bar).toContain('(owner-set)');
-    expect(bar).toContain('workflow.max_dev_runs');
-    expect(bar).toContain('href="/projects/shop/settings?setting=workflow.max_dev_runs"');
-    // VM-2077: the link names the real place, not the former Models section.
-    expect(bar).toContain('Settings › General › Work cycle › Max dev runs</a>');
+    expect(bar).toContain('lanes in use');
+    expect(bar).toMatch(/href="\/projects\/shop\/settings\?setting=workflow\.max_dev_runs"[^>]*>Change limit<\/a>/);
+    // No raw setting name in the text.
+    expect(bar.replace(/<[^>]+>/g, '')).not.toContain('max_dev_runs');
     expect(bar).toContain('+ Lane</button>');
     expect(bar).not.toContain('aria-label="Lane A settings"');
     const html = render(<LaneDrawer project={project} laneKey="A" onClose={() => {}} />, both);
@@ -108,7 +107,7 @@ describe('Lanes tab (VM-1014)', () => {
   });
 
   it('without lanes: a hint, and how to allow them when the limit is 1', () => {
-    expect(render(<LanesTab project={project} />, [], 1)).toContain('Raise workflow.max_dev_runs above 1');
+    expect(render(<LanesTab project={project} />, [], 1)).toContain('Allow more than one dev run at a time');
     expect(render(<LanesTab project={project} />, [], 2)).toContain('may open up to 2 lanes');
   });
 

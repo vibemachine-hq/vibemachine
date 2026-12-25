@@ -194,7 +194,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `SummaryStrip` | s2 box above a chat: "Where we left off" label + summary of the last session |
 | `LaneBadge` | micro caps badge "lane A" in the lane colour (blue, teal; lanes C, D: a deeper tone of the same hues with an outlined badge; gray = main stream only) |
 | `LaneCard` | 3 px top border in lane colour, badge, name, live run pill, owned-path chips (`PathChip`, mono outlined), justification, Close lane |
-| `LaneLimit` | accent pill "n of max parallel lanes (owner-set)" |
+| `LaneLimit` | "n of max lanes in use" (accent pill in the board's chip row, plain text on Board › Lanes) |
 | `CommandBlock` | dark terminal-surface code block with a Copy button in the corner |
 | `JoinProgress` | checklist rows (✓ green / ● blue running / ○ pending) with timestamps; nested per-tool progress bars |
 | `AccountNodeMatrix` | accounts × nodes; cell = state pill + meta line + optional action (Re-login), accent tint while logging in |
@@ -249,7 +249,7 @@ No emoji in UI.
   filters), the task count, **View** (board settings) popover, + Task; the search keeps at least 180 px (VM-2746): below
   1280 px the count goes, below 900 px Filters and View are icon buttons, then the row wraps; under it one chip row: the lanes as one "Lanes: N open
   ▾" chip (below), the active filters as removable `FilterChips` ("Milestone: M5 ×", Clear filters) and the "N of M
-  parallel lanes" limit. Phones: a full-width view switch, then search (count inside) with icon buttons Filters,
+  lanes in use" limit. Phones: a full-width view switch, then search (count inside) with icon buttons Filters,
   Board, +; the column switch replaces the column headers; the first card at ~440 px with the scheduler banner.
   Earlier: the filter selects on a second row (behind a Filters toggle on phones). Drawer open on SM-312. Kanban since
   task 535 (supersedes the artboard's seven columns with horizontal scroll):
@@ -350,7 +350,8 @@ palette still jumps to Activity, Jobs and History by name.
   `StackedProgress` bar with done/total · the "done by" range "≈ 10–12 Dec" from the forecast below
   (another year is named: "≈ 30 Dec – 2 Jan 2027", by the month over 90 days ahead: "≈ Jun 2027 – Jan 2028"), "—" without one ·
   status: the `current` pill, **Check…** on a nothing-left row, else the status pill · a chevron). Phones: key · name ·
-  chevron, the bar on a second line; Done by and Status hidden. A click on the line (or the chevron) expands the row
+  chevron, the bar on a second line; Done by and Status hidden. From 768 to 899 px: one line with the bar, Done by and
+  Status hidden too, the name on up to two lines (VM-2749). A click on the line (or the chevron) expands the row
   in place: the acceptance criteria (✓ once checked), the check meta, **Tasks · n open** (the Board filtered by the
   milestone), **Details** (the milestone drawer `?m=M1`: progress, Pause after this, acceptance with Check acceptance…,
   tasks, edit, delete) and **Check acceptance…**. The current row starts expanded. `CheckDialog` "Check M2
@@ -852,13 +853,14 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
   the right column has list, runbooks, repos and summaries. All headings are 13 px semibold. Below 1024 px one column; an
   open chat stands alone with a back link.
 - **Board › Lanes** (VM-1442, design VM-1426 artboards 03/04; the Lanes tab is gone, `/lanes` redirects here): the
-  lane controls on top (`Lane controls`: the "N of M parallel lanes (owner-set)" limit, where to change
-  `workflow.max_dev_runs`, + Lane / Allow lanes…), then one **Swimlane** per open lane (VM-1458): a compact header in the
+  lane controls on top in one row (`Lane controls`, VM-2750: "N of M lanes in use · Change limit" on the left, the term's
+  hint says what the limit means; + Lane / Allow lanes… on the right, off at the limit with the reason as its tooltip), then one **Swimlane** per open lane (VM-1458): a compact header in the
   lane colour (badge, name, state pill paused / paused · stuck / idle / open or the live run as a link, a green
-  progress bar with "n/m done", the order tag "ordered · skip held · no merge wait", **Settings**, ⋮ with Run in this
-  order (Any order on an ordered lane) and Close lane…), the blocker line under it (the paused line, or the idle
-  reason with "Open <KEY>" for the task it waits for), then ready / in progress / review / done columns, each folded
-  to its first 4 cards (done: the newest 2) with "+ N more" unfolding it; an ordered lane shows its numbered
+  progress bar with "n/m done", an order tag only for what differs from a plain ordered lane: "unordered", "skips held tasks", "waits for merge", **Settings**, ⋮ with Run in this
+  order (Any order on an ordered lane) and Close lane…), the blocker line under it (the paused line with
+  a yellow sign, or in grey without one the idle reason as a sentence, "Waiting for SM-1, which is in progress.", with
+  "Open <KEY>"), then ready / in progress / review / done columns, each folded
+  to its first 4 cards (done: the newest 2) with "+ N more" unfolding it, as the board's compact `TaskCard` without its lane badge; an ordered lane shows its numbered
   `LaneOrder` list instead (drag / Alt+↑/↓, the next task highlighted, remove, Add a task…; the policy and
   wait-for-merge controls stay in the drawer). The main stream ("Tasks outside every lane") is the last swimlane.
   Under them the closed lanes fold into one dashed line "Closed lanes · 9  W, X, Y … newest first" that unfolds to
@@ -869,8 +871,8 @@ secret, Create token), the search folded into an icon ("Find a setting") and His
   (`?lane_settings=<key>`; 420 px side drawer at 1280, a full-screen sheet on phones; ✕ or Escape closes it) with
   every setting of the old Lanes tab: name, preferred model and node, owned paths (Save / Discard), the paused line,
   the task order (Ordered / Unordered, policy, wait for merge, drag, add/remove), why it is independent, Close lane….
-- **Board with lanes** (`Lanes`): `LaneLimit` chip "2 of 2 parallel lanes (owner-set)" with Change max lanes… and a
-  disabled "+ Lane (limit reached)"; the **Lanes panel** (VM-481, VM-1441): one "Lanes: N open ▾" chip in the
+- **Board with lanes** (`Lanes`): `LaneLimit` chip "2 of 2 lanes in use" with Change max lanes… and
+  + Lane (off at the limit, with the reason as its tooltip); the **Lanes panel** (VM-481, VM-1441): one "Lanes: N open ▾" chip in the
   board's chip row, with a yellow/red (paused/stuck) and a blue (running) dot, that opens the panel; it starts collapsed
   at every width, the choice is remembered per browser (`vm-lanes-panel`). Open: Change max lanes… and + Lane, then a
   wrapping strip of compact `LaneItem`s (lane-colour left border,
