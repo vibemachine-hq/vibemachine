@@ -112,6 +112,28 @@ describe('GET /activity (task 27)', () => {
     ]);
   });
 
+  it('without_jobs leaves a job kind out, a failed one stays; other jobs and events stay (VM-2817)', async () => {
+    const publish = (type: string, kind: string, status: string) =>
+      bus.publish({ type, actor: 'system', summary: `${kind} ${status}`, data: { job: { id: 'J1', kind, status } } });
+    for (const kind of ['backup', 'prune']) {
+      publish('job.created', kind, 'queued');
+      publish('job.finished', kind, 'succeeded');
+    }
+    publish('job.finished', 'backup', 'failed');
+    bus.publish({ type: 'job.updated', actor: 'system', summary: 'job without data' });
+    bus.publish({ type: 'config.changed', actor: 'owner', summary: 'config' });
+    const list = async (q: string) => (await get(q)).items.map((e) => e.summary);
+    expect(await list('?without_jobs=backup')).toEqual([
+      'config',
+      'job without data',
+      'backup failed',
+      'prune succeeded',
+      'prune queued',
+    ]);
+    expect(await list('?without_jobs=backup,prune&limit=2')).toEqual(['config', 'job without data']);
+    expect(await list('')).toHaveLength(7);
+  });
+
   it('lists newest first and filters by project (slug or id), type prefix and since', async () => {
     const { a, b } = seed();
     const all = await get('');

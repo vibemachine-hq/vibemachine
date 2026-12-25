@@ -141,6 +141,8 @@ export const ActivityListQuery = listQuery(
     type: ActivityTypes.optional(),
     /** Leaves these types or prefixes out (VM-2505: simple mode's Dashboard feed has no system events). */
     without: ActivityTypes.optional(),
+    /** Leaves the events of these job kinds out, except those of a failed job (VM-2817: the Dashboard and backups). */
+    without_jobs: ActivityTypes.optional(),
     since: z.iso.datetime().optional(),
     /** `ts < until` (task 385: time-range filter of the Activity page). */
     until: z.iso.datetime().optional(),

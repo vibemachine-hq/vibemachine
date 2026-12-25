@@ -730,12 +730,13 @@ sending for a missing file or one over the hard ceilings (files over 2 MB are st
   task —; `change`, or a `text` without an option, creates the "Revisit assumption" task.
 - Answer: option must be one of the item's options (400); only `open` items (else 409); `If-Match` on answer and
   resolve. Events `inbox.created|answered|resolved|message|discuss`.
-| GET | /activity `?project&type&without&since&until&actor&limit&cursor` (`before_seq` = older spelling of the cursor; `actor` = an exact actor or its kind — `controller` matches `controller:*`; task 385) | O C R (run tokens: their project, VM-883; inbox entries and messages into sessions only where the direct read answers, VM-2404 — a page may then be short and still have a `next_cursor`) | `vibem activity` |
+| GET | /activity `?project&type&without&without_jobs&since&until&actor&limit&cursor` (`before_seq` = older spelling of the cursor; `actor` = an exact actor or its kind — `controller` matches `controller:*`; task 385) | O C R (run tokens: their project, VM-883; inbox entries and messages into sessions only where the direct read answers, VM-2404 — a page may then be short and still have a `next_cursor`) | `vibem activity` |
 
 - `/activity` items are `ActivityEntry` = the event + `gone?: (task|run|milestone)[]`: what the entry is about and no
   longer exists (VM-2546; the web then shows no link).
 - `/activity`: newest first; `type` = comma list of types or prefixes (`task` = `task` + `task.*`); `without` = the same
-  list, left out (VM-2505); `since` = ISO
+  list, left out (VM-2505); `without_jobs` = comma list of job kinds whose `job.*` events are left out, except those of a
+  failed job (VM-2817: the Dashboard asks `backup`); `since` = ISO
   timestamp (`ts >= since`); `limit` 1–500 (default 100, 25 for controllers); `next_cursor` pages backwards. Job progress
   ticks (`job.updated` with `change: progress`) are left out: the log shows what happened, live progress is on Jobs (VM-383). Project controllers see only
   their project (another `?project` → 403). Audit entries (`actor` = `owner`, `controller:<id|global>`, `run:<id>`,

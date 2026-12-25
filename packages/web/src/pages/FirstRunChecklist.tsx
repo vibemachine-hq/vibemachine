@@ -1,14 +1,15 @@
 /**
  * First-run checklist (VM-1657; onboarding v2, VM-1750): on the dashboard until the first run reached review. It mirrors
  * the setup wizard's five steps — code and password (done: the owner is signed in) → an AI account → a project → a task
- * → the ready check, which names what the first run still needs with a fix each and starts it (`ReadyCheck`). Owner
+ * → the ready check, which names what the first run still needs with a fix each and starts it (`ReadyCheck`) — and adds
+ * "A machine" while no node is online (VM-2817). The next step has the page's only primary button. Owner
  * only (the first run comes from `GET /auth/me`); hidden once done, and on installs that had a succeeded run before it
  * existed (recorded by the migration).
  */
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, Project, Run, Task } from '@vibem/shared';
+import { isTestNode, type Account, type Node, type Project, type Run, type Task } from '@vibem/shared';
 import { Check } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ME_KEY, useMe } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
@@ -17,13 +18,13 @@ import { Card, CardHeader } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog, loginConfirmed } from './AccountLogins.js';
-import { Button, Dialog } from './controls.js';
-import { useNodeList } from './NodesPage.js';
+import { Button, buttonLook, Dialog } from './controls.js';
+import { nodeState, useNodeList } from './NodesPage.js';
 import { NewProjectDialog } from './ProjectsPage.js';
+import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { ReadyCheck } from './ReadyCheck.js';
-import { useKitMode } from '../ui/simple.js';
 
-export type ChecklistKey = 'setup' | 'account' | 'project' | 'task' | 'run';
+export type ChecklistKey = 'setup' | 'machine' | 'account' | 'project' | 'task' | 'run';
 
 export interface ChecklistStep {
   key: ChecklistKey;
@@ -37,6 +38,8 @@ export interface ChecklistStep {
 
 /** `null` (`undefined` for the project) = the read failed: the step is unknown, never "not done" (VM-2086). */
 export interface ChecklistInput {
+  /** The machines that joined ({@link checklistMachines}). */
+  machines: { online: number; offline: readonly string[] } | null;
   /** Accounts with a confirmed login (VM-1855: {@link loginConfirmed}). */
   accounts: number | null;
   /** An account whose login is not finished yet (the step offers Log in for it), if any. */
@@ -62,6 +65,21 @@ function unknownStep(key: ChecklistKey, label: string, failed: string | undefine
 export function checklistSteps(i: ChecklistInput): ChecklistStep[] {
   return [
     { key: 'setup', label: 'Code and password', done: true, note: 'Signed in as the owner.' },
+    // Only while none is online: with one there is nothing to do, and the wizard has no such step (VM-2817).
+    ...(i.machines === null
+      ? [unknownStep('machine', 'A machine', i.failed)]
+      : i.machines.online > 0
+        ? []
+        : [
+            {
+              key: 'machine' as const,
+              label: 'A machine',
+              done: false,
+              note: i.machines.offline.length
+                ? `Offline: ${i.machines.offline.join(', ')}. Agents need a machine that is online.`
+                : 'Agents work on a machine you add.',
+            },
+          ]),
     i.accounts === null
       ? unknownStep('account', 'AI account', i.failed)
       : {
@@ -98,6 +116,20 @@ export function checklistSteps(i: ChecklistInput): ChecklistStep[] {
           note: i.running ? 'running…' : (i.notReady ?? 'An agent works on the task and hands it over for review.'),
         },
   ];
+}
+
+/** The joined nodes by whether they answer; a run's test machine takes no runs and does not count. */
+export function checklistMachines(
+  nodes: readonly Pick<Node, 'name' | 'status' | 'last_heartbeat' | 'labels'>[],
+): NonNullable<ChecklistInput['machines']> {
+  const own = nodes.filter((n) => !isTestNode(n));
+  const offline = own.filter((n) => nodeState(n) === 'unreachable').map((n) => n.name);
+  return { online: own.length - offline.length, offline };
+}
+
+/** The step to do now: the first one that is neither done nor unknown. */
+export function nextStep(steps: readonly ChecklistStep[]): ChecklistStep | undefined {
+  return steps.find((s) => !s.done && !s.unknown);
 }
 
 /** `2 of 5 done` (`· 1 unknown` when a read failed, VM-2086). */
@@ -144,27 +176,31 @@ export function checklistProject<P extends Pick<Project, 'id' | 'created_at'>>(
   return newest.find((p) => (tasks[p.id] ?? []).length > 0) ?? newest[0] ?? null;
 }
 
-/** `onLoading` hears whether the card still reads what decides if and how it shows (VM-2739: the Dashboard waits for it). */
-export function FirstRunChecklist({ onLoading }: { onLoading?: (loading: boolean) => void }) {
-  const me = useMe();
-  const first = me.data?.first_run;
-  // Only the owner sees it, and only until the first run succeeded.
-  const show = first !== undefined && first.run_at === null;
+/** What the card tells the page around it: it still reads, it shows, or there is nothing to show. */
+export type ChecklistState = 'loading' | 'shown' | 'hidden';
+
+/** Whether the install still waits for its first run; only the owner gets the answer, others see no checklist. */
+export function useFirstRunPending(): boolean {
+  const first = useMe().data?.first_run;
+  return first !== undefined && first.run_at === null;
+}
+
+/** `onState` hears whether the card reads, shows or is not needed (VM-2739, VM-2817: the Dashboard follows it). */
+export function FirstRunChecklist({ onState }: { onState?: (state: ChecklistState) => void }) {
+  const show = useFirstRunPending();
   const client = useQueryClient();
   // The first run may end in a project the card does not show (an older one): `/auth/me` says when it did, so ask it
   // again when a run ends instead of waiting for its minute of cache (VM-2049).
   useEventListener((e) => {
     if (show && e.type === 'run.ended') void client.invalidateQueries({ queryKey: ME_KEY });
   });
-  return show ? <Checklist onLoading={onLoading} /> : null;
+  return show ? <Checklist onState={onState} /> : null;
 }
 
-function Checklist({ onLoading }: { onLoading: ((loading: boolean) => void) | undefined }) {
-  const simple = useKitMode() === 'simple';
-  const [showDone, setShowDone] = useState(false);
+function Checklist({ onState }: { onState: ((state: ChecklistState) => void) | undefined }) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const [dialog, setDialog] = useState<'account' | 'login' | 'project' | null>(null);
+  const [dialog, setDialog] = useState<'machine' | 'account' | 'login' | 'project' | null>(null);
   const accounts = useQuery({
     queryKey: ['accounts', 'first-run'],
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
@@ -173,6 +209,7 @@ function Checklist({ onLoading }: { onLoading: ((loading: boolean) => void) | un
   });
   const confirmed = (accounts.data ?? []).filter(loginConfirmed);
   const pending = confirmed.length ? undefined : (accounts.data ?? []).find((a) => !loginConfirmed(a));
+  const nodes = useNodeList();
   const projects = useProjects();
   const candidates = (projects.data ?? [])
     .filter((p) => p.kind !== 'workshop' && !p.internal)
@@ -206,19 +243,16 @@ function Checklist({ onLoading }: { onLoading: ((loading: boolean) => void) | un
   const taskList = tasks.data ?? [];
   // Nothing until every read answered (VM-2086: a slow network showed "1 of 5 done" and "Add account" on an install
   // that has all of them); a failed read makes its steps unknown, never undone.
-  const reads = project === null ? [accounts, projects] : [accounts, projects, ...taskReads, runs];
+  const reads = [nodes, accounts, projects, ...(project === null ? [] : [...taskReads, runs])];
   const loading = reads.some((q) => q.data === undefined && !q.isError);
-  useEffect(() => {
-    onLoading?.(loading);
-    return () => onLoading?.(false);
-  }, [loading, onLoading]);
-  if (loading) return null;
   const failed = reads.find((q) => q.data === undefined && q.isError)?.error;
   const firstRunSeen =
     (runs.data ?? []).some((r) => r.status === 'succeeded' && r.mode !== 'controller' && r.mode !== 'chat') ||
     taskList.some((t) => t.status === 'review' || t.status === 'done');
   const notReady = active ? null : noReadyTask(taskList);
+  const machines = nodes.data ? checklistMachines(nodes.data) : null;
   const steps = checklistSteps({
+    machines,
     accounts: accounts.data ? confirmed.length : null,
     pending: pending?.name ?? null,
     project: projects.data ? project : undefined,
@@ -231,100 +265,85 @@ function Checklist({ onLoading }: { onLoading: ((loading: boolean) => void) | un
     ...(failed ? { failed: errorMessage(failed) } : {}),
   });
   const readyTask = taskList.find((t) => t.status === 'ready') ?? null;
-  const next = steps.find((s) => !s.done);
+  const next = nextStep(steps);
   // Reached review: the card goes (the owner's `first_run` follows with the next `/auth/me`).
-  if (!next) return null;
-  // Simple mode (VM-2204): the done steps fold under "n of 5 done"; the open ones keep their room.
-  const shown = simple && !showDone ? steps.filter((s) => !s.done) : steps;
+  const state: ChecklistState = loading ? 'loading' : steps.every((s) => s.done) || firstRunSeen ? 'hidden' : 'shown';
+  // Before the paint: the page's cards and this one change together.
+  useLayoutEffect(() => onState?.(state), [state, onState]);
+  if (state !== 'shown') return null;
+  const board = project ? `/projects/${encodeURIComponent(project.slug)}/board` : '';
+  const action = (s: ChecklistStep) => {
+    if (s.key === 'run' && active && project)
+      return (
+        <Link
+          to={`/projects/${encodeURIComponent(project.slug)}/runs/${active.id}`}
+          className={buttonLook(s === next ? 'primary' : 'secondary')}
+        >
+          Open the run
+        </Link>
+      );
+    if (s !== next) return null;
+    const open = (label: string, what: NonNullable<typeof dialog>) => (
+      <Button kind="primary" onClick={() => setDialog(what)}>
+        {label}
+      </Button>
+    );
+    const link = (label: string, to: string) => (
+      <Link to={to} className={buttonLook('primary')}>
+        {label}
+      </Link>
+    );
+    if (s.key === 'machine')
+      return machines?.offline.length ? link('Open Nodes', '/nodes') : open('Add node', 'machine');
+    if (s.key === 'account') return pending ? open('Log in', 'login') : open('Add account', 'account');
+    if (s.key === 'project') return open('New project', 'project');
+    if (s.key === 'task' && project) return link('Open the board', board);
+    if (s.key === 'run' && notReady && project)
+      return notReady.task
+        ? link('Open the task', `${board}?task=${encodeURIComponent(notReady.task.key)}`)
+        : link('Open the board', board);
+    return null;
+  };
   return (
     <Card>
       <CardHeader
         title="Get to the first run"
-        right={
-          simple && steps.some((s) => s.done) ? (
-            <button
-              type="button"
-              data-testid="first-run-progress"
-              aria-expanded={showDone}
-              title={showDone ? 'Hide the done steps' : 'Show the done steps'}
-              onClick={() => setShowDone((v) => !v)}
-              className="inline-flex items-center gap-1 hover:text-tx max-md:min-h-11"
-            >
-              {progressText(steps)}
-              <span aria-hidden className={`inline-block transition-transform ${showDone ? 'rotate-90' : ''}`}>
-                ›
-              </span>
-            </button>
-          ) : (
-            <span data-testid="first-run-progress">{progressText(steps)}</span>
-          )
-        }
+        right={<span data-testid="first-run-progress">{progressText(steps)}</span>}
       />
       <ol className="flex flex-col divide-y divide-bd" aria-label="First run checklist">
-        {shown
-          .map((s) => ({ s, i: steps.indexOf(s) }))
-          .map(({ s, i }) => (
-            <li key={s.key} className="flex min-w-0 items-center gap-3 px-4 py-2.5" data-done={s.done}>
-              <span
-                aria-hidden="true"
-                className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-[12px] ${
-                  s.done
-                    ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
-                    : s.unknown
-                      ? 'border border-dashed border-bd text-tx3'
-                      : s === next
-                        ? 'bg-ac text-ac-tx'
-                        : 'border border-bd text-tx3'
-                }`}
-              >
-                {s.done ? <Check size={13} /> : s.unknown ? '?' : i + 1}
+        {steps.map((s, i) => (
+          <li key={s.key} className="flex min-w-0 items-center gap-3 px-4 py-2.5" data-done={s.done}>
+            <span
+              aria-hidden="true"
+              className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-[12px] ${
+                s.done
+                  ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
+                  : s.unknown
+                    ? 'border border-dashed border-bd text-tx3'
+                    : s === next
+                      ? 'bg-ac text-ac-tx'
+                      : 'border border-bd text-tx3'
+              }`}
+            >
+              {s.done ? <Check size={13} /> : s.unknown ? '?' : i + 1}
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className={s.done ? 'text-tx2' : 'font-semibold'}>
+                {s.label}
+                {s.done ? <span className="sr-only"> (done)</span> : null}
+                {s.unknown ? <span className="sr-only"> (unknown)</span> : null}
               </span>
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className={s.done ? 'text-tx2' : 'font-semibold'}>
-                  {s.label}
-                  {s.done ? <span className="sr-only"> (done)</span> : null}
-                  {s.unknown ? <span className="sr-only"> (unknown)</span> : null}
-                </span>
-                {/* What holds the first run back is read in full, also on a phone. */}
-                <span
-                  className={`text-[12px] ${s.key === 'run' && notReady ? '[overflow-wrap:anywhere]' : 'truncate'} ${s.unknown ? 'text-red' : 'text-tx3'}`}
-                  title={s.note}
-                >
-                  {s.note}
-                </span>
+              {/* Read in full, also on a phone. */}
+              <span className={`text-[12px] [overflow-wrap:anywhere] ${s.unknown ? 'text-red' : 'text-tx3'}`}>
+                {s.note}
               </span>
-              {s.unknown ? null : s === next && s.key === 'account' && pending ? (
-                <Button onClick={() => setDialog('login')}>Log in</Button>
-              ) : s === next && s.key === 'account' ? (
-                <Button onClick={() => setDialog('account')}>Add account</Button>
-              ) : s === next && s.key === 'project' ? (
-                <Button onClick={() => setDialog('project')}>New project</Button>
-              ) : s === next && s.key === 'task' && project ? (
-                <Link
-                  to={`/projects/${encodeURIComponent(project.slug)}/board`}
-                  className="inline-flex h-8 items-center rounded-md border border-bd px-3 text-[13px] hover:bg-s2"
-                >
-                  Open the board
-                </Link>
-              ) : s.key === 'run' && active && project ? (
-                <Link
-                  to={`/projects/${encodeURIComponent(project.slug)}/runs/${active.id}`}
-                  className="inline-flex h-8 items-center rounded-md border border-bd px-3 text-[13px] hover:bg-s2"
-                >
-                  Open the run
-                </Link>
-              ) : s === next && s.key === 'run' && notReady && project ? (
-                <Link
-                  to={`/projects/${encodeURIComponent(project.slug)}/board${notReady.task ? `?task=${encodeURIComponent(notReady.task.key)}` : ''}`}
-                  className="inline-flex h-8 shrink-0 items-center rounded-md border border-bd px-3 text-[13px] hover:bg-s2 max-md:h-11"
-                >
-                  {notReady.task ? 'Open the task' : 'Open the board'}
-                </Link>
-              ) : null}
-            </li>
-          ))}
+            </span>
+            {action(s)}
+          </li>
+        ))}
       </ol>
-      {project && readyTask && !active ? (
+      {/* Its Start is the last step's primary button: only once nothing before it is open. */}
+      {project && readyTask && !active && next?.key === 'run' ? (
         <div className="border-t border-bd px-4 py-3">
           <ReadyCheck
             project={project}
@@ -335,7 +354,9 @@ function Checklist({ onLoading }: { onLoading: ((loading: boolean) => void) | un
           />
         </div>
       ) : null}
-      {dialog === 'account' ? (
+      {dialog === 'machine' ? (
+        <AddNodeDialog onClose={() => setDialog(null)} />
+      ) : dialog === 'account' ? (
         <AddAccountDialog
           onClose={() => setDialog(null)}
           onCreated={() => void client.invalidateQueries({ queryKey: ['accounts'] })}

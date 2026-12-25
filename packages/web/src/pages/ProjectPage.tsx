@@ -11,16 +11,8 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Form
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { api, errorMessage, isNotFound } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
-import {
-  EmptyState,
-  ErrorLine,
-  FullAccessPill,
-  Note,
-  Pill,
-  SCROLL_FADE,
-  StatusPill,
-  QueryLoadError,
-} from '../ui/kit.js';
+import { EmptyState, ErrorLine, FullAccessPill, Pill, SCROLL_FADE, StatusPill, QueryLoadError } from '../ui/kit.js';
+import { BoardSkeleton, Skeleton, SkeletonBar } from '../ui/Skeleton.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { indicatorBox, resetMainScroll, slideIndicator, useSwitchFade, type IndicatorBox } from '../ui/motion.js';
 import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
@@ -63,7 +55,7 @@ import { Button, Dialog, Segmented } from './controls.js';
 import { useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
-import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
+import { ProjectMenuBody, ProjectPhoneBar, ProjectPhoneBarLoading } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
 import { ProjectHeadline } from './ProjectHeadline.js';
@@ -249,14 +241,16 @@ export function ProjectPage() {
   const { slug = '', '*': rest = '' } = useParams();
   // Loaded from the list (VM-616): an unknown slug is an empty page (null), not a 404 logged as a console error.
   const q = useProjectByRef(slug);
-  const tabs = projectTabs(q.data?.kind ?? 'product');
+  const tabs = projectTabs(q.data?.kind ?? kindOfPath(rest));
   const current = currentTab(tabs, rest);
   const tab = current.tab;
   const runId = tab.path === 'runs' || tab.path === 'chats' ? rest.split('/')[1] : undefined;
   const taskRef = taskPageRef(rest);
   // A run page names its run (VM-2056), as a task page names its task.
   const runRef = tab.path === 'runs' && runId ? shortRun(runId) : null;
-  useDocumentTitle(q.data ? `${q.data.name} · ${taskRef ?? runRef ?? current.label}` : null);
+  // While it loads its slug stands in for the name (VM-2815); null = no such project.
+  const name = q.data ? q.data.name : q.isPending ? slug : null;
+  useDocumentTitle(name ? `${name} · ${taskRef ?? runRef ?? current.label}` : null);
   // The tab row scrolls sideways when it does not fit; keep the active tab in view (tasks 347, VM-353).
   const navRef = useActiveInView<HTMLElement>(`${current.key}|${q.data !== undefined}`);
   const location = useLocation();
@@ -272,7 +266,7 @@ export function ProjectPage() {
       </EmptyState>
     );
   }
-  if (!q.data) return <Note>Loading…</Note>;
+  if (!q.data) return <ProjectLoading slug={slug} rest={rest} current={current} navRef={navRef} />;
   const project = q.data;
   // An old tab URL (bookmarks, notifications, links in tasks and memory) goes to its new home (VM-1440).
   const moved = movedTab(project.kind, project.slug, rest, location.search);
@@ -281,6 +275,58 @@ export function ProjectPage() {
     return <Navigate to={moved.to} replace state={state} />;
   }
   return <ProjectView project={project} current={current} rest={rest} runId={runId} navRef={navRef} />;
+}
+
+/** The kind a path tells while the project loads: only workshops have Chat and Runbooks tabs. */
+export function kindOfPath(rest: string): Project['kind'] {
+  const head = rest.split('/')[0];
+  return head === 'chats' || head === 'runbooks' ? 'workshop' : 'product';
+}
+
+const NO_STATS = { openInbox: null, openTasks: null, liveRuns: null, milestone: null };
+
+/** The project page before the project arrived (VM-2815): its frame at once — title, way back, tabs — and grey blocks. */
+function ProjectLoading({
+  slug,
+  rest,
+  current,
+  navRef,
+}: {
+  slug: string;
+  rest: string;
+  current: ProjectTabItem;
+  navRef: React.Ref<HTMLElement>;
+}) {
+  const phone = usePhoneFrame();
+  return (
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
+      {phone ? (
+        <ProjectPhoneBarLoading slug={slug} rest={rest} section={current.label} />
+      ) : (
+        // As high as ProjectHeader's row and tabs, so nothing moves when they come.
+        <div data-testid="project-head" className="flex flex-col gap-3 max-md:gap-2">
+          <div className="flex h-9 items-center justify-between gap-4">
+            <SkeletonBar className="h-3 w-48" />
+            <SkeletonBar className="h-9 w-56 rounded-md max-md:hidden" />
+          </div>
+          <ProjectTabsNav
+            project={{ slug, kind: kindOfPath(rest) }}
+            current={current}
+            stats={NO_STATS}
+            navRef={navRef}
+          />
+        </div>
+      )}
+      {current.key === 'board' && !taskPageRef(rest) ? (
+        <>
+          <SkeletonBar className="h-8 w-full rounded-md max-md:h-11" />
+          <BoardSkeleton />
+        </>
+      ) : (
+        <Skeleton title />
+      )}
+    </div>
+  );
 }
 
 function ProjectView({
@@ -518,11 +564,13 @@ function ProjectTabsNav({
   stats,
   navRef,
 }: {
-  project: Project;
+  /** Without its id while the project loads (VM-2815). */
+  project: Pick<Project, 'slug' | 'kind'> & { id?: string };
   current: ProjectTabItem;
   stats: ReturnType<typeof useProjectStats>;
   navRef: React.Ref<HTMLElement>;
 }) {
+  const { id } = project;
   const simple = useSimple();
   const items = visibleTabs(projectTabs(project.kind), project.kind, simple, current.key);
   const primary = items.filter((t) => !t.more);
@@ -559,8 +607,8 @@ function ProjectTabsNav({
         : null;
   const extras = (t: ProjectTabItem) => (
     <>
-      {t.tab.path === 'controller' || t.tab.path === 'chats' ? (
-        <TabDraftDot project={project} path={t.tab.path} />
+      {id && (t.tab.path === 'controller' || t.tab.path === 'chats') ? (
+        <TabDraftDot project={{ id, kind: project.kind }} path={t.tab.path} />
       ) : null}
       {count(t.key) ? (
         <span
@@ -1466,7 +1514,7 @@ function ProjectControllerChat({ project }: { project: Project }) {
  * A "draft" dot on the Controller / Chat tab while an unsent message waits there (task VM-83); a product's Controller
  * tab also lists its chats (VM-1444), so their drafts count there.
  */
-function TabDraftDot({ project, path }: { project: Project; path: 'controller' | 'chats' }) {
+function TabDraftDot({ project, path }: { project: Pick<Project, 'id' | 'kind'>; path: 'controller' | 'chats' }) {
   const controller = useHasDraft(`controller:${project.id}`);
   const chats = useHasDraft(`chat:${project.id}:`);
   const has = path === 'chats' ? chats : controller || (project.kind !== 'workshop' && chats);

@@ -247,8 +247,8 @@ Open `http://<this machine>:3100` in a browser (a phone on the same network work
 4. **First task**: one line, prefilled with a sample task. Skippable: later on the project's board.
 5. **Ready check**: lists what the first run still needs — an AI account, a ready node, working git, the project and
    task, and whether the run can be placed — each with a fix button, and **Start the first run** starts it at once.
-   **Finish later** goes to the dashboard, whose checklist shows the same steps and ready check until the first run
-   reaches review.
+   **Finish later** goes to the dashboard, whose checklist shows the same steps and ready check (and "A machine"
+   while no node is online) until the first run reaches review.
 
 The `vibem` CLI comes with the master. Standalone it is `/usr/local/bin/vibem`: `vibem login` (reads the owner
 password; it talks to `localhost:3100` by default), then for example `vibem node ls`. With Docker it is in the image:

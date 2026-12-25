@@ -4513,8 +4513,9 @@ routing stays in Settings.
   machine's address and the code itself). A reload keeps the code and the defaults (never the password) before setup,
   and the screen, project and task after it (session storage) until the wizard is finished or skipped. The dashboard
   then shows a checklist (owner only, VM-1657) that mirrors the five screens — code and password (done) → AI account →
-  first project → first task → ready check and first run — with a progress line ("4 of 5 done"), a fix per open step
-  and, once there is a ready task and nothing runs, the same ready check with **Start the first run** (tasks but none
+  first project → first task → ready check and first run — and adds "A machine" after the first one while no node is
+  online (VM-2817), with a progress line ("4 of 5 done"), a fix for the next open step
+  and, once only the last step is open, there is a ready task and nothing runs, the same ready check with **Start the first run** (tasks but none
   ready: the last step says what holds one back and opens it, VM-2691); it hides once
   the first run reached review (a succeeded work run or a task in review) and for good once the install's first run
   succeeded. That run is recorded once on the owner row

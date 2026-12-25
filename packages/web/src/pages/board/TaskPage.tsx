@@ -9,7 +9,8 @@ import { ArrowLeft, Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, isNotFound } from '../../lib/api.js';
-import { EmptyState, Note, QueryRefreshError, StatusPill, QueryLoadError } from '../../ui/kit.js';
+import { EmptyState, QueryRefreshError, StatusPill, QueryLoadError } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { useBoardTasks, useMilestones } from './BoardPage.js';
 import { LaneContext, laneIndex, useLanes } from './Lanes.js';
 import { taskKey } from './model.js';
@@ -93,7 +94,7 @@ export function TaskPage({ project, taskRef }: { project: Project; taskRef: stri
             </EmptyState>
           </div>
         ) : (
-          <Note>Loading…</Note>
+          <Skeleton cards={[6]} bare />
         )}
       </article>
       {editing ? (

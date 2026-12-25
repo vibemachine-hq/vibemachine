@@ -22,13 +22,13 @@ import {
   CardHeader,
   EmptyState,
   ModePill,
-  Note,
   QueryRefreshError,
   RunPlacePills,
   RunStatusPill,
   StatusPill,
   QueryLoadError,
 } from '../../ui/kit.js';
+import { Skeleton } from '../../ui/Skeleton.js';
 import { taskKey } from '../board/model.js';
 import { Segmented } from '../controls.js';
 import {
@@ -165,7 +165,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
       </EmptyState>
     );
   }
-  if (!q.data || (failedLike && !raw && !log.isFetched)) return <Note>Loading…</Note>;
+  if (!q.data || (failedLike && !raw && !log.isFetched)) return <Skeleton cards={[1, 6]} />;
   const run = q.data;
   const live = LIVE_STATUSES.has(run.status);
   // An active run whose node stopped reporting (VM-608/683, VM-1233): red marks in the header, no pulsing "live".

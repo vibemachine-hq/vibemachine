@@ -236,6 +236,8 @@ export interface EventListFilter {
   order?: 'asc' | 'desc';
   /** Leave out job progress ticks (`job.updated` with `change: progress`): the activity log shows what happened (VM-383). */
   without_progress?: boolean;
+  /** Leave out the events of these job kinds, except those of a failed job (VM-2817). */
+  without_jobs?: readonly string[];
 }
 
 /** A `run.input*` event the retention keeps: its run's transcript is still there, or it opened a chat (VM-2695). */
@@ -308,6 +310,11 @@ export function eventRepository({ db, newId, now }: RepoContext) {
               : undefined,
             filter.without_progress
               ? sql`NOT (${events.type} = 'job.updated' AND coalesce(json_extract(${events.data}, '$.change'), '') = 'progress')`
+              : undefined,
+            filter.without_jobs?.length
+              ? sql`NOT (${prefixRange(events.type, 'job.')}
+                  AND coalesce(json_extract(${events.data}, '$.job.kind'), '') IN ${[...filter.without_jobs]}
+                  AND coalesce(json_extract(${events.data}, '$.job.status'), '') <> 'failed')`
               : undefined,
           ),
         )

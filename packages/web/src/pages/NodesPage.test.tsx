@@ -157,6 +157,15 @@ function render(location: string, fill: (c: QueryClient) => void) {
   );
 }
 
+describe('a node page while the node loads (VM-2815)', () => {
+  it('has the way back, its tabs and grey blocks', () => {
+    const html = render('/nodes/N1/runs', () => {});
+    expect(html).toContain('href="/nodes"');
+    expect(html).toMatch(/aria-current="page"[^>]*>Runs/);
+    expect(html).toContain('data-testid="skeleton"');
+  });
+});
+
 describe('nodes helpers', () => {
   it('a heartbeat older than 2 min shows as unreachable', () => {
     expect(nodeState(node(), NOW)).toBe('ready');

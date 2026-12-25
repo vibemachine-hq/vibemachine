@@ -238,14 +238,14 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 
-  // The dashboard checklist mirrors the wizard and keeps the ready check until the first run reaches review.
+  // The dashboard checklist mirrors the wizard until the first run reaches review. This master has no node, so
+  // "A machine" is the next step with the page's only Add node button; the ready check comes after it (VM-2817).
   await page.goto(`${base}/`);
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
-  await expect(page.getByTestId('first-run-progress')).toHaveText(/^4 of 5 done/);
-  // The done steps are folded behind the progress toggle (VM-2204): the ready check alone shows until it is opened.
-  await page.getByTestId('first-run-progress').click();
-  await expect(page.getByRole('list', { name: 'First run checklist' }).getByRole('listitem')).toHaveCount(5);
-  await expect(page.getByRole('list', { name: 'Ready check' })).toBeVisible();
+  await expect(page.getByTestId('first-run-progress')).toHaveText('4 of 6 done');
+  await expect(page.getByRole('list', { name: 'First run checklist' }).getByRole('listitem')).toHaveCount(6);
+  await expect(page.getByRole('button', { name: 'Add node' })).toHaveCount(1);
+  await expect(page.getByRole('list', { name: 'Ready check' })).toHaveCount(0);
   await shot('setup-6-checklist');
 
   const tasks = await (await page.request.get(`${base}/api/v1/projects/first-app/tasks`)).json();

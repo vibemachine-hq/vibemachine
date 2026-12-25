@@ -2807,10 +2807,11 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       scope: 'project',
       label: 'Issue intake rules',
       description:
-        'Which new issues of synced repos become tasks, tried in order (the first match decides, no match = ignored): ' +
-        '{trust: owner|collaborator|contributor|anyone, min_merged_prs?, labels?, repos?, mode: auto|confirm|ignore, ' +
-        'status?: backlog|ready}. auto = a task at once, confirm = an inbox card to create, merge into a task or ' +
-        'decline. Default: you and collaborators get a backlog task, everyone else a card. Only you can change it.',
+        'Which new issues of synced repos become tasks. The rules are tried from the top: the first that matches ' +
+        'decides, and an issue no rule matches is ignored. A rule says who filed the issue and what happens: a task ' +
+        'at once, an inbox card that asks you first (create it, merge it into a task or decline), or nothing. As JSON a ' +
+        'rule can also be limited to labels, repos and a number of merged pull requests (min_merged_prs). Default: ' +
+        'issues of you and collaborators get a backlog task, all others a card. Only you can change it.',
       control: { kind: 'intake_rules' },
       effect: 'immediate',
     },

@@ -370,7 +370,7 @@ describe('task board (task 63)', () => {
     // A search or filter from a link keeps the toolbar, so it can be cleared.
     expect(render('/projects/shop/board?q=vat', empty)).toContain('aria-label="Search tasks"');
     expect(render('/projects/shop/board?mode=test', empty)).toContain('title="Filters"');
-    expect(render('/projects/shop/board', new QueryClient())).toContain('Loading tasks');
+    expect(render('/projects/shop/board', new QueryClient())).toContain('data-testid="skeleton"');
   });
 
   it('?task=KEY opens the drawer: status actions, fields, acceptance, handoff, assumptions, deps, runs, commits, inbox', () => {
