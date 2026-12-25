@@ -27,7 +27,9 @@ import {
   type AccountLoginCheckResult,
   type AccountRefreshResult,
   type ConfigDocument,
+  type Integration,
   type Node,
+  type SessionMode,
   type UsageReport,
   type UsageWindow,
 } from '@vibem/shared';
@@ -55,7 +57,18 @@ import { CredentialDialog, accountError } from './AccountAdd.js';
 import { DeviceLoginDialog, loginCheckOutcome, LoginsMatrix } from './AccountLogins.js';
 import { markedInvalid, MarkWorkingDialog } from './MarkWorkingDialog.js';
 import { AccountHealth, AccountTestResult, useAccountTest } from './integrations/AccountIntegration.js';
-import { useIntegrations } from './integrations/query.js';
+import { INTEGRATIONS_KEY, useIntegrations } from './integrations/query.js';
+import {
+  AccountLimit,
+  choiceWarning,
+  limitOf,
+  storedModes,
+  unservedModes,
+  unservedText,
+  UseForField,
+} from './AccountModes.js';
+import { NOT_ALLOWED } from './settings/CheckAction.js';
+import { useMe } from '../auth/AuthGate.js';
 import { RowMenu, type RowMenuItem } from './automations/AutomationRow.js';
 import { SecretName } from '../ui/SecretName.js';
 import { ExpertOnly, OnDemand, PLAIN_ON_LIMIT, useKitMode } from '../ui/simple.js';
@@ -362,6 +375,7 @@ export function AccountsPage() {
   // Simple mode has no Today column: no per-account usage requests (VM-2205).
   const today = useTodayTokens(simple ? undefined : accounts.data);
   const now = useLimitResetNow(accounts.data);
+  const integrations = useIntegrations();
   // `?account=<id>` (VM-2159, where entity links point): that account is marked and scrolled into view.
   const focus = view === 'limits' ? params.get('account') : null;
   const loaded = accounts.data !== undefined;
@@ -426,6 +440,7 @@ export function AccountsPage() {
     simple,
   };
 
+  const unserved = unservedText(unservedModes(pool, integrations.data));
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
   const setView = (v: View) => {
     setParams(
@@ -488,6 +503,7 @@ export function AccountsPage() {
             }
           />
           {reorder.error ? <Note tone="red">{patchError(reorder.error)}</Note> : null}
+          <ExpertOnly>{unserved ? <Note tone="yellow">{unserved}</Note> : null}</ExpertOnly>
           <div className="@container">
             <table className="w-full table-fixed text-[13px] @max-[920px]:hidden">
               <thead className="text-[12px] text-tx3">
@@ -817,6 +833,7 @@ function ProjectList({ a, ctx }: { a: Account; ctx: RowCtx }) {
 }
 
 function AccountName({ a }: { a: Account }) {
+  const limit = limitOf(a.id, useIntegrations().data);
   return (
     <div className="min-w-0">
       <div className="flex min-h-6 min-w-0 items-center">
@@ -832,6 +849,9 @@ function AccountName({ a }: { a: Account }) {
       >
         {accountKindLabel(a)}
       </div>
+      <ExpertOnly>
+        <AccountLimit limit={limit} />
+      </ExpertOnly>
     </div>
   );
 }
@@ -1345,7 +1365,15 @@ const nameField =
  * `account.renamed`, and the CLI still accepts the old name. The colour (task VM-348): one of the 64 palette swatches, in a popover
  * (VM-2802); others' colours are marked.
  */
-function EditAccountDialog({ account, others, onClose }: { account: Account; others: Account[]; onClose: () => void }) {
+export function EditAccountDialog({
+  account,
+  others,
+  onClose,
+}: {
+  account: Account;
+  others: Account[];
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const [name, setName] = useState(account.name);
   const [color, setColor] = useState(account.color);
@@ -1357,9 +1385,47 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   const next = name.trim();
   // Changed meanwhile (VM-2571): the next Save goes to the account as it is now; only the fields edited here are sent.
   const [version, setVersion] = useState(account.version);
+  // Use for (VM-2845) belongs to the account's ai integration (same id), so it is a request of its own.
+  const integrations = useIntegrations();
+  const me = useMe().data;
+  const row = integrations.data?.find((i) => i.id === account.id);
+  const [picked, setPicked] = useState<SessionMode[] | null>(null);
+  const modes = picked ?? row?.run_modes ?? [];
+  const modesChanged = row !== undefined && String(storedModes(modes)) !== String(storedModes(row.run_modes ?? []));
+  const accountChanged =
+    next !== account.name || color !== account.color || plan !== ownerPlan || prio !== account.priority;
+  const warning = choiceWarning(
+    account,
+    others,
+    integrations.data?.map((i) => (i.id === account.id ? { ...i, run_modes: storedModes(modes) } : i)),
+  );
   const save = useMutation({
-    mutationFn: () =>
-      api.ops.updateAccount(
+    mutationFn: async () => {
+      // First: an account PATCH is mirrored into the integration and moves its version. The list keeps what was
+      // stored, so a second Save after the account PATCH failed sends only that one.
+      if (modesChanged) {
+        const stored = (await api.ops.patchIntegration(
+          { params: { ref: row.id }, body: { run_modes: storedModes(modes) } },
+          { ifVersion: row.version },
+        )) as Integration;
+        qc.setQueryData<Integration[]>(INTEGRATIONS_KEY, (l) => l?.map((i) => (i.id === stored.id ? stored : i)));
+      }
+      if (accountChanged) await saveAccount();
+    },
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['config'] });
+      void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+      onClose();
+    },
+  });
+  const saveAccount = () =>
+    api.ops
+      .updateAccount(
         {
           params: { id: account.id },
           body: {
@@ -1370,24 +1436,14 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
           },
         },
         { ifVersion: version },
-      ),
-    onError: (err) => {
-      setVersion((v) => conflictVersion(err) ?? v);
-      void qc.invalidateQueries({ queryKey: ['accounts'] });
-    },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['accounts'] });
-      void qc.invalidateQueries({ queryKey: ['config'] });
-      onClose();
-    },
-  });
+      )
+      .catch((err: unknown) => {
+        setVersion((v) => conflictVersion(err) ?? v);
+        throw err;
+      });
   const taken = next !== account.name && others.some((o) => o.name === next);
   const valid = next.length > 0; // like Add account: any non-empty name, unique
-  const ok =
-    valid &&
-    !taken &&
-    prio !== null &&
-    (next !== account.name || color !== account.color || plan !== ownerPlan || prio !== account.priority);
+  const ok = valid && !taken && prio !== null && (accountChanged || modesChanged);
   const loginPlan = account.plan_source === 'provider' && account.plan ? planLabel(account.plan) : null;
   const choices = [...new Set([...PLAN_CHOICES[account.provider], ...(ownerPlan ? [ownerPlan] : [])])];
   const usedBy = new Map<number, string[]>();
@@ -1473,6 +1529,20 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             same priority share the work, the one with the most headroom first.
           </span>
         </label>
+        <ExpertOnly>
+          {row ? (
+            <UseForField
+              value={modes}
+              onChange={setPicked}
+              warning={warning}
+              refused={me && me.scope !== 'owner' ? NOT_ALLOWED : null}
+            />
+          ) : integrations.error ? (
+            <p className="text-[12px] text-tx2">
+              {`Use for: the kinds of runs could not be read. ${errorMessage(integrations.error)}`}
+            </p>
+          ) : null}
+        </ExpertOnly>
         <button type="submit" hidden />
       </form>
     </Dialog>

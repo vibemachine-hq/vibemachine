@@ -44,6 +44,7 @@ import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
 import { AddHeader } from './AddHeader.js';
 import { EventsRows } from './EventsRows.js';
 import { LegacyPanel } from './LegacyPanels.js';
+import { LIVE_SMOKE_TABS, LiveSmokeCard } from './LiveSmoke.js';
 import { useMcpForAgents } from './McpForAgents.js';
 import { PermissionsList } from './PermissionsList.js';
 import { EFFECTIVE_CONFIG_KEY, RouteAfterAdd } from './RouteAfterAdd.js';
@@ -111,7 +112,7 @@ import { GLOBAL_CONFIG_KEY } from '../settings/GlobalSettings.js';
 import { BUILTIN_CHANNELS, channelIntegration, PUSH_KEY } from '../settings/NotificationsSettings.js';
 import { PageReads } from '../../ui/PageReads.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
-import { useKitMode } from '../../ui/simple.js';
+import { ExpertOnly, useKitMode } from '../../ui/simple.js';
 import { INPUT } from '../../ui/fields.js';
 
 export { INTEGRATIONS_KEY, useIntegrations };
@@ -276,6 +277,11 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
         ) : null}
         {tab.kind === 'tracker' ? <LegacyPanel tab="trackers" /> : null}
       </PageReads>
+      {LIVE_SMOKE_TABS.has(tab.path) ? (
+        <ExpertOnly>
+          <LiveSmokeCard />
+        </ExpertOnly>
+      ) : null}
       {addingAccount ? (
         <AddAccountDialog
           onClose={() => setAddingAccount(false)}

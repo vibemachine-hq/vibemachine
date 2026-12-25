@@ -8404,7 +8404,8 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   controller, chat): research and design tasks run as dev runs (VM-1839/1840), so a written or stored
   `research`/`design` is `dev` (VM-1904; data migration `VM-1904-ai-run-modes` with one owner notice), and a research or
   design run recorded before counts as a dev run. The
-  answer carries `allowed_modes` (the effective list; null for other kinds). Enforced twice: a config write that points
+  answer carries `allowed_modes` (the effective list; null for other kinds). In the UI (VM-2845, expert mode): Use for
+  in Edit account, the limit under the account's name in the pool, and a warning for a mode no enabled account takes. Enforced twice: a config write that points
   a mode at a provider none of whose enabled ai integrations serves it —
   `task_types.design.variants[].provider` (checked as dev), `model_policy.rules[].set.provider` (for `when.modes`,
   every scheduled mode when absent) — is refused with 400 `validation_failed`, reason `mode_not_allowed` (only problems
@@ -9114,7 +9115,8 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    skipped and one `owner_task` item (`live-smoke:tokens`) lists the `vibem secret set` commands; a smoke secret equal
    to a secret any integration, provider, account or setting uses is refused (the main-account guard); failures keep
    one `health` item. On demand: `vibem integration smoke`; nightly: a global schedule with action
-   `integration_smoke`.
+   `integration_smoke`. In expert mode the Git, Registry, Notifications and Trackers tabs of Integrations have a Live
+   test card (VM-2845): the last result per service, the missing secrets with Add, and a question before the calls.
 4. **Migration**: tests on a copy of the production DB shape, rerun no-op, dry-run diff, rollback scenario
    (VM-858/819).
 5. **Credential isolation**: tests that no provider token appears in run env, files or mounts, API answers, events or
