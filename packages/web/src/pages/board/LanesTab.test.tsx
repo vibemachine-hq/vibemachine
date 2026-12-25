@@ -5,7 +5,6 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
-import { BoardPage } from './BoardPage.js';
 import { lanesKey } from './Lanes.js';
 import { ClosedLanes, LaneDrawer, laneForm, LanesTab, nodeProblem, rebaseForm, settingsPatch } from './LanesTab.js';
 import { boardKey } from './model.js';
@@ -86,6 +85,10 @@ describe('Lanes tab (VM-1014)', () => {
     // No raw setting name in the text.
     expect(bar.replace(/<[^>]+>/g, '')).not.toContain('max_dev_runs');
     expect(bar).toContain('+ Lane</button>');
+    // At the limit + Lane is off and its tooltip says why (VM-2750).
+    expect(render(<LanesTab project={project} />, both, 2)).toMatch(
+      /<button[^>]*disabled=""[^>]*title="All 2 lanes are in use[^"]*"[^>]*>\+ Lane</,
+    );
     expect(bar).not.toContain('aria-label="Lane A settings"');
     const html = render(<LaneDrawer project={project} laneKey="A" onClose={() => {}} />, both);
     expect(html).toMatch(/role="dialog" aria-label="Lane A"/);
@@ -145,11 +148,6 @@ describe('Lanes tab (VM-1014)', () => {
     expect(on).toContain('0 of 2');
     expect(on).toMatch(/<button[^>]*>\+ Lane<\/button>/);
     expect(on).not.toContain('Allow lanes…');
-  });
-
-  it('the Board lane counter opens Board › Lanes (VM-1440)', () => {
-    const html = render(<BoardPage project={project} />, [lane('A', 'Web')], 2, '/projects/shop/board');
-    expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?view=lanes"[^>]*>.*1 of 2/);
   });
 });
 

@@ -443,11 +443,9 @@ export function BoardPage({
                               <LanesPanel
                                 project={project}
                                 lanes={openLanes}
-                                known={lanes.data !== undefined}
                                 maxLanes={maxLanes}
                                 runs={runs.data ?? []}
                                 tasks={all}
-                                milestones={ms}
                               />
                             )
                           }
@@ -496,11 +494,9 @@ export function BoardPage({
                           <LanesPanel
                             project={project}
                             lanes={openLanes}
-                            known={lanes.data !== undefined}
                             maxLanes={maxLanes}
                             runs={runs.data ?? []}
                             tasks={all}
-                            milestones={ms}
                             chips={<FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />}
                           />
                         )}
@@ -1905,7 +1901,7 @@ function DropZone({
 }
 
 /**
- * DESIGN TaskCard: key, priority, source tag, title, flags, meta line (comfortable) or one line (compact). The whole
+ * DESIGN TaskCard: key, priority, lane, title, flags, meta line (comfortable) or one line (compact). The whole
  * card opens the drawer; the "Move to…" button keeps its own behaviour. Drag with the pointer (long-press on touch) or
  * Alt+Arrow keys.
  */
@@ -2060,7 +2056,7 @@ export function TaskCard({
         <>
           {/* Compact badges wrap in a narrow column (a swimlane's at 768 px) instead of leaving the card (VM-2750). */}
           <div className={`flex min-w-0 items-center gap-1.5 ${compact ? 'flex-wrap' : ''}`}>
-            {/* The key never wraps or shrinks (VM-354): the source tag yields first. */}
+            {/* The key never wraps or shrinks (VM-354). */}
             <span data-task-key className="shrink-0 font-mono text-[11px] whitespace-nowrap text-tx3">
               {task.key}
             </span>
@@ -2075,13 +2071,8 @@ export function TaskCard({
                   {f.label}
                 </Pill>
               ))
-            ) : lane || !meta.source ? (
-              // With a lane badge the head row has no room for the tag (VM-424: it was cut to 'o…'); it moves to the meta.
-              <span className="ml-auto" />
             ) : (
-              <span className="ml-auto min-w-0 truncate">
-                <SourceTag source={task.source} projectName={projectName} />
-              </span>
+              <span className="ml-auto" />
             )}
             {onMove ? <MoveMenu task={task} onMove={onMove} className={compact ? 'ml-auto' : ''} /> : null}
           </div>
@@ -2101,10 +2092,11 @@ export function TaskCard({
             </div>
           ) : null}
           {!compact ? (
-            <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
+            <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3 empty:hidden">
               {live ? <LiveMark live={live} /> : null}
               {profile ? <RunProfileBadge profile={profile} /> : null}
-              {lane && meta.source ? (
+              {/* Only when it is not the owner, always here (owner decision, VM-2751). */}
+              {meta.source && task.source !== 'owner' ? (
                 <span data-testid="card-source">
                   <SourceTag source={task.source} projectName={projectName} tag={false} />
                 </span>
