@@ -35,7 +35,7 @@ import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { useDiscardGuard } from '../DiscardGuard.js';
 import { bulkRefusal } from './bulkTasks.js';
-import { LaterFields, RequestFields } from './Later.js';
+import { FindingsField, LaterFields, RequestFields } from './Later.js';
 import {
   boardKey,
   createTask,
@@ -314,7 +314,11 @@ export function TaskFormDialog({
   // Dependencies of other projects are not on this board: their keys come from the tasks themselves (VM-2533). Both
   // the opened and the edited form get them, so a key that arrives late is no change of the owner's.
   const otherKeys = useTaskKeysOf(
-    opened.task ? [...opened.task.depends_on, opened.task.parent_id ?? ''].filter((x) => x && !localKey(x)) : [],
+    opened.task
+      ? [...opened.task.depends_on, opened.task.parent_id ?? '', opened.task.for_task_id ?? ''].filter(
+          (x) => x && !localKey(x),
+        )
+      : [],
   );
   const keyOf = (tid: string) => localKey(tid) ?? otherKeys.get(tid);
   const base = { task: opened.task, form: withTaskKeys(opened.form, keyOf) };
@@ -788,6 +792,17 @@ export function TaskFormDialog({
                 onChange={(v) => set('requirements', v)}
                 projectId={project.id}
                 invalid={invalid}
+              />
+            ) : null}
+            {/* Research and design only, like the box below; also shown where another type has it, to take it back. */}
+            {shows('for_task') && (FILES_TASKS_TYPES.has(form.type) || base.form.for_task) ? (
+              <FindingsField
+                id={id}
+                value={form.for_task}
+                onChange={(key) => set('for_task', key)}
+                type={form.type}
+                task={base.task}
+                all={all}
               />
             ) : null}
             {/* Research and design runs only; also shown where another type has it, to take it back. */}

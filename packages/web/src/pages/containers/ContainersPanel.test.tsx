@@ -161,7 +161,7 @@ describe('containers panel (task 182)', () => {
     expect(html).toContain('>shop-e2e<');
   });
 
-  it('node: unmanaged containers are a read-only group without actions', () => {
+  it('node: unmanaged containers are a read-only group; the menu has only Details (VM-2849)', () => {
     const view = {
       node_id: 'N1',
       node_name: 'pi',
@@ -201,7 +201,7 @@ describe('containers panel (task 182)', () => {
     });
     expect(html).toContain('Unmanaged (read-only) · 1');
     expect(html).toContain('aria-label="Logs of other-app"');
-    expect(html).not.toContain('More actions for other-app');
+    expect(html).toContain('More actions for other-app');
     expect(html).toContain('reported');
   });
 

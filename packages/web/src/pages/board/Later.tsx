@@ -340,3 +340,57 @@ export function RequestFields({
     </>
   );
 }
+
+/** The tasks that may get findings: open ones of this project, never the task itself. */
+export function askingChoices(all: readonly Task[], self: Pick<Task, 'id'> | null, query: string): Task[] {
+  return duplicateChoices(all, { id: self?.id ?? '' }, query).filter(
+    (t) => t.status !== 'done' && t.status !== 'verified',
+  );
+}
+
+/** "Findings go to" of a research or design task (VM-2849, `for_task_id`): the task that asked. */
+export function FindingsField({
+  id,
+  value,
+  onChange,
+  type,
+  task,
+  all,
+}: {
+  id: string;
+  /** Task key, or empty. */
+  value: string;
+  onChange: (key: string) => void;
+  type: Task['type'];
+  /** The edited task; null = a new one. */
+  task: Task | null;
+  all: readonly Task[];
+}) {
+  const asking = value ? all.find((t) => t.key === value || t.id === value) : undefined;
+  return (
+    <Labelled
+      label="Findings go to (optional)"
+      htmlFor={`${id}-for`}
+      hint={
+        type === 'design'
+          ? 'The task that asked. It waits for this design and gets its handoff.'
+          : 'The task that asked. It gets the handoff of this task when that goes to review; it does not wait.'
+      }
+    >
+      <SearchPick
+        id={`${id}-for`}
+        // One the board does not have (yet) still shows by its key and can be changed.
+        pick={asking ? taskEntry(asking) : value ? { id: value, title: value } : null}
+        onPick={(key) => onChange(key ?? '')}
+        search={(q) => askingChoices(all, task, q).map(taskEntry)}
+        loaded
+        error={null}
+        what="tasks"
+        placeholder="Task key or words of its title"
+        changeLabel="Change the task the findings go to"
+        none="No open task of this project matches."
+        testId="findings-pick"
+      />
+    </Labelled>
+  );
+}

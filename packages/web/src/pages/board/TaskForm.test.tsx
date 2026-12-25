@@ -19,6 +19,7 @@ import {
   type FormField,
   type RequirementsForm,
 } from './model.js';
+import { askingChoices } from './Later.js';
 import { RequirementsFields, TaskFormDialog, TaskRouteNote } from './TaskForm.js';
 
 const modes = {
@@ -316,5 +317,72 @@ describe('requirements and May file ready tasks (VM-2826)', () => {
     expect(dialog('expert', null)).not.toContain('May file ready tasks');
     expect(dialog('expert', stored({ type: 'research' }))).toContain('May file ready tasks');
     expect(dialog('expert', stored({ type: 'bug', allow_tasks: true }))).toContain('May file ready tasks');
+  });
+});
+
+describe('Findings go to (VM-2849)', () => {
+  const task = (over: Partial<Task>) =>
+    ({
+      id: 'T1',
+      key: 'SH-1',
+      version: 1,
+      title: 'x',
+      description: '',
+      acceptance: [],
+      labels: [],
+      depends_on: [],
+      ...over,
+    }) as Task;
+  const asking = task({ id: 'T2', key: 'SH-2', title: 'Pick a cache', status: 'ready' });
+  const dialog = (ui_mode: 'simple' | 'expert', edited: Task | null, all: Task[] = [asking]) => {
+    const client = new QueryClient();
+    client.setQueryData(PREFERENCES_KEY, { pinned_projects: [], ui_mode, version: 1, updated_at: null });
+    return renderToString(
+      <QueryClientProvider client={client}>
+        <TaskFormDialog
+          project={{ id: 'P1', slug: 'shop' } as Project}
+          task={edited}
+          all={all}
+          milestones={[]}
+          onClose={() => undefined}
+          onSaved={() => undefined}
+          openMore
+        />
+      </QueryClientProvider>,
+    );
+  };
+
+  it('is there for research and design in expert mode, and where another type has it', () => {
+    const label = 'Findings go to (optional)';
+    expect(dialog('expert', null)).not.toContain(label);
+    expect(dialog('expert', task({ type: 'research' }))).toContain('it does not wait');
+    expect(dialog('expert', task({ type: 'design' }))).toContain('It waits for this design');
+    expect(dialog('expert', task({ type: 'bug', for_task_id: 'T2' }))).toContain(label);
+    expect(dialog('simple', task({ type: 'research' }))).not.toContain(label);
+  });
+
+  it('shows the asking task, also one the board does not have', () => {
+    const research = task({ type: 'research', for_task_id: 'T2' });
+    expect(dialog('expert', research)).toContain('Pick a cache');
+    expect(dialog('expert', research, [])).toContain('Change the task the findings go to');
+  });
+
+  it('offers open tasks, never itself', () => {
+    const all = [
+      asking,
+      task({ title: 'cache audit', status: 'ready' }),
+      task({ id: 'T3', title: 'cache', status: 'done' }),
+    ];
+    expect(askingChoices(all, { id: 'T1' }, 'cache').map((t) => t.id)).toEqual(['T2']);
+  });
+
+  it('sends the asking task, only changes of it, and null to take it back', () => {
+    const create = { ...EMPTY_FORM, title: 'x', for_task: 'SH-2' };
+    expect(createBody({ ...create, type: 'research' })).toMatchObject({ for_task_id: 'SH-2' });
+    expect(createBody({ ...create, type: 'bug' })).not.toHaveProperty('for_task_id');
+    const before = formOf(task({ type: 'research', for_task_id: 'T2' }), () => 'SH-2');
+    expect(patchBody(before, before)).toEqual({});
+    expect(patchBody(before, { ...before, for_task: '' })).toEqual({ for_task_id: null });
+    expect(patchBody(before, { ...before, for_task: 'SH-9' })).toEqual({ for_task_id: 'SH-9' });
   });
 });

@@ -702,6 +702,8 @@ export interface TaskForm {
   requirements: RequirementsForm;
   /** Its research or design run may file ready tasks (VM-2826). */
   allow_tasks: boolean;
+  /** Key of the task its findings go to (VM-2849, `for_task_id`), or empty. */
+  for_task: string;
 }
 
 /** A follow-up's trigger as the inputs hold it (VM-2827). */
@@ -767,6 +769,7 @@ export const EMPTY_FORM: TaskForm = {
   run_profile: EMPTY_PROFILE,
   requirements: EMPTY_REQUIREMENTS,
   allow_tasks: false,
+  for_task: '',
 };
 
 /** Whether the form differs from what it opened with; text of only spaces and line breaks is no input (VM-2529). */
@@ -876,13 +879,13 @@ function requirementsProblem(f: RequirementsForm): { field: FormField; message: 
 const sameRequirements = (a: RequirementsForm, b: RequirementsForm) =>
   JSON.stringify(requirementsBody(a)) === JSON.stringify(requirementsBody(b));
 
-/** Task types whose runs may be allowed to file ready tasks (VM-2826). */
+/** Task types that answer another task (VM-2849) and whose runs may be allowed to file ready tasks (VM-2826). */
 export const FILES_TASKS_TYPES: ReadonlySet<TaskType> = new Set(['research', 'design']);
 
-/** The form with the task ids left in Depends on and Parent as keys, where `keyOf` knows them (VM-2533). */
+/** The form with the task ids left in Depends on, Parent and Findings go to as keys, where `keyOf` knows them (VM-2533). */
 export function withTaskKeys(f: TaskForm, keyOf: (id: string) => string | undefined): TaskForm {
   const keyed = (text: string) => text.replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, (id) => keyOf(id) ?? id);
-  return { ...f, depends_on: keyed(f.depends_on), parent: keyed(f.parent) };
+  return { ...f, depends_on: keyed(f.depends_on), parent: keyed(f.parent), for_task: keyed(f.for_task) };
 }
 
 /** Form state of an existing task; `keyOf` turns dependency / parent ids into keys (falls back to the id). */
@@ -911,6 +914,7 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
     run_profile: profileFormOf(t.run_profile),
     requirements: requirementsFormOf(t.requirements),
     allow_tasks: t.allow_tasks ?? false,
+    for_task: t.for_task_id ? (keyOf(t.for_task_id) ?? t.for_task_id) : '',
   };
 }
 
@@ -972,6 +976,7 @@ export function createBody(f: TaskForm): TaskCreate {
   if (Object.keys(requirements).length) body.requirements = requirements;
   // Ticked for a research task that then became another type: the box is gone, so is its answer.
   if (f.allow_tasks && FILES_TASKS_TYPES.has(f.type)) body.allow_tasks = true;
+  if (f.for_task && FILES_TASKS_TYPES.has(f.type)) body.for_task_id = f.for_task;
   return body;
 }
 
@@ -1040,6 +1045,7 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
   if (!sameProfile(before.run_profile, after.run_profile)) p.run_profile = profileBody(after.run_profile);
   if (!sameRequirements(before.requirements, after.requirements)) p.requirements = requirementsBody(after.requirements);
   if (after.allow_tasks !== before.allow_tasks) p.allow_tasks = after.allow_tasks;
+  if (after.for_task !== before.for_task) p.for_task_id = after.for_task || null;
   return p;
 }
 
@@ -1553,6 +1559,7 @@ export const FORM_FIELDS = [
   'max_attempts',
   'run_profile',
   'requirements',
+  'for_task',
   'allow_tasks',
   'status',
   'later',
@@ -1568,6 +1575,7 @@ const EXPERT_FORM_FIELDS: ReadonlySet<FormFieldKey> = new Set([
   'max_attempts',
   'run_profile',
   'requirements',
+  'for_task',
   'allow_tasks',
   'later',
   'to_project',

@@ -8,7 +8,7 @@
 import { EntityLink } from '../../ui/EntityLink.js';
 import type { Job, JobAccepted, Node, NodeInventoryView, Project, ProjectContainers, Run } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal, Plus, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
+import { Info, MoreHorizontal, Plus, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -61,6 +61,8 @@ import { useBackCloses } from '../../ui/backClose.js';
 import { useFollowEnd } from '../../ui/useFollowEnd.js';
 import { useMenuPlacement } from '../../ui/useMenuPlacement.js';
 import { appendTail, EMPTY_TAIL, tailLines, type LogTail } from './logTail.js';
+import { useKitMode } from '../../ui/simple.js';
+import { DetailsDialog } from './ContainerDetails.js';
 import { runTaskRef } from '../runs/model.js';
 import { useProjectTaskNames } from '../runs/taskNames.js';
 
@@ -746,6 +748,8 @@ function ContainerActions({
   compact?: boolean;
 }) {
   const act = useContainerAction(scope, c);
+  const expert = useKitMode() !== 'simple';
+  const [details, setDetails] = useState(false);
   const navigate = useNavigate();
   const terminal = terminalLink(c, scope);
   const [confirming, setConfirming] = useState<ContainerAct | null>(null);
@@ -771,17 +775,23 @@ function ContainerActions({
             Terminal
           </Button>
         ) : null}
-        {c.managed ? (
+        {c.managed || expert ? (
           <MoreMenu
             label={`More actions for ${c.name}`}
             disabled={act.isPending}
             items={[
+              ...(expert ? [{ label: 'Details', icon: Info, onSelect: () => setDetails(true) }] : []),
               ...(terminal && compact
                 ? [{ label: 'Terminal', icon: SquareTerminal, onSelect: () => void navigate(terminal) }]
                 : []),
-              { label: running ? 'Restart…' : 'Start again', icon: RotateCw, onSelect: restart },
-              ...(running ? [{ label: 'Stop…', icon: Square, onSelect: () => setConfirming('stop') }] : []),
-              { label: 'Remove…', icon: Trash2, danger: true, onSelect: () => setConfirming('remove') },
+              // An unmanaged container is read only: Details and Logs.
+              ...(c.managed
+                ? [
+                    { label: running ? 'Restart…' : 'Start again', icon: RotateCw, onSelect: restart },
+                    ...(running ? [{ label: 'Stop…', icon: Square, onSelect: () => setConfirming('stop') }] : []),
+                    { label: 'Remove…', icon: Trash2, danger: true, onSelect: () => setConfirming('remove') },
+                  ]
+                : []),
             ]}
           />
         ) : null}
@@ -791,6 +801,7 @@ function ContainerActions({
           {errorMessage(act.error)}
         </span>
       ) : null}
+      {details ? <DetailsDialog container={c} onClose={() => setDetails(false)} /> : null}
       {confirming && confirm ? (
         <Dialog
           title={confirm.title}
