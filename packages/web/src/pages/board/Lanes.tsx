@@ -15,7 +15,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago } from '../../ui/format.js';
-import { Card, ErrorLine, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
+import { Card, ErrorLine, ModePill, Pill, RunStatusPill } from '../../ui/kit.js';
 import { GlossaryTerm } from '../../ui/Glossary.js';
 import { Button, Dialog } from '../controls.js';
 import { EMPTY_PROFILE, profileBody, type RunProfileForm } from '../../ui/runProfileModel.js';
@@ -271,7 +271,7 @@ export function LanesChip({ open, maxLanes, hint = false }: { open: number; maxL
   if (maxLanes <= 1) return <b className="text-tx2">{open > 0 ? `${open} open · lanes off` : 'Lanes off'}</b>;
   return (
     <>
-      <b className="text-ac">{`${open} of ${maxLanes}`}</b>{' '}
+      <b className="text-tx">{`${open} of ${maxLanes}`}</b>{' '}
       <span>{hint ? <GlossaryTerm term="lane limit">lanes in use</GlossaryTerm> : 'lanes in use'}</span>
     </>
   );
@@ -293,11 +293,24 @@ export function AddLaneButton({ open, maxLanes, onClick }: { open: number; maxLa
   );
 }
 
-/** The chip's frame: the accent only while lanes are allowed (VM-1259). */
-export function lanesChipStyle(maxLanes: MaxLanes): { className: string; style?: { background: string } } {
-  return maxLanes == null || maxLanes <= 1
-    ? { className: 'border-bd bg-s2' }
-    : { className: 'border-ac', style: { background: 'color-mix(in srgb, var(--ac) 10%, transparent)' } };
+/**
+ * The board's lanes chip in words (VM-2751): "Lanes 3 of 8", with "· 1 stuck, 1 running" when a lane is stuck, paused or
+ * has a live run. The limit is named only when it is known and lanes are allowed.
+ */
+export function lanesChipText(
+  lanes: readonly Pick<LaneView, 'paused' | 'stuck'>[],
+  maxLanes: MaxLanes,
+  running: number,
+): string {
+  const count = (maxLanes ?? 0) > 1 ? `Lanes ${lanes.length} of ${maxLanes}` : `Lanes ${lanes.length}`;
+  const stuck = lanes.filter((l) => l.paused && l.stuck).length;
+  const paused = lanes.filter((l) => l.paused).length - stuck;
+  const states = [
+    stuck ? `${stuck} stuck` : '',
+    paused ? `${paused} paused` : '',
+    running ? `${running} running` : '',
+  ].filter(Boolean);
+  return states.length ? `${count} · ${states.join(', ')}` : count;
 }
 
 /**
@@ -308,10 +321,10 @@ export const maxLanesHref = (project: Pick<Project, 'slug'>) =>
   `/projects/${encodeURIComponent(project.slug)}/settings?setting=workflow.max_dev_runs`;
 
 /**
- * The board's chip row (VM-1441): the lanes as one "Lanes: N open ▾" chip that opens the panel (one compact item per
- * open lane, details of one lane on click, Change max dev runs…, + Lane and the dialogs), the board's active filter
- * `chips`, then the limit ("3 of 4 lanes in use") linked to Board › Lanes. Without lanes (off and none open) only
- * the chips. It was a strip of its own above the toolbar (VM-481).
+ * The board's chip row (VM-1441, VM-2751): the lanes as one grey "Lanes 3 of 8 · 1 stuck, 1 running ▾" chip, orange only
+ * while a lane is stuck, that opens the panel (one compact item per open lane, details of one lane on click, links to
+ * the Lanes view and the limit), then the board's active filter `chips`. Without an open lane only the chips: the first
+ * lane is opened in Board › Lanes. It was a strip of its own above the toolbar (VM-481).
  */
 export function LanesPanel({
   project,
@@ -319,22 +332,16 @@ export function LanesPanel({
   maxLanes,
   runs,
   tasks,
-  milestones,
   chips,
-  known = true,
 }: {
   project: Project;
   lanes: readonly LaneView[];
-  /** The lanes loaded: else the chip names no count (VM-2087). */
-  known?: boolean;
   maxLanes: MaxLanes;
   runs: readonly Run[];
   tasks: readonly Task[];
-  milestones: readonly MilestoneView[];
   /** The board's active filters (removable chips), in the same row. */
   chips?: ReactNode;
 }) {
-  const [opening, setOpening] = useState(false);
   const [closing, setClosing] = useState<LaneView | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [open, setOpen] = useLanesPanelOpen();
@@ -352,28 +359,17 @@ export function LanesPanel({
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [selectedKey]);
-  if (maxLanes !== null && (maxLanes ?? 1) <= 1 && lanes.length === 0) {
-    return chips ? <div className="flex flex-wrap items-center gap-2">{chips}</div> : null;
+  if (lanes.length === 0) {
+    return chips ? <div className="flex flex-wrap items-center gap-2 empty:hidden">{chips}</div> : null;
   }
-  const chip = lanesChipStyle(maxLanes);
   const live = (lane: LaneView) => runs.find((r) => r.lane_id === lane.id && ACTIVE.has(r.status));
   const selected = lanes.find((l) => l.key === selectedKey) ?? null;
   const pick = (key: string) => {
     setOpen(true);
     setSelectedKey((k) => (k === key ? null : key));
   };
-  const paused = lanes.filter((l) => l.paused);
-  const stuck = paused.some((l) => l.stuck);
-  const limit = (
-    <Link
-      to={`/projects/${project.slug}/board?view=lanes`}
-      title="Manage the lanes in Board › Lanes"
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[12px] text-tx hover:bg-s2 max-md:min-h-9 ${chip.className}`}
-      style={chip.style}
-    >
-      <LanesChip open={lanes.length} maxLanes={maxLanes} />
-    </Link>
-  );
+  const stuck = lanes.some((l) => l.paused && l.stuck);
+  const running = lanes.filter((l) => live(l)).length;
   return (
     <section ref={sectionRef} aria-label="Lanes" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -384,31 +380,24 @@ export function LanesPanel({
           onClick={() => setOpen(!open)}
           title={open ? 'Collapse the lanes' : 'Show the lanes'}
           className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border pr-1.5 pl-2.5 text-[12px] font-semibold hover:bg-s2 max-md:h-9 ${
-            open ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2'
+            stuck ? 'border-ac text-ac' : open ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2'
           }`}
         >
-          {known ? `Lanes: ${lanes.length} open` : 'Lanes'}
-          {paused.length ? (
-            <span
-              className={`size-1.5 rounded-full ${stuck ? 'bg-red' : 'bg-yellow'}`}
-              aria-label={stuck ? `${paused.length} paused, stuck` : `${paused.length} paused`}
-            />
-          ) : null}
-          {lanes.some((l) => live(l)) ? <span className="size-1.5 rounded-full bg-blue" aria-label="running" /> : null}
+          {lanesChipText(lanes, maxLanes, running)}
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
         </button>
         {chips}
-        <span className="grow max-md:hidden" />
-        {/* The limit opens Board › Lanes with every lane setting (VM-1014, VM-1440); phones show it in the open panel. */}
-        <span className="max-md:hidden">{limit}</span>
       </div>
       {open ? (
         <div id="lanes-panel-body" className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="md:hidden">{limit}</span>
-            <span className="text-[12px] text-tx3 max-md:hidden">
-              merges are serialized · test sessions run exclusively
-            </span>
+            {/* Every lane setting and + Lane are there (VM-1014, VM-1440, VM-2751). */}
+            <Link
+              to={`/projects/${project.slug}/board?view=lanes`}
+              className="inline-flex items-center text-[12px] text-blue hover:underline max-md:min-h-11"
+            >
+              Open the Lanes view
+            </Link>
             <span className="grow" />
             <Link
               to={maxLanesHref(project)}
@@ -416,32 +405,20 @@ export function LanesPanel({
             >
               Change max dev runs…
             </Link>
-            {/* Lanes off (dev_runs ≤ 1, VM-1259): the master opens none, so no + Lane; Change max dev runs… is the way. */}
-            {/* Limit not read (VM-2628): the master refuses a lane too many. */}
-            {maxLanes === null || (maxLanes ?? 1) > 1 ? (
-              <AddLaneButton open={lanes.length} maxLanes={maxLanes} onClick={() => setOpening(true)} />
-            ) : null}
           </div>
-          {lanes.length === 0 ? (
-            <Note>
-              No lanes open: the project works in one stream. Its controller (or you) may open{' '}
-              {maxLanes == null ? 'lanes' : `up to ${maxLanes} lanes`} for independent work.
-            </Note>
-          ) : (
-            <ul className="flex flex-wrap gap-1.5" aria-label="Open lanes">
-              {lanes.map((lane) => (
-                <LaneItem
-                  key={lane.id}
-                  project={project}
-                  lane={lane}
-                  run={live(lane)}
-                  pausedKey={pausedTaskKey(lane, tasks)}
-                  selected={lane.key === selectedKey}
-                  onSelect={() => pick(lane.key)}
-                />
-              ))}
-            </ul>
-          )}
+          <ul className="flex flex-wrap gap-1.5" aria-label="Open lanes">
+            {lanes.map((lane) => (
+              <LaneItem
+                key={lane.id}
+                project={project}
+                lane={lane}
+                run={live(lane)}
+                pausedKey={pausedTaskKey(lane, tasks)}
+                selected={lane.key === selectedKey}
+                onSelect={() => pick(lane.key)}
+              />
+            ))}
+          </ul>
           {selected ? (
             <LaneDetails
               project={project}
@@ -454,15 +431,6 @@ export function LanesPanel({
             />
           ) : null}
         </div>
-      ) : null}
-      {opening ? (
-        <OpenLaneDialog
-          project={project}
-          lanes={lanes}
-          tasks={tasks}
-          milestones={milestones}
-          onClose={() => setOpening(false)}
-        />
       ) : null}
       {closing ? (
         // A closed lane leaves the list, and its details with it; Cancel keeps them open.

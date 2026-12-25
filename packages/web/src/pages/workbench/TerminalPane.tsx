@@ -23,6 +23,7 @@ import { copyText } from '../../ui/clipboard.js';
 import { useFitHeight } from '../../ui/fitHeight.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { NoReadyNode } from '../NoReadyNode.js';
+import { useProjectConfig } from '../settings/ProjectSettings.js';
 import {
   attachUrl,
   chosenTarget,
@@ -33,6 +34,7 @@ import {
   resizeFrame,
   shortContainer,
   shortTabLabel,
+  targetHint,
   tabLabel,
   withCtrl,
 } from './terminal-model.js';
@@ -244,9 +246,7 @@ export function TerminalPane({ project }: { project: Project }) {
             />
           ) : (
             <EmptyState title="No terminal open">
-              Open a shell in a fresh checkout of the project, in a live run&apos;s container or in one of the
-              project&apos;s containers. Terminals live on the node: closing the page keeps them running, and you come
-              back to the same screen.
+              Terminals keep running on their node when you leave this page.
             </EmptyState>
           )}
           {close.error ? <Note tone="red">{errorMessage(close.error)}</Note> : null}
@@ -292,6 +292,7 @@ function NewTerminal({
   onClose?: () => void;
 }) {
   const qc = useQueryClient();
+  const config = useProjectConfig(project.id);
   const [params] = useSearchParams();
   const runs = useQuery({
     // Under `runs`: run events refresh it (a run that went idle or ended leaves the list, task 492).
@@ -323,7 +324,7 @@ function NewTerminal({
     refetchInterval: 60_000,
   });
   const options = useMemo(() => {
-    const out: { value: string; label: string; target: Target }[] = [
+    const out: { value: string; label: string; target: Target; takenOver?: boolean }[] = [
       {
         value: 'workspace',
         label: 'Workspace · new branch',
@@ -337,6 +338,7 @@ function NewTerminal({
         value: `run:${r.id}`,
         label: `${shortRun(r.id).replace(/^run/, 'Run')} · ${r.mode}${r.takeover ? ' · taken over' : ' · read-only'}`,
         target: { kind: 'run', run: r.id },
+        takenOver: Boolean(r.takeover),
       });
     }
     for (const c of (containers.data ?? []).filter((x) => nodes.data === undefined || ready.has(x.node_id))) {
@@ -407,6 +409,14 @@ function NewTerminal({
           ))}
         </select>
       </label>
+      {selected ? (
+        <p className="-mt-1.5 text-[12px] text-tx3" data-testid="terminal-where">
+          {targetHint(selected.target, {
+            takenOver: selected.takenOver,
+            merge: (config.data?.effective?.['terminal'] as { merge?: string } | undefined)?.merge,
+          })}
+        </p>
+      ) : null}
       {gone ? (
         <p role="status" className="text-[12px] [overflow-wrap:anywhere] text-yellow">
           {gone}
@@ -440,12 +450,10 @@ function NewTerminal({
           </div>
         </>
       ) : null}
-      <p className="text-[12px] text-tx3">
-        A workspace terminal works on its own branch in the project&apos;s run image with its tools and secrets; when it
-        ends, leftover changes are committed and the branch is merged (unless the project&apos;s terminal merge is
-        manual). Run terminals are read-only until you take the run over. A node shell runs on the node host. Opening
-        and closing is recorded in Activity.
-      </p>
+    </>
+  );
+  const notices = (
+    <>
       {noNode ? <NoReadyNode>No node is ready: terminals open on a node.</NoReadyNode> : null}
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
     </>
@@ -472,15 +480,20 @@ function NewTerminal({
           </>
         }
       >
-        <div className="flex flex-col gap-2.5">{fields}</div>
+        <div className="flex flex-col gap-2.5">
+          {fields}
+          {notices}
+        </div>
       </Dialog>
     );
   }
   return (
     <Card className="flex h-fit flex-col gap-2.5 p-3">
       <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">New terminal</span>
+      {/* The button right under the fields, why it is off under it (VM-2769). */}
       {fields}
       {submit}
+      {notices}
     </Card>
   );
 }
