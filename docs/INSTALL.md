@@ -320,32 +320,53 @@ install reads the master's variables (`VIBEM_PORT`, `VIBEM_PUBLIC_HOSTS`, `VIBEM
 `/etc/vibemachine/vibemachine.env` instead ([`INSTALL-NATIVE.md`](INSTALL-NATIVE.md)); the image, user and container
 settings below are Docker only. Settings that can change at runtime live in the configuration instead ([`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md)).
 
+<!-- server-env:start (generated: VIBEM_UPDATE_SERVER_ENV_DOCS=1 pnpm vitest run packages/shared/src/schemas/server-env.test.ts) -->
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `VIBEM_PORT` | `3100` | Host port of the web UI and API. |
-| `VIBEM_UID`, `VIBEM_GID` | `1000` | User the master (and its runs) run as; owner of the node data directory. Any uid works: the image adds a passwd entry for it (needed by ssh). |
-| `VIBEM_DOCKER_GID` | `0` | Group id of `/var/run/docker.sock` on the host (`stat -c %g /var/run/docker.sock`). |
-| `VIBEM_NODE_DATA_DIR` | `/var/lib/vibemachine/node` | Host directory of the in-process node (accounts, tools, workspaces, caches). |
+| `VIBEM_PORT` | `3100` | Port of the web UI and API on this machine. |
+| `VIBEM_HOST` | `0.0.0.0` | Address the master listens on; the default is every address of the machine. Standalone only. |
 | `VIBEM_RUN_MASTER_URL` | — | URL run containers use to reach the master, e.g. `http://192.0.2.10:3100`. |
-| `VIBEM_RUN_IMAGE` | `vibemachine-run:latest`; released images: `ghcr.io/vibemachine-hq/vibemachine-run:<VIBEM_TAG>` | Run image of the sessions. |
-| `VIBEM_MEM_LIMIT` | `512m` | Memory limit of the master container (master + in-process node; the JavaScript heap follows it). |
-| `VIBEM_ROLE` | `master+node` | `master` alone runs no sessions on this machine. |
-| `VIBEM_NODE_NAME` | `master` | Name of the master's own node. |
 | `VIBEM_PUBLIC_HOSTS` | — | Host names / IPs the master is reached by (e.g. `myagent.local,192.0.2.10`); they go into the node TLS certificate and allow trusted-network sign-in. |
-| `VIBEM_TRUSTED_CIDRS` | — | Networks whose browsers are signed in as the owner without a password (e.g. `192.0.2.0/24`); empty = always ask. |
+| `VIBEM_TRUSTED_CIDRS` | — | Addresses whose browsers are signed in as the owner without a password (e.g. `192.0.2.20/32`); empty = always ask. |
 | `VIBEM_TRUSTED_PROXIES` | — | Reverse proxies whose `X-Forwarded-For`/`-Proto` are honoured (a TLS proxy's address; the proxy override sets the bundled one's). |
-| `VIBEM_PROXY_DOMAIN`, `VIBEM_PROXY_TLS` | `localhost`, `internal` | HTTPS proxy (`docker-compose.proxy.yml`, section 7): the site name/IP and `internal` or a Let's Encrypt e-mail. |
 | `VIBEM_ALLOWED_ORIGINS` | — | Extra browser origins allowed to use the API with cookies (a UI dev server). |
-| `VIBEM_PREVIEW_HOST` | — | Wildcard DNS name for app previews ([`PREVIEW-DNS.md`](PREVIEW-DNS.md)); empty = `<master ip>.sslip.io`. |
-| `VIBEM_MASTER_KEY_FILE` | `/data/master.key` | Secrets vault key file (generated on first start); keep a copy when you supply your own. |
+| `VIBEM_PREVIEW_HOST` | — | Wildcard DNS name for app previews ([`PREVIEW-DNS.md`](PREVIEW-DNS.md)); empty = `<master ip>.sslip.io`. The setting `preview.host` wins over it. |
+| `VIBEM_NODE_SECRETS_INSECURE` | — | `1` sends session secrets also to nodes joined over plain `http://` (a trusted LAN or VPN only); needed on both sides. |
+| `VIBEM_PROXY_DOMAIN` | `localhost` | HTTPS proxy (`docker-compose.proxy.yml`, section 7): host name or IP browsers use, several with commas. Docker only. |
+| `VIBEM_PROXY_TLS` | `internal` | HTTPS proxy: `internal` (Caddy's own CA) or a Let's Encrypt e-mail. Docker only. |
+| `VIBEM_PROXY_HTTPS_PORT` | `443` | HTTPS proxy: its HTTPS port on this machine. Docker only. |
+| `VIBEM_PROXY_HTTP_PORT` | `80` | HTTPS proxy: its HTTP port on this machine; it only redirects to HTTPS. Docker only. |
+| `VIBEM_PROXY_SUBNET` | `172.30.250.0/29` | HTTPS proxy: subnet of its network with the master; change it together with `VIBEM_PROXY_IP` when it is taken. Docker only. |
+| `VIBEM_PROXY_IP` | `172.30.250.6` | HTTPS proxy: its address in that subnet, which the master trusts. Docker only. |
+| `VIBEM_ROLE` | `master+node` | `master` alone runs no sessions on this machine. |
+| `VIBEM_NODE_NAME` | `master` | Name of the master's own node; a standalone install takes the machine's name. |
+| `VIBEM_NODE_DATA_DIR` | `/var/lib/vibemachine/node` | Host directory of the in-process node (accounts, tools, workspaces, caches). Docker only. |
+| `VIBEM_MEM_LIMIT` | `512m` | Memory limit of the master container (master + in-process node; the JavaScript heap follows it). Docker only. |
+| `VIBEM_UID` | `1000` | User the master (and its runs) run as; owner of the node data directory. Any uid works: the image adds a passwd entry for it (needed by ssh). Docker only. |
+| `VIBEM_GID` | `1000` | Group the master (and its runs) run as. Docker only. |
+| `VIBEM_DOCKER_GID` | `0` | Group id of `/var/run/docker.sock` on the host (`stat -c %g /var/run/docker.sock`). Docker only. |
+| `VIBEM_HOST_RUNTIME` | `auto` | `off` = no runs directly on this machine; `auto` offers them where the service may start them. Standalone only. |
+| `VIBEM_HOST_RUN_USER` | `vibem` | System user of runs directly on this machine, when the service runs as root. Standalone only. |
+| `VIBEM_TAG` | `dev` | Tag of the `vibemachine` image the compose file builds and runs; required with `docker-compose.release.yml`, there the published tag to pull (`vX.Y.Z`, `latest`, `main`, `nightly`, `X.Y.Z-nightly.YYYYMMDD[.N]`, `sha-<short>`), for the run image too. Docker only. |
+| `VIBEM_REGISTRY` | `ghcr.io/vibemachine-hq` | Release overlay only: where the `vibemachine` and `vibemachine-run` images are pulled from (a mirror). Docker only. |
+| `VIBEM_IMAGE` | `<VIBEM_REGISTRY>/vibemachine:<VIBEM_TAG>` | Release overlay only: the whole master/node image reference, e.g. pinned by digest (`…/vibemachine:v0.5.2@sha256:…`). Docker only. |
+| `VIBEM_RUN_IMAGE` | `vibemachine-run:latest` | Run image of the sessions; released versions use `ghcr.io/vibemachine-hq/vibemachine-run` of their own version. |
+| `VIBEM_MASTER_KEY_FILE` | `<data dir>/master.key` | Secrets vault key file (generated on first start; `/data/master.key` in Docker); keep a copy when you supply your own. |
+| `VIBEM_MASTER_KEY` | — | The vault key itself (32 bytes, hex or base64) instead of a file; the file is safer, as the environment shows in `docker inspect`. |
+| `VIBEM_SETUP_CODE` | — | One-time code of the first-run setup (12+ characters); without it the master makes one and prints it in its log. |
 | `VIBEM_SETUP_TOOLS` | `recommended` | Tools every node preinstalls, unless the setup chooses: `recommended`, `none` or a list such as `codex,playwright`. |
-| `VIBEM_SCHEDULER` | `1` | `0` starts a fresh install with the scheduler off (Settings wins afterwards); `VIBEM_SCHEDULER_LOCK=off` keeps it off. |
-| `VIBEM_DB_TIMING` | `1` | `0` turns off the master's database query timing (write/read latency, slow statements in `vibem admin db stats`). Not passed by `docker-compose.yml`: set it in the master's `environment` (an override file) or in a standalone install's `vibemachine.env`. |
-| `VIBEM_GITEA_URL`, `VIBEM_GITEA_OWNER` | — | An existing Gitea for project repos and the owner of the repos; its admin token is the vault secret `GITEA_ADMIN_TOKEN` (`vibem secret set GITEA_ADMIN_TOKEN`). |
+| `VIBEM_SCHEDULER` | `1` | `0` starts a fresh install with the scheduler off (Settings wins afterwards). |
+| `VIBEM_SCHEDULER_LOCK` | — | `off` keeps the scheduler off, whatever Settings says. |
+| `VIBEM_NODE_LOST_AFTER_S` | `600` | Seconds a node may be unreachable before its runs are given up and their tasks go back to ready (at least 30). |
+| `VIBEM_GITEA_URL` | — | An existing Gitea for project repos; its admin token is the vault secret `GITEA_ADMIN_TOKEN` (`vibem secret set GITEA_ADMIN_TOKEN`). |
+| `VIBEM_GITEA_OWNER` | — | Owner of the repos on that Gitea; empty = the admin token's user. |
+| `VIBEM_GITLEAKS` | `gitleaks` | The gitleaks program that scans mirrors before a push; the services set the one the release brings. Standalone only. |
+| `VIBEM_NATIVE_BUNDLE_DIR` | `<data dir>/bundles` | Release bundles the master serves to `vibem self-update` of its nodes. Standalone only. |
 | `VIBEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
-| `VIBEM_TAG` | `dev`; required with `docker-compose.release.yml` | Tag of the `vibemachine` image the compose file builds and runs; with the release overlay the published tag to pull (`vX.Y.Z`, `latest`, `main`, `nightly`, `X.Y.Z-nightly.YYYYMMDD[.N]`, `sha-<short>`), for the run image too. |
-| `VIBEM_REGISTRY` | `ghcr.io/vibemachine-hq` | Release overlay only: where the `vibemachine` and `vibemachine-run` images are pulled from (a mirror). |
-| `VIBEM_IMAGE` | `<VIBEM_REGISTRY>/vibemachine:<VIBEM_TAG>` | Release overlay only: the whole master/node image reference, e.g. pinned by digest (`…/vibemachine:v0.5.2@sha256:…`). |
+| `VIBEM_DB_TIMING` | `1` | `0` turns off the master's database query timing (write/read latency, slow statements in `vibem admin db stats`). |
+
+<!-- server-env:end -->
 
 Node containers ([`INSTALL-NODE.md`](INSTALL-NODE.md)) take `VIBEM_MASTER_URL`, `VIBEM_JOIN_TOKEN`,
 `VIBEM_JOIN_CA_SHA256`, `VIBEM_NODE_NAME`, `VIBEM_NODE_DATA_DIR` and `VIBEM_NODE_MEM_LIMIT` (`512m`).

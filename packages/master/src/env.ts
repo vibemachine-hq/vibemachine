@@ -1,6 +1,7 @@
 import { join, resolve } from 'node:path';
-import { DEFAULT_PORT, isRole, type Role } from '@vibem/shared';
+import { DEFAULT_PORT, isRole, type Role, type ServerEnvironment } from '@vibem/shared';
 import { browserGuardProblems } from './auth/browser.js';
+import { serverEnvironment } from './server-environment.js';
 import { cidrProblems, singleHostProblems } from './auth/network.js';
 
 export interface MasterEnv {
@@ -105,6 +106,8 @@ export interface MasterEnv {
    * `POST /auth/setup` names none — the non-interactive compose/install path. Unset: recommended.
    */
   setupTools?: string;
+  /** The documented variables with their values, secrets left out (Settings › About, VM-2847). */
+  serverEnvironment?: ServerEnvironment;
 }
 
 export class EnvError extends Error {
@@ -236,6 +239,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     ...(env.VIBEM_INSTALL_METHOD?.trim()
       ? { install: { method: env.VIBEM_INSTALL_METHOD.trim(), dir: env.VIBEM_INSTALL_DIR?.trim() || null } }
       : {}),
+    serverEnvironment: serverEnvironment(env, { dataDir: dataDirAbs }),
     installKind: env.VIBEM_INSTALL_KIND?.trim() === 'native' ? 'native' : 'compose',
   };
 }

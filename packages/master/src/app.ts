@@ -157,6 +157,7 @@ import { CiWorkflowRuns } from './git/ci-workflow-runs.js';
 import { sweepConfigLayers } from './config/migrate.js';
 import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
+import { serverEnvironment } from './server-environment.js';
 import { StorageMeter } from './storage-meter.js';
 import { StorageUseService } from './storage-use.js';
 import { registerAccountRoutes } from './api/accounts.js';
@@ -6266,6 +6267,13 @@ export async function buildApp({
             .header('x-content-type-options', 'nosniff');
           return reply.send(body) as never;
         });
+        // The server settings from the environment for Settings › About (VM-2847), secrets already left out.
+        registerRoute(
+          api,
+          routes.getServerEnvironment,
+          { repos: db.repos },
+          () => env.serverEnvironment ?? serverEnvironment({}, env),
+        );
         // The data dir and its size for Settings › About (task VM-26), owner only.
         const storage = new StorageMeter({ dataDir: env.dataDir });
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());

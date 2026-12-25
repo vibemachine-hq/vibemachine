@@ -2,7 +2,7 @@
 // history (`GET /system/history`) and its recent log (`GET /system/logs`), instead of sampling /proc over node exec.
 // Its own updates (task VM-1334): `system update check` (VM-1582: no apply, the owner runs the update command),
 // `system update skip|unskip` (VM-2125).
-import type { MasterHistory, MasterLogs, MasterUpdateStatus, NodeLogLine } from '@vibem/shared';
+import type { MasterHistory, MasterLogs, MasterUpdateStatus, NodeLogLine, ServerEnvironment } from '@vibem/shared';
 import { json } from '../output.js';
 import { formatNodeLogLine, MASTER_LOG_KEEP_LINES, NODE_LOG_LEVELS } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
@@ -115,6 +115,23 @@ export function masterUpdateLines(s: MasterUpdateStatus, notes = true): string[]
   return lines;
 }
 
+/** `vibem system env`: `NAME=value` with its state, then how to change it. */
+export function serverEnvLines(e: ServerEnvironment): string[] {
+  const text = (i: ServerEnvironment['items'][number]) => {
+    if (i.secret) return i.state === 'set' ? 'set' : 'not set';
+    if (i.state === 'unknown') return 'not told by this compose file';
+    if (i.state === 'unused') return 'HTTPS proxy not in use';
+    return `${i.value ?? 'not set'}${i.state === 'default' && i.value !== null ? ' (default)' : ''}`;
+  };
+  const width = Math.max(...e.items.map((i) => i.name.length));
+  return [
+    ...e.items.map((i) => `${i.name.padEnd(width)}  ${text(i)}`),
+    '',
+    ...(e.file ? [`change them in ${e.file}${e.command ? `, then: ${e.command}` : ''}`] : []),
+    ...(e.note ? [e.note] : []),
+  ];
+}
+
 export const systemCommands: readonly Command[] = [
   {
     path: ['system', 'update', 'check'],
@@ -159,6 +176,15 @@ export const systemCommands: readonly Command[] = [
       await ctx.call('patchConfig', { body: { updates: { skipped_version: null } } } as never);
       const s = (await ctx.call('getMasterUpdate', {})) as MasterUpdateStatus;
       ctx.print(s, () => ['no version skipped', ...masterUpdateLines(s, false)]);
+    },
+  },
+  {
+    path: ['system', 'env'],
+    summary:
+      "the master's settings from the environment (VIBEM_*): the values in effect, which are defaults, and where to change them; secrets only as set or not set (VM-2847)",
+    async run(ctx) {
+      const e = (await ctx.call('getServerEnvironment', {})) as ServerEnvironment;
+      ctx.print(e, () => serverEnvLines(e));
     },
   },
   {

@@ -430,6 +430,7 @@ import {
   GitProxyStats,
   SchedulerStatus,
 } from '../schemas/system.js';
+import { ServerEnvironment } from '../schemas/server-env.js';
 import {
   CrossProjectRequest,
   CrossProjectRequestResult,
@@ -4427,6 +4428,16 @@ const coreRoutes = defineRoutes({
     tags: ['system'],
     scopes: [O],
     response: MasterStorage,
+  },
+  getServerEnvironment: {
+    method: 'GET',
+    path: '/system/environment',
+    summary:
+      'The documented VIBEM_* variables of the master (VM-2847): the value in effect since its start, whether it is ' +
+      'the default, and the file and command that change it for this kind of install; secrets only as set or not set',
+    tags: ['system'],
+    scopes: [O, CG],
+    response: ServerEnvironment,
   },
   getStorageUse: {
     method: 'GET',
