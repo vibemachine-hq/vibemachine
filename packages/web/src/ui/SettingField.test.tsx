@@ -341,6 +341,21 @@ describe('SettingField', () => {
     expect(own).toMatch(/line-through[^>]*>medium/);
   });
 
+  it('changed intake rules show no code: no struck-through old list beside the lines (VM-2803)', () => {
+    const path = 'integrations.issue_intake.rules';
+    const html = field(
+      row({
+        path,
+        value: [{ trust: 'anyone', mode: 'confirm' }],
+        source: 'global',
+        overridden: [{ source: 'default', value: valueAtPath(DEFAULT_CONFIG, path) }],
+      }),
+    );
+    expect(html).toContain('you are asked first');
+    expect(html).not.toContain('line-through');
+    expect(html).not.toContain('&quot;trust&quot;');
+  });
+
   it('a badge only where a layer changed the value; the opened row names any source (VM-2882)', () => {
     const path = 'models.dev.claude.effort';
     const dflt = valueAtPath(DEFAULT_CONFIG, path);

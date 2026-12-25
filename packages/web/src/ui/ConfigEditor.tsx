@@ -442,7 +442,7 @@ export function ExplainPanel({ row, compact = false }: { row: ConfigRow | undefi
             <li key={`${c.source}-${i}`} className="flex min-w-0 items-start gap-2">
               <ProvenanceBadge source={c.source} />
               <span
-                className={`min-w-0 font-mono text-[12px] break-all ${last ? 'font-semibold text-ac' : 'text-tx3 line-through'}`}
+                className={`min-w-0 font-mono text-[12px] [overflow-wrap:anywhere] ${last ? 'font-semibold text-ac' : 'text-tx3 line-through'}`}
                 title={showValue(c.value)}
               >
                 {displayValue(row.path, c.value)}

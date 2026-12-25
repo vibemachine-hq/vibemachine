@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CONFIG, valueAtPath } from '@vibem/shared';
+
 import {
   draftFromJson,
   draftToJson,
@@ -154,6 +156,15 @@ describe('config editing model (task 70)', () => {
     expect(displayValue('inbox.pause_in_quiet_hours', false)).toBe('off');
     expect(displayValue('schedule.quiet_hours', '23:00-08:00')).toBe('23:00-08:00');
     expect(displayValue('x', { a: 1 })).toBe('{"a":1}');
+    // Issue intake rules in words, wherever a value shows as text (VM-2803); what is no such list stays JSON.
+    const rules = 'integrations.issue_intake.rules';
+    expect(displayValue(rules, valueAtPath(DEFAULT_CONFIG, rules))).toBe(
+      'Collaborators: becomes a task at once; Everyone else: you are asked first',
+    );
+    expect(displayValue(rules, [{ trust: 'anyone', mode: 'ignore', labels: ['Spam'] }])).toBe(
+      'Everyone: is ignored (only with the label Spam)',
+    );
+    expect(displayValue(rules, [{ x: 1 }])).toBe('[{"x":1}]');
   });
 });
 
