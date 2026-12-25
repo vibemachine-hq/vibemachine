@@ -35,6 +35,7 @@ import {
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, KeyRound } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { EntityLink } from '../ui/EntityLink.js';
 import { holdInView } from '../ui/scroll.js';
 import { ApiError, api, conflictVersion, errorMessage } from '../lib/api.js';
@@ -989,6 +990,12 @@ const FIX_CLS =
   'inline-flex min-h-7 items-center gap-1 rounded text-[12px] font-semibold text-red hover:underline max-md:min-h-11';
 
 /**
+ * A dialog of an account's row, rendered outside it (VM-2986): the table row and the card are both in the page and CSS
+ * hides one by width, which took an open dialog (and the token pasted into it) with it when a phone was turned.
+ */
+const overPage = (dialog: ReactNode) => (dialog ? createPortal(dialog, document.body) : null);
+
+/**
  * The actions of an account: `menu` ends its row or tops its card, `outcome` (what the last ones answered) goes under its
  * name. `fix` is Re-login / Replace token in sight, only while the account is broken without it (simple mode: also
  * Re-login per machine).
@@ -1019,9 +1026,11 @@ function useAccountActions(a: Account, ctx: RowCtx) {
     menu: (
       <>
         <RowMenu items={items} label={`Actions of ${a.name}`} />
-        {refresh.dialog}
-        {marking ? <MarkWorkingDialog account={a} nodeNames={ctx.nodeNames} onClose={() => setMarking(false)} /> : null}
-        {replacing ? <CredentialDialog account={a} onClose={() => setReplacing(false)} /> : null}
+        {overPage(refresh.dialog)}
+        {overPage(
+          marking && <MarkWorkingDialog account={a} nodeNames={ctx.nodeNames} onClose={() => setMarking(false)} />,
+        )}
+        {overPage(replacing && <CredentialDialog account={a} onClose={() => setReplacing(false)} />)}
       </>
     ),
     fix:
@@ -1079,7 +1088,7 @@ function MachineLogins({ a, nodes }: { a: Account; nodes: readonly Node[] }) {
           </li>
         ))}
       </ul>
-      {target ? <DeviceLoginDialog account={a} node={target} onClose={() => setTarget(null)} /> : null}
+      {overPage(target && <DeviceLoginDialog account={a} node={target} onClose={() => setTarget(null)} />)}
     </>
   );
 }

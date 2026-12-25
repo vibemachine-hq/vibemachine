@@ -1342,6 +1342,11 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('one tiny call')).toBeVisible();
     await check(page, w, info, 'accounts-refresh-confirm');
+    // Turned to the other layout (the table or the cards) and back, the dialog stays open (VM-2986).
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: size.width < 768 ? 1280 : 390, height: size.height });
+    await expect(dialog.getByText('one tiny call')).toBeVisible();
+    await page.setViewportSize(size);
     await dialog.getByRole('button', { name: 'Refresh' }).click();
     await expect(page.getByText('Refreshed on pi5-master').filter({ visible: true })).toBeVisible();
     await expect(
