@@ -2243,9 +2243,9 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         // The pin button appears on hover and pins; on the pinned row it unpins.
         const row = page.locator(`nav[aria-label="Main"] [data-sidebar-project="${order[1]}"]`);
         const toggle = row.locator('[data-pin-toggle]');
-        await expect(toggle).toBeHidden();
+        await expect(toggle).toHaveCSS('opacity', '0');
         await row.hover();
-        await expect(toggle).toBeVisible();
+        await expect(toggle).toHaveCSS('opacity', '1');
         await page.screenshot({ path: join(shots, 'sidebar-pin-hover.png') });
         await toggle.click();
         await expect.poll(() => pinnedNames(page)).toHaveLength(1);
@@ -2258,11 +2258,20 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         await expect.poll(() => pinnedNames(page)).toEqual([]);
         // A mouse click leaves no pin button on the clicked row; keyboard focus on the row's link shows it.
         await page.mouse.move(900, 700);
-        await expect(toggle).toBeHidden();
+        await expect(toggle).toHaveCSS('opacity', '0');
         await page.keyboard.press('Shift');
         await row.locator('> a').focus();
-        await expect(toggle).toBeVisible();
+        await expect(toggle).toHaveCSS('opacity', '1');
         await check(page, w, info, 'sidebar-pin-button');
+        // Tab reaches it; Enter pins and unpins, and the focus follows the row (VM-3006).
+        await page.keyboard.press('Tab');
+        await expect(toggle).toBeFocused();
+        await expect(toggle).toHaveCSS('opacity', '1');
+        await page.keyboard.press('Enter');
+        await expect(pinnedRow.locator('[data-pin-toggle]')).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect.poll(() => pinnedNames(page)).toEqual([]);
+        await expect(toggle).toBeFocused();
 
         // A touch tablet (the sidebar from 768 px): the pin button is always shown; a long press opens the item menu.
         const tablet = await browser.newContext({

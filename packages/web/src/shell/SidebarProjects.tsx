@@ -240,13 +240,15 @@ interface MenuState {
   from: HTMLElement;
 }
 
-/** A project just pinned or unpinned from its menu: its row moves to the other group once `pinned` shows. */
+/** A project just pinned or unpinned from its menu or with the keyboard: its row moves to the other group once `pinned` shows. */
 interface MovedRow {
   id: string;
   pinned: boolean;
   /** The sidebar the row is in, and the place of its link among the project links there. */
   nav: Element | null;
   index: number;
+  /** Pressed on the row's pin button: the button of the new row takes the focus, not the link. */
+  toggle?: boolean;
 }
 
 const projectLinks = (nav: Element | null) => [...(nav?.querySelectorAll<HTMLElement>('[data-project-link]') ?? [])];
@@ -317,7 +319,7 @@ export function SidebarProjects({
     refocus.current = null;
     zone.current?.querySelector<HTMLElement>(`[data-drag-item="${id}"]`)?.focus();
   });
-  // Pin/Unpin mounts the row anew in the other group, a moment after the menu closed: its link takes the focus that the
+  // Pin/Unpin mounts the row anew in the other group, a moment after the press: its link (or pin button) takes the focus that the
   // old one lost. A focus that is somewhere else by then stays there.
   useEffect(() => {
     const moved = movedRow.current;
@@ -327,8 +329,19 @@ export function SidebarProjects({
     const links = projectLinks(moved.nav).map((el) => ({ id: el.dataset.projectLink, el }));
     const el =
       linkAfterMove(links, moved)?.el ?? [...(moved.nav?.querySelectorAll<HTMLElement>('a[href]') ?? [])].at(-1);
-    el?.focus();
+    const button =
+      moved.toggle && el?.dataset.projectLink === moved.id
+        ? el.parentElement?.querySelector<HTMLElement>('[data-pin-toggle]')
+        : null;
+    (button ?? el)?.focus();
   });
+  /** Pins or unpins from the row of `link`, which gets the focus back where it lands. */
+  const toggleFrom = (id: string, link: HTMLElement | null, toggle = false) => {
+    const nav = link?.closest('nav') ?? null;
+    const index = link ? projectLinks(nav).indexOf(link) : -1;
+    movedRow.current = { id, pinned: !pins.isPinned(id), nav, index, toggle };
+    pins.toggle(id);
+  };
 
   // Every answer first: rows arriving one by one would move things (task 369's zero shift). A master without
   // preferences or an inbox error just shows no pins / badges, also while they are read again (VM-2730: a pin pressed
@@ -379,12 +392,7 @@ export function SidebarProjects({
       index={pinned.findIndex((p) => p.id === menu.project.id)}
       count={pinned.length}
       onClose={closeMenu}
-      onToggle={() => {
-        const { id } = menu.project;
-        const nav = menu.from.closest('nav');
-        movedRow.current = { id, pinned: !pins.isPinned(id), nav, index: projectLinks(nav).indexOf(menu.from) };
-        pins.toggle(id);
-      }}
+      onToggle={() => toggleFrom(menu.project.id, menu.from)}
       onMove={(to) => {
         refocus.current = menu.project.id;
         pins.move(menu.project.id, to);
@@ -560,8 +568,13 @@ export function SidebarProjects({
           aria-label={isPinned ? `Unpin ${p.name}` : `Pin ${p.name}`}
           title={isPinned ? 'Unpin' : 'Pin to the top'}
           aria-pressed={isPinned}
-          className="absolute top-1/2 right-1 hidden size-7 -translate-y-1/2 items-center justify-center rounded-md bg-s2 text-tx3 group-has-[a:focus-visible]/row:flex group-hover/row:flex hover:bg-s3 hover:text-tx focus-visible:flex pointer-coarse:flex pointer-coarse:size-9 pointer-coarse:bg-transparent"
-          onClick={() => pins.toggle(p.id)}
+          // Transparent, not `display: none`: a button without a box cannot take the focus from Tab (VM-3006).
+          className="pointer-events-none absolute top-1/2 right-1 flex size-7 -translate-y-1/2 items-center justify-center rounded-md bg-s2 text-tx3 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[a:focus-visible]/row:pointer-events-auto group-has-[a:focus-visible]/row:opacity-100 hover:bg-s3 hover:text-tx focus-visible:pointer-events-auto focus-visible:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:size-9 pointer-coarse:bg-transparent pointer-coarse:opacity-100"
+          onClick={(e) => {
+            // Pressed with the keyboard (no click count): the focus follows the row.
+            if (e.detail === 0) toggleFrom(p.id, e.currentTarget.parentElement!.querySelector('a'), true);
+            else pins.toggle(p.id);
+          }}
         >
           {isPinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
         </button>

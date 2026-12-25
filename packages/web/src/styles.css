@@ -166,12 +166,35 @@ body {
     overflow-clip-margin: 22px;
   }
   /* Safari has no overflow-clip-margin: clipped sideways only, the ellipsis stays and the hit area reaches out above and
-     below. Not used elsewhere: it would cut the side room a short link needs for 44 px. */
+     below. Not used elsewhere: it would cut the side room a short link needs for 44 px. That side room is a padding here
+     (VM-3005): it lies inside the clip, a negative margin takes it back and content-box keeps set widths, so nothing
+     moves. Not for table cells (no margins) and boxes with side paddings, margins, a border or a background of their own.
+     A link that is cut itself gets less, it is the target over its whole padding. */
   @supports not (overflow-clip-margin: 22px) {
     main :is(a[href], button, [role='button']).truncate:not(.vm-no-hit),
     main .truncate:has(:is(a[href], button, [role='button'])) {
       overflow-x: clip;
       overflow-y: visible;
+    }
+    main
+      :is(.truncate, .vm-cut):is(a[href], button, [role='button'], :has(:is(a[href], button, [role='button']))):not(
+        td,
+        .vm-no-hit,
+        [class*='px-'],
+        [class*='pl-'],
+        [class*='pr-'],
+        [class*='mx-'],
+        [class*='ml-'],
+        [class*='mr-'],
+        [class*='border'],
+        [class*='bg-']
+      ) {
+      box-sizing: content-box;
+      padding-inline: var(--vm-side, 16px);
+      margin-inline: calc(-1 * var(--vm-side, 16px));
+    }
+    main :is(a[href], button, [role='button']):is(.truncate, .vm-cut) {
+      --vm-side: 8px;
     }
   }
 }
