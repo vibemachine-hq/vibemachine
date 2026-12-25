@@ -1,5 +1,5 @@
 // A project in the trash (VM-2600): its pages say so with Restore, and offer no new task, run, chat or message.
-import type { Project } from '@vibem/shared';
+import type { Project, Task } from '@vibem/shared';
 import { Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { fullTime } from '../ui/format.js';
@@ -22,6 +22,33 @@ const shop = {
 const purge_at = '2026-12-31T18:00:00.000Z';
 const trashed = { ...shop, status: 'deleted', deleted_at: '2026-12-24T18:00:00.000Z', purge_at } as Project;
 
+/** An empty board has no toolbar (VM-2742): the board holds one task, so its New task button could be there. */
+const task = {
+  id: '01JTASK0000000000000000001',
+  version: 1,
+  key: 'SH-1',
+  project_id: shop.id,
+  title: 'Task 1',
+  description: '',
+  acceptance: [],
+  type: 'feature',
+  status: 'ready',
+  source: 'owner',
+  priority: 2,
+  size: 'M',
+  depends_on: [],
+  labels: [],
+  mode: 'any',
+  requirements: {},
+  model_override: {},
+  attempts: 0,
+  max_attempts: 3,
+  assumptions: [],
+  created_by: 'owner',
+  created_at: '2026-12-20T18:00:00.000Z',
+  updated_at: '2026-12-20T18:00:00.000Z',
+} as unknown as Task;
+
 const pages = (project: Project, tab: string) =>
   Object.values(
     renderBothModes(
@@ -32,7 +59,7 @@ const pages = (project: Project, tab: string) =>
         location: `/projects/shop/${tab}`,
         seed: (c) => {
           c.setQueryData(projectKey('shop'), project);
-          c.setQueryData(boardKey(project.id), []);
+          c.setQueryData(boardKey(project.id), [task]);
         },
       },
     ),
@@ -53,6 +80,7 @@ describe('a project in the trash', () => {
 
   it('offers no new task on the board; other projects keep + Task', () => {
     for (const html of pages(trashed, 'board')) {
+      expect(html).toContain('SH-1');
       expect(html).not.toContain('title="New task"');
       expect(html).not.toContain('+ Task');
     }
