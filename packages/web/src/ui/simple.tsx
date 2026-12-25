@@ -163,10 +163,20 @@ export function plainCatalogText(text: string): string {
   );
 }
 
-/** Nodes as machines; Node.js, names (`node-1`, `my-node`) and images (`node:22`) stay. */
+/** Where node means the VibeMachine service on the machine, not the machine: `start the machine` would mislead. */
+const PLAIN_SERVICE: readonly (readonly [RegExp, string])[] = [
+  [/(?<![\w./+-]|\bvibem )node (?=(?:service|container)\b)/gi, 'VibeMachine '],
+  [/\b((?:re)?start) the node\b(?! agent|['’-])(?: on the machine\b)?/gi, '$1 VibeMachine on the machine'],
+  [/\bthe node (?=stops and exits\b)/gi, 'VibeMachine '],
+];
+
+/**
+ * Nodes as machines; Node.js, names (`node-1`, `my-node`), images (`node:22`), the role `master+node` and commands
+ * (`vibem node gc`) stay.
+ */
 function plainNodes(text: string): string {
-  return text.replace(
-    /(?<![\w./]|(?<!\b(?:per|every))-)(n)ode(s?)(?![\w/-]|[.:]\w| and browsers)/gi,
+  return PLAIN_SERVICE.reduce((t, [from, to]) => t.replace(from, to), text).replace(
+    /(?<![\w./+]|\bvibem |(?<!\b(?:per|every))-)(n)ode(s?)(?![\w/-]|[.:]\w| and browsers)/gi,
     (_, n: string, s: string) => `${n === 'N' ? 'M' : 'm'}achine${s}`,
   );
 }

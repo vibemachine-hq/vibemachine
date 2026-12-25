@@ -89,7 +89,7 @@ import { useSimple } from '../ui/uiMode.js';
 import { DeleteLoginsDialog } from './NodeLoginsDialog.js';
 import { BAR_INPUT } from '../ui/fields.js';
 import { addNodeLabel } from '../ui/runRefusal.js';
-import { ExpertOnly, plainTerm, useCatalogText, useKitMode, useErrorText } from '../ui/simple.js';
+import { ExpertOnly, plainTerm, useCatalogText, useKitMode, useErrorText, useNodeText } from '../ui/simple.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -966,12 +966,13 @@ function StateBanner({ node: n }: { node: Node }) {
 }
 
 function Warnings({ node: n }: { node: Node }) {
+  const nodeText = useNodeText();
   if (!n.effective_resources.warnings.length) return null;
   return (
     <Card className="border-[color-mix(in_srgb,var(--yellow)_45%,var(--bd))] px-4 py-2.5">
       <ul className="text-[13px] text-yellow">
         {n.effective_resources.warnings.map((w) => (
-          <li key={w}>{w}</li>
+          <li key={w}>{nodeText(w)}</li>
         ))}
       </ul>
     </Card>
@@ -986,15 +987,16 @@ const PROBLEM_TONE = { error: 'red', warning: 'yellow', info: 'blue' } as const;
  * as the tooltip.
  */
 export function MainProblem({ node: n, className = '' }: { node: Node; className?: string }) {
+  const nodeText = useNodeText();
   const p = n.problems?.[0];
   if (!p) return null;
   return (
     <div
       className={`mt-1 max-w-[260px] truncate text-[11.5px] font-medium ${className}`}
       style={{ color: toneVar(PROBLEM_TONE[p.severity]) }}
-      title={p.message}
+      title={nodeText(p.message)}
     >
-      {p.title}
+      {nodeText(p.title)}
       {n.problems!.length > 1 ? <span className="text-tx3">{` · +${n.problems!.length - 1} more`}</span> : null}
     </div>
   );
@@ -1054,6 +1056,7 @@ function UncordonFix({ node: n }: { node: Node }) {
 
 /** Every problem of the node with what it means, since when and its fix (task VM-469). */
 function ProblemsCard({ node: n }: { node: Node }) {
+  const nodeText = useNodeText();
   const errorText = useErrorText();
   const qc = useQueryClient();
   const fix = useMutation({
@@ -1071,14 +1074,14 @@ function ProblemsCard({ node: n }: { node: Node }) {
             <div className="min-w-0 flex-1 basis-[260px]">
               <div className="flex flex-wrap items-center gap-2">
                 <Pill tone={PROBLEM_TONE[p.severity]}>{p.severity}</Pill>
-                <span className="font-[650] break-words">{p.title}</span>
+                <span className="font-[650] break-words">{nodeText(p.title)}</span>
                 {p.since ? (
                   <span className="text-[12px] text-tx3" title={fullTime(p.since)}>
                     since {ago(p.since)}
                   </span>
                 ) : null}
               </div>
-              <p className="mt-1 text-[13px] break-words text-tx2">{p.message}</p>
+              <p className="mt-1 text-[13px] break-words text-tx2">{nodeText(p.message)}</p>
             </div>
             {p.fix && NODE_ACTIONS_OFFERED ? (
               <Button disabled={fix.isPending} onClick={() => fix.mutate(p.fix!.action)}>
@@ -1446,7 +1449,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
 
 /** The facts line of the header (VM-220): GPU, runtimes, the agent's version and the heartbeat. */
 function NodeFacts({ node: n }: { node: Node }) {
-  const words = useCatalogText();
+  const nodeText = useNodeText();
   const hb = n.last_heartbeat;
   const gpus = n.devices.filter((d) => d.kind === 'gpu');
   const runtimes = nodeOfferedRuntimes(n);
@@ -1478,7 +1481,7 @@ function NodeFacts({ node: n }: { node: Node }) {
         vibem <span className="font-mono text-tx">{n.build ?? (n.vibem_version || '?')}</span>
       </span>
       {n.auto_update && n.auto_update.channel !== 'off' ? (
-        <span title={words(n.auto_update.reason)} data-testid="auto-update">
+        <span title={nodeText(n.auto_update.reason)} data-testid="auto-update">
           {n.auto_update.channel === 'follow_master' ? (
             'updates with the master'
           ) : (
@@ -1487,7 +1490,7 @@ function NodeFacts({ node: n }: { node: Node }) {
             </>
           )}
           {n.auto_update.channel === 'follow_master' && !n.auto_update.target && !n.auto_update.in_progress ? null : (
-            <> · {autoUpdateText(n.auto_update)}</>
+            <> · {autoUpdateText(n.auto_update, nodeText)}</>
           )}
         </span>
       ) : null}
@@ -1499,11 +1502,11 @@ function NodeFacts({ node: n }: { node: Node }) {
 }
 
 /** The auto-update state in a few words (task VM-440); the full reason is the tooltip. */
-export function autoUpdateText(a: NonNullable<Node['auto_update']>): ReactNode {
+export function autoUpdateText(a: NonNullable<Node['auto_update']>, nodeText: (text: string) => string): ReactNode {
   const build = (t: { version: string; commit: string }) => `${t.version} (${t.commit.slice(0, 8)})`;
   if (a.in_progress) return <span className="text-blue">{`updating to ${build(a.in_progress)}`}</span>;
   if (a.update_available && a.target) return <span className="text-yellow">{`${build(a.target)} available`}</span>;
-  if (a.target) return a.reason === 'up to date' ? 'up to date' : a.reason;
+  if (a.target) return a.reason === 'up to date' ? 'up to date' : nodeText(a.reason);
   return <span className="text-tx3">no target yet</span>;
 }
 
@@ -1581,6 +1584,7 @@ function RemoveNode({
   const errorText = useErrorText();
   const simple = useKitMode() === 'simple';
   const words = useCatalogText();
+  const nodeText = useNodeText();
   const qc = useQueryClient();
   const navigate = useNavigate();
   // `?remove=1` (a self-test fix, VM-2820) opens the dialog; removing still needs the typed name.
@@ -1689,7 +1693,7 @@ function RemoveNode({
               <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-tx2" aria-label="What stays">
                 {done.notes.map((note) => (
                   <li key={note} className="break-words">
-                    {note}
+                    {nodeText(note)}
                   </li>
                 ))}
               </ul>

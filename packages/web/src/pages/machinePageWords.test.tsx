@@ -9,14 +9,14 @@ import { jumpTargets, rankJumps } from '../shell/CommandPalette.js';
 import { titleOf } from '../shell/nav.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { LoadError, RefreshError } from '../ui/kit.js';
-import { plainErrorText } from '../ui/simple.js';
+import { plainErrorText, useNodeText } from '../ui/simple.js';
 import { RUNS_OVERVIEW_KEY } from '../ui/slots.js';
 import { refusalText } from './nodeConsole.js';
 import { FreeDiskView } from './NodeFreeDisk.js';
 import { DeleteLoginsView } from './NodeLoginsDialog.js';
 import { NodeUpdateCard, UpdateDialog } from './NodeUpdateCard.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
-import { NODES_KEYS, NodesPage } from './NodesPage.js';
+import { MainProblem, NODES_KEYS, NodesPage } from './NodesPage.js';
 import { actionControl, CheckActionDialog } from './settings/CheckAction.js';
 import { ContainersPanel, containersKey } from './containers/ContainersPanel.js';
 import { DiagnosticsSettings } from './settings/DiagnosticsSettings.js';
@@ -227,6 +227,88 @@ describe('the Machines page in simple mode (VM-3055)', () => {
     expect(dialog.simple).toContain('4 runs are active on this machine: the update waits for them to end.');
     expect(dialog.simple).not.toMatch(NODE);
     expect(dialog.expert).toContain('4 runs are active on this node: the update waits for them to end.');
+  });
+
+  it("the master's texts; commands and the role in them stay (VM-3071)", () => {
+    const Text = ({ children }: { children: string }) => <>{useNodeText()(children)}</>;
+    const both = (text: string) => {
+      const { simple, expert } = texts(<Text>{text}</Text>);
+      expect(expert).toBe(text);
+      return simple;
+    };
+    for (const [text, simple] of [
+      [
+        'The node cannot reach Docker, so container runs cannot start',
+        'The machine cannot reach Docker, so container runs cannot start',
+      ],
+      ['Node agent memory high — 90%', 'Machine agent memory high — 90%'],
+      [
+        'Free disk space on its Resources tab (or `vibem node gc`), or raise the disk budget in the node settings.',
+        'Free disk space on its Resources tab (or `vibem node gc`), or raise the disk budget in the machine settings.',
+      ],
+      ['(Update node, or vibem node update pi)', '(Update machine, or vibem node update pi)'],
+      ['its in-process node agent (VIBEM_ROLE=master+node)', 'its in-process machine agent (VIBEM_ROLE=master+node)'],
+      // The service on the machine, not the machine itself.
+      ['check the machine and the node service.', 'check the machine and the VibeMachine service.'],
+      ['start the node on the machine (vibem-node).', 'start VibeMachine on the machine (vibem-node).'],
+      ['restart the node when no runs are active', 'restart VibeMachine on the machine when no runs are active'],
+      [
+        'Restart the node container (docker restart vibem-node)',
+        'Restart the VibeMachine container (docker restart vibem-node)',
+      ],
+      ['not in a container: the node stops and exits', 'not in a container: VibeMachine stops and exits'],
+    ] as const) {
+      expect(both(text)).toBe(simple);
+    }
+  });
+
+  it("the machine page's problems, warnings and auto-update reason (VM-3071)", () => {
+    const at = new Date().toISOString();
+    const problem = {
+      code: 'agent_memory_high',
+      severity: 'warning',
+      title: 'Node agent memory high — 90%',
+      message: 'Every run on the node is lost; see `vibem node show`.',
+      since: null,
+      fix: null,
+    };
+    const auto_update = {
+      channel: 'stable',
+      current: { version: '0.5.0', commit: null },
+      target: { version: '0.5.1', commit: 'a'.repeat(40), image: 'x' },
+      update_available: false,
+      reason: 'update the node by hand',
+    };
+    const node = {
+      id: 'N1',
+      name: 'pi',
+      status: 'ready',
+      labels: {},
+      taints: [],
+      devices: [],
+      work_windows: [],
+      mounts: [],
+      settings: {},
+      capacity: { max_runs: 1, max_temp_c: 80 },
+      effective_resources: { totals: {}, allocatable: {}, reserve: {}, warnings: ['max exceeds the node total (4)'] },
+      vibem_version: '0.5.0',
+      last_heartbeat: { at, docker_ok: true },
+      problems: [problem],
+      auto_update,
+    } as unknown as Node;
+    const detail = texts(page, (c) => c.setQueryData(NODES_KEYS.detail('N1'), node), '/nodes/N1');
+    expect(detail.simple).toContain('Machine agent memory high — 90%');
+    expect(detail.simple).toContain('Every run on the machine is lost; see `vibem node show`.');
+    expect(detail.simple).toContain('max exceeds the machine total (4)');
+    expect(detail.simple).toContain('update the machine by hand');
+    expect(detail.expert).toContain('Node agent memory high — 90%');
+    expect(detail.expert).toContain('Every run on the node is lost; see `vibem node show`.');
+    expect(detail.expert).toContain('max exceeds the node total (4)');
+    expect(detail.expert).toContain('update the node by hand');
+    // The list's line: its tooltip too.
+    const line = renderBothModes(<MainProblem node={node} />);
+    expect(line.simple).toContain('title="Every run on the machine is lost; see `vibem node show`."');
+    expect(line.expert).toContain('title="Every run on the node is lost; see `vibem node show`."');
   });
 
   it('the cards of its tabs (VM-3057)', () => {
