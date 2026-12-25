@@ -360,7 +360,7 @@ describe('built-in registry kind (task VM-292)', () => {
     setRegistry(db, { kind: 'builtin', url: 'https://vm.example.com:3100', namespace: 'home' } as RegistryInput);
     expect(service(null).locate()).toMatchObject({ registry: 'vm.example.com:3100', namespace: 'home' });
     setRegistry(db, { kind: 'builtin' } as RegistryInput);
-    expect(() => service(null).locate()).toThrow(/URL of its integration/);
+    expect(() => service(null).locate()).toThrow(/enter the address nodes use/);
     const none = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] } });
     expect(none.imageAccess(db.repos.projects.create({ slug: 'p', name: 'P' }))).toEqual({
       access: null,
