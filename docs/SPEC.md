@@ -719,7 +719,9 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   and can be restored to its previous status until `purge_at` (`trash.retention_days`, default 7); then the
   `project_purge` job removes provider repos, node data (`project.purge`, protocol 20), master files, secrets and DB
   rows. A node that is offline or could not remove everything gets the purge again when it reconnects; read-only folders
-  (Go's module cache) are removed too (VM-2456). Archive stays the non-destructive option; the internal project cannot be deleted. Exception (task VM-1423):
+  (Go's module cache) are removed too (VM-2456). Containers VibeMachine did not start stay, also those made by hand
+  from a project image, with the project images and volumes they use; the job log names them as kept, and they are no
+  reason to send the purge again (VM-3089). Archive stays the non-destructive option; the internal project cannot be deleted. Exception (task VM-1423):
   a project records who created it (`created_by`: owner, a controller — `global` or its project — or a run; older
   projects from their `project.created` event, else the owner), and the global controller may trash a project **it
   created itself** that is a **workshop or archived** — throwaway workshops — as a destructive call the owner confirms

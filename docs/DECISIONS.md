@@ -7459,3 +7459,11 @@ container a run starts from an image it built itself looked the same, so the run
 `vibem.container=true`. Such containers from before the update count as unmanaged; the run's own clean-up still takes
 them. When the image is gone, the kind decides. Taking the labels off project images was not an option: the disk clean-up
 and the image list need them.
+
+### 2026-12-27 — A project purge keeps what a hand-made container uses (agent decision, VM-3089)
+
+Deleting a project force-removed every container with its label, also running ones the owner had made from a project
+image. The purge now tells them apart as the prune does (VM-3088) and keeps such a container with the project images and
+volumes it uses, running or stopped: a forced removal would take the image from under a stopped one. They are reported
+as "kept" in the job log, not as errors, because an error sends the purge again at every reconnect of the node. A kept
+image goes with the daily prune once no container uses it; a kept volume stays until the owner removes it.

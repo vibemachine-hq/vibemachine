@@ -1958,9 +1958,10 @@ export class NodeService {
       images?: number;
       volumes?: number;
       dirs?: string[];
+      kept?: string[];
       errors?: string[];
     };
-    const line = `removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`;
+    const line = `removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.kept?.length ? `; kept: ${r.kept.join('; ')}` : ''}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`;
     // Part of the data is still there: the purge stays pending and is sent again (VM-2456).
     if (r.errors?.length) throw new Error(line);
     return line;
