@@ -22,7 +22,8 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, LoadError, Note, Pill, type Tone } from '../../ui/kit.js';
-import { boardKey, duplicateCandidates } from '../board/model.js';
+import { setBoardTasks, type BoardTask } from '../board/boardData.js';
+import { duplicateCandidates, upsert } from '../board/model.js';
 import { AREA, Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { hostOp, httpHref, notHosted, offerOf, ProviderLink, WRAP, type HostOps, type Offer } from './repoHost.js';
 
@@ -121,7 +122,12 @@ export function taskOf(e: ReviewEntry, repo: string, title: string, body: string
 export const taskTitle = (e: ReviewEntry) => oneLine(e.title).slice(0, 200).trim() || `${NOUN[e.kind]} #${e.number}`;
 
 /** The project's tasks an entry already has: linked by the sync, or made of it here. */
-export function tasksOf(e: ReviewEntry, repoId: string, tasks: readonly Task[], links: readonly GitLink[]): Task[] {
+export function tasksOf(
+  e: ReviewEntry,
+  repoId: string,
+  tasks: readonly BoardTask[],
+  links: readonly GitLink[],
+): BoardTask[] {
   const kind = e.kind === 'pr' ? 'pull_request' : 'issue';
   const linked = new Set(
     links.filter((l) => l.repo_id === repoId && l.kind === kind && l.number === e.number).flatMap((l) => l.task_ids),
@@ -139,7 +145,7 @@ export function AllReviews({
   project: Project;
   repos: readonly Repo[];
   ops: HostOps;
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
   links: readonly GitLink[];
 }) {
   const kinds = offeredKinds(ops);
@@ -350,7 +356,7 @@ function Entry({
   repo: Repo;
   entry: ReviewEntry;
   ops: HostOps;
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
 }) {
   const qc = useQueryClient();
   const [making, setMaking] = useState(false);
@@ -445,7 +451,7 @@ export function EntryView({
   onSend: (body: string) => Promise<unknown>;
   project: Pick<Project, 'slug'>;
   /** The tasks this entry already has. */
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
   onMakeTask: () => void;
 }) {
   const [draft, setDraft] = useState('');
@@ -591,7 +597,7 @@ function MakeTaskDialog({
         body: { ...taskOf(entry, repo.name, title, body), ...(again ? { allow_duplicate: true } : {}) },
       }) as Promise<Task>,
     onSuccess: (t) => {
-      qc.setQueryData<Task[]>(boardKey(project.id), (l) => (l ? [...l.filter((x) => x.id !== t.id), t] : l));
+      setBoardTasks(qc, project.id, (l) => upsert(l, t));
       void qc.invalidateQueries({ queryKey: ['tasks'] });
       onClose();
     },

@@ -1,4 +1,5 @@
 // The questions of a task's actions (VM-2826): empty, filled, refused (no right) and error states of each.
+import { boardData, boardKey } from './boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Task } from '@vibem/shared';
 import type { ReactElement } from 'react';
@@ -6,7 +7,6 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/api.js';
-import { boardKey } from './model.js';
 import {
   CancelTaskDialog,
   changeLines,
@@ -36,7 +36,7 @@ const board = [
 ];
 const html = (node: ReactElement, tasks: Task[] | null = board) => {
   const client = new QueryClient();
-  if (tasks) client.setQueryData(boardKey('P1'), tasks);
+  if (tasks) client.setQueryData(boardKey('P1'), boardData(tasks));
   return renderToString(
     <QueryClientProvider client={client}>
       <MemoryRouter>{node}</MemoryRouter>

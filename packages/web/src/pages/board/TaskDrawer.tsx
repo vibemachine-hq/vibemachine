@@ -7,6 +7,8 @@
  * VM-1017: the left edge resizes the panel on desktop (width remembered per browser) and "Open in a separate window"
  * opens the standalone task page `/projects/<slug>/tasks/<KEY>` (`TaskPage.tsx`) with the same content.
  */
+import { useWithLinked } from './useBoard.js';
+import { newestTask, setBoardTasks, type BoardTask, wholeTask } from './boardData.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   describeGpuRequest,
@@ -93,7 +95,6 @@ import {
   assumptionState,
   barActions,
   assumptionText,
-  boardKey,
   byPriority,
   drawerActions,
   drawerExtras,
@@ -244,8 +245,8 @@ export function TaskDrawer({
   /** Key or id from the URL. */
   taskRef: string;
   /** The task from the board list, shown at once while the fresh copy loads. */
-  listed: Task | undefined;
-  all: Task[];
+  listed: BoardTask | undefined;
+  all: readonly BoardTask[];
   milestones: MilestoneView[];
   onClose: () => void;
   onOpen: (key: string) => void;
@@ -258,14 +259,14 @@ export function TaskDrawer({
   const q = useQuery({
     queryKey: taskKey(taskRef),
     queryFn: () => api.ops.getTask({ params: { id: taskRef } }) as Promise<Task>,
-    placeholderData: listed,
+    placeholderData: wholeTask(listed),
     enabled: !gone,
   });
   const deleted = gone || isNotFound(q.error);
   // The last copy seen for this ref names what was deleted.
   const seen = useRef<Task | undefined>(undefined);
   // The board list may be fresher (a move just landed): show whichever version is newer.
-  const fresh = q.data && listed && listed.version > q.data.version ? listed : (q.data ?? listed);
+  const fresh = newestTask(q.data, listed);
   if (fresh && (fresh.key === taskRef || fresh.id === taskRef)) seen.current = fresh;
   const task = deleted ? undefined : fresh;
   useEffect(() => {
@@ -624,7 +625,7 @@ function PreGateField({
 }: {
   gate: NonNullable<Task['pre_gate']>;
   /** The hold task when the board has it. */
-  hold: Task | undefined;
+  hold: BoardTask | undefined;
   onOpen: (key: string) => void;
 }) {
   const line = preGateLine(gate).replace(/^pre-merge gate: /, '');
@@ -706,7 +707,7 @@ function Section({
 export function DrawerBody({
   task,
   project,
-  all,
+  all: loaded,
   milestones,
   onOpen,
   onClose,
@@ -714,7 +715,7 @@ export function DrawerBody({
 }: {
   task: Task;
   project: Project;
-  all: Task[];
+  all: readonly BoardTask[];
   milestones: MilestoneView[];
   onOpen: (key: string) => void;
   onClose: () => void;
@@ -722,6 +723,7 @@ export function DrawerBody({
   bar?: boolean;
 }) {
   const projects = useProjectMap();
+  const all = useWithLinked(task, loaded);
   const byId = new Map(all.map((t) => [t.id, t]));
   const ms = milestones.find((m) => m.id === task.milestone_id);
   const parent = task.parent_id ? byId.get(task.parent_id) : undefined;
@@ -1171,7 +1173,7 @@ function DuplicateLinks({
   onOpen,
 }: {
   label: string;
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
   onOpen: (key: string) => void;
 }) {
   return (
@@ -1199,7 +1201,15 @@ function TaskLink({ t, onOpen }: { t: Pick<Task, 'key' | 'title' | 'status'>; on
 }
 
 /** A dependency: from the board list, else fetched (dependencies may live in another project). */
-function DependencyRow({ id, local, onOpen }: { id: string; local: Task | undefined; onOpen: (key: string) => void }) {
+function DependencyRow({
+  id,
+  local,
+  onOpen,
+}: {
+  id: string;
+  local: BoardTask | undefined;
+  onOpen: (key: string) => void;
+}) {
   const q = useQuery({
     queryKey: taskKey(id),
     queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
@@ -1230,7 +1240,7 @@ function OtherTaskLink({ t }: { t: Pick<Task, 'key' | 'title' | 'status' | 'proj
 }
 
 /** What a waiting task waits for: a request, often in another project (VM-2827), or an inbox item (`wait-owner`). */
-function WaitingOn({ id, local, onOpen }: { id: string; local: Task | undefined; onOpen: (key: string) => void }) {
+function WaitingOn({ id, local, onOpen }: { id: string; local: BoardTask | undefined; onOpen: (key: string) => void }) {
   const q = useQuery({
     queryKey: taskKey(id),
     queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
@@ -1472,7 +1482,7 @@ function RunProfileField({ task, lane }: { task: Task; lane: LaneView | undefine
     )) as Task;
     client.setQueryData(taskKey(t.key), t);
     client.setQueryData(taskKey(t.id), t);
-    client.setQueryData<Task[]>(boardKey(t.project_id), (l) => upsert(l, t));
+    setBoardTasks(client, t.project_id, (l) => upsert(l, t));
     void client.invalidateQueries({ queryKey: ['tasks'] });
   };
   return (
@@ -1550,7 +1560,7 @@ function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => voi
     onSuccess: (t) => {
       client.setQueryData(taskKey(t.key), t);
       client.setQueryData(taskKey(t.id), t);
-      client.setQueryData<Task[]>(boardKey(t.project_id), (l) => upsert(l, t));
+      setBoardTasks(client, t.project_id, (l) => upsert(l, t));
       void client.invalidateQueries({ queryKey: ['tasks'] });
       onClose();
     },
@@ -1615,7 +1625,7 @@ function useTaskAct(task: Task): {
     onSuccess: (t) => {
       client.setQueryData(taskKey(t.key), t);
       client.setQueryData(taskKey(t.id), t);
-      client.setQueryData<Task[]>(boardKey(t.project_id), (l) => upsert(l, t));
+      setBoardTasks(client, t.project_id, (l) => upsert(l, t));
       void client.invalidateQueries({ queryKey: ['tasks'] });
       void client.invalidateQueries({ queryKey: ['inbox'] });
     },
@@ -1816,7 +1826,7 @@ export function NotePrompt({
   onCancel,
   onConfirm,
 }: {
-  task: Task;
+  task: Pick<Task, 'key'>;
   action: TaskAction;
   /** The action is on its way to the master. */
   busy?: boolean;
@@ -1862,7 +1872,7 @@ function DeleteTaskDialog({ task, onClose, onDeleted }: { task: Task; onClose: (
   const del = useMutation({
     mutationFn: () => api.ops.deleteTask({ params: { id: task.id } }, { ifVersion: task.version }),
     onSuccess: () => {
-      client.setQueryData<Task[]>(boardKey(task.project_id), (l) => (l ?? []).filter((t) => t.id !== task.id));
+      setBoardTasks(client, task.project_id, (l) => l.filter((t) => t.id !== task.id));
       void client.invalidateQueries({ queryKey: ['tasks'] });
       onClose();
       onDeleted();

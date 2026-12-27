@@ -3,6 +3,7 @@
  * Resume and Run now ▾ (auto, dev, test, merge, research, design; Start a run… — VM-956), then the tabs of SPEC §14. Each tab's screen arrives with its own
  * task (Board: task 63, Milestones: task 64); until then the tab says what will be there.
  */
+import { boardQuery } from './board/boardData.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ControllerPendingList, Project, Run } from '@vibem/shared';
 import { TEXT_LIMITS } from '@vibem/shared';
@@ -28,14 +29,7 @@ import {
 } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
-import {
-  BOARD_VIEW_LABELS,
-  useBoardViews,
-  BoardPage,
-  type BoardTabView,
-  useBoardTasks,
-  useMilestones,
-} from './board/BoardPage.js';
+import { BOARD_VIEW_LABELS, useBoardViews, BoardPage, type BoardTabView, useMilestones } from './board/BoardPage.js';
 import { TaskPage } from './board/TaskPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
@@ -217,7 +211,7 @@ const CLOSED_TASK = new Set(['done', 'cancelled']);
  * first open one by order). Queries share the keys of the pages that show the same data.
  */
 export function useProjectStats(project: Project) {
-  const tasks = useBoardTasks(project.id);
+  const tasks = useQuery(boardQuery(project.id));
   const milestones = useMilestones(project.id);
   const live = useQuery({
     queryKey: ['runs', 'live', project.id],
@@ -234,7 +228,7 @@ export function useProjectStats(project: Project) {
   const current = [...(milestones.data ?? [])].sort((a, b) => a.order - b.order).find((m) => m.status === 'open');
   return {
     openInbox: inbox.data ? (inbox.data[project.id] ?? 0) : null,
-    openTasks: tasks.data ? tasks.data.filter((t) => !CLOSED_TASK.has(t.status)).length : null,
+    openTasks: tasks.data ? tasks.data.tasks.filter((t) => !CLOSED_TASK.has(t.status)).length : null,
     liveRuns: live.data ? live.data.length : null,
     milestone: current ? `${current.key} ${current.title}` : null,
   };

@@ -6,6 +6,7 @@
  * the colour, tell them apart; a node on both is dashed orange). Each node links to the Board's task drawer. A milestone
  * select narrows it, "Show done" adds finished tasks. Wider than the page: scrolls sideways (phones).
  */
+import type { BoardTask } from '../board/boardData.js';
 import type { MilestoneView, Project, Task } from '@vibem/shared';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
@@ -25,7 +26,7 @@ export function MilestoneGraph({
   milestones,
 }: {
   project: Project;
-  tasks: readonly Task[] | undefined;
+  tasks: readonly BoardTask[] | undefined;
   milestones: readonly MilestoneView[];
 }) {
   const [milestoneId, setMilestoneId] = useState('');
@@ -39,7 +40,8 @@ export function MilestoneGraph({
   const width = PAD * 2 + g.layers * W + Math.max(0, g.layers - 1) * GX;
   const height = PAD * 2 + g.rows * H + Math.max(0, g.rows - 1) * GY;
   const blocked = g.nodes.filter((n) => n.blocked).length;
-  const href = (t: Task) => `/projects/${encodeURIComponent(project.slug)}/board?task=${encodeURIComponent(t.key)}`;
+  const href = (t: BoardTask) =>
+    `/projects/${encodeURIComponent(project.slug)}/board?task=${encodeURIComponent(t.key)}`;
 
   return (
     <section aria-label="Dependency graph" className="flex min-w-0 flex-col gap-3">

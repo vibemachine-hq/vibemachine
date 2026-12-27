@@ -1,4 +1,5 @@
 // Task board screen (task 63): Kanban and list views, filters in the URL, the task drawer and the create / edit dialog.
+import { boardData, boardKey } from './boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { InboxItem, MilestoneView, Project, Run, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
@@ -10,7 +11,7 @@ import { PROJECTS_KEY } from '../../ui/projects.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage, FilterChips, FiltersPanel, modeNowhereIndex, movedText } from './BoardPage.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
-import { activeFilters, boardKey, NO_FILTER, parseFilter, taskKey } from './model.js';
+import { activeFilters, NO_FILTER, parseFilter, taskKey } from './model.js';
 import {
   clampDrawerWidth,
   DRAWER_DEFAULT_WIDTH,
@@ -118,7 +119,7 @@ const milestone = {
 
 function client(extra?: (c: QueryClient) => void): QueryClient {
   const c = new QueryClient();
-  c.setQueryData(boardKey(P), tasks);
+  c.setQueryData(boardKey(P), boardData(tasks));
   c.setQueryData(milestonesKey(P), [milestone]);
   c.setQueryData(PROJECTS_KEY, [project, { id: '01JOTHER000000000000000001', slug: 'payments', name: 'Payments' }]);
   extra?.(c);
@@ -132,6 +133,61 @@ function render(path: string, c = client(), node: ReactNode = <BoardPage project
     </QueryClientProvider>,
   );
 }
+
+/** The rendered text without React's comment marks. */
+const text = (html: string) => html.replaceAll('<!-- -->', '');
+
+describe('a board without its older closed tasks (VM-3078)', () => {
+  const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  const recent = task(20, { status: 'done', done_at: now, title: 'Fresh one' });
+  // Loaded because an open task depends on it, though it closed long before the first load's window.
+  const dependency = task(21, { status: 'done', done_at: old, updated_at: old, title: 'Old dependency' });
+  const part = (over = {}) =>
+    client((c) =>
+      c.setQueryData(boardKey(P), {
+        ...boardData([task(1), task(7, { status: 'cancelled' }), recent, dependency]),
+        complete: false,
+        older: { done: 2853, cancelled: 190 },
+        closedSince: now,
+        ...over,
+      }),
+    );
+
+  it('Kanban counts them, shows the newest and offers all', () => {
+    const html = text(render('/projects/shop/board', part()));
+    expect(html).toContain('2856 tasks');
+    expect(html).toContain('Newest done · 1 of 2855');
+    expect(html).toContain('Show all 2855');
+    expect(html).toContain('Fresh one');
+    expect(html).not.toContain('Old dependency');
+    expect(html).not.toContain('Loading older tasks');
+  });
+
+  it('the list ends with a button for the older ones', () => {
+    const html = text(render('/projects/shop/board?view=list', part()));
+    expect(html).toContain('2856 tasks');
+    expect(html).toContain('Show 2854 older closed tasks');
+    expect(html).not.toContain('Old dependency');
+  });
+
+  it('a filter or a search says the older tasks are loading, never that nothing matches', () => {
+    for (const q of ['label=none-yet', 'q=nothing-here', 'cancelled=1&view=list&label=x']) {
+      const html = text(render(`/projects/shop/board?view=list&${q}`, part()));
+      expect(html).toMatch(/Loading older tasks…|Searching all tasks…/);
+      expect(html).not.toContain('No task matches');
+    }
+    // Blocked and waiting tasks are all open: nothing to wait for.
+    expect(text(render('/projects/shop/board?view=list&stuck=1', part()))).toContain('No task matches');
+  });
+
+  it('a long list renders in steps', () => {
+    const many = Array.from({ length: 450 }, (_, i) => task(100 + i));
+    const c = client((q) => q.setQueryData(boardKey(P), boardData(many)));
+    const html = text(render('/projects/shop/board?view=list', c));
+    expect(html).toContain('450 tasks');
+    expect(html).toContain('Show 200 more of 250');
+  });
+});
 
 describe('task board (task 63)', () => {
   it('Kanban: toolbar, the four default columns with counts, cards with key, priority, source, flags', () => {
@@ -313,7 +369,9 @@ describe('task board (task 63)', () => {
         done_at: new Date(Date.now() - 3_600_000 - (11 - i) * 86_400_000).toISOString(),
       }),
     );
-    const c = client((q) => q.setQueryData(boardKey(P), [...tasks.filter((t) => t.status !== 'done'), ...many]));
+    const c = client((q) =>
+      q.setQueryData(boardKey(P), boardData([...tasks.filter((t) => t.status !== 'done'), ...many])),
+    );
     const html = render('/projects/shop/board', c);
     expect(html).toContain('aria-label="Done (12)"');
     expect(html).toContain('Done in the last 7 days · 7 of 12');
@@ -326,10 +384,10 @@ describe('task board (task 63)', () => {
 
   it('review column carries verified cards with a badge', () => {
     const c = client((q) =>
-      q.setQueryData(boardKey(P), [
-        ...tasks,
-        task(8, { title: 'Owner checked', status: 'verified', owner_review: true }),
-      ]),
+      q.setQueryData(
+        boardKey(P),
+        boardData([...tasks, task(8, { title: 'Owner checked', status: 'verified', owner_review: true })]),
+      ),
     );
     const html = render('/projects/shop/board', c);
     const review = html.slice(html.indexOf('data-column="review"'), html.indexOf('data-column="done"'));
@@ -356,7 +414,7 @@ describe('task board (task 63)', () => {
 
   it('empty project and loading states', () => {
     const empty = new QueryClient();
-    empty.setQueryData(boardKey(P), []);
+    empty.setQueryData(boardKey(P), boardData([]));
     // No task (VM-2742): the view switch and the message with the one + Task; no search, filters or count.
     for (const path of ['/projects/shop/board', '/projects/shop/board?view=list']) {
       const html = render(path, empty);
@@ -460,7 +518,7 @@ describe('task board (task 63)', () => {
     const html = render(
       '/projects/shop/board?task=SH-3',
       client((c) => {
-        c.setQueryData(boardKey(P), [...tasks.filter((t) => t.key !== 'SH-3'), t3]);
+        c.setQueryData(boardKey(P), boardData([...tasks.filter((t) => t.key !== 'SH-3'), t3]));
         c.setQueryData(taskKey('SH-3'), t3);
         c.setQueryData(gitLinksKey(P, t3.id), [
           { id: 'L1', kind: 'pull_request', number: 12, url, title: 'SH-3: Task 3', state: 'open', task_ids: [t3.id] },
@@ -544,11 +602,14 @@ describe('ready tasks of a mode no node runs (VM-770)', () => {
 
   it('a ready card of such a type warns with a link to the nodes; other statuses and types do not', () => {
     const c = client((q) => {
-      q.setQueryData(boardKey(P), [
-        task(10, { title: 'Draw the checkout', type: 'design' }),
-        task(11, { title: 'Draw the cart', type: 'design', status: 'backlog' }),
-        task(12, { title: 'Plain feature' }),
-      ]);
+      q.setQueryData(
+        boardKey(P),
+        boardData([
+          task(10, { title: 'Draw the checkout', type: 'design' }),
+          task(11, { title: 'Draw the cart', type: 'design', status: 'backlog' }),
+          task(12, { title: 'Plain feature' }),
+        ]),
+      );
       q.setQueryData(SCHEDULER_KEY, status(['design']));
     });
     const html = render('/projects/shop/board', c);

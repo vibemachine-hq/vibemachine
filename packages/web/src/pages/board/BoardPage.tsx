@@ -123,7 +123,6 @@ import {
   allLabels,
   allCycles,
   boardColumns,
-  boardKey,
   clearedFilters,
   columnOfStatus,
   cardMeta,
@@ -134,8 +133,8 @@ import {
   doneSince,
   dropFor,
   isFiltered,
-  loadBoard,
   matchesFilter,
+  needsOlder,
   moveTargets,
   landingIndex,
   actOnTask,
@@ -169,6 +168,8 @@ import {
   type OwnerWait,
   type Zone,
 } from './model.js';
+import { boardKey, closedAt, inFirstLoad, setBoardTasks, type BoardData, type BoardTask } from './boardData.js';
+import { useBoardTasks, useTaskSearch } from './useBoard.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { plainTerm } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
@@ -209,10 +210,6 @@ export function useBoardViews(current?: BoardTabView): readonly BoardTabView[] {
   return boardViews(useSimple(), current);
 }
 
-export function useBoardTasks(projectId: string) {
-  return useQuery({ queryKey: boardKey(projectId), queryFn: ({ signal }) => loadBoard(projectId, undefined, signal) });
-}
-
 export function useMilestones(projectId: string) {
   return useQuery(milestonesQuery(projectId));
 }
@@ -237,7 +234,7 @@ const HeldBy = createContext<ReadonlyMap<string, number>>(new Map());
 const OwnerWaits = createContext<ReadonlyMap<string, OwnerWait>>(new Map());
 
 /** The project's open inbox items (live events refresh `['inbox', …]`): which waiting tasks wait for the owner. */
-function useOwnerWaits(projectId: string, tasks: readonly Task[]): ReadonlyMap<string, OwnerWait> {
+function useOwnerWaits(projectId: string, tasks: readonly BoardTask[]): ReadonlyMap<string, OwnerWait> {
   const waiting = tasks.some((t) => t.status === 'waiting' && t.waiting_on);
   const q = useQuery({
     queryKey: ['inbox', 'board-waits', projectId],
@@ -262,18 +259,27 @@ export function useMoveTask(projectId: string) {
   const client = useQueryClient();
   return useMutation({
     /** `action`: the one the owner confirmed, whatever the task's status is by now; else the one that leads to `to`. */
-    mutationFn: ({ task, to, note, action }: { task: Task; to: TaskStatus; note?: string; action?: TaskAction }) =>
-      action ? actOnTask(task, action, note) : moveTask(task, to, note),
+    mutationFn: ({
+      task,
+      to,
+      note,
+      action,
+    }: {
+      task: BoardTask;
+      to: TaskStatus;
+      note?: string;
+      action?: TaskAction;
+    }) => (action ? actOnTask(task, action, note) : moveTask(task, to, note)),
     onMutate: async ({ task, to }) => {
       await client.cancelQueries({ queryKey: boardKey(projectId) });
-      const before = client.getQueryData<Task[]>(boardKey(projectId));
-      client.setQueryData<Task[]>(boardKey(projectId), (l) => upsert(l, { ...task, status: to }));
+      const before = client.getQueryData<BoardData>(boardKey(projectId));
+      setBoardTasks(client, projectId, (l) => upsert(l, { ...task, status: to }));
       return { before };
     },
     onError: (_e, _v, ctx) => {
       if (ctx?.before) client.setQueryData(boardKey(projectId), ctx.before);
     },
-    onSuccess: (t) => client.setQueryData<Task[]>(boardKey(projectId), (l) => upsert(l, t)),
+    onSuccess: (t) => setBoardTasks(client, projectId, (l) => upsert(l, t)),
     onSettled: () => void client.invalidateQueries({ queryKey: ['tasks'] }),
   });
 }
@@ -321,7 +327,7 @@ export function BoardPage({
   const filter = parseFilter(params);
   const openKey = params.get('task');
   const [form, setForm] = useState<{ task: Task | null } | null>(null);
-  const [pending, setPending] = useState<{ task: Task; to: TaskStatus; label: string; action: TaskAction } | null>(
+  const [pending, setPending] = useState<{ task: BoardTask; to: TaskStatus; label: string; action: TaskAction } | null>(
     null,
   );
   // A finished move, for screen readers (VM-2057): 'SHO-2 moved to In progress' in a polite live region; refusals and
@@ -333,14 +339,22 @@ export function BoardPage({
     return () => clearTimeout(t);
   }, [moved]);
   // Start run from a card's ⋮ menu (task VM-499): the confirm dialog, then a note with the new run's link.
-  const [startFor, setStartFor] = useState<Task | null>(null);
+  const [startFor, setStartFor] = useState<BoardTask | null>(null);
   const [started, setStarted] = useState<Run | null>(null);
   useEffect(() => {
     if (!started) return;
     const t = setTimeout(() => setStarted(null), 10_000);
     return () => clearTimeout(t);
   }, [started]);
-  const tasks = useBoardTasks(project.id);
+  // The first load has the open tasks and the newest closed ones; what else is on the screen may need the older ones too.
+  const [olderAsked, setOlderAsked] = useState(false);
+  const [listOlder, setListOlder] = useState(false);
+  const filtered = needsOlder(filter);
+  const askOlder = () => setOlderAsked(true);
+  const tasks = useBoardTasks(project.id, {
+    older: olderAsked || listOlder || filtered || form !== null || view === 'lanes',
+  });
+  const search = useTaskSearch(project.id, filter.q);
   const milestones = useMilestones(project.id);
   const move = useMoveTask(project.id);
   // The move of the note dialog (`pending`): its error shows there, and the dialog closes once it went through (VM-2721).
@@ -370,10 +384,22 @@ export function BoardPage({
     // `set` is recreated every render; the effect only reacts to the flag.
   }, [wantsNew]);
   const all = tasks.data ?? [];
-  const shown = all.filter((t) => matchesFilter(t, filter));
+  const board = tasks.board;
+  const older = board?.older ?? { done: 0, cancelled: 0 };
+  const notLoaded = older.done + (filter.showCancelled ? older.cancelled : 0);
+  const matching = all.filter((t) => matchesFilter(t, filter, search.ids));
+  // Older closed tasks another view asked for do not join the list by themselves.
+  const cut = view === 'list' && !filtered && !listOlder ? (board?.closedSince ?? null) : null;
+  const shown = matching.filter((t) => inFirstLoad(t, cut));
+  // Something on the screen waits for older tasks: what is there may not be all of it.
+  const partial = tasks.loadingOlder || search.pending;
   // Nothing to search, filter or count yet (VM-2742): the view switch and the message with its + Task are enough. A
   // filter a link brought keeps the toolbar, so it can be cleared.
-  const bare = tasks.data?.length === 0 && !filter.q && activeFilters(filter, new Map()).length === 0;
+  const bare =
+    all.length + older.done + older.cancelled === 0 &&
+    tasks.data !== undefined &&
+    !filter.q &&
+    activeFilters(filter, new Map()).length === 0;
   const onNew = trashed ? null : () => setForm({ task: null });
   const open = openKey ? all.find((t) => t.key === openKey || t.id === openKey) : undefined;
   const ms = [...(milestones.data ?? [])].sort((a, b) => a.order - b.order);
@@ -399,7 +425,7 @@ export function BoardPage({
   const scheduler = useSchedulerStatus();
   const nowhere = modeNowhereIndex(scheduler.data, project.id);
   const heldBy = useMemo(() => heldByIndex(tasks.data ?? []), [tasks.data]);
-  const drop = (task: Task, zone: Zone) => {
+  const drop = (task: BoardTask, zone: Zone) => {
     const m = dropFor(task, zone);
     if (m === null) return;
     if (!m.ok) {
@@ -435,7 +461,7 @@ export function BoardPage({
   // Phones in landscape (VM-1634): the phone's toolbar rules, the columns side by side.
   const landscape = useMediaQuery(LANDSCAPE_QUERY);
   const short = isPhone || landscape;
-  const startRun = { project, held: heldIndex(runs.data), start: (t: Task) => setStartFor(t) };
+  const startRun = { project, held: heldIndex(runs.data), start: (t: BoardTask) => setStartFor(t) };
   const liveRuns = liveRunIndex(runs.data ?? [], runNames.node, runNames.nodeDown);
 
   return (
@@ -470,13 +496,14 @@ export function BoardPage({
                           labels={allLabels(all)}
                           cycles={allCycles(all)}
                           known={tasks.data !== undefined}
-                          count={shown.length}
-                          total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
+                          count={matching.length + (isFiltered(filter) ? 0 : notLoaded)}
+                          total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length + notLoaded}
                           stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
                           prefs={prefs}
                           setPrefs={setPrefs}
                           onNew={onNew}
                           bare={bare}
+                          onFilters={askOlder}
                         />
                         {view === 'lanes' ? (
                           // Board › Lanes has its lane controls on top (VM-1442), then the filter chips.
@@ -527,6 +554,17 @@ export function BoardPage({
                         </p>
                         {started ? <StartedNote project={project} run={started} /> : null}
                         <QueryRefreshError what="the tasks" q={tasks} />
+                        {tasks.olderError || search.error ? (
+                          <LoadError
+                            what={tasks.olderError ? 'the older tasks' : 'the search results'}
+                            error={tasks.olderError ?? search.error}
+                            onRetry={tasks.olderError ? tasks.retryOlder : search.retry}
+                          />
+                        ) : partial ? (
+                          <p role="status" className="text-[12px] text-tx3" data-testid="board-older">
+                            {search.pending ? 'Searching all tasks…' : 'Loading older tasks…'}
+                          </p>
+                        ) : null}
                         {tasks.error && !tasks.data ? (
                           <LoadError
                             what="the tasks"
@@ -540,11 +578,11 @@ export function BoardPage({
                           ) : (
                             <BoardSkeleton />
                           )
-                        ) : all.length === 0 && view !== 'list' ? (
+                        ) : all.length + notLoaded === 0 && view !== 'list' ? (
                           <NoTasksYet onNew={onNew} inMessage={bare} />
                         ) : view === 'lanes' ? (
                           <>
-                            {shown.length === 0 ? (
+                            {shown.length === 0 && partial ? null : shown.length === 0 ? (
                               <EmptyState title="No task matches">Try other filters.</EmptyState>
                             ) : (
                               <SwimlaneBoard
@@ -594,6 +632,10 @@ export function BoardPage({
                             projectName={projectName}
                             onOpen={(t) => set('task', t.key)}
                             onDrop={drop}
+                            // Filtered, or once every older task is there, the time window alone decides.
+                            older={isFiltered(filter) ? { done: 0, cancelled: 0 } : older}
+                            closedSince={filtered ? null : (board?.closedSince ?? null)}
+                            onOlder={askOlder}
                           />
                         ) : (
                           <TaskList
@@ -605,8 +647,15 @@ export function BoardPage({
                             msKey={msKey}
                             projectName={projectName}
                             onOpen={(t) => set('task', t.key)}
+                            older={
+                              isFiltered(filter) || filtered || listOlder
+                                ? 0
+                                : matching.length - shown.length + notLoaded
+                            }
+                            onOlder={() => setListOlder(true)}
+                            onSelecting={askOlder}
                             empty={
-                              all.length ? (
+                              partial ? null : all.length + notLoaded ? (
                                 <EmptyState title="No task matches">Try other filters.</EmptyState>
                               ) : (
                                 <NoTasksYet onNew={onNew} inMessage={bare} />
@@ -700,6 +749,7 @@ function Toolbar({
   prefs,
   setPrefs,
   onNew,
+  onFilters,
 }: {
   view: BoardView;
   filter: BoardFilter;
@@ -725,6 +775,8 @@ function Toolbar({
   viewExtra?: ReactNode;
   /** A board without tasks (VM-2742): only the view switch. */
   bare: boolean;
+  /** The Filters open: their labels and cycles come from every task, also the older ones. */
+  onFilters: () => void;
 }) {
   // No number before the tasks loaded (VM-2087): the list below says Loading… or why it failed.
   const countText = !known ? '' : count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
@@ -768,6 +820,7 @@ function Toolbar({
               labels={labels}
               cycles={cycles}
               stuck={stuck}
+              onOpen={onFilters}
               extra={
                 <>
                   {lanes ? <div className="flex min-w-0 flex-col gap-2 empty:hidden">{lanes}</div> : null}
@@ -829,6 +882,7 @@ function Toolbar({
             labels={labels}
             cycles={cycles}
             stuck={stuck}
+            onOpen={onFilters}
           />
           <span className="text-[12px] whitespace-nowrap text-tx3 max-xl:sr-only">{countText}</span>
           <span className="grow max-[900px]:hidden" />
@@ -860,6 +914,7 @@ function FiltersButton({
   cycles = [],
   stuck,
   extra,
+  onOpen,
 }: {
   filter: BoardFilter;
   set: (key: string, value: string | null) => void;
@@ -871,6 +926,7 @@ function FiltersButton({
   stuck: number;
   /** More of the board in the sheet on phones: the lanes strip and the column set (VM-1628). */
   extra?: ReactNode;
+  onOpen: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const isPhone = useMediaQuery(PHONE_QUERY);
@@ -886,7 +942,10 @@ function FiltersButton({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="board-filters"
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (!open) onOpen();
+          setOpen(!open);
+        }}
         title="Filters"
         className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 max-[900px]:min-w-8 max-[900px]:justify-center max-[900px]:px-2 max-md:h-11 max-md:min-w-11 ${
           active ? 'border-ac text-tx' : 'border-bd text-tx2'
@@ -1381,15 +1440,23 @@ function Kanban({
   projectName,
   onOpen,
   onDrop,
+  older,
+  closedSince,
+  onOlder,
 }: {
-  tasks: Task[];
+  tasks: BoardTask[];
   filter: BoardFilter;
   prefs: BoardPrefs;
   setPrefs: (change: Partial<BoardPrefs>) => void;
   msKey: Map<string, string>;
   projectName: (id: string) => string | undefined;
-  onOpen: (t: Task) => void;
-  onDrop: (t: Task, zone: Zone) => void;
+  onOpen: (t: BoardTask) => void;
+  onDrop: (t: BoardTask, zone: Zone) => void;
+  /** Closed tasks not loaded yet: counted, and asked for with `onOlder`. */
+  older: { done: number; cancelled: number };
+  /** Older closed tasks were left out of the first load: Done starts there when that is later than its days. */
+  closedSince: string | null;
+  onOlder: () => void;
 }) {
   const isPhone = useMediaQuery(PHONE_QUERY);
   const landscape = useMediaQuery(LANDSCAPE_QUERY);
@@ -1397,13 +1464,20 @@ function Kanban({
   const [showAllDone, setShowAllDone] = useState(false);
   const waits = useContext(OwnerWaits);
   // Done keeps the last seven days (VM-1441: 1,263 cards on a real project); "Show all" lifts it.
-  const [since] = useState(() => doneSince(Date.now()));
+  const [week] = useState(() => doneSince(Date.now()));
+  const newestOnly = closedSince !== null && closedSince > week;
+  const since = newestOnly ? closedSince : week;
   // Phones (VM-1628): one column of groups, Done folded to its header, then its latest 20, then all.
-  const [phoneDone, setPhoneDone] = useState<PhoneDone>('folded');
+  const [phoneDone, setPhoneDoneState] = useState<PhoneDone>('folded');
+  const setPhoneDone = (d: PhoneDone) => {
+    setPhoneDoneState(d);
+    if (d === 'all') onOlder();
+  };
   const all = columnViews(tasks, columns, {
     showAllDone: isPhone || showAllDone,
     since,
     ownerWait: (t) => waits.has(t.id),
+    older,
   });
   const views = isPhone
     ? phoneGroups(all).map((v) =>
@@ -1422,15 +1496,15 @@ function Kanban({
   const tabs = useMarkedTabInView(marked);
   const zones = new Map(zonesOf(columns).map((z) => [z.id, z]));
   // Phones (VM-1629): the card's ⋮ and a long press released on the spot open its Move/Run sheet.
-  const [menuFor, setMenuFor] = useState<Task | null>(null);
-  const dnd = usePointerDrag<Task>(
+  const [menuFor, setMenuFor] = useState<BoardTask | null>(null);
+  const dnd = usePointerDrag<BoardTask>(
     (t, hit) => {
       const z = zones.get(hit.zone);
       if (z) onDrop(t, z);
     },
     isPhone || landscape ? setMenuFor : undefined,
   );
-  const move = (t: Task, to: TaskStatus) => {
+  const move = (t: BoardTask, to: TaskStatus) => {
     keepFocus(t.id);
     onDrop(t, { id: to, label: STATUS_LABEL[to], statuses: [to], target: to });
   };
@@ -1460,7 +1534,7 @@ function Kanban({
     if (lost && el) el.focus();
   });
   const keepFocus = (id: string) => (refocus.current = { id, until: Date.now() + 3000 });
-  const keyMove = (t: Task, e: KeyboardEvent) => {
+  const keyMove = (t: BoardTask, e: KeyboardEvent) => {
     const dir = ARROW_DIR[e.key];
     if (!e.altKey || !dir) return false;
     e.preventDefault();
@@ -1542,7 +1616,11 @@ function Kanban({
             hit={dnd.drag?.hit ?? null}
             placeholderHeight={Math.min(dnd.drag?.height ?? 40, 96)}
             showAllDone={showAllDone}
-            setShowAllDone={setShowAllDone}
+            setShowAllDone={(on) => {
+              setShowAllDone(on);
+              if (on) onOlder();
+            }}
+            newestOnly={newestOnly}
             renderCard={(t, dim) => (
               <TaskCard
                 task={t}
@@ -1679,6 +1757,7 @@ function Column({
   placeholderHeight,
   showAllDone,
   setShowAllDone,
+  newestOnly,
   renderCard,
   phoneDone = null,
   setPhoneDone,
@@ -1689,15 +1768,18 @@ function Column({
   setPhoneDone?: (d: PhoneDone) => void;
   collapsed: boolean;
   onToggle: () => void;
-  dragging: Task | null;
+  dragging: BoardTask | null;
   hit: DropHit | null;
   placeholderHeight: number;
   showAllDone: boolean;
   setShowAllDone: (v: boolean) => void;
-  renderCard: (t: Task, dim: boolean) => ReactNode;
+  /** Done shows the newest ones only, less than its days. */
+  newestOnly: boolean;
+  renderCard: (t: BoardTask, dim: boolean) => ReactNode;
 }) {
   const { column, count } = view;
   const simple = useSimple();
+  const rows = useRowLimit(view.tasks);
   const zonesHere = column.backlog ? [column, column.backlog] : [column];
   const over = zonesHere.some((z) => hit?.zone === z.id && dragging && dropFor(dragging, z)?.ok);
   const dot = (
@@ -1776,7 +1858,7 @@ function Column({
         {phoneDone === 'folded' ? null : (
           <DropZone
             zone={column}
-            tasks={view.tasks}
+            tasks={rows.shown}
             dragging={dragging}
             hit={hit}
             placeholderHeight={placeholderHeight}
@@ -1784,6 +1866,7 @@ function Column({
             renderCard={(t) => renderCard(t, false)}
           />
         )}
+        {phoneDone === 'folded' ? null : <MoreRows {...rows} />}
         {phoneDone === 'latest' && count > PHONE_DONE_FIRST ? (
           <button
             type="button"
@@ -1846,7 +1929,7 @@ function Column({
             <span>
               {showAllDone
                 ? `All ${count} done`
-                : `Done in the last ${DONE_DAYS} days · ${count - view.hidden} of ${count}`}
+                : `${newestOnly ? 'Newest done' : `Done in the last ${DONE_DAYS} days`} · ${count - view.hidden} of ${count}`}
             </span>
             <span aria-hidden="true">·</span>
             <button
@@ -1854,7 +1937,7 @@ function Column({
               onClick={() => setShowAllDone(!showAllDone)}
               className="h-8 shrink-0 rounded-md text-blue hover:underline"
             >
-              {showAllDone ? `Show the last ${DONE_DAYS} days` : `Show all ${count}`}
+              {showAllDone ? (newestOnly ? 'Show the newest' : `Show the last ${DONE_DAYS} days`) : `Show all ${count}`}
             </button>
           </p>
         ) : null}
@@ -1873,12 +1956,12 @@ function DropZone({
   renderCard,
 }: {
   zone: Zone;
-  tasks: Task[];
-  dragging: Task | null;
+  tasks: BoardTask[];
+  dragging: BoardTask | null;
   hit: DropHit | null;
   placeholderHeight: number;
   empty: string;
-  renderCard: (t: Task) => ReactNode;
+  renderCard: (t: BoardTask) => ReactNode;
 }) {
   const drop = dragging ? dropFor(dragging, zone) : null;
   const allowed = drop?.ok === true;
@@ -1951,7 +2034,7 @@ export function TaskCard({
   onMenu,
   flags = taskFlags(task),
 }: {
-  task: Task;
+  task: BoardTask;
   msKey: Map<string, string>;
   projectName: (id: string) => string | undefined;
   onOpen: () => void;
@@ -2271,7 +2354,7 @@ function MoveMenu({
   onMenu,
   className,
 }: {
-  task: Task;
+  task: BoardTask;
   onMove?: ((to: TaskStatus) => void) | undefined;
   /** Phones (VM-1629): a 44 px ⋮ that opens the Move/Run sheet. */
   onMenu?: (() => void) | undefined;
@@ -2445,7 +2528,7 @@ function MoveSheet({
   onOpen,
   onClose,
 }: {
-  task: Task;
+  task: BoardTask;
   onMove: (to: TaskStatus) => void;
   onOpen: () => void;
   onClose: () => void;
@@ -2526,6 +2609,26 @@ function NoTasksYet({ onNew, inMessage }: { onNew: (() => void) | null; inMessag
   );
 }
 
+/** Rows (or cards) rendered at once: a project has thousands of closed tasks. */
+const ROWS = 200;
+const MORE = 'h-9 w-full shrink-0 rounded-md text-[12px] text-blue hover:underline max-md:h-11';
+
+function useRowLimit<T>(items: readonly T[]) {
+  const [limit, setLimit] = useState(ROWS);
+  const hidden = Math.max(0, items.length - limit);
+  return { shown: hidden ? items.slice(0, limit) : [...items], hidden, onMore: () => setLimit(limit + ROWS) };
+}
+
+/** The next rows of a long list. */
+function MoreRows({ hidden, onMore }: { hidden: number; onMore: () => void }) {
+  if (!hidden) return null;
+  return (
+    <button type="button" onClick={onMore} className={MORE}>
+      {`Show ${Math.min(hidden, ROWS)} more of ${hidden}`}
+    </button>
+  );
+}
+
 /** The selected rows of the list, what a changed filter took out of them, and the last step's result (VM-2825). */
 function useTaskSelection(shown: readonly string[]) {
   const [state, setState] = useState<{ selected: ReadonlySet<string>; hidden: number; outcome: Outcome | null }>({
@@ -2593,16 +2696,24 @@ function TaskList({
   msKey,
   projectName,
   onOpen,
+  older,
+  onOlder,
+  onSelecting,
   empty,
 }: {
   project: Project;
-  tasks: Task[];
+  tasks: BoardTask[];
   milestones: MilestoneView[];
   labels: string[];
   lanes: LaneView[];
   msKey: Map<string, string>;
   projectName: (id: string) => string | undefined;
-  onOpen: (t: Task) => void;
+  onOpen: (t: BoardTask) => void;
+  /** Older closed tasks left out of the rows; `onOlder` lists them. */
+  older: number;
+  onOlder: () => void;
+  /** Rows are being selected: the bar's label choices need every task. */
+  onSelecting: () => void;
   /** In place of the rows when there are none; the bar stays (the result of a delete). */
   empty: ReactNode;
 }) {
@@ -2617,7 +2728,7 @@ function TaskList({
   const followups = useContext(Followups);
   const lives = useContext(LiveRuns);
   // Sortable columns (VM-1015): default newest update first; status by its meaningful order.
-  const table = useTableSort<Task>({
+  const table = useTableSort<BoardTask>({
     key: { value: (t) => t.key },
     title: { value: (t) => t.title.toLowerCase() },
     status: { value: (t) => statusRank(t.status) },
@@ -2628,12 +2739,17 @@ function TaskList({
   });
   const sortProps = { sort: table.sort, onSort: table.toggle };
   const rows = table.sorted(tasks);
+  const limit = useRowLimit(rows);
   const ids = rows.map((t) => t.id);
   const pick = useTaskSelection(ids);
   const step = useBulkStep(project, pick.done);
   const refusal = bulkRefusal(useMe().data?.scope);
   const isPhone = useMediaQuery(PHONE_QUERY);
   const selecting = pick.selected.size > 0;
+  useEffect(() => {
+    if (selecting) onSelecting();
+    // `onSelecting` is recreated every render.
+  }, [selecting]);
   const press = useLongPress<string>((id) => {
     navigator.vibrate?.(20);
     // The click of this press goes to whatever is under the finger by then, also to the bar that just opened.
@@ -2673,10 +2789,15 @@ function TaskList({
       onClose={pick.clear}
     />
   );
+  const more = older ? (
+    <button type="button" onClick={onOlder} className={MORE}>
+      {`Show ${plural(older, 'older closed task')}`}
+    </button>
+  ) : null;
   if (!rows.length) {
     return (
       <>
-        {empty}
+        {more ?? empty}
         {bar}
       </>
     );
@@ -2703,7 +2824,7 @@ function TaskList({
           </div>
         </div>
         <ul className="divide-y divide-bd">
-          {rows.map((t) => {
+          {limit.shown.map((t) => {
             const flags = taskFlags(t).filter((f) => f.label !== t.status);
             const lane = laneOf.get(t.id);
             const wait = waits.get(t.id);
@@ -2798,6 +2919,8 @@ function TaskList({
             );
           })}
         </ul>
+        <MoreRows {...limit} />
+        {limit.hidden ? null : more}
       </Card>
       {bar}
     </>

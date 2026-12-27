@@ -1,20 +1,14 @@
 import type { Task } from '@vibem/shared';
-import { useQuery } from '@tanstack/react-query';
-import { boardKey, loadBoard } from '../board/model.js';
+import { useTasksNamed } from '../board/useBoard.js';
 
 /**
- * The project's tasks by id (key and title) for the runs list (VM-2200) and the containers (VM-2808): the board's own query (same key, one list
- * request, shared with the board), only once it is needed (a listed run has tasks).
+ * The project's tasks by id (key and title) for the runs list (VM-2200) and the containers (VM-2808): the board's own
+ * query (same key, one list request, shared with the board), only once it is needed (`ids`: the tasks of listed runs),
+ * with the older closed tasks once one of `ids` is among them (VM-3078).
  */
 export function useProjectTaskNames(
   projectId: string,
-  enabled: boolean,
+  ids: readonly string[],
 ): ReadonlyMap<string, Pick<Task, 'key' | 'title'>> {
-  const q = useQuery({
-    queryKey: boardKey(projectId),
-    queryFn: ({ signal }) => loadBoard(projectId, undefined, signal),
-    enabled,
-    staleTime: 60_000,
-  });
-  return new Map((q.data ?? []).map((t) => [t.id, t]));
+  return new Map((useTasksNamed(projectId, ids).data ?? []).map((t) => [t.id, t]));
 }

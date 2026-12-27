@@ -4,6 +4,7 @@
  * the project's (said so). The range comes from the pace over 7, 14 and 28 days: the fastest gives the early date,
  * the slowest the late one. Pure, on the board's task list.
  */
+import type { BoardTask } from '../board/boardData.js';
 import type { MilestoneView, Task } from '@vibem/shared';
 import { progressOf } from './model.js';
 import { shortDay } from '../../ui/format.js';
@@ -29,7 +30,7 @@ export interface MilestoneForecast {
 }
 
 /** When each finished task was done (ms), from `done_at`. */
-function doneTimes(tasks: readonly Task[]): number[] {
+function doneTimes(tasks: readonly BoardTask[]): number[] {
   return tasks
     .filter((t) => t.status === 'done' && t.done_at)
     .map((t) => Date.parse(t.done_at!))
@@ -43,7 +44,7 @@ export function paceOf(times: readonly number[], now: number, days: number): Pac
 
 export function forecastMilestone(
   m: Pick<MilestoneView, 'id' | 'progress'>,
-  tasks: readonly Task[],
+  tasks: readonly BoardTask[],
   now: number,
 ): MilestoneForecast {
   const { done, total } = progressOf(m);

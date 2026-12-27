@@ -401,6 +401,11 @@ export const tasks = sqliteTable(
     index('tasks_project_status_idx').on(t.project_id, t.status),
     index('tasks_milestone_idx').on(t.milestone_id),
     index('tasks_parent_idx').on(t.parent_id),
+    // The board (VM-3078): what changed since its last load, and the newest closed tasks.
+    index('tasks_project_updated_idx').on(t.project_id, t.updated_at),
+    index('tasks_project_closed_idx')
+      .on(t.project_id, sql`coalesce("done_at", "updated_at")`)
+      .where(sql`status IN ('done', 'cancelled')`),
   ],
 );
 

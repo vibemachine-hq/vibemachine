@@ -10,6 +10,7 @@
  * Expert mode (VM-2846): a point with focus takes tasks that may still run (`allow`), and Pause after cycle first asks
  * what happens to fixes the tests ask for (`fixups`); both lines under the header say what may still run.
  */
+import { type BoardTask } from '../board/boardData.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CycleFixups, PausePoint, PausePointCreate, Task } from '@vibem/shared';
 import { Hourglass, PauseCircle, X } from 'lucide-react';
@@ -22,7 +23,8 @@ import { ExpertOnly, useKitMode } from '../../ui/simple.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import { useSimple } from '../../ui/uiMode.js';
-import { boardKey, loadBoard, pauseAfterLabel } from '../board/model.js';
+import { useBoardTasks, useTasksNamed } from '../board/useBoard.js';
+import { pauseAfterLabel } from '../board/model.js';
 
 export const pausePointsKey = (projectId: string) => ['pause_point', projectId] as const;
 
@@ -156,20 +158,11 @@ function usePauseRefusal(): string | null {
   return me && me.scope !== 'owner' ? NOT_ALLOWED : null;
 }
 
-/** The project's tasks (the board's query, one cache), for names of the tasks that may still run. */
-function useBoardTasks(projectId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: boardKey(projectId),
-    queryFn: ({ signal }) => loadBoard(projectId, undefined, signal),
-    enabled,
-  });
-}
-
 /** `PausePointCreate.allow` takes at most this many. */
 const ALLOW_MAX = 50;
 
 /** Tasks a focus may let through besides its own: open ones, not the target nor the milestone's, not chosen yet. */
-export function allowable(tasks: readonly Task[], target: PauseTarget, chosen: readonly string[]): Task[] {
+export function allowable(tasks: readonly BoardTask[], target: PauseTarget, chosen: readonly string[]): BoardTask[] {
   return tasks.filter(
     (t) =>
       !['done', 'verified', 'cancelled'].includes(t.status) &&
@@ -199,7 +192,7 @@ export function AllowPicker({
   onChange: (keys: string[]) => void;
 }) {
   const id = useId();
-  const tasks = useBoardTasks(projectId, true);
+  const tasks = useBoardTasks(projectId);
   const offered = allowable(tasks.data ?? [], target, value);
   const full = value.length >= ALLOW_MAX;
   return (
@@ -416,7 +409,8 @@ export function PendingPausePoints({ projectId }: { projectId: string }) {
   const pending = (q.data ?? []).filter((p) => isPending(p) && !isDraining(p));
   const expert = useKitMode() !== 'simple';
   const lets = (p: PausePoint) => expert && p.focus && p.allow.length > 0;
-  const tasks = useBoardTasks(projectId, pending.some(lets));
+  const allowed = pending.filter(lets).flatMap((p) => p.allow);
+  const tasks = useTasksNamed(projectId, allowed);
   if (pending.length === 0) return null;
   return (
     <div

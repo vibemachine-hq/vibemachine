@@ -5,6 +5,7 @@
  * (SPEC §4.4: done when every non-cancelled task is done and the acceptance is checked), so "complete" here means
  * recording the acceptance check.
  */
+import type { BoardTask } from '../board/boardData.js';
 import type { MilestoneCreate, MilestonePatch, MilestoneView, Task, TaskStatus } from '@vibem/shared';
 import { allPages } from '../../lib/allPages.js';
 import { api as defaultApi } from '../../lib/api.js';
@@ -175,7 +176,7 @@ export function emptyBreakdown(): Breakdown {
 }
 
 /** Task counts by segment per milestone id (`none` = tasks without a milestone); cancelled tasks are left out. */
-export function breakdownByMilestone(tasks: readonly Task[]): Map<string, Breakdown> {
+export function breakdownByMilestone(tasks: readonly BoardTask[]): Map<string, Breakdown> {
   const out = new Map<string, Breakdown>();
   for (const t of tasks) {
     const seg = segmentOf(t.status);
@@ -202,7 +203,7 @@ export function segmentsFor(
 }
 
 /** Tasks of a milestone in status flow order, then priority and key. */
-export function tasksOf(tasks: readonly Task[], milestoneId: string): Task[] {
+export function tasksOf(tasks: readonly BoardTask[], milestoneId: string): BoardTask[] {
   const flow: TaskStatus[] = [
     'in_progress',
     'review',
