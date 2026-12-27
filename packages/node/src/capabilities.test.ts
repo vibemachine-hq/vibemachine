@@ -173,7 +173,7 @@ describe('nodeCapabilities (task 254)', () => {
         Id: 'c1',
         Name: '/c1',
         State: { Running: true },
-        Config: { Labels: { 'vibem.managed': 'true' } },
+        Config: { Labels: { 'vibem.managed': 'true', 'vibem.kind': 'run' } },
       });
       vi.spyOn(DockerEngine.prototype, 'execTty').mockResolvedValue({ execId: 'e1', socket } as never);
       vi.spyOn(caps.runs, 'workspaceShell').mockResolvedValue({

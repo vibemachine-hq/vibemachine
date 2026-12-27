@@ -105,7 +105,12 @@ async function setup(opts: { sessions?: ConstructorParameters<typeof TerminalMan
     effort: 'low',
     status: 'running',
   });
-  const managed = { [VIBEM_LABELS.managed]: 'true', [VIBEM_LABELS.project]: project.id };
+  // A container VibeMachine made has a kind of its own (VM-3088).
+  const managed = {
+    [VIBEM_LABELS.managed]: 'true',
+    [VIBEM_LABELS.kind]: 'run',
+    [VIBEM_LABELS.project]: project.id,
+  };
   const fake = fakeEngine({
     [`vibem-run-${run.id.toLowerCase()}`]: { ...managed, [VIBEM_LABELS.run]: run.id.toLowerCase() },
     'vibem-env-demo-db': managed,

@@ -65,7 +65,13 @@ async function workInTerminal(lost: Loss) {
         Id: 'box',
         Name: '/box',
         State: { Running: true },
-        Config: { Labels: { [VIBEM_LABELS.managed]: 'true', [VIBEM_LABELS.project]: project.id } },
+        Config: {
+          Labels: {
+            [VIBEM_LABELS.managed]: 'true',
+            [VIBEM_LABELS.kind]: 'run',
+            [VIBEM_LABELS.project]: project.id,
+          },
+        },
       }),
       execTty: async () => ({
         execId: 'e1',
