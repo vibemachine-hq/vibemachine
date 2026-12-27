@@ -685,6 +685,8 @@ describe('nightly pruning (VM-1476)', () => {
     execFileSync('git', ['clone', '-q', '--bare', root, bare]);
     const work = join(tmp(), 'work');
     execFileSync('git', ['clone', '-q', bare, work]);
+    // A run's global gitconfig sets push.negotiate (VM-2959): git 2.39 then prints "fatal:" on a delete-only push.
+    execFileSync('git', ['-C', work, 'config', 'push.negotiate', 'false']);
     // Nightlies on GitHub: 0.5.1-nightly.20261212 and 0.5.2-nightly.20261214 have a pre-release; the 1211 one only a tag.
     const bin = join(tmp(), 'bin');
     mkdirSync(bin);
