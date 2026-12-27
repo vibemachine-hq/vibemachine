@@ -43,6 +43,7 @@ import {
 import {
   createContext,
   useContext,
+  useDeferredValue,
   useEffect,
   useMemo,
   useLayoutEffect,
@@ -1747,6 +1748,9 @@ const ARROW_DIR: Record<string, 'left' | 'right' | 'up' | 'down'> = {
   ArrowDown: 'down',
 };
 
+/** Done cards of the first render: more than a tall column shows without scrolling. */
+const DONE_FIRST = 15;
+
 /** One column: sticky header (label, count, collapse), its own vertical scroll, drop zones with an insertion slot. */
 function Column({
   view,
@@ -1780,6 +1784,9 @@ function Column({
   const { column, count } = view;
   const simple = useSimple();
   const rows = useRowLimit(view.tasks);
+  // Opening the board: the open tasks do not wait for a long Done column (VM-3078), whose rest follows at once.
+  const opened = useDeferredValue(true, false);
+  const shown = opened || column.target !== 'done' ? rows.shown : rows.shown.slice(0, DONE_FIRST);
   const zonesHere = column.backlog ? [column, column.backlog] : [column];
   const over = zonesHere.some((z) => hit?.zone === z.id && dragging && dropFor(dragging, z)?.ok);
   const dot = (
@@ -1858,7 +1865,7 @@ function Column({
         {phoneDone === 'folded' ? null : (
           <DropZone
             zone={column}
-            tasks={rows.shown}
+            tasks={shown}
             dragging={dragging}
             hit={hit}
             placeholderHeight={placeholderHeight}

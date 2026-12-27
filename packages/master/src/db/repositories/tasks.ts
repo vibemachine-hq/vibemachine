@@ -112,6 +112,21 @@ const CARD = {
 const CLOSED = sql`status IN ('done', 'cancelled')`;
 const CLOSED_AT = sql<string>`coalesce(${tasks.done_at}, ${tasks.updated_at})`;
 
+/** What lanes read of a task (VM-3078): which lane it is in, its place there and what the lane shows of it. */
+const LANE_TASK = {
+  id: tasks.id,
+  key: tasks.key,
+  title: tasks.title,
+  status: tasks.status,
+  priority: tasks.priority,
+  labels: tasks.labels,
+  milestone_id: tasks.milestone_id,
+  parent_id: tasks.parent_id,
+  depends_on: tasks.depends_on,
+  created_at: tasks.created_at,
+};
+export type LaneTask = Pick<Task, keyof typeof LANE_TASK>;
+
 /** Which cards {@link taskRepository} `cards` returns. */
 export type CardFilter =
   | { open: true }
@@ -416,6 +431,21 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
         );
       }
       return db.select(CARD).from(tasks).where(and(mine, which)).orderBy(asc(tasks.seq)).all();
+    },
+
+    /** A project's tasks in key order with only what lanes read of them. */
+    laneTasks(projectId: string): LaneTask[] {
+      return db.select(LANE_TASK).from(tasks).where(eq(tasks.project_id, projectId)).orderBy(asc(tasks.seq)).all();
+    },
+
+    /** Task counts of a project's milestones by status, or of the milestone `id` only. */
+    milestoneCounts(projectId: string, id?: string): { milestone_id: string; status: TaskStatus; n: number }[] {
+      return db
+        .select({ milestone_id: sql<string>`${tasks.milestone_id}`, status: tasks.status, n: sql<number>`count(*)` })
+        .from(tasks)
+        .where(and(eq(tasks.project_id, projectId), id ? eq(tasks.milestone_id, id) : isNotNull(tasks.milestone_id)))
+        .groupBy(tasks.milestone_id, tasks.status)
+        .all();
     },
 
     /** A project's task counts: open, done, cancelled. */

@@ -85,10 +85,45 @@ function aboutFiles(): Plugin {
   };
 }
 
+/**
+ * Leaves the unused schemas of `@vibem/shared` out of the bundle (VM-3078). A page importing one constant of a schema file
+ * brought every schema along, because a bundler cannot know that building one has no effect: the browser built the whole
+ * API's schemas before the first paint. A computed top-level `const` becomes a call marked pure, dropped when unused.
+ */
+function pureSchemas(): Plugin {
+  const shared = join(import.meta.dirname, '..', 'shared', 'src').replaceAll('\\', '/');
+  return {
+    name: 'vibem-pure-schemas',
+    apply: 'build',
+    transform(code, id) {
+      if (!id.startsWith(`${shared}/`)) return null;
+      const spans: [number, number][] = [];
+      for (const node of this.parse(code).body) {
+        const decl = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
+        if (decl?.type !== 'VariableDeclaration' || decl.kind !== 'const') continue;
+        for (const { id: name, init } of decl.declarations) {
+          if (!init || name.type !== 'Identifier' || /Function|Literal|Identifier/.test(init.type)) continue;
+          const text = code.slice(init.start, init.end);
+          if (text.includes('(') && !/\bawait\b/.test(text)) spans.push([init.start, init.end]);
+        }
+      }
+      if (!spans.length) return null;
+      let out = '';
+      let at = 0;
+      for (const [start, end] of spans) {
+        out += `${code.slice(at, start)}/* @__PURE__ */ (() => (${code.slice(start, end)}))()`;
+        at = end;
+      }
+      // Lines stay where they are, so the source map still fits.
+      return { code: out + code.slice(at), map: null };
+    },
+  };
+}
+
 export default defineConfig(({ command }) => {
   const id = command === 'build' ? buildId() : 'dev';
   return {
-    plugins: [react(), tailwindcss(), buildStamp(id), aboutFiles()],
+    plugins: [react(), tailwindcss(), pureSchemas(), buildStamp(id), aboutFiles()],
     define: { 'import.meta.env.VIBEM_WEB_BUILD': JSON.stringify(id) },
     resolve: { conditions: ['@vibem/source'] },
     // Dev server proxies the API (and its WebSocket) to a master on :3100 (VIBEM_DEV_MASTER to change).
