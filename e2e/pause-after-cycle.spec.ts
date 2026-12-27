@@ -191,14 +191,20 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
     'project header names the first real blocker and disables Run now: no task, no node, no account (VM-416)',
     async () => {
       const w = watch(page);
+      const emptied = (body: Record<string, unknown>) => ({
+        ...body,
+        items: [],
+        ...('counts' in body ? { counts: { open: 0, done: 0, cancelled: 0 } } : { next_cursor: null }),
+      });
       const empty = (pattern: RegExp) =>
         page.route(pattern, async (r) => {
           if (r.request().method() !== 'GET') return r.fallback();
           const res = await r.fetch();
           const body = (await res.json()) as Record<string, unknown>;
-          await r.fulfill({ response: res, json: { ...body, items: [], next_cursor: null } });
+          await r.fulfill({ response: res, json: emptied(body) });
         });
-      const TASKS = /\/api\/v1\/projects\/[^/]+\/tasks(\?.*)?$/;
+      // The task list, and the board's own load (`/task-board`, VM-3078).
+      const TASKS = /\/api\/v1\/projects\/[^/]+\/(tasks|task-board)(\?.*)?$/;
       const NODES = /\/api\/v1\/nodes(\?.*)?$/;
       const ACCOUNTS = /\/api\/v1\/accounts(\?.*)?$/;
       const line = page.getByTestId('project-blocker-line').filter({ visible: true });
