@@ -5,13 +5,14 @@ import {
   type ModelOverride,
   type RunProfile,
   type Task,
+  type TaskCard,
   type TaskMode,
   type TaskRequirements,
   type TaskSize,
   type TaskStatus,
   type TaskType,
 } from '@vibem/shared';
-import { and, asc, desc, eq, gt, inArray, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { formatTaskKey } from '../keys.js';
 import { milestones, projects, tasks } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
@@ -66,6 +67,59 @@ export interface TaskListFilter {
   milestone_id?: string;
   source?: string;
 }
+
+/** The columns of a {@link TaskCard} (VM-3078). */
+const CARD = {
+  id: tasks.id,
+  version: tasks.version,
+  key: tasks.key,
+  project_id: tasks.project_id,
+  title: tasks.title,
+  type: tasks.type,
+  status: tasks.status,
+  source: tasks.source,
+  untrusted: tasks.untrusted,
+  external_url: tasks.external_url,
+  trust_approved_by: tasks.trust_approved_by,
+  priority: tasks.priority,
+  size: tasks.size,
+  milestone_id: tasks.milestone_id,
+  parent_id: tasks.parent_id,
+  for_task_id: tasks.for_task_id,
+  duplicate_of: tasks.duplicate_of,
+  allow_tasks: tasks.allow_tasks,
+  depends_on: tasks.depends_on,
+  labels: tasks.labels,
+  mode: tasks.mode,
+  run_profile: tasks.run_profile,
+  run_wait: tasks.run_wait,
+  owner_review: tasks.owner_review,
+  attempts: tasks.attempts,
+  max_attempts: tasks.max_attempts,
+  waiting_on: tasks.waiting_on,
+  created_by: tasks.created_by,
+  created_at: tasks.created_at,
+  updated_at: tasks.updated_at,
+  started_at: tasks.started_at,
+  done_at: tasks.done_at,
+  // A closed task's merge records list every path it changed; no list shows them.
+  merged: sql<
+    Task['merged']
+  >`CASE WHEN ${tasks.status} IN ('done', 'cancelled') THEN NULL ELSE ${tasks.merged} END`.mapWith(tasks.merged),
+  cycle_seq: tasks.cycle_seq,
+};
+
+const CLOSED = sql`status IN ('done', 'cancelled')`;
+const CLOSED_AT = sql<string>`coalesce(${tasks.done_at}, ${tasks.updated_at})`;
+
+/** Which cards {@link taskRepository} `cards` returns. */
+export type CardFilter =
+  | { open: true }
+  /** The `newest` closed ones, by when they closed. */
+  | { newest: number }
+  | { since: string }
+  | { ids: readonly string[] }
+  | { linkedTo: string };
 
 function toTask(row: typeof tasks.$inferSelect): Task {
   const { seq: _seq, ...rest } = row;
@@ -330,6 +384,63 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
         .from(tasks)
         .groupBy(tasks.status)
         .all();
+    },
+
+    /** A project's tasks without their long texts (VM-3078), in key order; every one without a filter. */
+    cards(projectId: string, filter?: CardFilter): TaskCard[] {
+      const mine = eq(tasks.project_id, projectId);
+      if (filter && 'newest' in filter) {
+        return db
+          .select(CARD)
+          .from(tasks)
+          .where(and(mine, CLOSED))
+          .orderBy(desc(CLOSED_AT), desc(tasks.seq))
+          .limit(filter.newest)
+          .all()
+          .reverse();
+      }
+      let which;
+      if (!filter) which = undefined;
+      else if ('open' in filter) which = notInArray(tasks.status, ['done', 'cancelled']);
+      else if ('since' in filter) which = gte(tasks.updated_at, filter.since);
+      // One JSON parameter: a project may have more ids than SQLite takes variables.
+      else if ('ids' in filter)
+        which = sql`${tasks.id} IN (SELECT value FROM json_each(${JSON.stringify(filter.ids)}))`;
+      else {
+        const id = filter.linkedTo;
+        which = or(
+          eq(tasks.parent_id, id),
+          eq(tasks.for_task_id, id),
+          eq(tasks.duplicate_of, id),
+          sql`EXISTS (SELECT 1 FROM json_each(${tasks.depends_on}) WHERE json_each.value = ${id})`,
+        );
+      }
+      return db.select(CARD).from(tasks).where(and(mine, which)).orderBy(asc(tasks.seq)).all();
+    },
+
+    /** A project's task counts: open, done, cancelled. */
+    boardCounts(projectId: string): { open: number; done: number; cancelled: number } {
+      const out = { open: 0, done: 0, cancelled: 0 };
+      const rows = db
+        .select({ status: tasks.status, n: sql<number>`count(*)` })
+        .from(tasks)
+        .where(eq(tasks.project_id, projectId))
+        .groupBy(tasks.status)
+        .all();
+      for (const r of rows) out[r.status === 'done' || r.status === 'cancelled' ? r.status : 'open'] += r.n;
+      return out;
+    },
+
+    /** Ids of a project's tasks with `q` in key, title or description, whatever the letter case of any alphabet. */
+    idsWithText(projectId: string, q: string): string[] {
+      const wanted = q.toLowerCase();
+      return db
+        .select({ id: tasks.id, key: tasks.key, title: tasks.title, description: tasks.description })
+        .from(tasks)
+        .where(eq(tasks.project_id, projectId))
+        .orderBy(asc(tasks.seq))
+        .all()
+        .flatMap((t) => (`${t.key} ${t.title} ${t.description}`.toLowerCase().includes(wanted) ? [t.id] : []));
     },
 
     /** Tasks (any project) whose `depends_on` contains `id`. */

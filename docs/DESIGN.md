@@ -264,7 +264,7 @@ No emoji in UI.
     owner** — `waiting` on an open inbox item, e.g. a `wait-owner` "Owner check" — go below the working cards under a
     yellow "Waiting for you ·N" divider, task VM-339) · **Review** (verified
     cards stay here with a green `verified` badge; VM-1647: every review card says whether its work reached the merge
-    branch — green `merged 1a2b3c4` (newest repo merge, `+N` more repos); before the merge no mark, VM-2751) · **Done** (the last 7 days by done time, VM-1441: "Done in the last 7 days · 41 of
+    branch — green `merged 1a2b3c4` (newest repo merge, `+N` more repos); before the merge no mark, VM-2751) · **Done** (the last 7 days by done time, at most the newest 100 ("Newest done · N of M", VM-3078), VM-1441: "Done in the last 7 days · 41 of
     1263 · Show all 1263" / "Show the last 7 days"; earlier the latest 10). Cancelled appears as a last column only with the Cancelled chip. The **Classic** set (Board settings) shows
     one column per status — backlog, ready, in progress, review, verified, done, blocked, waiting.
   - **Waiting for you** (task VM-339): a card waiting for the owner has a yellow tint and left border (`--yellow`

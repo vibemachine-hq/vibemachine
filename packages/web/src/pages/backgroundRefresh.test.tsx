@@ -1,4 +1,5 @@
 // A failed background refresh keeps what a page shows and says so (VM-2575; Nodes and accounts: VM-2568).
+import { boardData, boardKey } from './board/boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project } from '@vibem/shared';
 import type { ReactElement } from 'react';
@@ -8,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../lib/api.js';
 import { ActivityFeed, activityKey, ActivityPage } from './ActivityPage.js';
 import { BoardPage } from './board/BoardPage.js';
-import { boardKey, taskKey } from './board/model.js';
+import { taskKey } from './board/model.js';
 import { TaskPage } from './board/TaskPage.js';
 import { ContainersPanel, containersKey } from './containers/ContainersPanel.js';
 import { DASH_KEYS, DashboardPage } from './DashboardPage.js';
@@ -193,7 +194,7 @@ const cases: Case[] = [
   {
     name: 'board',
     key: boardKey(P),
-    data: [task],
+    data: boardData([task as never]),
     el: <BoardPage project={project} />,
     what: 'the tasks',
     keeps: 'Checkout VAT',

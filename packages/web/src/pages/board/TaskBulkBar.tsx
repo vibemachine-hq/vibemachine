@@ -4,7 +4,7 @@
  * the refused tasks and Undo. At the bottom of the list on desktop, above the tab bar on phones.
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { LaneView, MilestoneView, Project, Task } from '@vibem/shared';
+import type { LaneView, MilestoneView, Project } from '@vibem/shared';
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { plural } from '../../ui/format.js';
@@ -27,22 +27,23 @@ import {
   type BulkStep,
   type Outcome,
 } from './bulkTasks.js';
-import { boardKey, lanesKey, priorityOption, STATUS_LABEL, upsert } from './model.js';
+import { setBoardTasks, type BoardTask } from './boardData.js';
+import { lanesKey, priorityOption, STATUS_LABEL, upsert } from './model.js';
 
 /** Runs a step (or its undo) on the project's tasks and brings the board's cached list up to date. */
 export function useBulkStep(project: Project, onDone: (o: Outcome) => void) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (v: { step: BulkStep; tasks: Task[]; lanes: LaneView[] } | { undo: Outcome }) => {
+    mutationFn: (v: { step: BulkStep; tasks: BoardTask[]; lanes: LaneView[] } | { undo: Outcome }) => {
       if ('undo' in v) return runUndo(v.undo.title, v.undo.undo!);
       return v.step.kind === 'lane' ? runLane(project.id, v.step.lane, v.tasks, v.lanes) : runStep(v.step, v.tasks);
     },
     onSuccess: (o, v) => {
       onDone(o);
       const deleted = 'step' in v && v.step.kind === 'delete' ? new Set(o.changed.map((c) => c.before.id)) : null;
-      client.setQueryData<Task[]>(boardKey(project.id), (list) =>
+      setBoardTasks(client, project.id, (list) =>
         deleted
-          ? list?.filter((t) => !deleted.has(t.id))
+          ? list.filter((t) => !deleted.has(t.id))
           : o.changed.reduce((l, c) => (c.after ? upsert(l, c.after) : l), list),
       );
     },
@@ -155,7 +156,7 @@ function ChoiceMenu({
   );
 }
 
-const keysText = (tasks: readonly Task[]) =>
+const keysText = (tasks: readonly BoardTask[]) =>
   tasks.length > 8
     ? `${tasks
         .slice(0, 8)
@@ -171,7 +172,7 @@ export function BulkConfirm({
   onConfirm,
 }: {
   kind: 'cancel' | 'delete';
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
   onClose: () => void;
   onConfirm: () => void;
 }) {
@@ -215,7 +216,7 @@ export function LabelDialog({
   onClose,
   onPick,
 }: {
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
   /** Every label of the project, offered while typing. */
   labels: readonly string[];
   onClose: () => void;
@@ -330,7 +331,7 @@ export function TaskBulkBar({
   onAll,
   onClose,
 }: {
-  selected: Task[];
+  selected: BoardTask[];
   /** How many tasks the list shows (Select all N shown). */
   shown: number;
   /** Tasks a changed filter took out of the selection. */

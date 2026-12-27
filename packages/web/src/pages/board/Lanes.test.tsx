@@ -1,4 +1,5 @@
 // Parallel lanes on the Board (task 476, SPEC §17.35): limit chip, lane cards, swimlane view, runs by lane, badges.
+import { boardData, boardKey } from './boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { LaneView, Project, Run, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
@@ -19,7 +20,6 @@ import {
   pausedText,
   PhoneLaneLine,
 } from './Lanes.js';
-import { boardKey } from './model.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -95,7 +95,7 @@ function render(path: string, opts: { lanes?: LaneView[]; max?: number; runs?: R
 
 function renderBoard(path: string, opts: { lanes?: LaneView[]; max?: number; runs?: Run[] }) {
   const c = new QueryClient();
-  c.setQueryData(boardKey(P), tasks);
+  c.setQueryData(boardKey(P), boardData(tasks));
   c.setQueryData(milestonesKey(P), []);
   c.setQueryData(lanesKey(P), opts.lanes ?? []);
   c.setQueryData(['config', 'project', P, 'effective'], { workflow: { max_dev_runs: opts.max ?? 1 } });

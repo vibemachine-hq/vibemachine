@@ -8,6 +8,7 @@
  * ones most tasks leave alone sit under More fields, which counts what is set there (VM-2745). Expert mode, new tasks
  * (VM-2827): Start in › Later, when… makes it a follow-up, another Project makes it a request there.
  */
+import { wholeTask, type BoardTask, setBoardTasks } from './boardData.js';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   codeChangeHint,
@@ -37,7 +38,6 @@ import { useDiscardGuard } from '../DiscardGuard.js';
 import { bulkRefusal } from './bulkTasks.js';
 import { FindingsField, LaterFields, RequestFields } from './Later.js';
 import {
-  boardKey,
   createTask,
   duplicateCandidates,
   editTask,
@@ -292,7 +292,7 @@ export function TaskFormDialog({
   project: Project;
   /** null = new task. */
   task: Task | null;
-  all: Task[];
+  all: BoardTask[];
   milestones: MilestoneView[];
   onClose: () => void;
   onSaved: (t: Task) => void;
@@ -349,7 +349,7 @@ export function TaskFormDialog({
       base.task ? editTask(base.task, base.form, f) : createTask(project.id, f, undefined, allowDuplicate),
     onSuccess: (t) => {
       const elsewhere = t.project_id !== project.id;
-      if (!elsewhere) client.setQueryData<Task[]>(boardKey(project.id), (l) => upsert(l, t));
+      if (!elsewhere) setBoardTasks(client, project.id, (l) => upsert(l, t));
       client.setQueryData(taskKey(t.key), t);
       void client.invalidateQueries({ queryKey: ['tasks'] });
       void client.invalidateQueries({ queryKey: ['milestones'] });
@@ -369,7 +369,7 @@ export function TaskFormDialog({
   const reload = () => {
     // Take the current task from the conflict answer when the master sent it, else from the board list.
     const details = (save.error as ApiError).details as { current?: Task } | undefined;
-    const current = details?.current ?? all.find((t) => t.id === base.task?.id) ?? base.task;
+    const current = details?.current ?? wholeTask(all.find((t) => t.id === base.task?.id)) ?? base.task;
     if (!current) return;
     const fresh = formOf(current, keyOf);
     setBase({ task: current, form: fresh });

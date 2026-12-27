@@ -18,6 +18,7 @@ import type { InboxService } from '../inbox/service.js';
 import type { LaneService } from '../lanes/service.js';
 import { gateHoldRun, pendingPreGates, type IntegrateItem, type MergeService } from '../runs/merge.js';
 import type { TaskService } from '../tasks/index.js';
+import { linkedCards, TaskBoardReader } from '../tasks/board.js';
 import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkFinishRequest, checkRunDeadline } from '../tasks/deadline.js';
@@ -140,6 +141,16 @@ export function registerTaskRoutes(
       filters: filterKinds(TASK_FILTERS),
       sort: (t) => [keyNumber(t.key), t.id],
     });
+  });
+  const board = new TaskBoardReader(deps.repos, now);
+  registerRoute(api, routes.getTaskBoard, deps, ({ params, query }) => board.read(project(params.id).id, query));
+  registerRoute(api, routes.searchTasks, deps, ({ params, query }) => ({
+    ids: deps.repos.tasks.idsWithText(project(params.id).id, query.q),
+  }));
+  registerRoute(api, routes.getLinkedTasks, deps, ({ params }) => {
+    const task = deps.repos.tasks.resolve(params.id);
+    if (!task) throw HttpError.notFound('task not found');
+    return { items: linkedCards(deps.repos, task) };
   });
   /** What `next` gives the caller (`tasks/next`, and the atomic take of VM-1895 inside its transaction). */
   const nextAnswer = (

@@ -12,18 +12,20 @@ import { ago } from '../../ui/format.js';
 import { ErrorLine, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
-import { boardKey, loadBoard, STATUS_LABEL } from './model.js';
+import { boardKey, type BoardData, type BoardTask } from './boardData.js';
+import { STATUS_LABEL } from './model.js';
+import { useBoardTasks } from './useBoard.js';
 import { SearchPick } from './SearchPick.js';
 import { AREA } from '../../ui/fields.js';
 
 const field = AREA;
 
 /** The tasks a cancelled one may double, by key or title: never itself nor a cancelled one; open ones first. */
-export function duplicateChoices(all: readonly Task[], task: Pick<Task, 'id'>, query: string): Task[] {
+export function duplicateChoices(all: readonly BoardTask[], task: Pick<Task, 'id'>, query: string): BoardTask[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
-  const text = (t: Task) => `${t.key} ${t.title}`.toLowerCase();
-  const rank = (t: Task) =>
+  const text = (t: BoardTask) => `${t.key} ${t.title}`.toLowerCase();
+  const rank = (t: BoardTask) =>
     (t.key.toLowerCase() === query.trim().toLowerCase() ? -2 : 0) +
     (t.status === 'done' || t.status === 'verified' ? 1 : 0);
   return all
@@ -45,18 +47,15 @@ export function CancelTaskDialog({
   busy?: boolean;
   error?: string | null;
   initialQuery?: string;
-  initialPick?: Task | null;
+  initialPick?: BoardTask | null;
   onClose: () => void;
-  onConfirm: (note: string, duplicateOf: Task | null) => void;
+  onConfirm: (note: string, duplicateOf: BoardTask | null) => void;
 }) {
   const id = useId();
   const [note, setNote] = useState('');
-  const [pick, setPick] = useState<Task | null>(initialPick);
-  const board = useQuery({
-    queryKey: boardKey(task.project_id),
-    queryFn: ({ signal }) => loadBoard(task.project_id, undefined, signal),
-  });
-  const entry = (t: Task) => ({ id: t.id, lead: t.key, title: t.title, end: <StatusPill status={t.status} /> });
+  const [pick, setPick] = useState<BoardTask | null>(initialPick);
+  const board = useBoardTasks(task.project_id, { older: true });
+  const entry = (t: BoardTask) => ({ id: t.id, lead: t.key, title: t.title, end: <StatusPill status={t.status} /> });
   return (
     <Dialog
       title={`Cancel ${task.key}?`}
@@ -350,7 +349,7 @@ export function UndoTaskDialog({
     },
   });
   const keys = new Map<string, string>([
-    ...(client.getQueryData<Task[]>(boardKey(task.project_id)) ?? []).map((t) => [t.id, t.key] as const),
+    ...(client.getQueryData<BoardData>(boardKey(task.project_id))?.tasks ?? []).map((t) => [t.id, t.key] as const),
     ...(client.getQueryData<MilestoneView[]>(milestonesKey(task.project_id)) ?? []).map(
       (m) => [m.id, `${m.key} ${m.title}`] as const,
     ),
