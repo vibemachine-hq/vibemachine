@@ -7368,3 +7368,10 @@ would be overlooked. Asking Docker to create a container with the bind mount wou
 but not where its symlinks lead, which the safety rules need. As host paths became visible, the host paths of the data
 dirs (behind a symlink or another bind) are refused explicitly. A lookup that fails is "unknown" in the heartbeat, never
 "missing", so a Docker hiccup does not stop placement.
+
+**2026-12-27, VM-3078 (agent): the board loads in two steps and follows changes.** A project with 3,000 tasks sent 13 MB
+on every open and on every task change. Now the first load is the open tasks and the newest 100 closed ones, and later
+loads ask what changed since the last one. Older closed tasks load once, all together, when a view needs them, and the
+filters keep running in the browser, so their results stay the same as before; server-side filters with pages would have
+needed every filter and count twice. Only the text search moved to the master, because cards carry no description. Done
+therefore opens with at most the newest 100 tasks of its seven days.

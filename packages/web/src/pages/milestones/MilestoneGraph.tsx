@@ -7,7 +7,7 @@
  * select narrows it, "Show done" adds finished tasks. Wider than the page: scrolls sideways (phones).
  */
 import type { BoardTask } from '../board/boardData.js';
-import type { MilestoneView, Project, Task } from '@vibem/shared';
+import type { MilestoneView, Project } from '@vibem/shared';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { EmptyState, Note, statusTone, toneVar } from '../../ui/kit.js';

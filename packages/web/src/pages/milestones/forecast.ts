@@ -5,7 +5,7 @@
  * the slowest the late one. Pure, on the board's task list.
  */
 import type { BoardTask } from '../board/boardData.js';
-import type { MilestoneView, Task } from '@vibem/shared';
+import type { MilestoneView } from '@vibem/shared';
 import { progressOf } from './model.js';
 import { shortDay } from '../../ui/format.js';
 

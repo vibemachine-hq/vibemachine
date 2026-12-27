@@ -168,7 +168,7 @@ import {
   type OwnerWait,
   type Zone,
 } from './model.js';
-import { boardKey, closedAt, inFirstLoad, setBoardTasks, type BoardData, type BoardTask } from './boardData.js';
+import { boardKey, inFirstLoad, setBoardTasks, type BoardData, type BoardTask } from './boardData.js';
 import { useBoardTasks, useTaskSearch } from './useBoard.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { plainTerm } from '../../ui/simple.js';

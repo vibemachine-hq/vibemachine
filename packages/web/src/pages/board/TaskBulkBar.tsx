@@ -4,7 +4,7 @@
  * the refused tasks and Undo. At the bottom of the list on desktop, above the tab bar on phones.
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { LaneView, MilestoneView, Project, Task } from '@vibem/shared';
+import type { LaneView, MilestoneView, Project } from '@vibem/shared';
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { plural } from '../../ui/format.js';

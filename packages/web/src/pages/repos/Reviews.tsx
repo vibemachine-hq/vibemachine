@@ -8,7 +8,7 @@
  */
 import { type BoardTask } from '../board/boardData.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, GitLink, GitSyncReport, Project, Repo, Task } from '@vibem/shared';
+import type { ActivityEvent, GitLink, GitSyncReport, Project, Repo } from '@vibem/shared';
 import { ArrowUpRight, CircleDot, GitPullRequest, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';

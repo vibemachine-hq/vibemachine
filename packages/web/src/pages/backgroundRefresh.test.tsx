@@ -194,7 +194,7 @@ const cases: Case[] = [
   {
     name: 'board',
     key: boardKey(P),
-    data: boardData([task]),
+    data: boardData([task as never]),
     el: <BoardPage project={project} />,
     what: 'the tasks',
     keeps: 'Checkout VAT',

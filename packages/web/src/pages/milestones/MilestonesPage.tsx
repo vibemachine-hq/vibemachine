@@ -9,7 +9,7 @@
 import type { BoardTask } from '../board/boardData.js';
 import { useBoardTasks } from '../board/useBoard.js';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { MilestoneView, Project, Task } from '@vibem/shared';
+import type { MilestoneView, Project } from '@vibem/shared';
 import { Check, EllipsisVertical, GitFork, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';

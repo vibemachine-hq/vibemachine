@@ -7,7 +7,7 @@
  * lane…. Each swimlane's Settings opens it (`?lane_settings=<key>`).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { LanePatch, LaneView, MilestoneView, Node, Project, Run, Task } from '@vibem/shared';
+import type { LanePatch, LaneView, MilestoneView, Node, Project, Run } from '@vibem/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router';
