@@ -38,7 +38,6 @@ import {
   formOf,
   groupByStatus,
   legalActions,
-  loadBoard,
   matchesFilter,
   moveFor,
   moveTask,
@@ -463,7 +462,7 @@ describe('create / edit / move flows against a fake master (task 63)', () => {
       client,
     );
     expect(created).toMatchObject({ key: 'SH-2', status: 'ready', source: 'owner', depends_on: [dep.id] });
-    expect((await loadBoard(P, client)).map((t) => t.key)).toEqual(['SH-1', 'SH-2']);
+    expect(tasks.map((t) => t.key)).toEqual(['SH-1', 'SH-2']);
 
     const before = formOf(created, (id) => tasks.find((t) => t.id === id)?.key);
     expect(before.depends_on).toBe('SH-1');

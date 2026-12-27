@@ -7398,3 +7398,12 @@ failure. The setting now sits in the config of each session repo whose push URL 
 small, and the proxy refuses deletions anyway. The price: a repo whose `push_allow` lets the run push straight to its
 remote no longer negotiates, so such a push can carry more history once the remote has moved on. A `git` wrapper on PATH
 would have kept that, but it would sit in front of every git call of a run.
+
+### 2026-12-27 — The board loads in two steps and follows changes (agent decision, VM-3078)
+
+A project with 3,000 tasks sent 13 MB on every open and on every task change. Now the first load is the open tasks and
+the newest 100 closed ones, and later loads ask what changed since the last one. Older closed tasks load once, all
+together, when a view needs them, and the filters keep running in the browser, so their results stay the same as
+before; server-side filters with pages would have needed every filter and count twice. Only the text search moved to
+the master, because cards carry no description. Done therefore opens with at most the newest 100 tasks of its seven
+days.

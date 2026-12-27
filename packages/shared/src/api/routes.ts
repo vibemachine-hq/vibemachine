@@ -444,7 +444,12 @@ import {
   TaskPreGateAnswer,
   TaskReviewBody,
   TaskReviewAnswer,
+  TaskBoard,
+  TaskBoardQuery,
   TaskBulkRequest,
+  TaskLinked,
+  TaskSearchQuery,
+  TaskSearchResult,
   TaskLookupQuery,
   TaskLookupResult,
   TaskBulkResult,
@@ -1537,6 +1542,39 @@ const coreRoutes = defineRoutes({
     params: ProjectParams,
     query: TaskListQuery,
     response: listOf(Task),
+  },
+  getTaskBoard: {
+    method: 'GET',
+    path: '/projects/:id/task-board',
+    summary:
+      'The tasks as the board loads them, without long texts: open ones and the newest closed ones (`closed=all`: ' +
+      'every one), with the counts over all tasks; with `since` (the `as_of` of the last answer) only what changed',
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: TaskBoardQuery,
+    response: TaskBoard,
+  },
+  searchTasks: {
+    method: 'GET',
+    path: '/projects/:id/task-search',
+    summary: 'Ids of the tasks with a text in their key, title or description, closed ones too (any letter case)',
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: TaskSearchQuery,
+    response: TaskSearchResult,
+  },
+  getLinkedTasks: {
+    method: 'GET',
+    path: '/tasks/:id/linked',
+    summary:
+      'The tasks of the same project linked to a task, without long texts: dependencies and dependents, parent and ' +
+      'subtasks, the task it answers and those filed for it, duplicates, the holder of its pre-merge gate',
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: TaskParams,
+    response: TaskLinked,
   },
   getTaskCosts: {
     method: 'GET',

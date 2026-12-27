@@ -710,6 +710,73 @@ export const TaskListQuery = listQuery(TASK_FILTERS, {
 });
 export type TaskListQuery = z.input<typeof TaskListQuery>;
 
+/**
+ * A task as lists show it (VM-3078): {@link Task} without its texts and run settings, which `GET /tasks/:id` has.
+ * `merged` is only filled in while the task is open.
+ */
+export const TaskCard = named(
+  'TaskCard',
+  Task.omit({
+    description: true,
+    acceptance: true,
+    handoff: true,
+    assumptions: true,
+    verification: true,
+    test_verification: true,
+    requirements: true,
+    model_override: true,
+    paths: true,
+    pre_gate: true,
+    lane: true,
+  }),
+  'A task without its long texts, for boards and pickers',
+);
+export type TaskCard = z.infer<typeof TaskCard>;
+
+/** `GET /projects/:id/task-board` */
+export const TaskBoardQuery = z.object({
+  /** The `as_of` of the caller's last answer: only what changed since then. */
+  since: Timestamp.optional(),
+  /** Which closed (done, cancelled) tasks a full answer holds: the newest ones (default) or all of them. */
+  closed: z.enum(['recent', 'all']).optional(),
+});
+export type TaskBoardQuery = z.input<typeof TaskBoardQuery>;
+
+export const TaskBoard = named(
+  'TaskBoard',
+  z.object({
+    /** True: only the tasks changed since `since`; false: the whole answer, replacing what the caller had. */
+    delta: z.boolean(),
+    /** Key order. A full answer: every open task, the closed ones asked for and those open tasks depend on. */
+    items: z.array(TaskCard),
+    /** Ids of the tasks deleted since `since`; empty in a full answer. */
+    deleted: z.array(Ulid),
+    /** All tasks of the project, also those not in `items`. */
+    counts: z.object({ open: z.int().min(0), done: z.int().min(0), cancelled: z.int().min(0) }),
+    /** A full answer with every task of the project; null in a delta. */
+    complete: z.boolean().nullable(),
+    /**
+     * A full answer without older closed tasks: every task closed at or after this time (`done_at`, else
+     * `updated_at`) is in it. Null: nothing was left out, or a delta.
+     */
+    closed_since: Timestamp.nullable(),
+    /** Send it back as `since`. */
+    as_of: Timestamp,
+  }),
+  "The project's tasks as its board loads them (VM-3078)",
+);
+export type TaskBoard = z.infer<typeof TaskBoard>;
+
+/** `GET /projects/:id/task-search` */
+export const TaskSearchQuery = z.object({ q: z.string().trim().min(1).max(500) });
+export type TaskSearchQuery = z.input<typeof TaskSearchQuery>;
+export const TaskSearchResult = named('TaskSearchResult', z.object({ ids: z.array(Ulid) }));
+export type TaskSearchResult = z.infer<typeof TaskSearchResult>;
+
+/** `GET /tasks/:id/linked` */
+export const TaskLinked = named('TaskLinked', z.object({ items: z.array(TaskCard) }));
+export type TaskLinked = z.infer<typeof TaskLinked>;
+
 /** `GET /projects/:id/tasks/next?mode=` */
 /** `mode` defaults to the run's mode for run tokens (another mode → 403), else `dev`. */
 export const TaskNextQuery = z.object({

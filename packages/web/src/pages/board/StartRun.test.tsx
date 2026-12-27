@@ -1,4 +1,5 @@
 // Start run on a task (task VM-499): what the drawer and the card menu offer, the start call, the confirm dialog.
+import { boardData, boardKey } from './boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project, Run, RunPreview, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
@@ -9,7 +10,7 @@ import { ME_KEY } from '../../auth/AuthGate.js';
 import { api, ApiError } from '../../lib/api.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import { BoardPage } from './BoardPage.js';
-import { boardKey, taskKey } from './model.js';
+import { taskKey } from './model.js';
 import {
   heldIndex,
   heldRun,
@@ -187,7 +188,7 @@ describe('Start run on a task (task VM-499)', () => {
       render(
         <BoardPage project={project} />,
         (c) => {
-          c.setQueryData(boardKey(P), [t]);
+          c.setQueryData(boardKey(P), boardData([t]));
           c.setQueryData(taskKey('SH-1'), t);
           c.setQueryData(taskRunsKey(t.id), runs);
         },
@@ -329,11 +330,14 @@ describe('Start run on a task (task VM-499)', () => {
       },
     ];
     const seed = (c: QueryClient) => {
-      c.setQueryData(boardKey(P), [
-        task(1),
-        task(2, { type: 'design', title: 'Inbox mockups' }),
-        task(3, { status: 'review', title: 'Check the login' }),
-      ]);
+      c.setQueryData(
+        boardKey(P),
+        boardData([
+          task(1),
+          task(2, { type: 'design', title: 'Inbox mockups' }),
+          task(3, { status: 'review', title: 'Check the login' }),
+        ]),
+      );
       c.setQueryData(['nodes', 'start-run'], nodes);
     };
     const html = render(<StartRunDialog project={project} mode="test" onClose={() => {}} onStarted={() => {}} />, seed);

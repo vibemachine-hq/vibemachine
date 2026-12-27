@@ -34,6 +34,7 @@ import {
 } from '../../ui/runProfileModel.js';
 import { plainTerm } from '../../ui/simple.js';
 import { criteriaText, parseCriteria, sameCriteria } from '../../ui/criteria.js';
+import { boardKey, closedAt, type BoardTask } from './boardData.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
 
@@ -250,33 +251,39 @@ export const doneSince = (now: number, days = DONE_DAYS) => new Date(now - days 
 export interface ColumnView {
   column: BoardColumn;
   /** Cards of the main zone, in order. */
-  tasks: Task[];
+  tasks: BoardTask[];
   /** To do: backlog cards below the divider. */
-  backlog: Task[];
+  backlog: BoardTask[];
   /** In progress: cards waiting for the owner, below the "Waiting for you" divider (task VM-339). */
-  waiting: Task[];
+  waiting: BoardTask[];
   /** Every card of the column (both zones, including the ones Done hides). */
   count: number;
   /** Done cards beyond the limit. */
   hidden: number;
 }
 
-const doneTime = (t: Task) => t.done_at ?? t.updated_at;
-
 /**
  * Cards per column: priority then key; Done newest first, cut to `doneLimit` (or to the ones done at or after `since`,
  * VM-1441) unless `showAllDone`. `ownerWait` tells
- * which cards wait for the owner (task VM-339): a column with `ownerWaits` lists them apart, after its other cards.
+ * which cards wait for the owner (task VM-339): a column with `ownerWaits` lists them apart, after its other cards. `older`:
+ * closed tasks not loaded yet (VM-3078), counted as hidden ones.
  */
 export function columnViews(
-  tasks: readonly Task[],
+  tasks: readonly BoardTask[],
   columns: readonly BoardColumn[],
   {
     doneLimit = DONE_LIMIT,
     showAllDone = false,
     since,
     ownerWait,
-  }: { doneLimit?: number; showAllDone?: boolean; since?: string; ownerWait?: (t: Task) => boolean } = {},
+    older,
+  }: {
+    doneLimit?: number;
+    showAllDone?: boolean;
+    since?: string;
+    ownerWait?: (t: BoardTask) => boolean;
+    older?: { done: number; cancelled: number };
+  } = {},
 ): ColumnView[] {
   return columns.map((column) => {
     const mine = tasks.filter((t) => column.statuses.includes(t.status));
@@ -286,13 +293,14 @@ export function columnViews(
     const zone = column.backlog;
     const backlog = zone ? tasks.filter((t) => zone.statuses.includes(t.status)).sort(byPriority) : [];
     if (column.target === 'done') {
-      main.sort((a, b) => doneTime(b).localeCompare(doneTime(a)) || keyNumber(b.key) - keyNumber(a.key));
+      main.sort((a, b) => closedAt(b).localeCompare(closedAt(a)) || keyNumber(b.key) - keyNumber(a.key));
       const shown = showAllDone
         ? main
         : since !== undefined
-          ? main.filter((t) => doneTime(t) >= since)
+          ? main.filter((t) => closedAt(t) >= since)
           : main.slice(0, doneLimit);
-      return { column, tasks: shown, backlog, waiting, count: main.length, hidden: main.length - shown.length };
+      const count = main.length + (older?.done ?? 0);
+      return { column, tasks: shown, backlog, waiting, count, hidden: count - shown.length };
     }
     main.sort(byPriority);
     return { column, tasks: main, backlog, waiting, count: main.length + backlog.length + waiting.length, hidden: 0 };
@@ -375,7 +383,7 @@ export function keyNumber(key: string): number {
 }
 
 /** Within a column: priority first (0 = urgent), then key order. */
-export function byPriority(a: Task, b: Task): number {
+export function byPriority(a: BoardTask, b: BoardTask): number {
   return a.priority - b.priority || keyNumber(a.key) - keyNumber(b.key);
 }
 
@@ -383,18 +391,18 @@ export function byPriority(a: Task, b: Task): number {
  * Where a dropped card will show in a zone (task 544): columns keep their sort (priority then key; Done newest first),
  * so the insertion slot goes to that position rather than under the pointer.
  */
-export function landingIndex(task: Task, zoneTasks: readonly Task[], target: TaskStatus): number {
+export function landingIndex(task: BoardTask, zoneTasks: readonly BoardTask[], target: TaskStatus): number {
   if (target === 'done') return 0;
   return zoneTasks.filter((t) => t.id !== task.id && byPriority(t, task) < 0).length;
 }
 
 /** List view order: status flow, then priority and key. */
-export function byStatus(a: Task, b: Task): number {
+export function byStatus(a: BoardTask, b: BoardTask): number {
   return STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || byPriority(a, b);
 }
 
-export function groupByStatus(tasks: Task[]): Map<TaskStatus, Task[]> {
-  const out = new Map<TaskStatus, Task[]>(STATUS_ORDER.map((s) => [s, []]));
+export function groupByStatus(tasks: BoardTask[]): Map<TaskStatus, BoardTask[]> {
+  const out = new Map<TaskStatus, BoardTask[]>(STATUS_ORDER.map((s) => [s, []]));
   for (const t of tasks) out.get(t.status)?.push(t);
   for (const list of out.values()) list.sort(byPriority);
   return out;
@@ -407,7 +415,7 @@ export interface Flag {
 }
 
 /** `merged 1a2b3c4` (the newest repo merge; `+N` more repos, VM-1647); null before the merge, normal in Review (VM-2751). */
-export function mergedFlag(t: Pick<Task, 'merged'>): Flag | null {
+export function mergedFlag(t: Pick<BoardTask, 'merged'>): Flag | null {
   const merges = Object.values(t.merged ?? {}).sort((a, b) => (a.at < b.at ? 1 : -1));
   if (!merges.length) return null;
   const more = merges.length > 1 ? ` +${merges.length - 1}` : '';
@@ -418,7 +426,7 @@ export function mergedFlag(t: Pick<Task, 'merged'>): Flag | null {
  * Card flags (DESIGN TaskCard): blocked, waiting, verified, rejected (attempts > 0 while open), owner review, merged on
  * review cards.
  */
-export function taskFlags(t: Task): Flag[] {
+export function taskFlags(t: BoardTask): Flag[] {
   const flags: Flag[] = [];
   if (t.status === 'blocked') flags.push({ label: 'blocked', tone: 'ac' });
   if (t.status === 'waiting') flags.push({ label: 'waiting', tone: 'tx2' });
@@ -581,7 +589,8 @@ export function parseFilter(params: URLSearchParams): BoardFilter {
   };
 }
 
-export function matchesFilter(t: Task, f: BoardFilter): boolean {
+/** `found`: ids of the tasks with the search text, descriptions included (the master's answer; cards have none). */
+export function matchesFilter(t: BoardTask, f: BoardFilter, found?: ReadonlySet<string>): boolean {
   if (!f.showCancelled && t.status === 'cancelled') return false;
   if (f.milestone === 'none' ? t.milestone_id !== null : f.milestone && t.milestone_id !== f.milestone) return false;
   if (f.source && sourceKind(t.source) !== f.source) return false;
@@ -592,7 +601,7 @@ export function matchesFilter(t: Task, f: BoardFilter): boolean {
   if (f.cycle !== null && t.cycle_seq !== f.cycle) return false;
   if (f.priority !== undefined && t.priority !== f.priority) return false;
   const q = f.q.trim().toLowerCase();
-  if (q && !`${t.key} ${t.title} ${t.description}`.toLowerCase().includes(q)) return false;
+  if (q && !found?.has(t.id) && !`${t.key} ${t.title} ${t.description ?? ''}`.toLowerCase().includes(q)) return false;
   return true;
 }
 
@@ -609,6 +618,9 @@ export function isFiltered(f: BoardFilter): boolean {
     f.q.trim(),
   );
 }
+
+/** Whether `f` may match closed tasks the first load left out ("Blocked / waiting" tasks are all open). */
+export const needsOlder = (f: BoardFilter): boolean => !f.stuck && (f.showCancelled || isFiltered(f));
 
 /** One active filter as a removable chip (VM-1441): its URL key and its text ("Milestone: M5"). */
 export interface ActiveFilter {
@@ -649,14 +661,14 @@ export function clearedFilters(params: URLSearchParams): URLSearchParams {
 }
 
 /** The work cycles the project's tasks belong to, newest first (VM-1647). */
-export function allCycles(tasks: readonly Task[]): number[] {
+export function allCycles(tasks: readonly BoardTask[]): number[] {
   return [...new Set(tasks.flatMap((t) => (typeof t.cycle_seq === 'number' ? [t.cycle_seq] : [])))].sort(
     (a, b) => b - a,
   );
 }
 
 /** Every label used in the project, sorted. */
-export function allLabels(tasks: Task[]): string[] {
+export function allLabels(tasks: readonly BoardTask[]): string[] {
   return [...new Set(tasks.flatMap((t) => t.labels))].sort((a, b) => a.localeCompare(b));
 }
 
@@ -1051,8 +1063,6 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
 
 // ── Flows (what the screen calls; tests drive them against a fake master) ───────────────────────────────────────
 
-export const boardKey = (projectId: string) => ['tasks', 'board', projectId] as const;
-
 /** The waiting follow-ups of a project (VM-2827). */
 export const followupsKey = (projectId: string) => ['tasks', 'followups', projectId] as const;
 
@@ -1077,26 +1087,6 @@ export function laneSaved(client: QueryClient, projectId: string, saved: LaneVie
   ]);
 }
 export const taskKey = (id: string) => ['tasks', 'one', id] as const;
-
-/** Every task of the project (pages of 500, up to 5000); a cancelled load asks for no further page (VM-2234). */
-export async function loadBoard(
-  projectId: string,
-  client: BoardClient = defaultApi,
-  signal?: AbortSignal,
-): Promise<Task[]> {
-  const out: Task[] = [];
-  let cursor: string | undefined;
-  do {
-    signal?.throwIfAborted();
-    const page = (await client.ops.listTasks({
-      params: { id: projectId },
-      query: { limit: 500, ...(cursor ? { cursor } : {}) } as never,
-    })) as { items: Task[]; next_cursor: string | null };
-    out.push(...page.items);
-    cursor = page.next_cursor ?? undefined;
-  } while (cursor && out.length < 5000);
-  return out;
-}
 
 /**
  * Creates what the form asks for: a task, a follow-up (`status` later) or a request to another project (VM-2827), whose
@@ -1170,7 +1160,7 @@ const ACTION_OP = {
 
 /** Runs a status action with If-Match. */
 export async function actOnTask(
-  task: Task,
+  task: Pick<Task, 'id' | 'version'>,
   action: TaskAction,
   note?: string,
   client: BoardClient = defaultApi,
@@ -1182,16 +1172,20 @@ export async function actOnTask(
 }
 
 /** Moves a task to a column: the one legal action, or throws with the reason (never sends an illegal move). */
-export function moveTask(task: Task, to: TaskStatus, note?: string, client: BoardClient = defaultApi): Promise<Task> {
+export function moveTask(
+  task: BoardTask,
+  to: TaskStatus,
+  note?: string,
+  client: BoardClient = defaultApi,
+): Promise<Task> {
   const m = moveFor(task, to);
   if (!m.ok) return Promise.reject(new Error(m.reason));
   return actOnTask(task, m.action, note, client);
 }
 
-/** Replaces (or adds) a task in a cached list. */
-export function upsert(list: Task[] | undefined, t: Task): Task[] {
-  const cur = list ?? [];
-  return cur.some((x) => x.id === t.id) ? cur.map((x) => (x.id === t.id ? t : x)) : [...cur, t];
+/** Replaces (or adds) a task in a list. */
+export function upsert(list: readonly BoardTask[], t: BoardTask): BoardTask[] {
+  return list.some((x) => x.id === t.id) ? list.map((x) => (x.id === t.id ? t : x)) : [...list, t];
 }
 
 /** Inbox state of a task assumption (task VM-97): waiting, confirmed (OK), changed, auto-confirmed, or dismissed. */

@@ -395,10 +395,7 @@ function useRunTasks(project: Project | undefined, containers: readonly CContain
     enabled: project !== undefined && ids.length > 0,
     staleTime: 30_000,
   });
-  const names = useProjectTaskNames(
-    project?.id ?? '',
-    project !== undefined && !!runs.data?.some((r) => r.task_ids[0]),
-  );
+  const names = useProjectTaskNames(project?.id ?? '', project ? (runs.data ?? []).flatMap((r) => r.task_ids) : []);
   const out = new Map<string, { key: string; title: string }>();
   for (const r of runs.data ?? []) {
     // The newest task: a run works on them one after the other.

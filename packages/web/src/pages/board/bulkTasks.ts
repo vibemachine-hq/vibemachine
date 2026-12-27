@@ -2,6 +2,7 @@
  * Several tasks at once on Board › List (VM-2825): the selection's rules, what a step does to each selected task (sent,
  * already so, refused), sending it through `POST /tasks/bulk` and how a finished step is undone. No React here.
  */
+import { type BoardTask } from './boardData.js';
 import {
   TASK_BULK_MAX,
   type LaneView,
@@ -74,24 +75,24 @@ export interface Refusal {
 
 /** One task's part of a step: its operations in order (an undo may need two). */
 export interface Unit {
-  task: Task;
+  task: BoardTask;
   ops: TaskBulkOp[];
 }
 
 export interface Plan {
   units: Unit[];
   /** Tasks that are already what the step makes them: nothing is sent. */
-  same: Task[];
+  same: BoardTask[];
   refused: Refusal[];
 }
 
-const refuse = (t: Task, reason: string): Refusal => ({ id: t.id, key: t.key, reason });
+const refuse = (t: BoardTask, reason: string): Refusal => ({ id: t.id, key: t.key, reason });
 
 /**
  * The selected tasks linked to another selected one (dependency, parent, filed for): deleting or closing one of them
  * writes the other too, so its version changes within the same step.
  */
-export function linkedIds(tasks: readonly Task[]): ReadonlySet<string> {
+export function linkedIds(tasks: readonly BoardTask[]): ReadonlySet<string> {
   const selected = new Set(tasks.map((t) => t.id));
   const out = new Set<string>();
   for (const t of tasks) {
@@ -106,7 +107,7 @@ export function linkedIds(tasks: readonly Task[]): ReadonlySet<string> {
  * What a step sends per task. Operations name the version the board shows (If-Match, SPEC §17.1), except where the
  * step itself changes it ({@link linkedIds}).
  */
-export function planStep(step: Exclude<BulkStep, { kind: 'lane' }>, tasks: readonly Task[]): Plan {
+export function planStep(step: Exclude<BulkStep, { kind: 'lane' }>, tasks: readonly BoardTask[]): Plan {
   const plan: Plan = { units: [], same: [], refused: [] };
   const linked = step.kind === 'delete' || step.kind === 'cancel' || step.kind === 'status' ? linkedIds(tasks) : null;
   for (const t of tasks) {
@@ -147,7 +148,7 @@ export function planStep(step: Exclude<BulkStep, { kind: 'lane' }>, tasks: reado
  * The Status menu: what at least one selected task can move to, with how many can. Blocked is left out (each needs its
  * own note and opens an inbox item), Cancelled has its own button with a question.
  */
-export function statusChoices(tasks: readonly Task[]): { status: TaskStatus; count: number }[] {
+export function statusChoices(tasks: readonly BoardTask[]): { status: TaskStatus; count: number }[] {
   const counts = new Map<TaskStatus, number>();
   for (const t of tasks) for (const s of moveTargets(t)) counts.set(s, (counts.get(s) ?? 0) + 1);
   return STATUS_ORDER.filter((s) => s !== 'blocked' && s !== 'cancelled' && counts.has(s)).map((status) => ({
@@ -157,7 +158,7 @@ export function statusChoices(tasks: readonly Task[]): { status: TaskStatus; cou
 }
 
 /** The labels the selected tasks carry, with how many carry each. */
-export function labelCounts(tasks: readonly Task[]): { label: string; count: number }[] {
+export function labelCounts(tasks: readonly BoardTask[]): { label: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const t of tasks) for (const l of new Set(t.labels)) counts.set(l, (counts.get(l) ?? 0) + 1);
   return [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => a.label.localeCompare(b.label));
@@ -167,7 +168,7 @@ export function labelCounts(tasks: readonly Task[]): { label: string; count: num
 
 /** A task a step changed: as it was and as the master answered it (null: deleted, or in another lane). */
 export interface Changed {
-  before: Task;
+  before: BoardTask;
   after: Task | null;
 }
 
@@ -279,7 +280,7 @@ export function undoPlan(step: BulkStep, changed: readonly Changed[]): Outcome['
 
 export async function runStep(
   step: Exclude<BulkStep, { kind: 'lane' }>,
-  tasks: readonly Task[],
+  tasks: readonly BoardTask[],
   client: BoardClient = defaultApi,
 ): Promise<Outcome> {
   const plan = planStep(step, tasks);
@@ -309,15 +310,15 @@ const FINISHED: readonly TaskStatus[] = ['done', 'cancelled'];
 
 export interface LanePlan {
   /** Lanes the tasks leave first: a task is in one open lane at most. */
-  leave: { lane: LaneView; tasks: Task[] }[];
+  leave: { lane: LaneView; tasks: BoardTask[] }[];
   /** Tasks that join the target in this order (all leaving ones, and those of the main stream). */
-  join: Task[];
-  same: Task[];
+  join: BoardTask[];
+  same: BoardTask[];
   refused: Refusal[];
 }
 
 /** Moves to a lane, or (null) out of every lane. Only tasks on a lane's own list can leave it. */
-export function planLane(target: LaneView | null, tasks: readonly Task[], lanes: readonly LaneView[]): LanePlan {
+export function planLane(target: LaneView | null, tasks: readonly BoardTask[], lanes: readonly LaneView[]): LanePlan {
   const laneOf = new Map(lanes.flatMap((l) => l.tasks.map((t) => [t.id, l] as const)));
   const plan: LanePlan = { leave: [], join: [], same: [], refused: [] };
   for (const t of tasks) {
@@ -346,7 +347,7 @@ export function planLane(target: LaneView | null, tasks: readonly Task[], lanes:
 export async function runLane(
   projectId: string,
   target: LaneView | null,
-  tasks: readonly Task[],
+  tasks: readonly BoardTask[],
   lanes: readonly LaneView[],
   client: BoardClient = defaultApi,
 ): Promise<Outcome> {

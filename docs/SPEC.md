@@ -3146,6 +3146,12 @@ dev|test|merge] [--global]`.
   the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it,
   and setting it back holds again with a new item (VM-2428).
   A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
+- **Board loading** (VM-3078, `packages/master/src/tasks/board.ts`, `packages/web/src/pages/board/boardData.ts`): the
+  board opens with the open tasks and the newest 100 closed ones as cards without long texts; a live event then loads
+  only the changed tasks. The older closed tasks load once a view needs them: a filter or search, Show all / Show older,
+  the Filters, the task form, Lanes, Milestones and the task pickers. Counts come from the master and cover every task;
+  the text search runs on the master (cards have no description). If the loaded tasks do not add up to the counts, the
+  board loads again. Lists render 200 rows at a time.
 - **Task cost** (VM-1748, `packages/master/src/usage/task-costs.ts`): a task's cost is its share of every work run
   (not controller/chat) that took it, all time: the run's cost split equally among the tasks the run took (the split
   of `GET /usage/efficiency`'s cost per finished task, VM-1743). `GET /projects/:id/task-costs` lists cost, runs and

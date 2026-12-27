@@ -1,11 +1,11 @@
 // Containers tab and node Docker section (task 182): grouped containers with actions, orphan flag, images, volumes,
 // unmanaged read-only group.
+import { boardData, boardKey } from '../board/boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { NodeInventoryView, Project, ProjectContainers } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { boardKey } from '../board/model.js';
 import { ContainersPanel, containersKey, splitMiddle } from './ContainersPanel.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -144,10 +144,13 @@ describe('containers panel (task 182)', () => {
     });
     c.setQueryData(['nodes', 'list'], READY);
     c.setQueryData(['runs', 'container-tasks', P, run], [{ id: run, task_ids: ['T1', 'T2'] }]);
-    c.setQueryData(boardKey(P), [
-      { id: 'T1', key: 'SH-1', title: 'Old task' },
-      { id: 'T2', key: 'SH-2', title: 'Fix the cart' },
-    ]);
+    c.setQueryData(
+      boardKey(P),
+      boardData([
+        { id: 'T1', key: 'SH-1', title: 'Old task' },
+        { id: 'T2', key: 'SH-2', title: 'Fix the cart' },
+      ] as never),
+    );
     const html = renderToString(
       <QueryClientProvider client={c}>
         <StaticRouter location="/">
