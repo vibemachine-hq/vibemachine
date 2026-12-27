@@ -7408,6 +7408,15 @@ before; server-side filters with pages would have needed every filter and count 
 the master, because cards carry no description. Done therefore opens with at most the newest 100 tasks of its seven
 days.
 
+### 2026-12-27 — The node repairs duplicate project networks itself (agent decision, VM-3082)
+
+Docker before 25 (Debian 12 ships 20.10) checks for a duplicate network name only best effort: two creates at once both
+succeed, and from then on no container starts on that name. One node now changes a project's network one step at a time.
+Two nodes on one engine share no lock, so each start also looks for duplicates and removes the unused ones; every node
+keeps the same one (most containers, else the oldest). A duplicate that containers are attached to stays and is logged,
+because moving a running container to the other network would cut its connections. The price is two more small API
+calls per start.
+
 ### 2026-12-27 — The page asks for the board before the app runs (agent decision, VM-3078)
 
 With little data left to load, the

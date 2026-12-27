@@ -40,6 +40,32 @@ export const ROOT_RUN_CAPS = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETU
 /** Project networks (task 364): `vibem-proj-<project id>`. */
 const PROJECT_NETWORK = /^vibem-proj-[a-z0-9]+$/;
 
+/** One Docker network of a project; `others` = attached containers besides this node's own (`self`). */
+interface ProjectNetwork {
+  id: string;
+  created: string;
+  others: number;
+  self: boolean;
+}
+
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * One change at a time per project network (VM-3082), across all runtimes of the process: a node has several (runs,
+ * chats, logins, …) on one engine.
+ */
+const projectNetworkSteps = new Map<string, Promise<unknown>>();
+async function projectNetworkLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  const prev = projectNetworkSteps.get(name) ?? Promise.resolve();
+  const step = prev.catch(() => undefined).then(fn);
+  projectNetworkSteps.set(name, step);
+  try {
+    return await step;
+  } finally {
+    if (projectNetworkSteps.get(name) === step) projectNetworkSteps.delete(name);
+  }
+}
+
 /** The container this process runs in (Docker sets the host name to the short container id), or null on the host. */
 function detectSelfContainer(): string | null {
   return existsSync('/.dockerenv') ? hostname() : null;
@@ -381,10 +407,6 @@ export class DockerRuntime implements Runtime {
     }
   }
 
-  /**
-   * A project's bridge network (task 364), created on first use (another node or a racing start may have created it:
-   * fine), with this node's own container attached when it runs in one.
-   */
   /** Containers this runtime started per project network (a finishing run must not remove it under a starting one). */
   private readonly netUsers = new Map<string, number>();
 
@@ -439,49 +461,109 @@ export class DockerRuntime implements Runtime {
   }
 
   private async removeIdleProjectNetwork(name: string): Promise<void> {
-    const info = await this.engine
-      .json<{ Containers?: Record<string, unknown> | null }>('GET', `/networks/${encodeURIComponent(name)}`)
-      .catch(() => undefined);
-    if (!info) return;
-    const self = this.self();
-    const attached = Object.keys(info.Containers ?? {});
-    if (attached.some((id) => !self || !id.startsWith(self))) return;
-    if (self && attached.length) {
-      await this.engine
-        .json('POST', `/networks/${encodeURIComponent(name)}/disconnect`, { Container: self, Force: true })
-        .catch(() => undefined);
-    }
-    // A container another node started meanwhile keeps it (403 active endpoints): fine.
-    await this.engine.json('DELETE', `/networks/${encodeURIComponent(name)}`).catch(() => undefined);
+    await projectNetworkLock(name, async () => {
+      // A start that came in while this waited uses the network.
+      if ((this.netUsers.get(name) ?? 0) > 0) return;
+      const nets = await this.projectNetworks(name).catch(() => []);
+      // A container another node started meanwhile keeps it (403 active endpoints): fine.
+      for (const net of nets) if (net.others === 0) await this.removeNetwork(net).catch(() => undefined);
+    });
   }
 
+  /** The networks of exactly this name, in creation order (Docker allows several, VM-3082), with who is attached. */
+  private async projectNetworks(name: string): Promise<ProjectNetwork[]> {
+    const filters = encodeURIComponent(JSON.stringify({ name: [name] }));
+    // The name filter also matches parts of names.
+    const found = (
+      await this.engine.json<{ Id: string; Name: string }[]>('GET', `/networks?filters=${filters}`)
+    ).filter((n) => n.Name === name);
+    const self = this.self();
+    const nets: ProjectNetwork[] = [];
+    for (const { Id } of found) {
+      const info = await this.engine
+        .json<{ Created?: string; Containers?: Record<string, unknown> | null }>('GET', `/networks/${Id}`)
+        .catch((err: unknown) => {
+          // Another node removed it since the list.
+          if (err instanceof DockerApiError && err.status === 404) return undefined;
+          throw err;
+        });
+      if (!info) continue;
+      const attached = Object.keys(info.Containers ?? {});
+      const others = attached.filter((id) => !self || !id.startsWith(self)).length;
+      nets.push({ id: Id, created: info.Created ?? '', others, self: others < attached.length });
+    }
+    return nets.sort((a, b) => compare(a.created, b.created) || compare(a.id, b.id));
+  }
+
+  /** Removes a network, detaching this node's own container first. */
+  private async removeNetwork(net: ProjectNetwork): Promise<void> {
+    if (net.self) {
+      await this.engine
+        .json('POST', `/networks/${net.id}/disconnect`, { Container: this.self(), Force: true })
+        .catch(() => undefined);
+    }
+    await this.engine.json('DELETE', `/networks/${net.id}`).catch(ignoreNotFound);
+  }
+
+  /**
+   * Leaves one network of this name (VM-3082): engines before Docker 25 check for duplicates only best effort, so
+   * two creates at once (two nodes on one engine, an older node) can both succeed, and then no container starts on the
+   * name any more ("network … is ambiguous"). Every node keeps the same one: the one with the most containers, else
+   * the oldest. One that other containers are attached to is never removed.
+   */
+  private async removeDuplicateNetworks(name: string): Promise<void> {
+    try {
+      const nets = await this.projectNetworks(name);
+      if (nets.length < 2) return;
+      const keep = nets.reduce((best, n) => (n.others > best.others ? n : best));
+      for (const net of nets) {
+        if (net === keep) continue;
+        if (net.others > 0) {
+          this.opts.log?.(`network ${name} exists twice and both are in use: ${net.id} stays until it is idle`);
+          continue;
+        }
+        await this.removeNetwork(net);
+        this.opts.log?.(`network ${name} existed twice: removed the unused ${net.id}, kept ${keep.id}`);
+      }
+    } catch (err) {
+      this.opts.log?.(`could not check ${name} for duplicates: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * A project's bridge network (task 364), created on first use (another node or a racing start may have created it:
+   * fine), with this node's own container attached when it runs in one.
+   */
   async ensureProjectNetwork(name: string, labels: Record<string, string> = {}): Promise<void> {
     if (!PROJECT_NETWORK.test(name)) throw new Error(`not a project network: ${name}`);
-    await this.engine
-      .json('POST', '/networks/create', {
-        Name: name,
-        Driver: 'bridge',
-        CheckDuplicate: true,
-        Labels: {
-          [RUN_LABELS.managed]: 'true',
-          [RUN_LABELS.kind]: 'project-network',
-          ...(labels[RUN_LABELS.project] ? { [RUN_LABELS.project]: labels[RUN_LABELS.project] } : {}),
-        },
-      })
-      .catch((err: unknown) => {
-        if (!(err instanceof DockerApiError && err.status === 409)) throw err;
-      });
-    const self = this.self();
-    if (self) {
-      // 403 "already exists in network" and the like are fine; a failure only costs tunnels into this project.
+    await projectNetworkLock(name, async () => {
       await this.engine
-        .json('POST', `/networks/${encodeURIComponent(name)}/connect`, { Container: self })
+        .json('POST', '/networks/create', {
+          Name: name,
+          Driver: 'bridge',
+          CheckDuplicate: true,
+          Labels: {
+            [RUN_LABELS.managed]: 'true',
+            [RUN_LABELS.kind]: 'project-network',
+            ...(labels[RUN_LABELS.project] ? { [RUN_LABELS.project]: labels[RUN_LABELS.project] } : {}),
+          },
+        })
         .catch((err: unknown) => {
-          if (!(err instanceof DockerApiError && (err.status === 403 || err.status === 409))) {
-            this.opts.log?.(`could not attach ${self} to ${name}: ${(err as Error).message}`);
-          }
+          if (!(err instanceof DockerApiError && err.status === 409)) throw err;
         });
-    }
+      await this.removeDuplicateNetworks(name);
+      const self = this.self();
+      if (self) {
+        // 403 "already exists in network" and the like are fine; a failure only costs tunnels into this project.
+        await this.engine
+          .json('POST', `/networks/${encodeURIComponent(name)}/connect`, { Container: self })
+          .catch((err: unknown) => {
+            if (!(err instanceof DockerApiError && (err.status === 403 || err.status === 409))) {
+              this.opts.log?.(`could not attach ${self} to ${name}: ${(err as Error).message}`);
+            }
+          });
+      }
+    });
   }
 
   /**
