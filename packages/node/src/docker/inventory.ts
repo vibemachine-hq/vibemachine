@@ -11,6 +11,7 @@ import type {
 } from '@vibem/shared';
 import { INVENTORY_MAX_ITEMS, VIBEM_LABELS, clipInventory } from '@vibem/shared/node';
 import type { DockerEngine } from './engine.js';
+import { imageLabels, ownLabels, type Labels } from './own-labels.js';
 
 /** The engine calls the collector needs (a fake in tests). */
 export type InventoryEngine = Pick<DockerEngine, 'json'>;
@@ -63,8 +64,10 @@ function isoOrNull(s: string | undefined): string | null {
   return Number.isFinite(t) ? new Date(t).toISOString() : null;
 }
 
-export function toContainer(c: DockerContainer): InventoryContainer {
+/** `image`: the labels of the container's image, undefined when unknown. */
+export function toContainer(c: DockerContainer, image?: Labels): InventoryContainer {
   const labels = c.Labels ?? {};
+  const own = ownLabels(labels, image);
   return {
     id: c.Id,
     name: (c.Names?.[0] ?? c.Id.slice(0, 12)).replace(/^\//, ''),
@@ -79,9 +82,9 @@ export function toContainer(c: DockerContainer): InventoryContainer {
       type: p.Type ?? 'tcp',
     })),
     labels,
-    ...ownership(labels),
+    ...ownership(own),
     // The run label of a shared session container (VM-2121) names the share, not a run.
-    run_id: labels[VIBEM_LABELS.share] ? null : (labels[VIBEM_LABELS.run] ?? null),
+    run_id: own[VIBEM_LABELS.share] ? null : (own[VIBEM_LABELS.run] ?? null),
   };
 }
 
@@ -107,9 +110,16 @@ export async function collectInventory(
     const vols = volumes.Volumes ?? [];
     const truncated = [containers, images, vols, networks].some((l) => l.length > INVENTORY_MAX_ITEMS);
     const cap = <T>(l: T[]) => l.slice(0, INVENTORY_MAX_ITEMS);
+    const listed = cap(containers);
+    const labelsOf = new Map<string, Labels | undefined>(images.map((i) => [i.Id, i.Labels ?? {}]));
+    // The list leaves out intermediate images; only containers with our labels need theirs.
+    for (const c of listed) {
+      if (!c.ImageID || labelsOf.has(c.ImageID) || c.Labels?.[VIBEM_LABELS.managed] !== 'true') continue;
+      labelsOf.set(c.ImageID, await imageLabels(engine, c.ImageID));
+    }
     return clipInventory<NodeInventory>({
       collected_at,
-      containers: cap(containers).map(toContainer),
+      containers: listed.map((c) => toContainer(c, c.ImageID ? labelsOf.get(c.ImageID) : undefined)),
       images: cap(images).map((i): InventoryImage => {
         const labels = i.Labels ?? {};
         return {

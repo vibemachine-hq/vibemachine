@@ -6549,7 +6549,10 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
 - **Label contract.** Everything VibeMachine creates carries labels: `vibem.managed=true`, `vibem.project`,
   `vibem.kind (run|controller|chat|test_stack|browser|terminal|mcp_install|mcp_sidecar|image_build|job)`,
   `vibem.run`, `vibem.task`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`,
-  `vibem.node` (ULID of the creating node; task 232). Containers
+  `vibem.node` (ULID of the creating node; task 232). Docker copies an image's labels to every container made from it:
+  a container whose `vibem.*` labels all equal its image's was not started by VibeMachine and counts as unmanaged
+  (task VM-3088), so nothing prunes, stops or removes it from the inventory. The proxy marks the containers of a run
+  with `vibem.container=true`, which images the run builds do not get. Containers
   that agents start through the socket proxy (docker-in-run) get these labels **injected by the proxy** (agents can't
   create unlabelled containers). Host-runtime units are tracked the same way (`vibem-run-<id>` systemd units).
 - **Inventory** (task 180, proto 3: node → master `inventory` after `welcome`, after a mutating Docker action, on the master's `inventory.request` (proto 10, task 262 — the prune job plans from a fresh report) and every 60 s; the master keeps the

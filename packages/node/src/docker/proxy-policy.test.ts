@@ -144,6 +144,7 @@ describe('docker-in-run creates (tasks 97/181)', () => {
       'vibem.kind': 'test_stack',
       'vibem.created_by': 'agent',
       'vibem.node': RUN.nodeId,
+      'vibem.container': 'true',
     });
     expect(body.HostConfig).toMatchObject({
       NetworkMode: 'vibem-proj-shop',

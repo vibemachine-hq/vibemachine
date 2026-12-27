@@ -14,6 +14,9 @@ function fakeEngine() {
     'GET /containers/web/json': { Id: 'c1', Config: { Labels: managed, Tty: false } },
     'GET /containers/tty/json': { Id: 'c3', Config: { Labels: managed, Tty: true } },
     'GET /containers/pg/json': { Id: 'c2', Config: { Labels: {} } },
+    // Made by hand from a run's image: Docker copied the labels (VM-3088).
+    'GET /containers/by-hand/json': { Id: 'c4', Image: 'sha256:built', Config: { Labels: managed } },
+    'GET /images/sha256%3Abuilt/json': { Config: { Labels: managed } },
     'GET /images/vibem-project-p%3Av1/json': { Config: { Labels: managed } },
     'GET /volumes/vibem-cache-p': { Labels: managed },
   };
@@ -80,7 +83,10 @@ describe('node docker actions (task 233)', () => {
     const { engine, calls } = fakeEngine();
     const run = dockerActions(engine);
     expect(await run(msg({ target: 'pg' }))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
-    expect(calls.some(([m]) => m === 'POST')).toBe(false);
+    for (const action of ['container.stop', 'container.rm'] as const) {
+      expect(await run(msg({ action, target: 'by-hand' }))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    }
+    expect(calls.some(([m]) => m !== 'GET')).toBe(false);
     expect(await run(msg({ target: 'pg', allow_unmanaged: true }))).toEqual({ ok: true, result: {} });
     expect(await run(msg({ target: 'nope' }))).toMatchObject({ ok: false, error: { code: 'not_found' } });
     // Without the engine request line (task 250).

@@ -67,6 +67,7 @@ const spec = (over: Partial<TerminalSpec> = {}): TerminalSpec => ({
 
 const managed = {
   [VIBEM_LABELS.managed]: 'true',
+  [VIBEM_LABELS.kind]: 'run',
   [VIBEM_LABELS.run]: RUN.toLowerCase(),
   [VIBEM_LABELS.project]: PROJECT,
 };
@@ -125,7 +126,7 @@ describe('TerminalManager (task 480)', () => {
 
   it('refuses missing, stopped and unmanaged containers; container terminals report the run they belong to', async () => {
     const { engine } = fakeEngine({
-      stopped: { labels: { [VIBEM_LABELS.managed]: 'true' }, running: false },
+      stopped: { labels: managed, running: false },
       foreign: { labels: {} },
       runbox: { labels: managed },
     });

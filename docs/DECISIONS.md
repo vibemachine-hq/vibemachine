@@ -7450,3 +7450,12 @@ frame and the board, which is the page opened most (VM-3078). With 10 Mbit/s, 60
 dashboard opened in 1.7 s instead of 3.5 s and the board in 2.1 s instead of 2.6 s, both already compressed. `React.lazy`
 was not used: it shows its fallback also for a page already loaded, and it keeps a failed load until the page reloads.
 The bundler alone made 198 files, 93 of them at the start; two groups in `vite.config.ts` make it 45 and one.
+
+### 2026-12-27 — Labels from the image do not make a container VibeMachine's (agent decision, VM-3088)
+
+Prune removed a stopped container the owner had made from a project's image, because Docker copies image labels to
+containers. The node now compares a container's `vibem.*` labels with its image's: all equal means unmanaged. Only a
+container a run starts from an image it built itself looked the same, so the run's Docker proxy adds
+`vibem.container=true`. Such containers from before the update count as unmanaged; the run's own clean-up still takes
+them. When the image is gone, the kind decides. Taking the labels off project images was not an option: the disk clean-up
+and the image list need them.
