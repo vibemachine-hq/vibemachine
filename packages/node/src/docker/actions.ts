@@ -7,6 +7,7 @@ import type { LogsOpenMessage, NodeDockerActionMessage, NodeDockerResultMessage 
 import { DOCKER_LOGS_MAX_BYTES, VIBEM_LABELS } from '@vibem/shared/node';
 import type { Readable } from 'node:stream';
 import { DockerApiError, type DockerEngine } from './engine.js';
+import { hasSeveralNames, removeImageUnforced } from './image-remove.js';
 
 /** The engine calls the actions need (a fake in tests). */
 export type ActionEngine = Pick<DockerEngine, 'json' | 'logs'>;
@@ -62,11 +63,29 @@ export function dockerActions(engine: ActionEngine): DockerActionHandler {
         return {};
       }
       case 'image.rm': {
-        const info = await engine.json<{ Config?: { Labels?: Record<string, string> | null } }>(
-          'GET',
-          `/images/${t}/json`,
-        );
+        const info = await engine.json<{
+          Id: string;
+          RepoTags?: string[] | null;
+          RepoDigests?: string[] | null;
+          Config?: { Labels?: Record<string, string> | null };
+        }>('GET', `/images/${t}/json`);
         managed(info.Config?.Labels, msg, 'image');
+        const image = { id: info.Id, tags: info.RepoTags ?? [], digests: info.RepoDigests ?? [] };
+        // An id means the image with all its names (VM-3076); a name keeps Docker's own meaning.
+        if (!msg.force && msg.target === info.Id && hasSeveralNames(image)) {
+          // Docker would drop the first names before it notices the container at the last one.
+          const containers = await engine.json<{ Id: string; Names?: string[]; ImageID?: string }[]>(
+            'GET',
+            '/containers/json?all=true',
+          );
+          const user = containers.find((c) => c.ImageID === info.Id);
+          if (user) {
+            const name = user.Names?.[0]?.replace(/^\//, '') || user.Id.slice(0, 12);
+            throw new ActionError('conflict', `image is used by container ${name}`);
+          }
+          await removeImageUnforced(engine, image);
+          return {};
+        }
         await engine.json('DELETE', `/images/${t}?force=${msg.force ? 'true' : 'false'}`);
         return {};
       }

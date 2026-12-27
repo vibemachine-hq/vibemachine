@@ -156,6 +156,15 @@ export class DockerActionService {
     const { found, target, name } = this.resolve(node, kind, req.target);
     const readOnly = READ_ONLY.has(req.action);
     const allowUnmanaged = this.authorize(grant, node, kind, req, found, readOnly);
+    if (req.action === 'image.rm' && !req.force) {
+      // The node removes an image by its id, with every name it has: whoever named one of several must mean them all.
+      const tags = findImage(this.nodes.inventory(node.id).inventory?.images ?? [], req.target)?.tags ?? [];
+      if (tags.length > 1 && (tags.includes(req.target) || tags.includes(`${req.target}:latest`))) {
+        throw HttpError.conflict(
+          `image ${req.target} has ${tags.length} tags (${tags.join(', ')}): remove it by its id, or use --force`,
+        );
+      }
+    }
     const message: Omit<NodeDockerActionMessage, 'type' | 'request_id'> = {
       action: req.action,
       target,

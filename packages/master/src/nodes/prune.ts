@@ -157,7 +157,9 @@ export function pruneRunner(
         log(`failed ${item.kind} ${item.name}: ${error}`);
       }
     }
-    progress(100, 'done');
+    // The job itself succeeded: its message and `failed` say what is left (VM-3076).
+    progress(100, p.dry_run ? 'done' : `removed ${removed.length}${failed.length ? `, ${failed.length} failed` : ''}`);
+    if (failed.length) log(`${failed.length} of ${items.length} objects could not be removed`);
     return {
       node_id: node.id,
       node_name: node.name,
