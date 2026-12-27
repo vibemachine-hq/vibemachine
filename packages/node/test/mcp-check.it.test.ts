@@ -160,7 +160,7 @@ describe.skipIf(!enabled)('a server that exists only in the project run image (V
       runtime: inRun ? cliRuntime : runtime,
       image: runImage,
       projectImage: (p) => images.current(p),
-      timeoutMs: 10_000,
+      timeoutMs: 30_000,
       network: 'none',
     });
   const built: string[] = [];
@@ -169,7 +169,11 @@ describe.skipIf(!enabled)('a server that exists only in the project run image (V
   });
 
   it('is not in the plain image, passes once a run built the project image, and a broken one fails there', async () => {
-    expect(await check()).toMatchObject({ ok: false, project_image: false, error: expect.stringMatching(/not found/) });
+    expect(await check()).toMatchObject({
+      ok: false,
+      project_image: false,
+      error: expect.stringMatching(/exit 127.*not found/),
+    });
     const ws = join(root!, 'ws');
     await mkdir(join(ws, '.vibemachine'), { recursive: true });
     const answers = [

@@ -1,9 +1,10 @@
 // MCP check (task 40) with a scripted runtime (stdio) and a local Streamable HTTP stub.
+import { spawnSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { listenServerOnTestPort } from '../../master/test/ports.js';
-import { checkMcpServer, checkOnNode, stderrExcerpt } from './mcp-check.js';
+import { checkMcpServer, checkOnNode, SERVER_WITH_REQUESTS, stderrExcerpt } from './mcp-check.js';
 
 const tools = [
   { name: 'resolve-library-id', description: 'Find a library', inputSchema: { type: 'object' } },
@@ -77,6 +78,25 @@ describe('checkMcpServer (stdio via the runtime)', () => {
     expect((await checkMcpServer({ name: 'x', transport: 'stdio', command: 'x', args: [] })).error).toBe(
       'stdio check needs a runtime',
     );
+  });
+});
+
+describe('the shell around a stdio server (VM-3086)', () => {
+  const sh = (...argv: string[]) =>
+    spawnSync('sh', ['-c', SERVER_WITH_REQUESTS, 'sh', ...argv], {
+      env: { ...process.env, VIBEM_MCP_REQUEST: 'one\ntwo', VIBEM_MCP_HOLD: '60' },
+      encoding: 'utf8',
+      timeout: 8000,
+    });
+
+  it('ends with the server and its exit code, not after the hold time', () => {
+    expect(sh('no-such-mcp-server')).toMatchObject({ status: 127, stderr: expect.stringMatching(/not found/) });
+    expect(sh('sh', '-c', 'exit 3').status).toBe(3);
+  });
+
+  it('gives the server every request and its arguments as they are', () => {
+    const r = sh('sh', '-c', 'read -r a; read -r b; echo "$a+$b $1"', 'x', 'a b');
+    expect(r).toMatchObject({ status: 0, stdout: 'one+two a b\n' });
   });
 });
 

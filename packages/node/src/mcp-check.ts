@@ -66,6 +66,21 @@ const initialize = (id: number) => ({
 const initialized = { jsonrpc: '2.0', method: 'notifications/initialized' };
 const toolsList = (id: number) => ({ jsonrpc: '2.0', id, method: 'tools/list' });
 
+/**
+ * Runs "$@" with the requests on stdin, which stays open for `VIBEM_MCP_HOLD` seconds; ends with the server and its exit
+ * code. Not a plain pipeline: the shell would wait for the `sleep` after a server that exited at once (VM-3086).
+ */
+export const SERVER_WITH_REQUESTS = [
+  'p=$(mktemp -u) && mkfifo -m 600 "$p" || exit 1',
+  '(printf "%s\\n" "$VIBEM_MCP_REQUEST"; exec sleep "$VIBEM_MCP_HOLD") > "$p" &',
+  'f=$!',
+  '"$@" < "$p"',
+  'c=$?',
+  'kill "$f" 2>/dev/null',
+  'rm -f "$p"',
+  'exit "$c"',
+].join('\n');
+
 interface Tool {
   name?: unknown;
 }
@@ -98,14 +113,7 @@ async function checkStdio(target: McpCheckTarget, opts: McpCheckOptions): Promis
   const handle = await opts.runtime.start({
     runId: `mcpcheck-${target.name.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-${Date.now().toString(36)}`,
     image: opts.image ?? 'vibemachine-run:latest',
-    argv: [
-      'sh',
-      '-c',
-      '(printf "%s\\n" "$VIBEM_MCP_REQUEST"; sleep "$VIBEM_MCP_HOLD") | "$@"',
-      'sh',
-      target.command,
-      ...target.args,
-    ],
+    argv: ['sh', '-c', SERVER_WITH_REQUESTS, 'sh', target.command, ...target.args],
     env: { ...target.env, VIBEM_MCP_REQUEST: request, VIBEM_MCP_HOLD: String(Math.ceil(timeoutMs / 1000) + 5) },
     cwd: '/tmp',
     ...(opts.mounts?.length ? { mounts: [...opts.mounts] } : {}),
