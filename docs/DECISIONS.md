@@ -7389,14 +7389,28 @@ before a refusal stay gone. Somebody who names one tag of several still gets a 4
 A clean-up that could not remove some objects did the rest of its work, so the job keeps the status `succeeded` (its
 result lists what was removed); its message, its Activity line and the Jobs page say how many items failed and why.
 
-**2026-12-27, VM-3078 (agent): the board loads in two steps and follows changes.** A project with 3,000 tasks sent 13 MB
-on every open and on every task change. Now the first load is the open tasks and the newest 100 closed ones, and later
-loads ask what changed since the last one. Older closed tasks load once, all together, when a view needs them, and the
-filters keep running in the browser, so their results stay the same as before; server-side filters with pages would have
-needed every filter and count twice. Only the text search moved to the master, because cards carry no description. Done
-therefore opens with at most the newest 100 tasks of its seven days.
+### 2026-12-27 — Only repos that push through the master's proxy negotiate their pushes (agent decision, VM-3080)
 
-**2026-12-27, VM-3078 (agent): the page asks for the board before the app runs.** With little data left to load, the
+`push.negotiate` (VM-2959) was in the git config of the whole run, so every push negotiated, also to a throwaway local
+repo. Git before 2.47 (Debian 12 has 2.39) then prints `fatal: --negotiate-only needs …` on a push that only deletes,
+and a similar line on the first push to an empty local repo, although both succeed; agents and scripts took that for a
+failure. The setting now sits in the config of each session repo whose push URL is the proxy: there it keeps pushes
+small, and the proxy refuses deletions anyway. The price: a repo whose `push_allow` lets the run push straight to its
+remote no longer negotiates, so such a push can carry more history once the remote has moved on. A `git` wrapper on PATH
+would have kept that, but it would sit in front of every git call of a run.
+
+### 2026-12-27 — The board loads in two steps and follows changes (agent decision, VM-3078)
+
+A project with 3,000 tasks sent 13 MB on every open and on every task change. Now the first load is the open tasks and
+the newest 100 closed ones, and later loads ask what changed since the last one. Older closed tasks load once, all
+together, when a view needs them, and the filters keep running in the browser, so their results stay the same as
+before; server-side filters with pages would have needed every filter and count twice. Only the text search moved to
+the master, because cards carry no description. Done therefore opens with at most the newest 100 tasks of its seven
+days.
+
+### 2026-12-27 — The page asks for the board before the app runs (agent decision, VM-3078)
+
+With little data left to load, the
 board still took 1.8 s: the app's start and four requests one after the other. An inline script now asks for the session,
 project and board while the bundle loads. It repeats three URLs of the app; `early.test.ts` fails when they differ, and
 then the app would only ask again. The bundle built every API schema at start (300 ms), because pages import constants
