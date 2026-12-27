@@ -119,15 +119,20 @@ export function fromRepoAccess(r: RepoAccessResult): ConnectionResult {
   };
 }
 
-/** An MCP server's check on the connected nodes: it passes when every node listed its tools. */
+/**
+ * An MCP server's check on the connected nodes: it passes when every node that could check it listed its tools; none
+ * could (VM-3083, no run image of the server's project) = not tested.
+ */
 export function fromMcpChecks(list: McpCheckList): ConnectionResult {
   const checks: ConnectionCheck[] = list.checks.map((c) => ({
     name: c.node_name,
     ok: c.ok,
     detail: c.ok ? `${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}` : c.error,
-    needed_by: 'runs',
+    // Runs get a server that is not checkable on a node all the same.
+    ...(!c.ok && c.checkable === false ? { needed_by: null, unchecked: true } : { needed_by: 'runs' }),
   }));
-  const failed = checks.filter((c) => !c.ok);
+  const failed = checks.filter((c) => !c.ok && !c.unchecked);
+  const works = checks.filter((c) => c.ok);
   const latest =
     list.checks
       .map((c) => c.checked_at)
@@ -142,10 +147,14 @@ export function fromMcpChecks(list: McpCheckList): ConnectionResult {
       tested_at: latest,
     };
   }
+  if (!works.length) {
+    const summary = `Not checkable on ${checks.map((c) => c.name).join(', ')}: no run image of the project there yet`;
+    return { ok: false, not_tested: true, summary, checks, tested_at: latest };
+  }
   const tools = Math.max(...list.checks.map((c) => c.tools.length));
   return {
     ok: true,
-    summary: `Works on ${checks.length} node${checks.length === 1 ? '' : 's'} · ${tools} tool${tools === 1 ? '' : 's'}`,
+    summary: `Works on ${works.length} node${works.length === 1 ? '' : 's'} · ${tools} tool${tools === 1 ? '' : 's'}`,
     checks,
     tested_at: latest,
   };

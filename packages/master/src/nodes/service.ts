@@ -371,6 +371,8 @@ export interface NodeMcpCheckResult {
   schema_tokens: number;
   ms: number;
   error: string | null;
+  /** Ran in the run image of the server's project (VM-3083); absent: no project was sent, or an older node. */
+  project_image?: boolean;
 }
 
 /** First protocol with `inventory.request` (task 262). */
@@ -1484,6 +1486,7 @@ export class NodeService {
       schema_tokens: typeof r.schema_tokens === 'number' ? Math.max(0, Math.round(r.schema_tokens)) : 0,
       ms: typeof r.ms === 'number' ? Math.max(0, Math.round(r.ms)) : 0,
       error: typeof r.error === 'string' ? r.error.slice(0, 2000) : null,
+      ...(typeof r.project_image === 'boolean' ? { project_image: r.project_image } : {}),
     };
   }
 

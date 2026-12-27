@@ -147,6 +147,41 @@ describe('ProjectImages (task 34)', () => {
 });
 
 /** A registry shared by fake nodes: refs → image, one accepted login. */
+describe("the image of a project's last run (VM-3083)", () => {
+  const project = { id: '01PROJ', slug: 'Sync-Music' };
+  it('is unknown before a run, the built image after one, the base when nothing adds to it', async () => {
+    expect(await images.current(project)).toBeUndefined();
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\nRUN true\n');
+    await ensure();
+    expect(await images.current(project)).toBe('vibem-project-sync-music:latest');
+    // Another project that had this slug before; a restarted node still knows the image.
+    expect(await images.current({ ...project, id: '01OTHER' })).toBeUndefined();
+    expect(await new ProjectImages(docker).current(project)).toBe('vibem-project-sync-music:latest');
+    await rm(join(ws, '.vibemachine'), { recursive: true });
+    await ensure();
+    expect(await images.current(project)).toBeNull();
+  });
+
+  it('a cache hit moves :latest back to the image the run uses', async () => {
+    const tagged: string[] = [];
+    Object.assign(docker, {
+      tag: (from: string, to: string) => {
+        tagged.push(`${from} ${to}`);
+        docker.images.set(to, docker.images.get(from)!);
+        return Promise.resolve();
+      },
+    });
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\nRUN one\n');
+    const one = await ensure();
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\nRUN two\n');
+    await ensure();
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\nRUN one\n');
+    expect(await ensure()).toMatchObject({ image: one.image, built: false });
+    expect(tagged).toEqual([`${one.image} vibem-project-sync-music:latest`]);
+    expect(docker.images.get('vibem-project-sync-music:latest')).toBe(docker.images.get(one.image));
+  });
+});
+
 class FakeRegistry {
   images = new Map<string, ImageInfo>();
   pulls: string[] = [];

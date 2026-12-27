@@ -7434,6 +7434,15 @@ LAN. Compressing in the master, once at its start, would have cost a Pi seconds 
 a few seconds and the install about 2 MB instead. A proxy in front leaves an answer alone that already has a
 `content-encoding` (checked with Caddy and `encode`). Splitting the pages into chunks of their own is VM-3085.
 
+### 2026-12-27 — A project-only MCP server is judged only in its project's run image (agent decision, VM-3083)
+
+A server installed by `.vibemachine/Dockerfile` failed every check, because checks ran in the plain run image, and runs
+then lost it. A check now uses the image of the project's last run on that node. It does not build one: that needs a
+checkout and can take many minutes. Without the image the result is "not checkable here" and the server stays in: a
+server missing by mistake costs a run more than one that does not start. The upgrade marks earlier failures of such
+servers as not checkable, so runs get them back at once. After a change of the Dockerfile the check sees the new image
+only once a run has built it; a failure found before that ends with the next check (daily, or `vibem mcp check`).
+
 ### 2026-12-27 — Pages load on demand, the board stays in the first script (agent decision, VM-3085)
 
 The browser parsed all 3.6 MB of the app before the first page. The first script is now 1.25 MB: the shell, the project

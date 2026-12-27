@@ -1892,6 +1892,8 @@ export const mcpChecks = sqliteTable(
       .notNull()
       .references(() => nodes.id, { onDelete: 'cascade' }),
     ok: bool('ok').notNull(),
+    /** False = not checkable on this node (VM-3083): not ok, but no failure either. */
+    checkable: bool('checkable').notNull().default(true),
     tools: json<string[]>('tools').notNull(),
     schema_tokens: integer('schema_tokens').notNull(),
     ms: integer('ms').notNull(),

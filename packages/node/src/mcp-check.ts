@@ -22,6 +22,8 @@ export interface McpCheckTarget {
   headers?: Readonly<Record<string, string>>;
   /** Node install of the server (task 257): checked against that installed version. */
   install?: { kind: string; package?: string | undefined; version?: string | undefined } | null | undefined;
+  /** The project of a project-only server: checked in that project's run image (VM-3083). */
+  project?: { id: string; slug: string } | undefined;
 }
 
 export interface McpCheckResult {
@@ -32,6 +34,8 @@ export interface McpCheckResult {
   schema_tokens: number;
   ms: number;
   error?: string;
+  /** Set for a server with a `project`: whether it ran in that project's run image (VM-3083). */
+  project_image?: boolean;
 }
 
 export interface McpCheckOptions {
@@ -41,6 +45,11 @@ export interface McpCheckOptions {
   timeoutMs?: number;
   /** Mounts of the server's container (the node's tools for installed servers, task 257). */
   mounts?: readonly RuntimeMount[];
+  /**
+   * The run image this node has for a project (`ProjectImages.current`): null = the project's runs use the plain
+   * one, undefined = unknown here (the check runs in the plain image and says so).
+   */
+  projectImage?: (project: { id: string; slug: string }) => Promise<string | null | undefined>;
   /** Container network (`none` proves an installed server needs no download; default bridge). */
   network?: string;
   fetch?: typeof fetch;
@@ -200,12 +209,24 @@ function errorText(e: unknown): string {
 /**
  * A check on this node (task 257): a server with a node install runs from its installed version — `tools/` mounted
  * read-only at `/vibem/tools` and `tools/mcp-<name>/<version>/bin` first on PATH, exactly as runs see it; a node without
- * that version reports the check failed (install it first). Other servers check as before.
+ * that version reports the check failed (install it first). Other servers check as before. A project-only stdio server
+ * starts in its project's run image when this node has it (VM-3083); a check never builds one (it has no checkout).
  */
 export async function checkOnNode(
   target: McpCheckTarget,
   dataDir: Pick<NodeDataDir, 'tools' | 'sessionData'>,
   opts: McpCheckOptions = {},
+): Promise<McpCheckResult> {
+  if (!target.project || target.transport !== 'stdio') return checkInstalled(target, dataDir, opts);
+  const own = await opts.projectImage?.(target.project).catch(() => undefined);
+  const result = await checkInstalled(target, dataDir, own ? { ...opts, image: own } : opts);
+  return { ...result, project_image: own !== undefined };
+}
+
+async function checkInstalled(
+  target: McpCheckTarget,
+  dataDir: Pick<NodeDataDir, 'tools' | 'sessionData'>,
+  opts: McpCheckOptions,
 ): Promise<McpCheckResult> {
   const found = target.install
     ? mcpToolSpec({ name: target.name, command: target.command ?? null, install: target.install })

@@ -1082,6 +1082,11 @@ export const NodeMcpCheckMessage = z.object({
      * on PATH); a node without that version reports the check failed. Older masters send none.
      */
     install: NodeMcpInstallSpec.shape.install.optional(),
+    /**
+     * The project of a project-only stdio server (VM-3083): it is checked in that project's run image. The result's
+     * `project_image` says whether the node had it; older nodes ignore this field and report no `project_image`.
+     */
+    project: z.object({ id: Ulid, slug: z.string().min(1).max(200) }).optional(),
   }),
 });
 export type NodeMcpCheckMessage = z.infer<typeof NodeMcpCheckMessage>;

@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { listenServerOnTestPort } from '../../master/test/ports.js';
-import { checkMcpServer, stderrExcerpt } from './mcp-check.js';
+import { checkMcpServer, checkOnNode, stderrExcerpt } from './mcp-check.js';
 
 const tools = [
   { name: 'resolve-library-id', description: 'Find a library', inputSchema: { type: 'object' } },
@@ -77,6 +77,35 @@ describe('checkMcpServer (stdio via the runtime)', () => {
     expect((await checkMcpServer({ name: 'x', transport: 'stdio', command: 'x', args: [] })).error).toBe(
       'stdio check needs a runtime',
     );
+  });
+});
+
+describe('checkOnNode with a project-only server (VM-3083)', () => {
+  const dataDir = { tools: () => Promise.resolve([]), sessionData: () => Promise.reject(new Error('unused')) };
+  const target = { name: 'r2', transport: 'stdio' as const, command: 'r2mcp', args: [] };
+  const project = { id: '01PROJ', slug: 'shop' };
+  const answer = { output: [rpc(1, {}), rpc(2, { tools })], hang: true };
+
+  it.each([
+    ['the project image', () => Promise.resolve('vibem-project-shop:latest'), 'vibem-project-shop:latest', true],
+    ['the plain image its runs use', () => Promise.resolve(null), 'vibemachine-run:dev', true],
+    ['the plain image, not the project one', () => Promise.resolve(undefined), 'vibemachine-run:dev', false],
+    ['the plain image when Docker fails', () => Promise.reject(new Error('x')), 'vibemachine-run:dev', false],
+  ])('starts in %s', async (_what, projectImage, image, own) => {
+    const runtime = new FakeRuntime().script(answer);
+    const r = await checkOnNode({ ...target, project }, dataDir, {
+      runtime,
+      image: 'vibemachine-run:dev',
+      projectImage,
+    });
+    expect(r).toMatchObject({ ok: true, project_image: own });
+    expect(runtime.started[0]!.image).toBe(image);
+  });
+
+  it('other servers keep the plain image and say nothing about a project', async () => {
+    const runtime = new FakeRuntime().script(answer);
+    const r = await checkOnNode(target, dataDir, { runtime, image: 'vibemachine-run:dev' });
+    expect(r).not.toHaveProperty('project_image');
   });
 });
 
