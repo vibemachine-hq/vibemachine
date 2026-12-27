@@ -161,6 +161,19 @@ describe('docker prune (task 247)', () => {
     ]);
   });
 
+  it('an image stays while an unmanaged container uses it, however Docker names it (VM-3088)', () => {
+    const using = (image: string): NodeInventory => ({
+      ...inv,
+      containers: [{ ...inv.containers[0]!, image, state: 'created', ...own(null, null, false) }],
+      images: inv.images.map((i) => ({ ...i, containers: i.id === 'sha256:k0' ? 1 : 0 })),
+    });
+    for (const name of ['vibem-project-shop:k0', 'vibem-project-shop', 'k0']) {
+      const plan = planPrune(using(name), params({}), new Set()).map((i) => i.target);
+      expect(plan).toContain('sha256:k1');
+      expect(plan).not.toContain('sha256:k0');
+    }
+  });
+
   describe('runner', () => {
     const dbs: ReturnType<typeof memoryDb>[] = [];
     afterEach(() => dbs.splice(0).forEach((d) => d.close()));

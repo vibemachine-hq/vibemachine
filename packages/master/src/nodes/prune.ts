@@ -74,9 +74,11 @@ export function planPrune(
   if (p.images) {
     // Containers removed by this prune (they go first) no longer hold their image; with a selection only the selected.
     const removed = new Set(out.map((i) => i.target).filter((t) => !p.only || p.only.includes(t)));
+    // The node counts by image id; a container's own `image` may be a name without its tag or a short id (VM-3088).
+    const usesImage = (c: InventoryContainer, i: InventoryImage) =>
+      c.image === i.id || i.tags.includes(c.image) || i.tags.includes(`${c.image}:latest`);
     const held = (i: InventoryImage) =>
-      inv.containers.some((c) => !removed.has(c.id) && (c.image === i.id || i.tags.includes(c.image))) ||
-      (inv.truncated && i.containers > 0);
+      i.containers > inv.containers.filter((c) => removed.has(c.id) && usesImage(c, i)).length;
     const newest = new Map<string, InventoryImage>();
     for (const i of inv.images) {
       if (!i.managed || !i.project_id || i.tags.length === 0) continue;
