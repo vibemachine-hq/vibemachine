@@ -52,6 +52,7 @@ import type {
   NodePackageProfileSpec,
   NodeDiskGcMessage,
   NodeDiskGcRequest,
+  NodeDockerLeftoversRequest,
   NodeMcpCheckMessage,
   NodeMcpInstallSpec,
   NodeDockerActionMessage,
@@ -75,6 +76,7 @@ import {
   NODE_WS_CLOSE,
   NodeResourceSettings,
   NodeToMasterMessage,
+  DOCKER_LEFTOVERS_PROTOCOL,
   PROTOCOL_VERSION,
   LEGACY_MAX_RUN_MINUTES,
   NO_TIME_LIMIT_PROTOCOL,
@@ -91,6 +93,7 @@ import {
   type NodeWatchdogConfigMessage,
   type WatchdogEvent,
   NodeDiskGcResult,
+  NodeDockerLeftoversResult,
   NodeSettings,
   nodeSetting,
   OWNER_ONLY_NODE_SETTINGS,
@@ -1043,6 +1046,54 @@ export class NodeService {
     }
     if (!this.disk) throw new HttpError(503, 'unavailable', 'disk GC is not available on this master');
     return this.sendDiskGc(node.id, this.disk.gcInput(node.id, target, req.dry_run ?? true));
+  }
+
+  /**
+   * `POST /nodes/:id/docker-leftovers` (VM-3077): what fills the node's Docker without a VibeMachine label. Listed by
+   * default; `dry_run: false` removes the chosen kinds. The node decides what is safe to take.
+   */
+  async dockerLeftovers(
+    ref: string,
+    req: NodeDockerLeftoversRequest,
+    actor: string,
+  ): Promise<NodeDockerLeftoversResult> {
+    const node = this.load(ref);
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      DOCKER_LEFTOVERS_PROTOCOL,
+      'Docker leftovers',
+      DISK_GC_TIMEOUT_MS,
+      (request_id) => ({
+        type: 'docker.leftovers',
+        request_id,
+        dry_run: req.dry_run ?? true,
+        kinds: req.kinds ?? [],
+      }),
+    );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not read its Docker', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const parsed = NodeDockerLeftoversResult.safeParse({ ...res.result, node_id: node.id, node_name: node.name });
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid list of Docker leftovers');
+    const result = parsed.data;
+    if (!result.dry_run) {
+      this.opts.events?.publish({
+        type: 'node.docker_leftovers_removed',
+        actor,
+        node_id: node.id,
+        summary:
+          `Docker leftovers removed on ${node.name}: ` +
+          result.removed.map((r) => `${r.count} ${r.kind.replace('_', ' ')}`).join(', ') +
+          ` (${result.before_mb} → ${result.after_mb} MB)`,
+        data: { node_id: node.id, before_mb: result.before_mb, after_mb: result.after_mb, removed: result.removed },
+      });
+    }
+    return result;
   }
 
   /** Completion of device logins on nodes (task 281); set by the app to the account registry. */

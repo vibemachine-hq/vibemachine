@@ -8,6 +8,7 @@
 import { EntityLink } from '../../ui/EntityLink.js';
 import type { Job, JobAccepted, Node, NodeInventoryView, Project, ProjectContainers, Run } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { freeDiskHref } from '../NodeFreeDisk.js';
 import { Info, MoreHorizontal, Plus, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -1340,6 +1341,13 @@ function PruneDialog({
         <p>
           Removes only VibeMachine-managed objects nothing uses. Unmanaged objects, data volumes, containers of running
           runs and images a run keeps stay.
+        </p>
+        <p>
+          Build cache, images without a name and other leftovers without a VibeMachine label are under{' '}
+          <Link className="text-blue hover:underline" to={freeDiskHref(nodeId)}>
+            Free disk space
+          </Link>
+          .
         </p>
         <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-2" disabled={running || applied !== null}>
           <legend className="sr-only">What to clean up</legend>

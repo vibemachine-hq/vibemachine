@@ -31,6 +31,7 @@ import {
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
 import { DeviceKind, DeviceProtect, GPU_VENDORS } from './device.js';
+import { DOCKER_LEFTOVER_KINDS } from '../constants.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 import { RUN_LOG_OUTPUT_MAX, RunControlAction, RunLogState, RunLogStep } from './run.js';
@@ -333,6 +334,18 @@ export const NodeDiskGcMessage = z.object({
   active_runs: z.array(Ulid).max(100_000),
 });
 export type NodeDiskGcMessage = z.infer<typeof NodeDiskGcMessage>;
+
+/** First protocol with `docker.leftovers` (task VM-3077). */
+export const DOCKER_LEFTOVERS_PROTOCOL = 50;
+
+/** Master → node: list the unlabelled Docker leftovers, or remove those of `kinds` (`dry_run: false`). */
+export const NodeDockerLeftoversMessage = z.object({
+  type: z.literal('docker.leftovers'),
+  request_id: z.string().min(1).max(64),
+  dry_run: z.boolean(),
+  kinds: z.array(z.enum(DOCKER_LEFTOVER_KINDS)).max(DOCKER_LEFTOVER_KINDS.length),
+});
+export type NodeDockerLeftoversMessage = z.infer<typeof NodeDockerLeftoversMessage>;
 
 /** First protocol with `registry.test` (task VM-206). */
 export const REGISTRY_TEST_PROTOCOL = 29;
@@ -2337,6 +2350,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeSecretsResultMessage,
   NodeAccountsWipeMessage,
   NodeDiskGcMessage,
+  NodeDockerLeftoversMessage,
   NodeRegistryTestMessage,
   NodeProjectPurgeMessage,
   NodeRemoveMessage,

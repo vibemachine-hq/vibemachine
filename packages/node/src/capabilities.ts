@@ -24,6 +24,7 @@ import { WorktreeContext } from './context.js';
 import { FileBrowser } from './files.js';
 import type { NodeAgentOptions } from './agent.js';
 import { containerLogFollower, dockerActions, type DockerActionHandler } from './docker/actions.js';
+import { DockerLeftovers } from './docker/leftovers.js';
 import { DockerEngine } from './docker/engine.js';
 import { DeployTargetSource, ownComposeProject } from './docker/deploy-targets.js';
 import { collectInventory } from './docker/inventory.js';
@@ -95,6 +96,7 @@ export type NodeCapabilityOptions = Required<
     | 'containerLogs'
     | 'wipeAccounts'
     | 'diskGc'
+    | 'dockerLeftovers'
     | 'registryTest'
     | 'purgeProject'
     | 'pruneSessions'
@@ -140,6 +142,7 @@ export const NODE_CAPABILITIES = [
   'containerLogs',
   'wipeAccounts',
   'diskGc',
+  'dockerLeftovers',
   'registryTest',
   'purgeProject',
   'pruneSessions',
@@ -184,6 +187,8 @@ export interface NodeCapabilitiesInput {
   /** Disk access for the GC (tests); default: the host filesystem and the local Docker engine. */
   diskFs?: DiskFs;
   diskDocker?: DiskDocker;
+  /** Docker's leftovers (VM-3077; default: over the local engine). */
+  leftovers?: Pick<DockerLeftovers, 'run'>;
   /** MCP checks (tests); default: stdio servers in the run image through the Docker runtime. */
   mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
   /** stdio MCP sidecars (tests); default: run-image containers through the Docker runtime (task VM-1058). */
@@ -606,6 +611,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         input.diskDocker ?? engineDiskDocker(engine(120_000)),
         gc,
       ),
+    dockerLeftovers: (msg) => (input.leftovers ?? nodeDockerLeftovers()).run(msg),
     mcpCheck:
       input.mcpCheck ??
       ((server) =>
@@ -738,6 +744,10 @@ export function nodeDiskLayout(dataDir: NodeDataDir, nix?: Pick<NixManager, 'gc'
   };
 }
 
+/** Docker's disk use and leftovers (VM-3077). Its calls take long: `system df` walks the volumes, a prune deletes GBs. */
+export const nodeDockerLeftovers = (): DockerLeftovers =>
+  new DockerLeftovers({ engine: new DockerEngine({ timeoutMs: 8 * 60_000 }) });
+
 /** The heartbeat's disk measurement of a node (`MetricsOptions.diskUsage`), over the local Docker engine. */
 /** Live CPU/memory of this node's run containers for the heartbeat (task 277). */
 export function nodeRunStats(nodeId?: string, runPeaks?: RunPeaks): () => Promise<Record<string, RunStat>> {
@@ -749,10 +759,15 @@ export function nodeRunStats(nodeId?: string, runPeaks?: RunPeaks): () => Promis
   return () => collector.collect();
 }
 
-export function nodeDiskUsage(dataDir: NodeDataDir): () => Promise<DiskReport> {
+/** `dockerUse`: everything in Docker, as `docker system df` counts it (VM-3077). */
+export function nodeDiskUsage(dataDir: NodeDataDir, dockerUse?: DockerLeftovers): () => Promise<DiskReport> {
   const docker = engineDiskDocker(new DockerEngine({ timeoutMs: 60_000 }));
   const fs = hostDiskFs();
-  return () => measureDisk(nodeDiskLayout(dataDir), fs, docker);
+  return async () => {
+    const report = await measureDisk(nodeDiskLayout(dataDir), fs, docker);
+    const all = dockerUse?.usage();
+    return all ? { ...report, docker: all } : report;
+  };
 }
 
 /**

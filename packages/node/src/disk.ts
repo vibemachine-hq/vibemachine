@@ -18,6 +18,7 @@
 import { spawn } from 'node:child_process';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { DockerUsage } from '@vibem/shared';
 import { VIBEM_LABELS } from '@vibem/shared/node';
 import type { DockerEngine } from './docker/engine.js';
 import { removeTree } from './remove-tree.js';
@@ -83,6 +84,8 @@ export interface DiskReport {
   workspaces_mb: number;
   /** The Nix store (absent when the layout has none). */
   nix_mb?: number;
+  /** All of Docker, also what is not VibeMachine's (VM-3077); absent when it did not answer yet. */
+  docker?: DockerUsage;
   /** images + caches + workspaces + Nix store + run writable layers. */
   total_mb: number;
   /** Per run: session directory + container writable layer. */

@@ -290,6 +290,9 @@ export function registerNodeRoutes(
   });
   registerRoute(api, routes.wipeNodeAccounts, deps, ({ params }) => nodes.wipeAccounts(params.id));
   registerRoute(api, routes.nodeDiskGc, deps, ({ params, body }) => nodes.diskGc(params.id, body));
+  registerRoute(api, routes.nodeDockerLeftovers, deps, ({ params, body, principal }) =>
+    nodes.dockerLeftovers(params.id, body, actorOf(principal)),
+  );
   registerRoute(api, routes.getNodeTools, deps, async ({ params }) => {
     const list = await nodes.tools(params.id);
     const failures = preinstallFailures(deps.repos, { id: list.node_id, name: list.node_name }, list.tools);

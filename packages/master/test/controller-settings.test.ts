@@ -137,6 +137,7 @@ describe('controller settings coverage (task 147)', () => {
         // Drops the project's PR/issue links (VM-1355); owner, or a controller under allow_all.
         'moveProjectGitProvider',
         'nodeDiskGc',
+        'nodeDockerLeftovers',
         'patchMcp',
         // A real delete (dry_run false) only (VM-1926).
         'pruneMemory',

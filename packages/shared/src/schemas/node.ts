@@ -1,3 +1,4 @@
+import { DOCKER_LEFTOVER_KINDS } from '../constants.js';
 import { z } from 'zod';
 import { NonEmptyString, StringMap, TEXT_LIMITS, Timestamp, Ulid, Version } from './common.js';
 import { Device, DiscoveredDevice, GPU_VENDORS } from './device.js';
@@ -346,6 +347,16 @@ export const NodeGpuUsage = z.object({
 });
 export type NodeGpuUsage = z.infer<typeof NodeGpuUsage>;
 
+/** Everything in a machine's Docker by the SIZE column of `docker system df` (task VM-3077), VibeMachine's or not. */
+export const DockerUsage = z.object({
+  images_mb: z.number(),
+  containers_mb: z.number(),
+  volumes_mb: z.number(),
+  build_cache_mb: z.number(),
+  total_mb: z.number(),
+});
+export type DockerUsage = z.infer<typeof DockerUsage>;
+
 export const NodeHeartbeat = named(
   'NodeHeartbeat',
   z.looseObject({
@@ -435,6 +446,8 @@ export const NodeHeartbeat = named(
         workspaces_mb: z.number(),
         /** The node's Nix store (packages, task 297); absent from older nodes. */
         nix_mb: z.number().optional(),
+        /** All of Docker on the machine, also what is not VibeMachine's (VM-3077); absent from older nodes. */
+        docker: DockerUsage.optional(),
         total_mb: z.number(),
       })
       .optional(),
@@ -955,6 +968,68 @@ export const NodeDiskGcResult = named(
   }),
 );
 export type NodeDiskGcResult = z.infer<typeof NodeDiskGcResult>;
+
+// ── Docker leftovers (task VM-3077) ───────────────────────────────────────
+
+/** `POST /nodes/:id/docker-leftovers` */
+export const NodeDockerLeftoversRequest = named(
+  'NodeDockerLeftoversRequest',
+  z
+    .object({
+      /** List only (default true). */
+      dry_run: z.boolean().optional(),
+      /** What to remove; needed with `dry_run: false`. */
+      kinds: z.array(z.enum(DOCKER_LEFTOVER_KINDS)).max(DOCKER_LEFTOVER_KINDS.length).optional(),
+    })
+    .refine((b) => b.dry_run !== false || (b.kinds?.length ?? 0) > 0, {
+      message: 'name the kinds to remove',
+      path: ['kinds'],
+    }),
+);
+export type NodeDockerLeftoversRequest = z.infer<typeof NodeDockerLeftoversRequest>;
+
+export const DockerLeftoverGroup = z.object({
+  kind: z.enum(DOCKER_LEFTOVER_KINDS),
+  count: z.number(),
+  /** At least this much: an image counts only the layers no other image has. */
+  size_mb: z.number(),
+  /** Kept because they are younger than `min_age_hours`. */
+  recent: z.number(),
+  /** Why none of them can go now (a build is running). */
+  blocked: z.string().nullable(),
+  /** The largest ones (at most 100). */
+  items: z.array(
+    z.object({ target: z.string(), label: z.string(), size_mb: z.number(), created_at: z.string().nullable() }),
+  ),
+});
+export type DockerLeftoverGroup = z.infer<typeof DockerLeftoverGroup>;
+
+export const DockerLeftoverRemoval = z.object({
+  kind: z.enum(DOCKER_LEFTOVER_KINDS),
+  count: z.number(),
+  freed_mb: z.number(),
+  failed: z.number(),
+  /** The first failure. */
+  error: z.string().optional(),
+});
+export type DockerLeftoverRemoval = z.infer<typeof DockerLeftoverRemoval>;
+
+/** The leftovers of a node's Docker; after a removal those that are left. */
+export const NodeDockerLeftoversResult = named(
+  'NodeDockerLeftoversResult',
+  z.object({
+    node_id: Ulid,
+    node_name: z.string(),
+    dry_run: z.boolean(),
+    min_age_hours: z.number(),
+    /** Docker's total (`docker system df`) before and after. */
+    before_mb: z.number(),
+    after_mb: z.number(),
+    groups: z.array(DockerLeftoverGroup),
+    removed: z.array(DockerLeftoverRemoval),
+  }),
+);
+export type NodeDockerLeftoversResult = z.infer<typeof NodeDockerLeftoversResult>;
 
 /** A tool on a node (task 211): installed versions (oldest first) and the one sessions start with. */
 /**

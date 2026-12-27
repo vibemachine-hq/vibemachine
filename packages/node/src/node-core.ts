@@ -12,6 +12,7 @@ import type { NodeAgentOptions } from './agent.js';
 import {
   nodeCapabilities,
   nodeDiskUsage,
+  nodeDockerLeftovers,
   nodeRunStats,
   type NodeCapabilitiesInput,
   type NodeCapabilityOptions,
@@ -108,12 +109,13 @@ export function nodeCore(input: NodeCoreInput): NodeCore {
   });
   // The host runtime's facts: on macOS also its isolation gaps and the Xcode tools (VM-2167), cached.
   const hostFacts = hostSystemSources(env, probe.exec);
+  const leftovers = nodeDockerLeftovers();
   const metrics = new MetricsCollector({
     probe,
     ...(input.withMaster ? { withMaster: true } : {}),
     ...(input.accountsDir ? { accountsDir: input.accountsDir } : {}),
     dataAccountsDir: `${dataDir.root}/accounts`,
-    diskUsage: input.diskUsage ?? nodeDiskUsage(dataDir),
+    diskUsage: input.diskUsage ?? nodeDiskUsage(dataDir, leftovers),
     ...(log ? { log } : {}),
     runStats: runStats ? () => runStats(runPeaks) : nodeRunStats(nodeId, runPeaks),
     // GPU use and VRAM per run (task VM-191); vendor tools only run when a GPU of theirs is present.
@@ -154,6 +156,7 @@ export function nodeCore(input: NodeCoreInput): NodeCore {
   const presence =
     mountView && new MountPresence((sources) => mountSourceProblems(sources, mountView, dataDir.root), log);
   const caps: NodeCapabilityOptions = nodeCapabilities({
+    leftovers,
     ...input.capabilities,
     runPeaks,
     runImageState,
