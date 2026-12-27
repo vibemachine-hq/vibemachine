@@ -7415,4 +7415,4 @@ board still took 1.8 s: the app's start and four requests one after the other. A
 project and board while the bundle loads. It repeats three URLs of the app; `early.test.ts` fails when they differ, and
 then the app would only ask again. The bundle built every API schema at start (300 ms), because pages import constants
 from the schema files; the web build marks them as free of side effects instead of moving hundreds of constants. Loading
-the pages as separate chunks was left out: it is a larger change and the target is met without it.
+the pages as separate chunks was left out: it is a larger change, and on the test machine the board opens within a second without it.
