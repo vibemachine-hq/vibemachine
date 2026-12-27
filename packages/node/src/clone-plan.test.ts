@@ -120,13 +120,14 @@ describe('clone step in the run container (VM-951)', () => {
       message: 'docs',
     });
     const gitconfig = await sessionConfig(['shop-code', 'shop-lib', 'shop-docs']);
+    const pushurl = 'https://master.example/git-proxy/shop-code.git';
     const plan: ClonePlan = {
       version: 1,
       branch: BRANCH,
       repos: [
         // Listed out of order: the workspace is cloned first anyway (the others live inside it).
         repo('shop-lib', { dir: join(ws, 'libs', 'lib'), path: 'libs/lib', pushurl: deadPushUrl('lib') }),
-        repo('shop-code', { role: 'workspace', dir: ws, exclude: ['/libs/lib/', '/docs/'] }),
+        repo('shop-code', { role: 'workspace', dir: ws, pushurl, exclude: ['/libs/lib/', '/docs/'] }),
         repo('shop-docs', { role: 'reference', dir: join(ws, 'docs'), path: 'docs' }),
       ],
     };
@@ -155,6 +156,10 @@ describe('clone step in the run container (VM-951)', () => {
     expect(await git(ws, 'rev-parse', 'HEAD')).toBe(await git(ws, 'rev-parse', 'origin/main'));
     expect(await git(join(ws, 'libs', 'lib'), 'symbolic-ref', '--short', 'HEAD')).toBe(BRANCH);
     expect(await git(join(ws, 'libs', 'lib'), 'config', 'remote.origin.pushurl')).toBe(deadPushUrl('lib'));
+    // Only a repo that pushes through the proxy negotiates its pushes (VM-2959, VM-3080).
+    expect(await git(ws, 'config', '--local', 'remote.origin.pushurl')).toBe(pushurl);
+    expect(await git(ws, 'config', '--local', 'push.negotiate')).toBe('true');
+    await expect(git(join(ws, 'libs', 'lib'), 'config', '--local', 'push.negotiate')).rejects.toThrow();
     // The reference repo is detached at its branch.
     await expect(git(join(ws, 'docs'), 'symbolic-ref', 'HEAD')).rejects.toThrow();
     expect(await readFile(join(ws, 'docs', 'GUIDE.md'), 'utf8')).toBe('guide\n');

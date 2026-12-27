@@ -7388,3 +7388,13 @@ take an image from under a stopped container, and it first checks that no contai
 before a refusal stay gone. Somebody who names one tag of several still gets a 409: the id or `--force` means them all.
 A clean-up that could not remove some objects did the rest of its work, so the job keeps the status `succeeded` (its
 result lists what was removed); its message, its Activity line and the Jobs page say how many items failed and why.
+
+### 2026-12-27 — Only repos that push through the master's proxy negotiate their pushes (agent decision, VM-3080)
+
+`push.negotiate` (VM-2959) was in the git config of the whole run, so every push negotiated, also to a throwaway local
+repo. Git before 2.47 (Debian 12 has 2.39) then prints `fatal: --negotiate-only needs …` on a push that only deletes,
+and a similar line on the first push to an empty local repo, although both succeed; agents and scripts took that for a
+failure. The setting now sits in the config of each session repo whose push URL is the proxy: there it keeps pushes
+small, and the proxy refuses deletions anyway. The price: a repo whose `push_allow` lets the run push straight to its
+remote no longer negotiates, so such a push can carry more history once the remote has moved on. A `git` wrapper on PATH
+would have kept that, but it would sit in front of every git call of a run.

@@ -794,6 +794,7 @@ export class WorkspaceManager {
         // The run deleted this repo's folder: git would fail, or find the workspace repo around it (VM-2474).
         if (!(await isGitClone(p.dir))) continue;
         await this.run(['-C', p.dir, 'config', 'remote.origin.pushurl', `${base}/${repo.name}.git`]);
+        await this.run(['-C', p.dir, 'config', ...PROXY_PUSH_CONFIG]);
       }
     }
     const allowedRemotes = repos.filter((_, i) => prepared[i]!.pushAllowed).map((r) => r.remote);
@@ -2505,6 +2506,15 @@ export function readProxyRewrites(
   return out;
 }
 
+/**
+ * Set in each repo that pushes through the master's proxy: ask the remote what it has before packing (VM-2959). Git
+ * otherwise leaves out only what the remote's current refs show, so once `develop` moved past the clone a one-commit
+ * push carried the history since the last branch it knew (13.9 MiB instead of 0.4). Not for every push of the run
+ * (VM-3080): git before 2.47 prints `fatal: --negotiate-only needs …` on a push that only deletes, although it succeeds.
+ * The proxy refuses deletions anyway. `vibem-clone.mjs` sets the same in the repos the run clones itself.
+ */
+const PROXY_PUSH_CONFIG = ['push.negotiate', 'true'] as const;
+
 export function sessionGitConfig(
   helper: string,
   denied: readonly { name: string; remote: string }[],
@@ -2527,10 +2537,7 @@ export function sessionGitConfig(
     '\tuseHttpPath = true',
     '[push]',
     '\tdefault = current',
-    // Ask the remote what it has before packing (VM-2959): git otherwise leaves out only what the remote's current refs
-    // show, so once `develop` moved past the clone a one-commit push carried the history since the last branch it knew
-    // (13.9 MiB instead of 0.4). A server that cannot negotiate gets the push as before.
-    '\tnegotiate = true',
+    // No `negotiate` here: it would apply to every push of the run (VM-3080, see PROXY_PUSH_CONFIG).
     '[user]',
     `\tname = ${q(identity.name)}`,
     `\temail = ${q(identity.email)}`,
