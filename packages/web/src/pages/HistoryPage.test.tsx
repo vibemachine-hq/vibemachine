@@ -1,4 +1,5 @@
 // History & undo (task 381): flattened field diff and the version list summary.
+import { boardData, boardKey } from './board/boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { HistoryEntry, Project, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
@@ -7,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../lib/api.js';
 import { PROJECTS_KEY, projectKey } from '../ui/projects.js';
 import { sortRows } from '../ui/sort.js';
-import { boardKey } from './board/model.js';
 import { ME_KEY } from '../auth/AuthGate.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { NOT_ALLOWED } from './settings/CheckAction.js';
@@ -136,7 +136,7 @@ describe('task picker over every task (VM-698)', () => {
   const render = (id: string) => {
     const c = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     c.setQueryData(PROJECTS_KEY, [project]);
-    c.setQueryData(boardKey('P1'), tasks as unknown as Task[]);
+    c.setQueryData(boardKey('P1'), boardData(tasks as unknown as Task[]));
     return renderToString(
       <QueryClientProvider client={c}>
         <StaticRouter location={`/activity/history?entity=task&project=shop&id=${id}`}>

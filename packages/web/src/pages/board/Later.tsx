@@ -3,6 +3,7 @@
  * gets it) and "Project" (a request to another project, with the task that asks). On the board and in the drawer: what
  * a waiting follow-up waits for, in words.
  */
+import type { BoardTask } from './boardData.js';
 import { useQuery } from '@tanstack/react-query';
 import type { FollowupView, InboxItem, Pipeline, Project, Task } from '@vibem/shared';
 import { Hourglass } from 'lucide-react';
@@ -75,7 +76,7 @@ export function FollowupWait({ followup: f, link }: { followup: FollowupView; li
   );
 }
 
-const taskEntry = (t: Task): PickEntry => ({
+const taskEntry = (t: BoardTask): PickEntry => ({
   id: t.key,
   lead: t.key,
   title: t.title,
@@ -153,7 +154,7 @@ export function LaterFields({
   value: LaterForm;
   onChange: (v: LaterForm) => void;
   project: Pick<Project, 'id'>;
-  all: readonly Task[];
+  all: readonly BoardTask[];
   invalid: { field: FormField; message: string } | null;
 }) {
   const set = (patch: Partial<LaterForm>) => onChange({ ...value, ...patch });
@@ -276,7 +277,7 @@ export function RequestFields({
   onProject: (id: string) => void;
   onAsking: (key: string) => void;
   project: Pick<Project, 'id' | 'name'>;
-  all: readonly Task[];
+  all: readonly BoardTask[];
   /** Why this user may not file one (shown, the field disabled); null = allowed. */
   refusal?: string | null;
 }) {
@@ -342,7 +343,7 @@ export function RequestFields({
 }
 
 /** The tasks that may get findings: open ones of this project, never the task itself. */
-export function askingChoices(all: readonly Task[], self: Pick<Task, 'id'> | null, query: string): Task[] {
+export function askingChoices(all: readonly BoardTask[], self: Pick<Task, 'id'> | null, query: string): BoardTask[] {
   return duplicateChoices(all, { id: self?.id ?? '' }, query).filter(
     (t) => t.status !== 'done' && t.status !== 'verified',
   );
@@ -364,7 +365,7 @@ export function FindingsField({
   type: Task['type'];
   /** The edited task; null = a new one. */
   task: Task | null;
-  all: readonly Task[];
+  all: readonly BoardTask[];
 }) {
   const asking = value ? all.find((t) => t.key === value || t.id === value) : undefined;
   return (

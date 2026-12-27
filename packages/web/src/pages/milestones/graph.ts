@@ -5,10 +5,11 @@
  * **critical path** is the longest chain of unfinished tasks (by count; ties: lower keys). Only tasks with a
  * dependency in the graph or a dependent are drawn; cancelled tasks never, done ones only when asked. Pure.
  */
-import type { MilestoneView, Task } from '@vibem/shared';
+import type { BoardTask } from '../board/boardData.js';
+import type { MilestoneView } from '@vibem/shared';
 
 export interface GraphNode {
-  task: Task;
+  task: BoardTask;
   layer: number;
   row: number;
   /** Blocked/waiting itself, or waits (transitively) on such a task. */
@@ -41,7 +42,7 @@ const STUCK = new Set(['blocked', 'waiting']);
 const keyNumber = (k: string) => Number(k.slice(k.lastIndexOf('-') + 1)) || 0;
 
 export function dependencyGraph(
-  tasks: readonly Task[],
+  tasks: readonly BoardTask[],
   milestones: readonly Pick<MilestoneView, 'id' | 'order'>[],
   opts: { milestoneId?: string | null; showDone?: boolean } = {},
 ): DependencyGraph {
@@ -119,8 +120,8 @@ export function dependencyGraph(
   const onPath = new Set(critical);
 
   const msOrder = new Map(milestones.map((m) => [m.id, m.order]));
-  const ms = (t: Task) => (t.milestone_id ? (msOrder.get(t.milestone_id) ?? Number.MAX_SAFE_INTEGER) : Infinity);
-  const perLayer = new Map<number, Task[]>();
+  const ms = (t: BoardTask) => (t.milestone_id ? (msOrder.get(t.milestone_id) ?? Number.MAX_SAFE_INTEGER) : Infinity);
+  const perLayer = new Map<number, BoardTask[]>();
   for (const t of drawn) perLayer.set(layerOf.get(t.id)!, [...(perLayer.get(layerOf.get(t.id)!) ?? []), t]);
   const nodes: GraphNode[] = [];
   for (const [l, list] of [...perLayer.entries()].sort((a, b) => a[0] - b[0])) {

@@ -6,8 +6,9 @@
  * uses pull requests or issue sync, or links exist. In expert mode "All" lists every pull request and issue of a repo at
  * its provider (VM-2839, AllReviews.tsx), so the card also shows where the provider lists them.
  */
+import { type BoardTask } from '../board/boardData.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, GitLink, GitSyncReport, Project, Repo, Task } from '@vibem/shared';
+import type { ActivityEvent, GitLink, GitSyncReport, Project, Repo } from '@vibem/shared';
 import { ArrowUpRight, CircleDot, GitPullRequest, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -16,7 +17,7 @@ import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Pill, type Tone, Card, CardHeader, ErrorLine, Note, LoadError, QueryLoadError } from '../../ui/kit.js';
 import { runHref } from '../../ui/projects.js';
-import { useBoardTasks } from '../board/BoardPage.js';
+import { useBoardTasks } from '../board/useBoard.js';
 import { useKitMode } from '../../ui/simple.js';
 import { Button, Segmented } from '../controls.js';
 import { shortRun } from '../runs/model.js';
@@ -128,7 +129,8 @@ export function ReviewsCard({
   const links = useGitLinks(project.id);
   const full = (links.data?.length ?? 0) >= RECENT_LINKS;
   const openLinks = useOpenLinks(project.id, full);
-  const tasks = useBoardTasks(project.id);
+  // Pull requests and issues name finished tasks too.
+  const tasks = useBoardTasks(project.id, { older: true });
   const comments = useQuery({
     queryKey: commentsKey(project.id),
     enabled: (links.data?.length ?? 0) > 0,
@@ -303,7 +305,7 @@ function LinkRow({
   link: GitLink;
   project: Project;
   repo: string;
-  tasks: ReadonlyMap<string, Task>;
+  tasks: ReadonlyMap<string, BoardTask>;
   comments: readonly GitComment[];
 }) {
   const run = l.run_id ? runHref(project, l.run_id) : null;

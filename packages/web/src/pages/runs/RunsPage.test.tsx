@@ -1,10 +1,10 @@
 // Runs list in both interface modes (VM-2200, research VM-2180 page C): simple mode says what each run worked on and
 // leaves out the analytics panels, the mode filter and the accounting columns; expert keeps them all.
+import { boardData, boardKey } from '../board/boardData.js';
 import type { QueryClient } from '@tanstack/react-query';
 import type { Project, Run, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { renderBothModes } from '../../ui/renderModes.js';
-import { boardKey } from '../board/model.js';
 import { RUN_LIST_COLUMNS, runHoverText, runListColumns, runListParts, runsListKey, runTaskRef } from './model.js';
 import { cardSortKeys, narrowColumns, RunsPage, tableFit } from './RunsPage.js';
 
@@ -62,7 +62,7 @@ const seed = (c: QueryClient) => {
     pages: [{ items: runs, next_cursor: null }],
     pageParams: [undefined],
   });
-  c.setQueryData(boardKey(P), tasks);
+  c.setQueryData(boardKey(P), boardData(tasks));
 };
 
 describe('runs list deciders (VM-2200)', () => {
@@ -155,7 +155,7 @@ describe('runs list sorted by a column simple mode hides (VM-2604)', () => {
           pages: [{ items: list, next_cursor: null }],
           pageParams: [undefined],
         });
-        c.setQueryData(boardKey(P), []);
+        c.setQueryData(boardKey(P), boardData([]));
       },
     });
   const costlyFirst = (html: string) => html.indexOf('COSTLY') < html.indexOf('NEWEST');
@@ -219,7 +219,7 @@ describe('no run yet (VM-2742)', () => {
             pages: [{ items: [], next_cursor: null }],
             pageParams: [undefined],
           });
-        c.setQueryData(boardKey(P), board);
+        c.setQueryData(boardKey(P), boardData(board as never));
         c.setQueryData(['nodes', 'list'], [{ id: 'N1', name: 'pi' }]);
         c.setQueryData(['accounts', 'list'], [{ id: 'A1', name: 'claude' }]);
       },

@@ -13,6 +13,8 @@
  * the lane. Refusals are the start's own errors, shown in place; "Start anyway" (owner only) when only the nodes'
  * allocatable resources are taken.
  */
+import { type BoardTask } from './boardData.js';
+import { useBoardTasks } from './useBoard.js';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   isTestNode,
@@ -38,7 +40,7 @@ import { ACTIVE_RUN } from '../../ui/slots.js';
 import { forceableOf, overcommitWarning, StartAnyway, type Forceable } from '../../ui/StartAnyway.js';
 import { Button, Dialog } from '../controls.js';
 import { gb } from '../NodeSystemCard.js';
-import { boardKey, drawerExtras, loadBoard } from './model.js';
+import { drawerExtras } from './model.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { LaneBadge } from './Lanes.js';
 import { INPUT } from '../../ui/fields.js';
@@ -86,7 +88,7 @@ export const runPath = (project: Pick<Project, 'slug'>, runId: string) =>
 export const StartRunContext = createContext<{
   project: Project;
   held: ReadonlyMap<string, Run>;
-  start: (task: Task) => void;
+  start: (task: BoardTask) => void;
 } | null>(null);
 
 /** Task id → the active run holding it, from the project's runs. */
@@ -125,8 +127,8 @@ export function taskStartMode(task: Pick<Task, 'type' | 'status'>): WorkMode {
  * Tasks a run in this mode can take now (VM-956 task picker): review tasks for test, merge tasks for merge, every other
  * ready task for dev (research and design tasks too, VM-1839).
  */
-export function tasksForMode(tasks: readonly Task[], mode: StartMode): Task[] {
-  const fits = (t: Task) => {
+export function tasksForMode(tasks: readonly BoardTask[], mode: StartMode): BoardTask[] {
+  const fits = (t: BoardTask) => {
     if (mode === '') return t.status === 'ready' || t.status === 'review';
     if (mode === 'test') return t.status === 'review';
     if (t.status !== 'ready') return false;
@@ -254,15 +256,6 @@ function NodeFacts({ nodes, mode, chosen }: { nodes: readonly Node[]; mode: Star
   );
 }
 
-/** The project's tasks for the task picker (the board's query: one fetch for both). */
-function useProjectTasks(projectId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: boardKey(projectId),
-    queryFn: ({ signal }) => loadBoard(projectId, undefined, signal),
-    enabled,
-  });
-}
-
 /** Simple mode's one line in place of the choices: what the usual run on this task does (VM-2510). */
 function plainStart(mode: RunPreview['mode']): string {
   if (mode === 'test') return 'An agent starts checking this task now.';
@@ -285,7 +278,7 @@ export function StartRunDialog({
 }: {
   project: Project;
   /** Opened on a task (drawer, card menu): fixed. Else the dialog offers a task picker. */
-  task?: Task | undefined;
+  task?: BoardTask | undefined;
   /** The Run now item it was opened from. */
   mode?: StartMode | undefined;
   onClose: () => void;
@@ -302,7 +295,7 @@ export function StartRunDialog({
   const [short, setShort] = useState<Forceable | null>(null);
   const plain = useSimple() && !!task;
   const nodes = useReadyNodes(!plain);
-  const tasks = useProjectTasks(project.id, !task);
+  const tasks = useBoardTasks(project.id, { enabled: !task });
   const offered = task ? [] : tasksForMode(tasks.data ?? [], mode);
   const choice: StartChoice = plain
     ? { mode: '', task: task.key, node: '', force: false }
@@ -576,7 +569,7 @@ export function StartRunAction({
   runs,
   onStarted,
 }: {
-  task: Task;
+  task: BoardTask;
   project: Project;
   runs: readonly Run[] | undefined;
   onStarted?: (run: Run) => void;

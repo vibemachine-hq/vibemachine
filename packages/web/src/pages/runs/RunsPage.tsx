@@ -31,7 +31,7 @@ import { Skeleton } from '../../ui/Skeleton.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { ProjectBlockerButton, useProjectBlocker } from '../ProjectBlocker.js';
 import { useSecretNeeds } from '../ProjectSecretNeeds.js';
-import { useBoardTasks } from '../board/BoardPage.js';
+import { useBoardTasks } from '../board/useBoard.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
 import { OomRetryPills } from './OomRetry.js';
@@ -219,7 +219,7 @@ export function RunsPage({ project }: { project: Project }) {
   const laneOf = (r: Run) => (parts.lane && r.lane_id ? lanes.get(r.lane_id) : undefined);
   const taskNames = useProjectTaskNames(
     project.id,
-    runs.some((r) => r.task_ids.length > 0),
+    runs.flatMap((r) => r.task_ids),
   );
   const taskOf = (r: Run) => runTaskRef(r, taskNames);
   const phone = useMediaQuery(PHONE_QUERY);

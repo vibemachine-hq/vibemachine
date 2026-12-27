@@ -7377,3 +7377,12 @@ take an image from under a stopped container, and it first checks that no contai
 before a refusal stay gone. Somebody who names one tag of several still gets a 409: the id or `--force` means them all.
 A clean-up that could not remove some objects did the rest of its work, so the job keeps the status `succeeded` (its
 result lists what was removed); its message, its Activity line and the Jobs page say how many items failed and why.
+
+### 2026-12-27 — The board loads in two steps and follows changes (agent decision, VM-3078)
+
+A project with 3,000 tasks sent 13 MB on every open and on every task change. Now the first load is the open tasks and
+the newest 100 closed ones, and later loads ask what changed since the last one. Older closed tasks load once, all
+together, when a view needs them, and the filters keep running in the browser, so their results stay the same as
+before; server-side filters with pages would have needed every filter and count twice. Only the text search moved to
+the master, because cards carry no description. Done therefore opens with at most the newest 100 tasks of its seven
+days.

@@ -7,6 +7,7 @@
  * review / done columns with done folded, an ordered lane's numbered list inline; then the main stream) and the runs
  * grouped by lane with test sessions on their own "all" row.
  */
+import { boardKey, type BoardTask } from './boardData.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LanePatch, LaneView, MilestoneView, Node, Project, Run, Task, TaskStatus } from '@vibem/shared';
 import { AlertTriangle, ChevronDown, ChevronRight, MoreVertical, Settings, X } from 'lucide-react';
@@ -24,7 +25,7 @@ import { shortRun } from '../runs/model.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { useMenuPlacement } from '../../ui/useMenuPlacement.js';
 import { LaneOrder } from './LaneOrder.js';
-import { boardKey, laneSaved, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
+import { laneSaved, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
 import { useBackCloses } from '../../ui/backClose.js';
 import { AREA, INPUT } from '../../ui/fields.js';
 import { fetchActiveRuns, type ListRuns, type RunPage } from '../../ui/slots.js';
@@ -350,7 +351,7 @@ export function LanesPanel({
   lanes: readonly LaneView[];
   maxLanes: MaxLanes;
   runs: readonly Run[];
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
   /** The board's active filters (removable chips), in the same row. */
   chips?: ReactNode;
 }) {
@@ -582,7 +583,7 @@ function LaneItem({
 }
 
 /** Open tasks outside every lane (they may join one); merge tasks are the merge runs', never lane work. */
-export function freeTasks(tasks: readonly Task[], lanes: readonly LaneView[]): Task[] {
+export function freeTasks(tasks: readonly BoardTask[], lanes: readonly LaneView[]): BoardTask[] {
   const taken = laneIndex(lanes);
   return tasks.filter((t) => !taken.has(t.id) && t.type !== 'merge' && !['done', 'cancelled'].includes(t.status));
 }
@@ -602,7 +603,7 @@ export function LaneDetails({
   run: Run | undefined;
   pausedKey: string | null;
   /** Open tasks outside every lane, for adding to this one (VM-863). */
-  addable?: readonly Task[];
+  addable?: readonly BoardTask[];
   onHide: () => void;
   onClose: () => void;
 }) {
@@ -691,7 +692,7 @@ export function OpenLaneDialog({
 }: {
   project: Project;
   lanes: readonly LaneView[];
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
   milestones: readonly MilestoneView[];
   onClose: () => void;
 }) {
@@ -906,7 +907,7 @@ export const SWIM_COLUMNS = [
 ] as const satisfies readonly { status: string; label: string; color: string; statuses: readonly TaskStatus[] }[];
 
 /** The badges of a swimlane card: the Kanban flags, plus "backlog" for a backlog task in the ready column. */
-function swimFlags(t: Task): Flag[] {
+function swimFlags(t: BoardTask): Flag[] {
   return t.status === 'backlog' ? [{ label: 'backlog', tone: 'tx2' }, ...taskFlags(t)] : taskFlags(t);
 }
 /** How many cards a swimlane column shows before "+ N more" (VM-1458): open columns 4, done (newest first) 2. */
@@ -986,12 +987,12 @@ export function SwimlaneBoard({
   project: Project;
   lanes: readonly LaneView[];
   /** The tasks shown (the board's filters applied). */
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
   /** Every task of the project, for "Add a task…" of an ordered lane; default: `tasks`. */
-  allTasks?: readonly Task[];
+  allTasks?: readonly BoardTask[];
   runs: readonly Run[];
   /** The board's card of a task; `flags` are its badges here. */
-  renderCard: (t: Task, flags: Flag[]) => ReactNode;
+  renderCard: (t: BoardTask, flags: Flag[]) => ReactNode;
   /** Where a lane's Settings link goes (VM-1442: the LaneDrawer, `?lane_settings=<key>`); none: no link. */
   settingsHref?: (lane: LaneView) => string;
   /** Show only this lane (`?lane=<key>`, VM-481: a lane's "its tasks" link); unknown keys show every lane. */
@@ -1004,7 +1005,7 @@ export function SwimlaneBoard({
   const index = laneIndex(lanes);
   const focus = only ? (lanes.find((l) => l.key === only) ?? null) : null;
   const addable = freeTasks(allTasks, lanes);
-  const rows: { lane: LaneView | null; tasks: Task[] }[] = focus
+  const rows: { lane: LaneView | null; tasks: BoardTask[] }[] = focus
     ? [{ lane: focus, tasks: tasks.filter((t) => index.get(t.id)?.id === focus.id) }]
     : [
         ...lanes.map((l) => ({ lane: l, tasks: tasks.filter((t) => index.get(t.id)?.id === l.id) })),
@@ -1076,11 +1077,11 @@ function Swimlane({
 }: {
   project: Project;
   lane: LaneView | null;
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
   run: Run | undefined;
-  addable: readonly Task[];
+  addable: readonly BoardTask[];
   pausedKey: string | null;
-  renderCard: (t: Task, flags: Flag[]) => ReactNode;
+  renderCard: (t: BoardTask, flags: Flag[]) => ReactNode;
   settingsHref?: string | undefined;
   taskHref: (key: string) => string;
 }) {
@@ -1414,8 +1415,8 @@ function SwimColumns({
   tasks,
   renderCard,
 }: {
-  tasks: readonly Task[];
-  renderCard: (t: Task, flags: Flag[]) => ReactNode;
+  tasks: readonly BoardTask[];
+  renderCard: (t: BoardTask, flags: Flag[]) => ReactNode;
 }) {
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   return (
@@ -1491,7 +1492,7 @@ export function RunsByLane({
   project: Project;
   lanes: readonly LaneView[];
   runs: readonly Run[];
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
 }) {
   // Active runs first, then the newest.
   const work = runs
