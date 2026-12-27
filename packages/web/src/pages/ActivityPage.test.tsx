@@ -178,6 +178,8 @@ describe('activity screen (task 68)', () => {
     expect(activityTone({ ...base, type: 'job.finished', data: { job: { status: 'failed' } } })).toBe('red');
     expect(activityTone({ ...base, type: 'job.finished', data: { job: { status: 'cancelled' } } })).toBe('tx3');
     expect(activityTone({ ...base, type: 'job.finished', data: { job: { status: 'succeeded' } } })).toBe('green');
+    const partial = { status: 'succeeded', result: { failed: [{ name: 'x', error: 'in use' }] } };
+    expect(activityTone({ ...base, type: 'job.finished', data: { job: partial } })).toBe('yellow');
     expect(activityTone({ ...base, type: 'integration.health', data: { state: 'failing' } })).toBe('red');
     expect(activityTone({ ...base, type: 'integration.health', data: { state: 'ok' } })).toBe('green');
 

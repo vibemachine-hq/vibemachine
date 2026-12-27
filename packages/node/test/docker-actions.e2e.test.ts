@@ -122,6 +122,7 @@ async function setup(opts: { proto?: number; gitMerge?: (m: NodeGitMergeMessage)
       container('dddd4444', 'someones-postgres', {}),
     ],
     images: [
+      { ...stackImage('sha256:77770000', 'two:a', alpha.id, run2.id), tags: ['two:a', 'reg/two:a'] },
       {
         id: 'sha256:eeee5555',
         tags: ['vibem-project-alpha:v1'],
@@ -313,6 +314,18 @@ describe('docker actions over the node channel (task 233)', () => {
     expect(await rm('stack:beta', run)).toBe(404);
     t.db.repos.config.put({ permissions: { dev: { nodes: { images_rm: 'deny' } } } } as never);
     expect(await rm('stack:run1', run)).toBe(403);
+  });
+
+  it('one tag of an image with several is refused without force; its id takes the image (VM-3076)', async () => {
+    const t = await setup();
+    const rm = (what: string, q = '') => t.call('DELETE', `/nodes/pi/images/${encodeURIComponent(what)}${q}`);
+    const n = t.seen.length;
+    const refused = await rm('two:a');
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain('has 2 tags (two:a, reg/two:a)');
+    expect(t.seen).toHaveLength(n);
+    expect((await rm('sha256:77770000')).status).toBe(200);
+    expect((await rm('two:a', '?force=true')).status).toBe(200);
   });
 
   it('maps node errors and refuses offline or outdated nodes', async () => {

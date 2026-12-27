@@ -182,12 +182,13 @@ describe('docker prune (task 247)', () => {
       };
       const run = pruneRunner(nodes, actions, db.repos);
       const logs: string[] = [];
+      let message = '';
       const ctx = (p: PruneParams) => ({
         job: { created_by: 'owner' } as Job,
         params: p as never,
         attempt: 1,
         signal: new AbortController().signal,
-        progress: () => undefined,
+        progress: (_p: number, m?: string) => void (message = m ?? ''),
         log: (l: string) => logs.push(l),
       });
       const preview = (await run(ctx(params()))) as { would_remove: unknown[] };
@@ -208,6 +209,8 @@ describe('docker prune (task 247)', () => {
         'vibem-project-shop:k0',
       ]);
       expect(applied.failed).toEqual([expect.objectContaining({ name: 'dd', error: 'conflict: image is in use' })]);
+      expect(message).toBe('removed 5, 1 failed');
+      expect(logs.at(-1)).toBe('1 of 6 objects could not be removed');
     });
   });
 });

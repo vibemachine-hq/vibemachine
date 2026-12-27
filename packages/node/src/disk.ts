@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import type { DockerUsage } from '@vibem/shared';
 import { VIBEM_LABELS } from '@vibem/shared/node';
 import type { DockerEngine } from './docker/engine.js';
+import { refsOf, removeImageUnforced, repoOf, tagsOf } from './docker/image-remove.js';
 import { removeTree } from './remove-tree.js';
 
 const MB = 1024 * 1024;
@@ -96,17 +97,9 @@ export interface DiskReport {
 const OWN_TITLES = new Set(['vibemachine', 'vibemachine-run']);
 const titleOf = (img: DiskImage) => img.labels['org.opencontainers.image.title'] ?? '';
 
-/** The repository of a reference, without tag and digest (`host:5000/a/b:1@sha256:…` → `host:5000/a/b`). */
-function repoOf(ref: string): string {
-  const named = ref.split('@')[0]!;
-  const at = named.lastIndexOf(':');
-  return at > named.lastIndexOf('/') ? named.slice(0, at) : named;
-}
 /** Built by VibeMachine for a project, a run or a job. */
 const labelled = (img: DiskImage) =>
   Boolean(img.labels[VIBEM_LABELS.project]) || img.labels[VIBEM_LABELS.managed] === 'true';
-const tagsOf = (img: DiskImage) => img.tags.filter((t) => t !== '<none>:<none>');
-const refsOf = (img: DiskImage) => [...tagsOf(img), ...(img.digests ?? [])];
 
 /**
  * Everything VibeMachine built or pulled for itself: a `vibem.*` label, a `vibem-` / `vibemachine` tag, or the title
@@ -452,23 +445,6 @@ export function engineDiskDocker(engine: Pick<DockerEngine, 'json'>): DiskDocker
         labels: c.Labels ?? {},
         size_rw: c.SizeRw ?? 0,
       })),
-    removeImage: async (image) => {
-      const rm = (ref: string) => engine.json('DELETE', `/images/${encodeURIComponent(ref)}?force=false&noprune=false`);
-      const refs = refsOf(image);
-      // By id Docker removes only an image with one tag in one repository; others go name by name, the last name
-      // takes the image with it (a run image pulled from the registry has the master's name too).
-      if (tagsOf(image).length <= 1 && new Set(refs.map(repoOf)).size <= 1) {
-        await rm(image.id);
-        return;
-      }
-      for (const [n, ref] of refs.entries()) {
-        try {
-          await rm(ref);
-        } catch (err) {
-          // Removing a repository's last tag removes its digest names as well.
-          if (n === 0 || (err as { status?: number }).status !== 404) throw err;
-        }
-      }
-    },
+    removeImage: (image) => removeImageUnforced(engine, image),
   };
 }

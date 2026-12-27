@@ -7379,3 +7379,12 @@ like a leftover. Images pulled by digest are not offered (the digest is their na
 started from an image name (someone's `docker run`). New builds in runs clean up after themselves: the proxy cannot label
 a stage without rewriting the Dockerfile, so it reads the image ids from the build's output and removes them at run end.
 The price is that a later run no longer finds those stages in the build cache.
+
+### 2026-12-27 — An image is removed with all its names, and a job with failed items stays `succeeded` (agent decision, VM-3076)
+
+Docker refuses to remove an image by its id without force when it has several names, so Clean up never got rid of a run
+image with a registry and a local tag. The node now removes the names one by one. It does not use force, which would also
+take an image from under a stopped container, and it first checks that no container uses the image, because names removed
+before a refusal stay gone. Somebody who names one tag of several still gets a 409: the id or `--force` means them all.
+A clean-up that could not remove some objects did the rest of its work, so the job keeps the status `succeeded` (its
+result lists what was removed); its message, its Activity line and the Jobs page say how many items failed and why.

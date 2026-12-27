@@ -76,6 +76,32 @@ export const Job = named(
 );
 export type Job = z.infer<typeof Job>;
 
+/** One entry of `result.failed` of a job that did the rest of its work (`docker.prune`, `registry.cleanup`). */
+export interface JobFailedItem {
+  /** What it was, readable. */
+  name: string;
+  error: string;
+}
+
+/**
+ * The items a finished job could not handle although it succeeded (VM-3076): `result.failed`, when it is a list of
+ * objects with an `error`. Empty for every other job.
+ */
+export function jobFailedItems(job: { status?: unknown; result?: unknown }): JobFailedItem[] {
+  const list = (job.result as { failed?: unknown } | null | undefined)?.failed;
+  if (job.status !== 'succeeded' || !Array.isArray(list)) return [];
+  const text = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  return list.flatMap((i: unknown) => {
+    const o = (i ?? {}) as Record<string, unknown>;
+    const error = text(o['error']);
+    if (!error) return [];
+    const at =
+      text(o['repository']) && text(o['digest']) ? `${o['repository'] as string}@${o['digest'] as string}` : null;
+    const name = text(o['name']) ?? at ?? text(o['target']) ?? 'item';
+    return [{ name: text(o['kind']) ? `${o['kind'] as string} ${name}` : name, error }];
+  });
+}
+
 export const JobLogLine = named(
   'JobLogLine',
   z.object({ seq: z.int().min(1), at: Timestamp, attempt: z.int().min(0), line: z.string() }),
