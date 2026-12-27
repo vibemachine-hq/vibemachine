@@ -3152,6 +3152,9 @@ dev|test|merge] [--global]`.
   the Filters, the task form, Lanes, Milestones and the task pickers. Counts come from the master and cover every task;
   the text search runs on the master (cards have no description). If the loaded tasks do not add up to the counts, the
   board loads again. Lists render 200 rows at a time.
+  The page asks for the session, the project and the board while its bundle still loads (inline script of
+  `packages/web/index.html`, `src/lib/early.ts`), and the first render shows them; Done starts with 15 cards, the rest
+  follows at once. The web build drops the schemas of `@vibem/shared` no page uses (`pureSchemas`, `vite.config.ts`).
 - **Task cost** (VM-1748, `packages/master/src/usage/task-costs.ts`): a task's cost is its share of every work run
   (not controller/chat) that took it, all time: the run's cost split equally among the tasks the run took (the split
   of `GET /usage/efficiency`'s cost per finished task, VM-1743). `GET /projects/:id/task-costs` lists cost, runs and
