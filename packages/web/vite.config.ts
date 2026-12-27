@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
@@ -86,6 +87,29 @@ function aboutFiles(): Plugin {
 }
 
 /**
+ * `.br` and `.gz` copies of the scripts and styles in `assets/` (VM-3084), which the master sends by `accept-encoding`
+ * (`packages/master/src/web.ts`): it compresses nothing per request. Both, because browsers take brotli only over HTTPS
+ * and on localhost. Only hashed names, so a copy can never belong to another build; source maps are left out.
+ */
+function compressedCopies(): Plugin {
+  return {
+    name: 'vibem-compressed-copies',
+    apply: 'build',
+    writeBundle(options, bundle) {
+      for (const name of Object.keys(bundle)) {
+        if (!/^assets\/.*\.(?:js|css|svg)$/.test(name)) continue;
+        const file = join(options.dir ?? 'dist', name);
+        const data = readFileSync(file);
+        if (data.length < 1024) continue;
+        writeFileSync(`${file}.gz`, gzipSync(data, { level: 9 }));
+        const params = { [constants.BROTLI_PARAM_SIZE_HINT]: data.length };
+        writeFileSync(`${file}.br`, brotliCompressSync(data, { params }));
+      }
+    },
+  };
+}
+
+/**
  * Leaves the unused schemas of `@vibem/shared` out of the bundle (VM-3078). A page importing one constant of a schema file
  * brought every schema along, because a bundler cannot know that building one has no effect: the browser built the whole
  * API's schemas before the first paint. A computed top-level `const` becomes a call marked pure, dropped when unused.
@@ -123,7 +147,7 @@ function pureSchemas(): Plugin {
 export default defineConfig(({ command }) => {
   const id = command === 'build' ? buildId() : 'dev';
   return {
-    plugins: [react(), tailwindcss(), pureSchemas(), buildStamp(id), aboutFiles()],
+    plugins: [react(), tailwindcss(), pureSchemas(), buildStamp(id), aboutFiles(), compressedCopies()],
     define: { 'import.meta.env.VIBEM_WEB_BUILD': JSON.stringify(id) },
     resolve: { conditions: ['@vibem/source'] },
     // Dev server proxies the API (and its WebSocket) to a master on :3100 (VIBEM_DEV_MASTER to change).

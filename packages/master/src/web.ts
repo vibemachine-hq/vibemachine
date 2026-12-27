@@ -3,6 +3,8 @@
  * outside `/api/`. Files that exist are sent as they are (hashed `assets/*` cached for a year); every other path gets
  * `index.html` so client-side routes (`/projects/x/board`) load on refresh. The UI needs no auth to load: it asks
  * `/api/v1/auth/me` and shows login or setup. No dependency: a few lines of `fs` instead of a static plugin.
+ * The build leaves `.br` and `.gz` copies next to the text files of `assets/` (`packages/web/vite.config.ts`, VM-3084);
+ * the master picks one by `accept-encoding` and compresses nothing itself.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -78,8 +80,38 @@ export async function sendWebEntry(root: string, reply: FastifyReply): Promise<F
   return sendFile(join(resolve(root), 'index.html'), reply, 'no-cache');
 }
 
-async function sendFile(path: string, reply: FastifyReply, cache: string): Promise<FastifyReply> {
-  const body = await readFile(path);
+/** Encodings the web build makes copies in, the preferred one first. */
+const COPIES = [
+  ['br', '.br'],
+  ['gzip', '.gz'],
+] as const;
+
+/** Whether an `accept-encoding` header allows `coding`: its own entry decides, else `*`; `q=0` refuses it. */
+export function acceptsEncoding(header: string | undefined, coding: string): boolean {
+  let any = false;
+  for (const entry of (header ?? '').toLowerCase().split(',')) {
+    const [name, ...params] = entry.split(';').map((part) => part.trim());
+    if (name !== coding && name !== '*') continue;
+    const q = params.find((param) => param.startsWith('q='));
+    const allowed = q === undefined || Number(q.slice(2)) > 0;
+    if (name === coding) return allowed;
+    any = allowed;
+  }
+  return any;
+}
+
+/** A hashed bundle: the smallest copy the client takes, else the file itself. Its name changes with its content. */
+async function sendAsset(path: string, accept: string | undefined, reply: FastifyReply): Promise<FastifyReply> {
+  const copies = COPIES.filter(([, ext]) => existsSync(path + ext));
+  // Also on the plain answer: a cache in between must not hand one client's copy to another.
+  if (copies.length) reply.header('vary', 'accept-encoding');
+  const copy = copies.find(([coding]) => acceptsEncoding(accept, coding));
+  if (copy) reply.header('content-encoding', copy[0]);
+  return sendFile(path, reply, 'public, max-age=31536000, immutable', copy?.[1]);
+}
+
+async function sendFile(path: string, reply: FastifyReply, cache: string, copy = ''): Promise<FastifyReply> {
+  const body = await readFile(path + copy);
   return reply
     .header('cache-control', cache)
     .header('x-content-type-options', 'nosniff')
@@ -104,8 +136,9 @@ export function registerWebUi(app: FastifyInstance, root: string, apiPrefix: str
     if ((file === base || file.startsWith(base + sep)) && file !== base) {
       try {
         if (statSync(file).isFile()) {
-          const immutable = rel.startsWith('/assets/');
-          return await sendFile(file, reply, immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
+          return rel.startsWith('/assets/')
+            ? await sendAsset(file, request.headers['accept-encoding'], reply)
+            : await sendFile(file, reply, 'no-cache');
         }
       } catch {
         // not a file: fall through to the SPA entry
