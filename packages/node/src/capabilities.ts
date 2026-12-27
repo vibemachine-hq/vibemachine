@@ -330,6 +330,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       input.log,
     );
   const log = input.log ? { log: input.log } : {};
+  // Project run images from `.vibemachine/Dockerfile` (task VM-302); real Docker only (the docker CLI, BuildKit).
+  const projectImages = input.runtime === undefined ? new ProjectImages(new DockerCli()) : undefined;
   const runs = new RunExecutor({
     // Run-session lines (kept, salvaged, removed, failed pushes) belong in the node log (VM-2232).
     ...log,
@@ -362,8 +364,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     image: runImageState.own,
     // The master's run image when this node has it or can pull it (task VM-298); real Docker only.
     ...(input.runtime === undefined ? { runImages: engine(60_000) } : {}),
-    // Project run images from `.vibemachine/Dockerfile` (task VM-302); real Docker only (the docker CLI, BuildKit).
-    ...(input.runtime === undefined ? { projectImages: new ProjectImages(new DockerCli()) } : {}),
+    ...(projectImages ? { projectImages } : {}),
     onImageResolved: (image) => runImageState.resolved(image),
     // Test knob (task 360 e2e): interactive sessions go idle after this many ms instead of their idle_minutes.
     ...(Number(input.env.VIBEM_INTERACTIVE_IDLE_MS) > 0
@@ -620,6 +621,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           get image() {
             return runImageState.current();
           },
+          ...(projectImages ? { projectImage: (project) => projectImages.current(project) } : {}),
           timeoutMs: 60_000,
         })),
     mcpSidecars:

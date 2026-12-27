@@ -182,6 +182,7 @@ describe('fromRepoAccess, fromMcpChecks, fromError (VM-2186)', () => {
       node_id: '01JNODE0000000000000000001',
       node_name: name,
       ok,
+      checkable: true,
       tools,
       schema_tokens: 100,
       ms: 5,
@@ -199,6 +200,13 @@ describe('fromRepoAccess, fromMcpChecks, fromError (VM-2186)', () => {
       summary: 'Failed on b: spawn ENOENT',
     });
     expect(fromMcpChecks(list([])).ok).toBe(false);
+    // Not checkable on a node (VM-3083) is no failure.
+    const cannot = { ...node('b', false, [], 'not checkable here: …'), checkable: false };
+    expect(fromMcpChecks(list([node('a', true, ['x']), cannot]))).toMatchObject({
+      ok: true,
+      summary: 'Works on 1 node · 1 tool',
+    });
+    expect(fromMcpChecks(list([cannot]))).toMatchObject({ ok: false, not_tested: true });
   });
   it('a failed call is a failed result; a failed draft turns Add into Add anyway', () => {
     expect(fromError('network down')).toEqual({ ok: false, summary: 'Network down', checks: [], tested_at: null });

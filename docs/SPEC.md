@@ -4903,6 +4903,12 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   node whose latest check is 24 h old; hourly ticks, the built-in `vibem` server and integration entries left out); a
   server with a node install is checked against its installed version (task 257). A server a run goes without (a
   `{{secret:…}}` or `${VAR}` it cannot resolve, a clash) is a `tools` warning in the run's log (VM-2193).
+- **Project-only servers** (VM-3083): a stdio server of one project is checked in that project's run image, the one its
+  last run on the node used (`mcp.check` carries `server.project`, the node answers `project_image`). A check never
+  builds the image. Where the node has none (no run of the project there yet, or an older node), the server is tried in
+  the plain run image: an answer counts as passed, a failure is stored as **not checkable** (`ok: false`,
+  `checkable: false`). That is no failure: runs still get the server and no inbox item is raised. A failure in the
+  project's image is one, as is any failure of a global server or of one with a node install.
 - Implemented (task VM-1666): the default `mcp.dev` / `mcp.test` lists name `gitea`, which only fits a Gitea repo
   host. While a mode's list is the default one, `gitea` follows the project's repo host: kept for a Gitea host, left
   out for GitHub, GitLab, the built-in git or no host (GitHub/GitLab servers come from their integration's "MCP for
