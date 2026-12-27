@@ -3155,6 +3155,10 @@ dev|test|merge] [--global]`.
   The page asks for the session, the project and the board while its bundle still loads (inline script of
   `packages/web/index.html`, `src/lib/early.ts`), and the first render shows them; Done starts with 15 cards, the rest
   follows at once. The web build drops the schemas of `@vibem/shared` no page uses (`pureSchemas`, `vite.config.ts`).
+- **Compressed web bundle** (VM-3084): the web build writes a brotli (`.br`) and a gzip (`.gz`) copy next to every script
+  and style of `assets/` from 1 KiB on (`compressedCopies`, `packages/web/vite.config.ts`). The master sends the one
+  `accept-encoding` allows, brotli first, with `Vary: accept-encoding`, else the file itself; it compresses nothing per
+  request. Files outside `assets/` go out as they are: their names stay the same, so a copy could be of another build.
 - **Task cost** (VM-1748, `packages/master/src/usage/task-costs.ts`): a task's cost is its share of every work run
   (not controller/chat) that took it, all time: the run's cost split equally among the tasks the run took (the split
   of `GET /usage/efficiency`'s cost per finished task, VM-1743). `GET /projects/:id/task-costs` lists cost, runs and
@@ -6486,7 +6490,9 @@ own list) become one list, the union of them. A list that decides some run's egr
 its network.
 Implementation (task 178): `full` = the **project's own bridge network** `vibem-proj-<project id>` (task 364; created
 on first use by the node, removed when no container of the project uses it — Docker has only a few dozen bridge
-subnets; a node running in a container attaches itself so tunnels keep working). The project's browser session and the
+subnets; a node running in a container attaches itself so tunnels keep working; a node changes a project's network one
+step at a time and, before each start, removes unused duplicates of its name, which Docker before 25 can create and which
+make the name ambiguous, VM-3082). The project's browser session and the
 egress sidecars of its restricted runs use it too, so containers of different projects cannot connect to each other;
 nothing VibeMachine starts per project sits on the default bridge. `allowlist`/`none` = an internal Docker network
 `vibem-net-<run>` (no route out) plus an egress sidecar `vibem-egress-<run>` (128 MB, Node script from
