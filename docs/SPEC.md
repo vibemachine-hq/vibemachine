@@ -6507,6 +6507,18 @@ full backups and `vibem-master restore` are in §15.
 
 ### 17.28 Containers and images visibility/control (owner 2026-11-25)
 Goal: at any moment it is clear **what VibeMachine has running and stored, per project and per node**.
+- **Docker leftovers** (task VM-3077, node protocol 50). What fills Docker without a `vibem.*` label is no part of the
+  node GC (§4.7.1) or the prune and is never removed automatically: the machine may be used for other things. `POST
+  /nodes/:id/docker-leftovers` (`docker.leftovers` on the node) lists it by kind with sizes and removes only the chosen
+  kinds: `containers` (exited steps of classic builds: created from an image id, without Compose labels, bind mounts or
+  named volumes), `images` (no tag, no digest, no container), `build_cache` (not in use) and `volumes` (anonymous, no
+  container). What is younger than 24 h stays, so do images a live run's build uses, and no image goes while a build
+  step runs; nothing is forced. An image's size counts only the layers no other image has. The Free disk space dialog
+  shows the kinds as separate choices, none picked at first. The heartbeat's `disk_usage.docker` is Docker's total as
+  `docker system df` counts it (at most 10 min old); it is shown, not counted in the disk budget.
+- **Builds in runs** (task VM-3077). The classic builder labels only the last stage of a build. The run's Docker proxy
+  therefore sets `rm` and `forcerm` (a failed build leaves no step container), reads the ids of the other images from
+  the build's output and removes at run end those the run's builds made, once no other run's build uses them.
 - **Label contract.** Everything VibeMachine creates carries labels: `vibem.managed=true`, `vibem.project`,
   `vibem.kind (run|controller|chat|test_stack|browser|terminal|mcp_install|mcp_sidecar|image_build|job)`,
   `vibem.run`, `vibem.task`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`,

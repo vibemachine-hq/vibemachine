@@ -7368,3 +7368,14 @@ would be overlooked. Asking Docker to create a container with the bind mount wou
 but not where its symlinks lead, which the safety rules need. As host paths became visible, the host paths of the data
 dirs (behind a symlink or another bind) are refused explicitly. A lookup that fails is "unknown" in the heartbeat, never
 "missing", so a Docker hiccup does not stop placement.
+
+### 2026-12-27 — Unlabelled Docker leftovers are a choice of their own, never part of the GC (agent decision, VM-3077)
+
+A node had 120 GB in Docker that no cleanup offered: the classic builder labels only the last stage of a build, so
+earlier stages, failed steps and the build cache carry no `vibem.*` label. They cannot be told from what the owner's own
+builds left, so the automatic GC and the scheduled prune still leave them alone; a separate request lists them by kind
+and removes the picked kinds. Only what is older than 24 h counts: a finished stage of a build in progress looks exactly
+like a leftover. Images pulled by digest are not offered (the digest is their name), nor is an exited container that was
+started from an image name (someone's `docker run`). New builds in runs clean up after themselves: the proxy cannot label
+a stage without rewriting the Dockerfile, so it reads the image ids from the build's output and removes them at run end.
+The price is that a later run no longer finds those stages in the build cache.

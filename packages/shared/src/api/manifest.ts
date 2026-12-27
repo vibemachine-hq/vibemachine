@@ -404,12 +404,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getRegistryUsage: { operationId: 'getRegistryUsage', method: 'GET', path: '/registry/usage', body: false },
   cleanupRegistry: { operationId: 'cleanupRegistry', method: 'POST', path: '/registry/cleanup', body: true },
   nodeDiskGc: { operationId: 'nodeDiskGc', method: 'POST', path: '/nodes/:id/gc', body: true },
-  nodeDockerLeftovers: {
-    operationId: 'nodeDockerLeftovers',
-    method: 'POST',
-    path: '/nodes/:id/docker-leftovers',
-    body: true,
-  },
+  nodeDockerLeftovers: { operationId: 'nodeDockerLeftovers', method: 'POST', path: '/nodes/:id/docker-leftovers', body: true },
   getNodeTools: { operationId: 'getNodeTools', method: 'GET', path: '/nodes/:id/tools', body: false },
   getNodePackages: { operationId: 'getNodePackages', method: 'GET', path: '/nodes/:id/packages', body: false },
   getPreviewSettings: { operationId: 'getPreviewSettings', method: 'GET', path: '/settings/preview', body: false },

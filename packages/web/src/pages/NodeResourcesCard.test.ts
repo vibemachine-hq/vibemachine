@@ -1,6 +1,6 @@
 // Node page › Resources (VM-2799): the numbers of the table and which of them the owner set.
 import { describe, expect, it } from 'vitest';
-import { isResourceSet, resourceNumber } from './NodeResourcesCard.js';
+import { dockerSize, isResourceSet, resourceNumber } from './NodeResourcesCard.js';
 
 describe('resource table', () => {
   it('memory and disk in GB and CPU with one decimal, PIDs whole, – for none', () => {
@@ -11,6 +11,11 @@ describe('resource table', () => {
     expect(resourceNumber('cpus', 4)).toBe('4.0');
     expect(resourceNumber('pids', 8192)).toBe('8192');
     expect(resourceNumber('memory', null)).toBe('–');
+  });
+
+  it('writes Docker’s total as docker system df does (VM-3077)', () => {
+    expect(dockerSize(113_964.8)).toBe('119.5 GB');
+    expect(dockerSize(318)).toBe('333.4 MB');
   });
 
   it('knows the numbers set on the node', () => {
