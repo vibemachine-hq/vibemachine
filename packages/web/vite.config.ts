@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { brotliCompress, constants, gzip } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
@@ -95,16 +96,20 @@ function compressedCopies(): Plugin {
   return {
     name: 'vibem-compressed-copies',
     apply: 'build',
-    writeBundle(options, bundle) {
+    async writeBundle(options, bundle) {
+      const jobs: Promise<void>[] = [];
       for (const name of Object.keys(bundle)) {
         if (!/^assets\/.*\.(?:js|css|svg)$/.test(name)) continue;
         const file = join(options.dir ?? 'dist', name);
         const data = readFileSync(file);
         if (data.length < 1024) continue;
-        writeFileSync(`${file}.gz`, gzipSync(data, { level: 9 }));
         const params = { [constants.BROTLI_PARAM_SIZE_HINT]: data.length };
-        writeFileSync(`${file}.br`, brotliCompressSync(data, { params }));
+        jobs.push(
+          promisify(gzip)(data, { level: 9 }).then((out) => writeFileSync(`${file}.gz`, out)),
+          promisify(brotliCompress)(data, { params }).then((out) => writeFileSync(`${file}.br`, out)),
+        );
       }
+      await Promise.all(jobs);
     },
   };
 }

@@ -7416,3 +7416,11 @@ project and board while the bundle loads. It repeats three URLs of the app; `ear
 then the app would only ask again. The bundle built every API schema at start (300 ms), because pages import constants
 from the schema files; the web build marks them as free of side effects instead of moving hundreds of constants. Loading
 the pages as separate chunks was left out: it is a larger change, and on the test machine the board opens within a second without it.
+
+### 2026-12-27 — The web bundle is compressed at build time, in two encodings (agent decision, VM-3084)
+
+The master sent 3.6 MB of script on the first open after every update; now 0.8 MB with brotli or 1.0 MB with gzip. Both
+copies are needed: browsers ask for brotli only over HTTPS and on localhost, and many installations are plain HTTP on a
+LAN. Compressing in the master, once at its start, would have cost a Pi seconds of CPU at each restart; the build pays
+a few seconds and the install about 2 MB instead. A proxy in front leaves an answer alone that already has a
+`content-encoding` (checked with Caddy and `encode`). Splitting the pages into chunks of their own is VM-3085.
