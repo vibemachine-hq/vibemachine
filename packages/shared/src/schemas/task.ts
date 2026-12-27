@@ -763,7 +763,7 @@ export const TaskBoard = named(
     /** Send it back as `since`. */
     as_of: Timestamp,
   }),
-  "The project's tasks as its board loads them (VM-3078)",
+  "The project's tasks as its board loads them",
 );
 export type TaskBoard = z.infer<typeof TaskBoard>;
 
