@@ -763,6 +763,18 @@ export class NodeRunDispatcher implements RunDispatcher {
       detail: msg.detail ?? null,
       output: msg.output ?? null,
     });
+    // The node's answer on its automatic mounts (task VM-3074): the stamp says which of them the run does not have.
+    if (msg.mounts_skipped && run.stamps?.node_mounts) {
+      const skipped = new Map(msg.mounts_skipped.map((s) => [s.target, s.problem]));
+      this.opts.repos.runs.update(run.id, {
+        stamps: {
+          node_mounts: run.stamps.node_mounts.map(({ source, target, mode }) => {
+            const problem = skipped.get(target);
+            return { source, target, mode, ...(problem ? { skipped: problem } : {}) };
+          }),
+        },
+      });
+    }
     // What fetching the session's other repos brought (task VM-772): the workshop chat's wake row and the attached
     // repos' fetch time and head.
     if (msg.fetched?.length) {

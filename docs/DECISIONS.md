@@ -7357,3 +7357,14 @@ the commit now say which result is newer. It stays strict where it could hide a 
 replaces an older result, a skipped check replaces nothing, and after "Re-run failed jobs" a kept result whose attempt is
 unknown does not count as newer. Without Actions read access every check counts, as before. `check_ci` with a named
 `check` keeps its own rule (VM-1563).
+
+### 2026-12-27 — A containerised node looks mount sources up on the Docker host (agent decision, VM-3074)
+
+The node checked a mount source in its own container, where a host path does not exist, so it was "missing" unless the
+owner also added the volume to the node service. It now reads the host through a throwaway container, like
+`host.inspect`, but with a fixed script, its own image (a fresh node has no run image yet) and root limited to
+`DAC_READ_SEARCH`: as `nobody` a source below a private home would look missing and a login in an unreadable directory
+would be overlooked. Asking Docker to create a container with the bind mount would also show whether the source exists,
+but not where its symlinks lead, which the safety rules need. As host paths became visible, the host paths of the data
+dirs (behind a symlink or another bind) are refused explicitly. A lookup that fails is "unknown" in the heartbeat, never
+"missing", so a Docker hiccup does not stop placement.

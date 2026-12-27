@@ -28,7 +28,7 @@ export const NodeMount = named(
   z.object({
     /** Short id (`m1`, `m2`, …) used to remove it. */
     id: z.string().min(1).max(32),
-    /** Host path on the node (a containerised node must see it at the same path). */
+    /** Path on the node's host (a containerised node looks it up there, task VM-3074). */
     source: z.string().min(1).max(1000),
     /** Path inside the run. */
     target: z.string().min(1).max(1000),

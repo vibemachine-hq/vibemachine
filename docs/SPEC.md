@@ -1739,19 +1739,23 @@ Per node, host paths and env vars passed into runs automatically. Node fields `m
   `confirmation_required` → owner approval in the Inbox → the same call with `X-Vibem-Confirm`, §10). A runtime never
   changes the owner's path ownership (the host runtime's rw chown is skipped for node mounts).
 - **At dispatch** the master puts the matching mounts (`run.start.node_mounts`, readonly unless rw) and plain env
-  (`node_env`) on the start message and stamps the run: `stamps.node_mounts [{source, target, mode}]`, `stamps.node_env`
+  (`node_env`) on the start message and stamps the run: `stamps.node_mounts [{source, target, mode, skipped?}]`, `stamps.node_env`
   (names only), shown in `vibem run show` and the run's system log (placement step).
 - **On the node**, before secrets and workspace: a missing (or refused) **required** source fails the run with
   `placement refused on this node: required mount <source> → <target>: <reason>` and no container; a missing optional
   one is skipped with a note (placement step `warn`). Docker: bind mounts; host runtime: `BindPaths=` /
-  `BindReadOnlyPaths=` (a missing top-level target dir becomes a private read-only tmpfs). A containerised node checks
-  sources inside its own container, so it must see them at the same path (like its data dir: add the volume to the
-  node service).
+  `BindReadOnlyPaths=` (a missing top-level target dir becomes a private read-only tmpfs). A containerised node looks
+  the sources up on the Docker host, where the bind mounts are resolved (task VM-3074): a throwaway container of its own
+  image with the host's `/` read-only, no network and only `DAC_READ_SEARCH`, running a fixed script that follows
+  symlinks on the host. The host paths of the node's data dir and of the master's `/data` are refused too. With Docker
+  Desktop, whose `/` is its VM, a source must be bound into the node's container at the same path. The node reports what
+  it left out (`run.step.mounts_skipped`): `stamps.node_mounts[].skipped` has the reason and `vibem run show` prints it.
 - Built-in mounts the node always adds (`/vibem/tools` ro, `/vibem/cache` rw) are listed read-only, not editable.
 - **Presence at placement** (task VM-226): the master names the node's configured sources in `mounts.watch` (after
   `welcome` when it has mounts, and on every add/remove; protocol ≥ 32) and the node reports them in every heartbeat as
   `mount_sources [{source, present, problem}]`, checked by the run-start rules (exists, a dir or file, not a login or
-  its data dir). Placement refuses a node whose **required** mount of the run's scope it reported missing
+  its data dir); a containerised node renews them at most once a minute and leaves out a source it could not look up
+  (unknown). Placement refuses a node whose **required** mount of the run's scope it reported missing
   (`<node>: required mount <source> missing (<problem>)`, after the devices filter); a node that never reported
   (older) is not refused. When no node can take the run, the scheduler records the reason and — owner-fixable — raises
   the project's "Runs cannot start" health item after 10 min, resolved by the next run that starts (once a node reports

@@ -14,7 +14,7 @@ import {
   type CloneWatchLimits,
 } from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
-import { checkNodeMounts } from './node-mounts.js';
+import { checkNodeMounts, skippedMountsText, type NodeMountCheckOptions } from './node-mounts.js';
 import { prepareStdinDir } from './stdin-relay.js';
 import type { SheddableRun } from './shedding.js';
 import {
@@ -246,6 +246,8 @@ export interface RunExecutorOptions {
    * `0:0`. Absent: the session owner, as for containers.
    */
   hostRunUser?: string;
+  /** Where node mount sources are looked up (task VM-3074); default: this process's filesystem. */
+  mountView?: NodeMountCheckOptions['view'];
   workspace: {
     prepare(input: PrepareInput): Promise<PreparedWorkspace>;
     /**
@@ -2448,11 +2450,14 @@ export class RunExecutor {
       let nodeMounts: RuntimeMount[] = [];
       if (spec.node_mounts?.length) {
         const tools = this.opts.dataDir.path?.('tools');
-        const checked = await checkNodeMounts(spec.node_mounts, { dataDir: tools ? dirname(tools) : undefined });
+        const checked = await checkNodeMounts(spec.node_mounts, {
+          dataDir: tools ? dirname(tools) : undefined,
+          view: this.opts.mountView,
+        });
         if (checked.refused) throw new Error(`${PLACEMENT_REFUSED_PREFIX}${checked.refused}`);
         nodeMounts = checked.mounts;
         if (checked.skipped.length)
-          this.opts.log?.(`terminal ${spec.id}: node mounts skipped: ${checked.skipped.join('; ')}`);
+          this.opts.log?.(`terminal ${spec.id}: node mounts skipped: ${skippedMountsText(checked.skipped)}`);
       }
       const secrets = await channel.requestSecrets(spec.id);
       const credentials = gitCredentials(secrets);
@@ -3729,6 +3734,7 @@ export class RunExecutor {
         ms?: number;
         root_setup?: NodeRunStepMessage['root_setup'];
         fetched?: NodeRunStepMessage['fetched'];
+        mounts_skipped?: NodeRunStepMessage['mounts_skipped'];
       },
     ) =>
       channel.reportRun({
@@ -3742,6 +3748,7 @@ export class RunExecutor {
         ...(extra.output ? { output: mask(extra.output) } : {}),
         ...(extra.root_setup ? { root_setup: extra.root_setup } : {}),
         ...(extra.fetched?.length ? { fetched: extra.fetched } : {}),
+        ...(extra.mounts_skipped ? { mounts_skipped: extra.mounts_skipped } : {}),
       });
     const begin = (step: RunLogStep, detail?: string) => {
       open = { step, at: this.now() };
@@ -3815,7 +3822,10 @@ export class RunExecutor {
         // before anything is cloned or installed.
         if (run.node_mounts?.length) {
           const tools = this.opts.dataDir.path?.('tools');
-          const checked = await checkNodeMounts(run.node_mounts, { dataDir: tools ? dirname(tools) : undefined });
+          const checked = await checkNodeMounts(run.node_mounts, {
+            dataDir: tools ? dirname(tools) : undefined,
+            view: this.opts.mountView,
+          });
           if (checked.refused) {
             report('placement', 'failed', { detail: checked.refused });
             exit = { ...exit, outcome: 'failed', reason: `${PLACEMENT_REFUSED_PREFIX}${checked.refused}` };
@@ -3828,10 +3838,11 @@ export class RunExecutor {
               nodeMounts.length
                 ? `node mounts: ${nodeMounts.map((m) => `${m.source} → ${m.target} (${m.readonly ? 'ro' : 'rw'})`).join(', ')}`
                 : null,
-              checked.skipped.length ? `skipped: ${checked.skipped.join('; ')}` : null,
+              checked.skipped.length ? `skipped: ${skippedMountsText(checked.skipped)}` : null,
             ]
               .filter(Boolean)
               .join('; '),
+            mounts_skipped: checked.skipped.map((s) => ({ ...s, problem: s.problem.slice(0, 500) })),
           });
         }
         // The session env first: it carries the run's git credentials for cloning (task 269).

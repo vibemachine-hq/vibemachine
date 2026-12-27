@@ -1864,6 +1864,14 @@ export const NodeRunStepMessage = z.object({
    * publishes it as `run.repos_fetched`. Older masters drop the field.
    */
   fetched: z.array(RepoFetch).max(50).optional(),
+  /**
+   * On the `placement` step (task VM-3074): the run's node mounts the node left out, with the reason ([] = none). The
+   * master marks them in the run's stamps. Older masters drop the field.
+   */
+  mounts_skipped: z
+    .array(z.object({ source: z.string().max(1000), target: z.string().max(1000), problem: z.string().max(500) }))
+    .max(100)
+    .optional(),
 });
 export type NodeRunStepMessage = z.infer<typeof NodeRunStepMessage>;
 /** First protocol with `run.step`. */

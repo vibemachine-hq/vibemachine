@@ -196,10 +196,10 @@ export interface NodeAgentOptions {
   /** How long a heartbeat waits for the full collection before it goes out with the quick values (default 5 s). */
   heartbeatDeadlineMs?: number;
   /**
-   * Why a configured mount source cannot be mounted now, null = present (task VM-226: the heartbeat's
-   * `mount_sources` for the sources of `mounts.watch`). Default: the run-start rules without the data dir.
+   * Why a configured mount source cannot be mounted now, null = present, undefined = not known (left out; task VM-226:
+   * the heartbeat's `mount_sources` for the sources of `mounts.watch`). Default: the run-start rules without the data dir.
    */
-  mountCheck?: (source: string) => Promise<string | null>;
+  mountCheck?: (source: string) => Promise<string | null | undefined>;
   connect?: WebSocketFactory;
   /** First reconnect delay (default 1 s), doubled per failed attempt up to `maxBackoffMs` (default 30 s). */
   initialBackoffMs?: number;
@@ -1637,12 +1637,14 @@ export class NodeAgent {
   /** The watched mount sources as this node sees them now. */
   private async mountPresence(): Promise<NonNullable<NodeHeartbeat['mount_sources']>> {
     const check = this.opts.mountCheck ?? ((source: string) => mountSourceProblem(source));
-    return Promise.all(
+    const seen = await Promise.all(
       this.mountSources.map(async (source) => {
         const problem = await check(source).catch((err: Error) => err.message);
-        return { source, present: problem === null, problem: problem === null ? null : problem.slice(0, 500) };
+        if (problem === undefined) return [];
+        return [{ source, present: problem === null, problem: problem === null ? null : problem.slice(0, 500) }];
       }),
     );
+    return seen.flat();
   }
 
   /**

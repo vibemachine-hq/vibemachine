@@ -54,6 +54,7 @@ import { DarwinHostRuntime } from './host/darwin.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { DockerCli, ProjectImages, RUN_BASE_IMAGE } from './images.js';
 import { HostInspector } from './host-inspect.js';
+import type { NodeMountCheckOptions } from './node-mounts.js';
 import { SMOKE_RUN_TIMEOUT_MS, smokeRun } from './smoke-run.js';
 import { execDropUser, execSelf, hostExecMode, NodeExecutor } from './node-exec.js';
 import { TestMachines } from './test-machines.js';
@@ -235,6 +236,8 @@ export interface NodeCapabilitiesInput {
   runImageState?: RunImageState;
   /** The node's own container (hostname inside Docker), null for a native install; detected when omitted. */
   selfContainer?: string | null;
+  /** Where node mount sources are looked up (task VM-3074); default: the node's own filesystem. */
+  mountView?: NonNullable<NodeMountCheckOptions['view']>;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -330,6 +333,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       ? { hostRuntime, hostSetups: new HostSetups(join(input.dataDir.path('runtime'), 'host-setup')) }
       : {}),
     ...(hostRunUser ? { hostRunUser } : {}),
+    ...(input.mountView ? { mountView: input.mountView } : {}),
     ...(hostTools
       ? {
           hostTools: {

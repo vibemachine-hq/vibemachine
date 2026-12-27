@@ -39,6 +39,11 @@ export interface HostInspectorOptions {
   maxOutput?: number;
   /** What is mounted at `/host` (default the host's `/`; tests use a named volume where host binds are refused). */
   hostSource?: string;
+  /**
+   * Root with `DAC_READ_SEARCH` only, to see every directory (task VM-3074). For the node's own fixed scripts: a
+   * command from the master must never run with it.
+   */
+  searchAll?: boolean;
 }
 
 /** The argv a command runs as: a script goes through `sh -c`. */
@@ -47,12 +52,18 @@ export function inspectArgv(command: ProbeCommand): string[] {
 }
 
 /** The container create body (exported for tests: every confinement in one place). */
-export function inspectContainerBody(image: string, argv: readonly string[], nodeId?: string, hostSource = '/') {
+export function inspectContainerBody(
+  image: string,
+  argv: readonly string[],
+  nodeId?: string,
+  hostSource = '/',
+  searchAll = false,
+) {
   return {
     Image: image,
     Entrypoint: [argv[0]!],
     Cmd: argv.slice(1),
-    User: INSPECT_USER,
+    User: searchAll ? '0:0' : INSPECT_USER,
     WorkingDir: HOST_ROOT,
     Env: [
       `VIBEM_HOST_ROOT=${HOST_ROOT}`,
@@ -77,6 +88,7 @@ export function inspectContainerBody(image: string, argv: readonly string[], nod
       PidsLimit: 64,
       NanoCpus: 500_000_000,
       CapDrop: ['ALL'],
+      ...(searchAll ? { CapAdd: ['DAC_READ_SEARCH'] } : {}),
       SecurityOpt: ['no-new-privileges'],
       RestartPolicy: { Name: 'no' },
     },
@@ -135,7 +147,7 @@ export class HostInspector {
       ({ Id: id } = await docker.json<{ Id: string }>(
         'POST',
         `/containers/create?name=${name}`,
-        inspectContainerBody(this.opts.image, argv, this.opts.nodeId, this.opts.hostSource),
+        inspectContainerBody(this.opts.image, argv, this.opts.nodeId, this.opts.hostSource, this.opts.searchAll),
       ));
     } catch (err) {
       return errorResult(`the inspection container was not created: ${message(err)}`);

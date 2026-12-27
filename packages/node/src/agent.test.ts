@@ -123,7 +123,13 @@ describe('mount sources in the heartbeat (task VM-226)', () => {
       hello: () => ({}) as never,
       heartbeat: () => ({ cpus: 4 }),
       mountCheck: (source) =>
-        Promise.resolve(source === '/srv/datasets' ? null : `source ${source} is missing on this node`),
+        Promise.resolve(
+          source === '/srv/datasets'
+            ? null
+            : source === '/srv/unknown'
+              ? undefined
+              : `source ${source} is missing on this node`,
+        ),
       connect: () => socket,
     });
     agent.start();
@@ -142,7 +148,7 @@ describe('mount sources in the heartbeat (task VM-226)', () => {
     const beats = () => sent.filter((m) => m.type === 'heartbeat');
     // Nothing watched yet: no mount_sources at all.
     expect(beats().at(-1)?.heartbeat).not.toHaveProperty('mount_sources');
-    deliver({ type: 'mounts.watch', sources: ['/srv/datasets', '/mnt/usb', '/srv/datasets'] });
+    deliver({ type: 'mounts.watch', sources: ['/srv/datasets', '/mnt/usb', '/srv/unknown', '/srv/datasets'] });
     await vi.advanceTimersByTimeAsync(1000);
     expect(beats().at(-1)?.heartbeat?.mount_sources).toEqual([
       { source: '/srv/datasets', present: true, problem: null },

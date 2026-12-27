@@ -916,6 +916,9 @@ describe('RunExecutor', () => {
     const placement = steps.find((s) => s.step === 'placement');
     expect(placement).toMatchObject({ state: 'warn' });
     expect(placement!.detail).toContain('/srv/absent: source');
+    expect(placement!.mounts_skipped).toEqual([
+      { source: join(tmp, 'absent'), target: '/srv/absent', problem: expect.stringMatching(/missing/) },
+    ]);
   });
 
   it('a missing required node mount refuses the run before the workspace (task VM-135)', async () => {
