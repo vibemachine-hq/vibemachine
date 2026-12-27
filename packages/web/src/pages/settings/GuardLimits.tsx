@@ -12,7 +12,6 @@ import { ErrorLine, Pill } from '../../ui/kit.js';
 import { resolveSetting, SettingInput } from '../../ui/SettingField.js';
 import { useKitMode } from '../../ui/simple.js';
 import { Button } from '../controls.js';
-import { NOT_ALLOWED } from './CheckAction.js';
 import { configValue } from './GeneralSettings.js';
 import {
   guardLimitRows,
@@ -22,6 +21,7 @@ import {
   type GuardCell,
   type GuardLimitRow,
 } from './guardLimitsModel.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 interface GuardLimitsProps {
   rows: readonly ConfigRow[];

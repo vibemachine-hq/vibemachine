@@ -2,7 +2,8 @@
 import type { Node } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { agentMemoryText, gb, NodeSystemCard, simulatorsText, uptimeText, xcodeText } from './NodeSystemCard.js';
+import { agentMemoryText, NodeSystemCard, simulatorsText, uptimeText, xcodeText } from './NodeSystemCard.js';
+import { gb } from '../lib/gb.js';
 
 const system = {
   collected_at: new Date().toISOString(),

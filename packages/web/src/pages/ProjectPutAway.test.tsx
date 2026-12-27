@@ -2,11 +2,15 @@
 // and announce no work: no dev phase, no next time of a schedule, no chat to start.
 import type { NextModeView, Project, Schedule } from '@vibem/shared';
 import { Route, Routes } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { nextModeKey } from '../ui/phase.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { schedulesKey } from './automations/SchedulesSection.js';
 import { projectKey, ProjectPage } from './ProjectPage.js';
+import { preloadPages } from '../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const active = {
   id: '01M9QZVXZYKTH1W0RW0KRGNAP1',

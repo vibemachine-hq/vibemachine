@@ -3159,6 +3159,12 @@ dev|test|merge] [--global]`.
   and style of `assets/` from 1 KiB on (`compressedCopies`, `packages/web/vite.config.ts`). The master sends the one
   `accept-encoding` allows, brotli first, with `Vary: accept-encoding`, else the file itself; it compresses nothing per
   request. Files outside `assets/` go out as they are: their names stay the same, so a copy could be of another build.
+- **Pages on demand** (VM-3085, `packages/web/src/ui/lazyPage.tsx`): the first script holds the shell, the project frame
+  and the board; every other page, the task drawer and the setup wizard are files of their own (`lazyPage`). Three seconds
+  after the start the app fetches them in idle moments, except the wizard and not when the browser asks to save data, so a
+  later click does not wait. A page that is not there yet shows a skeleton. When its file cannot be loaded, the page asks
+  the master for its build id and reloads itself after an update (VM-343); otherwise the page's error offers Try again. A
+  helper that several pages use lives outside the page files, else it brings its page into the first script.
 - **Task cost** (VM-1748, `packages/master/src/usage/task-costs.ts`): a task's cost is its share of every work run
   (not controller/chat) that took it, all time: the run's cost split equally among the tasks the run took (the split
   of `GET /usage/efficiency`'s cost per finished task, VM-1743). `GET /projects/:id/task-costs` lists cost, runs and

@@ -30,8 +30,6 @@ import { Sheet, SHEET_ROW } from '../ui/Sheet.js';
 import { useKitMode } from '../ui/simple.js';
 import { useMenuPlacement } from '../ui/useMenuPlacement.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
-import { startOfToday } from './DashboardPage.js';
-import { loadMilestones } from './milestones/model.js';
 import { TrashList } from './settings/DeleteProject.js';
 import { DEFAULT_TEMPLATE_NAME } from './templates/Templates.js';
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
@@ -45,6 +43,8 @@ import { useBackCloses } from '../ui/backClose.js';
 import { INPUT } from '../ui/fields.js';
 import { Button } from './controls.js';
 import { DialogFrame } from '../ui/frames.js';
+import { milestonesQuery } from './milestones/milestonesQuery.js';
+import { startOfToday } from '../lib/startOfToday.js';
 
 export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
 export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
@@ -56,7 +56,6 @@ export const PROJECTS_PAGE_KEYS = {
   stats: ['runs', 'stats', 'projects-today'],
 } as const;
 export const currentTaskKey = (projectId: string) => ['tasks', 'current', projectId] as const;
-export const milestonesKey = (projectId: string) => ['milestones', 'list', projectId] as const;
 
 /** Filter + sort for the list (archived only under their own chip); pinned projects first, in pin order (task 539). */
 export function visibleProjects(
@@ -113,13 +112,6 @@ const EMPTY_FILTER: Record<Exclude<ProjectFilter, 'trash'>, { title: string; hin
   done: { title: 'No done projects', hint: 'Projects marked as done appear here.' },
   archived: { title: 'No archived projects', hint: 'Projects you archive appear here.' },
 };
-
-/** A project's milestones (the list rows and simple mode's column choice share the query). */
-export const milestonesQuery = (projectId: string) => ({
-  queryKey: milestonesKey(projectId),
-  queryFn: () => loadMilestones(projectId),
-  staleTime: 60_000,
-});
 
 /** The milestone being worked on: the first one in order that is not done. */
 export function currentMilestone(ms: MilestoneView[]): MilestoneView | undefined {

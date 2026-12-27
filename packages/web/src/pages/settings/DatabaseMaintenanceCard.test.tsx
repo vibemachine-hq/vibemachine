@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { ApiError } from '../../lib/api.js';
 import { UiModeProvider } from '../../ui/simple.js';
-import { NOT_ALLOWED } from './CheckAction.js';
 import {
   DatabaseMaintenanceCard,
   DB_COPIES_KEY,
@@ -17,6 +16,7 @@ import {
   NodeStatusDialog,
 } from './DatabaseMaintenanceCard.js';
 import { DiagnosticsSettings } from './DiagnosticsSettings.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const NONE: DbMaintenanceLast = { integrity: null, backup: null, migrations: null, node_status: null, scan: null };
 const at = new Date().toISOString();

@@ -21,10 +21,10 @@ import { useMe } from '../../auth/AuthGate.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { ExpertOnly, useKitMode } from '../../ui/simple.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { useBoardTasks, useTasksNamed } from '../board/useBoard.js';
 import { pauseAfterLabel } from '../board/model.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 export const pausePointsKey = (projectId: string) => ['pause_point', projectId] as const;
 

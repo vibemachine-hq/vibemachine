@@ -22,7 +22,6 @@ import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { useDiscardGuard } from '../DiscardGuard.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField } from '../../ui/SecretField.js';
-import { jobKey } from '../JobsPage.js';
 import { ActionNote } from '../tools/ActionNote.js';
 import { fromError, fromMcpChecks, type ConnectionResult } from '../../ui/connectionTest.js';
 import { ConnectionResultView, TestConnection, type ConnectionTestState } from '../../ui/TestConnection.js';
@@ -52,6 +51,7 @@ import {
   withDraft,
 } from './model.js';
 import { DrawerFrame } from '../../ui/frames.js';
+import { jobKey } from '../jobKey.js';
 
 /** Disabled fields get a muted surface and text: opacity alone looked editable in dark (VM-422). */
 /** Inputs sit on `--s1` like every dialog (the shared `INPUT`; on `--bg` placeholders read like values, VM-735). */

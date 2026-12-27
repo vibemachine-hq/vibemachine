@@ -20,8 +20,8 @@ import { AccountDot } from '../../ui/accountColors.js';
 import { Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { movingWindow } from './period.js';
 import { CsvButton, csvName, type CsvCell } from '../../ui/csv.js';
-import { capacityLabel, resetLabel } from '../AccountsPage.js';
 import { OnDemand, useKitMode } from '../../ui/simple.js';
+import { resetLabel, capacityLabel } from '../accountModel.js';
 
 export const accountUsageKey = (q: AccountUsageQuery) =>
   ['usage', 'accounts', q.range ?? null, q.since ?? null, q.until ?? null] as const;

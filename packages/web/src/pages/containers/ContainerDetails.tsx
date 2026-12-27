@@ -9,9 +9,9 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Note, QueryLoadError, QueryRefreshError } from '../../ui/kit.js';
 import { OnDemand } from '../../ui/simple.js';
 import { Button, Dialog } from '../controls.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import { containerDetails, maskInspect } from './inspect.js';
 import type { CContainer } from './model.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 export const inspectKey = (c: Pick<CContainer, 'node_id' | 'id'>) => ['containers', 'inspect', c.node_id, c.id];
 

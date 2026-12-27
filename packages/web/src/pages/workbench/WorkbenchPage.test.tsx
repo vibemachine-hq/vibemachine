@@ -3,11 +3,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { FilesDiff, FilesRead, FilesTree, Project, Repo, Run, Terminal } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
-import { reposKey } from '../repos/ReposPage.js';
 import { filesKey } from './model.js';
 import { terminalsKey } from './TerminalPane.js';
+import { reposKey } from '../repos/queryKeys.js';
+import { preloadPages } from '../../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;

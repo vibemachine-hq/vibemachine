@@ -7,9 +7,9 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { buildPatch, type ConfigRow, type PendingEdit } from '../../ui/config.js';
-import { NOT_ALLOWED } from './CheckAction.js';
 import { masterOnlyKey, MasterOnlyNoteView, storedMasterOnly } from './MasterOnlyNote.js';
 import { SettingsGroups } from './SettingsGroups.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const DEFAULTS = settingsIndex().map((e): ConfigRow => ({
   path: e.path,

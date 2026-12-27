@@ -63,7 +63,7 @@ import { RunMenu } from './RunPush.js';
 import { TestMachinesCard } from '../TestMachinesList.js';
 import { FinishingNote, runKey, StopButton, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
-import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
+import { NodeDownPill, RunAccount } from './RunsPage.js';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { nodeDownText } from '../../ui/nodeDown.js';
 import { usePageStatus, useStatusStripOn } from '../../ui/StatusStrip.js';
@@ -80,6 +80,7 @@ import { plainTerm, useKitMode } from '../../ui/simple.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { CiBranchLink } from '../repos/Ci.js';
 import { runTabs, runViewParts, splitRunFacts, type RunTab, type RunViewParts } from './model.js';
+import { useRunNames } from './runNames.js';
 
 /** The run that retried this one after an OOM kill (task VM-322): looked up only for runs killed for memory. */
 function useOomRetry(run: Run | undefined): Run | undefined {

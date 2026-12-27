@@ -4,14 +4,16 @@ import type { DoctorAction, Project } from '@vibem/shared';
 import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import { renderBothModes } from '../ui/renderModes.js';
-import { ContainersPanel, containersKey } from './containers/ContainersPanel.js';
+import { ContainersPanel } from './containers/ContainersPanel.js';
 import { idleText } from './DashboardPage.js';
 import { JOIN_TOKENS_KEY, JoinTokensCard, NotJoinedHints } from './JoinTokensCard.js';
-import { NODES_KEYS, NodesPage } from './NodesPage.js';
+import { NodesPage } from './NodesPage.js';
 import { NoReadyNode, NoReadyNodeLine } from './NoReadyNode.js';
 import { ProjectBlockerButton, ProjectBlockerLine, projectBlocker } from './ProjectBlocker.js';
 import { AddNodeDialog, JoinProgress } from './provisions/AddNodeDialog.js';
 import { actionControl } from './settings/CheckAction.js';
+import { NODES_KEYS } from './nodeModel.js';
+import { containersKey } from './containers/NodeDockerLine.js';
 
 /** The text a reader sees in both modes; commands and paths in code (`vibem-node`) do not count as the word node. */
 function texts(el: ReactElement, seed: (c: QueryClient) => void = () => undefined, location = '/') {

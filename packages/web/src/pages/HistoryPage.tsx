@@ -38,7 +38,7 @@ import { BAR_INPUT } from '../ui/fields.js';
 import { useFormProblems, type FormProblem } from '../ui/formProblems.js';
 import { useKitMode } from '../ui/simple.js';
 import { useMe } from '../auth/AuthGate.js';
-import { NOT_ALLOWED } from './settings/CheckAction.js';
+import { NOT_ALLOWED } from '../ui/notAllowed.js';
 
 export type HistoryKind = 'config' | 'project' | 'task' | 'milestone' | 'skill' | 'pipeline';
 

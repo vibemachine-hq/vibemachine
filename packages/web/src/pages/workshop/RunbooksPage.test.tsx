@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { ApiError } from '../../lib/api.js';
 import { renderBothModes } from '../../ui/renderModes.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import {
   canHold,
   ReserveFields,
@@ -17,6 +16,7 @@ import {
   runbookRunBody,
   RunDialog,
 } from './RunbooksPage.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const node = (name: string, allocatable: Partial<Record<'memory_mb' | 'cpus' | 'pids', number | null>>) =>
   ({

@@ -8,8 +8,8 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { milestonesKey } from '../ProjectsPage.js';
 import { MilestoneFormDialog, MilestonesPage } from './MilestonesPage.js';
+import { milestonesKey } from './milestonesQuery.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;

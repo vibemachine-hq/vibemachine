@@ -7,7 +7,7 @@ import { renderBothModes } from '../ui/renderModes.js';
 import { AccountLimit, choiceWarning, limitOf, storedModes, unservedModes, unservedText } from './AccountModes.js';
 import { EditAccountDialog } from './AccountsPage.js';
 import { INTEGRATIONS_KEY } from './integrations/query.js';
-import { NOT_ALLOWED } from './settings/CheckAction.js';
+import { NOT_ALLOWED } from '../ui/notAllowed.js';
 
 const account = (id: string, enabled = true) =>
   ({ id, version: 1, provider: 'claude', name: id, kind: 'api_key', priority: 0, color: 1, enabled }) as Account;

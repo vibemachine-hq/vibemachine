@@ -11,12 +11,12 @@ import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { ErrorLine, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
-import { milestonesKey } from '../ProjectsPage.js';
 import { boardKey, type BoardData, type BoardTask } from './boardData.js';
 import { STATUS_LABEL } from './model.js';
 import { useBoardTasks } from './useBoard.js';
 import { SearchPick } from './SearchPick.js';
 import { AREA } from '../../ui/fields.js';
+import { milestonesKey } from '../milestones/milestonesQuery.js';
 
 const field = AREA;
 

@@ -7,21 +7,15 @@ import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { MCP_KEY, mcpChecksKey } from '../mcp/model.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, KNOWN_HOSTS_KEY, mirrorOf } from './GitSettings.js';
-import {
-  GLOBAL_CONFIG_KEY,
-  GlobalSettings,
-  MOVED_TO_INTEGRATIONS,
-  SECRETS_KEY,
-  SETTINGS_NAV,
-  TOKENS_KEY,
-} from './GlobalSettings.js';
+import { GlobalSettings, MOVED_TO_INTEGRATIONS, SECRETS_KEY, SETTINGS_NAV, TOKENS_KEY } from './GlobalSettings.js';
 import { INTEGRATIONS_KEY, IntegrationsPage } from '../integrations/IntegrationsPage.js';
-import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { guideText, PREVIEW_SETTINGS_KEY, previewMode } from './PreviewDnsSettings.js';
 import { nodeToolsKey, sizeLabel, TOOL_CATALOG_KEY } from '../tools/model.js';
 import { AUTH_SESSIONS_KEY, deviceOf, passwordStrength } from './SecuritySettings.js';
 import { buildTime, updateState, uptime, VERSION_KEY } from './AboutSettings.js';
-import { NODES_KEYS } from '../NodesPage.js';
+import { GLOBAL_CONFIG_KEY } from './globalConfig.js';
+import { ACCOUNTS_KEYS } from '../accountModel.js';
+import { NODES_KEYS } from '../nodeModel.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();

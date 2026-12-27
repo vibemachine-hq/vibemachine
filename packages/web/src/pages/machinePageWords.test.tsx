@@ -19,10 +19,12 @@ import { FreeDiskView } from './NodeFreeDisk.js';
 import { DeleteLoginsView } from './NodeLoginsDialog.js';
 import { NodeUpdateCard, UpdateDialog } from './NodeUpdateCard.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
-import { MainProblem, NODES_KEYS, NodesPage } from './NodesPage.js';
+import { NodesPage } from './NodesPage.js';
 import { actionControl, CheckActionDialog } from './settings/CheckAction.js';
-import { ContainersPanel, containersKey } from './containers/ContainersPanel.js';
+import { ContainersPanel } from './containers/ContainersPanel.js';
 import { DiagnosticsSettings } from './settings/DiagnosticsSettings.js';
+import { NODES_KEYS, MainProblem } from './nodeModel.js';
+import { containersKey } from './containers/NodeDockerLine.js';
 
 const NODE = /\bnodes?\b/i;
 function texts(el: ReactElement, seed: (c: QueryClient) => void = () => undefined, location = '/') {

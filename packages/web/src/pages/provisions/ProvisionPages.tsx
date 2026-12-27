@@ -46,14 +46,7 @@ import { Button, ConfirmDialog, Dialog } from '../controls.js';
 import { INPUT_FIT } from '../../ui/fields.js';
 import { addNodeLabel } from '../../ui/runRefusal.js';
 import { ExpertOnly, plainTerm, useCatalogText, useKitMode, useErrorText } from '../../ui/simple.js';
-
-export const PROVISION_KEYS = {
-  sessions: ['provisions', 'list'] as const,
-  probes: ['provisions', 'probes'] as const,
-  detail: (id: string) => ['provisions', 'detail', id] as const,
-};
-
-const ENDED = new Set(['done', 'failed', 'cancelled']);
+import { PROVISION_KEYS, ENDED, hardwareLine, useSessions } from './provisionModel.js';
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -138,27 +131,6 @@ export function keptSteps(status: string, steps: readonly Pick<ProvisionStep, 'i
 export function stepProgress(steps: readonly ProvisionStep[]): string {
   const finished = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   return `${finished}/${steps.length} steps`;
-}
-
-/** Short hardware line of an inventory: `Debian 12 · arm64 · 4 CPUs · 8 GB RAM`. */
-export function hardwareLine(inv: ProbeInventory): string {
-  const ram = inv.memory_mb >= 1024 ? `${Math.round(inv.memory_mb / 1024)} GB` : `${inv.memory_mb} MB`;
-  return [
-    `${inv.os.name || inv.os.id} ${inv.os.version}`.trim(),
-    inv.arch,
-    `${inv.cpu.count} CPU${inv.cpu.count === 1 ? '' : 's'}`,
-    `${ram} RAM`,
-  ].join(' · ');
-}
-
-// ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-function useSessions() {
-  return useQuery({
-    queryKey: PROVISION_KEYS.sessions,
-    queryFn: async () => (await api.ops.listProvisions({ query: { limit: 100 } })).items as ProvisionSession[],
-    refetchInterval: 30_000,
-  });
 }
 
 function useProbes() {

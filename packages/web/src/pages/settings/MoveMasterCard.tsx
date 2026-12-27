@@ -26,7 +26,8 @@ import { useKitMode } from '../../ui/simple.js';
 import { Button, Dialog } from '../controls.js';
 import { download, readJsonFile } from '../projects/ProjectArchive.js';
 import { IMPORT_PARAM } from './importSettingsLink.js';
-import { SECRETS_KEY, SecretDialog } from './VaultSettings.js';
+import { SecretDialog } from './VaultSettings.js';
+import { SECRETS_KEY } from './queryKeys.js';
 
 /** The download's name, as the CLI and the API name it. */
 export const SETTINGS_FILE_NAME = 'vibemachine.vibem-settings.json';

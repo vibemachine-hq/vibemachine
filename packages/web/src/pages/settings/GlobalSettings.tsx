@@ -11,8 +11,7 @@
  */
 import { useKitMode } from '../../ui/simple.js';
 import { DanglingProvider } from '../../ui/dangling.js';
-import { useQuery } from '@tanstack/react-query';
-import { SCHEDULE_TIME_KEYS, type ConfigDocument } from '@vibem/shared';
+import { SCHEDULE_TIME_KEYS } from '@vibem/shared';
 import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
@@ -50,9 +49,9 @@ import { RulesPanel } from '../prompts/RulesPanel.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { TemplatesSettings } from '../templates/Templates.js';
 import { ConfigChangesProvider, RecentChangesPanel, useConfigChanges } from '../../ui/ConfigChanges.js';
-
-export const GLOBAL_CONFIG_KEY = ['config', 'global', 'explain'] as const;
-export { Secrets, SECRETS_KEY, TOKENS_KEY } from './VaultSettings.js';
+import { GLOBAL_CONFIG_KEY, useGlobalConfigExplain } from './globalConfig.js';
+export { SECRETS_KEY, TOKENS_KEY } from './queryKeys.js';
+export { Secrets } from './VaultSettings.js';
 
 type SectionKey =
   | 'general'
@@ -114,13 +113,6 @@ export const MOVED_TO_INTEGRATIONS: Readonly<Record<string, string>> = {
 
 /** Sections that are not built yet: a 'Coming soon' placeholder (no roadmap jargon in the UI, task 430). */
 const LATER: Partial<Record<SectionKey, { what: string }>> = {};
-
-export function useGlobalConfigExplain() {
-  return useQuery({
-    queryKey: GLOBAL_CONFIG_KEY,
-    queryFn: () => api.ops.getConfig({ query: { effective: true, explain: true } as never }) as Promise<ConfigDocument>,
-  });
-}
 
 /**
  * The global config document, its rows and the shared edit state (one versioned patch, saved with `ConfigSaveBar`):

@@ -16,7 +16,6 @@ import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { actorLabel, ago } from '../../ui/format.js';
 import { ErrorLine, Pill, StatusPill, toneVar } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
-import { milestonesKey } from '../ProjectsPage.js';
 import {
   checkMilestone,
   dropMilestone,
@@ -30,6 +29,7 @@ import {
   type MilestoneGroups,
 } from './model.js';
 import { AREA } from '../../ui/fields.js';
+import { milestonesKey } from './milestonesQuery.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 

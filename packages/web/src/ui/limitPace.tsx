@@ -6,8 +6,8 @@
 import { useQuery } from '@tanstack/react-query';
 import type { Account, AccountUsage, AccountUsageReport, AccountUsageWindow } from '@vibem/shared';
 import { api } from '../lib/api.js';
-import { resetLabel } from '../pages/AccountsPage.js';
 import { STATUS_ORDER, type StatusItem } from './status.js';
+import { resetLabel } from '../pages/accountModel.js';
 
 export interface PaceText {
   text: string;

@@ -11,9 +11,9 @@ import { Check, Copy, ExternalLink, TriangleAlert } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
-import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import { useCopied } from './clipboard.js';
 import { SecretField, type SecretFieldMode } from './SecretField.js';
+import { SECRETS_KEY } from '../pages/settings/queryKeys.js';
 
 const KEY_PLACEHOLDER = 'Paste a private key (-----BEGIN OPENSSH PRIVATE KEY----- …), without a passphrase'; // secret-scan: allow (placeholder)
 

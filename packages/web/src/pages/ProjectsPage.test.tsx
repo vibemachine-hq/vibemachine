@@ -4,7 +4,7 @@ import { TEXT_LIMITS, type MilestoneView, type Project, type Run } from '@vibem/
 import { slugify } from '@vibem/shared/light';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { ApiError } from '../lib/api.js';
 import { GIT_PROVIDERS_KEY } from '../ui/git.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
@@ -22,7 +22,6 @@ import {
   keyPrefixError,
   keyPrefixProblem,
   latestRunPerProject,
-  milestonesKey,
   projectColumns,
   projectGrid,
   shownFilters,
@@ -30,6 +29,11 @@ import {
   visibleProjects,
 } from './ProjectsPage.js';
 import { renderBothModes } from '../ui/renderModes.js';
+import { milestonesKey } from './milestones/milestonesQuery.js';
+import { preloadPages } from '../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const project = (over: Partial<Project>): Project =>
   ({

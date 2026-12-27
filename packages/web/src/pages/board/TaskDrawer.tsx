@@ -20,7 +20,6 @@ import {
   type InboxItem,
   type MilestoneView,
   type Project,
-  type Run,
   type Task,
   type WorkMode,
   type TaskAction,
@@ -47,8 +46,7 @@ import { useNextMode } from '../../ui/phase.js';
 import { Link } from 'react-router';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
-import { LIVE_STATUSES, shortRun } from '../runs/model.js';
-import { useRunNames } from '../runs/RunsPage.js';
+import { shortRun } from '../runs/model.js';
 import { SourceTag } from './SourceTag.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
@@ -110,28 +108,9 @@ import {
   upsert,
 } from './model.js';
 import { AREA } from '../../ui/fields.js';
-
-export const taskRunsKey = (id: string) => ['runs', 'task', id] as const;
+import { useTaskRuns, taskPageHref } from './taskRuns.js';
+import { useRunNames } from '../runs/runNames.js';
 export const taskInboxKey = (id: string) => ['inbox', 'task', id] as const;
-
-/** The task's runs (newest first), shared by the Runs section and Start run (a run holding the task). */
-export function useTaskRuns(taskId: string) {
-  return useQuery({
-    queryKey: taskRunsKey(taskId),
-    queryFn: async () =>
-      (
-        (await api.ops.listRuns({ query: { filter: { task_ids: taskId }, limit: 50 } })) as {
-          items: Run[];
-        }
-      ).items,
-    // Tokens and cost of live runs (VM-2234: transcript entries refetch nothing).
-    refetchInterval: (q) => (q.state.data?.some((r) => LIVE_STATUSES.has(r.status)) ? 30_000 : false),
-  });
-}
-
-/** The standalone task page (VM-1017): same content as the drawer, deep-linkable, opens in its own window. */
-export const taskPageHref = (project: Pick<Project, 'slug'>, key: string) =>
-  `/projects/${encodeURIComponent(project.slug)}/tasks/${encodeURIComponent(key)}`;
 
 /** Drawer width on desktop (VM-1017): remembered per browser; 380 px is DESIGN's default. */
 export const DRAWER_WIDTH_KEY = 'vm-task-drawer-width';

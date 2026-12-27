@@ -18,7 +18,6 @@ import {
   type Method,
 } from './AccountAdd.js';
 import { MemoryRouter } from 'react-router';
-import { NODES_KEYS } from './NodesPage.js';
 import {
   cleanNodeError,
   finishBody,
@@ -27,6 +26,7 @@ import {
   SetupTokenLogin,
   SetupTokenPromptView,
 } from './AccountAddLogin.js';
+import { NODES_KEYS } from './nodeModel.js';
 
 const wrap = (node: ReactNode) =>
   renderToString(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>);

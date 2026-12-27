@@ -9,7 +9,6 @@ import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { ApiError } from '../../lib/api.js';
 import { renderBothModes } from '../../ui/renderModes.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import {
   allowable,
   AllowPicker,
@@ -23,6 +22,7 @@ import {
   PendingPausePoints,
   pointFor,
 } from './PausePoints.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const P = '01M8PROJ000000000000000001';
 const T1 = '01M8TASK000000000000000001';

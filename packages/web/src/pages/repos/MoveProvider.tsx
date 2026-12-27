@@ -19,7 +19,7 @@ import { PROVIDER_KIND, useGitProviders } from '../../ui/git.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { Button, Dialog, INPUT } from '../controls.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 /** `github (GitHub)`; the name alone when it says the kind already. */
 export function providerLabel(g: Pick<GitProviderEntry, 'name' | 'kind'>): string {

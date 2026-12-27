@@ -18,7 +18,6 @@ import { plural } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { useCatalogText } from '../../ui/simple.js';
 import { Button, Tag } from '../controls.js';
-import { useGlobalConfigExplain } from '../settings/GlobalSettings.js';
 import { recordValue } from '../settings/GeneralSettings.js';
 import { rowsOf } from '../../ui/config.js';
 import {
@@ -40,6 +39,7 @@ import { useProjectLists } from './ProjectsOverview.js';
 import { CellLog, NodeStatusDots, useCatalog, useInstallPasses, usePackages, useToolsRefresh } from './parts.js';
 import { latestError } from '../../lib/latestError.js';
 import { ActionNote, toolChangeText, type ActionResult } from './ActionNote.js';
+import { useGlobalConfigExplain } from '../settings/globalConfig.js';
 
 const STATE_TONE: Record<NodeCell['state'], Tone> = {
   installed: 'green',

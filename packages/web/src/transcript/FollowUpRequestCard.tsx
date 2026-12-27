@@ -13,9 +13,9 @@ import { errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
 import { fullTime, messageFullTime, messageTime } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
-import { describeCron } from '../ui/SettingField.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
+import { describeCron } from '../ui/cronText.js';
 
 const RESULT: Record<PlanResultStatus, { label: string; tone: Tone }> = {
   applied: { label: 'done', tone: 'green' },

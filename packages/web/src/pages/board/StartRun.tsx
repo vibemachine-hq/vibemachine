@@ -39,11 +39,11 @@ import { ModePill, StatusPill } from '../../ui/kit.js';
 import { ACTIVE_RUN } from '../../ui/slots.js';
 import { forceableOf, overcommitWarning, StartAnyway, type Forceable } from '../../ui/StartAnyway.js';
 import { Button, Dialog } from '../controls.js';
-import { gb } from '../NodeSystemCard.js';
 import { drawerExtras } from './model.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { LaneBadge } from './Lanes.js';
 import { INPUT } from '../../ui/fields.js';
+import { gb } from '../../lib/gb.js';
 
 /** Statuses a run is started for: ready (its work mode) and review (a test run). */
 const STARTABLE = new Set<Task['status']>(['ready', 'review']);

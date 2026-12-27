@@ -5,7 +5,8 @@ import type { MasterUpdateStatus } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { checkText, MASTER_UPDATE_KEY, MasterUpdateCard, runningText } from './MasterUpdateCard.js';
+import { checkText, MasterUpdateCard, runningText } from './MasterUpdateCard.js';
+import { MASTER_UPDATE_KEY } from './SkipMasterRelease.js';
 
 const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
 

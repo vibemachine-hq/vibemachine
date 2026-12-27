@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { McpDrawer, McpInstallNote } from './McpDrawer.js';
 import { McpImport } from './McpImport.js';
 import { McpSettings } from './McpSettings.js';
-import { jobKey } from '../JobsPage.js';
 import { MCP_KEY, mcpChecksKey } from './model.js';
+import { jobKey } from '../jobKey.js';
 
 const context7 = {
   name: 'context7',

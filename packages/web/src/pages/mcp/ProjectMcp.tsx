@@ -11,7 +11,7 @@ import { rowsOf } from '../../ui/config.js';
 import { Card, CardHeader, Note, Pill, toneVar, QueryLoadError } from '../../ui/kit.js';
 import { ChangedBadge, sourceTitle } from '../../ui/Provenance.js';
 import { Button, Toggle } from '../controls.js';
-import { projectConfigKey } from '../settings/ProjectSettings.js';
+import { projectConfigKey } from '../settings/projectConfig.js';
 import { useMcpCatalog } from './McpSettings.js';
 import { ScrollX } from '../../ui/ScrollX.js';
 import { mcpKind, projectMcpKey, projectServers, toggled, tokensShort, tokenTone, MCP_MODES } from './model.js';

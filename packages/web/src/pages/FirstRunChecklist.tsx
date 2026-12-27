@@ -21,10 +21,10 @@ import { useErrorText, useKitMode } from '../ui/simple.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog, loginConfirmed } from './AccountLogins.js';
 import { Button, buttonLook, Dialog } from './controls.js';
-import { nodeState, useNodeList } from './NodesPage.js';
 import { NewProjectDialog } from './ProjectsPage.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { ReadyCheck } from './ReadyCheck.js';
+import { useNodeList, nodeState } from './nodeModel.js';
 
 export type ChecklistKey = 'setup' | 'machine' | 'account' | 'project' | 'task' | 'run';
 

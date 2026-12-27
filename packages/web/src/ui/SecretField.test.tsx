@@ -5,8 +5,9 @@ import type { GitProviderEntry, Secret } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ownedSecret } from '../pages/settings/GitSettings.js';
-import { SECRETS_KEY, usedBy } from '../pages/settings/VaultSettings.js';
+import { usedBy } from '../pages/settings/VaultSettings.js';
 import { externalRefOf, SecretField, usedByText } from './SecretField.js';
+import { SECRETS_KEY } from '../pages/settings/queryKeys.js';
 
 const now = new Date().toISOString();
 const secrets = [

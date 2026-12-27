@@ -14,10 +14,10 @@ import {
   chatRows,
   chatsKey,
   ChatsPage,
-  liveRunsQuery,
   NewChatDialog,
   withProvider,
 } from './ChatsPage.js';
+import { liveRunsQuery } from './chatHref.js';
 
 const run = (id: string, created_at: string) => ({ id, created_at }) as Run;
 

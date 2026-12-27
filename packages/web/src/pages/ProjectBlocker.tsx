@@ -11,9 +11,13 @@ import { Link, useNavigate } from 'react-router';
 import { api } from '../lib/api.js';
 import { addNodeLabel } from '../ui/runRefusal.js';
 import { plainTerm, useKitMode } from '../ui/simple.js';
-import { AddAccountDialog } from './AccountAdd.js';
 import { Button } from './controls.js';
-import { AddNodeDialog } from './provisions/AddNodeDialog.js';
+import { lazyPage } from '../ui/lazyPage.js';
+
+const AddAccountDialog = lazyPage(() => import('./AccountAdd.js').then((m) => m.AddAccountDialog), { fallback: null });
+const AddNodeDialog = lazyPage(() => import('./provisions/AddNodeDialog.js').then((m) => m.AddNodeDialog), {
+  fallback: null,
+});
 
 export type BlockerKind = 'no_task' | 'no_node' | 'no_account';
 

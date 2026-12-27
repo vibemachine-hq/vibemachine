@@ -5,7 +5,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { AccountUsage, Project, SchedulerStatus, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { Route, Routes } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { sidebarMetaLabel } from '../shell/SidebarProjects.js';
 import { PaceSummary } from '../ui/limitPace.js';
 import { nextModeKey } from '../ui/phase.js';
@@ -14,6 +14,10 @@ import { ProjectSchedulerLine, SCHEDULER_KEY, workingTaskId } from '../ui/schedu
 import { RUNS_OVERVIEW_KEY } from '../ui/slots.js';
 import { pauseChoices } from './pause-points/PausePoints.js';
 import { projectKey, ProjectPage } from './ProjectPage.js';
+import { preloadPages } from '../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const shop = {
   id: '01M9QZVXZYKTH1W0RW0KRGNAP1',

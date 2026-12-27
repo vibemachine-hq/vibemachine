@@ -26,7 +26,6 @@ import { FormMessage } from '../../ui/FormMessage.js';
 import { useFormProblems, type FormProblem } from '../../ui/formProblems.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
-import { SECRETS_KEY } from '../settings/VaultSettings.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { inTrash } from '../ProjectTrash.js';
 import { AutomationRow, AutomationRows, AutomationSection } from './AutomationRow.js';
@@ -52,6 +51,7 @@ import {
   withEvent,
   type WhenForm,
 } from './whenForm.js';
+import { SECRETS_KEY } from '../settings/queryKeys.js';
 
 export const AUTOMATIONS_KEY = ['automations'] as const;
 export const execKey = (id: string) => ['automations', id, 'executions'] as const;

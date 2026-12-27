@@ -85,12 +85,10 @@ import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
 import { Button, Segmented } from '../controls.js';
-import { milestonesQuery } from '../ProjectsPage.js';
-import { NotePrompt, TaskDrawer } from './TaskDrawer.js';
+import { lazyPage } from '../../ui/lazyPage.js';
 import { AttachmentCounts, useTaskAttachmentCounts } from './TaskAttachments.js';
 import { CostMark, TaskCostIndex, useTaskCostIndex } from './TaskCost.js';
 import { shortRun } from '../runs/model.js';
-import { useRunNames } from '../runs/RunsPage.js';
 import { inTrash } from '../ProjectTrash.js';
 import { TaskFormDialog } from './TaskForm.js';
 import { FollowupNote, Followups, useFollowups } from './Later.js';
@@ -178,10 +176,15 @@ import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { useDismiss } from '../../ui/useDismiss.js';
 import { useLongPress } from '../../ui/longPress.js';
 import { useMe } from '../../auth/AuthGate.js';
-import { SelectBox } from '../inbox/BulkBar.js';
 import { checkState } from '../inbox/bulk.js';
 import { bulkRefusal, rangeIds, stillShown, type Outcome } from './bulkTasks.js';
 import { TaskBulkBar, useBulkStep } from './TaskBulkBar.js';
+import { useRunNames } from '../runs/runNames.js';
+import { milestonesQuery } from '../milestones/milestonesQuery.js';
+import { SelectBox } from '../inbox/SelectBox.js';
+
+const TaskDrawer = lazyPage(() => import('./TaskDrawer.js').then((m) => m.TaskDrawer), { fallback: null });
+const NotePrompt = lazyPage(() => import('./TaskDrawer.js').then((m) => m.NotePrompt), { fallback: null });
 
 export type BoardView = 'kanban' | 'list' | 'lanes';
 

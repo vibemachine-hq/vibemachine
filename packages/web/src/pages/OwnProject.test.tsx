@@ -3,13 +3,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project, Run, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { PROJECTS_KEY, runHref } from '../ui/projects.js';
 import { taskKey } from './board/model.js';
-import { taskPageHref } from './board/TaskDrawer.js';
 import { inOtherProject, ownProjectTarget } from './OwnProject.js';
 import { projectKey, ProjectPage } from './ProjectPage.js';
 import { runKey } from './runs/RunPage.js';
+import { taskPageHref } from './board/taskRuns.js';
+import { preloadPages } from '../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const shop = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active', kind: 'product', version: 1 } as Project;
 const music = { id: 'P2', slug: 'sync-music', name: 'Sync Music', status: 'active', kind: 'product', version: 1 };

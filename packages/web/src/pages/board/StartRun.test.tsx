@@ -5,7 +5,7 @@ import type { Project, Run, RunPreview, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeAll } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { api, ApiError } from '../../lib/api.js';
 import { renderBothModes } from '../../ui/renderModes.js';
@@ -28,7 +28,11 @@ import {
   nodeModes,
   nodeOption,
 } from './StartRun.js';
-import { taskRunsKey } from './TaskDrawer.js';
+import { taskRunsKey } from './taskRuns.js';
+import { preloadPages } from '../../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();

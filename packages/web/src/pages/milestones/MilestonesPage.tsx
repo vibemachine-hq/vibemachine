@@ -18,7 +18,6 @@ import { openClean } from '../../lib/openClean.js';
 import { EmptyState, Note, QueryLoadError, ErrorLine, Pill, StatusPill, toneVar, faultProps } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { isPending, PauseAfter, usePausePoints } from '../pause-points/PausePoints.js';
-import { milestonesKey } from '../ProjectsPage.js';
 import { useMilestones } from '../board/BoardPage.js';
 import { etaText, forecastMilestone, paceText, type MilestoneForecast } from './forecast.js';
 import { MilestoneGraph } from './MilestoneGraph.js';
@@ -53,6 +52,7 @@ import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { CRITERIA_HINT } from '../../ui/criteria.js';
 import { AREA, INPUT } from '../../ui/fields.js';
 import { DrawerFrame, FRAME_BUTTON } from '../../ui/frames.js';
+import { milestonesKey } from './milestonesQuery.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 

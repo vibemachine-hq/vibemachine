@@ -44,18 +44,18 @@ import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { SortBar, SortTh, statusRank, useTableSort, type SortColumns } from '../ui/sort.js';
 import { Button } from './controls.js';
 import { pipelinesBase } from './pipelines/model.js';
-import { useNodeList } from './NodesPage.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { EntityLink, actorEntity } from '../ui/EntityLink.js';
 import { latestError } from '../lib/latestError.js';
 import { DrawerFrame } from '../ui/frames.js';
+import { jobKey } from './jobKey.js';
+import { useNodeList } from './nodeModel.js';
 
 export const JOBS_KEY = ['jobs', 'list'] as const;
 export const jobsListKey = (status: JobStatusFilter, kind: string | null) => [...JOBS_KEY, status, kind] as const;
 export const ACTIVE_JOBS_KEY = ['jobs', 'active'] as const;
 export const JOB_STATS_KEY = ['jobs', 'stats'] as const;
-export const jobKey = (id: string) => ['jobs', 'one', id] as const;
 export const jobLogsKey = (id: string) => ['jobs', 'logs', id] as const;
 
 export const JOB_STATUS_FILTERS = ['all', 'running', 'queued', 'failed', 'done'] as const;

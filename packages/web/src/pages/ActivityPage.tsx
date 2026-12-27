@@ -27,8 +27,8 @@ import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
-import { useNodeList } from './NodesPage.js';
 import { INTEGRATION_TABS } from './integrations/model.js';
+import { useNodeList } from './nodeModel.js';
 
 // ── Pure helpers (unit tested) ───────────────────────────────────────────────
 

@@ -11,7 +11,7 @@ import { Link } from 'react-router';
 import { ago } from '../ui/format.js';
 import { addNodeLabel, openNodeLabel, reasonWords } from '../ui/runRefusal.js';
 import { useKitMode } from '../ui/simple.js';
-import { useNodeList } from './NodesPage.js';
+import { useNodeList } from './nodeModel.js';
 
 /** Whether a node is ready: null while the node list loads (actions stay enabled then — no flash of the notice). */
 export function useHasReadyNode(): boolean | null {

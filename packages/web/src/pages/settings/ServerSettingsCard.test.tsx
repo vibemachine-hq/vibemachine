@@ -3,8 +3,8 @@ import type { ServerEnvironment, ServerSetting } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { renderInMode } from '../../ui/renderModes.js';
-import { NOT_ALLOWED } from './CheckAction.js';
 import { SERVER_ENV_KEY, ServerSettingsCard, ServerSettingsView, settingText } from './ServerSettingsCard.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const setting = (over: Partial<ServerSetting>): ServerSetting => ({
   name: 'VIBEM_PORT',

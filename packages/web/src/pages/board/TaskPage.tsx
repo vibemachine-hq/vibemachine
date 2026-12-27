@@ -16,9 +16,10 @@ import { newestTask, wholeTask } from './boardData.js';
 import { useBoardTasks } from './useBoard.js';
 import { LaneContext, laneIndex, useLanes } from './Lanes.js';
 import { taskKey } from './model.js';
-import { DrawerBody, taskPageHref } from './TaskDrawer.js';
+import { DrawerBody } from './TaskDrawer.js';
 import { TaskFormDialog } from './TaskForm.js';
 import { inOtherProject, OwnProjectRedirect } from '../OwnProject.js';
+import { taskPageHref } from './taskRuns.js';
 
 export function TaskPage({ project, taskRef }: { project: Project; taskRef: string }) {
   const navigate = useNavigate();

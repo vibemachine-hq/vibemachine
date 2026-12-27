@@ -14,7 +14,7 @@ import { useCatalogText } from '../ui/simple.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { Button } from './controls.js';
 import { FREE_DISK_PARAM, FreeDiskDialog, freeDiskBlocked } from './NodeFreeDisk.js';
-import { mb, memoryCountedText, nodeState, resourceRows, type StackRow } from './NodesPage.js';
+import { type StackRow, resourceRows, nodeState, memoryCountedText, mb } from './nodeModel.js';
 
 const UNIT: Record<StackRow['key'], string> = { cpus: 'cores', memory: 'GB', disk: 'GB', pids: '' };
 

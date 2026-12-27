@@ -4,7 +4,7 @@ import type { Automation, Pipeline, Project, Runbook, Schedule } from '@vibem/sh
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { AutomationTab, automationSection } from '../ProjectFrame.js';
+import { AutomationTab, automationSection } from './AutomationTab.js';
 import { pipelinesKey } from '../pipelines/PipelinesPage.js';
 import { runbooksKey } from '../workshop/RunbooksPage.js';
 import { AUTOMATIONS_KEY, execKey } from './AutomationsPanel.js';

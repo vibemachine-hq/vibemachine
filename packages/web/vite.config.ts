@@ -163,6 +163,20 @@ export default defineConfig(({ command }) => {
         '/api': { target: process.env.VIBEM_DEV_MASTER ?? 'http://127.0.0.1:3100', ws: true, changeOrigin: false },
       },
     },
-    build: { outDir: 'dist', sourcemap: true },
+    build: {
+      outDir: 'dist',
+      sourcemap: true,
+      rolldownOptions: {
+        output: {
+          // Without groups every helper two pages share is a file of its own: 93 requests at start (VM-3085).
+          codeSplitting: {
+            groups: [
+              { name: 'start', tags: ['$initial'], priority: 1 },
+              { name: 'shared', minShareCount: 2, entriesAware: true, entriesAwareMergeThreshold: 60_000 },
+            ],
+          },
+        },
+      },
+    },
   };
 });

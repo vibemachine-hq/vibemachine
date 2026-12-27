@@ -22,9 +22,7 @@ import { ExpertOnly } from '../../ui/simple.js';
 import { SecretsTransferButtons } from './SecretsTransfer.js';
 import { UnusedSecretsButton } from './UnusedSecrets.js';
 import { BAR_INPUT, INPUT } from '../../ui/fields.js';
-
-export const SECRETS_KEY = ['secrets', 'list'] as const;
-export const TOKENS_KEY = ['tokens', 'list'] as const;
+import { SECRETS_KEY, TOKENS_KEY } from './queryKeys.js';
 
 /**
  * "Settings / <section>" with the section's primary action on the right (artboards' page header). On phones the section

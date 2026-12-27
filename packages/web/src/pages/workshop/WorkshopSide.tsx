@@ -14,7 +14,6 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, Note, QueryLoadError, Pill } from '../../ui/kit.js';
 import { OnDemand, useKitMode } from '../../ui/simple.js';
 import { inTrash } from '../ProjectTrash.js';
-import { reposKey } from '../repos/ReposPage.js';
 import { latestFetches, reposFetchedOf, type RepoFetchInfo, type ReposFetched } from './wake.js';
 import {
   RunbookLastRun,
@@ -26,6 +25,7 @@ import {
   useProjectSchedules,
   useRunbookList,
 } from './RunbooksPage.js';
+import { reposKey } from '../repos/queryKeys.js';
 
 export const chatSummariesKey = (projectId: string) => ['memory', 'workshop-summaries', projectId] as const;
 

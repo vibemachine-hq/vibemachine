@@ -11,7 +11,7 @@ import { ActivityFeed, activityKey, ActivityPage } from './ActivityPage.js';
 import { BoardPage } from './board/BoardPage.js';
 import { taskKey } from './board/model.js';
 import { TaskPage } from './board/TaskPage.js';
-import { ContainersPanel, containersKey } from './containers/ContainersPanel.js';
+import { ContainersPanel } from './containers/ContainersPanel.js';
 import { DASH_KEYS, DashboardPage } from './DashboardPage.js';
 import { HistoryPage, versionsKey } from './HistoryPage.js';
 import { jobLogsKey, jobsListKey, JobsPage } from './JobsPage.js';
@@ -28,6 +28,7 @@ import { runsListKey } from './runs/model.js';
 import { accountUsageKey } from './usage/AccountsSection.js';
 import { nodeUsageKey } from './usage/NodesSection.js';
 import { UsagePage } from './UsagePage.js';
+import { containersKey } from './containers/NodeDockerLine.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();

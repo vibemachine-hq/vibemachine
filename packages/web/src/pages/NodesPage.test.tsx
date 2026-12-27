@@ -8,12 +8,10 @@ import { ApiError } from '../lib/api.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { GLOBAL_EFFECTIVE_KEY, RUNS_OVERVIEW_KEY } from '../ui/slots.js';
 import {
-  NODES_KEYS,
   NODE_ACTIONS_OFFERED,
   NODE_DRAIN_OFFERED,
   cordonReasonText,
   NodesPage,
-  amount,
   deviceIdentity,
   deviceProjectsText,
   gpuBlocker,
@@ -22,8 +20,6 @@ import {
   isThrottled,
   labelsToList,
   listToLabels,
-  nodeState,
-  resourceRows,
   validateLabel,
   validateTaint,
   validateWindow,
@@ -31,11 +27,17 @@ import {
   nodeTiles,
   removalEnds,
   removeBlocked,
-  nodeRunCounts,
-  nodeRunsText,
-  memoryCountedText,
   heldCordon,
 } from './NodesPage.js';
+import {
+  memoryCountedText,
+  nodeRunsText,
+  nodeRunCounts,
+  resourceRows,
+  nodeState,
+  amount,
+  NODES_KEYS,
+} from './nodeModel.js';
 
 const NOW = Date.now();
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();

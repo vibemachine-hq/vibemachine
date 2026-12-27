@@ -5,7 +5,6 @@ import type { LaneView, Project, Run, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter, StaticRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
-import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage, TaskCard } from './BoardPage.js';
 import {
   LANES_PANEL_KEY,
@@ -20,6 +19,7 @@ import {
   pausedText,
   PhoneLaneLine,
 } from './Lanes.js';
+import { milestonesKey } from '../milestones/milestonesQuery.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();

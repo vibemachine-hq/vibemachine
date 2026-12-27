@@ -3,7 +3,6 @@
 import type { AccountUsage, AccountUsageWindow } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { resetLabel } from '../pages/AccountsPage.js';
 import {
   accountPaces,
   bindingPace,
@@ -12,6 +11,7 @@ import {
   projectSubscriptions,
   windowPace,
 } from './limitPace.js';
+import { resetLabel } from '../pages/accountModel.js';
 
 const NOW = Date.parse('2026-12-13T12:00:00Z');
 const H = 3_600_000;

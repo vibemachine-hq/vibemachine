@@ -19,7 +19,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
   'pages/NodesPage.tsx': {
     'vibem node': 'hint',
   },
-  'pages/ProjectPage.tsx': { 'vibem controller': 'hint' },
+  'pages/controller/ProjectControllerTab.tsx': { 'vibem controller': 'hint' },
   'pages/pipelines/PipelineEditor.tsx': { 'vibem pipeline': 'hint' },
   'pages/projects/ProjectArchive.tsx': { 'vibem project': 'hint' },
   'pages/provisions/ProvisionPages.tsx': { 'vibem runbook': 'hint' },

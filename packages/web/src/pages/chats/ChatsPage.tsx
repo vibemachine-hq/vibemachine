@@ -37,6 +37,7 @@ import { inTrash } from '../ProjectTrash.js';
 import { useSectionExtra } from '../sectionExtra.js';
 import { SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
 import { INPUT } from '../../ui/fields.js';
+import { chatHref } from './chatHref.js';
 
 const EFFORT_CHOICES = ['default', 'low', 'medium', 'high'] as const;
 type EffortChoice = (typeof EFFORT_CHOICES)[number];
@@ -61,16 +62,6 @@ export function chatRows(runs: readonly Run[]): ChatRow[] {
 /** `GET /runs` query of the Chats tab: this project's chats (task 433 — `project`, not `project_id`). */
 export const chatListQuery = (projectId: string): RunListQuery => ({ project: projectId, mode: 'chat', limit: 100 });
 
-/**
- * A chat's page (VM-1440, design VM-1426): a workshop's Chat tab (`chats/<id>`); a product project lists its chats in
- * the Controller tab beside the controller (VM-1444: `controller?chat=<id>`, no id = the controller itself).
- */
-export function chatHref(project: Pick<Project, 'slug' | 'kind'>, id?: string): string {
-  const base = `/projects/${encodeURIComponent(project.slug)}`;
-  if (project.kind === 'workshop') return `${base}/chats${id ? `/${id}` : ''}`;
-  return id ? `${base}/controller?chat=${encodeURIComponent(id)}` : `${base}/controller`;
-}
-
 /** `GET /runs` query telling whether `chatId` is a chat of this project (VM-616): one item or none, never a 404. */
 export const chatProbeQuery = (projectId: string, chatId: string): RunListQuery => ({
   project: projectId,
@@ -78,9 +69,6 @@ export const chatProbeQuery = (projectId: string, chatId: string): RunListQuery 
   limit: 1,
   filter: { id: chatId },
 });
-
-/** `GET /runs` query of this project's running runs. */
-export const liveRunsQuery = (projectId: string): RunListQuery => ({ project: projectId, status: 'running', limit: 5 });
 
 function useChats(project: Project) {
   const qc = useQueryClient();

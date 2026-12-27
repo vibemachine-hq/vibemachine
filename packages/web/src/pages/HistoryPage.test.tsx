@@ -10,7 +10,6 @@ import { PROJECTS_KEY, projectKey } from '../ui/projects.js';
 import { sortRows } from '../ui/sort.js';
 import { ME_KEY } from '../auth/AuthGate.js';
 import { renderBothModes } from '../ui/renderModes.js';
-import { NOT_ALLOWED } from './settings/CheckAction.js';
 import {
   HistoryPage,
   UndoCard,
@@ -33,6 +32,7 @@ import {
   versionSummary,
   versionsKey,
 } from './HistoryPage.js';
+import { NOT_ALLOWED } from '../ui/notAllowed.js';
 
 const entry = (version: number, data: Record<string, unknown>, op: HistoryEntry['op'] = 'update') =>
   ({

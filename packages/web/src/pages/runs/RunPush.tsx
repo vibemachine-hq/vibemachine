@@ -8,8 +8,8 @@ import { plural } from '../../ui/format.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { RowMenu } from '../automations/AutomationRow.js';
 import { Button, Dialog } from '../controls.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import { shortRun } from './model.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 /** Why the branch cannot be pushed now; null when it can. */
 export function pushRefusal(run: Pick<Run, 'status'>, scope: string | null | undefined): string | null {

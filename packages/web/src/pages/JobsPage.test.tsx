@@ -15,7 +15,6 @@ import {
   jobLogsKey,
   canRetry,
   jobRunHref,
-  jobKey,
   jobTitle,
   jobsListKey,
   jobSortColumns,
@@ -23,7 +22,8 @@ import {
   matchesStatus,
   sortJobs,
 } from './JobsPage.js';
-import { NODES_KEYS } from './NodesPage.js';
+import { jobKey } from './jobKey.js';
+import { NODES_KEYS } from './nodeModel.js';
 
 const now = new Date().toISOString();
 const base = {

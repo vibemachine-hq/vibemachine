@@ -6,7 +6,6 @@ import type { MilestoneView, Project, Run, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { renderBothModes } from '../../ui/renderModes.js';
-import { milestonesKey } from '../ProjectsPage.js';
 import { renderToString } from 'react-dom/server';
 import { PauseAfterDialog, pausePointsKey } from '../pause-points/PausePoints.js';
 import { BoardPage, FiltersPanel } from './BoardPage.js';
@@ -33,8 +32,10 @@ import {
   priorityOption,
   taskKey,
 } from './model.js';
-import { NotePrompt, taskInboxKey, taskRunsKey } from './TaskDrawer.js';
+import { NotePrompt, taskInboxKey } from './TaskDrawer.js';
 import { TaskPage } from './TaskPage.js';
+import { taskRunsKey } from './taskRuns.js';
+import { milestonesKey } from '../milestones/milestonesQuery.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();

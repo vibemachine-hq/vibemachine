@@ -26,7 +26,7 @@ import { AddAccountDialog } from './AccountAdd.js';
 import { loginConfirmed } from './AccountLogins.js';
 import { Button } from './controls.js';
 import { FinishLoginDialog } from './FirstRunChecklist.js';
-import { useNodeList } from './NodesPage.js';
+import { useNodeList } from './nodeModel.js';
 
 export type ReadyKey = 'account' | 'node' | 'git' | 'tools' | 'project' | 'task' | 'start';
 

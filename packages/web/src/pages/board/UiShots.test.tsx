@@ -4,8 +4,8 @@ import type { Artifact, Run } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { taskAttachmentsKey } from './TaskAttachments.js';
-import { taskRunsKey } from './TaskDrawer.js';
 import { missingNotes, pairShots, UiShots, uiShotsOf } from './UiShots.js';
+import { taskRunsKey } from './taskRuns.js';
 
 const art = (id: string, name: string, over: Partial<Artifact> = {}): Artifact =>
   ({

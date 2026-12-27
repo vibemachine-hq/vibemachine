@@ -13,7 +13,7 @@ import {
   scopeLine,
   TestRemote,
 } from './GitSettings.js';
-import { SECRETS_KEY } from './VaultSettings.js';
+import { SECRETS_KEY } from './queryKeys.js';
 
 describe('Test a remote credential picker', () => {
   it('offers user git credentials and hides platform-owned secrets', () => {

@@ -12,9 +12,9 @@ import type {
   RunGroup,
 } from '@vibem/shared';
 import type { EntityRef } from '../../ui/EntityLink.js';
-import { describeCron } from '../../ui/SettingField.js';
 import { conditionValuesText, parseConditionValues } from '../../ui/conditionValues.js';
 import { INTEGRATION_TABS } from '../integrations/model.js';
+import { describeCron } from '../../ui/cronText.js';
 
 export const TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'git', 'agent'] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];

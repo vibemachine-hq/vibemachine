@@ -2,7 +2,7 @@
 import { boardData, boardKey } from './board/boardData.js';
 import type { Automation, Pipeline, Project, Runbook, Schedule, Task } from '@vibem/shared';
 import { Route, Routes } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { fullTime } from '../ui/format.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { AUTOMATIONS_KEY, execKey } from './automations/AutomationsPanel.js';
@@ -11,6 +11,10 @@ import { pipelinesKey } from './pipelines/PipelinesPage.js';
 import { projectKey, ProjectPage } from './ProjectPage.js';
 import { TRASHED_COMPOSER } from './ProjectTrash.js';
 import { runbooksKey } from './workshop/RunbooksPage.js';
+import { preloadPages } from '../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const shop = {
   id: '01M9QZVXZYKTH1W0RW0KRGNAP1',

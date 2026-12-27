@@ -4,17 +4,21 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { Project, Run } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { buildBlocks } from '../../transcript/model.js';
 import { claudeFixture } from '../../transcript/testing.js';
 import { TranscriptView } from '../../transcript/Transcript.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import { taskKey } from '../board/model.js';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
-import { NODES_KEYS } from '../NodesPage.js';
 import { runTabs, runViewParts, runsListKey, splitRunFacts } from './model.js';
 import { readOnlyText, runHeadingText, runKey } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
+import { NODES_KEYS } from '../nodeModel.js';
+import { preloadPages } from '../../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const P = '01JPROJ0000000000000000001';
 const R = '01JRUN00000000000000ABCDEF';

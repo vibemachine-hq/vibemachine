@@ -7433,3 +7433,11 @@ copies are needed: browsers ask for brotli only over HTTPS and on localhost, and
 LAN. Compressing in the master, once at its start, would have cost a Pi seconds of CPU at each restart; the build pays
 a few seconds and the install about 2 MB instead. A proxy in front leaves an answer alone that already has a
 `content-encoding` (checked with Caddy and `encode`). Splitting the pages into chunks of their own is VM-3085.
+
+### 2026-12-27 — Pages load on demand, the board stays in the first script (agent decision, VM-3085)
+
+The browser parsed all 3.6 MB of the app before the first page. The first script is now 1.25 MB: the shell, the project
+frame and the board, which is the page opened most (VM-3078). With 10 Mbit/s, 60 ms and a CPU slowed four times the
+dashboard opened in 1.7 s instead of 3.5 s and the board in 2.1 s instead of 2.6 s, both already compressed. `React.lazy`
+was not used: it shows its fallback also for a page already loaded, and it keeps a failed load until the page reloads.
+The bundler alone made 198 files, 93 of them at the start; two groups in `vite.config.ts` make it 45 and one.

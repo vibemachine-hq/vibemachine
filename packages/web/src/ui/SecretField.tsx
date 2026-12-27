@@ -15,9 +15,9 @@ import { Eye, EyeOff, KeyRound, Search, Upload } from 'lucide-react';
 import { useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { readSecrets } from '../lib/secrets.js';
 import { Segmented } from '../pages/controls.js';
-import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import { LoadError } from './kit.js';
 import { INPUT } from './fields.js';
+import { SECRETS_KEY } from '../pages/settings/queryKeys.js';
 
 const FIELD = INPUT;
 

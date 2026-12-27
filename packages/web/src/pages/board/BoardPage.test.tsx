@@ -5,10 +5,9 @@ import type { InboxItem, MilestoneView, Project, Run, Task } from '@vibem/shared
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeAll } from 'vitest';
 import { ApiError } from '@vibem/shared/light';
 import { PROJECTS_KEY } from '../../ui/projects.js';
-import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage, FilterChips, FiltersPanel, modeNowhereIndex, movedText } from './BoardPage.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
 import { activeFilters, NO_FILTER, parseFilter, taskKey } from './model.js';
@@ -19,12 +18,16 @@ import {
   NotePrompt,
   parseDrawerWidth,
   taskInboxKey,
-  taskPageHref,
-  taskRunsKey,
 } from './TaskDrawer.js';
 import { TaskPage } from './TaskPage.js';
 import { gitLinksKey } from '../repos/Reviews.js';
 import { TaskFormDialog } from './TaskForm.js';
+import { taskRunsKey, taskPageHref } from './taskRuns.js';
+import { milestonesKey } from '../milestones/milestonesQuery.js';
+import { preloadPages } from '../../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const P = '01JPROJ0000000000000000001';
 const M1 = '01JMILE0000000000000000001';

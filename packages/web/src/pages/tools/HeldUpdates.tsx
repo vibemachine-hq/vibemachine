@@ -10,11 +10,11 @@ import { ArrowRight } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader } from '../../ui/kit.js';
-import { useNodeList } from '../NodesPage.js';
 import { Button } from '../controls.js';
 import { useCatalogText } from '../../ui/simple.js';
 import { HELD_UPDATES_KEY, heldFrom, installLabel, type HeldUpdate } from './model.js';
 import { latestError } from '../../lib/latestError.js';
+import { useNodeList } from '../nodeModel.js';
 
 /** The held tool updates; empty for a user who may not manage the system (the route is owner-only). */
 export function useHeldUpdates() {

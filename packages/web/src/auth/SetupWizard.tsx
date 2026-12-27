@@ -20,9 +20,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { AddAccountDialog } from '../pages/AccountAdd.js';
 import { loginConfirmed } from '../pages/AccountLogins.js';
-import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
 import { FinishLoginDialog } from '../pages/FirstRunChecklist.js';
-import { CommandBlock } from '../pages/provisions/AddNodeDialog.js';
 import {
   FirstProjectFields,
   firstProjectBody,
@@ -34,6 +32,9 @@ import { ReadyCheck } from '../pages/ReadyCheck.js';
 import { IMPORT_SETTINGS_HREF } from '../pages/settings/importSettingsLink.js';
 import { useTemplates } from '../pages/templates/Templates.js';
 import { Logo } from '../shell/Logo.js';
+import { ACCOUNTS_KEYS } from '../pages/accountModel.js';
+import { CommandBlock } from '../ui/CommandBlock.js';
+import { GUIDED_KEY, draftStorage } from './guidedSetup.js';
 
 export const SETUP_INFO_KEY = ['auth', 'setup'] as const;
 const ME_KEY = ['auth', 'me'] as const;
@@ -77,9 +78,6 @@ export interface TaskDraft {
   title: string;
   description: string;
 }
-
-/** Session flag: setup is done, the guided steps are still open (VM-1657). */
-export const GUIDED_KEY = 'vm-guided-setup';
 /** Where the guided steps are (VM-1750): the step, the project and task created so far, the skipped steps, the first task. */
 export const GUIDED_STATE_KEY = 'vm-guided-state';
 
@@ -90,22 +88,6 @@ export interface GuidedState {
   skipped: number[];
   /** Kept so a reload on the First task step loses neither the title nor the owner's description (VM-2524). */
   taskDraft: TaskDraft;
-}
-
-function draftStorage(): Storage | null {
-  try {
-    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
-  } catch {
-    return null;
-  }
-}
-
-export function guidedPending(storage: Storage | null = draftStorage()): boolean {
-  try {
-    return storage?.getItem(GUIDED_KEY) === '1';
-  } catch {
-    return false;
-  }
 }
 
 function setGuided(on: boolean, storage: Storage | null = draftStorage()): void {
@@ -285,7 +267,7 @@ export function SetupWizard({
   onGuided?: () => void;
   /** The guided steps finished or were skipped (the page's address may have been set to where to go). */
   onDone?: () => void;
-} = {}) {
+}) {
   const client = useQueryClient();
   const info = useQuery({
     queryKey: SETUP_INFO_KEY,
