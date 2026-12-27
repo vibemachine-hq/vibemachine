@@ -6477,7 +6477,9 @@ own list) become one list, the union of them. A list that decides some run's egr
 its network.
 Implementation (task 178): `full` = the **project's own bridge network** `vibem-proj-<project id>` (task 364; created
 on first use by the node, removed when no container of the project uses it — Docker has only a few dozen bridge
-subnets; a node running in a container attaches itself so tunnels keep working). The project's browser session and the
+subnets; a node running in a container attaches itself so tunnels keep working; a node changes a project's network one
+step at a time and, before each start, removes unused duplicates of its name, which Docker before 25 can create and which
+make the name ambiguous, VM-3082). The project's browser session and the
 egress sidecars of its restricted runs use it too, so containers of different projects cannot connect to each other;
 nothing VibeMachine starts per project sits on the default bridge. `allowlist`/`none` = an internal Docker network
 `vibem-net-<run>` (no route out) plus an egress sidecar `vibem-egress-<run>` (128 MB, Node script from
