@@ -7416,3 +7416,12 @@ Two nodes on one engine share no lock, so each start also looks for duplicates a
 keeps the same one (most containers, else the oldest). A duplicate that containers are attached to stays and is logged,
 because moving a running container to the other network would cut its connections. The price is two more small API
 calls per start.
+
+### 2026-12-27 — The page asks for the board before the app runs (agent decision, VM-3078)
+
+With little data left to load, the
+board still took 1.8 s: the app's start and four requests one after the other. An inline script now asks for the session,
+project and board while the bundle loads. It repeats three URLs of the app; `early.test.ts` fails when they differ, and
+then the app would only ask again. The bundle built every API schema at start (300 ms), because pages import constants
+from the schema files; the web build marks them as free of side effects instead of moving hundreds of constants. Loading
+the pages as separate chunks was left out: it is a larger change, and on the test machine the board opens within a second without it.
