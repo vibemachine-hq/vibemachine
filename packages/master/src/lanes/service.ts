@@ -26,6 +26,7 @@ import {
   workCycle,
 } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
+import type { LaneTask } from '../db/repositories/tasks.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { sweepStaleMemory } from '../memory/stale.js';
@@ -76,7 +77,7 @@ const HOLDING = ['queued', 'starting', 'running', 'idle'] as const;
 const STUCK_STATUSES = new Set(['review', 'blocked', 'waiting', 'backlog']);
 
 /** Filing order of tasks (ULIDs sort by creation time). */
-const filed = (a: Task, b: Task) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+const filed = (a: LaneTask, b: LaneTask) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
 
 function conflict(reason: string, message: string, details: object = {}): HttpError {
   return HttpError.conflict(message, { reason, ...details });
@@ -127,8 +128,8 @@ export class LaneService {
    * recursively (VM-505: a parent with open subtasks is a container, so its subtasks are the lane's real work — also
    * subtasks created after the lane opened).
    */
-  tasksOf(lane: Pick<Lane, 'project_id' | 'task_ids' | 'filter'>, all?: readonly Task[]): Task[] {
-    const tasks = all ?? this.repos.tasks.list(lane.project_id);
+  tasksOf(lane: Pick<Lane, 'project_id' | 'task_ids' | 'filter'>, all?: readonly LaneTask[]): LaneTask[] {
+    const tasks = all ?? this.repos.tasks.laneTasks(lane.project_id);
     const ids = new Set(lane.task_ids);
     const f = lane.filter;
     const inLane = new Set(
@@ -142,7 +143,7 @@ export class LaneService {
         )
         .map((t) => t.id),
     );
-    const children = new Map<string, Task[]>();
+    const children = new Map<string, LaneTask[]>();
     for (const t of tasks) {
       if (t.parent_id) children.set(t.parent_id, [...(children.get(t.parent_id) ?? []), t]);
     }
@@ -162,16 +163,16 @@ export class LaneService {
    * in filing order — a container's subtasks are its work, so they take its place), then the tasks only the filter
    * matches (by priority, then filing order) with their subtasks.
    */
-  orderOf(lane: Pick<Lane, 'project_id' | 'task_ids' | 'filter'>, all?: readonly Task[]): Task[] {
+  orderOf(lane: Pick<Lane, 'project_id' | 'task_ids' | 'filter'>, all?: readonly LaneTask[]): LaneTask[] {
     const tasks = this.tasksOf(lane, all);
     const byId = new Map(tasks.map((t) => [t.id, t]));
-    const children = new Map<string, Task[]>();
+    const children = new Map<string, LaneTask[]>();
     for (const t of [...tasks].sort((a, b) => filed(a, b))) {
       if (t.parent_id) children.set(t.parent_id, [...(children.get(t.parent_id) ?? []), t]);
     }
-    const out: Task[] = [];
+    const out: LaneTask[] = [];
     const seen = new Set<string>();
-    const visit = (t: Task | undefined) => {
+    const visit = (t: LaneTask | undefined) => {
       if (!t || seen.has(t.id)) return;
       seen.add(t.id);
       out.push(t);
@@ -187,7 +188,7 @@ export class LaneService {
     return out;
   }
 
-  view(lane: Lane, all?: readonly Task[]): LaneView {
+  view(lane: Lane, all?: readonly LaneTask[]): LaneView {
     const tasks = lane.ordered ? this.orderOf(lane, all) : this.tasksOf(lane, all);
     const done = tasks.filter((t) => FINISHED.has(t.status)).length;
     const idle = lane.status === 'open' && !lane.paused ? (this.opts.idleReason?.(lane) ?? null) : null;
@@ -206,7 +207,7 @@ export class LaneService {
    * holds it — no merge run would pick it up, so the lane stays paused until someone acts. The reason names how the
    * last run that held the task ended (lost, failed, or ended without its branch reaching the merge branch).
    */
-  stuckReason(lane: Pick<Lane, 'project_id' | 'paused'>, all?: readonly Task[]): string | null {
+  stuckReason(lane: Pick<Lane, 'project_id' | 'paused'>, all?: readonly LaneTask[]): string | null {
     const taskId = lane.paused?.task_id;
     const runs = this.repos.runs;
     if (!taskId || !runs) return null;
@@ -231,7 +232,7 @@ export class LaneService {
   pausedSummary(projectId: string): string | null {
     const lanes = this.openLanes(projectId).filter((l) => l.paused);
     if (lanes.length === 0) return null;
-    const all = this.repos.tasks.list(projectId);
+    const all = this.repos.tasks.laneTasks(projectId);
     const groups = new Map<string, { keys: string[]; what: string }>();
     for (const lane of lanes) {
       const task = lane.paused!.task_id ? all.find((t) => t.id === lane.paused!.task_id) : undefined;
@@ -250,8 +251,9 @@ export class LaneService {
 
   /** Open lanes first (by key), then closed ones (newest first). */
   list(project: Project, status?: LaneStatus): LaneView[] {
-    const all = this.repos.tasks.list(project.id);
     const lanes = this.repos.lanes.list(project.id, status ? { status } : {});
+    if (lanes.length === 0) return [];
+    const all = this.repos.tasks.laneTasks(project.id);
     const open = lanes.filter((l) => l.status === 'open');
     const closed = lanes.filter((l) => l.status === 'closed').reverse();
     return [...open, ...closed].map((l) => this.view(l, all));
@@ -263,10 +265,10 @@ export class LaneService {
   }
 
   /** The open lane whose task set holds the task (at most one — sets are disjoint). */
-  laneOfTask(task: Task): Lane | undefined {
+  laneOfTask(task: Pick<Task, 'id' | 'project_id'>): Lane | undefined {
     const lanes = this.openLanes(task.project_id);
     if (lanes.length === 0) return undefined;
-    const all = this.repos.tasks.list(task.project_id);
+    const all = this.repos.tasks.laneTasks(task.project_id);
     return lanes.find((l) => this.tasksOf(l, all).some((t) => t.id === task.id));
   }
 
@@ -275,11 +277,11 @@ export class LaneService {
    * lane's order (null in an unordered lane) of all its tasks. Null when no open lane holds the task. Subtasks are in
    * their parent's lane ({@link tasksOf}), in an ordered lane right after it ({@link orderOf}).
    */
-  placement(task: Pick<Task, 'id' | 'project_id'>, all?: readonly Task[]): TaskLane | null {
+  placement(task: Pick<Task, 'id' | 'project_id'>, all?: readonly LaneTask[]): TaskLane | null {
     // The lanes first: without an open one the project's tasks need not be read (VM-2940).
     const lanes = this.openLanes(task.project_id);
     if (lanes.length === 0) return null;
-    const tasks = all ?? this.repos.tasks.list(task.project_id);
+    const tasks = all ?? this.repos.tasks.laneTasks(task.project_id);
     for (const lane of lanes) {
       const set = lane.ordered ? this.orderOf(lane, tasks) : this.tasksOf(lane, tasks);
       const i = set.findIndex((t) => t.id === task.id);
@@ -308,7 +310,7 @@ export class LaneService {
   scope(projectId: string, lane: string | null): LaneScope | undefined {
     const open = this.openLanes(projectId);
     if (open.length === 0) return undefined;
-    const all = this.repos.tasks.list(projectId);
+    const all = this.repos.tasks.laneTasks(projectId);
     const own = lane ? open.find((l) => l.id === lane) : undefined;
     if (own) {
       const only = new Set(this.tasksOf(own, all).map((t) => t.id));
@@ -436,7 +438,7 @@ export class LaneService {
     self?: Lane,
     setChanged = true,
   ) {
-    const all = this.repos.tasks.list(candidate.project_id);
+    const all = this.repos.tasks.laneTasks(candidate.project_id);
     const byId = new Map(all.map((t) => [t.id, t]));
     const mine = this.tasksOf(candidate, all);
     if (setChanged && !mine.some((t) => !FINISHED.has(t.status))) {
@@ -711,7 +713,7 @@ export class LaneService {
   refresh(projectId: string, actor: string): void {
     const lanes = this.openLanes(projectId);
     if (lanes.length === 0) return;
-    const all = this.repos.tasks.list(projectId);
+    const all = this.repos.tasks.laneTasks(projectId);
     for (const lane of lanes) {
       const pending = pendingMerges(lane);
       const finished = pending.filter((id) => {

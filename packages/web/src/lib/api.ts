@@ -5,13 +5,14 @@
 import { ApiError, createClient, type FetchLike } from '@vibem/shared/light';
 import { noteMasterTime } from './masterClock.js';
 import { capitalFirst } from './capitalFirst.js';
+import { takeEarly } from './early.js';
 
 export const api = createClient({
   baseUrl: '',
   credentials: 'same-origin',
   idempotencyKeys: 'auto',
   fetch: async (url, init) => {
-    const res = await globalThis.fetch(url, init);
+    const res = (await takeEarly(url, init.method)) ?? (await globalThis.fetch(url, init));
     noteMasterTime(init.method, res.headers?.get('date'));
     return res;
   },
