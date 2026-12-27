@@ -493,6 +493,9 @@ export function rewriteBuildQuery(query: URLSearchParams, run: ProxyRun): URLSea
     throw new ProxyDenied('invalid build labels', 400);
   }
   q.set('labels', JSON.stringify(withRunLabels(labels, run)));
+  // The containers of build steps carry no label: a failed build must not leave its last one behind (VM-3077).
+  q.set('rm', '1');
+  q.set('forcerm', '1');
   const cap = run.memLimitMb * MB;
   const mem = Number(q.get('memory') ?? 0);
   q.set('memory', String(mem > 0 ? Math.min(mem, cap) : cap));

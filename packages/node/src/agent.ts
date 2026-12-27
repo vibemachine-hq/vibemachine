@@ -113,6 +113,7 @@ import type { TerminalManager } from './terminals.js';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { PurgeInput, PurgeResult } from './purge.js';
 import type { GcInput, GcResult } from './disk.js';
+import type { LeftoversInput, LeftoversOutcome } from './docker/leftovers.js';
 import type {
   NodeRegistryTestResult,
   NodeSessionsPruneMessage,
@@ -258,6 +259,8 @@ export interface NodeAgentOptions {
   mcpInstall?: (server: NodeMcpInstallSpec) => Promise<{ tool: string; version: string; installed: boolean }>;
   /** `disk.gc` (protocol 6, task 132): frees disk in the SPEC §4.7.1 order; without it answered `unsupported`. */
   diskGc?: (input: GcInput) => Promise<GcResult>;
+  /** `docker.leftovers` (protocol 50, VM-3077); without it answered `unsupported`. */
+  dockerLeftovers?: (input: LeftoversInput) => Promise<LeftoversOutcome>;
   /** `registry.test` (protocol 29, task VM-206): login, push and pull through a registry; else `unsupported`. */
   registryTest?: (input: RegistryTestInput) => Promise<NodeRegistryTestResult>;
   /**
@@ -1140,6 +1143,12 @@ export class NodeAgent {
     }
     if (msg.type === 'node.exec_cancel') {
       this.execs.get(msg.request_id)?.abort('cancel');
+      return;
+    }
+    if (msg.type === 'docker.leftovers') {
+      const run = this.opts.dockerLeftovers;
+      const { dry_run, kinds } = msg;
+      void this.command(ws, msg.request_id, run && (() => run({ dry_run, kinds })), 'this node has no Docker clean-up');
       return;
     }
     if (msg.type === 'disk.gc') {

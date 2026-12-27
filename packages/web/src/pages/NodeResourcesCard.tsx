@@ -195,6 +195,12 @@ function DiskPills({ node: n }: { node: Node }) {
   );
 }
 
+/** MB of 1024² bytes as Docker's command line writes a size: `119.5 GB`. */
+export const dockerSize = (mib: number) => {
+  const mb = (mib * 1024 * 1024) / 1e6;
+  return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb.toFixed(1)} MB`;
+};
+
 /** Under the disk row: what of the disk is free on the host, what VibeMachine's part is made of, Free disk space. */
 function DiskDetails({ node: n }: { node: Node }) {
   const free = n.effective_resources.disk.host_free_pct;
@@ -209,6 +215,15 @@ function DiskDetails({ node: n }: { node: Node }) {
     ];
     for (const [label, v] of sizes) if (v !== undefined) parts.push([label, mb(v)]);
   }
+  const docker: [string, number][] = u?.docker
+    ? [
+        ['All of Docker', u.docker.total_mb],
+        ['Docker images', u.docker.images_mb],
+        ['Build cache', u.docker.build_cache_mb],
+        ['Containers', u.docker.containers_mb],
+        ['Volumes', u.docker.volumes_mb],
+      ]
+    : [];
   // In the URL (VM-2822): the disk problem and the self-test link straight to the dialog.
   const [params, setParams] = useLiveSearchParams();
   const setOpen = (open: boolean) =>
@@ -238,6 +253,20 @@ function DiskDetails({ node: n }: { node: Node }) {
             </div>
           ))}
         </dl>
+        {docker.length ? (
+          <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1" data-testid="docker-usage">
+            {docker.map(([label, v]) => (
+              <div key={label} className="flex gap-1.5">
+                <dt className="text-tx3">{label}</dt>
+                <dd className="font-mono text-tx2">{mb(v)}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        {u?.docker ? (
+          // Sizes here have 1024 MB to the GB, Docker's command line 1000: without this line the two seem to disagree.
+          <p className="mt-0.5 text-tx3">{`docker system df shows ${dockerSize(u.docker.total_mb)} in total (1 GB = 1000 MB there)`}</p>
+        ) : null}
         {u ? <p className="mt-0.5 text-tx3">{`Measured ${ago(u.measured_at)}`}</p> : null}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

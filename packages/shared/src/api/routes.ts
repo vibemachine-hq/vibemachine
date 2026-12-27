@@ -271,6 +271,8 @@ import {
   Node,
   NodeDiskGcRequest,
   NodeDiskGcResult,
+  NodeDockerLeftoversRequest,
+  NodeDockerLeftoversResult,
   NodeEnvInput,
   NodeMountInput,
   NodePatch,
@@ -4902,6 +4904,19 @@ const nodeRoutes = defineRoutes({
     params: NodeParams,
     body: NodeDiskGcRequest,
     response: NodeDiskGcResult,
+  },
+  nodeDockerLeftovers: {
+    method: 'POST',
+    path: '/nodes/:id/docker-leftovers',
+    summary:
+      'Docker leftovers of the node without a VibeMachine label (exited build containers, images without a name, build ' +
+      'cache, anonymous volumes) with sizes; dry_run false removes the chosen kinds',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run === false,
+    params: NodeParams,
+    body: NodeDockerLeftoversRequest,
+    response: NodeDockerLeftoversResult,
   },
   getNodeTools: {
     method: 'GET',

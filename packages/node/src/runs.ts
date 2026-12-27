@@ -1229,6 +1229,7 @@ export class RunExecutor {
         throw new Error('this node offers no Docker-in-run any more; the session cannot go on');
       const proxy = this.runDockerProxy(run, state.docker);
       proxy.adoptTags(state.docker.tags ?? []);
+      proxy.adoptBuilds(state.docker.builds ?? []);
       await proxy.start();
       entry.dockerProxy = proxy;
       entry.docker = state.docker;
@@ -1323,7 +1324,10 @@ export class RunExecutor {
     st.shed = entry.shed;
     if (typeof entry.control.max_run_minutes === 'number') st.maxRunMinutes = entry.control.max_run_minutes;
     if (entry.warn?.sent) st.warnSent = true;
-    if (st.docker && entry.dockerProxy) st.docker = { ...st.docker, tags: [...entry.dockerProxy.createdTags] };
+    if (st.docker && entry.dockerProxy) {
+      const { createdTags, buildImages } = entry.dockerProxy;
+      st.docker = { ...st.docker, tags: [...createdTags], builds: buildImages };
+    }
     const snapshot: AdoptState = { ...st, tally: { ...st.tally }, savedAt: new Date(this.now()).toISOString() };
     track.chain = track.chain
       .then(() => this.saveRunState(st.run, track.ws, snapshot))
@@ -4874,11 +4878,11 @@ export class RunExecutor {
           entry.dockerProxy = undefined;
           await proxy.close().catch(() => undefined);
           const removed = await proxy.cleanup();
-          const { containers, networks, volumes, images, tags, kept, errors } = removed;
-          if (containers || networks || volumes || images || tags || kept || errors.length) {
+          const { containers, networks, volumes, images, stages, tags, kept, errors } = removed;
+          if (containers || networks || volumes || images || stages || tags || kept || errors.length) {
             this.opts.log?.(
               `run ${run.id}: removed its test stack (${containers} containers, ${networks} networks, ` +
-                `${volumes} volumes, ${images} images, ${tags} tags${kept ? `; kept ${kept} images labelled vibem.keep` : ''})` +
+                `${volumes} volumes, ${images} images, ${stages} build stages, ${tags} tags${kept ? `; kept ${kept} images labelled vibem.keep` : ''})` +
                 `${errors.length ? `; ${errors.join('; ')}` : ''}`,
             );
           }
@@ -5593,6 +5597,8 @@ export interface AdoptDocker {
   maxPids?: number;
   /** Tags the run created through the proxy so far (VM-884: untagged at run end). */
   tags?: string[];
+  /** Unlabelled images its builds made or used (VM-3077: removed at run end). */
+  builds?: { id: string; built: boolean }[];
 }
 
 /** How often a running run's adoption state is written (VM-1661): at most this much output repeats after a crash. */

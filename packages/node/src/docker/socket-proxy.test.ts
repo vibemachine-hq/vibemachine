@@ -74,6 +74,22 @@ async function fakeDaemon(socketPath: string): Promise<FakeDaemon> {
         );
         return json(res, 200, list);
       }
+      if (req.method === 'POST' && path === '/build') {
+        for await (const _ of req) void _;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        // Two stages: only the last image gets the labels (as dockerd's classic builder does).
+        images.set('final0final0', { Id: 'final0final0', RepoTags: ['built:1'], Labels: OWNED });
+        const out = [
+          'Step 1/3 : FROM alpine:3.20 AS a',
+          ' ---> ba5eba5eba5e',
+          'Step 2/3 : RUN make',
+          ' ---> 57a6e157a6e1',
+        ];
+        images.set('57a6e157a6e1', { Id: '57a6e157a6e1', RepoTags: [], Labels: {} });
+        images.set('ba5eba5eba5e', { Id: 'ba5eba5eba5e', RepoTags: [], Labels: {} });
+        for (const l of out) res.write(`${JSON.stringify({ stream: `${l}\n` })}\r\n`);
+        return void res.end(`${JSON.stringify({ aux: { ID: 'sha256:final' } })}\r\n`);
+      }
       if ((m = /^\/images\/(.+)\/json$/.exec(path)) && req.method === 'GET') {
         const i = findImage(m[1]!);
         return i
@@ -247,6 +263,34 @@ describe('RunDockerProxy (VM-109)', () => {
       expect(out).toMatchObject({ images: 1, tags: 1, kept: 1, errors: [] });
       expect([...daemon.images.keys()].sort()).toEqual(['sha256:base', 'sha256:kept', 'sha256:other']);
       expect(daemon.images.get('sha256:base')?.RepoTags).toEqual(['alpine:3.20']);
+    });
+  });
+
+  describe('what builds leave without a label (VM-3077)', () => {
+    const read = async (res: IncomingMessage) => {
+      let text = '';
+      for await (const d of res) text += String(d);
+      return text;
+    };
+
+    it('removes step containers also of a failed build, and at run end the stages it built', async () => {
+      const res = await call(proxy.socketPath, 'POST', '/v1.45/build?t=built:1&rm=0');
+      expect(await read(res)).toContain('Step 2/3');
+      const query = new URLSearchParams(daemon.calls.find((c) => c.startsWith('POST /build'))!.split('?')[1]);
+      expect([query.get('rm'), query.get('forcerm')]).toEqual(['1', '1']);
+      const out = await proxy.cleanup();
+      expect(out).toMatchObject({ stages: 1, errors: [] });
+      expect(daemon.images.has('57a6e157a6e1')).toBe(false);
+      expect(daemon.images.has('final0final0')).toBe(false);
+      // The base image is not the build's.
+      expect(daemon.images.has('ba5eba5eba5e')).toBe(true);
+    });
+
+    it('a quiet build answers the image id only, and its stages are known too', async () => {
+      const res = await call(proxy.socketPath, 'POST', '/v1.45/build?q=1');
+      expect(await read(res)).toBe('{"stream":"sha256:final\\n"}\r\n');
+      expect(proxy.buildImages).toContainEqual({ id: '57a6e157a6e1', built: true });
+      await proxy.cleanup();
     });
   });
 });

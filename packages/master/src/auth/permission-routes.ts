@@ -216,6 +216,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   drainNode: 'nodes.manage',
   updateNode: 'nodes.manage',
   nodeDiskGc: 'nodes.manage',
+  nodeDockerLeftovers: 'nodes.manage',
   pruneNode: 'nodes.manage',
   updateNodeImage: 'nodes.manage',
   addNodeMount: 'nodes.manage',
