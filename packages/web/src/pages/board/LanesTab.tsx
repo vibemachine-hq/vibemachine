@@ -8,7 +8,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LanePatch, LaneView, MilestoneView, Node, Project, Run } from '@vibem/shared';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router';
 import { ApiError, api, errorField, errorMessage } from '../../lib/api.js';
@@ -41,6 +41,7 @@ import { useBoardTasks } from './useBoard.js';
 import { laneSaved } from './model.js';
 import { INPUT, MONO_AREA } from '../../ui/fields.js';
 import { DrawerFrame } from '../../ui/frames.js';
+import { useDrawerEscape } from '../../ui/drawerEscape.js';
 
 const ACTIVE = new Set(['queued', 'starting', 'running']);
 const input = INPUT;
@@ -281,13 +282,7 @@ export function LaneDrawer({ project, laneKey, onClose }: { project: Project; la
   const tasks = useBoardTasks(project.id);
   const nodes = useNodeNames();
   const [closing, setClosing] = useState<LaneView | null>(null);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useDrawerEscape(onClose, '[aria-modal="true"]');
   const open = lanes.data ?? [];
   const lane = open.find((l) => l.key === laneKey);
   const allTasks = tasks.data ?? [];

@@ -43,6 +43,7 @@ import {
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useCopied } from '../../ui/clipboard.js';
 import { useModal } from '../../ui/useModal.js';
+import { useDrawerEscape } from '../../ui/drawerEscape.js';
 import { useNextMode } from '../../ui/phase.js';
 import { Link } from 'react-router';
 import { EntityLink } from '../../ui/EntityLink.js';
@@ -249,14 +250,8 @@ export function TaskDrawer({
   const fresh = newestTask(q.data, listed);
   if (fresh && (fresh.key === taskRef || fresh.id === taskRef)) seen.current = fresh;
   const task = deleted ? undefined : fresh;
-  useEffect(() => {
-    // Escape closes the sheet or dialog on top first (the ⋯ sheet, VM-1630), not the drawer under it as well.
-    // The ⋯ menu too (VM-2508): it is still in the page here, its own listener was added later.
-    const onKey = (e: KeyboardEvent) =>
-      e.key === 'Escape' && !document.querySelector('[role="dialog"], [role="menu"]') && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  // Escape closes the sheet, dialog or ⋯ menu on top first, not the drawer under it as well (VM-1630, VM-2508).
+  useDrawerEscape(onClose);
   const phone = useMediaQuery(PHONE_QUERY);
   // Focus moves into the drawer and returns to the card on close; on phones it covers the board, so it is modal there
   // too: Tab stays inside, the board behind is inert (VM-2052).

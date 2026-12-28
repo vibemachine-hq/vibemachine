@@ -3414,8 +3414,11 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await page.setViewportSize(size);
       await expect(bar).toHaveCount(phone ? 1 : 0);
       await expect(dialog.getByLabel('Mode')).toHaveValue('test');
-      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      // Escape then closes the dialog only, not the drawer under it (VM-3097).
+      await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
+      await expect(drawer).toBeVisible();
+      await expect(page).toHaveURL(/task=SHO-2/);
       expect(failed).toEqual([]);
       expect(w.problems).toEqual([]);
     },

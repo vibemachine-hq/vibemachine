@@ -52,6 +52,7 @@ import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { CRITERIA_HINT } from '../../ui/criteria.js';
 import { AREA, INPUT } from '../../ui/fields.js';
 import { DrawerFrame, FRAME_BUTTON } from '../../ui/frames.js';
+import { useDrawerEscape } from '../../ui/drawerEscape.js';
 import { milestonesKey } from './milestonesQuery.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
@@ -363,14 +364,8 @@ function MilestoneDrawer({
   onClose: () => void;
   onEdit: (m: MilestoneView) => void;
 }) {
-  useEffect(() => {
-    // Escape closes the dialog or menu on top first, not the drawer under it as well (VM-2535). In the capture phase:
-    // the dialog's own listener may run first in the bubble phase and have it gone from the page already.
-    const onKey = (e: KeyboardEvent) =>
-      e.key === 'Escape' && !document.querySelector('[role="dialog"], [role="menu"]') && onClose();
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  // Escape closes the dialog or menu on top first, not the drawer under it as well (VM-2535).
+  useDrawerEscape(onClose);
   return (
     <DrawerFrame
       aria-label="Milestone details"
