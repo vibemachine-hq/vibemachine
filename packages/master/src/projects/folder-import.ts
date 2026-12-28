@@ -27,7 +27,7 @@ import { unpackFolder, type UnpackLimits } from './folder-archive.js';
 import type { ProjectService } from './service.js';
 
 export interface FolderImporterOptions {
-  projects: Pick<ProjectService, 'create'>;
+  projects: Pick<ProjectService, 'create' | 'fillProvider'>;
   memory: Pick<MemoryService, 'create'>;
   /** The project's commit identity (config `git.identity`). */
   identity: (projectId: string) => GitIdentity;
@@ -62,6 +62,8 @@ export class FolderImporter {
   }
 
   async import(upload: FolderUpload, query: FolderImportQuery, who: TaskActor): Promise<FolderImportResult> {
+    // Before the upload is read, for a dry run too: its answer must not promise what the import refuses (VM-3100).
+    this.opts.projects.fillProvider(query.git_provider);
     await this.init();
     const work = await mkdtemp(join(this.opts.dir, 'import-'));
     let plan: ImportPlan | undefined;

@@ -530,6 +530,14 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
   return report;
 }
 
+/** Forgets what the mirror last wrote to a global role: the next {@link syncLegacyIntegrations} writes it again. */
+export function forgetGlobalRole(db: MasterDatabase, role: string): void {
+  db.db
+    .delete(integrationLegacyState)
+    .where(eq(integrationLegacyState.key, `role:global:${role}`))
+    .run();
+}
+
 /**
  * Whether a global role still holds the value the legacy settings gave it at the last mirror (true = nothing to write
  * back); false = the owner changed the role since (task VM-819, {@link LegacyBridge.rolesToLegacy}).

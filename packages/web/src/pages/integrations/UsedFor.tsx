@@ -2,7 +2,7 @@
  * "Used for" on an integration card (task VM-1757): the global roles (`integrations.roles.*`, the default of every
  * project) an integration of its kinds can fill, each a switch that writes the global layer at once. Single roles
  * (repo host, registry, deploy target) name one integration: switching on takes it over from the one that held it,
- * switching off leaves the role unset. List roles (issue sources, notification channels) add or drop this name. A
+ * switching off clears the role (the master then puts the repo host back to its own default, VM-3100). List roles (issue sources, notification channels) add or drop this name. A
  * project's own choice stays in its Settings › Integrations; the card's "Used by" line lists those.
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';

@@ -7486,3 +7486,14 @@ right and the audit. Unpacking on the master would put a zip from outside on the
 cost is the traffic: a 200 MB artifact passes the master for one screenshot, without being held in memory or on disk
 there. The download needs `integrations.ops_read` set to `allow`: an approved call is made by the master and its answer
 stored, which does not fit a file of this size, so `ask` refuses it.
+
+### 2026-12-28 — An unset global repo host means the master's own default, not "none" (agent decision, VM-3100)
+
+Clearing the global `repo_host` role made `none` the default git provider: switching "Use for repos of new projects" on
+and off again on an integration card, or reverting the global config to one of its first versions, silently left new
+projects without repos. A null role cannot say whether the owner chose no git server or only took a choice back, and the
+second is what clearing does. It now sets the provider of `VIBEM_GIT_PROVIDER` (`builtin` on normal installs) and writes
+that name back to the role. No git server is still chosen under Git providers or in setup, and stays through other
+config changes. The cost: `none` cannot be chosen by clearing the role, and a revert to a version in which the owner had
+chosen `none` gives the built-in server. A master whose default already became `none` this way is not changed, since it
+looks the same as a choice.

@@ -8,10 +8,11 @@
  * - `claude`/`codex` → accounts (same id); `gitea`/`github`/`gitlab` git integrations → git providers.
  * - No row is mirrored from a setting any more: the notification channels' and the registry's settings live on their
  *   rows (VM-1693, VM-1695).
- * - The global `repo_host` role written by the owner goes back to the default git provider (project roles stay
- *   integration-side; projects keep their provider, decision 59). The `registry` role is read as it is (VM-1695). The
- *   `notify` role is no legacy mapping any more: a config patch setting it rewrites the layer's notification table
- *   (`notifications.routes`, VM-1734) itself, added integrations by name (VM-1354, `notify-role.ts`).
+ * - The global `repo_host` role written by the owner goes back to the default git provider; a cleared one means the
+ *   default this master started with (VM-3100). Project roles stay integration-side; projects keep their provider
+ *   (decision 59). The `registry` role is read as it is (VM-1695). The `notify` role is no legacy mapping any more: a
+ *   config patch setting it rewrites the layer's notification table (`notifications.routes`, VM-1734) itself, added
+ *   integrations by name (VM-1354, `notify-role.ts`).
  */
 import type {
   IntegrationCreate,
@@ -27,7 +28,7 @@ import type { MasterDatabase } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { HttpError } from '../errors.js';
 import type { GitProviderService } from '../git/providers.js';
-import { roleMatchesLegacy, syncLegacyIntegrations } from './legacy.js';
+import { forgetGlobalRole, roleMatchesLegacy, syncLegacyIntegrations } from './legacy.js';
 
 export interface LegacyBridge {
   /** Creates the legacy record for a legacy-backed provider and answers the mirrored row's id; undefined = not one. */
@@ -173,19 +174,26 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
       const rowNamed = (name: string | null) => (name ? repos.integrations.byName(name) : undefined);
 
       // repo_host → the default git provider (for new projects).
-      if (deps.git && !roleMatchesLegacy(db, 'repo_host', roles.repo_host)) {
-        const row = roles.repo_host === null ? null : rowNamed(roles.repo_host);
-        const legacy =
-          row === null
-            ? 'none'
-            : row?.migrated_table === 'git_providers'
-              ? row.migrated_key
-              : row?.migrated_key === 'builtin' && row.source === 'builtin'
-                ? 'builtin'
-                : undefined;
+      if (!deps.git || roleMatchesLegacy(db, 'repo_host', roles.repo_host)) return;
+      const git = deps.git;
+      const setDefault = (name: string | null | undefined) => {
         const current = repos.gitProviders.list().find((p) => p.is_default)?.name;
-        if (legacy && legacy !== current && repos.gitProviders.get(legacy)) deps.git.setDefault(legacy, actor);
+        if (name && name !== current && git.get(name)) git.setDefault(name, actor);
+      };
+      if (roles.repo_host === null) {
+        // Cleared (the switch on a card, a reset, a revert to a version without it) = the default this master started
+        // with, never a choice of `none` (VM-3100): that one is made on the provider itself and matches above. The
+        // role then names the default again.
+        db.transaction(() => {
+          setDefault(git.initialName());
+          forgetGlobalRole(db, 'repo_host');
+          sync();
+        });
+        return;
       }
+      const row = rowNamed(roles.repo_host);
+      if (row?.migrated_table === 'git_providers') setDefault(row.migrated_key);
+      else if (row?.migrated_key === 'builtin' && row.source === 'builtin') setDefault('builtin');
     },
   };
 }
