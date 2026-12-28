@@ -181,6 +181,39 @@ export async function api<T>(page: Page, path: string): Promise<T> {
 
 export type Item = { id: string; status?: string; project_id?: string };
 
+/** A full `TaskBoard` answer holding `tasks`. */
+export function boardAnswer(tasks: Record<string, unknown>[]) {
+  const count = (status: string) => tasks.filter((t) => t.status === status).length;
+  const [done, cancelled] = [count('done'), count('cancelled')];
+  return {
+    delta: false,
+    items: tasks,
+    deleted: [],
+    counts: { open: tasks.length - done - cancelled, done, cancelled },
+    complete: true,
+    closed_since: null,
+    as_of: new Date().toISOString(),
+  };
+}
+
+/**
+ * Changes the tasks a project's board loads (`/task-board`, VM-3078). The board soon asks again, only for what changed
+ * since (`since=`): the master is always asked for every task, or `change` would get an empty list (VM-3091).
+ */
+export async function changeBoard(
+  page: Page,
+  projectId: string,
+  change: (tasks: Record<string, unknown>[]) => Record<string, unknown>[],
+): Promise<void> {
+  await page.route(`**/api/v1/projects/${projectId}/task-board*`, async (r) => {
+    const url = new URL(r.request().url());
+    url.search = '?closed=all';
+    const res = await r.fetch({ url: url.href });
+    const { items } = (await res.json()) as { items: Record<string, unknown>[] };
+    await r.fulfill({ response: res, json: boardAnswer(change(items)) });
+  });
+}
+
 export const STATIC: [string, string][] = [
   ['dashboard', '/'],
   ['inbox', '/inbox'],

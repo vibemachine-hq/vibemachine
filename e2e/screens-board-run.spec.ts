@@ -18,6 +18,8 @@ import {
   base,
   type Item,
   freshNode,
+  boardAnswer,
+  changeBoard,
 } from './helpers.js';
 
 /** Opens a folded row of the task drawer or page (VM-2755: fields, runs, attachments… are closed at every width). */
@@ -46,21 +48,6 @@ async function mockTasks(page: Page, projectId: string, tasks: Record<string, un
     r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
   );
   await page.route(`**/api/v1/projects/${projectId}/task-board*`, (r) => r.fulfill({ json: boardAnswer(tasks) }));
-}
-
-/** A full `TaskBoard` answer holding `tasks`. */
-function boardAnswer(tasks: Record<string, unknown>[]) {
-  const count = (status: string) => tasks.filter((t) => t.status === status).length;
-  const [done, cancelled] = [count('done'), count('cancelled')];
-  return {
-    delta: false,
-    items: tasks,
-    deleted: [],
-    counts: { open: tasks.length - done - cancelled, done, cancelled },
-    complete: true,
-    closed_since: null,
-    as_of: new Date().toISOString(),
-  };
 }
 
 test(
@@ -1716,6 +1703,12 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await dialog.getByLabel('Duplicate of').fill(`meter ${width}`);
       await dialog.getByRole('button', { name: new RegExp(original.key) }).click();
       await check(page, w, info, `task-cancel-duplicate-${width}`);
+      // The other layout (a phone turned on its side) keeps the open dialog and the picked task (VM-3091).
+      await page.setViewportSize({ width: width === 390 ? 1280 : 390, height: 844 });
+      await expect(page.getByTestId('task-action-bar')).toHaveCount(width === 390 ? 0 : 1);
+      await expect(dialog.getByRole('button', { name: 'Cancel as duplicate' })).toBeVisible();
+      await page.setViewportSize({ width, height: 844 });
+      await expect(page.getByTestId('task-action-bar')).toHaveCount(width === 390 ? 1 : 0);
       await dialog.getByRole('button', { name: 'Cancel as duplicate' }).click();
       await expect(dialog).toHaveCount(0);
       expect(await api<T>(page, `/tasks/${double.key}`)).toMatchObject({
@@ -1988,12 +1981,9 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
           },
         }),
       );
-      await page.route(`**/api/v1/projects/${shop.id}/task-board*`, async (r) => {
-        const res = await r.fetch();
-        const body = (await res.json()) as ReturnType<typeof boardAnswer>;
-        const first = body.items[0]!;
-        const design = {
-          ...first,
+      await changeBoard(page, shop.id, (tasks) => [
+        {
+          ...tasks[0]!,
           id: '01KVM770DESIGNTASK00000001',
           key: 'SH-90',
           title: 'Draw the checkout page',
@@ -2005,9 +1995,9 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
           parent_id: null,
           milestone_id: null,
           waiting_on: null,
-        };
-        return r.fulfill({ response: res, json: boardAnswer([design, ...body.items]) });
-      });
+        },
+        ...tasks,
+      ]);
       await page.goto(`${base()}/projects/shop/board`);
       await settle(page);
       const card = page.getByRole('article', { name: 'SH-90 Draw the checkout page' });
@@ -3414,6 +3404,16 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await dialog.getByLabel('Mode').selectOption('test');
       await expect(dialog.getByRole('alert')).toBeVisible();
       await check(page, w, info, 'vm1256-start-refused');
+      // The other layout (a phone turned on its side) keeps the open dialog and the picked mode (VM-3093).
+      const size = page.viewportSize()!;
+      const phone = size.width < 768;
+      const bar = page.getByTestId('task-action-bar');
+      await page.setViewportSize({ width: phone ? 1280 : 390, height: 844 });
+      await expect(bar).toHaveCount(phone ? 0 : 1);
+      await expect(dialog.getByLabel('Mode')).toHaveValue('test');
+      await page.setViewportSize(size);
+      await expect(bar).toHaveCount(phone ? 1 : 0);
+      await expect(dialog.getByLabel('Mode')).toHaveValue('test');
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await expect(dialog).toHaveCount(0);
       expect(failed).toEqual([]);
