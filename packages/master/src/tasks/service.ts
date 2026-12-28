@@ -975,9 +975,7 @@ export class TaskService {
     }
     // The session holds what it was given until it ends (verified, rejected or left in review for the next session).
     if (task && testClaims && run) this.claimForRun(run.id, task.id);
-    const answers = task
-      ? repos.inbox.list({ project_id: projectId, status: 'answered' }).filter((i) => i.task_ids.includes(task.id))
-      : [];
+    const answers = task ? repos.inbox.list({ project_id: projectId, status: 'answered', task_id: task.id }) : [];
     return { task, answers };
   }
 

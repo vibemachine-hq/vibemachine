@@ -11,7 +11,7 @@ import {
 } from '@vibem/shared';
 import { and, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { runs } from '../schema.js';
-import { defined, hasKeys, type RepoContext, bump } from './context.js';
+import { defined, hasKeys, type RepoContext, bump, prepared } from './context.js';
 
 /** Run as stored (= the API shape; `created_at` gives queue order, `started_at` is null while queued). */
 export type RunRecord = Run;
@@ -94,6 +94,8 @@ export interface RunListFilter {
   task_id?: string;
   /** Only runs with a pending run merge (`stamps.merge_pending`, VM-2012). */
   merge_pending?: boolean;
+  /** Only runs after this one in the list's order: the next page (VM-3081). */
+  after?: Pick<RunRecord, 'created_at' | 'id'>;
   limit?: number;
 }
 
@@ -107,6 +109,29 @@ export function runRepository({ db, newId, now }: RepoContext) {
     .from(runs)
     .where(eq(runs.id, sql.placeholder('id')))
     .prepare();
+  // Hot in the transcript ingest and the scheduler (VM-3081): building these queries cost more than running them.
+  const byId = prepared(() =>
+    db
+      .select()
+      .from(runs)
+      .where(eq(runs.id, sql.placeholder('id')))
+      .prepare(),
+  );
+  const lastWindow = prepared(() =>
+    db
+      .select({ w: runs.context_window })
+      .from(runs)
+      .where(
+        and(
+          eq(runs.account_id, sql.placeholder('account')),
+          eq(runs.model, sql.placeholder('model')),
+          isNotNull(runs.context_window),
+        ),
+      )
+      .orderBy(desc(runs.created_at))
+      .limit(1)
+      .prepare(),
+  );
   return {
     tokenSubject(id: string) {
       return subject.get({ id });
@@ -157,7 +182,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
     },
 
     get(id: string): RunRecord | undefined {
-      return withStamps(db.select().from(runs).where(eq(runs.id, id)).get());
+      return withStamps(byId().get({ id }));
     },
 
     /** Newest first. */
@@ -177,6 +202,9 @@ export function runRepository({ db, newId, now }: RepoContext) {
             filter.ended_since ? gte(runs.ended_at, filter.ended_since) : undefined,
             filter.task_id
               ? sql`exists (select 1 from json_each(${runs.task_ids}) where json_each.value = ${filter.task_id})`
+              : undefined,
+            filter.after
+              ? sql`(${runs.created_at}, ${runs.id}) < (${filter.after.created_at}, ${filter.after.id})`
               : undefined,
             filter.merge_pending ? sql`json_extract(${runs.stamps}, '$.merge_pending') is not null` : undefined,
           ),
@@ -208,14 +236,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
      * starts with before its provider reports one.
      */
     lastContextWindow(accountId: string, model: string): number | null {
-      const row = db
-        .select({ w: runs.context_window })
-        .from(runs)
-        .where(and(eq(runs.account_id, accountId), eq(runs.model, model), sql`${runs.context_window} is not null`))
-        .orderBy(desc(runs.created_at))
-        .limit(1)
-        .get();
-      return row?.w ?? null;
+      return lastWindow().get({ account: accountId, model })?.w ?? null;
     },
 
     /** Run counts per status (metrics). */

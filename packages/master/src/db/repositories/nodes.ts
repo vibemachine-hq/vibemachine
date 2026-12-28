@@ -17,7 +17,7 @@ import { effectiveNodeResources, effectiveNodeSettings } from '@vibem/shared';
 import { and, asc, desc, eq, gt, gte, inArray, lt, lte, or, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { devices, nodeLogLines, nodePurges, nodeSamples, nodes } from '../schema.js';
-import { defined, hasKeys, type RepoContext, bump } from './context.js';
+import { defined, hasKeys, type RepoContext, bump, prepared } from './context.js';
 
 /** Conservative defaults for a new node (Pi-sized); the owner tunes them in node settings. */
 export const DEFAULT_NODE_CAPACITY: NodeCapacity = {
@@ -101,6 +101,13 @@ export function nodeRepository({ db, newId }: RepoContext) {
       .get();
     return row && withDevices(row);
   };
+  const known = prepared(() =>
+    db
+      .select({ id: nodes.id })
+      .from(nodes)
+      .where(eq(nodes.id, sql.placeholder('id')))
+      .prepare(),
+  );
   return {
     create(input: NodeInput): Node {
       const row = db
@@ -120,6 +127,11 @@ export function nodeRepository({ db, newId }: RepoContext) {
         .returning()
         .get();
       return toNode(row, []);
+    },
+
+    /** Whether the node exists, without its JSON: asked for every message of its channel (VM-3081). */
+    exists(id: string): boolean {
+      return known().get({ id }) !== undefined;
     },
 
     /** Node with its devices. */

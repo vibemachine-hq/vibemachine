@@ -1,11 +1,11 @@
 // Transcript storage and ingestion (task 39): seq dedup/gaps, redaction, session_ref, file store gzip, route scopes.
-import { appendFileSync, existsSync, statSync, truncateSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, statSync, truncateSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunTranscript, TranscriptEntry } from '@vibem/shared';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
@@ -322,6 +322,53 @@ describe('FileTranscriptStore', () => {
       [entry(2), entry(3)].filter((e) => e.seq > last),
     );
     expect(store.read(id, 0, 10)).toEqual([entry(1), entry(2), entry(3)]);
+  });
+
+  it('a page parses only its own entries, live and compressed (VM-3081)', () => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ4';
+    const store = new FileTranscriptStore(dir);
+    const all = Array.from({ length: 40 }, (_, i) => entry(i + 1, [{ kind: 'text', text: `é${i}\n🙂` }]));
+    store.append(id, all.slice(0, 20));
+    store.read(id, 0, 1);
+    store.append(id, all.slice(20));
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      for (const s of [store, new FileTranscriptStore(dir)]) {
+        parse.mockClear();
+        expect(s.read(id, 18, 4)).toEqual(all.slice(18, 22));
+        expect(s.read(id, 38, 10)).toEqual(all.slice(38));
+        expect(s.read(id, 40, 10)).toEqual([]);
+        expect(s.lastSeq(id)).toBe(40);
+        expect(parse).toHaveBeenCalledTimes(6);
+        store.finalize(id);
+      }
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('compresses in the background; an entry that arrives meanwhile is kept (VM-3081)', async () => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ5';
+    const store = new FileTranscriptStore(dir);
+    const plain = join(dir, `${id}.jsonl`);
+    store.append(id, [entry(1)]);
+    const first = store.finalizeLater(id);
+    expect(existsSync(plain)).toBe(true); // the caller goes on before it is compressed
+    store.append(id, [entry(2)]);
+    expect(await first).toBe(false);
+    expect(store.read(id, 0, 10)).toEqual([entry(1), entry(2)]);
+    expect(await store.finalizeLater(id)).toBe(true);
+    expect(readdirSync(dir)).toEqual([`${id}.jsonl.gz`]);
+    expect((statSync(`${plain}.gz`).mode & 0o777).toString(8)).toBe('600');
+    expect(store.read(id, 0, 10)).toEqual([entry(1), entry(2)]);
+    const gone = '01JABCDEFGHJKMNPQRSTVWXYZ6';
+    store.append(gone, [entry(1)]);
+    const later = store.finalizeLater(gone);
+    store.remove(gone);
+    expect(await later.catch(() => false)).toBe(false);
+    expect(readdirSync(dir)).toEqual([`${id}.jsonl.gz`]);
   });
 
   it('keeps the directory 0700 and transcript files 0600 regardless of the umask (task 231)', () => {

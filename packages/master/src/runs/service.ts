@@ -75,7 +75,7 @@ import { isOomFailure, oomRetryRefusal, planOomRetry, type OomRetryPlan, type Oo
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf, isShortThrottle } from '@vibem/agent-adapters';
 import type { ProviderAdapter } from '@vibem/shared';
 import type { AccountMode, AccountService } from '../accounts/index.js';
-import type { MasterDatabase, Repositories } from '../db/index.js';
+import type { MasterDatabase, Repositories, RunListFilter } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { newId } from '../db/ids.js';
 import { countReleasedAttempts, releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../tasks/release.js';
@@ -634,6 +634,7 @@ export class RunService {
   list(
     query: Pick<RunListQuery, 'project' | 'node' | 'status' | 'mode' | 'since' | 'until'>,
     restrictTo: string | null,
+    page: Pick<RunListFilter, 'after' | 'limit'> = {},
   ): Run[] {
     const { repos } = this.opts;
     let projectId: string | undefined;
@@ -661,6 +662,7 @@ export class RunService {
       ...(query.mode ? { mode: query.mode } : {}),
       ...(query.since ? { since: query.since } : {}),
       ...(query.until ? { until: query.until } : {}),
+      ...page,
     } as never) as Run[];
   }
 

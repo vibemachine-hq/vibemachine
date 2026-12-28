@@ -39,7 +39,10 @@ export interface DoctorDeps {
   /** Uid the master runs as (data dir ownership). */
   uid?: number | null;
   /** SQLite `PRAGMA quick_check` result and migration counts. */
-  db?: { integrity(): string; migrations(): { applied: number; known: number; pending: string[]; unknown: number } };
+  db?: {
+    integrity(): string | Promise<string>;
+    migrations(): { applied: number; known: number; pending: string[]; unknown: number };
+  };
   nodes?: () => Node[];
   /** Node clock minus master clock in ms from the last heartbeat (null: the node does not report its clock). */
   clockSkew?: (node: Node) => number | null;
@@ -145,9 +148,9 @@ const DB_TITLE = 'Database and migrations';
 const db: DoctorCheckDef = {
   id: 'db',
   title: DB_TITLE,
-  run: ({ db }) => {
+  run: async ({ db }) => {
     if (!db) return [];
-    const integrity = db.integrity();
+    const integrity = await db.integrity();
     if (integrity !== 'ok') {
       return [
         bad(

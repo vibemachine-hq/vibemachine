@@ -4,8 +4,10 @@
  * the file, database and TLS checks with the master stopped.
  */
 import { X509Certificate } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import type Database from 'better-sqlite3';
 import type { Automation, AutomationExecution, Job } from '@vibem/shared';
 import { migrationState } from '../db/database.js';
@@ -43,7 +45,7 @@ export const nodeFs: DoctorFs = {
 };
 
 /** `PRAGMA quick_check` and the migration counts of an open database. */
-export function sqliteFacts(sqlite: Database.Database): NonNullable<DoctorDeps['db']> {
+export function sqliteFacts(sqlite: Database.Database) {
   return {
     integrity: () => {
       const rows = sqlite.prepare('PRAGMA quick_check').all() as Record<string, string>[];
@@ -51,6 +53,37 @@ export function sqliteFacts(sqlite: Database.Database): NonNullable<DoctorDeps['
     },
     migrations: () => migrationState(sqlite),
   };
+}
+
+/**
+ * {@link sqliteFacts} for the running master: `quick_check` reads the whole database file, so it runs on a connection of
+ * its own in a worker thread instead of stopping every request for its duration (VM-3081).
+ */
+export function liveSqliteFacts(sqlite: Database.Database): NonNullable<DoctorDeps['db']> {
+  const facts = sqliteFacts(sqlite);
+  if (sqlite.memory) return facts;
+  return { ...facts, integrity: () => quickCheckInWorker(sqlite.name) };
+}
+
+const QUICK_CHECK = `
+  const { parentPort, workerData } = require('node:worker_threads');
+  const db = new (require(workerData.driver))(workerData.file, { readonly: true, fileMustExist: true });
+  try {
+    db.pragma('busy_timeout = 5000');
+    parentPort.postMessage(db.pragma('quick_check').map((r) => Object.values(r)[0]).join('; ') || 'no answer');
+  } finally {
+    db.close();
+  }`;
+
+function quickCheckInWorker(file: string): Promise<string> {
+  const driver = createRequire(import.meta.url).resolve('better-sqlite3');
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(QUICK_CHECK, { eval: true, workerData: { file, driver } });
+    worker.unref();
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', (code) => reject(new Error(`the database check ended with code ${code} and no answer`)));
+  });
 }
 
 /** Expiry of the CA and server certificates in `<data dir>/tls` (or the given PEMs). */

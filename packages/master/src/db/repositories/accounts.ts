@@ -6,9 +6,9 @@ import {
   type Provider,
   type UsageWindow,
 } from '@vibem/shared';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { accounts } from '../schema.js';
-import { defined, hasKeys, type RepoContext, bump } from './context.js';
+import { defined, hasKeys, type RepoContext, bump, prepared } from './context.js';
 
 export const EMPTY_USAGE_WINDOW: UsageWindow = {
   window_start: null,
@@ -50,6 +50,14 @@ export type AccountUpdate = Partial<Omit<Account, 'id' | 'provider'>>;
 export type AccountTelemetry = Pick<AccountUpdate, 'usage_windows' | 'provider_limits' | 'checked_at' | 'node_states'>;
 
 export function accountRepository({ db, newId }: RepoContext) {
+  // Read for every usage report of a running session (VM-3081).
+  const byId = prepared(() =>
+    db
+      .select()
+      .from(accounts)
+      .where(eq(accounts.id, sql.placeholder('id')))
+      .prepare(),
+  );
   return {
     create(input: AccountInput): Account {
       return db
@@ -84,7 +92,7 @@ export function accountRepository({ db, newId }: RepoContext) {
     },
 
     get(id: string): Account | undefined {
-      return db.select().from(accounts).where(eq(accounts.id, id)).get();
+      return byId().get({ id });
     },
 
     getByName(name: string): Account | undefined {

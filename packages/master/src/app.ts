@@ -105,7 +105,7 @@ import {
   lastToolPreinstall,
   previewDnsFacts,
   nodeFs,
-  sqliteFacts,
+  liveSqliteFacts,
   tlsCerts,
 } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
@@ -3771,7 +3771,7 @@ export async function buildApp({
           dbPath: env.dbPath === ':memory:' ? null : env.dbPath,
           fs: nodeFs,
           uid: process.getuid?.() ?? null,
-          db: sqliteFacts(db.sqlite),
+          db: liveSqliteFacts(db.sqlite),
           nodes: () => db.repos.nodes.list(),
           clockSkew: (n) => n.last_heartbeat?.clock_skew_ms ?? null,
           ...(tlsMaterial ? { certs: () => tlsCerts(nodeTls?.ensure() ?? tlsMaterial) } : {}),

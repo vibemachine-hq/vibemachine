@@ -170,7 +170,7 @@ export class TokenService {
         return { kind: 'run', run: run.id, project: run.project_id };
       }
       case 'node':
-        return this.repos.nodes.get(parsed.node) ? { kind: 'node', node: parsed.node } : undefined;
+        return this.repos.nodes.exists(parsed.node) ? { kind: 'node', node: parsed.node } : undefined;
       default:
         return undefined;
     }

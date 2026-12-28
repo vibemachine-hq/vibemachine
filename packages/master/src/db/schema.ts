@@ -647,6 +647,8 @@ export const runs = sqliteTable(
     index('runs_project_status_idx').on(t.project_id, t.status, t.created_at),
     index('runs_status_idx').on(t.status),
     index('runs_node_idx').on(t.node_id),
+    // The last context window of an account and model, asked for every entry of a session without one (VM-3081).
+    index('runs_account_window_idx').on(t.account_id, t.model, t.created_at, t.context_window),
   ],
 );
 

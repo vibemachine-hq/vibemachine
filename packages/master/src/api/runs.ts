@@ -26,7 +26,7 @@ import type { GlobalController, RunService, RunSummaries } from '../runs/index.j
 import { runSideRules } from '../runs/side-modes.js';
 import { stopActorText } from '../runs/service.js';
 import { actorOf } from './actor.js';
-import { pageList } from './list.js';
+import { decodeCursor, defaultLimit, pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { runLogText, type RunLogService } from '../runs/run-log.js';
 import { assertReadsRun, auditTranscriptRead } from '../runs/read-scope.js';
@@ -150,7 +150,15 @@ export function registerRunRoutes(
     });
     registerRoute(api, routes.listRuns, deps, ({ query, principal }) => {
       // Run tokens list every run of their project (VM-883, VM-1773; the guard decides `runs.read`).
-      const items = runs.list(query, principal ? projectRestriction(principal.grant) : null);
+      // A page without `filter[…]` is cut in SQL: reading every run with its JSON for 50 of them took over 100 ms (VM-3081).
+      const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor, 2);
+      const bounds = Object.values(query.filter ?? {}).some((f) => f !== undefined)
+        ? {}
+        : {
+            limit: (query.limit ?? defaultLimit(principal)) + 1,
+            ...(after ? { after: { created_at: String(after[0]), id: String(after[1]) } } : {}),
+          };
+      const items = runs.list(query, principal ? projectRestriction(principal.grant) : null, bounds);
       const page = pageList(items, query, principal, {
         filters: filtersOf(routes.listRuns),
         sort: (r) => [r.created_at, r.id],
