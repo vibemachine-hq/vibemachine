@@ -42,6 +42,7 @@ import {
   type RunStart,
   workerEnv,
 } from './runs.js';
+import { claudeShellScript } from '../test/claude-shell.js';
 import { ImageBuildError, type EnsuredImage, type EnsureImageInput } from './images.js';
 import type { RunControl } from './docker/run-control.js';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
@@ -2115,7 +2116,7 @@ describe('RunExecutor steer (task 316)', () => {
         return [
           '--procs',
           `21\t${stat(21, 1, 5)}\t0\t\tclaude -p`,
-          `30\t${stat(30, 21, 0)}\t0\t\t/bin/bash -c eval 'scripts/gate.sh --all'`,
+          `30\t${stat(30, 21, 0)}\t0\t\t/bin/bash -c ${claudeShellScript('scripts/gate.sh --all')}`,
           `31\t${stat(31, 30, cpu())}\t0\t[77]\tnode vitest`,
           '--uptime',
           '100 100',

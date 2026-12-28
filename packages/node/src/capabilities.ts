@@ -395,8 +395,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ensureMcp: (server) => tools.ensureMcp(server),
     ...(runControl ? { control: runControl } : {}),
     // A finished session that does not exit (VM-966): which background jobs still have a process, what a stop kills.
-    processes: (runId) =>
-      monitor.snapshot(runId).then((s) => (s.error || s.container?.state !== 'running' ? null : s.processes)),
+    processes: (runId) => monitor.processes(runId),
     worktreeContext: WorktreeContext.forGit(hostGit(60_000), input.log),
     // Runs attach to their project's open browser session (task 358); `browsers` is built below.
     browsers: {

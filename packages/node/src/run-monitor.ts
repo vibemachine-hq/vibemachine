@@ -47,6 +47,7 @@ export interface ProcSample {
   start: number;
   rss_kb: number;
   sockets: string[];
+  /** The whole command line: Claude Code puts ~2000 characters before the command of a Bash call (VM-3090). */
   cmd: string;
 }
 
@@ -84,7 +85,7 @@ export function parseProcSnapshot(text: string): ProcSnapshot {
     if (section === 'procs') {
       const last = procs.at(-1);
       if (!/^\d+\t/.test(line)) {
-        if (last) last.cmd = `${last.cmd} ${line.trim()}`.trim().slice(0, 1000);
+        if (last) last.cmd = `${last.cmd} ${line.trim()}`.trim();
         continue;
       }
       const [pid, stat, rss, socks, ...rest] = line.split('\t');
@@ -98,7 +99,7 @@ export function parseProcSnapshot(text: string): ProcSnapshot {
           .split(/\s+/)
           .map((x) => x.replace(/^\[(\d+)\]$/, '$1'))
           .filter(Boolean),
-        cmd: rest.join('\t').trim().slice(0, 1000),
+        cmd: rest.join('\t').trim(),
       });
     } else if (section === 'uptime') {
       uptime = Number(line.split(/\s+/)[0]) || 0;
@@ -158,6 +159,9 @@ export interface RunMonitorOptions {
   peaks?: Pick<RunPeaks, 'peak'>;
 }
 
+/** A process's command line in the monitor is cut to this length. */
+const SHOWN_CMD_CHARS = 1000;
+
 /** A previous sample older than this gives no CPU delta. */
 const PREV_FRESH_MS = 60_000;
 
@@ -177,7 +181,19 @@ export class RunMonitor {
     this.peaks = opts.peaks;
   }
 
+  /** What the monitor shows: {@link collect} with long command lines cut. */
   async snapshot(runId: string): Promise<RunMonitorSnapshot> {
+    const s = await this.collect(runId);
+    return { ...s, processes: s.processes.map((p) => ({ ...p, cmd: p.cmd.slice(0, SHOWN_CMD_CHARS) })) };
+  }
+
+  /** The processes with their whole command lines, to find a job's command in them; null when they cannot be read. */
+  async processes(runId: string): Promise<RunMonitorSnapshot['processes'] | null> {
+    const s = await this.collect(runId);
+    return s.error || s.container?.state !== 'running' ? null : s.processes;
+  }
+
+  private async collect(runId: string): Promise<RunMonitorSnapshot> {
     const at = this.now();
     const name = runContainerName(runId);
     const containers = await this.engine.json<ApiContainer[]>(

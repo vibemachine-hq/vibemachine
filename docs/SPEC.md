@@ -6669,7 +6669,8 @@ The owner can see **everything a run has started right now** and control it by h
   hold the session gets the 30 s quiet time to start the notification turn, else stdin closes. While a background
   subagent runs the hold goes on, 10 min at a time, whatever else is open (VM-1501, VM-2239; the run's time limit bounds
   it); commands still open when the last one reports get their 10 min from then. **VM-3090:** during a hold for
-  commands the node samples, once a minute through the runtime's `exec`, the process tree of each (found by its command line). A command works when its tree used at least 5 % of one CPU or
+  commands the node samples, once a minute through the runtime's `exec`, the process tree of each (found by its whole, uncut
+  command line: Claude Code puts ~2000 characters of shell setup before the command). A command works when its tree used at least 5 % of one CPU or
   its output file grew since the last sample; a process that listens on a port, with what it started, is a server:
   its CPU does not count and the job's output is then taken for its log. A `Monitor` never counts. A command seen
   working in the last 5 min (half a hold) at the end of the 10 min keeps the hold until it has been idle that long,

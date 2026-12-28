@@ -7,6 +7,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ACTIVITY_SCRIPT, jobWorked, parseActivity, type ActivitySample } from './job-activity.js';
+import { commandRuns } from './runs.js';
+import { claudeShellScript } from '../test/claude-shell.js';
 
 const sh = promisify(execFile);
 
@@ -117,5 +119,23 @@ describe.skipIf(process.platform !== 'linux')('with real processes (VM-3090)', (
     do now = await take();
     while (!(jobWorked(first, now, busy) && jobWorked(first, now, prints)) && Date.now() < deadline);
     expect([busy, prints, idle].map((j) => jobWorked(first, now, j))).toEqual([true, true, false]);
+  });
+
+  it('finds the command behind the long shell setup Claude Code puts before it', async () => {
+    const start = (command: string) => {
+      const script = claudeShellScript(command);
+      expect(script.lastIndexOf('eval ')).toBeGreaterThan(1000);
+      started.push(spawn('bash', ['-c', script], { detached: true, stdio: 'ignore' }));
+      return (cmd: string) => commandRuns(cmd, command);
+    };
+    const busy = start(`: '${dir}/b'; end=$((SECONDS+60)); while [ $SECONDS -lt $end ]; do :; done; echo "done"`);
+    const idle = start(`: '${dir}/i'; sleep 600; echo "done"`);
+    const first = await take();
+    let now = first;
+    const deadline = Date.now() + 10_000;
+    do now = await take();
+    while (!jobWorked(first, now, busy) && Date.now() < deadline);
+    expect(now.procs.some((p) => idle(p.cmd))).toBe(true);
+    expect([busy, idle].map((j) => jobWorked(first, now, j))).toEqual([true, false]);
   });
 });
