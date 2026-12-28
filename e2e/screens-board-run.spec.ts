@@ -3419,6 +3419,19 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await expect(dialog).toHaveCount(0);
       await expect(drawer).toBeVisible();
       await expect(page).toHaveURL(/task=SHO-2/);
+      // The phone's ⋯ sheet comes back usable after the other layout, over the drawer (VM-3099).
+      await page.setViewportSize({ width: 390, height: 844 });
+      await bar.getByRole('button', { name: 'More actions' }).click();
+      const sheet = page.getByRole('dialog', { name: 'More actions' });
+      await expect(sheet).toBeVisible();
+      await page.setViewportSize({ width: 1280, height: 844 });
+      await expect(bar).toHaveCount(0);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(sheet).toBeFocused();
+      await page.mouse.click(195, 60);
+      await expect(sheet).toHaveCount(0);
+      await expect(drawer).toBeVisible();
+      await page.setViewportSize(size);
       expect(failed).toEqual([]);
       expect(w.problems).toEqual([]);
     },
