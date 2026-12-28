@@ -1,5 +1,6 @@
 import {
   DEFAULT_MAX_ATTEMPTS,
+  TASK_STATUSES,
   type MergedTask,
   mergedTaskOf,
   type ModelOverride,
@@ -61,8 +62,12 @@ export interface TaskInput {
 /** Everything except identity, key and project; `updated_at` is set automatically. */
 export type TaskUpdate = Partial<Omit<Task, 'id' | 'key' | 'project_id' | 'created_at' | 'updated_at' | 'created_by'>>;
 
+/** Every status but done and cancelled: a project's closed tasks are most of its rows (VM-3081). */
+export const OPEN_TASK_STATUSES: TaskStatus[] = TASK_STATUSES.filter((s) => s !== 'done' && s !== 'cancelled');
+
 export interface TaskListFilter {
   status?: TaskStatus | TaskStatus[];
+  type?: TaskType;
   mode?: TaskMode;
   milestone_id?: string;
   source?: string;
@@ -280,6 +285,7 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
           and(
             eq(tasks.project_id, projectId),
             statuses ? inArray(tasks.status, statuses) : undefined,
+            filter.type ? eq(tasks.type, filter.type) : undefined,
             filter.mode ? eq(tasks.mode, filter.mode) : undefined,
             filter.milestone_id ? eq(tasks.milestone_id, filter.milestone_id) : undefined,
             filter.source ? eq(tasks.source, filter.source) : undefined,
@@ -288,6 +294,57 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
         .orderBy(asc(tasks.seq))
         .all()
         .map(toTask);
+    },
+
+    /** Tasks of a project that `createdBy` filed at or after `since` (ISO), in key order. */
+    createdSince(projectId: string, createdBy: string, since: string): Task[] {
+      return db
+        .select()
+        .from(tasks)
+        .where(
+          and(
+            eq(tasks.project_id, projectId),
+            // What changed since then holds what was created since then, and has an index.
+            gte(tasks.updated_at, since),
+            eq(tasks.created_by, createdBy),
+            gte(tasks.created_at, since),
+          ),
+        )
+        .orderBy(asc(tasks.seq))
+        .all()
+        .map(toTask);
+    },
+
+    /** Done tasks of a project finished at or after `since` (ISO), in key order. */
+    doneSince(projectId: string, since: string): Task[] {
+      return db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.project_id, projectId), CLOSED, gte(CLOSED_AT, since), eq(tasks.status, 'done')))
+        .orderBy(asc(tasks.seq))
+        .all()
+        .map(toTask);
+    },
+
+    /** Tasks of work cycle `seq` of a project, in key order. */
+    ofCycle(projectId: string, seq: number): Task[] {
+      return db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.project_id, projectId), eq(tasks.cycle_seq, seq)))
+        .orderBy(asc(tasks.seq))
+        .all()
+        .map(toTask);
+    },
+
+    /** Task counts of work cycle `seq` by status. */
+    cycleCounts(projectId: string, seq: number): { status: TaskStatus; n: number }[] {
+      return db
+        .select({ status: tasks.status, n: sql<number>`count(*)` })
+        .from(tasks)
+        .where(and(eq(tasks.project_id, projectId), eq(tasks.cycle_seq, seq)))
+        .groupBy(tasks.status)
+        .all();
     },
 
     /**

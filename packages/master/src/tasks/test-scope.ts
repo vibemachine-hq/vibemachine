@@ -150,8 +150,8 @@ export function supersededMerge(repos: Pick<Repositories, 'runs' | 'tasks'>, dep
   const runIds = runsNamedByMerge(dep);
   if (runIds.length === 0) return false;
   const merges = repos.tasks
-    .list(dep.project_id)
-    .filter((t) => t.type === 'merge' && t.id !== dep.id && MERGE_DONE.has(t.status));
+    .list(dep.project_id, { type: 'merge' })
+    .filter((t) => t.id !== dep.id && MERGE_DONE.has(t.status));
   return runIds.every((id) => {
     const run = repos.runs.get(id);
     return merges.some((m) => (run ? mergeNamesRun(m, run) : runsNamedByMerge(m).includes(id)));
@@ -227,7 +227,7 @@ export function unmergedReview(
       return dep?.type === 'merge' && MERGE_DONE.has(dep.status);
     });
     if (salvaged) continue;
-    merges ??= repos.tasks.list(projectId).filter((t) => t.type === 'merge' && !MERGE_DROPPED.has(t.status));
+    merges ??= repos.tasks.list(projectId, { type: 'merge' }).filter((t) => !MERGE_DROPPED.has(t.status));
     const named = merges.filter((m) => mergeNamesRun(m, r));
     if (named.some((m) => MERGE_DONE.has(m.status))) continue;
     const branch = Object.values(r.branches ?? {})[0] ?? `vibem/run-${r.id}`;

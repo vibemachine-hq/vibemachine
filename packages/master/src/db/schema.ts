@@ -401,6 +401,8 @@ export const tasks = sqliteTable(
     index('tasks_project_status_idx').on(t.project_id, t.status),
     index('tasks_milestone_idx').on(t.milestone_id),
     index('tasks_parent_idx').on(t.parent_id),
+    // The scheduler's cycle counts (VM-3081).
+    index('tasks_project_cycle_idx').on(t.project_id, t.cycle_seq, t.status),
     // The board (VM-3078): what changed since its last load, and the newest closed tasks.
     index('tasks_project_updated_idx').on(t.project_id, t.updated_at),
     index('tasks_project_closed_idx')
@@ -641,6 +643,8 @@ export const runs = sqliteTable(
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),
+    // The active runs of a project, asked many times per scheduler pass (VM-3081).
+    index('runs_project_status_idx').on(t.project_id, t.status, t.created_at),
     index('runs_status_idx').on(t.status),
     index('runs_node_idx').on(t.node_id),
   ],

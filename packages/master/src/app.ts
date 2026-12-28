@@ -3630,8 +3630,8 @@ export async function buildApp({
           // Research and design tasks have their own type rules (VM-1840): the mode names the type.
           const types: readonly string[] = [mode];
           const waiting = db.repos.tasks
-            .list(project.id)
-            .filter((t) => t.status === 'ready' && types.includes(t.type))
+            .list(project.id, { status: 'ready' })
+            .filter((t) => types.includes(t.type))
             .map((t) => t.key);
           const parents = tasks
             .blockedParents(project.id)
@@ -3660,8 +3660,8 @@ export async function buildApp({
           const types: readonly string[] | null = isSideMode(stream.mode) ? [stream.mode] : null;
           const waiting = types
             ? db.repos.tasks
-                .list(project.id)
-                .filter((t) => t.status === 'ready' && types.includes(t.type))
+                .list(project.id, { status: 'ready' })
+                .filter((t) => types.includes(t.type))
                 .map((t) => t.key)
             : [];
           const item = placementWaitItem({
