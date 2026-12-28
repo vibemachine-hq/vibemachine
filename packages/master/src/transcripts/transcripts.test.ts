@@ -1,5 +1,5 @@
 // Transcript storage and ingestion (task 39): seq dedup/gaps, redaction, session_ref, file store gzip, route scopes.
-import { appendFileSync, existsSync, readdirSync, statSync, truncateSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -340,12 +340,41 @@ describe('FileTranscriptStore', () => {
         expect(s.read(id, 38, 10)).toEqual(all.slice(38));
         expect(s.read(id, 40, 10)).toEqual([]);
         expect(s.lastSeq(id)).toBe(40);
-        expect(parse).toHaveBeenCalledTimes(6);
+        // The new store looks at the last entry once: a glued line must not count (VM-3105).
+        expect(parse).toHaveBeenCalledTimes(s === store ? 6 : 7);
         store.finalize(id);
       }
     } finally {
       parse.mockRestore();
     }
+  });
+
+  it('skips half an entry with the replayed one glued to it, as masters before VM-2431 left it (VM-3105)', () => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ7';
+    const file = join(dir, `${id}.jsonl`);
+    const line = (seq: number) => `${JSON.stringify(entry(seq))}\n`;
+    const glued = (seq: number) => line(seq).slice(0, 30) + line(seq);
+    const seqs = (s: FileTranscriptStore, after: number, limit: number) => s.read(id, after, limit).map((e) => e.seq);
+    new FileTranscriptStore(dir); // creates the directory
+    writeFileSync(file, line(1) + glued(2) + line(3) + glued(4) + glued(5) + line(6) + glued(7));
+
+    const live = new FileTranscriptStore(dir);
+    expect(live.lastSeq(id)).toBe(6);
+    expect(seqs(new FileTranscriptStore(dir), 0, 100)).toEqual([1, 3, 6]);
+    // A page is filled past the glued lines: a short one would look like the end.
+    expect(seqs(new FileTranscriptStore(dir), 0, 2)).toEqual([1, 3]);
+    expect(seqs(new FileTranscriptStore(dir), 1, 2)).toEqual([3, 6]);
+    expect(seqs(live, 3, 1)).toEqual([6]);
+    expect(seqs(live, 6, 10)).toEqual([]);
+    live.append(id, [entry(7)]);
+    expect(seqs(live, 1, 100)).toEqual([3, 6, 7]);
+
+    live.finalize(id);
+    expect(seqs(live, 0, 100)).toEqual([1, 3, 6, 7]);
+    // Redaction of stored transcripts gets through and leaves the glued lines out.
+    expect(live.rewrite(id, (e) => (e.seq === 3 ? entry(3, [], 'redacted') : e))).toBe(true);
+    expect(live.read(id, 0, 100)).toEqual([entry(1), entry(3, [], 'redacted'), entry(6), entry(7)]);
   });
 
   it('compresses in the background; an entry that arrives meanwhile is kept (VM-3081)', async () => {

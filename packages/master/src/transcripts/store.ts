@@ -107,6 +107,12 @@ interface LineIndex {
   offsets: number[];
 }
 
+/** The line positions of a transcript and a reader of its bytes. */
+interface OpenTranscript {
+  index: LineIndex;
+  bytes: (start: number, end: number) => Buffer;
+}
+
 export class FileTranscriptStore implements TranscriptStore {
   /** Last seq per run, read from disk once (the most recently used {@link LAST_SEQ_KEPT} runs, VM-688). */
   private readonly last = new Map<string, number>();
@@ -136,7 +142,13 @@ export class FileTranscriptStore implements TranscriptStore {
   lastSeq(runId: string): number {
     const known = this.last.get(runId);
     if (known !== undefined) return known;
-    const seq = this.open(runId)?.index.seqs.at(-1) ?? 0;
+    const opened = this.open(runId);
+    let seq = 0;
+    if (opened) {
+      const { index } = opened;
+      // A last line that is no entry leaves the index; the one before it is next.
+      for (let n = index.seqs.length; n > 0 && seq === 0; n--) seq = readEntries(opened, n - 1, n)[0]?.seq ?? 0;
+    }
     boundedSet(this.last, runId, seq, LAST_SEQ_KEPT);
     return seq;
   }
@@ -174,19 +186,14 @@ export class FileTranscriptStore implements TranscriptStore {
   read(runId: string, afterSeq: number, limit: number): TranscriptEntry[] {
     const opened = this.open(runId);
     if (!opened) return [];
-    const { index, bytes } = opened;
+    const { index } = opened;
     const from = firstAfter(index.seqs, afterSeq);
-    const to = Math.min(from + Math.max(limit, 0), index.seqs.length);
-    if (from >= to) return [];
-    const start = index.offsets[from]!;
-    const text = bytes(start, index.offsets[to] ?? index.size);
+    const count = Math.max(limit, 0);
     const out: TranscriptEntry[] = [];
-    for (let i = from; i < to; i++) {
-      const end = (index.offsets[i + 1] ?? index.size) - start;
-      // A line that is no entry (a torn one between two entries) belongs to the entry before it: cut at the line break.
-      const line = text.subarray(index.offsets[i]! - start, end);
-      const eol = line.indexOf(NEWLINE);
-      out.push(JSON.parse(line.toString('utf8', 0, eol < 0 ? line.length : eol)) as TranscriptEntry);
+    // Lines that turn out to be no entry leave the index: the next ones fill the page.
+    while (out.length < count && from + out.length < index.seqs.length) {
+      const at = from + out.length;
+      for (const e of readEntries(opened, at, Math.min(from + count, index.seqs.length))) out.push(e);
     }
     return out;
   }
@@ -262,8 +269,8 @@ export class FileTranscriptStore implements TranscriptStore {
     return this.read(runId, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY);
   }
 
-  /** The line positions of a run's transcript and a reader of its bytes; undefined without a transcript. */
-  private open(runId: string): { index: LineIndex; bytes: (start: number, end: number) => Buffer } | undefined {
+  /** A run's transcript; undefined without one. */
+  private open(runId: string): OpenTranscript | undefined {
     const plain = this.plain(runId);
     const size = statSync(plain, { throwIfNoEntry: false })?.size;
     if (size === undefined) {
@@ -297,7 +304,38 @@ function scanLines(data: Buffer): LineIndex {
   return index;
 }
 
-/** The seq of the entry in a line, undefined when the line is not one. Whole lines start with it and are not parsed. */
+/**
+ * The entries at the positions `from` to `to` (exclusive) of the index. A line that does not parse is left out and
+ * dropped from the index: half an entry with the replayed one glued to it, as masters before VM-2431 left it after a
+ * crash, looks like an entry to {@link seqOf} (VM-3105).
+ */
+function readEntries({ index, bytes }: OpenTranscript, from: number, to: number): TranscriptEntry[] {
+  const { seqs, offsets } = index;
+  const start = offsets[from]!;
+  const text = bytes(start, offsets[to] ?? index.size);
+  const out: TranscriptEntry[] = [];
+  const torn = new Set<number>();
+  for (let i = from; i < to; i++) {
+    // A line that is no entry (a torn one between two entries) belongs to the entry before it: cut at the line break.
+    const line = text.subarray(offsets[i]! - start, (offsets[i + 1] ?? index.size) - start);
+    const eol = line.indexOf(NEWLINE);
+    try {
+      out.push(JSON.parse(line.toString('utf8', 0, eol < 0 ? line.length : eol)) as TranscriptEntry);
+    } catch {
+      torn.add(i);
+    }
+  }
+  if (torn.size > 0) {
+    index.seqs = seqs.filter((_, i) => !torn.has(i));
+    index.offsets = offsets.filter((_, i) => !torn.has(i));
+  }
+  return out;
+}
+
+/**
+ * The seq of the entry in a line, undefined when the line is not one. Whole lines start with it and are not parsed, so
+ * a damaged one can still pass (see {@link readEntries}).
+ */
 function seqOf(data: Buffer, start: number, end: number, whole: boolean): number | undefined {
   if (whole && data[end - 1] === CLOSING_BRACE) {
     const head = /^\{"seq":(\d+),/.exec(data.toString('latin1', start, Math.min(end, start + 32)));
