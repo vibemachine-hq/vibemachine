@@ -405,8 +405,9 @@ export class DbMaintenance {
     const refs = new Map<string, number>();
     const tables = sqlite.pragma('table_list') as { schema: string; name: string; type: string }[];
     for (const t of tables) {
-      // Not the search index (virtual and shadow tables): triggers keep it.
-      if (t.schema !== 'main' || t.type !== 'table' || t.name.startsWith('sqlite_')) continue;
+      // Not the search index (virtual and shadow tables, the rowid maps of VM-3103): triggers keep it.
+      if (t.schema !== 'main' || t.type !== 'table' || t.name.startsWith('sqlite_') || t.name.endsWith('_fts_ids'))
+        continue;
       const cols = (sqlite.pragma(`foreign_key_list(${quoteId(t.name)})`) as { from: string; on_delete: string }[])
         .filter((k) => k.on_delete === 'SET NULL')
         .map((k) => `count(${quoteId(k.from)})`);

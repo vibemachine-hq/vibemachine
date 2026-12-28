@@ -7506,3 +7506,11 @@ built-in server. The master now refuses such a name on the global layer and the 
 stored by an earlier master is rewritten to the default that was in use all along, at start and after config writes. A
 project's own `repo_host` role still takes any git integration, because pull requests, issues and CI go through it.
 Hosting new projects on Forgejo or Bitbucket is a feature of its own; the refusal says "yet".
+
+### 2026-12-28 — Search rows of tasks and inbox items have an integer key of their own (agent decision, VM-3103)
+
+`id` is an unindexed column of the FTS5 tables, so the triggers read the whole search table on every edit of a title,
+description or label. `tasks_fts_ids` and `inbox_fts_ids` (migration 0172) now map each id to the rowid of its search
+row; the triggers look it up there. The implicit rowid of `tasks` would need no extra table, but VACUUM may renumber it
+and every backup is a vacuumed copy. The migration fills both search tables anew. With 3100 tasks an edit of a
+description went from 3.9 to 0.4 ms. SQL maintenance does not count the two maps as data, like the index itself.
