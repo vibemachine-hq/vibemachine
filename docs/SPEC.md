@@ -9093,7 +9093,9 @@ Implemented in VM-819 (data migration `VM-819-integrations`, `packages/master/sr
 move the adapters, the legacy records stay what the platform runs on: the master **mirrors** them into the integration
 rows (at start and after writes through the old paths; a value is re-applied only when its legacy record changed) and
 integration writes on legacy-backed rows go **through** to the account / git provider; the global `repo_host` role set
-by the owner goes back to the default provider. Settings v2 moved the notification channels' settings (VM-1693) and the
+by the owner goes back to the default provider. Clearing that role (or reverting to a config version without it) sets the
+default this master started with (`VIBEM_GIT_PROVIDER`, normally `builtin`) and the role names it again; no git server
+(`none`) is chosen only on the git providers themselves or in setup, and stays (VM-3100). Settings v2 moved the notification channels' settings (VM-1693) and the
 registry setting (VM-1695) onto their rows: data migrations `VM-1693-notify-channels` and `VM-1695-registry` read the raw
 stored layers once, put the values on the rows (and the registry role on each layer that set `registry.*`), detach the
 mirrored rows (`migrated_from` cleared: the mirror derives no such rows any more) and the config sweep then drops the

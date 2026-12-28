@@ -193,6 +193,20 @@ interface PlannedRepo extends ResolvedRepoCreate {
 export class ProjectService {
   constructor(private readonly opts: ProjectServiceOptions) {}
 
+  /** The git provider a new project gets: the named one or the default. */
+  private newProvider(name?: string): { name: string; git: GitProvider } {
+    return this.opts.gitFor?.forNewProject(name) ?? { name: name ?? this.opts.git.name, git: this.opts.git };
+  }
+
+  /** The provider of a project created with files (`fill`): 409 when it hosts no repos. The import's dry run asks too. */
+  fillProvider(name?: string): { name: string; git: GitProvider } {
+    const provider = this.newProvider(name);
+    if (!provider.git.capabilities.repos) {
+      throw HttpError.conflict(`the git provider ${provider.name} hosts no repos: there is nowhere to put the files`);
+    }
+    return provider;
+  }
+
   async create(
     input: ProjectCreateInput,
     actor: string,
@@ -230,13 +244,7 @@ export class ProjectService {
     }
     const trusted = trustedRepoActor(actor, opts.trusted);
     // The provider is chosen (and validated) before anything is reserved.
-    const provider = this.opts.gitFor?.forNewProject(input.git_provider) ?? {
-      name: input.git_provider ?? this.opts.git.name,
-      git: this.opts.git,
-    };
-    if (opts.fill && !provider.git.capabilities.repos) {
-      throw HttpError.conflict(`the git provider ${provider.name} hosts no repos: there is nowhere to put the files`);
-    }
+    const provider = opts.fill ? this.fillProvider(input.git_provider) : this.newProvider(input.git_provider);
     for (const r of planned) {
       await refuseProviderRemote(r.remote, actor, provider.git, trusted);
       // Provider refs become the provider's clone URL before anything is saved (task VM-48).

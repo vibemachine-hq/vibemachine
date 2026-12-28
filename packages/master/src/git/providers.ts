@@ -132,9 +132,14 @@ export class GitProviderService implements ProjectGit {
         this.repos.update(kind, { ...fromEnv, env: true });
       }
     }
-    const active = this.repos.get(env.gitProvider) ? env.gitProvider : 'none';
+    const active = this.initialName();
     if (!this.repos.list().some((r) => r.is_default)) this.repos.setDefault(active);
     this.repos.pinUnassignedProjects(active);
+  }
+
+  /** The default of a fresh install (`VIBEM_GIT_PROVIDER`), also what an unset global `repo_host` role means (VM-3100). */
+  initialName(): string {
+    return this.repos.get(this.deps.env.gitProvider) ? this.deps.env.gitProvider : 'none';
   }
 
   /** The provider instance of a row name; unknown or unavailable names → undefined. */
