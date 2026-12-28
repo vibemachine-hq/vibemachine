@@ -3,29 +3,36 @@
  * router so tests render it inside a `MemoryRouter` / `StaticRouter`.
  */
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { AuthGate, ME_KEY } from './auth/AuthGate.js';
 import { EventsProvider } from './lib/events.js';
 import { ApiError } from './lib/api.js';
 import { useNow } from './lib/pageClock.js';
-import { ControllerPage, MorePage, NotFoundPage, SettingsPage } from './pages/Pages.js';
-import { ActivityHub, ActivityRedirect } from './pages/ActivityHub.js';
-import { DashboardPage } from './pages/DashboardPage.js';
-import { InboxPage } from './pages/InboxPage.js';
-import { NeedsMePage } from './pages/NeedsMePage.js';
-import { IntegrationsPage } from './pages/integrations/IntegrationsPage.js';
-import { GlobalPipelinesTitle, PipelinesPage } from './pages/pipelines/PipelinesPage.js';
-import { NodesPage } from './pages/NodesPage.js';
+import { MorePage, NotFoundPage } from './pages/Pages.js';
 import { ProjectPage } from './pages/ProjectPage.js';
-import { ProjectsPage } from './pages/ProjectsPage.js';
-import { SearchPage } from './pages/SearchPage.js';
-import { SharePage } from './pages/SharePage.js';
-import { UsagePage } from './pages/UsagePage.js';
-import { GlossaryPage } from './ui/Glossary.js';
 import { Shell } from './shell/Shell.js';
 import { ModelCatalogProvider } from './ui/ModelCatalogProvider.js';
 import { ErrorBoundary } from './ui/ErrorBoundary.js';
 import { useBackTracking } from './ui/backClose.js';
+import { lazyPage, usePagePreload } from './ui/lazyPage.js';
+
+const ActivityHub = lazyPage(() => import('./pages/ActivityHub.js').then((m) => m.ActivityHub));
+const ActivityRedirect = lazyPage(() => import('./pages/ActivityHub.js').then((m) => m.ActivityRedirect));
+const ControllerPage = lazyPage(() => import('./pages/ControllerPage.js').then((m) => m.ControllerPage));
+const GlobalPipelines = lazyPage(() => import('./pages/pipelines/PipelinesPage.js').then((m) => m.GlobalPipelines));
+const GlossaryPage = lazyPage(() => import('./ui/Glossary.js').then((m) => m.GlossaryPage));
+const DashboardPage = lazyPage(() => import('./pages/DashboardPage.js').then((m) => m.DashboardPage));
+const InboxPage = lazyPage(() => import('./pages/InboxPage.js').then((m) => m.InboxPage));
+const NeedsMePage = lazyPage(() => import('./pages/NeedsMePage.js').then((m) => m.NeedsMePage));
+const ProjectsPage = lazyPage(() => import('./pages/ProjectsPage.js').then((m) => m.ProjectsPage));
+const SearchPage = lazyPage(() => import('./pages/SearchPage.js').then((m) => m.SearchPage));
+const SharePage = lazyPage(() => import('./pages/SharePage.js').then((m) => m.SharePage));
+const IntegrationsPage = lazyPage(() =>
+  import('./pages/integrations/IntegrationsPage.js').then((m) => m.IntegrationsPage),
+);
+const NodesPage = lazyPage(() => import('./pages/NodesPage.js').then((m) => m.NodesPage));
+const SettingsPage = lazyPage(() => import('./pages/settings/GlobalSettings.js').then((m) => m.GlobalSettings));
+const UsagePage = lazyPage(() => import('./pages/UsagePage.js').then((m) => m.UsagePage));
 
 /**
  * A 401 on any read or write means the session may have ended (signed out elsewhere, a password change; VM-2089): ask
@@ -57,6 +64,7 @@ export function makeQueryClient(): QueryClient {
 
 export function AppRoutes() {
   useBackTracking();
+  usePagePreload();
   // Renders the shell and the page again as time passes, so "7 min ago" and "2 h left" stay right on a page left open
   // (VM-2704). A component put behind `memo()` needs a clock of its own; a query key must not hold the bare time.
   useNow(30_000);
@@ -91,17 +99,6 @@ export function AppRoutes() {
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </Shell>
-  );
-}
-
-/** The global Pipelines page (VM-990): every pipeline; the global ones are edited here. */
-function GlobalPipelines() {
-  const { '*': sub = '' } = useParams();
-  return (
-    <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
-      <GlobalPipelinesTitle sub={sub} />
-      <PipelinesPage project={null} sub={sub} />
-    </div>
   );
 }
 

@@ -1354,7 +1354,14 @@ test('workshop: automations and schedules', async ({ page }, info) => {
       await check(page, w, info, `import-folder-${width}`);
       const slug = `imported-folder-${width}`;
       await dialog.getByLabel('Name').fill(`Imported folder ${width}`);
-      await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+      // VM-3092: a failure names its cause: no request (the click was lost), no answer, a refusal, or no navigation.
+      const isImport = (url: string) => url.includes('/projects/import-folder?') && !url.includes('dry_run=');
+      const [, answer] = await Promise.all([
+        page.waitForRequest((r) => isImport(r.url())),
+        page.waitForResponse((r) => isImport(r.url())),
+        dialog.getByRole('button', { name: 'Import', exact: true }).click(),
+      ]);
+      if (!answer.ok()) throw new Error(`the import answered ${answer.status()}: ${await answer.text()}`);
       await expect(page).toHaveURL(new RegExp(`/projects/${slug}`));
       await settle(page);
       await expect(page.getByText(`Imported folder ${width}`).first()).toBeVisible();

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { RunPeaks } from './run-peaks.js';
 import { parseProcSnapshot, RunMonitor, type MonitorEngine } from './run-monitor.js';
+import { commandRuns } from './runs.js';
+import { claudeShellScript } from '../test/claude-shell.js';
 
 const RUN = '01KAVJ5Y3M8Q2S7T4W6X9Z0B1C';
 const stat = (pid: number, comm: string, ppid: number, utime: number, stime: number, start: number) =>
@@ -94,6 +96,16 @@ describe('run monitor (task 183)', () => {
       { port: 9001, address: '127.0.0.1', inode: '9001' },
       { port: 5173, address: '::', inode: '7002' },
     ]);
+  });
+
+  it('shows a cut command line but keeps the whole one to find a job in (VM-3090)', async () => {
+    const cmd = `/bin/bash -c ${claudeShellScript('scripts/gate.sh --all')}`;
+    const text = procText(500).replace('node /usr/bin/npm test', () => cmd);
+    const m = new RunMonitor(fakeEngine([text, text]));
+    expect((await m.snapshot(RUN)).processes.find((p) => p.pid === 30)?.cmd).toBe(cmd.slice(0, 1000));
+    const full = (await m.processes(RUN))?.find((p) => p.pid === 30)?.cmd;
+    expect(full).toBe(cmd);
+    expect(commandRuns(full!, 'scripts/gate.sh --all')).toBe(true);
   });
 
   it('snapshots processes with CPU deltas, background leftovers, ports with pids, children and stats', async () => {

@@ -161,6 +161,19 @@ describe('docker prune (task 247)', () => {
     ]);
   });
 
+  it('an image stays while an unmanaged container uses it, however Docker names it (VM-3088)', () => {
+    const using = (image: string): NodeInventory => ({
+      ...inv,
+      containers: [{ ...inv.containers[0]!, image, state: 'created', ...own(null, null, false) }],
+      images: inv.images.map((i) => ({ ...i, containers: i.id === 'sha256:k0' ? 1 : 0 })),
+    });
+    for (const name of ['vibem-project-shop:k0', 'vibem-project-shop', 'k0']) {
+      const plan = planPrune(using(name), params({}), new Set()).map((i) => i.target);
+      expect(plan).toContain('sha256:k1');
+      expect(plan).not.toContain('sha256:k0');
+    }
+  });
+
   describe('runner', () => {
     const dbs: ReturnType<typeof memoryDb>[] = [];
     afterEach(() => dbs.splice(0).forEach((d) => d.close()));
@@ -182,12 +195,13 @@ describe('docker prune (task 247)', () => {
       };
       const run = pruneRunner(nodes, actions, db.repos);
       const logs: string[] = [];
+      let message = '';
       const ctx = (p: PruneParams) => ({
         job: { created_by: 'owner' } as Job,
         params: p as never,
         attempt: 1,
         signal: new AbortController().signal,
-        progress: () => undefined,
+        progress: (_p: number, m?: string) => void (message = m ?? ''),
         log: (l: string) => logs.push(l),
       });
       const preview = (await run(ctx(params()))) as { would_remove: unknown[] };
@@ -208,6 +222,8 @@ describe('docker prune (task 247)', () => {
         'vibem-project-shop:k0',
       ]);
       expect(applied.failed).toEqual([expect.objectContaining({ name: 'dd', error: 'conflict: image is in use' })]);
+      expect(message).toBe('removed 5, 1 failed');
+      expect(logs.at(-1)).toBe('1 of 6 objects could not be removed');
     });
   });
 });

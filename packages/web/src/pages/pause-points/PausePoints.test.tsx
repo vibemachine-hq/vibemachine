@@ -1,5 +1,6 @@
 // Pause points in the UI (task VM-175): matching a drawer's task/milestone to a pending point, "Pause after this" or
 // the set point with Remove, and the pending list under the project header.
+import { boardData, boardKey } from '../board/boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PausePoint, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
@@ -8,8 +9,6 @@ import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { ApiError } from '../../lib/api.js';
 import { renderBothModes } from '../../ui/renderModes.js';
-import { boardKey } from '../board/model.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import {
   allowable,
   AllowPicker,
@@ -23,6 +22,7 @@ import {
   PendingPausePoints,
   pointFor,
 } from './PausePoints.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const P = '01M8PROJ000000000000000001';
 const T1 = '01M8TASK000000000000000001';
@@ -157,7 +157,7 @@ describe('what may still run (VM-2846)', () => {
   it('the picker lists the chosen tasks with Remove, and says when there is nothing to add', () => {
     const picker = (list: Task[], value: string[]) => {
       const qc = new QueryClient();
-      qc.setQueryData(boardKey(P), list);
+      qc.setQueryData(boardKey(P), boardData(list));
       return renderToString(
         <QueryClientProvider client={qc}>
           <AllowPicker projectId={P} target={target} value={value} onChange={() => {}} />
@@ -175,7 +175,7 @@ describe('what may still run (VM-2846)', () => {
     const html = renderBothModes(<PendingPausePoints projectId={P} />, {
       seed: (qc) => {
         qc.setQueryData(pausePointsKey(P), [point({ focus: true, allow: [T2] })]);
-        qc.setQueryData(boardKey(P), tasks);
+        qc.setQueryData(boardKey(P), boardData(tasks));
       },
     });
     expect(html.expert).toContain('may still run: VM-2');

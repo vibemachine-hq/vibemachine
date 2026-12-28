@@ -40,7 +40,7 @@ import { EntityLink } from '../ui/EntityLink.js';
 import { holdInView } from '../ui/scroll.js';
 import { ApiError, api, conflictVersion, errorMessage } from '../lib/api.js';
 import { AccountColorField, AccountLabel, accountColor } from '../ui/accountColors.js';
-import { clock, tokens } from '../ui/format.js';
+import { tokens } from '../ui/format.js';
 import {
   Card,
   CardHeader,
@@ -68,23 +68,18 @@ import {
   unservedText,
   UseForField,
 } from './AccountModes.js';
-import { NOT_ALLOWED } from './settings/CheckAction.js';
 import { useMe } from '../auth/AuthGate.js';
 import { RowMenu, type RowMenuItem } from './automations/AutomationRow.js';
 import { SecretName } from '../ui/SecretName.js';
 import { ExpertOnly, OnDemand, PLAIN_ON_LIMIT, useKitMode } from '../ui/simple.js';
 import { Button, Dialog, Segmented, Toggle } from './controls.js';
-import { startOfToday } from './DashboardPage.js';
 import { ageLabel, limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
-import { useNodeList } from './NodesPage.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { useSharedMutation } from '../ui/sharedMutation.js';
-
-export const ACCOUNTS_KEYS = {
-  list: ['accounts', 'list'] as const,
-  /** The global config document (overrides + effective), for the on-limit policy. */
-  config: ['config', 'global-doc'] as const,
-};
+import { ACCOUNTS_KEYS, capacityLabel, resetLabel } from './accountModel.js';
+import { useNodeList } from './nodeModel.js';
+import { startOfToday } from '../lib/startOfToday.js';
+import { NOT_ALLOWED } from '../ui/notAllowed.js';
 
 export const ON_LIMIT = ['wait', 'fallback', 'ask'] as const;
 export type OnLimit = (typeof ON_LIMIT)[number];
@@ -124,11 +119,6 @@ export const PLAN_CHOICES: Record<Account['provider'], string[]> = {
 export function accountKindLabel(a: Pick<Account, 'provider' | 'kind' | 'plan'>): string {
   if (a.kind === 'api_key') return `${a.provider} · API key`;
   return `${a.provider} · ${a.plan ? planLabel(a.plan) : 'subscription'}`;
-}
-
-export function capacityLabel(usd: number): string {
-  if (usd >= 1000) return `$${(usd / 1000).toFixed(1)}k`;
-  return usd >= 10 ? `$${Math.round(usd)}` : `$${usd.toFixed(2)}`;
 }
 
 /** Pool order (SPEC §9, VM-1728): priority (lower first), then name — the order the master lists them in. */
@@ -177,16 +167,6 @@ export function moveName(names: string[], name: string, dir: -1 | 1): string[] {
   const out = [...names];
   [out[i], out[j]] = [out[j]!, out[i]!];
   return out;
-}
-
-/** `14:05` today, else `Mon 14:05`. */
-export function resetLabel(iso: string | null, now = Date.now()): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  const time = clock(iso);
-  return d.toDateString() === new Date(now).toDateString()
-    ? time
-    : `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`;
 }
 
 /**

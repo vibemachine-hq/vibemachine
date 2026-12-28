@@ -20,9 +20,10 @@ import { NotificationsLine, notificationTableKeys } from './NotificationsSetting
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill, LoadError } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
-import { ACCOUNTS_KEYS, poolOrder, priorityRanks, rankTitle, stateTone } from '../AccountsPage.js';
+import { poolOrder, priorityRanks, rankTitle, stateTone } from '../AccountsPage.js';
 import { AccountLabel } from '../../ui/accountColors.js';
 import { INPUT } from '../../ui/fields.js';
+import { ACCOUNTS_KEYS } from '../accountModel.js';
 
 const field = INPUT;
 

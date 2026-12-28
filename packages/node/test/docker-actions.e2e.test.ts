@@ -122,6 +122,7 @@ async function setup(opts: { proto?: number; gitMerge?: (m: NodeGitMergeMessage)
       container('dddd4444', 'someones-postgres', {}),
     ],
     images: [
+      { ...stackImage('sha256:77770000', 'two:a', alpha.id, run2.id), tags: ['two:a', 'reg/two:a'] },
       {
         id: 'sha256:eeee5555',
         tags: ['vibem-project-alpha:v1'],
@@ -315,6 +316,18 @@ describe('docker actions over the node channel (task 233)', () => {
     expect(await rm('stack:run1', run)).toBe(403);
   });
 
+  it('one tag of an image with several is refused without force; its id takes the image (VM-3076)', async () => {
+    const t = await setup();
+    const rm = (what: string, q = '') => t.call('DELETE', `/nodes/pi/images/${encodeURIComponent(what)}${q}`);
+    const n = t.seen.length;
+    const refused = await rm('two:a');
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain('has 2 tags (two:a, reg/two:a)');
+    expect(t.seen).toHaveLength(n);
+    expect((await rm('sha256:77770000')).status).toBe(200);
+    expect((await rm('two:a', '?force=true')).status).toBe(200);
+  });
+
   it('maps node errors and refuses offline or outdated nodes', async () => {
     const t = await setup();
     t.outcome.next = {
@@ -383,9 +396,12 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 49 adds streamed attachments (VM-2106, its N-1 handling is in attachment-stream.test.ts); protocol 48
-    // (git.merge.sha, VM-1995) is N-1 now, so a pinned merge reaches it (this fake node answers 502).
-    expect(PROTOCOL_VERSION - 1).toBe(48);
+    // Protocol 50 adds Docker leftovers (VM-3077): an N-1 node is never asked, as it would not know the message. A pinned
+    // merge (48, git.merge.sha, VM-1995) reaches it (this fake node answers 502).
+    expect(PROTOCOL_VERSION - 1).toBe(49);
+    await expect(
+      t.app.nodes!.dockerLeftovers(t.nodeId, { dry_run: false, kinds: ['images'] }, 'owner'),
+    ).rejects.toMatchObject({ statusCode: 409, details: { reason: 'node_outdated' } });
     await expect(t.app.nodes!.gitMerge(t.nodeId, { ...mergeInput, sha: 'a'.repeat(40) })).rejects.toMatchObject({
       statusCode: 502,
     });

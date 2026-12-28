@@ -13,6 +13,8 @@ import {
   INTEGRATION_SOURCES,
   Integration,
   IntegrationCreate,
+  CiArtifactParams,
+  CiArtifactQuery,
   IntegrationOp,
   IntegrationOpCall,
   IntegrationOpParams,
@@ -271,6 +273,8 @@ import {
   Node,
   NodeDiskGcRequest,
   NodeDiskGcResult,
+  NodeDockerLeftoversRequest,
+  NodeDockerLeftoversResult,
   NodeEnvInput,
   NodeMountInput,
   NodePatch,
@@ -442,7 +446,12 @@ import {
   TaskPreGateAnswer,
   TaskReviewBody,
   TaskReviewAnswer,
+  TaskBoard,
+  TaskBoardQuery,
   TaskBulkRequest,
+  TaskLinked,
+  TaskSearchQuery,
+  TaskSearchResult,
   TaskLookupQuery,
   TaskLookupResult,
   TaskBulkResult,
@@ -1499,6 +1508,19 @@ const coreRoutes = defineRoutes({
     body: IntegrationOpCall,
     response: IntegrationOpResult,
   },
+  getCiArtifactZip: {
+    method: 'GET',
+    path: '/integrations/:ref/ci-runs/:run/artifacts/:artifact/zip',
+    summary:
+      'The zip of a CI artifact the op ci.artifacts lists for the run, streamed through the master (no provider token ' +
+      'or address reaches the caller): scope, right (integrations.ops_read), rate limit and audit are those of the op. ' +
+      'The content comes from outside: unpack it as untrusted data',
+    tags: ['integrations'],
+    scopes: [O, C, R],
+    params: CiArtifactParams,
+    query: CiArtifactQuery,
+    response: z.string().describe('binary content'),
+  },
   integrationMcp: {
     method: 'POST',
     path: '/integrations/:ref/mcp',
@@ -1535,6 +1557,39 @@ const coreRoutes = defineRoutes({
     params: ProjectParams,
     query: TaskListQuery,
     response: listOf(Task),
+  },
+  getTaskBoard: {
+    method: 'GET',
+    path: '/projects/:id/task-board',
+    summary:
+      'The tasks as the board loads them, without long texts: open ones and the newest closed ones (`closed=all`: ' +
+      'every one), with the counts over all tasks; with `since` (the `as_of` of the last answer) only what changed',
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: TaskBoardQuery,
+    response: TaskBoard,
+  },
+  searchTasks: {
+    method: 'GET',
+    path: '/projects/:id/task-search',
+    summary: 'Ids of the tasks with a text in their key, title or description, closed ones too (any letter case)',
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: TaskSearchQuery,
+    response: TaskSearchResult,
+  },
+  getLinkedTasks: {
+    method: 'GET',
+    path: '/tasks/:id/linked',
+    summary:
+      'The tasks of the same project linked to a task, without long texts: dependencies and dependents, parent and ' +
+      'subtasks, the task it answers and those filed for it, duplicates, the holder of its pre-merge gate',
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: TaskParams,
+    response: TaskLinked,
   },
   getTaskCosts: {
     method: 'GET',
@@ -4864,6 +4919,19 @@ const nodeRoutes = defineRoutes({
     params: NodeParams,
     body: NodeDiskGcRequest,
     response: NodeDiskGcResult,
+  },
+  nodeDockerLeftovers: {
+    method: 'POST',
+    path: '/nodes/:id/docker-leftovers',
+    summary:
+      'Docker leftovers of the node without a VibeMachine label (exited build containers, images without a name, build ' +
+      'cache, anonymous volumes) with sizes; dry_run false removes the chosen kinds',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run === false,
+    params: NodeParams,
+    body: NodeDockerLeftoversRequest,
+    response: NodeDockerLeftoversResult,
   },
   getNodeTools: {
     method: 'GET',

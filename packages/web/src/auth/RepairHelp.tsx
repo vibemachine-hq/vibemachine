@@ -6,7 +6,7 @@
  */
 import { ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { CommandBlock } from '../pages/provisions/AddNodeDialog.js';
+import { CommandBlock } from '../ui/CommandBlock.js';
 
 export const REPAIR = {
   resetPassword: {

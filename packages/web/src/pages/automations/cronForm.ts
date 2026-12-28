@@ -1,5 +1,4 @@
-/** "Every day / weekday / week / month at" for a schedule's cron expression (VM-2768); anything else stays cron. */
-import { cronWeekdayNumbers } from '../../ui/SettingField.js';
+import { cronWeekdayNumbers } from '../../ui/cronText.js'; /** "Every day / weekday / week / month at" for a schedule's cron expression (VM-2768); anything else stays cron. */
 
 export const EVERY = ['day', 'weekday', 'week', 'month'] as const;
 export type Every = (typeof EVERY)[number];

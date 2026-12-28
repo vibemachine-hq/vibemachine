@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { renderBothModes, renderInMode } from '../../ui/renderModes.js';
 import { DeleteUnusedDialog, deletedText, UNUSED_SECRETS_KEY, UnusedSecretsButton } from './UnusedSecrets.js';
-import { Secrets, SECRETS_KEY } from './VaultSettings.js';
+import { Secrets } from './VaultSettings.js';
+import { SECRETS_KEY } from './queryKeys.js';
 
 const show = (names: string[], scope = 'owner') =>
   renderInMode(<UnusedSecretsButton />, 'expert', {

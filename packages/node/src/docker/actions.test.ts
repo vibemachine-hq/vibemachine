@@ -14,6 +14,9 @@ function fakeEngine() {
     'GET /containers/web/json': { Id: 'c1', Config: { Labels: managed, Tty: false } },
     'GET /containers/tty/json': { Id: 'c3', Config: { Labels: managed, Tty: true } },
     'GET /containers/pg/json': { Id: 'c2', Config: { Labels: {} } },
+    // Made by hand from a run's image: Docker copied the labels (VM-3088).
+    'GET /containers/by-hand/json': { Id: 'c4', Image: 'sha256:built', Config: { Labels: managed } },
+    'GET /images/sha256%3Abuilt/json': { Config: { Labels: managed } },
     'GET /images/vibem-project-p%3Av1/json': { Config: { Labels: managed } },
     'GET /volumes/vibem-cache-p': { Labels: managed },
   };
@@ -80,13 +83,67 @@ describe('node docker actions (task 233)', () => {
     const { engine, calls } = fakeEngine();
     const run = dockerActions(engine);
     expect(await run(msg({ target: 'pg' }))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
-    expect(calls.some(([m]) => m === 'POST')).toBe(false);
+    for (const action of ['container.stop', 'container.rm'] as const) {
+      expect(await run(msg({ action, target: 'by-hand' }))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    }
+    expect(calls.some(([m]) => m !== 'GET')).toBe(false);
     expect(await run(msg({ target: 'pg', allow_unmanaged: true }))).toEqual({ ok: true, result: {} });
     expect(await run(msg({ target: 'nope' }))).toMatchObject({ ok: false, error: { code: 'not_found' } });
     // Without the engine request line (task 250).
     expect(await run(msg({ action: 'container.rm' }))).toEqual({
       ok: false,
       error: { code: 'conflict', message: 'cannot remove container "c1": container is running' },
+    });
+  });
+
+  describe('an image with several names (VM-3076)', () => {
+    const ID = 'sha256:0643ed455b7c';
+    const TAGS = ['10.0.1.5:3200/vibemachine/shop-run:bbe1', 'vibem-project-shop:bbe1'];
+    const DIGEST = '10.0.1.5:3200/vibemachine/shop-run@sha256:99';
+    /** Docker's rules: by id only with one name, a repository's digest goes with its last tag, the last name is it. */
+    const daemon = (containers: unknown[] = []) => {
+      let tags = [...TAGS];
+      const deleted: string[] = [];
+      const json = async (method: string, path: string) => {
+        if (path.startsWith('/containers/json')) return containers;
+        const ref = decodeURIComponent(/^\/images\/([^/?]+)/.exec(path)![1]!);
+        if (method === 'GET') {
+          const Labels = managedLabels({ kind: 'run', createdBy: 'system', project: 'P' });
+          return { Id: ID, RepoTags: tags, RepoDigests: [DIGEST], Config: { Labels } };
+        }
+        deleted.push(ref);
+        if (path.includes('force=true')) tags = [];
+        else if (ref === ID) throw new DockerApiError(409, `DELETE /images/x: conflict: (must be forced)`);
+        else if (!tags.includes(ref)) throw new DockerApiError(404, 'No such image');
+        tags = tags.filter((t) => t !== ref);
+        return undefined;
+      };
+      return { run: dockerActions({ json, logs: async () => '' } as ActionEngine), deleted, left: () => tags };
+    };
+
+    it('by id every name goes, without force', async () => {
+      const d = daemon();
+      expect(await d.run(msg({ action: 'image.rm', target: ID }))).toEqual({ ok: true, result: {} });
+      expect(d.deleted).toEqual([...TAGS, DIGEST]);
+      expect(d.left()).toEqual([]);
+    });
+
+    it('keeps every name while a container uses it', async () => {
+      const d = daemon([{ Id: 'c9', Names: ['/vibem-run-9'], ImageID: ID }]);
+      expect(await d.run(msg({ action: 'image.rm', target: ID }))).toEqual({
+        ok: false,
+        error: { code: 'conflict', message: 'image is used by container vibem-run-9' },
+      });
+      expect(d.deleted).toEqual([]);
+    });
+
+    it('a name removes only that name; force goes by id at once', async () => {
+      const named = daemon();
+      await named.run(msg({ action: 'image.rm', target: TAGS[1]! }));
+      expect(named.left()).toEqual([TAGS[0]]);
+      const forced = daemon();
+      await forced.run(msg({ action: 'image.rm', target: ID, force: true }));
+      expect(forced.deleted).toEqual([ID]);
     });
   });
 

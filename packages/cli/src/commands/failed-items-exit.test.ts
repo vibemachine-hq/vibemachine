@@ -148,6 +148,25 @@ const siblings: [string[], [RegExp, unknown][], string][] = [
     'error: image is in use',
   ],
   [
+    ['node', 'gc', 'board', '--apply', '--leftovers', 'images,build-cache'],
+    [
+      [
+        /^POST \/nodes\/board\/docker-leftovers$/,
+        {
+          node_id: NODE,
+          node_name: 'board',
+          dry_run: false,
+          min_age_hours: 24,
+          before_mb: 900,
+          after_mb: 800,
+          groups: [{ kind: 'images', count: 1, size_mb: 5, recent: 2, blocked: null, items: [] }],
+          removed: [{ kind: 'images', count: 3, freed_mb: 100, failed: 1, error: 'image is in use' }],
+        },
+      ],
+    ],
+    '1 failed: image is in use',
+  ],
+  [
     ['probe', 'rm', 'deck', '--undo'],
     [
       [/^GET \/probes$/, { items: [{ id: NODE, name: 'deck' }], next_cursor: null }],

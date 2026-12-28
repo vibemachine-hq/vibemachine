@@ -7,7 +7,7 @@ import type { Job, NodeToolChange } from '@vibem/shared';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
 import { useCatalogText } from '../../ui/simple.js';
-import { jobKey } from '../JobsPage.js';
+import { jobKey } from '../jobKey.js';
 
 export type ActionResult = { text: string } | { what: string; jobs: readonly string[] };
 

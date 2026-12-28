@@ -14,6 +14,8 @@ export interface MilestoneServiceOptions {
   now?: () => number;
 }
 
+const noTasks = (): MilestoneView['progress'] => ({ total: 0, done: 0, cancelled: 0, open: 0 });
+
 export class MilestoneService {
   private readonly now: () => number;
 
@@ -31,11 +33,20 @@ export class MilestoneService {
       : this.opts.db.transaction(fn);
   }
 
+  /** Progress by milestone id, counted by the database: a list of milestones reads no task (VM-3078). */
+  private progress(projectId: string, id?: string): Map<string, MilestoneView['progress']> {
+    const out = new Map<string, MilestoneView['progress']>();
+    for (const { milestone_id, status, n } of this.repos.tasks.milestoneCounts(projectId, id)) {
+      const p = out.get(milestone_id) ?? noTasks();
+      p.total += n;
+      p[status === 'done' || status === 'cancelled' ? status : 'open'] += n;
+      out.set(milestone_id, p);
+    }
+    return out;
+  }
+
   private counts(m: Milestone): MilestoneView['progress'] {
-    const tasks = this.repos.tasks.list(m.project_id, { milestone_id: m.id });
-    const done = tasks.filter((t) => t.status === 'done').length;
-    const cancelled = tasks.filter((t) => t.status === 'cancelled').length;
-    return { total: tasks.length, done, cancelled, open: tasks.length - done - cancelled };
+    return this.progress(m.project_id, m.id).get(m.id) ?? noTasks();
   }
 
   view(m: Milestone): MilestoneView {
@@ -43,7 +54,8 @@ export class MilestoneService {
   }
 
   list(project: Project): MilestoneView[] {
-    return this.repos.milestones.list(project.id).map((m) => this.view(m));
+    const progress = this.progress(project.id);
+    return this.repos.milestones.list(project.id).map((m) => ({ ...m, progress: progress.get(m.id) ?? noTasks() }));
   }
 
   /** By key (`M1`, case-insensitive) or ULID within the project. */

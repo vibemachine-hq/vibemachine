@@ -11,16 +11,21 @@ import { Link, useNavigate } from 'react-router';
 import { api, isNotFound } from '../../lib/api.js';
 import { EmptyState, QueryRefreshError, StatusPill, QueryLoadError } from '../../ui/kit.js';
 import { Skeleton } from '../../ui/Skeleton.js';
-import { useBoardTasks, useMilestones } from './BoardPage.js';
+import { useMilestones } from './BoardPage.js';
+import { newestTask, wholeTask } from './boardData.js';
+import { useBoardTasks } from './useBoard.js';
 import { LaneContext, laneIndex, useLanes } from './Lanes.js';
 import { taskKey } from './model.js';
-import { DrawerBody, taskPageHref } from './TaskDrawer.js';
+import { DrawerBody, TaskQuestions } from './TaskDrawer.js';
 import { TaskFormDialog } from './TaskForm.js';
 import { inOtherProject, OwnProjectRedirect } from '../OwnProject.js';
+import { taskPageHref } from './taskRuns.js';
 
 export function TaskPage({ project, taskRef }: { project: Project; taskRef: string }) {
   const navigate = useNavigate();
-  const tasks = useBoardTasks(project.id);
+  const [editing, setEditing] = useState<Task | null>(null);
+  // The form's pickers offer every task.
+  const tasks = useBoardTasks(project.id, { older: editing !== null });
   const milestones = useMilestones(project.id);
   const lanes = useLanes(project.id);
   const all = tasks.data ?? [];
@@ -28,11 +33,10 @@ export function TaskPage({ project, taskRef }: { project: Project; taskRef: stri
   const q = useQuery({
     queryKey: taskKey(taskRef),
     queryFn: () => api.ops.getTask({ params: { id: taskRef } }) as Promise<Task>,
-    placeholderData: listed,
+    placeholderData: wholeTask(listed),
   });
-  const task = q.data && listed && listed.version > q.data.version ? listed : (q.data ?? listed);
+  const task = newestTask(q.data, listed);
   const ms = [...(milestones.data ?? [])].sort((a, b) => a.order - b.order);
-  const [editing, setEditing] = useState<Task | null>(null);
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
   // A task of another project (a stale or hand-edited link) opens under its own project (VM-2092).
   if (inOtherProject(project, q.data)) {
@@ -69,14 +73,15 @@ export function TaskPage({ project, taskRef }: { project: Project; taskRef: stri
         </header>
         <QueryRefreshError what="this task" q={q} />
         {task ? (
-          <DrawerBody
-            task={task}
-            project={project}
-            all={all}
-            milestones={ms}
-            onOpen={(key) => void navigate(taskPageHref(project, key))}
-            onClose={() => void navigate(board)}
-          />
+          <TaskQuestions task={task} project={project} onDeleted={() => void navigate(board)}>
+            <DrawerBody
+              task={task}
+              project={project}
+              all={all}
+              milestones={ms}
+              onOpen={(key) => void navigate(taskPageHref(project, key))}
+            />
+          </TaskQuestions>
         ) : q.error ? (
           <div className="p-4">
             <EmptyState title={isNotFound(q.error) ? 'Task not found' : 'Task not loaded'}>

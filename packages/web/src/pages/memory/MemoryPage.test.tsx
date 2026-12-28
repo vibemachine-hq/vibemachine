@@ -3,10 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Memory, Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { memoryListKey, parseMemoryFilter, projectStateKey } from './model.js';
 import { entryKey, exportBlocked, SimilarDecisions, StateEditor, supersededKey, tagText } from './MemoryPage.js';
+import { preloadPages } from '../../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();

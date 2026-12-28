@@ -2,11 +2,12 @@
 import { MutationObserver, QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeAll } from 'vitest';
 import { NODE_RUN_MODES, RUN_MODES } from '@vibem/shared';
 import { AppRoutes, makeQueryClient, onUnauthorized } from './App.js';
+import { SetupWizard } from './auth/SetupWizard.js';
 import { ApiError, errorMessage } from './lib/api.js';
-import { LoginPage, ME_KEY, SetupPage, gateView, loginError } from './auth/AuthGate.js';
+import { LoginPage, ME_KEY, gateView, loginError } from './auth/AuthGate.js';
 import { backoffMs, domainTypeOf, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, titleOf } from './shell/nav.js';
@@ -18,6 +19,10 @@ import {
   sidebarMetaLabel,
   sidebarProjects,
 } from './shell/Shell.js';
+import { preloadPages } from './ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const render = (path: string, client = new QueryClient()) =>
   renderToString(
@@ -323,7 +328,7 @@ describe('auth screens (task 60, 225, 239)', () => {
     expect(login).toContain('Sign in');
     expect(login).toContain('autoComplete="current-password"');
     expect(login).toContain('48 h after your last visit');
-    const setup = wrap(<SetupPage />);
+    const setup = wrap(<SetupWizard />);
     expect(setup).toContain('Setup code');
     expect(setup).toContain('Checking the install type…');
     expect(setup).not.toContain('docker logs vibem-master-1');

@@ -10,9 +10,7 @@ import { createBody, credentialOptions, keyCheckProblem, suggestName } from './A
 import { ApiError } from '../lib/api.js';
 import {
   accountMenu,
-  ACCOUNTS_KEYS,
   AccountsPage,
-  capacityLabel,
   WINDOW_MS,
   dailyStacks,
   moveName,
@@ -31,7 +29,8 @@ import { loginCheckOutcome } from './AccountLogins.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { accountTestLine } from './integrations/AccountIntegration.js';
 import { INTEGRATIONS_KEY } from './integrations/query.js';
-import { NODES_KEYS } from './NodesPage.js';
+import { capacityLabel, ACCOUNTS_KEYS } from './accountModel.js';
+import { NODES_KEYS } from './nodeModel.js';
 
 const NOW = Date.now();
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();

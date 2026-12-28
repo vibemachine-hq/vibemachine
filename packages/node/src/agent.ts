@@ -113,6 +113,7 @@ import type { TerminalManager } from './terminals.js';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { PurgeInput, PurgeResult } from './purge.js';
 import type { GcInput, GcResult } from './disk.js';
+import type { LeftoversInput, LeftoversOutcome } from './docker/leftovers.js';
 import type {
   NodeRegistryTestResult,
   NodeSessionsPruneMessage,
@@ -196,10 +197,10 @@ export interface NodeAgentOptions {
   /** How long a heartbeat waits for the full collection before it goes out with the quick values (default 5 s). */
   heartbeatDeadlineMs?: number;
   /**
-   * Why a configured mount source cannot be mounted now, null = present (task VM-226: the heartbeat's
-   * `mount_sources` for the sources of `mounts.watch`). Default: the run-start rules without the data dir.
+   * Why a configured mount source cannot be mounted now, null = present, undefined = not known (left out; task VM-226:
+   * the heartbeat's `mount_sources` for the sources of `mounts.watch`). Default: the run-start rules without the data dir.
    */
-  mountCheck?: (source: string) => Promise<string | null>;
+  mountCheck?: (source: string) => Promise<string | null | undefined>;
   connect?: WebSocketFactory;
   /** First reconnect delay (default 1 s), doubled per failed attempt up to `maxBackoffMs` (default 30 s). */
   initialBackoffMs?: number;
@@ -258,6 +259,8 @@ export interface NodeAgentOptions {
   mcpInstall?: (server: NodeMcpInstallSpec) => Promise<{ tool: string; version: string; installed: boolean }>;
   /** `disk.gc` (protocol 6, task 132): frees disk in the SPEC §4.7.1 order; without it answered `unsupported`. */
   diskGc?: (input: GcInput) => Promise<GcResult>;
+  /** `docker.leftovers` (protocol 50, VM-3077); without it answered `unsupported`. */
+  dockerLeftovers?: (input: LeftoversInput) => Promise<LeftoversOutcome>;
   /** `registry.test` (protocol 29, task VM-206): login, push and pull through a registry; else `unsupported`. */
   registryTest?: (input: RegistryTestInput) => Promise<NodeRegistryTestResult>;
   /**
@@ -1142,6 +1145,12 @@ export class NodeAgent {
       this.execs.get(msg.request_id)?.abort('cancel');
       return;
     }
+    if (msg.type === 'docker.leftovers') {
+      const run = this.opts.dockerLeftovers;
+      const { dry_run, kinds } = msg;
+      void this.command(ws, msg.request_id, run && (() => run({ dry_run, kinds })), 'this node has no Docker clean-up');
+      return;
+    }
     if (msg.type === 'disk.gc') {
       const gc = this.opts.diskGc;
       const { type: _t, request_id: _r, ...input } = msg;
@@ -1637,12 +1646,14 @@ export class NodeAgent {
   /** The watched mount sources as this node sees them now. */
   private async mountPresence(): Promise<NonNullable<NodeHeartbeat['mount_sources']>> {
     const check = this.opts.mountCheck ?? ((source: string) => mountSourceProblem(source));
-    return Promise.all(
+    const seen = await Promise.all(
       this.mountSources.map(async (source) => {
         const problem = await check(source).catch((err: Error) => err.message);
-        return { source, present: problem === null, problem: problem === null ? null : problem.slice(0, 500) };
+        if (problem === undefined) return [];
+        return [{ source, present: problem === null, problem: problem === null ? null : problem.slice(0, 500) }];
       }),
     );
+    return seen.flat();
   }
 
   /**

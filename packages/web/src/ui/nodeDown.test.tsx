@@ -7,10 +7,11 @@ import { describe, expect, it } from 'vitest';
 import { LiveMark } from '../pages/board/BoardPage.js';
 import { liveRunIndex } from '../pages/board/Lanes.js';
 import { shortRun } from '../pages/runs/model.js';
-import { NodeDownPill, useRunNames } from '../pages/runs/RunsPage.js';
+import { NodeDownPill } from '../pages/runs/RunsPage.js';
 import { nodeDownText, runNodeDown, runsOnDownNodes } from './nodeDown.js';
 import { ProjectSchedulerLine, SCHEDULER_KEY } from './scheduler.js';
 import { RUNS_OVERVIEW_KEY } from './slots.js';
+import { useRunNames } from '../pages/runs/runNames.js';
 
 const NOW = Date.parse('2026-12-04T12:00:00Z');
 const iso = (agoMs: number) => new Date(Date.now() - agoMs).toISOString();

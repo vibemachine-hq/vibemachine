@@ -10,7 +10,7 @@
  * turns the project's danger switches on (owner password, auto-revert) / off, marks the project done, archives and deletes it.
  */
 import { OnDemand, useKitMode } from '../../ui/simple.js';
-import { ReposPage, reposKey } from '../repos/ReposPage.js';
+import { ReposPage } from '../repos/ReposPage.js';
 import { DanglingProvider } from '../../ui/dangling.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, Project, Repo } from '@vibem/shared';
@@ -27,6 +27,7 @@ import {
   type ConfigEditing,
 } from '../../ui/ConfigEditor.js';
 import { GATE_HOOKS_KEY } from './gateHooksModel.js';
+import { projectConfigKey, useProjectConfig } from './projectConfig.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { configValue } from './GeneralSettings.js';
 import { CycleLiveLine, ParallelismNote } from './WorkCycle.js';
@@ -64,11 +65,10 @@ import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { DormantPill } from '../workshop/WorkshopSummary.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
 import { ConfigChangesProvider, RecentChangesPanel, useConfigChanges } from '../../ui/ConfigChanges.js';
+import { reposKey } from '../repos/queryKeys.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
 const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
-
-export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
 type SectionKey =
   | 'general'
@@ -113,17 +113,6 @@ export const NAV: { key: SectionKey; label: string }[] = [
 
 /** The project sections simple mode lists (VM-1779); the others still open by link and in expert mode. */
 const SIMPLE_SECTIONS: readonly SectionKey[] = ['general', 'repos', 'secrets', 'danger'];
-
-export function useProjectConfig(projectId: string) {
-  return useQuery({
-    queryKey: projectConfigKey(projectId),
-    queryFn: () =>
-      api.ops.getProjectConfig({
-        params: { id: projectId },
-        query: { effective: true, explain: true } as never,
-      }) as Promise<ConfigDocument>,
-  });
-}
 
 export function ProjectSettings({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();

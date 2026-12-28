@@ -600,11 +600,13 @@ export class McpService {
     };
   }
 
-  /** Latest check failed on `nodeId`, or (no node) on every node that checked it. */
+  /**
+   * Latest check failed on `nodeId`, or (no node) on every node that checked it. "Not checkable here" is no failure
+   * (VM-3083).
+   */
   private failing(name: string, nodeId: string | undefined): boolean {
-    if (nodeId) return this.repos.mcpChecks.get(name, nodeId)?.ok === false;
-    const checks = this.repos.mcpChecks.list(name);
-    return checks.length > 0 && checks.every((c) => !c.ok);
+    const checks = nodeId ? [this.repos.mcpChecks.get(name, nodeId)] : this.repos.mcpChecks.list(name);
+    return checks.length > 0 && checks.every((c) => c !== undefined && !c.ok && c.checkable);
   }
 
   private nodeId(ref: string): string {
@@ -627,7 +629,9 @@ export class McpService {
    * `POST /mcp/:name/check` (task 137): checks the server on one node or every connected node and stores each
    * result. `${VAR}` run-env references cannot be resolved outside a run and `{{secret:…}}` values only travel over a
    * secure channel (task 214): such entries are left out and listed in `skipped_env`. A failing check of an enabled
-   * server raises a `node` inbox item when the node's previous check was not failing already.
+   * server raises a `node` inbox item when the node's previous check was not failing already. A project-only server
+   * is checked in its project's run image; where a node has none, a server that does not answer is stored as not
+   * checkable instead of failed (VM-3083).
    */
   async check(ref: string, req: McpCheckRequest = {}, actor = 'owner'): Promise<McpCheckList> {
     const entry = this.get(ref);
@@ -647,6 +651,7 @@ export class McpService {
           name,
           node_id: node.id,
           ok: true,
+          checkable: true,
           tools: tools.map((t) => t.name),
           schema_tokens: toolsContextCost(tools),
           ms: 0,
@@ -664,14 +669,20 @@ export class McpService {
       const { server, skipped } = this.checkTarget(entry, secure);
       const res = await nodes.mcpCheck(node.id, server);
       const previous = this.repos.mcpChecks.get(name, node.id);
+      const checkable = res.ok || res.project_image === true || !needsProjectImage(entry);
+      const error = checkable
+        ? res.error
+        : `not checkable here: ${node.name} has no run image of the project yet (its next run there builds it). ` +
+          `In the plain run image: ${res.error ?? 'the check failed'}`;
       this.repos.mcpChecks.record({
         name,
         node_id: node.id,
         ok: res.ok,
+        checkable,
         tools: res.tools,
         schema_tokens: res.schema_tokens,
         ms: res.ms,
-        error: res.error,
+        error,
         skipped_env: skipped,
         checked_at: new Date(now()).toISOString(),
       });
@@ -679,15 +690,23 @@ export class McpService {
         type: 'mcp.checked',
         actor,
         node_id: node.id,
-        summary: `MCP ${name} on ${node.name}: ${res.ok ? `${res.tools.length} tools, ~${res.schema_tokens} tokens` : 'failed'}`,
-        data: { name, node_id: node.id, ok: res.ok, tools: res.tools.length, schema_tokens: res.schema_tokens },
+        summary: `MCP ${name} on ${node.name}: ${res.ok ? `${res.tools.length} tools, ~${res.schema_tokens} tokens` : checkable ? 'failed' : 'not checkable here'}`,
+        data: {
+          name,
+          node_id: node.id,
+          ok: res.ok,
+          checkable,
+          tools: res.tools.length,
+          schema_tokens: res.schema_tokens,
+        },
       });
       // A health item per server and node (task VM-166): raised when a check starts failing, resolved when one passes.
       if (this.repos.inbox) {
         const health = new HealthItems({ repos: { inbox: this.repos.inbox }, events: this.deps.events });
         const key = mcpCheckKey(name, node.id);
         if (res.ok) health.resolve(key, `the check passes again on ${node.name}`);
-        else if (entry.enabled && previous?.ok !== false) {
+        else if (!checkable) health.resolve(key, `${node.name} cannot check it: runs there get the server`);
+        else if (entry.enabled && (!previous || previous.ok || !previous.checkable)) {
           health.raise({
             key,
             project_id: entry.scope === 'project' ? entry.project_id : null,
@@ -823,6 +842,10 @@ export class McpService {
     };
     const env = resolve('env');
     const headers = resolve('headers');
+    const project =
+      entry.scope === 'project' && entry.project_id && entry.transport === 'stdio'
+        ? this.repos.projects.get(entry.project_id)
+        : undefined;
     return {
       server: {
         name: entry.name,
@@ -834,6 +857,8 @@ export class McpService {
         headers,
         // Installed servers are checked against their installed version on the node (task 257).
         ...(nodeInstallable(entry) ? { install: entry.install } : {}),
+        // A project-only server may exist only in its project's run image (VM-3083).
+        ...(project ? { project: { id: project.id, slug: project.slug } } : {}),
       },
       skipped,
     };
@@ -1078,6 +1103,14 @@ export function nodeInstallable(entry: Pick<McpServer, 'transport' | 'command' |
     !!i.version &&
     (i.kind !== 'binary' || binaryInstallProblems(i).length === 0)
   );
+}
+
+/**
+ * A project-only stdio server without a node install (VM-3083): its command may come from the project's own run image
+ * (`.vibemachine/Dockerfile`), so only a check in that image can prove it broken.
+ */
+function needsProjectImage(entry: Pick<McpServer, 'scope' | 'transport' | 'command' | 'install'>): boolean {
+  return entry.scope === 'project' && entry.transport === 'stdio' && !nodeInstallable(entry);
 }
 
 export const MCP_INSTALL_JOB = 'mcp_install';

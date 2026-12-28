@@ -14,7 +14,6 @@ import { ErrorLine, Pill } from '../../ui/kit.js';
 import { ProvenanceBadge } from '../../ui/Provenance.js';
 import { SecretField, StoredIn, useSecrets } from '../../ui/SecretField.js';
 import { Button, INPUT, Toggle } from '../controls.js';
-import { NOT_ALLOWED } from './CheckAction.js';
 import {
   DEFAULT_HOOK_TIMEOUT_S,
   freeGates,
@@ -31,6 +30,7 @@ import {
   type GateHookEntry,
 } from './gateHooksModel.js';
 import { configValue } from './GeneralSettings.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 interface GateHooksProps {
   rows: readonly ConfigRow[];

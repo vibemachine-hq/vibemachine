@@ -5,12 +5,12 @@ import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { renderBothModes } from '../../ui/renderModes.js';
-import { NODES_KEYS } from '../NodesPage.js';
 import { RemoveCustomTool } from './CustomTool.js';
 import { HeldUpdates } from './HeldUpdates.js';
 import { nodeToolsKey, TOOL_CATALOG_KEY, type CatalogTool } from './model.js';
 import { packagesKey } from './packages-model.js';
 import { ToolsSection } from './ToolsSection.js';
+import { NODES_KEYS } from '../nodeModel.js';
 
 const NODE = /(?<![\w<.])nodes?\b/i;
 const none = () => undefined;

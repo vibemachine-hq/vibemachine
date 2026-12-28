@@ -170,12 +170,16 @@ export function isOwned(labels: Record<string, string>, runId: string): boolean 
 export const KEEP_LABEL = 'vibem.keep';
 
 /** Labels of a create body with the run's injected; a different value for a `vibem.*` label is refused (task 181). */
-export function withRunLabels(given: unknown, run: ProxyRun): Record<string, string> {
+export function withRunLabels(
+  given: unknown,
+  run: ProxyRun,
+  extra: Record<string, string> = {},
+): Record<string, string> {
   const labels: Record<string, string> = {};
   if (given && typeof given === 'object') {
     for (const [k, v] of Object.entries(given as Record<string, unknown>)) labels[k] = String(v);
   }
-  const ours = runLabels(run);
+  const ours = { ...runLabels(run), ...extra };
   for (const [k, v] of Object.entries(labels)) {
     if (k === KEEP_LABEL) {
       if (v !== 'true' && v !== 'false') throw new ProxyDenied(`label ${k} is true or false`);
@@ -433,7 +437,7 @@ export function rewriteContainerCreate(
   return {
     body: {
       ...body,
-      Labels: withRunLabels(body.Labels, run),
+      Labels: withRunLabels(body.Labels, run, { [VIBEM_LABELS.container]: 'true' }),
       HostConfig: hc,
       ...(endpoints ? { NetworkingConfig: { ...(body.NetworkingConfig as object), EndpointsConfig: endpoints } } : {}),
     },
@@ -493,6 +497,9 @@ export function rewriteBuildQuery(query: URLSearchParams, run: ProxyRun): URLSea
     throw new ProxyDenied('invalid build labels', 400);
   }
   q.set('labels', JSON.stringify(withRunLabels(labels, run)));
+  // The containers of build steps carry no label: a failed build must not leave its last one behind (VM-3077).
+  q.set('rm', '1');
+  q.set('forcerm', '1');
   const cap = run.memLimitMb * MB;
   const mem = Number(q.get('memory') ?? 0);
   q.set('memory', String(mem > 0 ? Math.min(mem, cap) : cap));

@@ -103,6 +103,19 @@ describe('BackCloser', () => {
     expect(win.at).toBe(0);
   });
 
+  it('a panel that turns modal under an open sheet leaves Back to the sheet (VM-3099)', async () => {
+    const { win, closer, router, back } = app('/', '/board');
+    const close = vi.fn(() => remove());
+    const remove = closer.open(close);
+    closer.open(null, true);
+    await back();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(router).not.toHaveBeenCalled();
+    await back();
+    expect(router).toHaveBeenCalledTimes(1);
+    expect(win.at).toBe(0);
+  });
+
   it('on the first entry Back closes the overlay too, and the next one leaves the app', async () => {
     const { win, closer, back } = app('/board');
     const close = vi.fn(() => remove());

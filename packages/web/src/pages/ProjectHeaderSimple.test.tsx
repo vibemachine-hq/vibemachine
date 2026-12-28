@@ -1,19 +1,23 @@
 // Simple mode project header and sidebar marks (VM-2198, research VM-2180 page B): the header parts, the limit rows
 // and the sidebar marks per mode. Expert mode keeps every element and word it had.
+import { boardData, boardKey } from './board/boardData.js';
 import type { QueryClient } from '@tanstack/react-query';
 import type { AccountUsage, Project, SchedulerStatus, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { Route, Routes } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { sidebarMetaLabel } from '../shell/SidebarProjects.js';
 import { PaceSummary } from '../ui/limitPace.js';
 import { nextModeKey } from '../ui/phase.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { ProjectSchedulerLine, SCHEDULER_KEY, workingTaskId } from '../ui/scheduler.js';
 import { RUNS_OVERVIEW_KEY } from '../ui/slots.js';
-import { boardKey } from './board/model.js';
 import { pauseChoices } from './pause-points/PausePoints.js';
 import { projectKey, ProjectPage } from './ProjectPage.js';
+import { preloadPages } from '../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const shop = {
   id: '01M9QZVXZYKTH1W0RW0KRGNAP1',
@@ -98,7 +102,7 @@ describe('project header (VM-2198)', () => {
   });
 
   it('a project without an open task shows the blocker with its action as the line', () => {
-    const { expert } = page(shop, (c) => c.setQueryData(boardKey(shop.id), []));
+    const { expert } = page(shop, (c) => c.setQueryData(boardKey(shop.id), boardData([])));
     expect(expert).toContain('data-testid="project-blocker-line"');
     expect(expert).toContain('aria-label="Project status details"');
     expect(expert).not.toContain('data-testid="project-headline"');

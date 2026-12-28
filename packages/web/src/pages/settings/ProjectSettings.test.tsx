@@ -3,15 +3,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ConfigDocument, Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { SECRETS_KEY } from './GlobalSettings.js';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { MCP_KEY, projectMcpKey } from '../mcp/model.js';
 import { packagesKey } from '../tools/packages-model.js';
 import { TOOL_CATALOG_KEY } from '../tools/model.js';
-import { NAV, projectConfigKey } from './ProjectSettings.js';
+import { NAV } from './ProjectSettings.js';
+import { projectConfigKey } from './projectConfig.js';
 import { INTEGRATIONS_KEY } from '../integrations/IntegrationsPage.js';
 import { projectRolesKey } from '../integrations/model.js';
+import { preloadPages } from '../../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const P = '01JPROJ0000000000000000001';
 const project = {

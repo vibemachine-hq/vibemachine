@@ -1184,6 +1184,20 @@
       "when": 1798167898440,
       "tag": "0168_project_template_version",
       "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "6",
+      "when": 1798402182833,
+      "tag": "0169_task_board_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 170,
+      "version": "6",
+      "when": 1798407161135,
+      "tag": "0170_mcp_check_checkable",
+      "breakpoints": true
     }
   ]
 }

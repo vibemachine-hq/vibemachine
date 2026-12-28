@@ -11,7 +11,6 @@ import { useEventListener } from '../../lib/events.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { Card, CardHeader, ErrorLine, Pill, toneVar } from '../../ui/kit.js';
 import { Button, INPUT } from '../controls.js';
-import { NODES_KEYS } from '../NodesPage.js';
 import { useCatalogText } from '../../ui/simple.js';
 import {
   CELL_LABEL,
@@ -34,6 +33,7 @@ import {
   shortRev,
 } from './packages-model.js';
 import { useBackCloses } from '../../ui/backClose.js';
+import { NODES_KEYS } from '../nodeModel.js';
 
 export function useCatalog() {
   return useQuery({ queryKey: TOOL_CATALOG_KEY, queryFn: () => api.ops.getToolCatalog() as Promise<ToolCatalog> });

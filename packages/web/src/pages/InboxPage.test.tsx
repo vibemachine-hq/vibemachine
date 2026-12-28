@@ -6,7 +6,6 @@ import { StaticRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../lib/api.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { PROVISION_KEYS } from './provisions/ProvisionPages.js';
 import {
   InboxPage,
   emptyViewText,
@@ -36,6 +35,7 @@ import {
   withoutScreenshotLinks,
 } from './InboxPage.js';
 import { edgeTone, healthOutcome, typeLabel, typeTone, untilText } from './inbox/ItemCard.js';
+import { PROVISION_KEYS } from './provisions/provisionModel.js';
 
 const P1 = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();

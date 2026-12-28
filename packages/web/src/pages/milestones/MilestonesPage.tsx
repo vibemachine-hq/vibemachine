@@ -6,8 +6,10 @@
  * and its check, its tasks (each opens the Board's task drawer, `?task=KEY`), pause after it, edit and delete. Every
  * write carries If-Match. The "done by" cell and the pace come from `forecast.ts` (VM-1023).
  */
+import type { BoardTask } from '../board/boardData.js';
+import { useBoardTasks } from '../board/useBoard.js';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { MilestoneView, Project, Task } from '@vibem/shared';
+import type { MilestoneView, Project } from '@vibem/shared';
 import { Check, EllipsisVertical, GitFork, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -16,8 +18,7 @@ import { openClean } from '../../lib/openClean.js';
 import { EmptyState, Note, QueryLoadError, ErrorLine, Pill, StatusPill, toneVar, faultProps } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { isPending, PauseAfter, usePausePoints } from '../pause-points/PausePoints.js';
-import { milestonesKey } from '../ProjectsPage.js';
-import { useBoardTasks, useMilestones } from '../board/BoardPage.js';
+import { useMilestones } from '../board/BoardPage.js';
 import { etaText, forecastMilestone, paceText, type MilestoneForecast } from './forecast.js';
 import { MilestoneGraph } from './MilestoneGraph.js';
 import { CheckDialog, CheckedMeta, MilestoneTable, type RowInfo } from './MilestoneTable.js';
@@ -51,6 +52,8 @@ import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { CRITERIA_HINT } from '../../ui/criteria.js';
 import { AREA, INPUT } from '../../ui/fields.js';
 import { DrawerFrame, FRAME_BUTTON } from '../../ui/frames.js';
+import { useDrawerEscape } from '../../ui/drawerEscape.js';
+import { milestonesKey } from './milestonesQuery.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
@@ -60,7 +63,9 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
   const [params, setParams] = useLiveSearchParams();
   const openRef = params.get('m');
   const milestones = useMilestones(project.id);
-  const tasks = useBoardTasks(project.id);
+  const board = useBoardTasks(project.id, { older: true });
+  // Pace, forecast and counts need every task: nothing of them shows before the older ones are there.
+  const tasks = { data: board.board?.complete ? board.data : undefined };
   const [form, setForm] = useState<{ milestone: MilestoneView | null } | null>(null);
   const [query, setQuery] = useState('');
   const phone = useMediaQuery(PHONE_QUERY);
@@ -354,19 +359,13 @@ function MilestoneDrawer({
   refKey: string;
   m: MilestoneView | undefined;
   loading: boolean;
-  tasks: Task[] | undefined;
+  tasks: BoardTask[] | undefined;
   breakdown: Breakdown | undefined;
   onClose: () => void;
   onEdit: (m: MilestoneView) => void;
 }) {
-  useEffect(() => {
-    // Escape closes the dialog or menu on top first, not the drawer under it as well (VM-2535). In the capture phase:
-    // the dialog's own listener may run first in the bubble phase and have it gone from the page already.
-    const onKey = (e: KeyboardEvent) =>
-      e.key === 'Escape' && !document.querySelector('[role="dialog"], [role="menu"]') && onClose();
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  // Escape closes the dialog or menu on top first, not the drawer under it as well (VM-2535).
+  useDrawerEscape(onClose);
   return (
     <DrawerFrame
       aria-label="Milestone details"
@@ -404,7 +403,7 @@ function DrawerBody({
 }: {
   project: Project;
   m: MilestoneView;
-  tasks: Task[] | undefined;
+  tasks: BoardTask[] | undefined;
   breakdown: Breakdown | undefined;
   onClose: () => void;
 }) {

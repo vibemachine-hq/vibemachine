@@ -11,7 +11,7 @@ import { ApiError, api } from '../../lib/api.js';
 import { CommandLine } from '../../ui/CommandLine.js';
 import { Card, CardHeader, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { Segmented } from '../controls.js';
-import { NOT_ALLOWED } from './CheckAction.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 export const SERVER_ENV_KEY = ['system', 'environment'] as const;
 

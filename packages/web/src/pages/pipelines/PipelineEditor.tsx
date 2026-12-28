@@ -33,7 +33,6 @@ import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../../lib/api.js';
 import { readSecrets } from '../../lib/secrets.js';
 import { usePointerDrag } from '../../ui/dnd.js';
-import { describeCron } from '../../ui/SettingField.js';
 import { CommandLine } from '../../ui/CommandLine.js';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { LoadError, Pill } from '../../ui/kit.js';
@@ -81,6 +80,7 @@ import {
   type TriggerType,
 } from './model.js';
 import { ExpertOnly } from '../../ui/simple.js';
+import { describeCron } from '../../ui/cronText.js';
 
 const SELECT = `${INPUT} pr-7`;
 const MONO_AREA = `${AREA} font-mono text-[12px]`;

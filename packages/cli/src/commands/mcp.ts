@@ -253,8 +253,11 @@ export const mcpCommands: Command[] = [
             ]
           : []),
       ]);
-      // Exit 1 when a check of this call failed (scripts and agents can rely on it).
-      if (res.checks.some((c) => !c.ok && (!node || c.node_name === node || c.node_id === node))) return 1;
+      // Exit 1 when a check of this call failed (scripts and agents can rely on it); not checkable is no failure.
+      if (
+        res.checks.some((c) => !c.ok && c.checkable !== false && (!node || c.node_name === node || c.node_id === node))
+      )
+        return 1;
     },
   },
   {
@@ -374,14 +377,14 @@ export const mcpCommands: Command[] = [
   },
 ];
 
-/** `pi  ok  12 tools  ~3400 tokens  2026-…` / `pi  FAILED  error  2026-…`. */
+/** `pi  ok  12 tools  ~3400 tokens  2026-…` / `pi  FAILED  error  2026-…` / `pi  NOT CHECKABLE  why  2026-…`. */
 function checkLine(c: McpCheck): string {
   return line(
     c.node_name,
-    c.ok ? 'ok' : 'FAILED',
+    c.ok ? 'ok' : c.checkable === false ? 'NOT CHECKABLE' : 'FAILED',
     c.ok
       ? `${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}  ~${c.schema_tokens} tokens`
-      : oneLine(c.error ?? 'failed', 160),
+      : oneLine(c.error ?? 'failed', c.checkable === false ? 300 : 160),
     c.skipped_env.length ? `skipped ${c.skipped_env.join(', ')}` : '',
     c.checked_at,
   );

@@ -5,13 +5,14 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Node, NodeDiskGcResult } from '@vibem/shared';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../lib/api.js';
 import { plural } from '../ui/format.js';
 import { ErrorLine } from '../ui/kit.js';
 import { plainTerm, useKitMode, useErrorText } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { Button, Dialog, INPUT } from './controls.js';
+import { DockerLeftovers } from './NodeDockerLeftovers.js';
 
 /** `?free=disk` on the node's Resources tab opens the dialog. */
 export const FREE_DISK_PARAM = 'free';
@@ -162,6 +163,8 @@ export interface FreeDiskViewProps {
   onRetry: () => void;
   onDelete: () => void;
   onClose: () => void;
+  /** Below the list: Docker leftovers, chosen and removed on their own (VM-3077). */
+  leftovers?: ReactNode;
 }
 
 /** The dialog in one of its states: measuring, refused, nothing to delete, the list, deleting, done. */
@@ -259,6 +262,7 @@ export function FreeDiskView(p: FreeDiskViewProps) {
             ) : null}
           </>
         )}
+        {p.leftovers}
       </div>
     </Dialog>
   );
@@ -330,6 +334,7 @@ export function FreeDiskDialog({ node: n, onClose }: { node: Node; onClose: () =
       onRetry={() => void plan.refetch()}
       onDelete={() => plan.data && run.mutate(plan.data)}
       onClose={onClose}
+      leftovers={<DockerLeftovers node={n} />}
     />
   );
 }

@@ -6,8 +6,9 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { UiModeProvider } from '../../ui/simple.js';
-import { actionControl, CheckActionView, masterDiskNode, NOT_ALLOWED } from './CheckAction.js';
+import { actionControl, CheckActionView, masterDiskNode } from './CheckAction.js';
 import { CheckList } from './DiagnosticsSettings.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const uncordon: DoctorAction = {
   kind: 'uncordon',

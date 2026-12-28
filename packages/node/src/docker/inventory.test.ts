@@ -95,6 +95,44 @@ describe('collectInventory (task 180)', () => {
     ]);
   });
 
+  it('labels a container only has from its image do not make it managed (VM-3088)', async () => {
+    const project = { 'vibem.managed': 'true', 'vibem.kind': 'image_build', 'vibem.project': 'P' };
+    const built = { 'vibem.managed': 'true', 'vibem.kind': 'test_stack', 'vibem.project': 'P', 'vibem.run': 'R' };
+    const c = (Id: string, ImageID: string, Labels: object) => ({ Id, Names: ['/' + Id], ImageID, Labels });
+    const lists: Record<string, unknown> = {
+      '/containers/json?all=1': [
+        c('by-hand', 'project', project),
+        c('run', 'project', { ...project, 'vibem.kind': 'run', 'vibem.run': 'R' }),
+        c('by-hand-built', 'built', { ...built, mine: 'yes' }),
+        c('stack', 'built', { ...built, 'vibem.container': 'true' }),
+        c('later-run', 'built', { ...built, 'vibem.run': 'R2' }),
+        c('by-hand-unlisted', 'unlisted', built),
+        c('by-hand-gone', 'gone', project),
+        c('stack-gone', 'gone', built),
+      ],
+      '/images/json': [
+        { Id: 'project', Labels: project },
+        { Id: 'built', Labels: built },
+      ],
+      '/images/unlisted/json': { Config: { Labels: built } },
+      '/volumes': {},
+      '/networks': [],
+    };
+    const inv = await collectInventory({
+      json: <T>(_m: string, path: string) =>
+        path in lists ? Promise.resolve(lists[path] as T) : Promise.reject(new Error('No such image')),
+    });
+    expect(inv.error).toBeNull();
+    expect(inv.containers.filter((x) => x.managed).map((x) => x.name)).toEqual([
+      'run',
+      'stack',
+      'later-run',
+      'stack-gone',
+    ]);
+    expect(inv.containers[2]).toMatchObject({ project_id: null, kind: null, run_id: null, labels: { mine: 'yes' } });
+    expect(inv.images.every((i) => i.managed)).toBe(true);
+  });
+
   it('clips what Docker does not limit, so the master takes the inventory (VM-2919)', async () => {
     const long = { 'com.docker.extension.detailed-description': 'd'.repeat(1590), ['k'.repeat(300)]: 'v' };
     const lists: Record<string, unknown> = {

@@ -27,6 +27,7 @@ import { ImageCompare } from '../workbench/FileViewer.js';
 import { parseJunit, testTime, type JunitReport } from './junit.js';
 import { LIVE_STATUSES, shortRun } from './model.js';
 import { BAR_INPUT } from '../../ui/fields.js';
+import { contentUrl } from './contentUrl.js';
 
 export const runArtifactsKey = (runId: string) => ['artifacts', 'run', runId] as const;
 export const projectScreenshotsKey = (projectId: string) => ['artifacts', 'screenshots', projectId] as const;
@@ -39,8 +40,6 @@ export function useRunArtifacts(runId: string) {
     queryFn: async () => (await api.ops.listArtifacts({ query: { run: runId, limit: 500 } })).items as Artifact[],
   });
 }
-
-export const contentUrl = (id: string) => `/api/v1/artifacts/${encodeURIComponent(id)}/content`;
 
 /** Reports are parsed in the browser: JUnit XML artifacts of kind `test_report`. */
 export function isJunit(a: Artifact): boolean {

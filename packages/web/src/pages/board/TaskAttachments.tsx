@@ -14,9 +14,9 @@ import { formatSize } from '../../ui/attachmentsModel.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Lightbox } from '../../ui/Lightbox.js';
 import { Button, ConfirmDialog } from '../controls.js';
-import { contentUrl } from '../runs/RunArtifacts.js';
 import { shortRun } from '../runs/model.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { contentUrl } from '../runs/contentUrl.js';
 
 export const taskAttachmentsKey = (id: string) => ['tasks', id, 'attachments'] as const;
 export const attachmentCountsKey = (projectId: string) => ['artifacts', 'task-counts', projectId] as const;

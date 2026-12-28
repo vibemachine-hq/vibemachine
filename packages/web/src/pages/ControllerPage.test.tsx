@@ -7,7 +7,7 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { ControllerPage } from './Pages.js';
+import { ControllerPage } from './ControllerPage.js';
 import { GlobalChats, globalChatsKey, isUnread, newChatBlocked, swapSeen } from './controller/GlobalChats.js';
 
 const INTERNAL = 'P-INTERNAL';

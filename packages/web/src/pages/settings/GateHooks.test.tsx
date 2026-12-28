@@ -5,7 +5,6 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { buildPatch, type ConfigRow, type PendingEdit } from '../../ui/config.js';
-import { NOT_ALLOWED } from './CheckAction.js';
 import { GateHooksView } from './GateHooks.js';
 import {
   freeGates,
@@ -17,6 +16,7 @@ import {
   webhookProblem,
 } from './gateHooksModel.js';
 import { sourcesOf } from './ProjectSettings.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const URL_A = 'https://ci.example.com/a';
 const URL_B = 'https://ci.example.com/b';

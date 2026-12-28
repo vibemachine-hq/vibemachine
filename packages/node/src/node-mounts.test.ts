@@ -31,7 +31,9 @@ describe('checkNodeMounts', () => {
     });
     expect(r.refused).toBeNull();
     expect(r.mounts).toEqual([{ source: '/srv/models', target: '/srv/models', readonly: true, keepOwner: true }]);
-    expect(r.skipped).toEqual(['/srv/gone → /data/gone: source /srv/gone is missing on this node']);
+    expect(r.skipped).toEqual([
+      { source: '/srv/gone', target: '/data/gone', problem: 'source /srv/gone is missing on this node' },
+    ]);
   });
 
   it('refuses a run whose required source is missing', async () => {
@@ -43,8 +45,8 @@ describe('checkNodeMounts', () => {
     const fs = fakeFs({ '/etc': [], '/home/pi/.codex': [] }, { '/srv/etc': '/etc', '/srv/codex': '/home/pi/.codex' });
     const r = await checkNodeMounts([m('/srv/etc', '/data/etc'), m('/srv/codex', '/data/codex')], { fs });
     expect(r.mounts).toEqual([]);
-    expect(r.skipped[0]).toMatch(/resolves to \/etc: .*forbidden/);
-    expect(r.skipped[1]).toMatch(/resolves to \/home\/pi\/.codex: .*forbidden/);
+    expect(r.skipped[0]!.problem).toMatch(/resolves to \/etc: .*forbidden/);
+    expect(r.skipped[1]!.problem).toMatch(/resolves to \/home\/pi\/.codex: .*forbidden/);
   });
 
   it('refuses directories holding a login and the node data dir (inside, around, as target)', async () => {

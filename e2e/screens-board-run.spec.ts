@@ -18,6 +18,8 @@ import {
   base,
   type Item,
   freshNode,
+  boardAnswer,
+  changeBoard,
 } from './helpers.js';
 
 /** Opens a folded row of the task drawer or page (VM-2755: fields, runs, attachments… are closed at every width). */
@@ -35,6 +37,17 @@ async function step(page: Page, title: string, body: () => Promise<void>): Promi
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await page.evaluate(() => (localStorage.clear(), sessionStorage.clear())).catch(() => undefined);
   await page.setViewportSize({ width: 1280, height: 860 });
+}
+
+/**
+ * A made-up task list for a project: the list API and the board's own load (`/task-board`, VM-3078) both answer it,
+ * always in full.
+ */
+async function mockTasks(page: Page, projectId: string, tasks: Record<string, unknown>[]): Promise<void> {
+  await page.route(`**/api/v1/projects/${projectId}/tasks?*`, (r) =>
+    r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
+  );
+  await page.route(`**/api/v1/projects/${projectId}/task-board*`, (r) => r.fulfill({ json: boardAnswer(tasks) }));
 }
 
 test(
@@ -1690,6 +1703,12 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await dialog.getByLabel('Duplicate of').fill(`meter ${width}`);
       await dialog.getByRole('button', { name: new RegExp(original.key) }).click();
       await check(page, w, info, `task-cancel-duplicate-${width}`);
+      // The other layout (a phone turned on its side) keeps the open dialog and the picked task (VM-3091).
+      await page.setViewportSize({ width: width === 390 ? 1280 : 390, height: 844 });
+      await expect(page.getByTestId('task-action-bar')).toHaveCount(width === 390 ? 0 : 1);
+      await expect(dialog.getByRole('button', { name: 'Cancel as duplicate' })).toBeVisible();
+      await page.setViewportSize({ width, height: 844 });
+      await expect(page.getByTestId('task-action-bar')).toHaveCount(width === 390 ? 1 : 0);
       await dialog.getByRole('button', { name: 'Cancel as duplicate' }).click();
       await expect(dialog).toHaveCount(0);
       expect(await api<T>(page, `/tasks/${double.key}`)).toMatchObject({
@@ -1751,9 +1770,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       owner_review: i % 6 === 0,
       version: 1,
     }));
-    await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, (r) =>
-      r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
-    );
+    await mockTasks(page, shop.id, tasks);
     // The node of the shop's live run is unreachable (VM-753): the project header gains a "node … unreachable" line
     // once the node list arrives, after the board measured its height; the board re-measures, the page still does not
     // scroll (it scrolled 17 px on a phone). Stubbed rather than waited for, so the case is always covered.
@@ -1964,12 +1981,9 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
           },
         }),
       );
-      await page.route(`**/api/v1/projects/${shop.id}/tasks?**`, async (r) => {
-        const res = await r.fetch();
-        const body = (await res.json()) as { items: Record<string, unknown>[] };
-        const first = body.items[0]!;
-        const design = {
-          ...first,
+      await changeBoard(page, shop.id, (tasks) => [
+        {
+          ...tasks[0]!,
           id: '01KVM770DESIGNTASK00000001',
           key: 'SH-90',
           title: 'Draw the checkout page',
@@ -1981,9 +1995,9 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
           parent_id: null,
           milestone_id: null,
           waiting_on: null,
-        };
-        return r.fulfill({ response: res, json: { ...body, items: [design, ...body.items] } });
-      });
+        },
+        ...tasks,
+      ]);
       await page.goto(`${base()}/projects/shop/board`);
       await settle(page);
       const card = page.getByRole('article', { name: 'SH-90 Draw the checkout page' });
@@ -2961,9 +2975,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         ),
         inboxItem(4, 50, '- Відкрийте дошку на телефоні й перевірте, що картки не перекриваються'),
       ];
-      await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, (r) =>
-        r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
-      );
+      await mockTasks(page, shop.id, tasks);
       await page.route('**/api/v1/inbox?*', (r) => {
         const url = new URL(r.request().url());
         if (r.request().method() !== 'GET' || url.searchParams.get('project') !== shop.id) return r.fallback();
@@ -3202,9 +3214,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       });
       const runs = [run(1, 3)];
       const starts: unknown[] = [];
-      await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, (r) =>
-        r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
-      );
+      await mockTasks(page, shop.id, tasks);
       await page.route('**/api/v1/tasks/VM-91*', (r) => {
         const key = new URL(r.request().url()).pathname.split('/').pop();
         const t = tasks.find((x) => x.key === key);
@@ -3394,8 +3404,34 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await dialog.getByLabel('Mode').selectOption('test');
       await expect(dialog.getByRole('alert')).toBeVisible();
       await check(page, w, info, 'vm1256-start-refused');
-      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      // The other layout (a phone turned on its side) keeps the open dialog and the picked mode (VM-3093).
+      const size = page.viewportSize()!;
+      const phone = size.width < 768;
+      const bar = page.getByTestId('task-action-bar');
+      await page.setViewportSize({ width: phone ? 1280 : 390, height: 844 });
+      await expect(bar).toHaveCount(phone ? 0 : 1);
+      await expect(dialog.getByLabel('Mode')).toHaveValue('test');
+      await page.setViewportSize(size);
+      await expect(bar).toHaveCount(phone ? 1 : 0);
+      await expect(dialog.getByLabel('Mode')).toHaveValue('test');
+      // Escape then closes the dialog only, not the drawer under it (VM-3097).
+      await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
+      await expect(drawer).toBeVisible();
+      await expect(page).toHaveURL(/task=SHO-2/);
+      // The phone's ⋯ sheet comes back usable after the other layout, over the drawer (VM-3099).
+      await page.setViewportSize({ width: 390, height: 844 });
+      await bar.getByRole('button', { name: 'More actions' }).click();
+      const sheet = page.getByRole('dialog', { name: 'More actions' });
+      await expect(sheet).toBeVisible();
+      await page.setViewportSize({ width: 1280, height: 844 });
+      await expect(bar).toHaveCount(0);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(sheet).toBeFocused();
+      await page.mouse.click(195, 60);
+      await expect(sheet).toHaveCount(0);
+      await expect(drawer).toBeVisible();
+      await page.setViewportSize(size);
       expect(failed).toEqual([]);
       expect(w.problems).toEqual([]);
     },
@@ -3440,9 +3476,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       const now = new Date().toISOString();
       const starts: Record<string, unknown>[] = [];
       const previews: Record<string, unknown>[] = [];
-      await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, (r) =>
-        r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
-      );
+      await mockTasks(page, shop.id, tasks);
       await page.route('**/api/v1/tasks/VM-95*', (r) => {
         const key = new URL(r.request().url()).pathname.split('/').pop();
         const t = tasks.find((x) => x.key === key);

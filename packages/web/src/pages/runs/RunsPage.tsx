@@ -7,8 +7,8 @@ import { CycleMetricsCard, cycleStatsKey } from './CycleMetrics.js';
 import { FailuresCard } from './Failures.js';
 import { FlakyTestsCard, flakyKey } from './FlakyTests.js';
 import { ModelScorecardCard, scorecardKey } from './ModelScorecard.js';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
-import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
+import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import type { LaneView, Node, Project, Run } from '@vibem/shared';
 import { ChevronDown, ChevronRight, Play, SlidersHorizontal } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -28,16 +28,14 @@ import {
   QueryLoadError,
 } from '../../ui/kit.js';
 import { Skeleton } from '../../ui/Skeleton.js';
-import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { ProjectBlockerButton, useProjectBlocker } from '../ProjectBlocker.js';
 import { useSecretNeeds } from '../ProjectSecretNeeds.js';
-import { useBoardTasks } from '../board/BoardPage.js';
+import { useBoardTasks } from '../board/useBoard.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
 import { OomRetryPills } from './OomRetry.js';
 import { finishingText } from './RunStop.js';
 import { useRunActivity, WaitingChip } from '../../ui/activity.js';
-import { useNodeList } from '../NodesPage.js';
 import {
   activeTestSessions,
   listModeOptions,
@@ -69,14 +67,15 @@ import { useProjectTaskNames } from './taskNames.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { refusalText } from '../../ui/runRefusal.js';
 import { plainTerm, useKitMode, usePlain } from '../../ui/simple.js';
-import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
+import { nodeDownText } from '../../ui/nodeDown.js';
 import { useLanesById } from '../board/Lanes.js';
 import { AccountDot } from '../../ui/accountColors.js';
-import { EntityLink, type EntityRef } from '../../ui/EntityLink.js';
+import { EntityLink } from '../../ui/EntityLink.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { PageRefreshError } from '../../ui/PageRefreshError.js';
 import { Sheet, SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
+import { type RunNames, useRunNames } from './runNames.js';
 
 type RunsPageData = { items: Run[]; next_cursor?: string | null };
 export type RunsPages = InfiniteData<RunsPageData, string | undefined>;
@@ -92,53 +91,6 @@ export function useRunsList(projectId: string, f: RunFilter) {
     refetchInterval: (r) =>
       r.state.data?.pages.some((p) => p.items.some((run) => LIVE_STATUSES.has(run.status))) ? 30_000 : false,
   });
-}
-
-/** Accounts by id (names for run rows). */
-export function useAccountList() {
-  return useQuery({
-    queryKey: ACCOUNTS_KEYS.list,
-    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
-    refetchInterval: 60_000,
-  });
-}
-
-export interface RunNames {
-  node: (id: string | null) => string;
-  account: (id: string | null) => string;
-  /** The account's palette index (task VM-348); null while unknown (no account, loading, deleted). */
-  accountColor: (id: string | null) => number | null;
-  /** A link to the run's node (VM-2156): null without one; plain text (`exists` false) once it is deleted. */
-  nodeLink: (id: string | null) => { to: EntityRef | null; exists: boolean };
-  accountLink: (id: string | null) => { to: EntityRef | null; exists: boolean };
-  /** The node of an active run when it stopped reporting (VM-683), else null (ended, unplaced, healthy, loading). */
-  nodeDown: (run: Pick<Run, 'status' | 'node_id'>) => Node | null;
-}
-
-export function useRunNames(): RunNames {
-  const nodes = useNodeList();
-  const accounts = useAccountList();
-  const byId = <T extends { id: string; name: string }>(list: T[] | undefined) =>
-    new Map((list ?? []).map((x) => [x.id, x.name]));
-  const n = byId<Node>(nodes.data);
-  const a = byId<Account>(accounts.data);
-  const colors = new Map((accounts.data ?? []).map((x) => [x.id, x.color]));
-  const nodeById = new Map((nodes.data ?? []).map((x) => [x.id, x]));
-  // While a list loads the name is "…"; an id missing from a loaded list (deleted) shows its tail.
-  const name = (map: Map<string, string>, loading: boolean, id: string | null) =>
-    id ? (map.get(id) ?? (loading ? '…' : id.slice(-6).toLowerCase())) : '–';
-  return {
-    node: (id) => name(n, nodes.isPending, id),
-    account: (id) => name(a, accounts.isPending, id),
-    accountColor: (id) => (id ? (colors.get(id) ?? null) : null),
-    // While a list loads the link is assumed (no flicker to plain text); a loaded list without the id = deleted.
-    nodeLink: (id) => ({ to: id ? { kind: 'node', id } : null, exists: nodes.isPending || n.has(id ?? '') }),
-    accountLink: (id) => ({ to: id ? { kind: 'account', id } : null, exists: accounts.isPending || a.has(id ?? '') }),
-    nodeDown: (run) => {
-      const node = run.node_id ? nodeById.get(run.node_id) : undefined;
-      return node && runNodeDown(run, node) ? node : null;
-    },
-  };
 }
 
 // 44 px on phones (VM-1237, DESIGN §6): a select gets no `hit` area of its own.
@@ -219,7 +171,7 @@ export function RunsPage({ project }: { project: Project }) {
   const laneOf = (r: Run) => (parts.lane && r.lane_id ? lanes.get(r.lane_id) : undefined);
   const taskNames = useProjectTaskNames(
     project.id,
-    runs.some((r) => r.task_ids.length > 0),
+    runs.flatMap((r) => r.task_ids),
   );
   const taskOf = (r: Run) => runTaskRef(r, taskNames);
   const phone = useMediaQuery(PHONE_QUERY);

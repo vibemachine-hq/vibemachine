@@ -103,6 +103,23 @@ describe('pending node purges (task 454)', () => {
     expect(mdb.repos.nodePurges.list()).toEqual([]);
   });
 
+  it('what the node kept on purpose is named and leaves nothing pending (VM-3089)', async () => {
+    const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    const sock = new FakeSocket();
+    sock.answer = (m) => ({
+      type: 'command.result',
+      request_id: m.request_id,
+      ok: true,
+      result: { containers: 0, images: 0, volumes: 0, dirs: [], kept: ['container mine'], errors: [] },
+    });
+    svc.attach(node.id, sock);
+    sock.hello();
+    await flush();
+    const lines = await svc.purgeProject(P1);
+    expect(lines[0]).toMatch(/; kept: container mine$/);
+    expect(mdb.repos.nodePurges.list()).toEqual([]);
+  });
+
   it('a failed purge stays pending (attempts, error) and is retried on the next hello', async () => {
     const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' });
     const sock = new FakeSocket();

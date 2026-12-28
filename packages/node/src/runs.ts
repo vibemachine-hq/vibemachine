@@ -14,7 +14,7 @@ import {
   type CloneWatchLimits,
 } from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
-import { checkNodeMounts } from './node-mounts.js';
+import { checkNodeMounts, skippedMountsText, type NodeMountCheckOptions } from './node-mounts.js';
 import { prepareStdinDir } from './stdin-relay.js';
 import type { SheddableRun } from './shedding.js';
 import {
@@ -68,12 +68,15 @@ import {
   registryAccessOf,
   publishedImage,
   registryRunImageRef,
+  JOBS_STOPPED_NOTE,
+  LEFTOVERS_STOPPED_NOTE,
   OOM_CHILD_NOTE,
   maskValues,
 } from '@vibem/shared/node';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
 import { dockerArch } from './arch.js';
 import { ImageBuildError, type ProjectImages } from './images.js';
+import { ACTIVITY_SCRIPT, jobWorked, parseActivity, type ActivitySample } from './job-activity.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -246,6 +249,8 @@ export interface RunExecutorOptions {
    * `0:0`. Absent: the session owner, as for containers.
    */
   hostRunUser?: string;
+  /** Where node mount sources are looked up (task VM-3074); default: this process's filesystem. */
+  mountView?: NodeMountCheckOptions['view'];
   workspace: {
     prepare(input: PrepareInput): Promise<PreparedWorkspace>;
     /**
@@ -468,6 +473,8 @@ interface ActiveRun {
    * run still ends `succeeded` when the agent's last result was ok.
    */
   jobsAbandoned?: boolean;
+  /** The commands of those jobs, named in the run's result (VM-3090). */
+  jobsStopped?: string[];
   /**
    * The session did not exit after its final result (VM-966): the notice timer, the stop at `until` and the commands it
    * left; `killed` once the node stopped it for them.
@@ -508,7 +515,9 @@ interface ActiveRun {
      * Background jobs still running (VM-338; Bash/Agent `run_in_background`, Monitor) by their starting call's id: the
      * adapter's `background_task` events add them and their completion (or a kill) removes them.
      */
-    jobs: Map<string, { taskId?: string; command?: string; agent?: boolean }>;
+    jobs: Map<string, { taskId?: string; command?: string; agent?: boolean; watch?: boolean }>;
+    /** During a hold for jobs (VM-3090): the sampling timer, the last sample and when a job was last seen working. */
+    probe?: { timer: NodeJS.Timeout; last?: ActivitySample; workedAt?: number; told?: boolean };
     /** When the last background subagent reported its end (ms, VM-2239). */
     agentEndedAt?: number;
     /** Longest hold after a result while a job runs (VM-338; `background_hold_minutes`). */
@@ -1227,6 +1236,7 @@ export class RunExecutor {
         throw new Error('this node offers no Docker-in-run any more; the session cannot go on');
       const proxy = this.runDockerProxy(run, state.docker);
       proxy.adoptTags(state.docker.tags ?? []);
+      proxy.adoptBuilds(state.docker.builds ?? []);
       await proxy.start();
       entry.dockerProxy = proxy;
       entry.docker = state.docker;
@@ -1321,7 +1331,10 @@ export class RunExecutor {
     st.shed = entry.shed;
     if (typeof entry.control.max_run_minutes === 'number') st.maxRunMinutes = entry.control.max_run_minutes;
     if (entry.warn?.sent) st.warnSent = true;
-    if (st.docker && entry.dockerProxy) st.docker = { ...st.docker, tags: [...entry.dockerProxy.createdTags] };
+    if (st.docker && entry.dockerProxy) {
+      const { createdTags, buildImages } = entry.dockerProxy;
+      st.docker = { ...st.docker, tags: [...createdTags], builds: buildImages };
+    }
     const snapshot: AdoptState = { ...st, tally: { ...st.tally }, savedAt: new Date(this.now()).toISOString() };
     track.chain = track.chain
       .then(() => this.saveRunState(st.run, track.ws, snapshot))
@@ -2448,11 +2461,14 @@ export class RunExecutor {
       let nodeMounts: RuntimeMount[] = [];
       if (spec.node_mounts?.length) {
         const tools = this.opts.dataDir.path?.('tools');
-        const checked = await checkNodeMounts(spec.node_mounts, { dataDir: tools ? dirname(tools) : undefined });
+        const checked = await checkNodeMounts(spec.node_mounts, {
+          dataDir: tools ? dirname(tools) : undefined,
+          view: this.opts.mountView,
+        });
         if (checked.refused) throw new Error(`${PLACEMENT_REFUSED_PREFIX}${checked.refused}`);
         nodeMounts = checked.mounts;
         if (checked.skipped.length)
-          this.opts.log?.(`terminal ${spec.id}: node mounts skipped: ${checked.skipped.join('; ')}`);
+          this.opts.log?.(`terminal ${spec.id}: node mounts skipped: ${skippedMountsText(checked.skipped)}`);
       }
       const secrets = await channel.requestSecrets(spec.id);
       const credentials = gitCredentials(secrets);
@@ -3349,8 +3365,9 @@ export class RunExecutor {
           const what = j.command ? ` (${j.command.replace(/\s+/g, ' ').slice(0, 200)})` : '';
           const more = input.jobs.size > 1 ? ` and ${input.jobs.size - 1} more` : '';
           input.logHold?.(
-            `holding for background job ${j.taskId ?? id}${what}${more}, at most ${holdText(input.holdMs)} after the result`,
+            `holding for background job ${j.taskId ?? id}${what}${more}, at most ${holdText(input.holdMs)} after the result unless it is still working`,
           );
+          this.probeJobs(entry, input);
         } else if (input.wakeAt !== undefined) {
           input.logHold?.(`holding for a scheduled wake-up at ${new Date(input.wakeAt).toISOString()}`);
         }
@@ -3383,6 +3400,20 @@ export class RunExecutor {
             again(left);
             return;
           }
+          // A job seen working (VM-3090: a 25 min gate) is waited for until it has been idle for half a hold; the run's
+          // time limit bounds it. One that did nothing lately ends with the first hold.
+          const probe = input.probe;
+          const busy = jobs > 0 && probe?.workedAt !== undefined ? probe.workedAt + input.holdMs / 2 - this.now() : 0;
+          if (probe && busy > 0) {
+            if (!probe.told) {
+              input.logHold?.(
+                `${jobs} background job(s) still working: holding on until idle for ${holdText(input.holdMs / 2)}`,
+              );
+            }
+            probe.told = true;
+            again(busy);
+            return;
+          }
           if (jobs > 0) {
             input.logHold?.(`stopped waiting: ${jobs} background job(s) did not report completion; ending the session`);
           }
@@ -3391,7 +3422,9 @@ export class RunExecutor {
           // notification even starts another turn. Stop the session now: the container (or unit) and every process in it.
           if (jobs > 0 && entry.handle && !entry.exited && !entry.stopReason) {
             entry.jobsAbandoned = true;
+            entry.jobsStopped = [...input.jobs].map(([id, job]) => jobName(id, job));
             input.logHold?.('stopping the session and its background processes');
+            void this.jobsKilled(input, 'killed with the session: it did not finish while the node waited for it');
             void entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
           }
         };
@@ -3412,6 +3445,55 @@ export class RunExecutor {
       entry.handle?.endInput?.();
     }, this.opts.inputQuietMs ?? 30_000);
     input.quiet.unref?.();
+  }
+
+  /** Samples what the pending jobs do while the session holds for them (VM-3090), until the hold ends. */
+  private probeJobs(entry: ActiveRun, input: NonNullable<ActiveRun['input']>): void {
+    if (input.probe) clearInterval(input.probe.timer);
+    const handle = entry.handle;
+    if (!handle?.exec) return;
+    const exec = handle.exec.bind(handle);
+    let sampling = false;
+    const sample = async () => {
+      if (sampling) return;
+      sampling = true;
+      try {
+        const text = await exec(['sh', '-c', ACTIVITY_SCRIPT]);
+        const now = parseActivity(text, this.now(), entry.host ? handle.id : undefined);
+        if (!now || input.probe !== probe) return;
+        const last = probe.last;
+        probe.last = now;
+        const jobs = [...input.jobs.values()].filter((j) => j.command && !j.agent && !j.watch);
+        if (last && jobs.some((j) => jobWorked(last, now, (cmd) => commandRuns(cmd, j.command!)))) {
+          probe.workedAt = now.at;
+        }
+      } catch {
+        // No answer (the container is busy or ending): the next sample compares with the last one.
+      } finally {
+        sampling = false;
+      }
+    };
+    const timer = setInterval(() => void sample(), Math.min(JOB_SAMPLE_MS, input.holdMs / 10));
+    timer.unref?.();
+    const probe: NonNullable<typeof input.probe> = { timer };
+    input.probe = probe;
+    void sample();
+  }
+
+  /** The open jobs end with the session: the transcript shows them killed, not running. */
+  private async jobsKilled(input: NonNullable<ActiveRun['input']>, summary: string): Promise<void> {
+    const ended: AgentEvent[] = [...input.jobs].map(([id, job]) => ({
+      kind: 'background_task',
+      id,
+      status: 'killed',
+      ...(job.taskId ? { taskId: job.taskId } : {}),
+      summary,
+    }));
+    input.jobs.clear();
+    if (ended.length === 0) return;
+    await this.channel
+      ?.runEvent(input.runId, JSON.stringify({ type: 'vibem.leftover_jobs' }), ended)
+      .catch(() => undefined);
   }
 
   /**
@@ -3439,6 +3521,8 @@ export class RunExecutor {
     if (!input) return;
     if (input.holding) clearTimeout(input.holding.timer);
     input.holding = undefined;
+    if (input.probe) clearInterval(input.probe.timer);
+    input.probe = undefined;
     if (input.quiet) clearTimeout(input.quiet);
     input.quiet = undefined;
   }
@@ -3447,6 +3531,8 @@ export class RunExecutor {
   private endHold(input: NonNullable<ActiveRun['input']>, close: boolean, entry?: ActiveRun): void {
     if (input.holding) clearTimeout(input.holding.timer);
     input.holding = undefined;
+    if (input.probe) clearInterval(input.probe.timer);
+    input.probe = undefined;
     input.wakeAt = undefined;
     if (close && input.open) {
       input.open = false;
@@ -3548,20 +3634,8 @@ export class RunExecutor {
         ? `killed leftover background: ${commands.join('; ').slice(0, 1000)}`
         : `killed the session: it did not exit ${holdText(input.leftoverMs)} after its final result`,
     );
-    // The jobs end with the session: the transcript shows them finished, not running.
-    const ended: AgentEvent[] = [...input.jobs].map(([id, job]) => ({
-      kind: 'background_task',
-      id,
-      status: 'killed',
-      ...(job.taskId ? { taskId: job.taskId } : {}),
-      summary: 'killed with the session: still running after the final result',
-    }));
-    input.jobs.clear();
-    if (ended.length) {
-      await this.channel
-        ?.runEvent(input.runId, JSON.stringify({ type: 'vibem.leftover_jobs' }), ended)
-        .catch(() => undefined);
-    }
+    entry.jobsStopped = commands;
+    await this.jobsKilled(input, 'killed with the session: still running after the final result');
     await this.leftoverEvent(input.runId, { state: 'killed', until: new Date(this.now()).toISOString(), commands });
     await entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
   }
@@ -3573,9 +3647,7 @@ export class RunExecutor {
    */
   private async leftoverCommands(entry: ActiveRun, input: NonNullable<ActiveRun['input']>): Promise<string[]> {
     const procs = await (this.opts.processes?.(input.runId) ?? Promise.resolve(null)).catch(() => null);
-    const name = (id: string, job: { taskId?: string; command?: string }) =>
-      oneLine(job.command ?? `background job ${job.taskId ?? id}`).slice(0, 200);
-    if (!procs) return [...input.jobs].map(([id, job]) => name(id, job));
+    if (!procs) return [...input.jobs].map(([id, job]) => jobName(id, job));
     const gone: AgentEvent[] = [];
     const out: string[] = [];
     const matched = new Set<number>();
@@ -3593,7 +3665,7 @@ export class RunExecutor {
         continue;
       }
       if (i >= 0) matched.add(i);
-      out.push(name(id, job));
+      out.push(jobName(id, job));
     }
     procs.forEach((p, i) => {
       if (p.background && !matched.has(i)) out.push(oneLine(p.cmd).slice(0, 200));
@@ -3729,6 +3801,7 @@ export class RunExecutor {
         ms?: number;
         root_setup?: NodeRunStepMessage['root_setup'];
         fetched?: NodeRunStepMessage['fetched'];
+        mounts_skipped?: NodeRunStepMessage['mounts_skipped'];
       },
     ) =>
       channel.reportRun({
@@ -3742,6 +3815,7 @@ export class RunExecutor {
         ...(extra.output ? { output: mask(extra.output) } : {}),
         ...(extra.root_setup ? { root_setup: extra.root_setup } : {}),
         ...(extra.fetched?.length ? { fetched: extra.fetched } : {}),
+        ...(extra.mounts_skipped ? { mounts_skipped: extra.mounts_skipped } : {}),
       });
     const begin = (step: RunLogStep, detail?: string) => {
       open = { step, at: this.now() };
@@ -3815,7 +3889,10 @@ export class RunExecutor {
         // before anything is cloned or installed.
         if (run.node_mounts?.length) {
           const tools = this.opts.dataDir.path?.('tools');
-          const checked = await checkNodeMounts(run.node_mounts, { dataDir: tools ? dirname(tools) : undefined });
+          const checked = await checkNodeMounts(run.node_mounts, {
+            dataDir: tools ? dirname(tools) : undefined,
+            view: this.opts.mountView,
+          });
           if (checked.refused) {
             report('placement', 'failed', { detail: checked.refused });
             exit = { ...exit, outcome: 'failed', reason: `${PLACEMENT_REFUSED_PREFIX}${checked.refused}` };
@@ -3828,10 +3905,11 @@ export class RunExecutor {
               nodeMounts.length
                 ? `node mounts: ${nodeMounts.map((m) => `${m.source} → ${m.target} (${m.readonly ? 'ro' : 'rw'})`).join(', ')}`
                 : null,
-              checked.skipped.length ? `skipped: ${checked.skipped.join('; ')}` : null,
+              checked.skipped.length ? `skipped: ${skippedMountsText(checked.skipped)}` : null,
             ]
               .filter(Boolean)
               .join('; '),
+            mounts_skipped: checked.skipped.map((s) => ({ ...s, problem: s.problem.slice(0, 500) })),
           });
         }
         // The session env first: it carries the run's git credentials for cloning (task 269).
@@ -4642,6 +4720,7 @@ export class RunExecutor {
           delete tally.error;
           tally.interrupted = false;
           entry.jobsAbandoned = false;
+          entry.jobsStopped = undefined;
           entry.leftover = undefined;
           entry.handle = handle;
           exited = false;
@@ -4721,15 +4800,19 @@ export class RunExecutor {
         entry.jobsAbandoned &&
         !entry.stopReason &&
         tally.result === true &&
-        exit.outcome === 'failed' &&
+        (exit.outcome === 'failed' || exit.outcome === 'succeeded') &&
         !tally.limit
       ) {
+        // Also when the CLI took the stop as a normal end (VM-3090): the result names what was cut off.
+        const cmds = entry.jobsStopped ?? [];
+        const named = cmds.length ? `: ${cmds.join('; ').slice(0, 400)}` : '';
+        const finished = exit.outcome === 'succeeded' && exit.reason ? exit.reason : 'agent finished';
         exit = {
           ...exit,
           outcome: 'succeeded',
           reason: entry.leftover?.killed
-            ? `agent finished; leftover background commands were stopped ${holdText(entry.input?.leftoverMs ?? 0)} after its final result`
-            : 'agent finished; background job(s) still running were stopped',
+            ? `${finished}; ${LEFTOVERS_STOPPED_NOTE} ${holdText(entry.input?.leftoverMs ?? 0)} after its final result${named}`
+            : `${finished}; ${JOBS_STOPPED_NOTE}${named}`,
         };
       }
       // A work run that hit a usage limit after working keeps its session for a resume (VM-1677).
@@ -4863,11 +4946,11 @@ export class RunExecutor {
           entry.dockerProxy = undefined;
           await proxy.close().catch(() => undefined);
           const removed = await proxy.cleanup();
-          const { containers, networks, volumes, images, tags, kept, errors } = removed;
-          if (containers || networks || volumes || images || tags || kept || errors.length) {
+          const { containers, networks, volumes, images, stages, tags, kept, errors } = removed;
+          if (containers || networks || volumes || images || stages || tags || kept || errors.length) {
             this.opts.log?.(
               `run ${run.id}: removed its test stack (${containers} containers, ${networks} networks, ` +
-                `${volumes} volumes, ${images} images, ${tags} tags${kept ? `; kept ${kept} images labelled vibem.keep` : ''})` +
+                `${volumes} volumes, ${images} images, ${stages} build stages, ${tags} tags${kept ? `; kept ${kept} images labelled vibem.keep` : ''})` +
                 `${errors.length ? `; ${errors.join('; ')}` : ''}`,
             );
           }
@@ -5563,7 +5646,7 @@ export interface AdoptState {
 /** The part of a session's live input a later node process cannot learn from its further output (VM-2287). */
 interface AdoptWaits {
   /** Background jobs still running by their starting call's id, the planned wake-up (ms) and what bounds the hold. */
-  jobs: [id: string, job: { taskId?: string; command?: string; agent?: boolean }][];
+  jobs: [id: string, job: { taskId?: string; command?: string; agent?: boolean; watch?: boolean }][];
   wakeAt?: number;
   agentEndedAt?: number;
   summarized?: boolean;
@@ -5582,6 +5665,8 @@ export interface AdoptDocker {
   maxPids?: number;
   /** Tags the run created through the proxy so far (VM-884: untagged at run end). */
   tags?: string[];
+  /** Unlabelled images its builds made or used (VM-3077: removed at run end). */
+  builds?: { id: string; built: boolean }[];
 }
 
 /** How often a running run's adoption state is written (VM-1661): at most this much output repeats after a crash. */
@@ -6159,6 +6244,12 @@ function leftoverText(commands: readonly string[]): string {
   return `${n} leftover background command${n === 1 ? '' : 's'} (${commands[0]!.slice(0, 120)}${n > 1 ? ` and ${n - 1} more` : ''})`;
 }
 
+/** How often a hold looks at what its jobs do (VM-3090). */
+const JOB_SAMPLE_MS = 60_000;
+
+const jobName = (id: string, job: { taskId?: string; command?: string }) =>
+  oneLine(job.command ?? `background job ${job.taskId ?? id}`).slice(0, 200);
+
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** Quotes, escapes and spacing differ between a command and the shell that runs it (`bash -c … eval '…'`). */
 const squash = (s: string) => s.replace(/['"\\\s]+/g, '');
@@ -6200,6 +6291,8 @@ function noteWake(input: NonNullable<ActiveRun['input']>, ev: AgentEvent, now: n
       if (ev.command) job.command = ev.command;
       // A background subagent (VM-1501): no process of its own to look for, it reports its end.
       if (ev.tool === 'Agent' || ev.tool === 'Task') job.agent = true;
+      // A watch (VM-387) reports events; its growing output is not work to wait for (VM-3090).
+      if (ev.tool === 'Monitor') job.watch = true;
       input.jobs.set(key, job);
     } else {
       for (const [id, job] of input.jobs) {

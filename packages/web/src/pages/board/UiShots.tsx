@@ -10,9 +10,9 @@ import { ExternalLink } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { api } from '../../lib/api.js';
 import { Lightbox } from '../../ui/Lightbox.js';
-import { contentUrl } from '../runs/RunArtifacts.js';
 import { loadTaskArtifacts, taskAttachmentsKey, uiShotPairs } from './TaskAttachments.js';
-import { useTaskRuns } from './TaskDrawer.js';
+import { contentUrl } from '../runs/contentUrl.js';
+import { useTaskRuns } from './taskRuns.js';
 
 const PHASE_LABEL = { before: 'Before', after: 'After', test: 'Test run' } as const;
 

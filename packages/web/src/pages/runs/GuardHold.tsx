@@ -12,9 +12,9 @@ import { api, errorMessage } from '../../lib/api.js';
 import { fullTime, until } from '../../ui/format.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { Button, INPUT } from '../controls.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import { GUARD_LIMITS } from '../settings/guardLimitsModel.js';
 import { LIVE_STATUSES } from './model.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 type Hold = NonNullable<Run['stamps']['guard_hold']>;
 

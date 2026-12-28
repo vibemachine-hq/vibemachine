@@ -51,6 +51,7 @@ const check = (o: Partial<McpCheck>): McpCheck =>
     node_id: 'N1',
     node_name: 'pi',
     ok: true,
+    checkable: true,
     tools: ['a', 'b', 'c'],
     schema_tokens: 1200,
     ms: 40,
@@ -76,6 +77,7 @@ describe('mcp model (task 138)', () => {
     );
     expect(s).toMatchObject({ ok: 1, failed: 1, tools: 1, tokens: 1200 });
     expect(s.latest?.error).toBe('spawn failed');
+    expect(checkSummary([check({ ok: false, checkable: false })])).toMatchObject({ ok: 0, failed: 0, uncheckable: 1 });
     expect(checkSummary(undefined)).toMatchObject({ ok: 0, failed: 0, tools: null, tokens: null });
   });
 

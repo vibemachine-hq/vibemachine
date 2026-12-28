@@ -15,7 +15,6 @@ import { plural } from '../../ui/format.js';
 import { plainTerm, useKitMode } from '../../ui/simple.js';
 import { Button } from '../controls.js';
 import { NoReadyNode } from '../NoReadyNode.js';
-import { reposKey } from '../repos/ReposPage.js';
 import { DiffImages, FileViewer } from './FileViewer.js';
 import {
   ancestors,
@@ -40,6 +39,7 @@ import {
 } from './model.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { BAR_INPUT } from '../../ui/fields.js';
+import { reposKey } from '../repos/queryKeys.js';
 
 const field = BAR_INPUT;
 

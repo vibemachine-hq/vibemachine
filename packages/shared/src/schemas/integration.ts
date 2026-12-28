@@ -1110,6 +1110,18 @@ export const IntegrationOpParams = z.object({
     .regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/, 'expected an op name like pr.list'),
 });
 
+/** A CI artifact's content (VM-3094): the host's ids of the run and the artifact, as `ci.artifacts` lists them. */
+export const CiArtifactParams = z.object({
+  ref: z.string().min(1).max(64),
+  run: z.string().regex(/^\d{1,20}$/, 'expected a run id'),
+  artifact: z.string().regex(/^\d{1,20}$/, 'expected an artifact id'),
+});
+export const CiArtifactQuery = z.object({
+  /** The project's repo (as the op arg `repo`). */
+  repo: z.string().min(1).max(100).optional(),
+  project: z.string().min(1).max(100).optional(),
+});
+
 export const IntegrationOpCall = named(
   'IntegrationOpCall',
   z.strictObject({

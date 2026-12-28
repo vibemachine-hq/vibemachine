@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Pipeline, PipelinePlan, PipelineRun, Project } from '@vibem/shared';
 import { ArrowLeft, FlaskConical, Play, Plus, Trash2, Workflow } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router';
+import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { api, conflictVersion, errorMessage, isNotFound } from '../../lib/api.js';
 import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
@@ -74,6 +74,17 @@ export function GlobalPipelinesTitle({ sub }: { sub: string }) {
   const view = viewOf(sub);
   useDocumentTitle(view.kind === 'list' ? 'Pipelines' : `Pipelines · ${'name' in view ? view.name : 'new'}`);
   return null;
+}
+
+/** The global Pipelines page (VM-990): every pipeline; the global ones are edited here. */
+export function GlobalPipelines() {
+  const { '*': sub = '' } = useParams();
+  return (
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
+      <GlobalPipelinesTitle sub={sub} />
+      <PipelinesPage project={null} sub={sub} />
+    </div>
+  );
 }
 
 /** `sub` = the path below the pipelines page (`deploy-web/runs/<id>`). */

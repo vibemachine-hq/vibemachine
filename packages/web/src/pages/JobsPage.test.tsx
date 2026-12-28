@@ -15,7 +15,6 @@ import {
   jobLogsKey,
   canRetry,
   jobRunHref,
-  jobKey,
   jobTitle,
   jobsListKey,
   jobSortColumns,
@@ -23,7 +22,8 @@ import {
   matchesStatus,
   sortJobs,
 } from './JobsPage.js';
-import { NODES_KEYS } from './NodesPage.js';
+import { jobKey } from './jobKey.js';
+import { NODES_KEYS } from './nodeModel.js';
 
 const now = new Date().toISOString();
 const base = {
@@ -188,6 +188,19 @@ describe('jobs page (task 375)', () => {
     expect(html).toContain('Retry');
     expect(html).not.toContain('Cancel job');
     expect(render('/activity/jobs?job=01JJOB000000000000000BUILD')).toContain('Cancel job');
+  });
+
+  it('a succeeded job with failed items says so in its row, card and drawer (VM-3076)', () => {
+    const partial = {
+      ...jobs[2]!,
+      kind: 'docker.prune',
+      result: { removed: [], failed: [{ kind: 'image', name: 'shop-run:1', error: 'image is in use' }] },
+    } as unknown as Job;
+    const row = render('/activity/jobs', [partial]);
+    expect(row.split('>1 item failed: image shop-run:1: image is in use<').length - 1).toBe(2);
+    const drawer = render(`/activity/jobs?job=${partial.id}`, [partial]);
+    expect(drawer).toContain('aria-label="Failed items"');
+    expect(render(`/activity/jobs?job=${jobs[2]!.id}`)).not.toContain('Failed items');
   });
 
   it('a linked job that is not among the loaded rows opens its drawer (VM-2548)', () => {

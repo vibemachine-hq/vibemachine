@@ -5,7 +5,8 @@ import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { BACKUP_KEYS, BACKUPS_KEY, restorePath, scheduleLine, triggerLabel } from './BackupsSettings.js';
-import { GLOBAL_CONFIG_KEY, GlobalSettings } from './GlobalSettings.js';
+import { GlobalSettings } from './GlobalSettings.js';
+import { GLOBAL_CONFIG_KEY } from './globalConfig.js';
 
 const now = new Date().toISOString();
 const doc = {

@@ -17,7 +17,7 @@ import { SecretField } from '../../ui/SecretField.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { Button, ConfirmDialog, Dialog, INPUT, Toggle } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
-import { useProjectConfig } from '../settings/ProjectSettings.js';
+import { useProjectConfig } from '../settings/projectConfig.js';
 import {
   credentialOf,
   hasCredential,

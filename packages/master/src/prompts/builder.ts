@@ -71,7 +71,7 @@ it may be killed at any moment.
 ## Processes and resources
 - One test command at a time (stop the last one first), in the foreground with a timeout. Wait for background work
   by its completion notification, \`wait $pid\` or \`vibem run|node|job wait\`, never a \`pgrep -f\`/\`sleep\` loop
-  (it matches itself).
+  (it matches itself). Never end your turn before a command you need has ended.
 - Every container you start has a memory limit and no restart policy; tear test stacks down when done. Keep
   parallelism moderate (\`-j2\`, few test workers): the node may be small and shared.
 - Docker in the run (\`DOCKER_HOST\` set): ports you publish bind to the host, out of your reach — create a network
@@ -340,6 +340,12 @@ const OWNER_CHECK = `   Cannot check an acceptance criterion in this run (host, 
 export const FULL_GATE_STEP =
   "Run the project's full test suites (unit, integration) and its quality gate with its default e2e selection.";
 
+/** How a test run waits for a gate longer than one tool call (VM-3090). */
+const GATE_WAIT = `   It can take longer than one tool call may: start it in the background as
+   \`sh -c 'echo $$ > /tmp/gate.pid; exec <gate command>' > /tmp/gate.log 2>&1\`, then wait inside your turn: repeat
+   \`timeout 540 tail --pid=$(cat /tmp/gate.pid) -f /dev/null\` until it no longer exits 124, and read the log. Never end
+   your turn or write the run summary before you have its result.`;
+
 function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessBlock {
   const options: string[] = [];
   // The gate's own e2e selection (VM-1437): a project with e2e tiers runs its smoke tier plus the affected tests here;
@@ -362,6 +368,8 @@ function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessB
   }
   // One test pass verifies its work cycle (task 532, VM-1606; at most TEST_RUN_MAX_TASKS since VM-1786), not only the
   // first task.
+  // VM-3090: a gate outlives one tool call; a turn that ended on it lost it.
+  if (o.verification !== 'queue' && role !== 'tasks') step1 += `\n${GATE_WAIT}`;
   const step2 = step(
     2,
     `Verify the tasks of the work cycle (at most ${TEST_RUN_MAX_TASKS}, oldest first) in a loop: take a task with \`vibem next\`, check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.`,

@@ -3,8 +3,9 @@
  * Resume and Run now ▾ (auto, dev, test, merge, research, design; Start a run… — VM-956), then the tabs of SPEC §14. Each tab's screen arrives with its own
  * task (Board: task 63, Milestones: task 64); until then the tab says what will be there.
  */
+import { boardQuery } from './board/boardData.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ControllerPendingList, Project, Run } from '@vibem/shared';
+import type { Project, Run } from '@vibem/shared';
 import { TEXT_LIMITS } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, MoreHorizontal, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -28,34 +29,17 @@ import {
 } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
-import {
-  BOARD_VIEW_LABELS,
-  useBoardViews,
-  BoardPage,
-  type BoardTabView,
-  useBoardTasks,
-  useMilestones,
-} from './board/BoardPage.js';
-import { TaskPage } from './board/TaskPage.js';
-import { MilestonesPage } from './milestones/MilestonesPage.js';
-import { RunPage } from './runs/RunPage.js';
+import { BOARD_VIEW_LABELS, useBoardViews, BoardPage, type BoardTabView, useMilestones } from './board/BoardPage.js';
 import { shortRun } from './runs/model.js';
-import { ChatsPage, ControllerChats } from './chats/ChatsPage.js';
-import { MemoryPage } from './memory/MemoryPage.js';
-import { RunsPage } from './runs/RunsPage.js';
-import { WorkbenchPage } from './workbench/WorkbenchPage.js';
-import { ControllerChat, controllerModel, hasControllerSession, refreshAfter } from './controller/ControllerChat.js';
-import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js';
 import { ClosedLanes, LaneDrawer, LanesTab } from './board/LanesTab.js';
 import { useLanes } from './board/Lanes.js';
-import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { refusalText } from '../ui/runRefusal.js';
-import { ExpertOnly, useKitMode } from '../ui/simple.js';
+import { useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
-import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
+import { MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
 import { ProjectMenuBody, ProjectPhoneBar, ProjectPhoneBarLoading } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
@@ -84,6 +68,19 @@ import { rovingTabIndex } from '../ui/ariaKeys.js';
 import { useBackCloses } from '../ui/backClose.js';
 import { latestError } from '../lib/latestError.js';
 import { openClean } from '../lib/openClean.js';
+import { lazyPage } from '../ui/lazyPage.js';
+
+const AutomationTab = lazyPage(() => import('./automations/AutomationTab.js').then((m) => m.AutomationTab));
+const ChatsPage = lazyPage(() => import('./chats/ChatsPage.js').then((m) => m.ChatsPage));
+const ControllerTab = lazyPage(() => import('./controller/ProjectControllerTab.js').then((m) => m.ControllerTab));
+const MemoryPage = lazyPage(() => import('./memory/MemoryPage.js').then((m) => m.MemoryPage));
+const MilestonesPage = lazyPage(() => import('./milestones/MilestonesPage.js').then((m) => m.MilestonesPage));
+const ProjectSettings = lazyPage(() => import('./settings/ProjectSettings.js').then((m) => m.ProjectSettings));
+const RunbooksPage = lazyPage(() => import('./workshop/RunbooksPage.js').then((m) => m.RunbooksPage));
+const RunPage = lazyPage(() => import('./runs/RunPage.js').then((m) => m.RunPage));
+const RunsPage = lazyPage(() => import('./runs/RunsPage.js').then((m) => m.RunsPage));
+const TaskPage = lazyPage(() => import('./board/TaskPage.js').then((m) => m.TaskPage));
+const WorkbenchPage = lazyPage(() => import('./workbench/WorkbenchPage.js').then((m) => m.WorkbenchPage));
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -217,7 +214,7 @@ const CLOSED_TASK = new Set(['done', 'cancelled']);
  * first open one by order). Queries share the keys of the pages that show the same data.
  */
 export function useProjectStats(project: Project) {
-  const tasks = useBoardTasks(project.id);
+  const tasks = useQuery(boardQuery(project.id));
   const milestones = useMilestones(project.id);
   const live = useQuery({
     queryKey: ['runs', 'live', project.id],
@@ -234,7 +231,7 @@ export function useProjectStats(project: Project) {
   const current = [...(milestones.data ?? [])].sort((a, b) => a.order - b.order).find((m) => m.status === 'open');
   return {
     openInbox: inbox.data ? (inbox.data[project.id] ?? 0) : null,
-    openTasks: tasks.data ? tasks.data.filter((t) => !CLOSED_TASK.has(t.status)).length : null,
+    openTasks: tasks.data ? tasks.data.tasks.filter((t) => !CLOSED_TASK.has(t.status)).length : null,
     liveRuns: live.data ? live.data.length : null,
     milestone: current ? `${current.key} ${current.title}` : null,
   };
@@ -527,21 +524,6 @@ function BoardTab({ project }: { project: Project }) {
       <LanesTab project={project} />
       <ClosedLanes project={project} />
     </div>
-  );
-}
-
-/**
- * The Controller tab (VM-1444): the controller chat and the project's manual chats in one list (`?chat=<id>` opens a
- * chat; the old `?view=chats` and `/chats/<id>` links land here).
- */
-function ControllerTab({ project }: { project: Project }) {
-  const [params] = useLiveSearchParams();
-  return (
-    <ControllerChats
-      project={project}
-      chatId={params.get('chat') || undefined}
-      controller={<ProjectControllerChat project={project} />}
-    />
   );
 }
 
@@ -1477,66 +1459,6 @@ function RunNowButton({
         </div>
       )}
     </div>
-  );
-}
-
-/** The project's pinned controller chat (tasks 76, 406) with its context limit (task 78). */
-function ProjectControllerChat({ project }: { project: Project }) {
-  const config = useProjectConfig(project.id);
-  return (
-    <ControllerChat
-      draftKey={`controller:${project.id}`}
-      queryKey={['projects', project.id, 'controller']}
-      load={async () => {
-        // A project without a controller session is the normal empty state: ask the run list first, so the browser
-        // does not log a failed 404 request for it (task 526).
-        if (!(await hasControllerSession(project.id))) return null;
-        return (await api.ops.getProjectController({ params: { id: project.id } })) as Run;
-      }}
-      send={async (text, attachments) =>
-        (await api.ops.sayProjectController({
-          params: { id: project.id },
-          body: { text, ...(attachments.length ? { attachments } : {}) },
-        })) as Run
-      }
-      loadPending={async () =>
-        (await api.ops.getProjectControllerPending({ params: { id: project.id } })) as ControllerPendingList
-      }
-      refresh={async () => (await api.ops.refreshProjectController({ params: { id: project.id } })) as Run}
-      compact={async (instructions) =>
-        (await api.ops.compactProjectController({
-          params: { id: project.id },
-          body: instructions ? { instructions } : {},
-        })) as Run
-      }
-      refreshConfig={refreshAfter(config.data)}
-      nextModel={controllerModel(config.data)}
-      scope={`controller:${project.slug}`}
-      confirmActor={`controller:${project.id}`}
-      history
-      projectId={project.id}
-      placeholder="Message the controller"
-      intro={
-        <>
-          <p className="font-[650] text-tx">Project controller</p>
-          {/* Wraps anywhere: a long name or slug ran past the card on phones (VM-1028). */}
-          <p className="mt-1 max-w-[72ch] [overflow-wrap:anywhere]">
-            It plans milestones and tasks, keeps the backlog healthy, answers inbox items with you and changes the
-            project&apos;s settings — ask it anything about {project.name}.
-            <ExpertOnly>
-              {' '}
-              From a terminal:{' '}
-              <code className="font-mono text-[12px] text-tx">vibem controller say &quot;…&quot; -p</code>{' '}
-              {/* The slug may wrap (VM-2104): a long one ran past the panel at 390 px. */}
-              <code data-wrap className="font-mono text-[12px] text-tx">
-                {project.slug}
-              </code>
-              .
-            </ExpertOnly>
-          </p>
-        </>
-      }
-    />
   );
 }
 

@@ -12,7 +12,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { Card, ErrorLine } from '../../ui/kit.js';
 import { plainSetting, useKitMode } from '../../ui/simple.js';
 import { Button } from '../controls.js';
-import { NOT_ALLOWED } from './CheckAction.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 /** The setting a whole-master path belongs to (`tools.policy.claude` → `tools.policy`); null for a project's key. */
 export function masterOnlyKey(path: string): string | null {

@@ -4,7 +4,7 @@
  * exponential backoff, cancels through an AbortSignal and recovers jobs interrupted by a restart. Jobs that run on
  * a node stay queued here until the node channel dispatches them (M2).
  */
-import { JOB_TERMINAL, type Job, type JobStatus, type JsonObject } from '@vibem/shared';
+import { JOB_TERMINAL, jobFailedItems, type Job, type JobStatus, type JsonObject } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import type { JobInput, JobKindFilter, JobUpdate } from '../db/repositories/jobs.js';
 import { HttpError } from '../errors.js';
@@ -154,12 +154,13 @@ export class JobService {
   }
 
   private publish(type: 'job.created' | 'job.updated' | 'job.finished', job: Job, actor: string, change?: Change) {
+    const failed = change ? 0 : jobFailedItems(job).length;
     this.opts.events?.publish({
       type,
       project_id: job.project_id,
       actor,
       // A dry run (e.g. the prune preview) must not read like the real action in Activity (task 355).
-      summary: `job ${job.kind}${job.params?.['dry_run'] === true ? ' (preview)' : ''} ${change ?? job.status}`,
+      summary: `job ${job.kind}${job.params?.['dry_run'] === true ? ' (preview)' : ''} ${change ?? job.status}${failed ? `, ${failed} item${failed === 1 ? '' : 's'} failed` : ''}`,
       ...(job.node_id ? { node_id: job.node_id } : {}),
       data: { job, ...(change ? { change } : {}) } as unknown as JsonObject,
     });

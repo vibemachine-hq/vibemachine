@@ -291,12 +291,13 @@ describe('Docker stream helpers', () => {
 describe('DockerRuntime project networks (task 364)', () => {
   it('creates the network once (an existing one is fine) and attaches the node container when it has one', async () => {
     const { engine, calls } = engineWith({
+      'GET /networks?': () => Promise.resolve([{ Id: 'n1', Name: 'vibem-proj-p1' }]),
       'POST /networks/create': () => Promise.reject(new DockerApiError(409, 'network exists')),
       'POST /networks/vibem-proj-p1/connect': () => Promise.reject(new DockerApiError(403, 'already attached')),
     });
     const rt = new DockerRuntime({ engine: engine as never, selfContainer: 'abc123' });
     await rt.ensureProjectNetwork('vibem-proj-p1', { 'vibem.project': 'P1' });
-    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path}`)).toEqual([
       'POST /networks/create',
       'POST /networks/vibem-proj-p1/connect',
     ]);
@@ -305,18 +306,113 @@ describe('DockerRuntime project networks (task 364)', () => {
       Driver: 'bridge',
       Labels: { 'vibem.managed': 'true', 'vibem.kind': 'project-network', 'vibem.project': 'P1' },
     });
-    expect(calls[1]!.body).toEqual({ Container: 'abc123' });
+    expect(calls.at(-1)!.body).toEqual({ Container: 'abc123' });
     // On the host (no own container): no attach; other networks are refused.
     const host = engineWith({});
     await new DockerRuntime({ engine: host.engine as never, selfContainer: null }).ensureProjectNetwork(
       'vibem-proj-p1',
     );
-    expect(host.calls.map((c) => c.path)).toEqual(['/networks/create']);
+    expect(host.calls.filter((c) => c.method !== 'GET').map((c) => c.path)).toEqual(['/networks/create']);
     await expect(rt.ensureProjectNetwork('bridge')).rejects.toThrow(/not a project network/);
     const failing = engineWith({ 'POST /networks/create': () => Promise.reject(new DockerApiError(500, 'boom')) });
     await expect(
       new DockerRuntime({ engine: failing.engine as never, selfContainer: null }).ensureProjectNetwork('vibem-proj-p1'),
     ).rejects.toThrow(/boom/);
+  });
+
+  /** Docker before 25: a create answers later and refuses only the names it saw when it began; names can be ambiguous. */
+  const oldDocker = () => {
+    const nets: { Id: string; Name: string; Created: string; Containers: Record<string, object> }[] = [];
+    const tick = () => new Promise<void>((r) => setImmediate(r));
+    const add = (Id: string, Name: string, ...containers: string[]) =>
+      nets.push({
+        Id,
+        Name,
+        Created: `2026-12-27T21:10:48.${100 + nets.length}Z`,
+        Containers: Object.fromEntries(containers.map((c) => [c, {}])),
+      });
+    const find = (ref: string) => {
+      const byId = nets.find((n) => n.Id === ref);
+      if (byId) return byId;
+      const named = nets.filter((n) => n.Name === ref);
+      if (named.length > 1) throw new DockerApiError(400, `network ${ref} is ambiguous`);
+      if (!named[0]) throw new DockerApiError(404, `network ${ref} not found`);
+      return named[0];
+    };
+    const json = async (method: string, path: string, body?: { Name?: string; Container?: string }) => {
+      if (path === '/networks/create') {
+        if (nets.some((n) => n.Name === body!.Name)) throw new DockerApiError(409, 'network exists');
+        await tick();
+        add(`id${nets.length + 1}`, body!.Name!);
+        return {};
+      }
+      await tick();
+      if (path.startsWith('/networks?')) {
+        const { name } = JSON.parse(decodeURIComponent(path.split('filters=')[1]!)) as { name: string[] };
+        return nets.filter((n) => n.Name.includes(name[0]!)).map(({ Id, Name }) => ({ Id, Name }));
+      }
+      const [, , ref, action] = path.split('/');
+      const net = find(ref!);
+      if (action === 'connect') net.Containers[body!.Container!] = {};
+      else if (action === 'disconnect') delete net.Containers[body!.Container!];
+      else if (method === 'DELETE') {
+        if (Object.keys(net.Containers).length) throw new DockerApiError(403, 'active endpoints');
+        nets.splice(nets.indexOf(net), 1);
+      }
+      return structuredClone(net);
+    };
+    const logs: string[] = [];
+    const runtime = () =>
+      new DockerRuntime({ engine: { json } as never, selfContainer: 'self', log: (m: string) => logs.push(m) });
+    return { nets, add, json, logs, runtime };
+  };
+
+  it('starts at once, also from two runtimes of the node, create one network (VM-3082)', async () => {
+    const d = oldDocker();
+    await Promise.all([1, 2].map(() => d.json('POST', '/networks/create', { Name: 'raw' })));
+    expect(d.nets).toHaveLength(2); // the engine itself lets both through
+    d.nets.length = 0;
+    const [a, b] = [d.runtime(), d.runtime()];
+    await Promise.all([a, b, a].map((rt) => rt.acquireProjectNetwork('vibem-proj-p1')));
+    expect(d.nets).toMatchObject([{ Name: 'vibem-proj-p1', Containers: { self: {} } }]);
+    expect(d.logs).toEqual([]);
+  });
+
+  it('repairs an existing duplicate: keeps the one in use, else the oldest (VM-3082)', async () => {
+    const d = oldDocker();
+    d.add('old', 'vibem-proj-p1', 'self');
+    d.add('used', 'vibem-proj-p1', 'run1');
+    d.add('longer', 'vibem-proj-p12');
+    await d.runtime().ensureProjectNetwork('vibem-proj-p1');
+    expect(d.nets.map((n) => [n.Id, Object.keys(n.Containers)])).toEqual([
+      ['used', ['run1', 'self']],
+      ['longer', []],
+    ]);
+    expect(d.logs).toEqual(['network vibem-proj-p1 existed twice: removed the unused old, kept used']);
+
+    const idle = oldDocker();
+    idle.add('first', 'vibem-proj-p1');
+    idle.add('second', 'vibem-proj-p1');
+    await idle.runtime().ensureProjectNetwork('vibem-proj-p1');
+    expect(idle.nets.map((n) => n.Id)).toEqual(['first']);
+
+    const busy = oldDocker();
+    busy.add('a', 'vibem-proj-p1', 'run1');
+    busy.add('b', 'vibem-proj-p1', 'run2');
+    await busy.runtime().ensureProjectNetwork('vibem-proj-p1');
+    expect(busy.nets.map((n) => n.Id)).toEqual(['a', 'b']);
+    expect(busy.logs[0]).toMatch(/both are in use: b stays/);
+  });
+
+  it('the last release removes every idle duplicate, but not under a start that comes in meanwhile (VM-3082)', async () => {
+    const d = oldDocker();
+    const rt = d.runtime();
+    await rt.acquireProjectNetwork('vibem-proj-p1');
+    await Promise.all([rt.releaseProjectNetwork('vibem-proj-p1'), rt.acquireProjectNetwork('vibem-proj-p1')]);
+    expect(d.nets).toMatchObject([{ Name: 'vibem-proj-p1', Containers: { self: {} } }]);
+    d.add('dup', 'vibem-proj-p1');
+    await rt.releaseProjectNetwork('vibem-proj-p1');
+    expect(d.nets).toEqual([]);
   });
 
   it('the egress sidecar gets its aliases on the run network (task VM-580: vibem-master)', async () => {
@@ -415,8 +511,10 @@ describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {
         if (path.startsWith('/networks?') && decodeURIComponent(path).includes('project-network')) {
           return Promise.resolve([{ Name: 'vibem-proj-idle' }, { Name: 'vibem-proj-busy' }]);
         }
-        if (path === '/networks/vibem-proj-idle') return Promise.resolve({ Containers: {} });
-        if (path === '/networks/vibem-proj-busy') return Promise.resolve({ Containers: { c1: {} } });
+        const named = /"name":\["vibem-proj-(\w+)"\]/.exec(decodeURIComponent(path))?.[1];
+        if (named) return Promise.resolve([{ Id: `net-${named}`, Name: `vibem-proj-${named}` }]);
+        if (path === '/networks/net-idle') return Promise.resolve({ Containers: {} });
+        if (path === '/networks/net-busy') return Promise.resolve({ Containers: { c1: {} } });
         if (path.startsWith('/networks?')) {
           return Promise.resolve([
             { Id: 'net-mine', Labels: { 'vibem.run': 'R1', 'vibem.node': 'N1' } },
@@ -433,7 +531,7 @@ describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {
       'DELETE /containers/mine-old',
       'DELETE /containers/job-mine',
       'DELETE /networks/net-mine',
-      'DELETE /networks/vibem-proj-idle',
+      'DELETE /networks/net-idle',
     ]);
     // Without a node id (legacy callers) every inactive managed run container is a candidate.
     calls.length = 0;
@@ -974,6 +1072,7 @@ describe('DockerRuntime.adopt (VM-1661)', () => {
             HostConfig: { NetworkMode: opts.network ?? 'bridge' },
           });
         }
+        if (path.startsWith('/networks?')) return Promise.resolve([{ Id: 'net1', Name: 'vibem-proj-p1' }]);
         if (method === 'GET' && path.startsWith('/networks/')) return Promise.resolve({ Containers: {} });
         return Promise.resolve({ State: {} });
       },
@@ -1016,7 +1115,7 @@ describe('DockerRuntime.adopt (VM-1661)', () => {
     expect(c.calls).toContain('DELETE /containers/vibem-egress-01run?force=1');
     expect(c.calls).toContain('DELETE /networks/vibem-net-01run');
     // The project network had one user (the adopted run): released, so the idle network goes.
-    expect(c.calls).toContain('DELETE /networks/vibem-proj-p1');
+    expect(c.calls).toContain('DELETE /networks/net1');
   });
 
   it('refuses containers that are not run containers', async () => {

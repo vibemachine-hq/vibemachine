@@ -1,12 +1,15 @@
 /**
  * Docker actions on the node (SPEC §17.28, task 233): logs, inspect, stop, restart and remove of containers, remove of
  * images and volumes, requested by the master over the node channel (`docker.action`). The master authorises the
- * caller; the node refuses objects without `vibem.managed=true` unless the request allows unmanaged ones.
+ * caller; the node refuses objects without `vibem.managed=true` (on a container: not just copied from its image,
+ * VM-3088) unless the request allows unmanaged ones.
  */
 import type { LogsOpenMessage, NodeDockerActionMessage, NodeDockerResultMessage } from '@vibem/shared';
 import { DOCKER_LOGS_MAX_BYTES, VIBEM_LABELS } from '@vibem/shared/node';
 import type { Readable } from 'node:stream';
 import { DockerApiError, type DockerEngine } from './engine.js';
+import { inspectedOwnLabels } from './own-labels.js';
+import { hasSeveralNames, removeImageUnforced } from './image-remove.js';
 
 /** The engine calls the actions need (a fake in tests). */
 export type ActionEngine = Pick<DockerEngine, 'json' | 'logs'>;
@@ -45,9 +48,10 @@ export function dockerActions(engine: ActionEngine): DockerActionHandler {
       case 'container.rm': {
         const info = await engine.json<{
           Id: string;
+          Image?: string;
           Config?: { Labels?: Record<string, string> | null; Tty?: boolean };
         }>('GET', `/containers/${t}/json`);
-        managed(info.Config?.Labels, msg, 'container');
+        managed(await inspectedOwnLabels(engine, info), msg, 'container');
         const id = info.Id;
         if (msg.action === 'container.inspect') return { inspect: info };
         if (msg.action === 'container.logs') {
@@ -62,11 +66,29 @@ export function dockerActions(engine: ActionEngine): DockerActionHandler {
         return {};
       }
       case 'image.rm': {
-        const info = await engine.json<{ Config?: { Labels?: Record<string, string> | null } }>(
-          'GET',
-          `/images/${t}/json`,
-        );
+        const info = await engine.json<{
+          Id: string;
+          RepoTags?: string[] | null;
+          RepoDigests?: string[] | null;
+          Config?: { Labels?: Record<string, string> | null };
+        }>('GET', `/images/${t}/json`);
         managed(info.Config?.Labels, msg, 'image');
+        const image = { id: info.Id, tags: info.RepoTags ?? [], digests: info.RepoDigests ?? [] };
+        // An id means the image with all its names (VM-3076); a name keeps Docker's own meaning.
+        if (!msg.force && msg.target === info.Id && hasSeveralNames(image)) {
+          // Docker would drop the first names before it notices the container at the last one.
+          const containers = await engine.json<{ Id: string; Names?: string[]; ImageID?: string }[]>(
+            'GET',
+            '/containers/json?all=true',
+          );
+          const user = containers.find((c) => c.ImageID === info.Id);
+          if (user) {
+            const name = user.Names?.[0]?.replace(/^\//, '') || user.Id.slice(0, 12);
+            throw new ActionError('conflict', `image is used by container ${name}`);
+          }
+          await removeImageUnforced(engine, image);
+          return {};
+        }
         await engine.json('DELETE', `/images/${t}?force=${msg.force ? 'true' : 'false'}`);
         return {};
       }
@@ -117,7 +139,7 @@ export function containerLogFollower(
   engine: Pick<DockerEngine, 'json' | 'followLogs'>,
 ): (msg: LogsOpenMessage) => Promise<Readable> {
   return async (msg) => {
-    let info: { Id: string; Config?: { Labels?: Record<string, string> | null; Tty?: boolean } };
+    let info: { Id: string; Image?: string; Config?: { Labels?: Record<string, string> | null; Tty?: boolean } };
     try {
       info = await engine.json('GET', `/containers/${enc(msg.container)}/json`);
     } catch (err) {
@@ -126,7 +148,7 @@ export function containerLogFollower(
       }
       throw new CodedError('failed', (err as Error).message.replace(/^[A-Z]+ \/\S*: /, ''));
     }
-    if (info.Config?.Labels?.[VIBEM_LABELS.managed] !== 'true' && !msg.allow_unmanaged) {
+    if (!msg.allow_unmanaged && (await inspectedOwnLabels(engine, info))[VIBEM_LABELS.managed] !== 'true') {
       throw new CodedError('forbidden', `container ${msg.container} is not managed by VibeMachine`);
     }
     return engine.followLogs(info.Id, { tail: msg.tail, tty: info.Config?.Tty === true });

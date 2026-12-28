@@ -21,7 +21,6 @@ import { renderBothModes } from './renderModes.js';
 import {
   builtInValue,
   derivedHint,
-  describeCron,
   featureOff,
   firstValue,
   labelKey,
@@ -40,6 +39,7 @@ import {
   typeNumber,
   type NumberDraft,
 } from './SettingField.js';
+import { describeCron } from './cronText.js';
 
 describe('issue intake rules in words (VM-2803)', () => {
   const path = 'integrations.issue_intake.rules';

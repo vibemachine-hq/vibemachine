@@ -330,6 +330,26 @@ describe('NodeRunDispatcher', () => {
     expect(ev!.data).toEqual({ workshop: false, repos: fetched });
   });
 
+  it('the node mounts a node left out are marked in the stamps, and unmarked when it has them again (VM-3074)', () => {
+    const mount = (n: string) => ({ source: `/srv/${n}`, target: `/data/${n}`, mode: 'ro' as const });
+    const run = mkRun({ status: 'starting', stamps: { node_mounts: [mount('a'), mount('b')] } } as never);
+    const placement = (mounts_skipped?: { source: string; target: string; problem: string }[]) => {
+      dispatcher.onStep(nodeId, {
+        type: 'run.step',
+        run_id: run.id,
+        step: 'placement',
+        state: 'info',
+        at: '2026-12-27T10:00:00.000Z',
+        ...(mounts_skipped ? { mounts_skipped } : {}),
+      });
+      return mdb.repos.runs.get(run.id)!.stamps.node_mounts;
+    };
+    const marked = [mount('a'), { ...mount('b'), skipped: 'missing' }];
+    expect(placement([{ source: '/srv/b', target: '/data/b', problem: 'missing' }])).toEqual(marked);
+    expect(placement()).toEqual(marked);
+    expect(placement([])).toEqual([mount('a'), mount('b')]);
+  });
+
   it('the prompt carries the prompt-builder harness of the project (task 142)', async () => {
     mdb.repos.projects.update(project.id, {
       config_overrides: { prompt_builder: { dev: { forbid: ['docker'] } } },

@@ -42,6 +42,7 @@ import {
   type RunStart,
   workerEnv,
 } from './runs.js';
+import { claudeShellScript } from '../test/claude-shell.js';
 import { ImageBuildError, type EnsuredImage, type EnsureImageInput } from './images.js';
 import type { RunControl } from './docker/run-control.js';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
@@ -916,6 +917,9 @@ describe('RunExecutor', () => {
     const placement = steps.find((s) => s.step === 'placement');
     expect(placement).toMatchObject({ state: 'warn' });
     expect(placement!.detail).toContain('/srv/absent: source');
+    expect(placement!.mounts_skipped).toEqual([
+      { source: join(tmp, 'absent'), target: '/srv/absent', problem: expect.stringMatching(/missing/) },
+    ]);
   });
 
   it('a missing required node mount refuses the run before the workspace (task VM-135)', async () => {
@@ -2100,8 +2104,90 @@ describe('RunExecutor steer (task 316)', () => {
       expect(after[1]).toBe('stopping the session and its background processes');
       expect(exitReport()).toMatchObject({
         outcome: 'succeeded',
-        reason: 'agent finished; background job(s) still running were stopped',
+        reason: 'agent finished; background job(s) still running were stopped: timeout 3500 scripts/gate.sh',
       });
+    });
+
+    // VM-3090: what the session's processes do decides whether a job is waited for beyond the first hold.
+    const activity = (cpu: () => number, extra: { listen?: boolean } = {}) =>
+      vi.fn(() => {
+        const stat = (pid: number, ppid: number, ticks: number) =>
+          `${pid} (x) S ${ppid} 0 0 0 0 0 0 0 0 0 ${ticks} 0 0 0 0 0 1 0 ${pid}`;
+        return [
+          '--procs',
+          `21\t${stat(21, 1, 5)}\t0\t\tclaude -p`,
+          `30\t${stat(30, 21, 0)}\t0\t\t/bin/bash -c ${claudeShellScript('scripts/gate.sh --all')}`,
+          `31\t${stat(31, 30, cpu())}\t0\t[77]\tnode vitest`,
+          '--uptime',
+          '100 100',
+          '--tcp',
+          ...(extra.listen ? ['0: 00000000:0BB8 00000000:0000 0A 0:0 0:0 0 1000 0 77'] : []),
+          '--files',
+          '--cgroups',
+          '',
+        ].join('\n');
+      });
+    const gateSession = (exec: (argv: readonly string[]) => string) =>
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [bgCall('bg1', 'scripts/gate.sh --all'), bgRunning('bg1', 'g1'), result('gate started')],
+        echo: () => [],
+        exec,
+      });
+
+    it('a job that works is held for beyond the hold and its result reaches the agent (VM-3090)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 200 }));
+      executor.attach(channel);
+      let ticks = 0;
+      gateSession(activity(() => (ticks += 1000)));
+      await executor.start(claude());
+      await until(() => holdSteps().some((s) => /still working: holding on/.test(s ?? '')));
+      await new Promise((r) => setTimeout(r, 500));
+      expect(exitReport()).toBeUndefined();
+      expect(inputOf().closed).toBe(false);
+      expect(holdSteps().filter((s) => /still working: holding on/.test(s ?? ''))).toHaveLength(1);
+      runtime.emit([bgDone('bg1', 'g1'), text('gate green'), result('verified')]);
+      await until(() => inputOf().closed);
+      runtime.exit(0);
+      await until(() => exitReport() !== undefined);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded', reason: 'agent finished' });
+    });
+
+    it.each([
+      ['idle', activity(() => 7)],
+      [
+        'a server',
+        (() => {
+          let ticks = 0;
+          return activity(() => (ticks += 1000), { listen: true });
+        })(),
+      ],
+    ])('a job that is %s ends with the first hold and the result names it (VM-3090)', async (_what, exec) => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 200 }));
+      executor.attach(channel);
+      gateSession(exec);
+      await executor.start(claude());
+      await until(() => exitReport() !== undefined);
+      expect(exec.mock.calls.length).toBeGreaterThan(1);
+      expect(holdSteps().some((s) => /still working: holding on/.test(s ?? ''))).toBe(false);
+      expect(exitReport()).toMatchObject({
+        outcome: 'succeeded',
+        reason: 'agent finished; background job(s) still running were stopped: scripts/gate.sh --all',
+      });
+      const killed = events.flatMap((e) => e.events).filter((e) => e.kind === 'background_task');
+      expect(killed.at(-1)).toMatchObject({ id: 'bg1', status: 'killed' });
+    });
+
+    it('a job that stops working is let go after half a hold without work (VM-3090)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 200 }));
+      executor.attach(channel);
+      let ticks = 0;
+      gateSession(activity(() => (ticks < 12_000 ? (ticks += 1000) : ticks)));
+      await executor.start(claude());
+      await until(() => exitReport() !== undefined);
+      expect(holdSteps().some((s) => /still working: holding on/.test(s ?? ''))).toBe(true);
+      expect(exitReport()!.reason).toMatch(/still running were stopped: scripts\/gate\.sh --all$/);
     });
 
     // VM-966: a finished session whose CLI does not exit (a self-matching `pgrep -f` loop kept it alive 30+ min).

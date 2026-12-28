@@ -8,6 +8,7 @@ export {
   type WorkflowRunInfo,
   type WorkflowRunsQuery,
   type CiRunInfo,
+  type CiArtifactInfo,
   type CheckAnnotation,
   type CiJobInfo,
   type CiDispatchResult,

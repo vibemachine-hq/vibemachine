@@ -10,8 +10,9 @@ import { INTEGRATIONS_KEY } from '../integrations/query.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { rowsOf, type PendingEdit } from '../../ui/config.js';
-import { ConfigGroup, GLOBAL_CONFIG_KEY, GlobalSettings } from './GlobalSettings.js';
+import { ConfigGroup, GlobalSettings } from './GlobalSettings.js';
 import { NotificationsLine, NotificationTableCard, tablePlacement } from './NotificationsSettings.js';
+import { GLOBAL_CONFIG_KEY } from './globalConfig.js';
 
 const noEditing: ConfigEditing = {
   pending: new Map(),

@@ -5,7 +5,8 @@
  * checked by inspecting it first — a foreign object is "not found"), creates are rewritten by `proxy-policy.ts`, and
  * networks it creates are joined by the run container so it reaches the stack by service name. At run end `cleanup()`
  * removes the run's containers, networks, volumes and images (those labelled `vibem.keep=true` stay; the master removes
- * them after `runtime.run_image_ttl_hours`) and the tags it put on other images (VM-884). Streams (logs, events, build contexts) are piped; attach and
+ * them after `runtime.run_image_ttl_hours`), the unlabelled images its builds left (VM-3077) and the tags it put on
+ * other images (VM-884). Streams (logs, events, build contexts) are piped; attach and
  * exec start (HTTP upgrade) are spliced raw after the ownership check and the daemon's 101.
  */
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -13,6 +14,8 @@ import type { Socket } from 'node:net';
 import { chmod, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Duplex } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
+import { BuildOutputReader, nodeBuildHolds, type BuildHolds } from './build-holds.js';
 import {
   canonicalBody,
   classify,
@@ -49,6 +52,8 @@ export interface RunDockerProxyOptions {
   /** The run container's name: joined to networks the run creates. */
   runContainer: string;
   log?: (msg: string) => void;
+  /** Unlabelled images of builds in runs (VM-3077; default: the node's). */
+  holds?: BuildHolds;
 }
 
 /** What `cleanup()` removed (and kept). */
@@ -58,6 +63,8 @@ export interface RunDockerCleanup {
   volumes: number;
   /** Images labelled with the run. */
   images: number;
+  /** Unlabelled images of its builds: earlier stages, steps of failed builds (VM-3077). */
+  stages: number;
   /** Tags the run put on images it did not build, untagged. */
   tags: number;
   /** Images labelled `vibem.keep=true`, left for the TTL. */
@@ -68,6 +75,7 @@ export interface RunDockerCleanup {
 interface ImageInspect {
   Id: string;
   RepoTags?: string[] | null;
+  RepoDigests?: string[] | null;
   Config?: { Labels?: Record<string, string> | null };
 }
 
@@ -140,6 +148,20 @@ export class RunDockerProxy {
     for (const t of tags) this.tags.add(t);
   }
 
+  private get holds(): BuildHolds {
+    return this.opts.holds ?? nodeBuildHolds;
+  }
+
+  /** Unlabelled images the run's builds made or used (VM-3077), for {@link adoptBuilds}. */
+  get buildImages(): { id: string; built: boolean }[] {
+    return this.holds.of(this.opts.run.runId);
+  }
+
+  /** What {@link buildImages} was in the previous node process. */
+  adoptBuilds(images: Iterable<{ id: string; built: boolean }>): void {
+    for (const i of images) this.holds.hold(this.opts.run.runId, i.id, i.built);
+  }
+
   /** Removes everything the run created through the proxy (run end). Never throws. */
   async cleanup(): Promise<RunDockerCleanup> {
     const label = encodeURIComponent(JSON.stringify({ label: ownedLabelFilter(this.opts.run.runId) }));
@@ -148,6 +170,7 @@ export class RunDockerProxy {
       networks: 0,
       volumes: 0,
       images: 0,
+      stages: 0,
       tags: 0,
       kept: 0,
       errors: [],
@@ -212,6 +235,18 @@ export class RunDockerProxy {
       ) {
         out.images++;
       }
+    }
+    // What its builds left without a label. No force: what a container or another image still needs stays.
+    for (const id of this.holds.release(this.opts.run.runId)) {
+      const info = await this.daemon('GET', `/images/${id}/json`).catch(() => null);
+      if (info?.status !== 200) continue;
+      const image = info.body as ImageInspect;
+      const names = [...(image.RepoTags ?? []), ...(image.RepoDigests ?? [])].filter((r) => !r.startsWith('<none>'));
+      if (names.length || Object.keys(this.labelsOf(image)).some((l) => l.startsWith('vibem.'))) continue;
+      const r = await this.daemon('DELETE', `/images/${image.Id}?noprune=1`).catch(() => null);
+      if (r && r.status < 300) out.stages++;
+      else if (r?.status !== 404 && r?.status !== 409)
+        out.errors.push(`build stage ${id}: ${r?.status ?? 'no answer'}`);
     }
     return out;
   }
@@ -371,6 +406,51 @@ export class RunDockerProxy {
     });
   }
 
+  /**
+   * `POST /build`: piped, reading the ids of the images it makes (VM-3077). A quiet build's answer has none, so the
+   * daemon is asked for the full output and the client gets what a quiet build answers: the image id, or all of it when
+   * the build failed.
+   */
+  private build(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: (query: URLSearchParams) => string,
+    query: URLSearchParams,
+  ): Promise<void> {
+    refuseFormBody(req.headers['content-type']);
+    const quiet = /^(1|true|t|yes|on)$/i.test(query.get('q') ?? '');
+    query.delete('q');
+    const reader = new BuildOutputReader((id, built) => this.holds.hold(this.opts.run.runId, id, built));
+    return new Promise((resolve, reject) => {
+      const headers = { ...req.headers };
+      delete headers.host;
+      const options = { socketPath: this.opts.daemonSocket, method: 'POST', path: path(query), headers };
+      const preq = request(options, (pres) => {
+        const text = new StringDecoder('utf8');
+        const kept: Buffer[] = [];
+        res.writeHead(pres.statusCode ?? 500, pres.headers);
+        res.flushHeaders();
+        pres.on('data', (d: Buffer) => {
+          reader.push(text.write(d));
+          if (quiet) kept.push(d);
+        });
+        pres.on('error', reject);
+        pres.on('end', () => {
+          reader.end();
+          if (quiet) {
+            const ok = pres.statusCode === 200 && !reader.failed && reader.imageId;
+            res.end(ok ? `${JSON.stringify({ stream: `${reader.imageId}\n` })}\r\n` : Buffer.concat(kept));
+          }
+          resolve();
+        });
+        if (!quiet) pres.pipe(res);
+      });
+      preq.on('error', reject);
+      res.on('close', () => preq.destroy());
+      req.pipe(preq);
+    });
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://docker');
     const version = /^\/v\d+\.\d+(?=\/)/.exec(url.pathname)?.[0] ?? '';
@@ -389,7 +469,7 @@ export class RunDockerProxy {
         return this.forward(req, res, target(path, scoped));
       }
       case 'build':
-        return this.forward(req, res, target(path, rewriteBuildQuery(q, run)));
+        return this.build(req, res, (query) => target(path, query), rewriteBuildQuery(q, run));
       case 'image_tag':
         return this.tagImage(req, res, q, target());
       case 'image_remove':

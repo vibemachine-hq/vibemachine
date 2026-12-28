@@ -31,6 +31,7 @@ import {
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
 import { DeviceKind, DeviceProtect, GPU_VENDORS } from './device.js';
+import { DOCKER_LEFTOVER_KINDS } from '../constants.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 import { RUN_LOG_OUTPUT_MAX, RunControlAction, RunLogState, RunLogStep } from './run.js';
@@ -333,6 +334,18 @@ export const NodeDiskGcMessage = z.object({
   active_runs: z.array(Ulid).max(100_000),
 });
 export type NodeDiskGcMessage = z.infer<typeof NodeDiskGcMessage>;
+
+/** First protocol with `docker.leftovers` (task VM-3077). */
+export const DOCKER_LEFTOVERS_PROTOCOL = 50;
+
+/** Master → node: list the unlabelled Docker leftovers, or remove those of `kinds` (`dry_run: false`). */
+export const NodeDockerLeftoversMessage = z.object({
+  type: z.literal('docker.leftovers'),
+  request_id: z.string().min(1).max(64),
+  dry_run: z.boolean(),
+  kinds: z.array(z.enum(DOCKER_LEFTOVER_KINDS)).max(DOCKER_LEFTOVER_KINDS.length),
+});
+export type NodeDockerLeftoversMessage = z.infer<typeof NodeDockerLeftoversMessage>;
 
 /** First protocol with `registry.test` (task VM-206). */
 export const REGISTRY_TEST_PROTOCOL = 29;
@@ -1069,6 +1082,11 @@ export const NodeMcpCheckMessage = z.object({
      * on PATH); a node without that version reports the check failed. Older masters send none.
      */
     install: NodeMcpInstallSpec.shape.install.optional(),
+    /**
+     * The project of a project-only stdio server (VM-3083): it is checked in that project's run image. The result's
+     * `project_image` says whether the node had it; older nodes ignore this field and report no `project_image`.
+     */
+    project: z.object({ id: Ulid, slug: z.string().min(1).max(200) }).optional(),
   }),
 });
 export type NodeMcpCheckMessage = z.infer<typeof NodeMcpCheckMessage>;
@@ -1864,6 +1882,14 @@ export const NodeRunStepMessage = z.object({
    * publishes it as `run.repos_fetched`. Older masters drop the field.
    */
   fetched: z.array(RepoFetch).max(50).optional(),
+  /**
+   * On the `placement` step (task VM-3074): the run's node mounts the node left out, with the reason ([] = none). The
+   * master marks them in the run's stamps. Older masters drop the field.
+   */
+  mounts_skipped: z
+    .array(z.object({ source: z.string().max(1000), target: z.string().max(1000), problem: z.string().max(500) }))
+    .max(100)
+    .optional(),
 });
 export type NodeRunStepMessage = z.infer<typeof NodeRunStepMessage>;
 /** First protocol with `run.step`. */
@@ -2329,6 +2355,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeSecretsResultMessage,
   NodeAccountsWipeMessage,
   NodeDiskGcMessage,
+  NodeDockerLeftoversMessage,
   NodeRegistryTestMessage,
   NodeProjectPurgeMessage,
   NodeRemoveMessage,

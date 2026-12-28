@@ -1,9 +1,10 @@
 // MCP check (task 40) with a scripted runtime (stdio) and a local Streamable HTTP stub.
+import { spawnSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { listenServerOnTestPort } from '../../master/test/ports.js';
-import { checkMcpServer, stderrExcerpt } from './mcp-check.js';
+import { checkMcpServer, checkOnNode, SERVER_WITH_REQUESTS, stderrExcerpt } from './mcp-check.js';
 
 const tools = [
   { name: 'resolve-library-id', description: 'Find a library', inputSchema: { type: 'object' } },
@@ -77,6 +78,54 @@ describe('checkMcpServer (stdio via the runtime)', () => {
     expect((await checkMcpServer({ name: 'x', transport: 'stdio', command: 'x', args: [] })).error).toBe(
       'stdio check needs a runtime',
     );
+  });
+});
+
+describe('the shell around a stdio server (VM-3086)', () => {
+  const sh = (...argv: string[]) =>
+    spawnSync('sh', ['-c', SERVER_WITH_REQUESTS, 'sh', ...argv], {
+      env: { ...process.env, VIBEM_MCP_REQUEST: 'one\ntwo', VIBEM_MCP_HOLD: '60' },
+      encoding: 'utf8',
+      timeout: 8000,
+    });
+
+  it('ends with the server and its exit code, not after the hold time', () => {
+    expect(sh('no-such-mcp-server')).toMatchObject({ status: 127, stderr: expect.stringMatching(/not found/) });
+    expect(sh('sh', '-c', 'exit 3').status).toBe(3);
+  });
+
+  it('gives the server every request and its arguments as they are', () => {
+    const r = sh('sh', '-c', 'read -r a; read -r b; echo "$a+$b $1"', 'x', 'a b');
+    expect(r).toMatchObject({ status: 0, stdout: 'one+two a b\n' });
+  });
+});
+
+describe('checkOnNode with a project-only server (VM-3083)', () => {
+  const dataDir = { tools: () => Promise.resolve([]), sessionData: () => Promise.reject(new Error('unused')) };
+  const target = { name: 'r2', transport: 'stdio' as const, command: 'r2mcp', args: [] };
+  const project = { id: '01PROJ', slug: 'shop' };
+  const answer = { output: [rpc(1, {}), rpc(2, { tools })], hang: true };
+
+  it.each([
+    ['the project image', () => Promise.resolve('vibem-project-shop:latest'), 'vibem-project-shop:latest', true],
+    ['the plain image its runs use', () => Promise.resolve(null), 'vibemachine-run:dev', true],
+    ['the plain image, not the project one', () => Promise.resolve(undefined), 'vibemachine-run:dev', false],
+    ['the plain image when Docker fails', () => Promise.reject(new Error('x')), 'vibemachine-run:dev', false],
+  ])('starts in %s', async (_what, projectImage, image, own) => {
+    const runtime = new FakeRuntime().script(answer);
+    const r = await checkOnNode({ ...target, project }, dataDir, {
+      runtime,
+      image: 'vibemachine-run:dev',
+      projectImage,
+    });
+    expect(r).toMatchObject({ ok: true, project_image: own });
+    expect(runtime.started[0]!.image).toBe(image);
+  });
+
+  it('other servers keep the plain image and say nothing about a project', async () => {
+    const runtime = new FakeRuntime().script(answer);
+    const r = await checkOnNode(target, dataDir, { runtime, image: 'vibemachine-run:dev' });
+    expect(r).not.toHaveProperty('project_image');
   });
 });
 

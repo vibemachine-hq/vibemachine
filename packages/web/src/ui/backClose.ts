@@ -9,7 +9,7 @@
  * On the app's first history entry Back would leave the app without any event, so opening an overlay there adds an entry
  * for the same page. Once nothing is open that entry is skipped: Back leaves the app at once, as before.
  */
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useLocation } from 'react-router';
 
 interface Overlay {
@@ -51,10 +51,11 @@ export class BackCloser {
     if (!this.returning) this.here = this.entry();
   }
 
-  /** An overlay opened; the returned function takes it off again. */
-  open(close: Overlay['close']): () => void {
+  /** An overlay opened (`beneath`: under those already open); the returned function takes it off again. */
+  open(close: Overlay['close'], beneath = false): () => void {
     const overlay = { close };
-    this.overlays.push(overlay);
+    if (beneath) this.overlays.unshift(overlay);
+    else this.overlays.push(overlay);
     this.moved();
     if (close && this.here.idx === 0 && !this.returning) {
       const { history } = this.win;
@@ -107,16 +108,19 @@ export class BackCloser {
 /** Made when the module loads, before the router listens. */
 const closer = typeof window === 'undefined' ? null : new BackCloser(window);
 
-/** Back closes the overlay while it is `open`; `close` null = it has an address of its own, the router closes it. */
-export function useBackCloses(open: boolean, close: (() => void) | null): void {
+/**
+ * Back closes the overlay while it is `open`; `close` null = it has an address of its own, the router closes it.
+ * `beneath` is read when it opens: true = it was on screen before and goes under the overlays already open (VM-3099).
+ */
+export function useBackCloses(open: boolean, close: (() => void) | null, beneath?: RefObject<boolean>): void {
   const latest = useRef(close);
   useEffect(() => {
     latest.current = close;
   });
   const own = close === null;
   useEffect(() => {
-    if (open) return closer?.open(own ? null : () => latest.current?.());
-  }, [open, own]);
+    if (open) return closer?.open(own ? null : () => latest.current?.(), beneath?.current);
+  }, [open, own, beneath]);
 }
 
 /** Follows the router's moves; once, inside the router. */

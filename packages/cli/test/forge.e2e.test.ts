@@ -1,10 +1,14 @@
 // `vibem pr ls|show`, `vibem issue ls|show|comment` (task VM-1056) and `vibem ci ls|run|wait` (VM-1470) against a real test master: an integration
 // whose git facet is a fake git provider, named by the project's repo_host role; the commands name the role, not the
 // integration, and the master runs the generic git ops with the integration's credential.
-import type { IntegrationFacets } from '@vibem/shared';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { CiArtifactInfo, IntegrationFacets } from '@vibem/shared';
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeGitProvider } from '../../master/src/git/index.js';
+import { zip } from '../../master/test/folder-archives.js';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
@@ -287,6 +291,95 @@ describe('vibem ci (VM-1470)', () => {
     ]);
     const none = await run(runToken, ['ci', 'logs', '--job', 'Deploy']);
     expect(none).toMatchObject({ code: 1, err: 'vibem: no CI run found (forge)' });
+  });
+});
+
+describe('vibem ci artifacts / ci artifact get (VM-3094)', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'vibem-forge-artifacts-'));
+  afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+  const artifact = (id: string, name: string, over: Partial<CiArtifactInfo> = {}): CiArtifactInfo => ({
+    id,
+    name,
+    size: 2048,
+    expired: false,
+    created_at: '2026-12-10T01:40:00Z',
+    expires_at: '2026-12-24T01:40:00Z',
+    ...over,
+  });
+
+  beforeAll(() => {
+    git.ciRunList.set('shop-app', [
+      {
+        id: '30',
+        workflow: 'Nightly',
+        path: '.github/workflows/nightly.yml',
+        title: 'Nightly',
+        branch: 'main',
+        sha: 'f'.repeat(40),
+        event: 'schedule',
+        status: 'completed',
+        conclusion: 'failure',
+        url: 'https://forge.example.com/acme/shop-app/actions/runs/30',
+        created_at: '2026-12-10T01:00:00Z',
+        started_at: null,
+        updated_at: '2026-12-10T01:43:13Z',
+        duration_s: 1,
+        attempt: 2,
+        failed_jobs: [],
+      },
+    ]);
+    git.ciArtifactList.set('30', [
+      artifact('300', 'e2e', { created_at: '2026-12-10T01:10:00Z' }),
+      artifact('301', 'e2e'),
+      artifact('302', 'old', { expired: true }),
+    ]);
+    git.ciArtifactZips.set(
+      '301',
+      zip([
+        { path: 'results/a/error-context.md', data: '# Error' },
+        { path: 'results/a/shot.png', data: 'png' },
+        { path: 'results/link.md', link: '/etc/passwd' },
+      ]),
+    );
+  });
+
+  it('lists name, size and expiry; an unknown run → exit 1', async () => {
+    const ls = await run(runToken, ['ci', 'artifacts', '30']);
+    expect(ls, ls.err).toMatchObject({ code: 0 });
+    expect(ls.out.split('\n')).toEqual([
+      `Nightly #30 on main at ${'f'.repeat(12)}: failure`,
+      expect.stringMatching(/^e2e {2}2(\.0)? Ki?B {2}expires 2026-12-24T01:40$/),
+      expect.stringMatching(/^e2e {2}/),
+      expect.stringMatching(/^old {2}2(\.0)? Ki?B {2}expired 2026-12-24T01:40$/),
+    ]);
+    expect(await run(runToken, ['ci', 'artifacts', '99'])).toMatchObject({
+      code: 1,
+      err: 'vibem: CI run 99 not found (forge)',
+    });
+  });
+
+  it('saves the matching files of the newest artifact of that name', async () => {
+    const dir = join(tmp, 'got');
+    const got = await run(runToken, ['ci', 'artifact', 'get', '30', 'e2e', '--path', '*.md', '-o', dir]);
+    expect(got, got.err).toMatchObject({ code: 0 });
+    expect(got.out).toContain(`${dir}/results/a/error-context.md`);
+    expect(got.out).toContain('left out results/link.md: not a regular file');
+    expect(got.out).toContain('1 of 3 files saved');
+    expect(readFileSync(join(dir, 'results/a/error-context.md'), 'utf8')).toBe('# Error');
+    expect(readdirSync(join(dir, 'results'))).toEqual(['a']);
+    expect(readdirSync(join(dir, 'results/a'))).toEqual(['error-context.md']);
+  });
+
+  it('says what is wrong: no match, no such name, expired, no target', async () => {
+    const get = (...args: string[]) => run(runToken, ['ci', 'artifact', 'get', '30', ...args]);
+    const dir = join(tmp, 'none');
+    const none = await get('e2e', '--path', '*.log', '-o', dir);
+    expect(none.code).toBe(1);
+    expect(none.err).toMatch(/no file of e2e matches \*\.log \(3 files, e\.g\. results\/a\/error-context\.md/);
+    expect((await get('nope', '-o', dir)).err).toBe('vibem: CI run 30 has no artifact nope (it has e2e, old)');
+    expect((await get('old', '-o', dir)).err).toMatch(/artifact old of CI run 30 expired on 2026-12-24T01:40/);
+    expect((await get('e2e')).err).toMatch(/-o <dir>/);
+    expect(existsSync(dir)).toBe(false);
   });
 });
 

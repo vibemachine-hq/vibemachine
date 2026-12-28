@@ -22,6 +22,9 @@ export const VIBEM_LABELS = {
   /** Share key of a shared session container (VM-2121): it hosts the live controller sessions of its project on the
    * node, and its run label names the share, not a run. */
   share: 'vibem.share',
+  /** `true` on containers a run creates through its Docker proxy (VM-3088): an image the run built has the same labels
+   * otherwise, and Docker copies an image's labels to every container made from it, also to the owner's. */
+  container: 'vibem.container',
 } as const;
 
 export const MANAGED_KINDS = [
@@ -102,7 +105,10 @@ const MAX = INVENTORY_LIMITS;
 
 const Labels = z.record(z.string().max(MAX.label_key), z.string().max(MAX.label_value));
 
-/** Ownership fields derived from the labels (`managed` = `vibem.managed=true`). */
+/**
+ * Ownership fields derived from the labels (`managed` = `vibem.managed=true`). Labels a container only has from its
+ * image do not count (VM-3088).
+ */
 const Ownership = {
   managed: z.boolean(),
   project_id: z.string().max(MAX.project_id).nullable(),

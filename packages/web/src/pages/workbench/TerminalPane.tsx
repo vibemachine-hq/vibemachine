@@ -25,7 +25,7 @@ import { Button, Dialog, Toggle } from '../controls.js';
 import { useCatalogText } from '../../ui/simple.js';
 import { MONO_AREA } from '../../ui/fields.js';
 import { NoReadyNode } from '../NoReadyNode.js';
-import { useProjectConfig } from '../settings/ProjectSettings.js';
+import { useProjectConfig } from '../settings/projectConfig.js';
 import {
   attachUrl,
   chosenTarget,

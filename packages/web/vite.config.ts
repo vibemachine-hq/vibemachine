@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { brotliCompress, constants, gzip } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
@@ -85,10 +87,72 @@ function aboutFiles(): Plugin {
   };
 }
 
+/**
+ * `.br` and `.gz` copies of the scripts and styles in `assets/` (VM-3084), which the master sends by `accept-encoding`
+ * (`packages/master/src/web.ts`): it compresses nothing per request. Both, because browsers take brotli only over HTTPS
+ * and on localhost. Only hashed names, so a copy can never belong to another build; source maps are left out.
+ */
+function compressedCopies(): Plugin {
+  return {
+    name: 'vibem-compressed-copies',
+    apply: 'build',
+    async writeBundle(options, bundle) {
+      const jobs: Promise<void>[] = [];
+      for (const name of Object.keys(bundle)) {
+        if (!/^assets\/.*\.(?:js|css|svg)$/.test(name)) continue;
+        const file = join(options.dir ?? 'dist', name);
+        const data = readFileSync(file);
+        if (data.length < 1024) continue;
+        const params = { [constants.BROTLI_PARAM_SIZE_HINT]: data.length };
+        jobs.push(
+          promisify(gzip)(data, { level: 9 }).then((out) => writeFileSync(`${file}.gz`, out)),
+          promisify(brotliCompress)(data, { params }).then((out) => writeFileSync(`${file}.br`, out)),
+        );
+      }
+      await Promise.all(jobs);
+    },
+  };
+}
+
+/**
+ * Leaves the unused schemas of `@vibem/shared` out of the bundle (VM-3078). A page importing one constant of a schema file
+ * brought every schema along, because a bundler cannot know that building one has no effect: the browser built the whole
+ * API's schemas before the first paint. A computed top-level `const` becomes a call marked pure, dropped when unused.
+ */
+function pureSchemas(): Plugin {
+  const shared = join(import.meta.dirname, '..', 'shared', 'src').replaceAll('\\', '/');
+  return {
+    name: 'vibem-pure-schemas',
+    apply: 'build',
+    transform(code, id) {
+      if (!id.startsWith(`${shared}/`)) return null;
+      const spans: [number, number][] = [];
+      for (const node of this.parse(code).body) {
+        const decl = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
+        if (decl?.type !== 'VariableDeclaration' || decl.kind !== 'const') continue;
+        for (const { id: name, init } of decl.declarations) {
+          if (!init || name.type !== 'Identifier' || /Function|Literal|Identifier/.test(init.type)) continue;
+          const text = code.slice(init.start, init.end);
+          if (text.includes('(') && !/\bawait\b/.test(text)) spans.push([init.start, init.end]);
+        }
+      }
+      if (!spans.length) return null;
+      let out = '';
+      let at = 0;
+      for (const [start, end] of spans) {
+        out += `${code.slice(at, start)}/* @__PURE__ */ (() => (${code.slice(start, end)}))()`;
+        at = end;
+      }
+      // Lines stay where they are, so the source map still fits.
+      return { code: out + code.slice(at), map: null };
+    },
+  };
+}
+
 export default defineConfig(({ command }) => {
   const id = command === 'build' ? buildId() : 'dev';
   return {
-    plugins: [react(), tailwindcss(), buildStamp(id), aboutFiles()],
+    plugins: [react(), tailwindcss(), pureSchemas(), buildStamp(id), aboutFiles(), compressedCopies()],
     define: { 'import.meta.env.VIBEM_WEB_BUILD': JSON.stringify(id) },
     resolve: { conditions: ['@vibem/source'] },
     // Dev server proxies the API (and its WebSocket) to a master on :3100 (VIBEM_DEV_MASTER to change).
@@ -99,6 +163,20 @@ export default defineConfig(({ command }) => {
         '/api': { target: process.env.VIBEM_DEV_MASTER ?? 'http://127.0.0.1:3100', ws: true, changeOrigin: false },
       },
     },
-    build: { outDir: 'dist', sourcemap: true },
+    build: {
+      outDir: 'dist',
+      sourcemap: true,
+      rolldownOptions: {
+        output: {
+          // Without groups every helper two pages share is a file of its own: 93 requests at start (VM-3085).
+          codeSplitting: {
+            groups: [
+              { name: 'start', tags: ['$initial'], priority: 1 },
+              { name: 'shared', minShareCount: 2, entriesAware: true, entriesAwareMergeThreshold: 60_000 },
+            ],
+          },
+        },
+      },
+    },
   };
 });

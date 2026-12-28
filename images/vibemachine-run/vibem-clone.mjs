@@ -14,7 +14,8 @@
 //   session branch on the remote (pushed by an earlier session: continued), else the tracked branch (`track`);
 //   reference repos are detached at `track`, their directory left empty when the remote lacks it;
 // - a remote without the tracked branch (an empty repo) leaves the session branch unborn;
-// - `pushurl` replaces `remote.origin.pushurl` (a dead URL or the proxy, as the node sets them today).
+// - `pushurl` replaces `remote.origin.pushurl` (a dead URL or the proxy, as the node sets them today); with the proxy's also
+//   `push.negotiate`.
 // Markers on stderr (one line each): `vibem: clone: started <n> repo(s)`, `vibem: clone: repo <json>`,
 // `vibem: clone: warning <text>`, `vibem: clone: ok <ms>`, `vibem: clone: failed <ms> <json {repo, error, hint}>`.
 // Exit 0, or CLONE_FAILED_EXIT when a clone failed (the entrypoint then ends the container without the command).
@@ -260,6 +261,8 @@ async function cloneRepo(plan, repo) {
     }
   }
   if (repo.pushurl) await git(repo.name, ['config', 'remote.origin.pushurl', repo.pushurl], dir);
+  // Small pushes through the proxy after the remote moved on (VM-2959); only there (VM-3080, PROXY_PUSH_CONFIG of the node).
+  if (/^https?:/.test(repo.pushurl ?? '')) await git(repo.name, ['config', 'push.negotiate', 'true'], dir);
   let base;
   let missing = false;
   if (reference) {

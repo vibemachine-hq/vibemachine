@@ -7,6 +7,8 @@
  * VM-1017: the left edge resizes the panel on desktop (width remembered per browser) and "Open in a separate window"
  * opens the standalone task page `/projects/<slug>/tasks/<KEY>` (`TaskPage.tsx`) with the same content.
  */
+import { useWithLinked } from './useBoard.js';
+import { newestTask, setBoardTasks, type BoardTask, wholeTask } from './boardData.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   describeGpuRequest,
@@ -38,15 +40,15 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useCopied } from '../../ui/clipboard.js';
 import { useModal } from '../../ui/useModal.js';
+import { useDrawerEscape } from '../../ui/drawerEscape.js';
 import { useNextMode } from '../../ui/phase.js';
 import { Link } from 'react-router';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
-import { LIVE_STATUSES, shortRun } from '../runs/model.js';
-import { useRunNames } from '../runs/RunsPage.js';
+import { shortRun } from '../runs/model.js';
 import { SourceTag } from './SourceTag.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
@@ -93,7 +95,6 @@ import {
   assumptionState,
   barActions,
   assumptionText,
-  boardKey,
   byPriority,
   drawerActions,
   drawerExtras,
@@ -109,28 +110,9 @@ import {
   upsert,
 } from './model.js';
 import { AREA } from '../../ui/fields.js';
-
-export const taskRunsKey = (id: string) => ['runs', 'task', id] as const;
+import { useTaskRuns, taskPageHref } from './taskRuns.js';
+import { useRunNames } from '../runs/runNames.js';
 export const taskInboxKey = (id: string) => ['inbox', 'task', id] as const;
-
-/** The task's runs (newest first), shared by the Runs section and Start run (a run holding the task). */
-export function useTaskRuns(taskId: string) {
-  return useQuery({
-    queryKey: taskRunsKey(taskId),
-    queryFn: async () =>
-      (
-        (await api.ops.listRuns({ query: { filter: { task_ids: taskId }, limit: 50 } })) as {
-          items: Run[];
-        }
-      ).items,
-    // Tokens and cost of live runs (VM-2234: transcript entries refetch nothing).
-    refetchInterval: (q) => (q.state.data?.some((r) => LIVE_STATUSES.has(r.status)) ? 30_000 : false),
-  });
-}
-
-/** The standalone task page (VM-1017): same content as the drawer, deep-linkable, opens in its own window. */
-export const taskPageHref = (project: Pick<Project, 'slug'>, key: string) =>
-  `/projects/${encodeURIComponent(project.slug)}/tasks/${encodeURIComponent(key)}`;
 
 /** Drawer width on desktop (VM-1017): remembered per browser; 380 px is DESIGN's default. */
 export const DRAWER_WIDTH_KEY = 'vm-task-drawer-width';
@@ -244,8 +226,8 @@ export function TaskDrawer({
   /** Key or id from the URL. */
   taskRef: string;
   /** The task from the board list, shown at once while the fresh copy loads. */
-  listed: Task | undefined;
-  all: Task[];
+  listed: BoardTask | undefined;
+  all: readonly BoardTask[];
   milestones: MilestoneView[];
   onClose: () => void;
   onOpen: (key: string) => void;
@@ -258,24 +240,18 @@ export function TaskDrawer({
   const q = useQuery({
     queryKey: taskKey(taskRef),
     queryFn: () => api.ops.getTask({ params: { id: taskRef } }) as Promise<Task>,
-    placeholderData: listed,
+    placeholderData: wholeTask(listed),
     enabled: !gone,
   });
   const deleted = gone || isNotFound(q.error);
   // The last copy seen for this ref names what was deleted.
   const seen = useRef<Task | undefined>(undefined);
   // The board list may be fresher (a move just landed): show whichever version is newer.
-  const fresh = q.data && listed && listed.version > q.data.version ? listed : (q.data ?? listed);
+  const fresh = newestTask(q.data, listed);
   if (fresh && (fresh.key === taskRef || fresh.id === taskRef)) seen.current = fresh;
   const task = deleted ? undefined : fresh;
-  useEffect(() => {
-    // Escape closes the sheet or dialog on top first (the ⋯ sheet, VM-1630), not the drawer under it as well.
-    // The ⋯ menu too (VM-2508): it is still in the page here, its own listener was added later.
-    const onKey = (e: KeyboardEvent) =>
-      e.key === 'Escape' && !document.querySelector('[role="dialog"], [role="menu"]') && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  // Escape closes the sheet, dialog or ⋯ menu on top first, not the drawer under it as well (VM-1630, VM-2508).
+  useDrawerEscape(onClose);
   const phone = useMediaQuery(PHONE_QUERY);
   // Focus moves into the drawer and returns to the card on close; on phones it covers the board, so it is modal there
   // too: Tab stays inside, the board behind is inert (VM-2052).
@@ -352,51 +328,47 @@ export function TaskDrawer({
           )}
         </div>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {task ? (
-          <DrawerBody
-            task={task}
-            project={project}
-            all={all}
-            milestones={milestones}
-            onOpen={onOpen}
-            onClose={onClose}
-            bar={phone}
-          />
-        ) : deleted && seen.current ? (
-          <div className="p-4">
-            <EmptyState title="Task deleted">
-              <span className="font-mono text-[12px]">{seen.current.key}</span> · {seen.current.title} was deleted; it
-              is no longer in {project.name}.{' '}
-              <button type="button" className="text-blue hover:underline" onClick={onClose}>
-                Back to the board
-              </button>
-            </EmptyState>
+      {task ? (
+        <TaskQuestions task={task} project={project} onDeleted={onClose}>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <DrawerBody task={task} project={project} all={all} milestones={milestones} onOpen={onOpen} bar={phone} />
           </div>
-        ) : q.error || deleted ? (
-          // A missing task is an empty state with a way back to the board, not red error text (VM-413).
-          <div className="p-4">
-            <EmptyState title={deleted ? 'Task not found' : 'Task not loaded'}>
-              {deleted ? (
-                <>
-                  There is no task “<span className="font-mono text-[12px] break-all">{taskRef}</span>” in{' '}
-                  {project.name}.
-                </>
-              ) : (
-                <QueryLoadError what="the task" q={q} />
-              )}{' '}
-              <button type="button" className="text-blue hover:underline" onClick={onClose}>
-                Back to the board
-              </button>
-            </EmptyState>
-          </div>
-        ) : (
-          <Note>Loading…</Note>
-        )}
-      </div>
-      {phone && task ? (
-        <PhoneActionBar task={task} project={project} more={more} setMore={setMore} onDeleted={onClose} />
-      ) : null}
+          {phone ? <PhoneActionBar task={task} project={project} more={more} setMore={setMore} /> : null}
+        </TaskQuestions>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {deleted && seen.current ? (
+            <div className="p-4">
+              <EmptyState title="Task deleted">
+                <span className="font-mono text-[12px]">{seen.current.key}</span> · {seen.current.title} was deleted; it
+                is no longer in {project.name}.{' '}
+                <button type="button" className="text-blue hover:underline" onClick={onClose}>
+                  Back to the board
+                </button>
+              </EmptyState>
+            </div>
+          ) : q.error || deleted ? (
+            // A missing task is an empty state with a way back to the board, not red error text (VM-413).
+            <div className="p-4">
+              <EmptyState title={deleted ? 'Task not found' : 'Task not loaded'}>
+                {deleted ? (
+                  <>
+                    There is no task “<span className="font-mono text-[12px] break-all">{taskRef}</span>” in{' '}
+                    {project.name}.
+                  </>
+                ) : (
+                  <QueryLoadError what="the task" q={q} />
+                )}{' '}
+                <button type="button" className="text-blue hover:underline" onClick={onClose}>
+                  Back to the board
+                </button>
+              </EmptyState>
+            </div>
+          ) : (
+            <Note>Loading…</Note>
+          )}
+        </div>
+      )}
     </aside>
   );
 }
@@ -411,25 +383,18 @@ function PhoneActionBar({
   project,
   more,
   setMore,
-  onDeleted,
 }: {
   task: Task;
   project: Project;
   more: boolean;
   setMore: (v: boolean) => void;
-  onDeleted: () => void;
 }) {
   const runs = useTaskRuns(task.id);
   const offer = startOffer(task, project, heldRun(runs.data, task.id));
   const mode = useSimple() ? 'simple' : 'expert';
   const bar = barActions(task, offer?.kind ?? null, mode);
-  const act = useTaskAct(task);
-  const [starting, setStarting] = useState(false);
-  const [model, setModel] = useState(false);
-  const [del, setDel] = useState(false);
+  const { act, ask } = useTaskQuestions();
   const [copied, copy] = useCopied();
-  const [undoing, setUndoing] = useState(false);
-  const [pausing, setPausing] = useState(false);
   const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
   const points = usePausePoints(project.id);
   const removePoint = useRemovePoint(project.id);
@@ -456,7 +421,7 @@ function PhoneActionBar({
             type="button"
             disabled={offer.kind === 'refused'}
             title={offer.kind === 'refused' ? offer.reason : undefined}
-            onClick={() => setStarting(true)}
+            onClick={() => ask('start')}
             className={`${BAR_BUTTON} bg-ac text-ac-tx`}
           >
             <Play size={14} aria-hidden="true" /> {START_RUN_LABEL}
@@ -519,7 +484,7 @@ function PhoneActionBar({
               className={SHEET_ROW}
               onClick={() => {
                 close();
-                setPausing(true);
+                ask('pause');
               }}
             >
               <PauseCircle size={14} aria-hidden="true" className="shrink-0 text-tx3" />
@@ -532,7 +497,7 @@ function PhoneActionBar({
               className={SHEET_ROW}
               onClick={() => {
                 close();
-                setModel(true);
+                ask('model');
               }}
             >
               Model override…
@@ -551,7 +516,7 @@ function PhoneActionBar({
             className={SHEET_ROW}
             onClick={() => {
               close();
-              setUndoing(true);
+              ask('undo');
             }}
           >
             <Undo2 size={14} aria-hidden="true" className="shrink-0 text-tx3" />
@@ -575,7 +540,7 @@ function PhoneActionBar({
             className={SHEET_ROW_DANGER}
             onClick={() => {
               close();
-              setDel(true);
+              ask('delete');
             }}
           >
             <Trash2 size={14} aria-hidden="true" className="shrink-0" />
@@ -583,23 +548,6 @@ function PhoneActionBar({
           </button>
         </Sheet>
       ) : null}
-      {act.prompt}
-      {starting ? (
-        <StartRunDialog
-          project={project}
-          task={task}
-          onClose={() => setStarting(false)}
-          onStarted={() => setStarting(false)}
-        />
-      ) : null}
-      {model ? <ModelOverrideDialog task={task} onClose={() => setModel(false)} /> : null}
-      {pausing ? (
-        <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={() => setPausing(false)} />
-      ) : null}
-      {undoing ? (
-        <UndoTaskDialog task={task} historyHref={taskHistoryHref(project, task)} onClose={() => setUndoing(false)} />
-      ) : null}
-      {del ? <DeleteTaskDialog task={task} onClose={() => setDel(false)} onDeleted={onDeleted} /> : null}
     </>
   );
 }
@@ -624,7 +572,7 @@ function PreGateField({
 }: {
   gate: NonNullable<Task['pre_gate']>;
   /** The hold task when the board has it. */
-  hold: Task | undefined;
+  hold: BoardTask | undefined;
   onOpen: (key: string) => void;
 }) {
   const line = preGateLine(gate).replace(/^pre-merge gate: /, '');
@@ -706,22 +654,21 @@ function Section({
 export function DrawerBody({
   task,
   project,
-  all,
+  all: loaded,
   milestones,
   onOpen,
-  onClose,
   bar = false,
 }: {
   task: Task;
   project: Project;
-  all: Task[];
+  all: readonly BoardTask[];
   milestones: MilestoneView[];
   onOpen: (key: string) => void;
-  onClose: () => void;
   /** The drawer on phones (VM-1630): its sticky bar has the actions, so the body shows no action row. */
   bar?: boolean;
 }) {
   const projects = useProjectMap();
+  const all = useWithLinked(task, loaded);
   const byId = new Map(all.map((t) => [t.id, t]));
   const ms = milestones.find((m) => m.id === task.milestone_id);
   const parent = task.parent_id ? byId.get(task.parent_id) : undefined;
@@ -1137,7 +1084,7 @@ export function DrawerBody({
           />
         ) : null}
       </div>
-      {bar ? null : <TaskActionRow task={task} project={project} onDeleted={onClose} />}
+      {bar ? null : <TaskActionRow task={task} project={project} />}
       {blocks.description}
       {blocks.acceptance}
       {blocks.handoff}
@@ -1171,7 +1118,7 @@ function DuplicateLinks({
   onOpen,
 }: {
   label: string;
-  tasks: readonly Task[];
+  tasks: readonly BoardTask[];
   onOpen: (key: string) => void;
 }) {
   return (
@@ -1199,7 +1146,15 @@ function TaskLink({ t, onOpen }: { t: Pick<Task, 'key' | 'title' | 'status'>; on
 }
 
 /** A dependency: from the board list, else fetched (dependencies may live in another project). */
-function DependencyRow({ id, local, onOpen }: { id: string; local: Task | undefined; onOpen: (key: string) => void }) {
+function DependencyRow({
+  id,
+  local,
+  onOpen,
+}: {
+  id: string;
+  local: BoardTask | undefined;
+  onOpen: (key: string) => void;
+}) {
   const q = useQuery({
     queryKey: taskKey(id),
     queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
@@ -1230,7 +1185,7 @@ function OtherTaskLink({ t }: { t: Pick<Task, 'key' | 'title' | 'status' | 'proj
 }
 
 /** What a waiting task waits for: a request, often in another project (VM-2827), or an inbox item (`wait-owner`). */
-function WaitingOn({ id, local, onOpen }: { id: string; local: Task | undefined; onOpen: (key: string) => void }) {
+function WaitingOn({ id, local, onOpen }: { id: string; local: BoardTask | undefined; onOpen: (key: string) => void }) {
   const q = useQuery({
     queryKey: taskKey(id),
     queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
@@ -1472,7 +1427,7 @@ function RunProfileField({ task, lane }: { task: Task; lane: LaneView | undefine
     )) as Task;
     client.setQueryData(taskKey(t.key), t);
     client.setQueryData(taskKey(t.id), t);
-    client.setQueryData<Task[]>(boardKey(t.project_id), (l) => upsert(l, t));
+    setBoardTasks(client, t.project_id, (l) => upsert(l, t));
     void client.invalidateQueries({ queryKey: ['tasks'] });
   };
   return (
@@ -1550,7 +1505,7 @@ function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => voi
     onSuccess: (t) => {
       client.setQueryData(taskKey(t.key), t);
       client.setQueryData(taskKey(t.id), t);
-      client.setQueryData<Task[]>(boardKey(t.project_id), (l) => upsert(l, t));
+      setBoardTasks(client, t.project_id, (l) => upsert(l, t));
       void client.invalidateQueries({ queryKey: ['tasks'] });
       onClose();
     },
@@ -1615,7 +1570,7 @@ function useTaskAct(task: Task): {
     onSuccess: (t) => {
       client.setQueryData(taskKey(t.key), t);
       client.setQueryData(taskKey(t.id), t);
-      client.setQueryData<Task[]>(boardKey(t.project_id), (l) => upsert(l, t));
+      setBoardTasks(client, t.project_id, (l) => upsert(l, t));
       void client.invalidateQueries({ queryKey: ['tasks'] });
       void client.invalidateQueries({ queryKey: ['inbox'] });
     },
@@ -1657,22 +1612,80 @@ function useTaskAct(task: Task): {
   };
 }
 
+type TaskQuestion = 'start' | 'pause' | 'model' | 'undo' | 'delete';
+
+const TaskQuestionsContext = createContext<{
+  act: ReturnType<typeof useTaskAct>;
+  ask: (question: TaskQuestion) => void;
+  /** The run started here on this task, for the action row's note. */
+  started: Run | null;
+} | null>(null);
+
+function useTaskQuestions() {
+  const questions = useContext(TaskQuestionsContext);
+  if (!questions) throw new Error('The actions of a task need <TaskQuestions> around them.');
+  return questions;
+}
+
+/**
+ * The dialogs the task's actions open, around both places that offer them: the action row and the phone's bar. A window
+ * that gets narrower or wider (a phone turned on its side) swaps those two; the open dialog and what was typed in it
+ * stay (VM-3091, VM-3093).
+ */
+export function TaskQuestions({
+  task,
+  project,
+  onDeleted,
+  children,
+}: {
+  task: Task;
+  project: Project;
+  onDeleted: () => void;
+  children: ReactNode;
+}) {
+  const act = useTaskAct(task);
+  const [asked, ask] = useState<TaskQuestion | null>(null);
+  const [started, setStarted] = useState<{ task: string; run: Run } | null>(null);
+  const close = () => ask(null);
+  const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
+  return (
+    <TaskQuestionsContext.Provider value={{ act, ask, started: started?.task === task.id ? started.run : null }}>
+      {children}
+      {act.prompt}
+      {asked === 'start' ? (
+        <StartRunDialog
+          project={project}
+          task={task}
+          onClose={close}
+          onStarted={(run) => {
+            close();
+            setStarted({ task: task.id, run });
+          }}
+        />
+      ) : null}
+      {asked === 'pause' ? <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={close} /> : null}
+      {asked === 'model' ? <ModelOverrideDialog task={task} onClose={close} /> : null}
+      {asked === 'undo' ? (
+        <UndoTaskDialog task={task} historyHref={taskHistoryHref(project, task)} onClose={close} />
+      ) : null}
+      {asked === 'delete' ? <DeleteTaskDialog task={task} onClose={close} onDeleted={onDeleted} /> : null}
+    </TaskQuestionsContext.Provider>
+  );
+}
+
 /**
  * The task's actions in one row under the title (VM-2755), everywhere but in the phone drawer (its bar has them): the run
  * button first, Mark done (and Reject in review), everything else behind ⋯. A pause point once set shows below with
  * Remove.
  */
-function TaskActionRow({ task, project, onDeleted }: { task: Task; project: Project; onDeleted: () => void }) {
-  const act = useTaskAct(task);
+function TaskActionRow({ task, project }: { task: Task; project: Project }) {
+  const { act, ask, started } = useTaskQuestions();
   const mode = useSimple() ? 'simple' : 'expert';
   const { shown, more } = drawerActions(task);
   const runs = useTaskRuns(task.id);
   const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
   const points = usePausePoints(project.id);
   const pausePoint = pointFor(points.data, pauseTarget);
-  const [pausing, setPausing] = useState(false);
-  const [del, setDel] = useState(false);
-  const [undoing, setUndoing] = useState(false);
   const closed = ['done', 'verified', 'cancelled'].includes(task.status);
   const statusItem = (a: TaskAction): MenuItem => ({
     label: `${actionLabel(a, mode)}${asksFirst(a, mode) ? '…' : ''}`,
@@ -1682,18 +1695,18 @@ function TaskActionRow({ task, project, onDeleted }: { task: Task; project: Proj
   const groups: MenuItem[][] = [
     more.filter((a) => a !== 'cancel').map(statusItem),
     points.data && !closed && !pausePoint
-      ? [{ label: `${pauseAfterLabel(mode)}…`, icon: <PauseCircle size={13} />, onPick: () => setPausing(true) }]
+      ? [{ label: `${pauseAfterLabel(mode)}…`, icon: <PauseCircle size={13} />, onPick: () => ask('pause') }]
       : [],
-    [{ label: 'Undo my last change…', icon: <Undo2 size={13} />, onPick: () => setUndoing(true) }],
+    [{ label: 'Undo my last change…', icon: <Undo2 size={13} />, onPick: () => ask('undo') }],
     [
       ...more.filter((a) => a === 'cancel').map(statusItem),
-      { label: 'Delete task…', icon: <Trash2 size={13} />, onPick: () => setDel(true), danger: true },
+      { label: 'Delete task…', icon: <Trash2 size={13} />, onPick: () => ask('delete'), danger: true },
     ],
   ];
   return (
     <div className="flex flex-col gap-2 px-4 pb-3">
       <div className="flex flex-wrap items-center gap-1.5">
-        <StartRunAction task={task} project={project} runs={runs.data} />
+        <StartRunAction task={task} project={project} runs={runs.data} started={started} onStart={() => ask('start')} />
         <div className="contents" role="group" aria-label="Status actions">
           {shown.map((a) => (
             <Button key={a} className="px-2.5!" disabled={act.pending} onClick={() => act.run(a)}>
@@ -1705,14 +1718,6 @@ function TaskActionRow({ task, project, onDeleted }: { task: Task; project: Proj
       </div>
       {act.error ? <ErrorLine className="text-[13px]">{act.error}</ErrorLine> : null}
       {pausePoint ? <PauseAfter projectId={project.id} target={pauseTarget} /> : null}
-      {act.prompt}
-      {pausing ? (
-        <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={() => setPausing(false)} />
-      ) : null}
-      {undoing ? (
-        <UndoTaskDialog task={task} historyHref={taskHistoryHref(project, task)} onClose={() => setUndoing(false)} />
-      ) : null}
-      {del ? <DeleteTaskDialog task={task} onClose={() => setDel(false)} onDeleted={onDeleted} /> : null}
     </div>
   );
 }
@@ -1816,7 +1821,7 @@ export function NotePrompt({
   onCancel,
   onConfirm,
 }: {
-  task: Task;
+  task: Pick<Task, 'key'>;
   action: TaskAction;
   /** The action is on its way to the master. */
   busy?: boolean;
@@ -1862,7 +1867,7 @@ function DeleteTaskDialog({ task, onClose, onDeleted }: { task: Task; onClose: (
   const del = useMutation({
     mutationFn: () => api.ops.deleteTask({ params: { id: task.id } }, { ifVersion: task.version }),
     onSuccess: () => {
-      client.setQueryData<Task[]>(boardKey(task.project_id), (l) => (l ?? []).filter((t) => t.id !== task.id));
+      setBoardTasks(client, task.project_id, (l) => l.filter((t) => t.id !== task.id));
       void client.invalidateQueries({ queryKey: ['tasks'] });
       onClose();
       onDeleted();

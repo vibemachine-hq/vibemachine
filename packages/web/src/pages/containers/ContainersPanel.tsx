@@ -6,8 +6,9 @@
  * Terminals into containers come with task 169.
  */
 import { EntityLink } from '../../ui/EntityLink.js';
-import type { Job, JobAccepted, Node, NodeInventoryView, Project, ProjectContainers, Run } from '@vibem/shared';
+import type { Job, JobAccepted, Node, Project, Run } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { freeDiskHref } from '../NodeFreeDisk.js';
 import { Info, MoreHorizontal, Plus, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -33,7 +34,6 @@ import {
   bytes,
   containerTitle,
   currentImageIds,
-  fromNodeInventory,
   groupContainers,
   imageName,
   INVENTORY_MAX_ITEMS,
@@ -66,34 +66,7 @@ import { plainTerm, useKitMode, useCatalogText, useErrorText } from '../../ui/si
 import { DetailsDialog } from './ContainerDetails.js';
 import { runTaskRef } from '../runs/model.js';
 import { useProjectTaskNames } from '../runs/taskNames.js';
-
-export const containersKey = (scope: Scope) =>
-  scope.project ? ['containers', 'project', scope.project.id] : ['containers', 'node', scope.nodeId];
-
-type Scope = { project: Project; nodeId?: undefined } | { project?: undefined; nodeId: string };
-
-/** Loads the scope's data: the project view across nodes, or one node's inventory (managed + unmanaged). */
-function useContainers(scope: Scope) {
-  return useQuery({
-    queryKey: containersKey(scope),
-    queryFn: async (): Promise<
-      ContainersData & { receivedAt?: string | null; error?: string | null; truncated?: boolean }
-    > => {
-      if (scope.project) {
-        return (await api.ops.getProjectContainers({ params: { id: scope.project.id } })) as ProjectContainers;
-      }
-      const v = (await api.ops.getNodeInventory({ params: { id: scope.nodeId } })) as NodeInventoryView;
-      return {
-        ...fromNodeInventory(v),
-        receivedAt: v.received_at,
-        error: v.inventory?.error ?? null,
-        truncated: v.inventory?.truncated ?? false,
-      };
-    },
-    // Nodes report every 60 s and after every Docker action.
-    refetchInterval: 20_000,
-  });
-}
+import { containersKey, type Scope, useContainers } from './NodeDockerLine.js';
 
 /** The nodes (project view only, VM-412): which of them cannot report, and whether there is a node at all. */
 function useProjectNodes(enabled: boolean) {
@@ -329,32 +302,6 @@ function ContainersView(props: PanelProps) {
   );
 }
 
-/**
- * Dashboard counter of one node (SPEC §17.28 "Dashboard: counts of running containers and disk used by
- * images/volumes"): `Docker 3 running · images 4.2 GB · 2 volumes`, from the node's last inventory report.
- */
-export function NodeDockerLine({ nodeId, showError = true }: { nodeId: string; showError?: boolean }) {
-  const q = useContainers({ nodeId });
-  if (!q.data) return null;
-  // An inventory error is a problem, not a missing line (VM-608); the caller hides it when the node's problem line
-  // already says "Docker unavailable".
-  if (q.data.error) {
-    return showError ? (
-      <p className="mt-2 truncate text-[12px] text-red" aria-label="Docker usage" title={q.data.error}>
-        {`Docker unavailable: ${q.data.error}`}
-      </p>
-    ) : null;
-  }
-  const s = summary(q.data);
-  return (
-    <p className="mt-2 truncate text-[12px] text-tx3" aria-label="Docker usage">
-      {`Docker ${s.running} running · images ${bytes(s.imageBytes)} · ${
-        q.data.truncated && s.volumes >= INVENTORY_MAX_ITEMS ? `${s.volumes}+ volumes` : plural(s.volumes, 'volume')
-      }`}
-    </p>
-  );
-}
-
 /** Long lists (a host can have hundreds of volumes) show the first `LIST_LIMIT` rows and a "Show all" button. */
 const LIST_LIMIT = 20;
 
@@ -394,10 +341,7 @@ function useRunTasks(project: Project | undefined, containers: readonly CContain
     enabled: project !== undefined && ids.length > 0,
     staleTime: 30_000,
   });
-  const names = useProjectTaskNames(
-    project?.id ?? '',
-    project !== undefined && !!runs.data?.some((r) => r.task_ids[0]),
-  );
+  const names = useProjectTaskNames(project?.id ?? '', project ? (runs.data ?? []).flatMap((r) => r.task_ids) : []);
   const out = new Map<string, { key: string; title: string }>();
   for (const r of runs.data ?? []) {
     // The newest task: a run works on them one after the other.
@@ -1340,6 +1284,13 @@ function PruneDialog({
         <p>
           Removes only VibeMachine-managed objects nothing uses. Unmanaged objects, data volumes, containers of running
           runs and images a run keeps stay.
+        </p>
+        <p>
+          Build cache, images without a name and other leftovers without a VibeMachine label are under{' '}
+          <Link className="text-blue hover:underline" to={freeDiskHref(nodeId)}>
+            Free disk space
+          </Link>
+          .
         </p>
         <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-2" disabled={running || applied !== null}>
           <legend className="sr-only">What to clean up</legend>

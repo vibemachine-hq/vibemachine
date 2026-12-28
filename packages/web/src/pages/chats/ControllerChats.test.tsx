@@ -4,7 +4,8 @@ import type { Project, Run } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { chatHref, chatsKey, ControllerChats, switcherLabel } from './ChatsPage.js';
+import { chatsKey, ControllerChats, switcherLabel } from './ChatsPage.js';
+import { chatHref } from './chatHref.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', kind: 'product', status: 'active', version: 1 } as Project;

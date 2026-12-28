@@ -466,6 +466,19 @@ export interface CiJobLog extends CiJobInfo {
   error_line?: number | null;
 }
 
+/** A file package a CI workflow run kept (VM-3094: `vibem ci artifacts`); a zip at the host. */
+export interface CiArtifactInfo {
+  /** The host's id (the content is read by it). */
+  id: string;
+  name: string;
+  /** Bytes of the zip. */
+  size: number;
+  /** The host deleted the content (the entry stays listed). */
+  expired: boolean;
+  created_at: string | null;
+  expires_at: string | null;
+}
+
 /** An annotation of a check run (VM-1469: `::error`/`::warning` of a CI step, e.g. one per failed e2e test). */
 export interface CheckAnnotation {
   /** failure, warning or notice (GitHub's word). */
@@ -702,6 +715,13 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * expired).
    */
   ciJobLog?(repo: string, jobId: string): Promise<string | null>;
+  /** The artifacts a CI workflow run kept, expired ones included (VM-3094; GitHub: needs Actions: Read). */
+  ciArtifacts?(repo: string, runId: string): Promise<CiArtifactInfo[]>;
+  /**
+   * The zip of a CI artifact as a stream (VM-3094), read only as fast as the caller takes it; null when the host has
+   * none any more. The provider's token goes to the provider's API only, never to the storage a redirect names.
+   */
+  ciArtifactZip?(repo: string, artifactId: string): Promise<AsyncIterable<Uint8Array> | null>;
   /**
    * The annotations of a check run (VM-1469; GitHub: an Actions job's check run has the job's id), at most 50; empty
    * when there are none. Needs only read access to checks.

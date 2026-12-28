@@ -24,6 +24,7 @@ import { WorktreeContext } from './context.js';
 import { FileBrowser } from './files.js';
 import type { NodeAgentOptions } from './agent.js';
 import { containerLogFollower, dockerActions, type DockerActionHandler } from './docker/actions.js';
+import { DockerLeftovers } from './docker/leftovers.js';
 import { DockerEngine } from './docker/engine.js';
 import { DeployTargetSource, ownComposeProject } from './docker/deploy-targets.js';
 import { collectInventory } from './docker/inventory.js';
@@ -54,6 +55,7 @@ import { DarwinHostRuntime } from './host/darwin.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { DockerCli, ProjectImages, RUN_BASE_IMAGE } from './images.js';
 import { HostInspector } from './host-inspect.js';
+import type { NodeMountCheckOptions } from './node-mounts.js';
 import { SMOKE_RUN_TIMEOUT_MS, smokeRun } from './smoke-run.js';
 import { execDropUser, execSelf, hostExecMode, NodeExecutor } from './node-exec.js';
 import { TestMachines } from './test-machines.js';
@@ -94,6 +96,7 @@ export type NodeCapabilityOptions = Required<
     | 'containerLogs'
     | 'wipeAccounts'
     | 'diskGc'
+    | 'dockerLeftovers'
     | 'registryTest'
     | 'purgeProject'
     | 'pruneSessions'
@@ -139,6 +142,7 @@ export const NODE_CAPABILITIES = [
   'containerLogs',
   'wipeAccounts',
   'diskGc',
+  'dockerLeftovers',
   'registryTest',
   'purgeProject',
   'pruneSessions',
@@ -183,6 +187,8 @@ export interface NodeCapabilitiesInput {
   /** Disk access for the GC (tests); default: the host filesystem and the local Docker engine. */
   diskFs?: DiskFs;
   diskDocker?: DiskDocker;
+  /** Docker's leftovers (VM-3077; default: over the local engine). */
+  leftovers?: Pick<DockerLeftovers, 'run'>;
   /** MCP checks (tests); default: stdio servers in the run image through the Docker runtime. */
   mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
   /** stdio MCP sidecars (tests); default: run-image containers through the Docker runtime (task VM-1058). */
@@ -235,6 +241,8 @@ export interface NodeCapabilitiesInput {
   runImageState?: RunImageState;
   /** The node's own container (hostname inside Docker), null for a native install; detected when omitted. */
   selfContainer?: string | null;
+  /** Where node mount sources are looked up (task VM-3074); default: the node's own filesystem. */
+  mountView?: NonNullable<NodeMountCheckOptions['view']>;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -322,6 +330,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       input.log,
     );
   const log = input.log ? { log: input.log } : {};
+  // Project run images from `.vibemachine/Dockerfile` (task VM-302); real Docker only (the docker CLI, BuildKit).
+  const projectImages = input.runtime === undefined ? new ProjectImages(new DockerCli()) : undefined;
   const runs = new RunExecutor({
     // Run-session lines (kept, salvaged, removed, failed pushes) belong in the node log (VM-2232).
     ...log,
@@ -330,6 +340,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       ? { hostRuntime, hostSetups: new HostSetups(join(input.dataDir.path('runtime'), 'host-setup')) }
       : {}),
     ...(hostRunUser ? { hostRunUser } : {}),
+    ...(input.mountView ? { mountView: input.mountView } : {}),
     ...(hostTools
       ? {
           hostTools: {
@@ -353,8 +364,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     image: runImageState.own,
     // The master's run image when this node has it or can pull it (task VM-298); real Docker only.
     ...(input.runtime === undefined ? { runImages: engine(60_000) } : {}),
-    // Project run images from `.vibemachine/Dockerfile` (task VM-302); real Docker only (the docker CLI, BuildKit).
-    ...(input.runtime === undefined ? { projectImages: new ProjectImages(new DockerCli()) } : {}),
+    ...(projectImages ? { projectImages } : {}),
     onImageResolved: (image) => runImageState.resolved(image),
     // Test knob (task 360 e2e): interactive sessions go idle after this many ms instead of their idle_minutes.
     ...(Number(input.env.VIBEM_INTERACTIVE_IDLE_MS) > 0
@@ -385,8 +395,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ensureMcp: (server) => tools.ensureMcp(server),
     ...(runControl ? { control: runControl } : {}),
     // A finished session that does not exit (VM-966): which background jobs still have a process, what a stop kills.
-    processes: (runId) =>
-      monitor.snapshot(runId).then((s) => (s.error || s.container?.state !== 'running' ? null : s.processes)),
+    processes: (runId) => monitor.processes(runId),
     worktreeContext: WorktreeContext.forGit(hostGit(60_000), input.log),
     // Runs attach to their project's open browser session (task 358); `browsers` is built below.
     browsers: {
@@ -602,6 +611,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         input.diskDocker ?? engineDiskDocker(engine(120_000)),
         gc,
       ),
+    dockerLeftovers: (msg) => (input.leftovers ?? nodeDockerLeftovers()).run(msg),
     mcpCheck:
       input.mcpCheck ??
       ((server) =>
@@ -610,6 +620,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           get image() {
             return runImageState.current();
           },
+          ...(projectImages ? { projectImage: (project) => projectImages.current(project) } : {}),
           timeoutMs: 60_000,
         })),
     mcpSidecars:
@@ -734,6 +745,10 @@ export function nodeDiskLayout(dataDir: NodeDataDir, nix?: Pick<NixManager, 'gc'
   };
 }
 
+/** Docker's disk use and leftovers (VM-3077). Its calls take long: `system df` walks the volumes, a prune deletes GBs. */
+export const nodeDockerLeftovers = (): DockerLeftovers =>
+  new DockerLeftovers({ engine: new DockerEngine({ timeoutMs: 8 * 60_000 }) });
+
 /** The heartbeat's disk measurement of a node (`MetricsOptions.diskUsage`), over the local Docker engine. */
 /** Live CPU/memory of this node's run containers for the heartbeat (task 277). */
 export function nodeRunStats(nodeId?: string, runPeaks?: RunPeaks): () => Promise<Record<string, RunStat>> {
@@ -745,10 +760,15 @@ export function nodeRunStats(nodeId?: string, runPeaks?: RunPeaks): () => Promis
   return () => collector.collect();
 }
 
-export function nodeDiskUsage(dataDir: NodeDataDir): () => Promise<DiskReport> {
+/** `dockerUse`: everything in Docker, as `docker system df` counts it (VM-3077). */
+export function nodeDiskUsage(dataDir: NodeDataDir, dockerUse?: DockerLeftovers): () => Promise<DiskReport> {
   const docker = engineDiskDocker(new DockerEngine({ timeoutMs: 60_000 }));
   const fs = hostDiskFs();
-  return () => measureDisk(nodeDiskLayout(dataDir), fs, docker);
+  return async () => {
+    const report = await measureDisk(nodeDiskLayout(dataDir), fs, docker);
+    const all = dockerUse?.usage();
+    return all ? { ...report, docker: all } : report;
+  };
 }
 
 /**

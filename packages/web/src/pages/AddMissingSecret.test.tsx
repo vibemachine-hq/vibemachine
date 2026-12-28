@@ -2,8 +2,12 @@
 // No DOM here: the dialog is rendered once and its save function is taken from react-query (as SecretDialog.test.tsx).
 import { MutationObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi, beforeAll } from 'vitest';
 import { AddMissingSecret } from './ProjectSecretNeeds.js';
+import { preloadPages } from '../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 afterEach(() => {
   vi.restoreAllMocks();

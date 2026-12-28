@@ -52,6 +52,7 @@ import type {
   NodePackageProfileSpec,
   NodeDiskGcMessage,
   NodeDiskGcRequest,
+  NodeDockerLeftoversRequest,
   NodeMcpCheckMessage,
   NodeMcpInstallSpec,
   NodeDockerActionMessage,
@@ -75,6 +76,7 @@ import {
   NODE_WS_CLOSE,
   NodeResourceSettings,
   NodeToMasterMessage,
+  DOCKER_LEFTOVERS_PROTOCOL,
   PROTOCOL_VERSION,
   LEGACY_MAX_RUN_MINUTES,
   NO_TIME_LIMIT_PROTOCOL,
@@ -91,6 +93,7 @@ import {
   type NodeWatchdogConfigMessage,
   type WatchdogEvent,
   NodeDiskGcResult,
+  NodeDockerLeftoversResult,
   NodeSettings,
   nodeSetting,
   OWNER_ONLY_NODE_SETTINGS,
@@ -368,6 +371,8 @@ export interface NodeMcpCheckResult {
   schema_tokens: number;
   ms: number;
   error: string | null;
+  /** Ran in the run image of the server's project (VM-3083); absent: no project was sent, or an older node. */
+  project_image?: boolean;
 }
 
 /** First protocol with `inventory.request` (task 262). */
@@ -1045,6 +1050,54 @@ export class NodeService {
     return this.sendDiskGc(node.id, this.disk.gcInput(node.id, target, req.dry_run ?? true));
   }
 
+  /**
+   * `POST /nodes/:id/docker-leftovers` (VM-3077): what fills the node's Docker without a VibeMachine label. Listed by
+   * default; `dry_run: false` removes the chosen kinds. The node decides what is safe to take.
+   */
+  async dockerLeftovers(
+    ref: string,
+    req: NodeDockerLeftoversRequest,
+    actor: string,
+  ): Promise<NodeDockerLeftoversResult> {
+    const node = this.load(ref);
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      DOCKER_LEFTOVERS_PROTOCOL,
+      'Docker leftovers',
+      DISK_GC_TIMEOUT_MS,
+      (request_id) => ({
+        type: 'docker.leftovers',
+        request_id,
+        dry_run: req.dry_run ?? true,
+        kinds: req.kinds ?? [],
+      }),
+    );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not read its Docker', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const parsed = NodeDockerLeftoversResult.safeParse({ ...res.result, node_id: node.id, node_name: node.name });
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid list of Docker leftovers');
+    const result = parsed.data;
+    if (!result.dry_run) {
+      this.opts.events?.publish({
+        type: 'node.docker_leftovers_removed',
+        actor,
+        node_id: node.id,
+        summary:
+          `Docker leftovers removed on ${node.name}: ` +
+          result.removed.map((r) => `${r.count} ${r.kind.replace('_', ' ')}`).join(', ') +
+          ` (${result.before_mb} → ${result.after_mb} MB)`,
+        data: { node_id: node.id, before_mb: result.before_mb, after_mb: result.after_mb, removed: result.removed },
+      });
+    }
+    return result;
+  }
+
   /** Completion of device logins on nodes (task 281); set by the app to the account registry. */
   loginReports?: (nodeId: string, msg: NodeAccountLoginDoneMessage) => void;
   /**
@@ -1433,6 +1486,7 @@ export class NodeService {
       schema_tokens: typeof r.schema_tokens === 'number' ? Math.max(0, Math.round(r.schema_tokens)) : 0,
       ms: typeof r.ms === 'number' ? Math.max(0, Math.round(r.ms)) : 0,
       error: typeof r.error === 'string' ? r.error.slice(0, 2000) : null,
+      ...(typeof r.project_image === 'boolean' ? { project_image: r.project_image } : {}),
     };
   }
 
@@ -1904,9 +1958,10 @@ export class NodeService {
       images?: number;
       volumes?: number;
       dirs?: string[];
+      kept?: string[];
       errors?: string[];
     };
-    const line = `removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`;
+    const line = `removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.kept?.length ? `; kept: ${r.kept.join('; ')}` : ''}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`;
     // Part of the data is still there: the purge stays pending and is sent again (VM-2456).
     if (r.errors?.length) throw new Error(line);
     return line;

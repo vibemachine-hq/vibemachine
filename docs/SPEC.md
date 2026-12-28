@@ -719,7 +719,9 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   and can be restored to its previous status until `purge_at` (`trash.retention_days`, default 7); then the
   `project_purge` job removes provider repos, node data (`project.purge`, protocol 20), master files, secrets and DB
   rows. A node that is offline or could not remove everything gets the purge again when it reconnects; read-only folders
-  (Go's module cache) are removed too (VM-2456). Archive stays the non-destructive option; the internal project cannot be deleted. Exception (task VM-1423):
+  (Go's module cache) are removed too (VM-2456). Containers VibeMachine did not start stay, also those made by hand
+  from a project image, with the project images and volumes they use; the job log names them as kept, and they are no
+  reason to send the purge again (VM-3089). Archive stays the non-destructive option; the internal project cannot be deleted. Exception (task VM-1423):
   a project records who created it (`created_by`: owner, a controller — `global` or its project — or a run; older
   projects from their `project.created` event, else the owner), and the global controller may trash a project **it
   created itself** that is a **workshop or archived** — throwaway workshops — as a destructive call the owner confirms
@@ -861,7 +863,7 @@ agent_branch_pattern (default "vibem/run-{run}"; `{run}` once, the workspace rep
   the run's own project: the master sends `VIBEM_GIT_PUSH_BRANCH`, and the node sets the push URL of every session
   repo the run may change (not reference, not read-only, not already in `push_allow`) to `<proxy>/<repo>.git`. The
   proxy serves `git-receive-pack` only for such a token and repo (`permissions.<role>` `git.push_own`), holds the
-  request in memory once (at most `git.push_max_mb`, default 200 MiB; a gzip body is inflated as it arrives, VM-2867; a longer push is read on and dropped up to four times the limit so that git shows the refusal, beyond that it gets HTTP 413 and the connection closes, VM-2958; the session git config sets `push.negotiate`, so a push leaves out what the upstream has even when its branches moved on since the clone, VM-2959) and checks it in plain JS before it goes upstream with
+  request in memory once (at most `git.push_max_mb`, default 200 MiB; a gzip body is inflated as it arrives, VM-2867; a longer push is read on and dropped up to four times the limit so that git shows the refusal, beyond that it gets HTTP 413 and the connection closes, VM-2958; each session repo that pushes through the proxy has `push.negotiate` in its own config, so a push leaves out what the upstream has even when its branches moved on since the clone, VM-2959; other pushes of the run do not negotiate, because git before 2.47 prints a false `fatal:` on a push that only deletes, VM-3080) and checks it in plain JS before it goes upstream with
   the master's credential: only the own branch (other branches, `main` included, and tags are refused: "main changes
   only through the platform merge"), no deletion, no force (the new commit must reach the old one through the pushed
   commits; when the path runs through commits the upstream already has, e.g. a fast-forward to `merge_to` after a
@@ -1739,19 +1741,23 @@ Per node, host paths and env vars passed into runs automatically. Node fields `m
   `confirmation_required` → owner approval in the Inbox → the same call with `X-Vibem-Confirm`, §10). A runtime never
   changes the owner's path ownership (the host runtime's rw chown is skipped for node mounts).
 - **At dispatch** the master puts the matching mounts (`run.start.node_mounts`, readonly unless rw) and plain env
-  (`node_env`) on the start message and stamps the run: `stamps.node_mounts [{source, target, mode}]`, `stamps.node_env`
+  (`node_env`) on the start message and stamps the run: `stamps.node_mounts [{source, target, mode, skipped?}]`, `stamps.node_env`
   (names only), shown in `vibem run show` and the run's system log (placement step).
 - **On the node**, before secrets and workspace: a missing (or refused) **required** source fails the run with
   `placement refused on this node: required mount <source> → <target>: <reason>` and no container; a missing optional
   one is skipped with a note (placement step `warn`). Docker: bind mounts; host runtime: `BindPaths=` /
-  `BindReadOnlyPaths=` (a missing top-level target dir becomes a private read-only tmpfs). A containerised node checks
-  sources inside its own container, so it must see them at the same path (like its data dir: add the volume to the
-  node service).
+  `BindReadOnlyPaths=` (a missing top-level target dir becomes a private read-only tmpfs). A containerised node looks
+  the sources up on the Docker host, where the bind mounts are resolved (task VM-3074): a throwaway container of its own
+  image with the host's `/` read-only, no network and only `DAC_READ_SEARCH`, running a fixed script that follows
+  symlinks on the host. The host paths of the node's data dir and of the master's `/data` are refused too. With Docker
+  Desktop, whose `/` is its VM, a source must be bound into the node's container at the same path. The node reports what
+  it left out (`run.step.mounts_skipped`): `stamps.node_mounts[].skipped` has the reason and `vibem run show` prints it.
 - Built-in mounts the node always adds (`/vibem/tools` ro, `/vibem/cache` rw) are listed read-only, not editable.
 - **Presence at placement** (task VM-226): the master names the node's configured sources in `mounts.watch` (after
   `welcome` when it has mounts, and on every add/remove; protocol ≥ 32) and the node reports them in every heartbeat as
   `mount_sources [{source, present, problem}]`, checked by the run-start rules (exists, a dir or file, not a login or
-  its data dir). Placement refuses a node whose **required** mount of the run's scope it reported missing
+  its data dir); a containerised node renews them at most once a minute and leaves out a source it could not look up
+  (unknown). Placement refuses a node whose **required** mount of the run's scope it reported missing
   (`<node>: required mount <source> missing (<problem>)`, after the devices filter); a node that never reported
   (older) is not refused. When no node can take the run, the scheduler records the reason and — owner-fixable — raises
   the project's "Runs cannot start" health item after 10 min, resolved by the next run that starts (once a node reports
@@ -3142,6 +3148,25 @@ dev|test|merge] [--global]`.
   the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it,
   and setting it back holds again with a new item (VM-2428).
   A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
+- **Board loading** (VM-3078, `packages/master/src/tasks/board.ts`, `packages/web/src/pages/board/boardData.ts`): the
+  board opens with the open tasks and the newest 100 closed ones as cards without long texts; a live event then loads
+  only the changed tasks. The older closed tasks load once a view needs them: a filter or search, Show all / Show older,
+  the Filters, the task form, Lanes, Milestones and the task pickers. Counts come from the master and cover every task;
+  the text search runs on the master (cards have no description). If the loaded tasks do not add up to the counts, the
+  board loads again. Lists render 200 rows at a time.
+  The page asks for the session, the project and the board while its bundle still loads (inline script of
+  `packages/web/index.html`, `src/lib/early.ts`), and the first render shows them; Done starts with 15 cards, the rest
+  follows at once. The web build drops the schemas of `@vibem/shared` no page uses (`pureSchemas`, `vite.config.ts`).
+- **Compressed web bundle** (VM-3084): the web build writes a brotli (`.br`) and a gzip (`.gz`) copy next to every script
+  and style of `assets/` from 1 KiB on (`compressedCopies`, `packages/web/vite.config.ts`). The master sends the one
+  `accept-encoding` allows, brotli first, with `Vary: accept-encoding`, else the file itself; it compresses nothing per
+  request. Files outside `assets/` go out as they are: their names stay the same, so a copy could be of another build.
+- **Pages on demand** (VM-3085, `packages/web/src/ui/lazyPage.tsx`): the first script holds the shell, the project frame
+  and the board; every other page, the task drawer and the setup wizard are files of their own (`lazyPage`). Three seconds
+  after the start the app fetches them in idle moments, except the wizard and not when the browser asks to save data, so a
+  later click does not wait. A page that is not there yet shows a skeleton. When its file cannot be loaded, the page asks
+  the master for its build id and reloads itself after an update (VM-343); otherwise the page's error offers Try again. A
+  helper that several pages use lives outside the page files, else it brings its page into the first script.
 - **Task cost** (VM-1748, `packages/master/src/usage/task-costs.ts`): a task's cost is its share of every work run
   (not controller/chat) that took it, all time: the run's cost split equally among the tasks the run took (the split
   of `GET /usage/efficiency`'s cost per finished task, VM-1743). `GET /projects/:id/task-costs` lists cost, runs and
@@ -3241,7 +3266,15 @@ dev|test|merge] [--global]`.
   `issue.comment`; the rights are those of the operations. A task made of an entry is created in the backlog with
   `untrusted` and the entry's address as `external_url`. For a repo with integration `direct` the active rules of
   `merge_to` (`repo.rulesets`) that refuse a push are named on the opened repo.
-- **Trusted CI output (task VM-1538):** the CI ops `ci.runs`, `ci.run` and `ci.logs` judge each answer instead of
+- **CI artifacts (task VM-3094):** `vibem ci artifacts <run>` lists what a CI run kept (op `ci.artifacts`), `vibem ci
+  artifact get <run> <name> [--path <glob>] -o <dir>` saves files of it. The master reads the zip with the integration's
+  credential (GitHub: Actions: Read), which goes to the provider's API only and not to the storage its redirect names,
+  and streams it to the caller under the right, rate limit, trust verdict and audit of the op. The CLI treats the zip as
+  untrusted: it checks the whole directory before it writes, refuses an artifact with a path outside the target, a
+  damaged zip or more than `--max-mb` (512) or 20,000 matching files, leaves out links, devices and anything in a
+  `.git`, never overwrites a file, follows a link below the target or sets an execute bit, and removes what it wrote
+  when it fails.
+- **Trusted CI output (task VM-1538):** the CI ops (`ci.runs`, `ci.run`, `ci.logs`, `ci.jobs`, `ci.artifacts`) judge each answer instead of
   being untrusted as a whole (`git/ci-trust.ts`). A CI run is trusted when it was started by `push`, `schedule` or
   `workflow_dispatch` (only the repo's writers or its own schedule start these), its code came from the repo itself
   (`CiRunInfo.fork` false or unknown) and its ref is protected: the repo's `default_branch` or `merge_to`, `main`,
@@ -4890,6 +4923,12 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   node whose latest check is 24 h old; hourly ticks, the built-in `vibem` server and integration entries left out); a
   server with a node install is checked against its installed version (task 257). A server a run goes without (a
   `{{secret:…}}` or `${VAR}` it cannot resolve, a clash) is a `tools` warning in the run's log (VM-2193).
+- **Project-only servers** (VM-3083): a stdio server of one project is checked in that project's run image, the one its
+  last run on the node used (`mcp.check` carries `server.project`, the node answers `project_image`). A check never
+  builds the image. Where the node has none (no run of the project there yet, or an older node), the server is tried in
+  the plain run image: an answer counts as passed, a failure is stored as **not checkable** (`ok: false`,
+  `checkable: false`). That is no failure: runs still get the server and no inbox item is raised. A failure in the
+  project's image is one, as is any failure of a global server or of one with a node install.
 - Implemented (task VM-1666): the default `mcp.dev` / `mcp.test` lists name `gitea`, which only fits a Gitea repo
   host. While a mode's list is the default one, `gitea` follows the project's repo host: kept for a Gitea host, left
   out for GitHub, GitLab, the built-in git or no host (GitHub/GitLab servers come from their integration's "MCP for
@@ -6467,7 +6506,9 @@ own list) become one list, the union of them. A list that decides some run's egr
 its network.
 Implementation (task 178): `full` = the **project's own bridge network** `vibem-proj-<project id>` (task 364; created
 on first use by the node, removed when no container of the project uses it — Docker has only a few dozen bridge
-subnets; a node running in a container attaches itself so tunnels keep working). The project's browser session and the
+subnets; a node running in a container attaches itself so tunnels keep working; a node changes a project's network one
+step at a time and, before each start, removes unused duplicates of its name, which Docker before 25 can create and which
+make the name ambiguous, VM-3082). The project's browser session and the
 egress sidecars of its restricted runs use it too, so containers of different projects cannot connect to each other;
 nothing VibeMachine starts per project sits on the default bridge. `allowlist`/`none` = an internal Docker network
 `vibem-net-<run>` (no route out) plus an egress sidecar `vibem-egress-<run>` (128 MB, Node script from
@@ -6503,10 +6544,25 @@ full backups and `vibem-master restore` are in §15.
 
 ### 17.28 Containers and images visibility/control (owner 2026-11-25)
 Goal: at any moment it is clear **what VibeMachine has running and stored, per project and per node**.
+- **Docker leftovers** (task VM-3077, node protocol 50). What fills Docker without a `vibem.*` label is no part of the
+  node GC (§4.7.1) or the prune and is never removed automatically: the machine may be used for other things. `POST
+  /nodes/:id/docker-leftovers` (`docker.leftovers` on the node) lists it by kind with sizes and removes only the chosen
+  kinds: `containers` (exited steps of classic builds: created from an image id, without Compose labels, bind mounts or
+  named volumes), `images` (no tag, no digest, no container), `build_cache` (not in use) and `volumes` (anonymous, no
+  container). What is younger than 24 h stays, so do images a live run's build uses, and no image goes while a build
+  step runs; nothing is forced. An image's size counts only the layers no other image has. The Free disk space dialog
+  shows the kinds as separate choices, none picked at first. The heartbeat's `disk_usage.docker` is Docker's total as
+  `docker system df` counts it (at most 10 min old); it is shown, not counted in the disk budget.
+- **Builds in runs** (task VM-3077). The classic builder labels only the last stage of a build. The run's Docker proxy
+  therefore sets `rm` and `forcerm` (a failed build leaves no step container), reads the ids of the other images from
+  the build's output and removes at run end those the run's builds made, once no other run's build uses them.
 - **Label contract.** Everything VibeMachine creates carries labels: `vibem.managed=true`, `vibem.project`,
   `vibem.kind (run|controller|chat|test_stack|browser|terminal|mcp_install|mcp_sidecar|image_build|job)`,
   `vibem.run`, `vibem.task`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`,
-  `vibem.node` (ULID of the creating node; task 232). Containers
+  `vibem.node` (ULID of the creating node; task 232). Docker copies an image's labels to every container made from it:
+  a container whose `vibem.*` labels all equal its image's was not started by VibeMachine and counts as unmanaged
+  (task VM-3088), so nothing prunes, stops or removes it from the inventory. The proxy marks the containers of a run
+  with `vibem.container=true`, which images the run builds do not get. Containers
   that agents start through the socket proxy (docker-in-run) get these labels **injected by the proxy** (agents can't
   create unlabelled containers). Host-runtime units are tracked the same way (`vibem-run-<id>` systemd units).
 - **Inventory** (task 180, proto 3: node → master `inventory` after `welcome`, after a mutating Docker action, on the master's `inventory.request` (proto 10, task 262 — the prune job plans from a fresh report) and every 60 s; the master keeps the
@@ -6533,7 +6589,10 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   project, a preview by default; it removes only managed objects — stopped containers not of active runs, images no
   container uses except the newest of each project, and volumes of throwaway kinds (test stacks, MCP installs,
   jobs, browsers) — each through the same authorised, audited path; objects a run labelled `vibem.keep=true`
-  are never pruned (the node removes kept run images after their TTL). The Containers page's **Clean up** (VM-1019)
+  are never pruned (the node removes kept run images after their TTL). An image removed by its id goes with all its
+  names (a registry and a local tag), after the node checked that no container uses it; one tag of several is refused
+  without force. Objects it could not remove are in the result's `failed[]`: the job still ends `succeeded`, and its
+  progress message, its `job.finished` summary and the Jobs page (yellow, with the errors) say so (VM-3076). The Containers page's **Clean up** (VM-1019)
   previews it with an optional age limit (`older_than_days`), lists each object with its size, and applies only the
   objects the owner leaves selected (`only`; planned again from a fresh inventory). Log follow (task 258): `GET
   …/logs?follow=true` / `vibem container logs -f` streams the last `tail` lines and then new output as `text/plain`
@@ -6617,8 +6676,17 @@ The owner can see **everything a run has started right now** and control it by h
   while one is still pending: a job that finished before the result never holds; when the last one completes during a
   hold the session gets the 30 s quiet time to start the notification turn, else stdin closes. While a background
   subagent runs the hold goes on, 10 min at a time, whatever else is open (VM-1501, VM-2239; the run's time limit bounds
-  it); commands still open when the last one reports get their 10 min from then. A work run whose agent
-  called `vibem summary` ends at its next result regardless (leftover jobs die with the container). A hold is a run-log
+  it); commands still open when the last one reports get their 10 min from then. **VM-3090:** during a hold for
+  commands the node samples, once a minute through the runtime's `exec`, the process tree of each (found by its whole, uncut
+  command line: Claude Code puts ~2000 characters of shell setup before the command). A command works when its tree used at least 5 % of one CPU or
+  its output file grew since the last sample; a process that listens on a port, with what it started, is a server:
+  its CPU does not count and the job's output is then taken for its log. A `Monitor` never counts. A command seen
+  working in the last 5 min (half a hold) at the end of the 10 min keeps the hold until it has been idle that long,
+  within the run's time limit; its completion then starts the agent's next turn as usual. Without `/proc` (macOS) the
+  10 min stand. A run whose jobs were stopped says so in its reason ("agent finished; background job(s) still running
+  were stopped: <commands>", for leftovers "…leftover background commands were stopped 5 min after its final result:
+  <commands>"), its transcript shows them `killed`, and its summary carries the reason, so the next run of the mode
+  reads it. A work run whose agent called `vibem summary` ends at its next result regardless (leftover jobs die with the container). A hold is a run-log
   `session` info step "holding for background job <task id> (<command>)…" (and "stopped waiting…" when the cap ends
   it), so the run page shows why it waits. A graceful stop of a waiting session first writes a wrap-up message
   ("commit your work, write the handoffs and the run summary now") and waits up to 3 min for its result before the
@@ -6631,7 +6699,7 @@ The owner can see **everything a run has started right now** and control it by h
   `commands`) puts the same on the run page and in `vibem run top`/`show` (activity `leftover {until, commands,
   killed_at}`). 5 minutes (`RUN_LEFTOVER_GRACE_MINUTES`, a setting until VM-1601) after the close the node stops the session and everything
   in it — run-log step "killed leftover background: <commands>", the open jobs `killed` in the transcript, `leftover`
-  `state: killed` — and the run ends `succeeded` ("agent finished; leftover background commands were stopped …")
+  `state: killed` — and the run ends `succeeded` ("agent finished; leftover background commands were stopped …: <commands>")
   when its last result was ok, with the usual push and merge. Foreground Bash calls the CLI moved to the background
   after their timeout ("moved to the background (ID: …)") are tracked as jobs with their command too. **VM-527:** a
   work run whose stdin is closed is not over yet — the CLI may still work (the background-job
@@ -8911,7 +8979,7 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 project's current git provider (its record, not its kind) counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
 `vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|rerun|wait|logs|jobs|checks` over the git ops
 `ci.runs`, `ci.run`, `ci.logs` (VM-1382: a run's failed or named jobs with their highlights and last lines; at most five, failed before cancelled ones, `omitted` = how many more, VM-2406), `ci.jobs` and
-`ci.checks` (VM-1769: a run's jobs; the checks of a branch, tag or commit), `repo.rulesets` (`vibem repo rulesets`) and
+`ci.checks` (VM-1769: a run's jobs; the checks of a branch, tag or commit), `ci.artifacts` (VM-3094, below), `repo.rulesets` (`vibem repo rulesets`) and
 `ci.dispatch` (start a `workflow_dispatch` workflow such as the Nightly on a ref, then follow the run to its
 conclusion; a write op, so by default controllers start workflows without an owner approval: it changes no code and
 costs only CI minutes; the App needs the repository permission Actions: Read and write) and `ci.rerun` (VM-3073: run a

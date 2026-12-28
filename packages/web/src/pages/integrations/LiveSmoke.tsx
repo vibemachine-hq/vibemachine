@@ -21,8 +21,8 @@ import { ago } from '../../ui/format.js';
 import { ErrorLine, Pill, type Tone } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { AddMissingSecret } from '../ProjectSecretNeeds.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 /** Under `integrations`, so the `integration.smoke` event reads it again. */
 export const LIVE_SMOKE_KEY = ['integrations', 'smoke'] as const;

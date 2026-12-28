@@ -4,17 +4,10 @@ import type { Probe, ProbeInventory, ProvisionSessionDetail, ProvisionStep } fro
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { NODES_KEYS, NodesPage } from '../NodesPage.js';
-import {
-  agentPill,
-  hardwareLine,
-  keptSteps,
-  pendingDangerous,
-  PROVISION_KEYS,
-  provisionTone,
-  retryable,
-  stepProgress,
-} from './ProvisionPages.js';
+import { NodesPage } from '../NodesPage.js';
+import { agentPill, keptSteps, pendingDangerous, provisionTone, retryable, stepProgress } from './ProvisionPages.js';
+import { NODES_KEYS } from '../nodeModel.js';
+import { PROVISION_KEYS, hardwareLine } from './provisionModel.js';
 
 const NOW = new Date().toISOString();
 

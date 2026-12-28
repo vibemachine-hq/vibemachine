@@ -13,7 +13,7 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
 import { useNodesQuery } from '../../ui/nodeDown.js';
 import { usePlain } from '../../ui/simple.js';
-import { ACCOUNTS_KEYS } from '../AccountsPage.js';
+import { ACCOUNTS_KEYS } from '../accountModel.js';
 
 export interface FallbackGap {
   provider: string;

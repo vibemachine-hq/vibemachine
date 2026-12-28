@@ -24,9 +24,9 @@ import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT } from '../controls.js';
-import { NOT_ALLOWED } from './CheckAction.js';
 import { dbBytes } from './DatabaseCard.js';
 import { SqlDialog } from './DatabaseSql.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 export const DB_MAINTENANCE_ID = 'database';
 const ROOT = 'admin-db';

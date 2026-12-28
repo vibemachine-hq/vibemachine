@@ -11,7 +11,11 @@ import { Logo } from '../shell/Logo.js';
 import { useModal } from '../ui/useModal.js';
 import { awaitMaster } from './masterReturn.js';
 import { ForgotPasswordHelp, UnreachableHelp } from './RepairHelp.js';
-import { guidedPending, SetupWizard } from './SetupWizard.js';
+import { lazyPage } from '../ui/lazyPage.js';
+import { guidedPending } from './guidedSetup.js';
+
+/** First-run setup (task 379): the 4-step wizard. */
+const SetupWizard = lazyPage(() => import('./SetupWizard.js').then((m) => m.SetupWizard), { preload: false });
 
 export const ME_KEY = ['auth', 'me'] as const;
 
@@ -65,7 +69,7 @@ export function AuthGate({ children }: { children: (me: AuthMe, signedOut: boole
   if (!data) {
     return <UnreachablePage error={me.error} onRetry={() => void me.refetch()} />;
   }
-  if (data.setup_required) return <SetupPage onGuided={() => setGuided(true)} />;
+  if (data.setup_required) return <SetupWizard onGuided={() => setGuided(true)} />;
   if (!data.authenticated) {
     if (gateView(data, last !== null, signingOut) === 'login' || !last) {
       // Signed out here: the app goes (its data with it), the next sign-in starts fresh.
@@ -244,6 +248,3 @@ export function loginError(err: unknown): string {
   if (/unauthori|invalid|wrong|password/i.test(msg)) return 'Wrong password.';
   return msg;
 }
-
-/** First-run setup (task 379): the 4-step wizard. */
-export const SetupPage = SetupWizard;

@@ -7357,3 +7357,132 @@ the commit now say which result is newer. It stays strict where it could hide a 
 replaces an older result, a skipped check replaces nothing, and after "Re-run failed jobs" a kept result whose attempt is
 unknown does not count as newer. Without Actions read access every check counts, as before. `check_ci` with a named
 `check` keeps its own rule (VM-1563).
+
+### 2026-12-27 — A containerised node looks mount sources up on the Docker host (agent decision, VM-3074)
+
+The node checked a mount source in its own container, where a host path does not exist, so it was "missing" unless the
+owner also added the volume to the node service. It now reads the host through a throwaway container, like
+`host.inspect`, but with a fixed script, its own image (a fresh node has no run image yet) and root limited to
+`DAC_READ_SEARCH`: as `nobody` a source below a private home would look missing and a login in an unreadable directory
+would be overlooked. Asking Docker to create a container with the bind mount would also show whether the source exists,
+but not where its symlinks lead, which the safety rules need. As host paths became visible, the host paths of the data
+dirs (behind a symlink or another bind) are refused explicitly. A lookup that fails is "unknown" in the heartbeat, never
+"missing", so a Docker hiccup does not stop placement.
+
+### 2026-12-27 — Unlabelled Docker leftovers are a choice of their own, never part of the GC (agent decision, VM-3077)
+
+A node had 120 GB in Docker that no cleanup offered: the classic builder labels only the last stage of a build, so
+earlier stages, failed steps and the build cache carry no `vibem.*` label. They cannot be told from what the owner's own
+builds left, so the automatic GC and the scheduled prune still leave them alone; a separate request lists them by kind
+and removes the picked kinds. Only what is older than 24 h counts: a finished stage of a build in progress looks exactly
+like a leftover. Images pulled by digest are not offered (the digest is their name), nor is an exited container that was
+started from an image name (someone's `docker run`). New builds in runs clean up after themselves: the proxy cannot label
+a stage without rewriting the Dockerfile, so it reads the image ids from the build's output and removes them at run end.
+The price is that a later run no longer finds those stages in the build cache.
+
+### 2026-12-27 — An image is removed with all its names, and a job with failed items stays `succeeded` (agent decision, VM-3076)
+
+Docker refuses to remove an image by its id without force when it has several names, so Clean up never got rid of a run
+image with a registry and a local tag. The node now removes the names one by one. It does not use force, which would also
+take an image from under a stopped container, and it first checks that no container uses the image, because names removed
+before a refusal stay gone. Somebody who names one tag of several still gets a 409: the id or `--force` means them all.
+A clean-up that could not remove some objects did the rest of its work, so the job keeps the status `succeeded` (its
+result lists what was removed); its message, its Activity line and the Jobs page say how many items failed and why.
+
+### 2026-12-27 — Only repos that push through the master's proxy negotiate their pushes (agent decision, VM-3080)
+
+`push.negotiate` (VM-2959) was in the git config of the whole run, so every push negotiated, also to a throwaway local
+repo. Git before 2.47 (Debian 12 has 2.39) then prints `fatal: --negotiate-only needs …` on a push that only deletes,
+and a similar line on the first push to an empty local repo, although both succeed; agents and scripts took that for a
+failure. The setting now sits in the config of each session repo whose push URL is the proxy: there it keeps pushes
+small, and the proxy refuses deletions anyway. The price: a repo whose `push_allow` lets the run push straight to its
+remote no longer negotiates, so such a push can carry more history once the remote has moved on. A `git` wrapper on PATH
+would have kept that, but it would sit in front of every git call of a run.
+
+### 2026-12-27 — The board loads in two steps and follows changes (agent decision, VM-3078)
+
+A project with 3,000 tasks sent 13 MB on every open and on every task change. Now the first load is the open tasks and
+the newest 100 closed ones, and later loads ask what changed since the last one. Older closed tasks load once, all
+together, when a view needs them, and the filters keep running in the browser, so their results stay the same as
+before; server-side filters with pages would have needed every filter and count twice. Only the text search moved to
+the master, because cards carry no description. Done therefore opens with at most the newest 100 tasks of its seven
+days.
+
+### 2026-12-27 — The node repairs duplicate project networks itself (agent decision, VM-3082)
+
+Docker before 25 (Debian 12 ships 20.10) checks for a duplicate network name only best effort: two creates at once both
+succeed, and from then on no container starts on that name. One node now changes a project's network one step at a time.
+Two nodes on one engine share no lock, so each start also looks for duplicates and removes the unused ones; every node
+keeps the same one (most containers, else the oldest). A duplicate that containers are attached to stays and is logged,
+because moving a running container to the other network would cut its connections. The price is two more small API
+calls per start.
+
+### 2026-12-27 — The page asks for the board before the app runs (agent decision, VM-3078)
+
+With little data left to load, the
+board still took 1.8 s: the app's start and four requests one after the other. An inline script now asks for the session,
+project and board while the bundle loads. It repeats three URLs of the app; `early.test.ts` fails when they differ, and
+then the app would only ask again. The bundle built every API schema at start (300 ms), because pages import constants
+from the schema files; the web build marks them as free of side effects instead of moving hundreds of constants. Loading
+the pages as separate chunks was left out: it is a larger change, and on the test machine the board opens within a second without it.
+
+### 2026-12-27 — The web bundle is compressed at build time, in two encodings (agent decision, VM-3084)
+
+The master sent 3.6 MB of script on the first open after every update; now 0.8 MB with brotli or 1.0 MB with gzip. Both
+copies are needed: browsers ask for brotli only over HTTPS and on localhost, and many installations are plain HTTP on a
+LAN. Compressing in the master, once at its start, would have cost a Pi seconds of CPU at each restart; the build pays
+a few seconds and the install about 2 MB instead. A proxy in front leaves an answer alone that already has a
+`content-encoding` (checked with Caddy and `encode`). Splitting the pages into chunks of their own is VM-3085.
+
+### 2026-12-27 — A project-only MCP server is judged only in its project's run image (agent decision, VM-3083)
+
+A server installed by `.vibemachine/Dockerfile` failed every check, because checks ran in the plain run image, and runs
+then lost it. A check now uses the image of the project's last run on that node. It does not build one: that needs a
+checkout and can take many minutes. Without the image the result is "not checkable here" and the server stays in: a
+server missing by mistake costs a run more than one that does not start. The upgrade marks earlier failures of such
+servers as not checkable, so runs get them back at once. After a change of the Dockerfile the check sees the new image
+only once a run has built it; a failure found before that ends with the next check (daily, or `vibem mcp check`).
+
+### 2026-12-27 — Pages load on demand, the board stays in the first script (agent decision, VM-3085)
+
+The browser parsed all 3.6 MB of the app before the first page. The first script is now 1.25 MB: the shell, the project
+frame and the board, which is the page opened most (VM-3078). With 10 Mbit/s, 60 ms and a CPU slowed four times the
+dashboard opened in 1.7 s instead of 3.5 s and the board in 2.1 s instead of 2.6 s, both already compressed. `React.lazy`
+was not used: it shows its fallback also for a page already loaded, and it keeps a failed load until the page reloads.
+The bundler alone made 198 files, 93 of them at the start; two groups in `vite.config.ts` make it 45 and one.
+
+### 2026-12-27 — Labels from the image do not make a container VibeMachine's (agent decision, VM-3088)
+
+Prune removed a stopped container the owner had made from a project's image, because Docker copies image labels to
+containers. The node now compares a container's `vibem.*` labels with its image's: all equal means unmanaged. Only a
+container a run starts from an image it built itself looked the same, so the run's Docker proxy adds
+`vibem.container=true`. Such containers from before the update count as unmanaged; the run's own clean-up still takes
+them. When the image is gone, the kind decides. Taking the labels off project images was not an option: the disk clean-up
+and the image list need them.
+
+### 2026-12-27 — A project purge keeps what a hand-made container uses (agent decision, VM-3089)
+
+Deleting a project force-removed every container with its label, also running ones the owner had made from a project
+image. The purge now tells them apart as the prune does (VM-3088) and keeps such a container with the project images and
+volumes it uses, running or stopped: a forced removal would take the image from under a stopped one. They are reported
+as "kept" in the job log, not as errors, because an error sends the purge again at every reconnect of the node. A kept
+image goes with the daily prune once no container uses it; a kept volume stays until the owner removes it.
+
+### 2026-12-28 — A background job that still works is waited for (agent decision, VM-3090)
+
+A test run ended its turn with the gate in the background; the 10 min hold (VM-338) killed the gate at minute 10 of 26
+and the run counted as a plain success. The hold now looks at what the job does: CPU time of its process tree or a
+growing output file. After the first 10 min it goes on only while the last work is less than 5 min old, so an idle
+command still ends at 10 min and a gate with a quiet phase does not. Servers are told apart by their listening port.
+Not covered: a command that only waits for work outside the run's processes without printing anything (a silent
+`docker build` step) counts as idle, and one that prints for ever holds until the run's time limit. The run stays
+`succeeded`, because its commits and tasks are as the agent left them; its reason and summary name the stopped commands.
+
+### 2026-12-28 — CI artifacts go through the master, the CLI unpacks them (agent decision, VM-3094)
+
+`vibem ci artifact get` gets the whole zip streamed through the master and picks the files in the session. Handing out
+GitHub's short-lived download address would be cheaper, but it opens the artifact to anyone who sees it and skips the
+right and the audit. Unpacking on the master would put a zip from outside on the machine that holds the credentials. The
+cost is the traffic: a 200 MB artifact passes the master for one screenshot, without being held in memory or on disk
+there. The download needs `integrations.ops_read` set to `allow`: an approved call is made by the master and its answer
+stored, which does not fit a file of this size, so `ask` refuses it.

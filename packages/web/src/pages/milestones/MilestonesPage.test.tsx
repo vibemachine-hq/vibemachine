@@ -1,15 +1,15 @@
 // Board › Milestones (task 64, VM-1443): the grouped table with the current milestone first and expanded, the
 // Check… action on a milestone with nothing left, the drawer (`?m=`) with tasks linking to the Board's task drawer, the
 // form dialog and the empty state.
+import { boardData, boardKey } from '../board/boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { boardKey } from '../board/model.js';
-import { milestonesKey } from '../ProjectsPage.js';
 import { MilestoneFormDialog, MilestonesPage } from './MilestonesPage.js';
+import { milestonesKey } from './milestonesQuery.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
@@ -75,7 +75,7 @@ const tasks = [
 function client(milestones: MilestoneView[] = [M1, M2, M3, M4]): QueryClient {
   const c = new QueryClient();
   c.setQueryData(milestonesKey(P), milestones);
-  c.setQueryData(boardKey(P), tasks);
+  c.setQueryData(boardKey(P), boardData(tasks));
   return c;
 }
 

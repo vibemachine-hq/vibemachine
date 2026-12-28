@@ -69,9 +69,7 @@ import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Segmented } from './controls.js';
-import { SkipMasterRelease } from './settings/MasterUpdateCard.js';
 import { hasTested, OwnerCheckAnswer, OwnerChecklist, ownerCheckParts, TestedBox } from './OwnerCheck.js';
-import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
 import { UiShots } from './board/UiShots.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
@@ -87,7 +85,7 @@ import {
 } from './inbox/answers.js';
 import { ReasonDialog, type ReasonSend } from './inbox/ReasonDialog.js';
 import { ownerCheckTask } from './inbox/reasons.js';
-import { BulkBar, GroupSelectBox, SelectBox, useSelection } from './inbox/BulkBar.js';
+import { BulkBar, GroupSelectBox, useSelection } from './inbox/BulkBar.js';
 import { DiscussPanel, SuggestionStrip } from './inbox/DiscussPanel.js';
 import { controllerName, type SuggestionView } from './inbox/discuss.js';
 import { AnsweredRow, DefaultMark, RecommendedMark, UndoToast, useCardOutOfView } from './inbox/CardAnswers.js';
@@ -112,6 +110,9 @@ import {
   TO_ANSWER_HINT,
   type InboxSort,
 } from './inbox/grouping.js';
+import { CommandBlock } from '../ui/CommandBlock.js';
+import { SkipMasterRelease } from './settings/SkipMasterRelease.js';
+import { SelectBox } from './inbox/SelectBox.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 

@@ -62,8 +62,7 @@ import { MirrorsSection } from './Mirrors.js';
 import { PushRules } from './PushRules.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { useMe } from '../../auth/AuthGate.js';
-
-export const reposKey = (projectId: string) => ['repos', 'list', projectId] as const;
+import { reposKey } from './queryKeys.js';
 export const deployKeyKey = (projectId: string) => ['repos', 'deploy-key', projectId] as const;
 export const gitAccountKey = (projectId: string) => ['repos', 'git-account', projectId] as const;
 

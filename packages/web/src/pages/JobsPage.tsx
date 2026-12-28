@@ -10,7 +10,15 @@
  * (`GET /jobs/stats`), queued and running jobs show however old they are, and older pages load on demand.
  */
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { JOB_TERMINAL, type Job, type JobLogLine, type JobStats, type Node, type Project } from '@vibem/shared';
+import {
+  JOB_TERMINAL,
+  jobFailedItems,
+  type Job,
+  type JobLogLine,
+  type JobStats,
+  type Node,
+  type Project,
+} from '@vibem/shared';
 import { ArrowUpRight, Download, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -36,18 +44,18 @@ import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { SortBar, SortTh, statusRank, useTableSort, type SortColumns } from '../ui/sort.js';
 import { Button } from './controls.js';
 import { pipelinesBase } from './pipelines/model.js';
-import { useNodeList } from './NodesPage.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { EntityLink, actorEntity } from '../ui/EntityLink.js';
 import { latestError } from '../lib/latestError.js';
 import { DrawerFrame } from '../ui/frames.js';
+import { jobKey } from './jobKey.js';
+import { useNodeList } from './nodeModel.js';
 
 export const JOBS_KEY = ['jobs', 'list'] as const;
 export const jobsListKey = (status: JobStatusFilter, kind: string | null) => [...JOBS_KEY, status, kind] as const;
 export const ACTIVE_JOBS_KEY = ['jobs', 'active'] as const;
 export const JOB_STATS_KEY = ['jobs', 'stats'] as const;
-export const jobKey = (id: string) => ['jobs', 'one', id] as const;
 export const jobLogsKey = (id: string) => ['jobs', 'logs', id] as const;
 
 export const JOB_STATUS_FILTERS = ['all', 'running', 'queued', 'failed', 'done'] as const;
@@ -96,7 +104,10 @@ export function jobDuration(job: Pick<Job, 'started_at' | 'ended_at'>, now = Dat
   return `${s}s`;
 }
 
-function statusTone(status: Job['status']): Tone {
+/** Yellow: the job succeeded, but not for every item (VM-3076). */
+function jobTone(job: Pick<Job, 'status' | 'result'>): Tone {
+  const { status } = job;
+  if (jobFailedItems(job).length) return 'yellow';
   return status === 'running' ? 'blue' : status === 'failed' ? 'red' : status === 'succeeded' ? 'green' : 'tx2';
 }
 
@@ -179,7 +190,7 @@ export function canRetry(job: Pick<Job, 'kind' | 'status'>): boolean {
 function JobStatus({ job }: { job: Job }) {
   return (
     <span className="flex shrink-0 items-center gap-1.5">
-      <Pill tone={statusTone(job.status)}>{job.status}</Pill>
+      <Pill tone={jobTone(job)}>{job.status}</Pill>
       {job.attempts > 1 ? (
         <span
           className="font-mono text-[11px] text-tx2"
@@ -567,7 +578,13 @@ function RunLink({ href }: { href: string }) {
 
 function ProgressCell({ job }: { job: Job }) {
   const pct = job.status === 'succeeded' ? 100 : Math.round(job.progress.percent);
-  const tone = statusTone(job.status);
+  const tone = jobTone(job);
+  const failed = jobFailedItems(job);
+  const text = failed.length
+    ? `${failed.length} ${failed.length === 1 ? 'item' : 'items'} failed: ${failed[0]!.name}: ${failed[0]!.error}`
+    : job.status === 'failed' && job.error
+      ? job.error
+      : job.progress.message || `${pct}%`;
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded bg-s3" aria-hidden="true">
@@ -576,8 +593,8 @@ function ProgressCell({ job }: { job: Job }) {
           style={{ width: `${pct}%`, background: `var(--${tone === 'tx2' ? 'tx3' : tone})` }}
         />
       </span>
-      <span className="min-w-0 truncate text-[12px] text-tx2" title={job.progress.message}>
-        {job.status === 'failed' && job.error ? job.error : job.progress.message || `${pct}%`}
+      <span className="min-w-0 truncate text-[12px] text-tx2" title={failed.length ? text : job.progress.message}>
+        {text}
       </span>
     </span>
   );
@@ -632,6 +649,7 @@ function JobDrawer({
     URL.revokeObjectURL(url);
   };
   const duration = jobDuration(job);
+  const failed = jobFailedItems(job);
   return (
     <DrawerFrame
       aria-label="Job details"
@@ -640,7 +658,7 @@ function JobDrawer({
       aside={
         // A long pipeline name truncates; the scope keeps up to a third of the header (VM-1240).
         <>
-          <Pill tone={statusTone(job.status)}>{job.status}</Pill>
+          <Pill tone={jobTone(job)}>{job.status}</Pill>
           <span className="max-w-[33%] shrink-0 truncate text-[12px] text-tx2">{where}</span>
         </>
       }
@@ -663,13 +681,28 @@ function JobDrawer({
               className="block h-full rounded"
               style={{
                 width: `${job.status === 'succeeded' ? 100 : job.progress.percent}%`,
-                background: `var(--${statusTone(job.status) === 'tx2' ? 'tx3' : statusTone(job.status)})`,
+                background: `var(--${jobTone(job) === 'tx2' ? 'tx3' : jobTone(job)})`,
               }}
             />
           </span>
         </div>
         {/* Flush with the drawer's other blocks (a Note's own padding indented it 16 px, VM-432). */}
         {job.error ? <p className="text-[13px] [overflow-wrap:anywhere] text-red">{job.error}</p> : null}
+        {failed.length ? (
+          <section aria-label="Failed items" className="flex flex-col gap-1 text-[12px]">
+            <h3 className="text-[13px] text-yellow">
+              {`${failed.length} ${failed.length === 1 ? 'item' : 'items'} failed`}
+            </h3>
+            <ul className="flex max-h-[30vh] flex-col gap-1.5 overflow-y-auto">
+              {failed.map((f, n) => (
+                <li key={n} className="[overflow-wrap:anywhere]">
+                  <span className="font-mono text-tx">{f.name}</span>
+                  <span className="block text-red">{f.error}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
           {runHref ? (
             <>

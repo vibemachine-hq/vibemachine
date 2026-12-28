@@ -11,6 +11,44 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="description" content="VibeMachine — autonomous development on your own machines" />
     <title>VibeMachine</title>
+    <script>
+      // Asks for the session and, on a board, for its project and tasks while the app itself still loads (VM-3078);
+      // src/lib/early.ts and seedEarly.ts hand the answers to the app. One after the other, so that a signed-out visitor or an
+      // unknown project gets no 401 or 404 in the console: each takes a few milliseconds, the app's start hundreds.
+      (function () {
+        var early = (window.__vibemEarly = { answers: {} });
+        function get(path) {
+          var answer = fetch('/api/v1' + path, { credentials: 'same-origin' });
+          var entry = (early.answers['/api/v1' + path] = { at: Date.now(), answer: answer });
+          return answer.then(function (r) {
+            if (!r.ok) throw r;
+            return r
+              .clone()
+              .json()
+              .then(function (data) {
+                return (entry.data = data);
+              });
+          });
+        }
+        var slug = (/^\/projects\/([^/]+)\/board\/?$/.exec(location.pathname) || [])[1];
+        early.done = get('/auth/me')
+          .then(function (me) {
+            if (!slug || !me.authenticated || me.setup_required) return null;
+            return get(
+              '/projects?internal=true&limit=1&filter%5Bslug%5D=' +
+                slug +
+                '&filter%5Bstatus%5D=active%2Cpaused%2Carchived%2Cdone%2Cdeleted',
+            );
+          })
+          .then(function (projects) {
+            var project = projects && projects.items[0];
+            return project ? get('/projects/' + project.id + '/task-board') : null;
+          })
+          .catch(function () {
+            // The app asks again and says what is wrong.
+          });
+      })();
+    </script>
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F5F6F8" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0D0F12" />

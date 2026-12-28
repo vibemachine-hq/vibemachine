@@ -27,7 +27,7 @@ import { useLiveSearchParams } from '../ui/searchParams.js';
 import { SHEET_FIELD, Sheet } from '../ui/Sheet.js';
 import { ExpertOnly } from '../ui/simple.js';
 import { Tag } from './controls.js';
-import { reposKey } from './repos/ReposPage.js';
+import { reposKey } from './repos/queryKeys.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 

@@ -23,7 +23,12 @@
   ],
   "rules": [
     {
-      "paths": ["packages/web/src/lib/update.ts", "packages/web/vite.config.ts", "packages/web/public/sw.js"],
+      "paths": [
+        "packages/web/src/lib/update.ts",
+        "packages/web/src/ui/lazyPage.tsx",
+        "packages/web/vite.config.ts",
+        "packages/web/public/sw.js"
+      ],
       "grep": "self-update"
     },
     {

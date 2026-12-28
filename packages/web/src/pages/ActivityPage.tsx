@@ -5,7 +5,7 @@
  */
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
-import { activityEntityIds, type ActivityEntry, type ActivityEvent, type Project } from '@vibem/shared';
+import { activityEntityIds, jobFailedItems, type ActivityEntry, type ActivityEvent, type Project } from '@vibem/shared';
 import { useMemo } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { actorLabel, clock, dayLabel, fullTime, readableSummary, shortId, splitIds } from '../ui/format.js';
@@ -27,8 +27,8 @@ import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
-import { useNodeList } from './NodesPage.js';
 import { INTEGRATION_TABS } from './integrations/model.js';
+import { useNodeList } from './nodeModel.js';
 
 // ── Pure helpers (unit tested) ───────────────────────────────────────────────
 
@@ -124,6 +124,12 @@ function jobStatus(ev: Pick<ActivityEvent, 'data'>): string | undefined {
   return job && typeof job === 'object' ? str((job as Record<string, unknown>)['status']) : undefined;
 }
 
+/** A job that succeeded but could not handle some of its items (VM-3076). */
+function hasFailedItems(ev: Pick<ActivityEvent, 'data'>): boolean {
+  const job = ev.data['job'];
+  return !!job && typeof job === 'object' && jobFailedItems(job).length > 0;
+}
+
 /**
  * Colour of the row square: task blue, run teal (red when failed), inbox orange, config yellow (red for DANGER), jobs
  * and pipelines green when done and red when failed, integrations by their health…
@@ -142,6 +148,7 @@ export function activityTone(ev: Pick<ActivityEvent, 'type' | 'summary' | 'data'
       return 'tx2';
     case 'job':
       // A failed job is red like every failed state (DESIGN §4 StatusPill, VM-1239), a cancelled one grey.
+      if (hasFailedItems(ev)) return 'yellow';
       return jobStatus(ev) === 'failed' ? 'red' : jobStatus(ev) === 'cancelled' ? 'tx3' : 'green';
     case 'pipeline':
       return ev.type === 'pipeline.failed'

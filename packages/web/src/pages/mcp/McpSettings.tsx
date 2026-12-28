@@ -203,12 +203,12 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
                           className="flex shrink-0 items-center gap-1 text-[12px]"
                           title={
                             sum.latest
-                              ? `${sum.ok} node(s) ok, ${sum.failed} failed${sum.latest.error ? ` — ${sum.latest.error}` : ''}`
+                              ? `${sum.ok} node(s) ok, ${sum.failed} failed${sum.uncheckable ? `, ${sum.uncheckable} not checkable` : ''}${sum.latest.error ? ` — ${sum.latest.error}` : ''}`
                               : 'not checked yet'
                           }
                         >
                           {sum.ok + sum.failed === 0 ? (
-                            <span className="text-tx3">unchecked</span>
+                            <span className="text-tx3">{sum.uncheckable ? 'not checkable' : 'unchecked'}</span>
                           ) : (
                             <>
                               {sum.ok ? (

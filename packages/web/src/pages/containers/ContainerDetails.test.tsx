@@ -2,11 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/api.js';
 import { renderInMode } from '../../ui/renderModes.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import { DetailsDialog, DetailsView, inspectKey } from './ContainerDetails.js';
-import { ContainersPanel, containersKey } from './ContainersPanel.js';
+import { ContainersPanel } from './ContainersPanel.js';
 import { maskInspect } from './inspect.js';
 import type { CContainer } from './model.js';
+import { containersKey } from './NodeDockerLine.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const container = {
   id: 'c1',

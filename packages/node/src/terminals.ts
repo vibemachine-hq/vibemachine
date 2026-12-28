@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DockerApiError, type DockerEngine } from './docker/engine.js';
+import { inspectedOwnLabels } from './docker/own-labels.js';
 import { runContainerName } from './docker/runtime.js';
 import type { Pty } from './host-pty.js';
 import type { WorkspaceShell, WorkspaceShellEnd, WorkspaceShellSpec } from './runs.js';
@@ -308,6 +309,7 @@ export class TerminalManager {
     }
     let inspect: {
       Id: string;
+      Image?: string;
       Name?: string;
       State?: { Running?: boolean };
       Config?: { Labels?: Record<string, string> | null };
@@ -323,7 +325,7 @@ export class TerminalManager {
       }
       throw new TerminalError('failed', (err as Error).message);
     }
-    const labels = inspect.Config?.Labels ?? {};
+    const labels = await inspectedOwnLabels(this.opts.engine, inspect);
     if (labels[VIBEM_LABELS.managed] !== 'true' && !(spec.kind === 'container' && spec.allow_unmanaged)) {
       throw new TerminalError('forbidden', `container ${target} is not managed by VibeMachine`);
     }

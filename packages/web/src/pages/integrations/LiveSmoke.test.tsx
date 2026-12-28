@@ -3,7 +3,6 @@ import type { LiveSmokeReport, LiveSmokeResult } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { renderInMode } from '../../ui/renderModes.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import {
   LIVE_SMOKE_KEY,
@@ -13,6 +12,7 @@ import {
   smokeRows,
   smokeSummary,
 } from './LiveSmoke.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const none = () => undefined;
 const result = (o: Partial<LiveSmokeResult>): LiveSmokeResult => ({

@@ -9,18 +9,7 @@ import { Card, CardHeader, Note } from '../ui/kit.js';
 import { useCatalogText, useKitMode } from '../ui/simple.js';
 import { ago } from '../ui/format.js';
 import { Field } from './controls.js';
-
-/**
- * One size format (VM-705): `512 MB`, `7.9 GB` (one decimal under 10 GB), `293 GB`, `3.6 TB` — no mixed precision in a
- * line and TB-sized disks in TB.
- */
-export function gb(mb: number): string {
-  if (mb < 1024) return `${Math.round(mb)} MB`;
-  const g = mb / 1024;
-  if (g < 10) return `${g.toFixed(1)} GB`;
-  if (g < 1024) return `${Math.round(g)} GB`;
-  return `${(g / 1024).toFixed(1)} TB`;
-}
+import { gb } from '../lib/gb.js';
 
 /** `3 d 4 h`, `5 h 12 min`, `7 min`. */
 export function uptimeText(s: number): string {

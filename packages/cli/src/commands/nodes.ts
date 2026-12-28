@@ -6,6 +6,7 @@ import type {
   DevicePatch,
   Job,
   Node,
+  NodeDockerLeftoversResult,
   NodeHistory,
   NodeLogLine,
   NodeLogs,
@@ -16,6 +17,7 @@ import type {
 } from '@vibem/shared';
 import {
   ApiError,
+  DOCKER_LEFTOVER_KINDS,
   formatNodeLogLine,
   NODE_LOG_KEEP_LINES,
   NODE_LOG_LEVELS,
@@ -47,6 +49,54 @@ function sentToInboxLines(
   return [
     line(sent.id, `"${sent.name}" expires ${sent.expires_at ?? 'never'}`),
     `the ${what} went to the owner's inbox (item ${sent.inbox_item_id}); only the owner can read it there`,
+  ];
+}
+
+type LeftoverKind = (typeof DOCKER_LEFTOVER_KINDS)[number];
+
+/** `--leftovers images,build_cache` */
+function leftoverKinds(text: string): LeftoverKind[] {
+  const kinds = text
+    .split(',')
+    .map((k) => k.trim().replace('-', '_'))
+    .filter(Boolean);
+  const unknown = kinds.find((k) => !(DOCKER_LEFTOVER_KINDS as readonly string[]).includes(k));
+  if (unknown !== undefined || kinds.length === 0) {
+    throw new UsageError(`--leftovers takes ${DOCKER_LEFTOVER_KINDS.join(', ')} (comma-separated)`);
+  }
+  return [...new Set(kinds)] as LeftoverKind[];
+}
+
+/** What fills Docker without a VibeMachine label (VM-3077): what went, then what there is. */
+function leftoverLines(res: NodeDockerLeftoversResult, kinds: readonly LeftoverKind[]): string[] {
+  const groups = res.groups.filter((g) => kinds.includes(g.kind));
+  return [
+    ...res.removed.map((r) =>
+      line(
+        `removed ${r.kind}`,
+        String(r.count),
+        `${r.freed_mb} MB`,
+        r.failed ? `${r.failed} failed: ${oneLine(r.error ?? '', 160)}` : '',
+      ),
+    ),
+    'Docker leftovers without a VibeMachine label:',
+    ...groups.map((g) =>
+      line(
+        `  ${g.kind}`,
+        String(g.count),
+        `at least ${g.size_mb} MB`,
+        [g.blocked ?? '', g.recent ? `${g.recent} younger than ${res.min_age_hours} h stay` : '']
+          .filter(Boolean)
+          .join('; '),
+      ),
+    ),
+    `${res.node_name}: Docker uses ${res.after_mb} MB${res.dry_run ? '' : `, before ${res.before_mb} MB`}` +
+      (res.dry_run && groups.some((g) => g.count > 0)
+        ? ` — remove with --apply --leftovers ${groups
+            .filter((g) => g.count > 0)
+            .map((g) => g.kind)
+            .join(',')}`
+        : ''),
   ];
 }
 
@@ -887,7 +937,8 @@ export const nodeCommands: Command[] = [
   {
     path: ['node', 'gc'],
     summary:
-      'free disk on a node: dangling/old run images, inactive caches, archived workspaces (preview unless --apply)',
+      'free disk on a node: dangling/old run images, inactive caches, archived workspaces; Docker leftovers without a ' +
+      'VibeMachine label only with --leftovers (preview unless --apply)',
     args: [{ name: 'node', required: true }],
     options: {
       apply: { type: 'boolean', description: 'remove (default: only list what would be removed)' },
@@ -896,21 +947,40 @@ export const nodeCommands: Command[] = [
         value: '<mb>',
         description: 'free down to this usage (default 80% of the budget)',
       },
+      leftovers: {
+        type: 'string',
+        value: '<kinds>',
+        description: `only these Docker leftovers, comma-separated: ${DOCKER_LEFTOVER_KINDS.join(', ')}`,
+      },
     },
     async run(ctx) {
       const target = ctx.int('target-mb', { min: 0 });
+      const params = { id: ctx.arg('node') as string };
+      const chosen = ctx.str('leftovers');
+      if (chosen !== undefined) {
+        if (target !== undefined) throw new UsageError('--target-mb does not go with --leftovers');
+        const kinds = leftoverKinds(chosen);
+        const left = await ctx.call('nodeDockerLeftovers', { params, body: { dry_run: !ctx.flag('apply'), kinds } });
+        const failed = left.removed.some((r) => r.failed > 0);
+        return ctx.printOutcome(left, failed, () => leftoverLines(left, kinds));
+      }
       const res = await ctx.call('nodeDiskGc', {
         params: { id: ctx.arg('node') as string },
         body: { dry_run: !ctx.flag('apply'), ...(target !== undefined ? { target_mb: target } : {}) },
       });
       const failed = res.items.some((i) => i.error);
-      return ctx.printOutcome(res, failed, () => [
+      // The preview also names what this GC never takes; a node that cannot tell (older, no Docker) shows none.
+      const left = ctx.flag('apply')
+        ? undefined
+        : await ctx.call('nodeDockerLeftovers', { params, body: {} }).catch(() => undefined);
+      return ctx.printOutcome(left ? { ...res, docker_leftovers: left } : res, failed, () => [
         ...res.items.map((i) =>
           line(i.step, i.label, `${i.freed_mb} MB`, i.error ? `error: ${oneLine(i.error, 120)}` : ''),
         ),
         `${res.node_name}: ${res.dry_run ? 'would go' : 'went'} from ${res.before_mb} to ${res.after_mb} MB ` +
           `(target ${res.target_mb} MB${res.over_target ? ', still over' : ''})` +
           (res.dry_run && res.items.length ? ' — run with --apply to remove' : ''),
+        ...(left?.groups.some((g) => g.count > 0 || g.blocked) ? leftoverLines(left, [...DOCKER_LEFTOVER_KINDS]) : []),
       ]);
     },
   },

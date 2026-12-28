@@ -14,6 +14,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { openEventSocket, type LiveState } from './event-socket.js';
+import { startedEarly } from './early.js';
 import { LiveRefresh } from './live-refresh.js';
 
 export { backoffMs, eventsUrl, masterReachable, POLL_MS, PROBE_AFTER, type LiveState } from './event-socket.js';
@@ -235,7 +236,16 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
     };
     globalThis.document?.addEventListener?.('visibilitychange', onVisible);
     const close = openEventSocket({
-      onState: setState,
+      onState: (next) => {
+        setState(next);
+        // Changes between the early answers and this socket (VM-3078); the board asks only for what changed.
+        if (next !== 'live' || !startedEarly()) return;
+        for (const queryKey of [
+          ['tasks', 'board'],
+          ['projects', 'one'],
+        ])
+          void client.invalidateQueries({ queryKey }, { cancelRefetch: false });
+      },
       onReopened: () => {
         // After a drop the cached data may be stale (events while away are replayed, but be sure).
         // Live-only `run.event` entries are not replayed: transcripts read what they missed (VM-2177).

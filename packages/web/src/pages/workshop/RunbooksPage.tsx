@@ -3,7 +3,6 @@
  * (asks for the inputs when it has any, then opens the chat), Schedule… (a schedule that runs it, ask-first unless the
  * runbook is auto), the ask | auto policy, the newest run and the schedules that run it; add, edit and delete.
  */
-import { chatHref } from '../chats/ChatsPage.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Node,
@@ -34,8 +33,9 @@ import { useNodesQuery } from '../../ui/nodeDown.js';
 import { useKitMode } from '../../ui/simple.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { nodeOption, useReadyNodes } from '../board/StartRun.js';
-import { NOT_ALLOWED } from '../settings/CheckAction.js';
 import { inTrash } from '../ProjectTrash.js';
+import { chatHref } from '../chats/chatHref.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 /**
  * One schedule on a runbook card: the cron in words, prefixed with the schedule's name when another schedule of the

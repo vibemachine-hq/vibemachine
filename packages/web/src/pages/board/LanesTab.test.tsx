@@ -1,13 +1,13 @@
 // The project's Lanes tab (task VM-1014): every lane setting in one place; the Board's lane counter links to it.
+import { boardData, boardKey } from './boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { LaneView, Project, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { milestonesKey } from '../ProjectsPage.js';
 import { lanesKey } from './Lanes.js';
 import { ClosedLanes, LaneDrawer, laneForm, LanesTab, nodeProblem, rebaseForm, settingsPatch } from './LanesTab.js';
-import { boardKey } from './model.js';
+import { milestonesKey } from '../milestones/milestonesQuery.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -60,7 +60,7 @@ const lane = (key: string, name: string, over: Partial<LaneView> = {}) =>
 
 function client(lanes: LaneView[], max: number) {
   const c = new QueryClient();
-  c.setQueryData(boardKey(P), tasks);
+  c.setQueryData(boardKey(P), boardData(tasks));
   c.setQueryData(milestonesKey(P), []);
   c.setQueryData(lanesKey(P), lanes);
   c.setQueryData(['config', 'project', P, 'effective'], { workflow: { max_dev_runs: max } });

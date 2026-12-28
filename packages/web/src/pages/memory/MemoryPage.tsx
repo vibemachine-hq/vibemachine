@@ -30,7 +30,6 @@ import { CleanUpDialog, ReplacesDialog, useRefused } from './MemoryTidy.js';
 import { TaskChip } from '../runs/RunPage.js';
 import { shortRun } from '../runs/model.js';
 import { taskKey } from '../board/model.js';
-import { reposKey } from '../repos/ReposPage.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { useDismiss } from '../../ui/useDismiss.js';
@@ -65,6 +64,7 @@ import {
   kindsOfSelect,
 } from './model.js';
 import { INPUT, MONO_AREA } from '../../ui/fields.js';
+import { reposKey } from '../repos/queryKeys.js';
 
 type MemoryPageData = { items: Memory[]; next_cursor?: string | null };
 

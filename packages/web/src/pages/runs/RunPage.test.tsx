@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project, Run } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
 import { taskKey } from '../board/model.js';
@@ -21,8 +21,12 @@ import {
   SummaryRow,
 } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
-import { NODES_KEYS } from '../NodesPage.js';
 import { StatusRegistry } from '../../ui/StatusStrip.js';
+import { NODES_KEYS } from '../nodeModel.js';
+import { preloadPages } from '../../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const P = '01JPROJ0000000000000000001';
 const R = '01JRUN00000000000000ABCDEF';

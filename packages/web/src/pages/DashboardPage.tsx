@@ -70,8 +70,6 @@ import {
   useRunsOverview,
   type EffectiveConfig,
 } from '../ui/slots.js';
-import { NodeDockerLine } from './containers/ContainersPanel.js';
-import { MainProblem, nodeRunsText, nodeState } from './NodesPage.js';
 import { limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { AccountLabel, accountColor } from '../ui/accountColors.js';
 import { PaceLine, accountPaces, useAccountPace } from '../ui/limitPace.js';
@@ -81,6 +79,9 @@ import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { AddAccountDialog } from './AccountAdd.js';
 import { FirstRunChecklist, useFirstRunPending, type ChecklistState } from './FirstRunChecklist.js';
 import { HealthStrip } from '../ui/HealthStrip.js';
+import { nodeState, nodeRunsText, MainProblem } from './nodeModel.js';
+import { NodeDockerLine } from './containers/NodeDockerLine.js';
+import { startOfToday } from '../lib/startOfToday.js';
 
 export { runKpi, sessionsNote } from '../ui/slots.js';
 
@@ -106,13 +107,6 @@ const REFRESHED = [
 
 /** The page's own reads: when all of them fail, the page says so once (VM-2738). */
 const READS = [...Object.values(DASH_KEYS), needsMeKey, ['activity', 'feed']];
-
-/** Local midnight as ISO (the "today" of KPIs). */
-export function startOfToday(now = Date.now()): string {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  return d.toISOString();
-}
 
 /** One page of a project's tasks done since a time (`GET /projects/:id/tasks`, filtered by the master). */
 export type DonePage = (

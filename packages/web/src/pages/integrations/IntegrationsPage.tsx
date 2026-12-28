@@ -106,14 +106,14 @@ import {
   cardHealthError,
   sentence,
 } from './model.js';
-import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { MCP_KEY } from '../mcp/model.js';
-import { GLOBAL_CONFIG_KEY } from '../settings/GlobalSettings.js';
 import { BUILTIN_CHANNELS, channelIntegration, PUSH_KEY } from '../settings/NotificationsSettings.js';
 import { PageReads } from '../../ui/PageReads.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { ExpertOnly, useKitMode } from '../../ui/simple.js';
 import { INPUT } from '../../ui/fields.js';
+import { GLOBAL_CONFIG_KEY } from '../settings/globalConfig.js';
+import { ACCOUNTS_KEYS } from '../accountModel.js';
 
 export { INTEGRATIONS_KEY, useIntegrations };
 export const PROVIDERS_KEY = ['integrations', 'providers'] as const;

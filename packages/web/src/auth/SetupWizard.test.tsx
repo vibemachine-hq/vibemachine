@@ -1,7 +1,6 @@
 // First-run setup wizard (task 379; onboarding v2, VM-1750): the five screens, prefills, drafts and guided state.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Account, AuthSetupInfo } from '@vibem/shared';
-import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
 import { TEMPLATES_KEY } from '../pages/templates/Templates.js';
 import { renderToString } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
@@ -24,6 +23,7 @@ import {
   type SetupDraft,
 } from './SetupWizard.js';
 import { firstProjectBody, repoNameFromUrl, type FirstProjectForm } from '../pages/FirstProjectFields.js';
+import { ACCOUNTS_KEYS } from '../pages/accountModel.js';
 
 const tool = (name: string, category: string, recommended: boolean, size_mb: number) =>
   ({ name, category, recommended, size_mb, description: name, source: 'tool' }) as AuthSetupInfo['tools'][number];

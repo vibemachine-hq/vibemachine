@@ -1,17 +1,22 @@
 // Repos tab (task 339): repo cards with roles, branches, credential and mirrors; the deploy key card.
+import { boardData, boardKey } from '../board/boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project, Repo } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, beforeAll } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
-import { ADDABLE_ROLES, gitAccountKey, reposKey, savedWarningTitle } from './ReposPage.js';
+import { ADDABLE_ROLES, gitAccountKey, savedWarningTitle } from './ReposPage.js';
 import { gitLinksKey } from './Reviews.js';
-import { boardKey } from '../board/model.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { projectRolesKey } from '../integrations/model.js';
-import { projectConfigKey } from '../settings/ProjectSettings.js';
+import { projectConfigKey } from '../settings/projectConfig.js';
+import { reposKey } from './queryKeys.js';
+import { preloadPages } from '../../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
@@ -270,7 +275,10 @@ describe('pull requests and issue sync (VM-775)', () => {
     c.setQueryData(GIT_PROVIDERS_KEY, []);
     c.setQueryData(reposKey(P), [repos[0], repos[1], code]);
     c.setQueryData(gitLinksKey(P), links);
-    c.setQueryData(boardKey(P), [{ id: T1, key: 'SH-4', title: 'Checkout flow', status: 'waiting' }]);
+    c.setQueryData(
+      boardKey(P),
+      boardData([{ id: T1, key: 'SH-4', title: 'Checkout flow', status: 'waiting' }] as never),
+    );
   };
 
   it('code repos get the integration segmented control and the issue sync toggle; reference repos none', () => {

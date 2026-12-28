@@ -17,11 +17,11 @@ import { useCopied } from '../../ui/clipboard.js';
 import { ago, clock } from '../../ui/format.js';
 import { type Tone, Card, CardHeader, ErrorLine, NodeStatePill, Note, Pill, QueryLoadError } from '../../ui/kit.js';
 import { Button } from '../controls.js';
-import { nodeState, useNodeList } from '../NodesPage.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { ServerSettingsCard } from './ServerSettingsCard.js';
-import { releaseLabel, useMasterUpdate } from './MasterUpdateCard.js';
 import { bytes } from '../containers/model.js';
+import { useNodeList, nodeState } from '../nodeModel.js';
+import { useMasterUpdate, releaseLabel } from './SkipMasterRelease.js';
 
 export const VERSION_KEY = ['system', 'version'] as const;
 

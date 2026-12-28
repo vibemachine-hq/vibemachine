@@ -6,6 +6,7 @@
  * (`?sort=`: time newest first by default, actor, change). VM-2537: older versions load on demand, a linked one
  * (`?v=`) by itself; a version whose predecessor is gone (retention) says so instead of showing every field as added.
  */
+import type { BoardTask } from './board/boardData.js';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageReads } from '../ui/PageReads.js';
 import type { Automation, HistoryEntry, HistoryUndoResult, Pipeline, Skill, Task } from '@vibem/shared';
@@ -29,7 +30,7 @@ import { useProjectByRef, useProjects } from '../ui/projects.js';
 import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
 import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
-import { boardKey, loadBoard } from './board/model.js';
+import { useBoardTasks } from './board/useBoard.js';
 import { UndoTaskDialog } from './board/TaskDialogs.js';
 import { loadMilestones } from './milestones/model.js';
 import { Button, Dialog } from './controls.js';
@@ -37,7 +38,7 @@ import { BAR_INPUT } from '../ui/fields.js';
 import { useFormProblems, type FormProblem } from '../ui/formProblems.js';
 import { useKitMode } from '../ui/simple.js';
 import { useMe } from '../auth/AuthGate.js';
-import { NOT_ALLOWED } from './settings/CheckAction.js';
+import { NOT_ALLOWED } from '../ui/notAllowed.js';
 
 export type HistoryKind = 'config' | 'project' | 'task' | 'milestone' | 'skill' | 'pipeline';
 
@@ -221,7 +222,7 @@ export function filterItems(items: readonly PickItem[], q: string, keep: string 
 }
 
 /** Task keys in number order (SHO-2 before SHO-10). */
-const byKey = (a: Task, b: Task) =>
+const byKey = (a: BoardTask, b: BoardTask) =>
   Number(a.key.split('-').pop()) - Number(b.key.split('-').pop()) || a.key.localeCompare(b.key);
 
 const field = BAR_INPUT;
@@ -261,11 +262,7 @@ export function HistoryPage() {
     );
 
   // Every task of the project (VM-698: the first 200 left the rest unpickable); the board's query, so one cache.
-  const tasks = useQuery({
-    queryKey: boardKey(project?.id ?? ''),
-    queryFn: ({ signal }) => loadBoard(project!.id, undefined, signal),
-    enabled: kind === 'task' && !!project,
-  });
+  const tasks = useBoardTasks(project?.id ?? '', { older: true, enabled: kind === 'task' && !!project });
   const [search, setSearch] = useState('');
   const milestones = useQuery({
     queryKey: ['milestones', 'history-picker', project?.id],
@@ -491,7 +488,7 @@ function Versions({
   /** Its project: a `run:<id>` actor links to that run. */
   project?: { slug: string } | null | undefined;
   /** A live task: its history offers Undo my last change (VM-2826). */
-  task?: Task | null;
+  task?: BoardTask | null;
   selected: string | null;
   onSelect: (v: string | null) => void;
 }) {

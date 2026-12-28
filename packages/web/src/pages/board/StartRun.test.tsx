@@ -1,15 +1,16 @@
 // Start run on a task (task VM-499): what the drawer and the card menu offer, the start call, the confirm dialog.
+import { boardData, boardKey } from './boardData.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project, Run, RunPreview, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeAll } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { api, ApiError } from '../../lib/api.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import { BoardPage } from './BoardPage.js';
-import { boardKey, taskKey } from './model.js';
+import { taskKey } from './model.js';
 import {
   heldIndex,
   heldRun,
@@ -27,7 +28,11 @@ import {
   nodeModes,
   nodeOption,
 } from './StartRun.js';
-import { taskRunsKey } from './TaskDrawer.js';
+import { taskRunsKey } from './taskRuns.js';
+import { preloadPages } from '../../ui/lazyPage.js';
+
+// Pages load on demand (VM-3085); a server render shows only loaded ones.
+beforeAll(() => preloadPages());
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -168,17 +173,45 @@ describe('Start run on a task (task VM-499)', () => {
   });
 
   it('the drawer row: Start a run… for a ready task, the holding run as a link, offered in a paused project too', () => {
-    const ready = render(<StartRunAction task={task(1)} project={project} runs={[]} />);
+    const ready = render(
+      <StartRunAction task={task(1)} project={project} runs={[]} started={null} onStart={() => {}} />,
+    );
     expect(ready).toContain('Start a run…');
-    const held = render(<StartRunAction task={task(1, { status: 'in_progress' })} project={project} runs={[run()]} />);
+    const held = render(
+      <StartRunAction
+        task={task(1, { status: 'in_progress' })}
+        project={project}
+        runs={[run()]}
+        started={null}
+        onStart={() => {}}
+      />,
+    );
     expect(held).not.toContain('Start a run…');
     expect(held).toContain('href="/projects/shop/runs/01JRUN00000000000000000001"');
     expect(held).toMatch(/>Run<span[^>]*> on it</);
-    const paused = render(<StartRunAction task={task(1)} project={{ ...project, status: 'paused' }} runs={[]} />);
+    const paused = render(
+      <StartRunAction
+        task={task(1)}
+        project={{ ...project, status: 'paused' }}
+        runs={[]}
+        started={null}
+        onStart={() => {}}
+      />,
+    );
     // VM-939: paused stops only automatic starts; a start by hand stays offered.
     expect(paused).not.toMatch(/<button[^>]*disabled=""[^>]*>.*Start a run…/);
     expect(paused).toContain('Start a run…');
-    expect(render(<StartRunAction task={task(1, { status: 'done' })} project={project} runs={[]} />)).toBe('');
+    expect(
+      render(
+        <StartRunAction
+          task={task(1, { status: 'done' })}
+          project={project}
+          runs={[]}
+          started={null}
+          onStart={() => {}}
+        />,
+      ),
+    ).toBe('');
   });
 
   it('the drawer shows Start run for a ready task and the run link for a held one', () => {
@@ -187,7 +220,7 @@ describe('Start run on a task (task VM-499)', () => {
       render(
         <BoardPage project={project} />,
         (c) => {
-          c.setQueryData(boardKey(P), [t]);
+          c.setQueryData(boardKey(P), boardData([t]));
           c.setQueryData(taskKey('SH-1'), t);
           c.setQueryData(taskRunsKey(t.id), runs);
         },
@@ -329,11 +362,14 @@ describe('Start run on a task (task VM-499)', () => {
       },
     ];
     const seed = (c: QueryClient) => {
-      c.setQueryData(boardKey(P), [
-        task(1),
-        task(2, { type: 'design', title: 'Inbox mockups' }),
-        task(3, { status: 'review', title: 'Check the login' }),
-      ]);
+      c.setQueryData(
+        boardKey(P),
+        boardData([
+          task(1),
+          task(2, { type: 'design', title: 'Inbox mockups' }),
+          task(3, { status: 'review', title: 'Check the login' }),
+        ]),
+      );
       c.setQueryData(['nodes', 'start-run'], nodes);
     };
     const html = render(<StartRunDialog project={project} mode="test" onClose={() => {}} onStarted={() => {}} />, seed);

@@ -134,11 +134,32 @@ interface SharedJob {
 
 export class ProjectImages {
   private readonly inflight = new Map<string, SharedJob>();
+  /** Projects whose last run here used the base image: nothing in `.vibemachine/` adds to it (VM-3083). */
+  private readonly onBase = new Set<string>();
 
   constructor(private readonly docker: DockerImages) {}
 
   /** The project's run image, built only when no image with the same cache key exists (nor in the registry). */
   async ensure(input: EnsureImageInput): Promise<EnsuredImage> {
+    const r = await this.ensureImage(input);
+    if (r.cacheKey === null) this.onBase.add(input.projectId);
+    else this.onBase.delete(input.projectId);
+    return r;
+  }
+
+  /**
+   * The run image the project's last run on this node used, without a checkout or a build (MCP checks, VM-3083):
+   * null = the base image, undefined = not known here (no run yet, or the image is gone).
+   */
+  async current(project: { id: string; slug: string }): Promise<string | null | undefined> {
+    if (this.onBase.has(project.id)) return null;
+    const latest = `${projectImageName(project.slug)}:latest`;
+    const info = await this.docker.inspect(latest);
+    // An image of an earlier project with the same slug is not this one's.
+    return info?.labels[IMAGE_LABELS.project] === project.id ? latest : undefined;
+  }
+
+  private async ensureImage(input: EnsureImageInput): Promise<EnsuredImage> {
     const base = input.baseImage ?? RUN_BASE_IMAGE;
     const contextDir = join(input.workspaceDir, '.vibemachine');
     const files = await contextFiles(contextDir);
@@ -171,7 +192,11 @@ export class ProjectImages {
     };
     const work = async (): Promise<EnsuredImage> => {
       const existing = await this.docker.inspect(image);
-      if (existing?.labels[IMAGE_LABELS.cacheKey] === cacheKey) return { image, cacheKey, built: false };
+      if (existing?.labels[IMAGE_LABELS.cacheKey] === cacheKey) {
+        // `:latest` is the image of the last run, also when another branch built a newer one (VM-3083).
+        await this.docker.tag?.(image, `${name}:latest`).catch(() => undefined);
+        return { image, cacheKey, built: false };
+      }
       const remote = registry ? registryRunImage(registry, cacheKey) : null;
       if (registry && remote) {
         // Another node built this key already: pull it instead of building (task VM-208).

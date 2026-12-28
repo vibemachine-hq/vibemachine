@@ -655,6 +655,11 @@ export const McpCheck = named(
     node_id: Ulid,
     node_name: z.string(),
     ok: z.boolean(),
+    /**
+     * False = "not checkable here" (VM-3083): the server did not answer, but the node has no run image of its project,
+     * so this is no failure and runs still get the server. Always true when `ok`.
+     */
+    checkable: z.boolean(),
     tools: z.array(z.string()),
     /** Estimated tokens the tool schemas add to every session. */
     schema_tokens: z.int(),

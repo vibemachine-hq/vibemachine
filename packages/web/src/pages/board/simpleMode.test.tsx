@@ -1,11 +1,11 @@
 // Simple mode on the board, the task drawer and the New task form (VM-2199, research VM-2180 task B): the pure deciders
 // per mode, and the board and task page rendered in both modes (expert keeps every element and today's wording).
+import { boardData, boardKey } from './boardData.js';
 import type { QueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { renderBothModes } from '../../ui/renderModes.js';
-import { milestonesKey } from '../ProjectsPage.js';
 import { renderToString } from 'react-dom/server';
 import { PauseAfterDialog, pausePointsKey } from '../pause-points/PausePoints.js';
 import { BoardPage, FiltersPanel } from './BoardPage.js';
@@ -15,7 +15,6 @@ import {
   assumptionLabel,
   barActions,
   boardFilterFields,
-  boardKey,
   cardMeta,
   heldByIndex,
   DRAWER_FIELDS,
@@ -33,8 +32,10 @@ import {
   priorityOption,
   taskKey,
 } from './model.js';
-import { NotePrompt, taskInboxKey, taskRunsKey } from './TaskDrawer.js';
+import { NotePrompt, taskInboxKey } from './TaskDrawer.js';
 import { TaskPage } from './TaskPage.js';
+import { taskRunsKey } from './taskRuns.js';
+import { milestonesKey } from '../milestones/milestonesQuery.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -250,7 +251,7 @@ describe('board and task page in both modes (VM-2199)', () => {
     run_profile: { account: 'provider:codex', effort: 'low', allow_fallback: true },
   });
   const seed = (c: QueryClient) => {
-    c.setQueryData(boardKey(P), [t1, t2]);
+    c.setQueryData(boardKey(P), boardData([t1, t2]));
     c.setQueryData(milestonesKey(P), [] as MilestoneView[]);
     c.setQueryData(PROJECTS_KEY, [project]);
     c.setQueryData(taskKey('SH-2'), t2);
@@ -406,7 +407,9 @@ describe('simple mode, rest of page B (VM-2214)', () => {
       created_at: now,
       started_at: now,
     } as unknown as Run;
-    const { simple, expert } = renderBothModes(<StartRunAction task={t} project={project} runs={[run]} />);
+    const { simple, expert } = renderBothModes(
+      <StartRunAction task={t} project={project} runs={[run]} started={null} onStart={() => {}} />,
+    );
     expect(expert).toMatch(/>Run<span[^>]*> on it</);
     expect(expert).toContain('claude-opus-5-5');
     expect(expert).toContain('>dev<');

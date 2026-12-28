@@ -55,11 +55,21 @@ export function installFailures(job: Pick<Job, 'result'>): { node: string; error
     .map(([node, r]) => ({ node, error: r.error ?? 'the check failed' }));
 }
 
-/** Summary of a server's latest checks: per node ok/failed, tools exposed and the largest schema estimate. */
+/** "Not checkable here" (VM-3083): the node has no run image of the server's project; runs still get the server. */
+export const notCheckable = (c: McpCheck) => !c.ok && c.checkable === false;
+
+/** Summary of a server's latest checks: per node ok/failed/not checkable, tools exposed and the largest schema estimate. */
 export function checkSummary(
   checks: readonly McpCheck[] | undefined,
   allowlist: readonly string[] = [],
-): { ok: number; failed: number; tools: number | null; tokens: number | null; latest: McpCheck | null } {
+): {
+  ok: number;
+  failed: number;
+  uncheckable: number;
+  tools: number | null;
+  tokens: number | null;
+  latest: McpCheck | null;
+} {
   const list = checks ?? [];
   const good = list.filter((c) => c.ok);
   const best = good.reduce<McpCheck | null>((a, c) => (!a || c.schema_tokens > a.schema_tokens ? c : a), null);
@@ -69,7 +79,15 @@ export function checkSummary(
       ? best.tools.filter((t) => allowlist.includes(t)).length
       : best.tools.length
     : null;
-  return { ok: good.length, failed: list.length - good.length, tools, tokens: best?.schema_tokens ?? null, latest };
+  const uncheckable = list.filter(notCheckable).length;
+  return {
+    ok: good.length,
+    failed: list.length - good.length - uncheckable,
+    uncheckable,
+    tools,
+    tokens: best?.schema_tokens ?? null,
+    latest,
+  };
 }
 
 // ── one value per line ──────────────────────────────────────────────────────────────────────────────────────────────

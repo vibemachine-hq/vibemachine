@@ -17,13 +17,13 @@ import { ago, plural } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, QueryLoadError, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Tag } from '../controls.js';
 import { configValue, stageValue } from '../settings/GeneralSettings.js';
-import { useNodeList } from '../NodesPage.js';
 import { useCatalogText } from '../../ui/simple.js';
 import { NODE_STATE_TONE, nodeStateLabel, shortRev } from './packages-model.js';
 import { usePackages, useToolsRefresh } from './parts.js';
 import { latestError } from '../../lib/latestError.js';
 import { openClean } from '../../lib/openClean.js';
 import { ActionNote, type ActionResult } from './ActionNote.js';
+import { useNodeList } from '../nodeModel.js';
 
 const ATTR = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/;
 

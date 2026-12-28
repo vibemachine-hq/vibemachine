@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../auth/AuthGate.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { needsMeKey } from './needs-me/model.js';
-import { NODES_KEYS } from './NodesPage.js';
 import {
   sessionsNote,
   countDoneSince,
@@ -27,6 +26,7 @@ import {
 import { SCHEDULER_KEY } from '../ui/scheduler.js';
 import { nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { renderBothModes } from '../ui/renderModes.js';
+import { NODES_KEYS } from './nodeModel.js';
 
 const NOW = Date.now();
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();

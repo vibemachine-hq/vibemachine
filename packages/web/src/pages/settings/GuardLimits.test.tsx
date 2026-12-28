@@ -5,9 +5,9 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { buildPatch, type ConfigRow, type PendingEdit } from '../../ui/config.js';
-import { NOT_ALLOWED } from './CheckAction.js';
 import { GuardLimitsView } from './GuardLimits.js';
 import { guardLimitRows, isGuardLimitKey, removeException, undoException } from './guardLimitsModel.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 const DEFAULTS = settingsIndex()
   .filter((e) => isGuardLimitKey(e.path))

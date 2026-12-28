@@ -6,6 +6,7 @@
   "private": true,
   "description": "Shared zod schemas, config schema and constants",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": {
       "@vibem/source": "./src/index.ts",
@@ -26,6 +27,11 @@
       "@vibem/source": "./src/import-folder.ts",
       "types": "./dist/import-folder.d.ts",
       "default": "./dist/import-folder.js"
+    },
+    "./archive": {
+      "@vibem/source": "./src/archive.ts",
+      "types": "./dist/archive.d.ts",
+      "default": "./dist/archive.js"
     },
     "./testing": {
       "@vibem/source": "./src/testing/index.ts",

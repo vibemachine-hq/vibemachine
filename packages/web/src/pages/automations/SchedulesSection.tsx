@@ -21,7 +21,6 @@ import { REOPEN_WAY, saveErrorText, useBaseVersion } from '../../lib/baseVersion
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { isPutAway } from '../../ui/projects.js';
-import { cronWeekdayNumbers, describeCron } from '../../ui/SettingField.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { inTrash } from '../ProjectTrash.js';
 import { FormMessage } from '../../ui/FormMessage.js';
@@ -30,6 +29,7 @@ import { cronFormOf, cronOfForm, EVERY, EVERY_LABELS, type CronForm, type Every 
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
 import { latestError } from '../../lib/latestError.js';
 import { openClean } from '../../lib/openClean.js';
+import { describeCron, cronWeekdayNumbers } from '../../ui/cronText.js';
 
 export const schedulesKey = (projectId: string | null) => ['schedules', projectId ?? 'global'] as const;
 const TZ_KEY = ['config', 'effective', 'timezone'] as const;

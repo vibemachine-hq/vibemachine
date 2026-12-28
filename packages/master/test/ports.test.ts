@@ -2,7 +2,7 @@
 import { createServer, type Server } from 'node:net';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
-import { freeTestPort, listenAgain } from './ports.js';
+import { freeTestPort, holdPort, listenAgain } from './ports.js';
 
 const held: Server[] = [];
 const hold = (port: number) =>
@@ -66,5 +66,21 @@ describe('listenAgain (VM-2982)', () => {
     expect(a.server.address()).toMatchObject({ port });
     expect(seen).toEqual(['ready']);
     await a.close();
+  });
+});
+
+describe('holdPort (VM-3095)', () => {
+  it('nobody else gets the port, connections are cut off, and it is free again afterwards', async () => {
+    let port: number;
+    let release: (() => Promise<void>) | undefined;
+    do {
+      port = await freeTestPort();
+      release = await holdPort(port, 0).catch(() => undefined); // another worker was faster
+    } while (!release);
+    expect(await hold(port)).toBe(false);
+    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow('fetch failed');
+    await release();
+    const again = await holdPort(port);
+    await again();
   });
 });

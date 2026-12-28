@@ -9,10 +9,10 @@ import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { Lightbox } from '../ui/Lightbox.js';
 import { isViewableImage, loadTaskArtifacts, taskAttachmentsKey } from './board/TaskAttachments.js';
-import { contentUrl } from './runs/RunArtifacts.js';
-import { useTaskRuns } from './board/TaskDrawer.js';
 import { usd } from '../ui/format.js';
 import { ErrorLine } from '../ui/kit.js';
+import { contentUrl } from './runs/contentUrl.js';
+import { useTaskRuns } from './board/taskRuns.js';
 
 /** Whether an inbox item is a design's review item. */
 export const isDesignReview = (item: Pick<InboxItem, 'type' | 'gate'>) =>

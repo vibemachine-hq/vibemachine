@@ -19,13 +19,13 @@ import { allowedIds, CHOOSE_PROJECTS, choiceOf, noneChosen, ProjectsField } from
 import { LOGIN_HELP, LoginNeedsNode, SetupTokenLogin } from './AccountAddLogin.js';
 import { CopyRow, DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Dialog, Segmented } from './controls.js';
-import { useNodeList } from './NodesPage.js';
 import { useHasReadyNode } from './NoReadyNode.js';
 import { ErrorLine } from '../ui/kit.js';
 import { fromIntegrationTest } from '../ui/connectionTest.js';
 import { TestConnection, useConnectionTest } from '../ui/TestConnection.js';
 import { INTEGRATIONS_KEY } from './integrations/query.js';
 import { INPUT } from '../ui/fields.js';
+import { useNodeList } from './nodeModel.js';
 
 export type Credential = 'secret' | 'node';
 

@@ -21,6 +21,7 @@ const CLI_ONLY_OPS: Partial<Record<OperationId, string>> = {
   getVersion: 'public route (no token): `vibem status`',
   setDangerSwitch: "owner-only danger switches: never a model's tool",
   uploadArtifact: 'raw binary body; MCP sessions attach files with add_task_attachments ({path})',
+  getCiArtifactZip: 'raw binary answer (VM-3094); the op ci.artifacts lists the artifacts',
   uploadAttachment: 'raw binary body (VM-2106); MCP sessions attach files inline as {path}',
 };
 

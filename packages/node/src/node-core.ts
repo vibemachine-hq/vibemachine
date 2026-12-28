@@ -5,12 +5,14 @@
  * part added here reaches both; {@link nodeCapabilities} does the same for what the master asks of a node (task 254).
  */
 import { existsSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import type { DiscoveredDevice, NodeOsUpdates, NodeSystemInfo } from '@vibem/shared';
 import type { NodeAgentOptions } from './agent.js';
 import {
   nodeCapabilities,
   nodeDiskUsage,
+  nodeDockerLeftovers,
   nodeRunStats,
   type NodeCapabilitiesInput,
   type NodeCapabilityOptions,
@@ -22,7 +24,8 @@ import { DockerRuntime } from './docker/runtime.js';
 import { nodeGpuUsage, type GpuUsageReport } from './gpu-usage.js';
 import { RUN_BASE_IMAGE } from './images.js';
 import { MetricsCollector, realProbe, type MetricsProbe } from './metrics.js';
-import { mountSourceProblem } from './node-mounts.js';
+import { mountSourceProblem, mountSourceProblems } from './node-mounts.js';
+import { HostMountSources, MountPresence } from './host-mounts.js';
 import { cachedPlatforms } from './platforms.js';
 import { RunImageState } from './run-image-state.js';
 import { RunPeaks } from './run-peaks.js';
@@ -106,12 +109,13 @@ export function nodeCore(input: NodeCoreInput): NodeCore {
   });
   // The host runtime's facts: on macOS also its isolation gaps and the Xcode tools (VM-2167), cached.
   const hostFacts = hostSystemSources(env, probe.exec);
+  const leftovers = nodeDockerLeftovers();
   const metrics = new MetricsCollector({
     probe,
     ...(input.withMaster ? { withMaster: true } : {}),
     ...(input.accountsDir ? { accountsDir: input.accountsDir } : {}),
     dataAccountsDir: `${dataDir.root}/accounts`,
-    diskUsage: input.diskUsage ?? nodeDiskUsage(dataDir),
+    diskUsage: input.diskUsage ?? nodeDiskUsage(dataDir, leftovers),
     ...(log ? { log } : {}),
     runStats: runStats ? () => runStats(runPeaks) : nodeRunStats(nodeId, runPeaks),
     // GPU use and VRAM per run (task VM-191); vendor tools only run when a GPU of theirs is present.
@@ -137,7 +141,27 @@ export function nodeCore(input: NodeCoreInput): NodeCore {
           platforms,
         })),
   });
-  const caps: NodeCapabilityOptions = nodeCapabilities({ ...input.capabilities, runPeaks, runImageState });
+  // Docker resolves mount sources on its host: a containerised node looks them up there (task VM-3074).
+  const hostMounts =
+    inspect && inContainer() && input.capabilities.runtime === undefined
+      ? new HostMountSources({
+          docker: new DockerEngine({ timeoutMs: 60_000 }),
+          selfContainer: hostname(),
+          privateDirs: [dataDir.root, env.VIBEM_DATA_DIR?.trim() || '/data'],
+          nodeId,
+          ...(log ? { log } : {}),
+        })
+      : undefined;
+  const mountView = hostMounts && ((sources: readonly string[]) => hostMounts.view(sources));
+  const presence =
+    mountView && new MountPresence((sources) => mountSourceProblems(sources, mountView, dataDir.root), log);
+  const caps: NodeCapabilityOptions = nodeCapabilities({
+    leftovers,
+    ...input.capabilities,
+    runPeaks,
+    runImageState,
+    ...(mountView ? { mountView } : {}),
+  });
   return {
     caps,
     agent: {
@@ -146,7 +170,8 @@ export function nodeCore(input: NodeCoreInput): NodeCore {
       // A stalled collection on an overloaded host still sends fresh load/RAM (VM-1043).
       quickHeartbeat: () => metrics.quick(),
       // Configured mount sources (task VM-226): the run-start rules, the data dir never mountable.
-      mountCheck: (source) => mountSourceProblem(source, { dataDir: dataDir.root }),
+      mountCheck: (source) =>
+        presence ? presence.problem(source) : mountSourceProblem(source, { dataDir: dataDir.root }),
       onAccountsChanged: () => metrics.invalidateAccounts(),
     },
     startShedding: () => {

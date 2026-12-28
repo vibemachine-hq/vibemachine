@@ -18,7 +18,7 @@ import {
 } from '@vibem/shared';
 import { Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { contentUrl } from './runs/RunArtifacts.js';
+import { contentUrl } from './runs/contentUrl.js';
 
 export interface OwnerCheckParts {
   steps: string[];

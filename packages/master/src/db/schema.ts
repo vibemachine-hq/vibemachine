@@ -401,6 +401,11 @@ export const tasks = sqliteTable(
     index('tasks_project_status_idx').on(t.project_id, t.status),
     index('tasks_milestone_idx').on(t.milestone_id),
     index('tasks_parent_idx').on(t.parent_id),
+    // The board (VM-3078): what changed since its last load, and the newest closed tasks.
+    index('tasks_project_updated_idx').on(t.project_id, t.updated_at),
+    index('tasks_project_closed_idx')
+      .on(t.project_id, sql`coalesce("done_at", "updated_at")`)
+      .where(sql`status IN ('done', 'cancelled')`),
   ],
 );
 
@@ -1887,6 +1892,8 @@ export const mcpChecks = sqliteTable(
       .notNull()
       .references(() => nodes.id, { onDelete: 'cascade' }),
     ok: bool('ok').notNull(),
+    /** False = not checkable on this node (VM-3083): not ok, but no failure either. */
+    checkable: bool('checkable').notNull().default(true),
     tools: json<string[]>('tools').notNull(),
     schema_tokens: integer('schema_tokens').notNull(),
     ms: integer('ms').notNull(),

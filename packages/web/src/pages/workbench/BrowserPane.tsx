@@ -20,7 +20,6 @@ import { useFitHeight } from '../../ui/fitHeight.js';
 import { Button } from '../controls.js';
 import { SessionMenu } from '../controller/SessionMenu.js';
 import { NoReadyNode, useHasReadyNode } from '../NoReadyNode.js';
-import { liveRunsQuery } from '../chats/ChatsPage.js';
 import {
   buttonName,
   CdpSession,
@@ -39,6 +38,7 @@ import {
 } from './cdp.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 import { BAR_INPUT } from '../../ui/fields.js';
+import { liveRunsQuery } from '../chats/chatHref.js';
 
 export const browsersKey = (projectId: string) => ['browsers', 'project', projectId] as const;
 

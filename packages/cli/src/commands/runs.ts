@@ -764,7 +764,12 @@ export const runCommands: Command[] = [
           // Skills delivered to the session (`name@version`, task 145/416).
           ['skills', r.stamps.skills ?? []],
           // The node's automatic mounts and env names (task VM-135) and what its settings capped (task VM-134).
-          ['node mounts', (r.stamps.node_mounts ?? []).map((m) => `${m.source} → ${m.target} (${m.mode})`)],
+          [
+            'node mounts',
+            (r.stamps.node_mounts ?? []).map(
+              (m) => `${m.source} → ${m.target} (${m.mode}${m.skipped ? `, skipped: ${m.skipped}` : ''})`,
+            ),
+          ],
           ['node env', r.stamps.node_env ?? []],
           ['node caps', r.stamps.node_caps ?? []],
           // What the host runtime could not enforce (VM-2167: macOS host runs).

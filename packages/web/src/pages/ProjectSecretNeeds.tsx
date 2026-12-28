@@ -15,7 +15,12 @@ import { Link } from 'react-router';
 import { api } from '../lib/api.js';
 import { readSecrets } from '../lib/secrets.js';
 import { plural } from '../ui/format.js';
-import { SECRETS_KEY, SecretDialog } from './settings/VaultSettings.js';
+import { lazyPage } from '../ui/lazyPage.js';
+import { SECRETS_KEY } from './settings/queryKeys.js';
+
+const SecretDialog = lazyPage(() => import('./settings/VaultSettings.js').then((m) => m.SecretDialog), {
+  fallback: null,
+});
 
 /**
  * Under the `secrets` root (VM-2559): whatever changes the vault refreshes it, and so do the events of all that refers

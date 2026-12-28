@@ -1077,6 +1077,69 @@ describe('GitHubProvider (VM-16)', () => {
       await expect(p.ciJobLog('shop', '9')).rejects.toThrow("needs the repository permission 'Actions: Read'");
     });
 
+    it('ciArtifacts lists all pages; ciArtifactZip streams the zip, the token only to the API (VM-3094)', async () => {
+      const calls: { url: string; auth: string | undefined }[] = [];
+      const item = (id: number) => ({
+        id,
+        name: `a${id}`,
+        size_in_bytes: 10,
+        expired: id === 101,
+        created_at: '2026-12-10T00:00:00Z',
+        expires_at: '2026-12-24T00:00:00Z',
+      });
+      const fetchFn: FetchLike = async (url, init) => {
+        calls.push({ url, auth: ((init.headers ?? {}) as Record<string, string>).authorization });
+        const u = new URL(url);
+        const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
+        if (u.pathname === '/user') return json({ login: 'octo' });
+        if (u.pathname === '/repos/octo/shop/actions/runs/7/artifacts') {
+          const second = u.searchParams.get('page') === '2';
+          return json({ artifacts: second ? [item(101)] : Array.from({ length: 100 }, (_, i) => item(i + 1)) });
+        }
+        if (u.pathname === '/repos/octo/shop/actions/runs/9/artifacts') return json({ message: 'no' }, 403);
+        const id = /^\/repos\/octo\/shop\/actions\/artifacts\/(\d+)\/zip$/.exec(u.pathname)?.[1];
+        if (id === '101') return new Response(null, { status: 410 });
+        if (id === '9') return json({ message: 'no' }, 403);
+        if (id) {
+          const location = `https://storage.example.com/${id}?sig=fake-signature`;
+          return new Response(null, { status: 302, headers: { location } });
+        }
+        if (u.pathname === '/1') return new Response('PK-zip');
+        if (u.pathname === '/3') {
+          const broken = new ReadableStream({ pull: (c) => c.error(new Error('cut off at ?sig=fake-signature')) });
+          return new Response(broken);
+        }
+        return new Response('gone', { status: 403 });
+      };
+      const p = provider(fetchFn);
+      const read = async (id: string) => {
+        const parts: Uint8Array[] = [];
+        for await (const chunk of (await p.ciArtifactZip('shop', id))!) parts.push(chunk);
+        return Buffer.concat(parts).toString();
+      };
+      const list = await p.ciArtifacts('shop', '7');
+      expect(list).toHaveLength(101);
+      expect(list.at(-1)).toEqual({
+        id: '101',
+        name: 'a101',
+        size: 10,
+        expired: true,
+        created_at: '2026-12-10T00:00:00Z',
+        expires_at: '2026-12-24T00:00:00Z',
+      });
+      expect(await read('1')).toBe('PK-zip');
+      expect(calls.at(-2)!.auth).toBe(`Bearer ${TOKEN}`);
+      expect(calls.at(-1)).toEqual({ url: 'https://storage.example.com/1?sig=fake-signature', auth: undefined });
+      expect(await p.ciArtifactZip('shop', '101')).toBeNull();
+      await expect(p.ciArtifacts('shop', '9')).rejects.toThrow("needs the repository permission 'Actions: Read'");
+      await expect(p.ciArtifactZip('shop', '9')).rejects.toThrow("needs the repository permission 'Actions: Read'");
+      // The storage refusing its own address is no missing permission; its address is never shown.
+      await expect(p.ciArtifactZip('shop', '2')).rejects.toThrow(/GitHub error on .*\/2\/zip \(403\)/);
+      await expect(read('3')).rejects.toThrow(
+        /^GitHub: reading \/repos\/octo\/shop\/actions\/artifacts\/3\/zip failed: request failed$/,
+      );
+    });
+
     it('checkAnnotations lists a check run annotations; none → empty (VM-1469)', async () => {
       const s = scripted({
         ...me,

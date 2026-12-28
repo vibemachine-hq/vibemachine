@@ -2,9 +2,10 @@
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { findWebRoot, registerWebUi, webBuildReader } from './web.js';
+import { acceptsEncoding, findWebRoot, registerWebUi, webBuildReader } from './web.js';
 
 let dir: string;
 let app: FastifyInstance;
@@ -40,6 +41,47 @@ describe('web UI serving (task 60)', () => {
       expect(page.headers['cache-control']).toBe('no-cache');
       expect(page.body).toContain('id="root"');
     }
+  });
+
+  it('sends the copy of a bundle the client accepts, the file itself otherwise (VM-3084)', async () => {
+    const js = 'console.log(1)';
+    const file = join(dir, 'assets', 'app-1a2b.js');
+    writeFileSync(`${file}.br`, brotliCompressSync(js));
+    writeFileSync(`${file}.gz`, gzipSync(js));
+    const get = (accept?: string) =>
+      app.inject({ url: '/assets/app-1a2b.js', headers: accept === undefined ? {} : { 'accept-encoding': accept } });
+    const br = await get('gzip, deflate, br, zstd');
+    expect(br.headers['content-encoding']).toBe('br');
+    expect(brotliDecompressSync(br.rawPayload).toString()).toBe(js);
+    const gz = await get('gzip, deflate');
+    expect(gz.headers['content-encoding']).toBe('gzip');
+    expect(gunzipSync(gz.rawPayload).toString()).toBe(js);
+    const plain = await get();
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(plain.body).toBe(js);
+    for (const res of [br, gz, plain]) {
+      expect(res.headers.vary).toBe('accept-encoding');
+      expect(res.headers['content-type']).toMatch(/^text\/javascript/);
+      expect(res.headers['cache-control']).toContain('immutable');
+      expect(res.headers['content-length']).toBe(String(res.rawPayload.length));
+    }
+    // A build without copies, and files outside assets/.
+    rmSync(`${file}.br`);
+    expect((await get('br, gzip')).headers['content-encoding']).toBe('gzip');
+    rmSync(`${file}.gz`);
+    expect((await get('br, gzip')).body).toBe(js);
+    const page = await app.inject({ url: '/', headers: { 'accept-encoding': 'br, gzip' } });
+    expect(page.headers['content-encoding']).toBeUndefined();
+  });
+
+  it('acceptsEncoding: own entry before the wildcard, q=0 refuses', () => {
+    expect(acceptsEncoding('GZIP;q=0.5, br', 'gzip')).toBe(true);
+    expect(acceptsEncoding('gzip; q=0, *', 'gzip')).toBe(false);
+    expect(acceptsEncoding('*, gzip;q=0', 'gzip')).toBe(false);
+    expect(acceptsEncoding('*', 'br')).toBe(true);
+    expect(acceptsEncoding('*;q=0', 'br')).toBe(false);
+    expect(acceptsEncoding('identity', 'br')).toBe(false);
+    expect(acceptsEncoding(undefined, 'br')).toBe(false);
   });
 
   it('missing assets are 404, traversal never leaves the root, API paths are not the SPA', async () => {

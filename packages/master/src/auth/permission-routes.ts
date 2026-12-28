@@ -15,6 +15,10 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   listTaskAttachments: 'tasks.read',
   // Task cost and outlier marks for the board (VM-1748): task data, not the usage reports.
   getTaskCosts: 'tasks.read',
+  // The board's first load, its text search and a task's links (VM-3078).
+  getTaskBoard: 'tasks.read',
+  searchTasks: 'tasks.read',
+  getLinkedTasks: 'tasks.read',
   createTask: 'tasks.create',
   bulkTasks: 'tasks.create_bulk',
   updateTask: 'tasks.edit',
@@ -212,6 +216,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   drainNode: 'nodes.manage',
   updateNode: 'nodes.manage',
   nodeDiskGc: 'nodes.manage',
+  nodeDockerLeftovers: 'nodes.manage',
   pruneNode: 'nodes.manage',
   updateNodeImage: 'nodes.manage',
   addNodeMount: 'nodes.manage',

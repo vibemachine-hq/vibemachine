@@ -929,9 +929,10 @@ describe('fetch through the master read proxy (VM-237)', () => {
         readProxy: `${proxy!.url}/`,
         pushProxy: true,
       });
-      expect(git(pushing.repos.find((r) => r.name === 'code')!.dir, 'config', 'remote.origin.pushurl')).toBe(
-        `${proxy!.url}/code.git`,
-      );
+      const pushDir = pushing.repos.find((r) => r.name === 'code')!.dir;
+      expect(git(pushDir, 'config', 'remote.origin.pushurl')).toBe(`${proxy!.url}/code.git`);
+      // Small pushes after the remote moved on (VM-2959), only in the repo that pushes through the proxy (VM-3080).
+      expect(git(pushDir, 'config', '--local', 'push.negotiate')).toBe('true');
     } finally {
       await provider?.close();
       await proxy?.close();
@@ -947,13 +948,32 @@ describe('the session commit identity (VM-1337)', () => {
     await writeFile(file, sessionGitConfig('/h', [], []));
     expect(get('user.name')).toBe('VibeMachine agent');
     expect(get('user.email')).toBe('agent@vibemachine.invalid');
-    expect(get('push.negotiate')).toBe('true'); // small pushes after the remote moved on (VM-2959)
     await writeFile(
       file,
       sessionGitConfig('/h', [], [], [], undefined, { name: "Shop Bot; O'Neil #1", email: 'bot@shop.example' }),
     );
     expect(get('user.name')).toBe("Shop Bot; O'Neil #1");
     expect(get('user.email')).toBe('bot@shop.example');
+  });
+});
+
+describe('pushes to other remotes with the session git config (VM-3080)', () => {
+  it('a push that only deletes prints no error', async () => {
+    const file = join(tmp, 'gitconfig-delete');
+    await writeFile(file, sessionGitConfig('/h', [], []));
+    const bare = join(tmp, 'delete-only.git');
+    const work = join(tmp, 'delete-only');
+    execFileSync('git', ['init', '--quiet', '--bare', bare]);
+    execFileSync('git', ['init', '--quiet', work]);
+    const env = { GIT_CONFIG_GLOBAL: file };
+    expect((await runGit(work, env, 'commit', '--quiet', '--allow-empty', '-m', 'one')).code).toBe(0);
+    const first = await runGit(work, env, 'push', bare, 'HEAD:refs/heads/x', 'HEAD:refs/tags/t');
+    expect(first.code, first.out).toBe(0);
+    expect(first.out).not.toMatch(/fatal|warning/);
+    const deleted = await runGit(work, env, 'push', bare, ':refs/tags/t', ':refs/heads/x');
+    expect(deleted.code, deleted.out).toBe(0);
+    expect(deleted.out).toContain('[deleted]');
+    expect(deleted.out).not.toMatch(/fatal|warning/);
   });
 });
 

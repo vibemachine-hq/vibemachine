@@ -39,8 +39,10 @@ export function uiModeOf(prefs: Partial<Pick<OwnerPreferences, 'ui_mode'>> | und
 /** The interface mode (VM-1779). */
 export function useUiMode(): UiMode {
   const prefs = usePreferences();
-  const mode = uiModeOf(prefs.data, storedUiMode());
-  if (prefs.data?.ui_mode) rememberUiMode(prefs.data.ui_mode);
+  const stored = storedUiMode();
+  const mode = uiModeOf(prefs.data, stored);
+  // Only a change is written: every card of a board asks for the mode, on every render (VM-3078).
+  if (prefs.data?.ui_mode && prefs.data.ui_mode !== stored) rememberUiMode(prefs.data.ui_mode);
   return mode;
 }
 

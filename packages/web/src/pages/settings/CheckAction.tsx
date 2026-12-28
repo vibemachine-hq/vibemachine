@@ -29,6 +29,7 @@ import { DeviceLoginDialog, loginCheckOutcome } from '../AccountLogins.js';
 import { Button, Dialog, INPUT } from '../controls.js';
 import { FreeDiskDialog } from '../NodeFreeDisk.js';
 import { AddNodeDialog } from '../provisions/AddNodeDialog.js';
+import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 
 export const DOCTOR_KEY = ['doctor'] as const;
 
@@ -119,8 +120,6 @@ async function perform(a: RunAction): Promise<string | null> {
       ).text;
   }
 }
-
-export const NOT_ALLOWED = 'Only the owner can do this.';
 
 /** The view of an action: `refused` = why the reader may not use it (disabled, with the reason in sight). */
 export function CheckActionView({

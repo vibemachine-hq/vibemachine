@@ -22,7 +22,6 @@ import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { useDiscardGuard } from '../DiscardGuard.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField } from '../../ui/SecretField.js';
-import { jobKey } from '../JobsPage.js';
 import { ActionNote } from '../tools/ActionNote.js';
 import { fromError, fromMcpChecks, type ConnectionResult } from '../../ui/connectionTest.js';
 import { ConnectionResultView, TestConnection, type ConnectionTestState } from '../../ui/TestConnection.js';
@@ -34,6 +33,7 @@ import {
   INSTALL_KINDS,
   MCP_KEY,
   mcpChecksKey,
+  notCheckable,
   mcpForm,
   mcpKind,
   patchBody,
@@ -52,6 +52,7 @@ import {
   withDraft,
 } from './model.js';
 import { DrawerFrame } from '../../ui/frames.js';
+import { jobKey } from '../jobKey.js';
 
 /** Disabled fields get a muted surface and text: opacity alone looked editable in dark (VM-422). */
 /** Inputs sit on `--s1` like every dialog (the shared `INPUT`; on `--bg` placeholders read like values, VM-735). */
@@ -170,7 +171,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
     pending: check.isPending,
     result: checkResult,
     stale: false,
-    failed: checkResult !== null && !checkResult.ok,
+    failed: checkResult !== null && !checkResult.ok && !checkResult.not_tested,
     show: () => undefined,
   };
   const install = useMutation({
@@ -657,7 +658,9 @@ function McpCheckRows({ checks }: { checks: readonly McpCheck[] }) {
       {checks.map((c) => (
         <li key={c.node_id} className="flex flex-col gap-0.5 text-[12px]">
           <span className="flex flex-wrap items-center gap-2">
-            <Pill tone={c.ok ? 'green' : 'red'}>{c.ok ? 'ok' : 'failed'}</Pill>
+            <Pill tone={c.ok ? 'green' : notCheckable(c) ? 'gray' : 'red'}>
+              {c.ok ? 'ok' : notCheckable(c) ? 'not checkable' : 'failed'}
+            </Pill>
             <EntityLink to={{ kind: 'node', id: c.node_id }} className="font-mono">
               {c.node_name}
             </EntityLink>
@@ -668,7 +671,9 @@ function McpCheckRows({ checks }: { checks: readonly McpCheck[] }) {
             ) : null}
             <span className="text-tx3">{ago(c.checked_at)}</span>
           </span>
-          {c.error ? <span className="[overflow-wrap:anywhere] text-red">{c.error}</span> : null}
+          {c.error ? (
+            <span className={`[overflow-wrap:anywhere] ${notCheckable(c) ? 'text-tx3' : 'text-red'}`}>{c.error}</span>
+          ) : null}
           {c.ok && c.tools.length ? (
             <span className="font-mono text-[11px] [overflow-wrap:anywhere] text-tx2">{c.tools.join(', ')}</span>
           ) : null}
