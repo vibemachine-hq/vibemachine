@@ -107,3 +107,28 @@ export async function listenAgain(
     }
   }
 }
+
+/**
+ * Keeps the port of a stopped test master (VM-3095): whoever connects is cut off, as by a master that is down. A free
+ * port could get another worker's master meanwhile, which answers the node and refuses its token. Waits up to `waitMs`
+ * for the port; the returned function gives it back for {@link listenAgain}.
+ */
+export async function holdPort(port: number, waitMs = 15_000): Promise<() => Promise<void>> {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const srv = createServer((socket) => {
+      socket.on('error', () => {});
+      socket.destroy();
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        srv.once('error', reject);
+        srv.listen({ port, host: '127.0.0.1', exclusive: true }, resolve);
+      });
+      return () => new Promise((resolve) => srv.close(() => resolve()));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || Date.now() > until) throw err;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+}

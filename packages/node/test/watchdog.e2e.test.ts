@@ -14,7 +14,7 @@ import { FakeGitProvider } from '../../master/src/git/index.js';
 import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { memoryDb } from '../../master/test/db.js';
-import { freeTestPort, listenAgain } from '../../master/test/ports.js';
+import { freeTestPort, holdPort, listenAgain } from '../../master/test/ports.js';
 import { putConfig } from '../../master/test/notify-rows.js';
 import { nodeMain, type NodeAgent } from '../src/index.js';
 import { masterRefusesToken } from '../src/join.js';
@@ -128,6 +128,9 @@ describe('master-down watchdog (task VM-144)', () => {
     // The master stops: nothing is pushed before the threshold, then the node publishes to ntfy itself.
     await app.close();
     app = undefined;
+    // Another worker's master on the free port would refuse the node's token: no alert then, by design (VM-2457).
+    let release: (() => Promise<void>) | undefined = await holdPort(port);
+    cleanups.push(() => release?.());
     await waitFor(() => agent()?.state !== 'connected');
     await new Promise((r) => setTimeout(r, 200));
     expect(published).toEqual([]);
@@ -155,6 +158,8 @@ describe('master-down watchdog (task VM-144)', () => {
     expect(db.repos.inbox.list({ type: 'health' })).toEqual([]);
 
     // The master is back on the same port: the queued outage becomes the health item, the queue is acknowledged.
+    await release();
+    release = undefined;
     app = await startMaster(db, tokens, port);
     await waitFor(() => db.repos.inbox.list({ type: 'health' }).length > 0, 40_000);
     const [item] = db.repos.inbox.list({ type: 'health' });
