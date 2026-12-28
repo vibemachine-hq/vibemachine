@@ -1,11 +1,13 @@
 // `GET /runs` reads only the page it answers (VM-3081) and pages like the full list, also through equal timestamps.
 import { pino } from 'pino';
 import { expect, it, vi } from 'vitest';
-import type { Page, Run } from '@vibem/shared';
+import type { Run } from '@vibem/shared';
 import { memoryDb } from '../../test/db.js';
 import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
 import { loadEnv } from '../env.js';
+
+type Page = { items: Run[]; next_cursor: string | null };
 
 it('cuts the page in SQL, walks every run once and leaves filtered lists to the full read', async () => {
   const db = memoryDb(Date.parse('2026-12-28T10:00:00.000Z')); // a fixed clock: every run has the same created_at
@@ -30,13 +32,13 @@ it('cuts the page in SQL, walks every run once and leaves filtered lists to the 
     list.mockClear();
     const res = await app.inject({ url: `/api/v1/runs?${query}`, headers: { authorization } });
     expect(res.statusCode).toBe(200);
-    return { ...res.json<Page<Run>>(), read: list.mock.results.at(-1)!.value.length as number };
+    return { ...res.json<Page>(), read: list.mock.results.at(-1)!.value.length as number };
   };
   try {
     const seen: string[] = [];
     let cursor: string | null = '';
     while (cursor !== null) {
-      const page: Page<Run> & { read: number } = await get(`limit=3${cursor ? `&cursor=${cursor}` : ''}`);
+      const page: Page & { read: number } = await get(`limit=3${cursor ? `&cursor=${cursor}` : ''}`);
       expect(page.read).toBeLessThanOrEqual(4);
       seen.push(...page.items.map((r) => r.id));
       cursor = page.next_cursor;
