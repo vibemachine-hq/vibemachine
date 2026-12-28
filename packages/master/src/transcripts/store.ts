@@ -164,6 +164,8 @@ export class FileTranscriptStore implements TranscriptStore {
     }
     const file = this.plain(runId);
     const size = repairTail(file);
+    // The index covers a tail that is gone; new lines as long as it would make the index look current (VM-3106).
+    if (this.indexes.get(runId)?.size !== size) this.indexes.delete(runId);
     const lines = entries.map((e) => `${JSON.stringify(e)}\n`);
     try {
       this.write(file, lines.join(''), { mode: 0o600 });
@@ -174,7 +176,7 @@ export class FileTranscriptStore implements TranscriptStore {
     }
     boundedSet(this.last, runId, entries.at(-1)!.seq, LAST_SEQ_KEPT);
     const index = this.indexes.get(runId);
-    if (index?.size === size) {
+    if (index) {
       lines.forEach((line, i) => {
         index.seqs.push(entries[i]!.seq);
         index.offsets.push(index.size);

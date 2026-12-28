@@ -377,6 +377,21 @@ describe('FileTranscriptStore', () => {
     expect(live.read(id, 0, 100)).toEqual([entry(1), entry(3, [], 'redacted'), entry(6), entry(7)]);
   });
 
+  it('shows entries that replace a torn last line of the same length (VM-3106)', () => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ8';
+    const store = new FileTranscriptStore(dir);
+    store.append(id, [entry(1)]);
+    const next = [entry(2), entry(3)];
+    const length = next.map((e) => `${JSON.stringify(e)}\n`).join('').length;
+    appendFileSync(join(dir, `${id}.jsonl`), JSON.stringify(entry(2, [], 'x'.repeat(length))).slice(0, length));
+    expect(store.read(id, 0, 10)).toEqual([entry(1)]); // the index covers the torn line
+    store.append(id, next);
+    expect(store.read(id, 0, 10)).toEqual([entry(1), ...next]);
+    store.append(id, [entry(4)]);
+    expect(store.read(id, 0, 10)).toEqual([entry(1), ...next, entry(4)]);
+  });
+
   it('compresses in the background; an entry that arrives meanwhile is kept (VM-3081)', async () => {
     const dir = join(tmp, 'transcripts');
     const id = '01JABCDEFGHJKMNPQRSTVWXYZ5';
