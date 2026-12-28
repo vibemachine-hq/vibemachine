@@ -1219,6 +1219,13 @@
       "when": 1798459264069,
       "tag": "0173_ingest_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "6",
+      "when": 1798459591718,
+      "tag": "0174_memory_transcript_fts_ids",
+      "breakpoints": true
     }
   ]
 }

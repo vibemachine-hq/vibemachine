@@ -7514,3 +7514,12 @@ description or label. `tasks_fts_ids` and `inbox_fts_ids` (migration 0172) now m
 row; the triggers look it up there. The implicit rowid of `tasks` would need no extra table, but VACUUM may renumber it
 and every backup is a vacuumed copy. The migration fills both search tables anew. With 3100 tasks an edit of a
 description went from 3.9 to 0.4 ms. SQL maintenance does not count the two maps as data, like the index itself.
+
+### 2026-12-28 — Memory and transcript search rows are found by key too (agent decision, VM-3104)
+
+Migration 0174 does for memory what 0172 did for tasks. A transcript has many search rows and an FTS5 table takes no
+triggers, so triggers on `transcript_index`, written after the rows in the same transaction, keep
+`transcripts_fts_ids`. Writing the map in the master's code was tried first and dropped: an older master that is back
+after a failed update would index rows the map does not know, and removing such a transcript would leave its text in the
+search. The transcript index is mapped in place, not filled anew: it is the largest search table and FTS5 keeps its
+rowids through a VACUUM. With 180,000 entries of 3000 runs, removing one run's transcript went from about 110 to 10 ms.

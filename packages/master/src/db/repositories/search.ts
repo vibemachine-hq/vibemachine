@@ -353,7 +353,9 @@ export function cutSnippet(text: string, terms: readonly string[]): string {
 
 /**
  * Transcript search index (task VM-9, migration 0067): the text parts of transcript entries in `transcripts_fts`,
- * `transcript_index` = the last seq indexed per run.
+ * `transcript_index` = the last seq indexed per run. Triggers on it keep
+ * `transcripts_fts_ids`, the rowids of a run's rows (`run_id` is unindexed in FTS5; migration 0174, VM-3104), so write
+ * it after the rows, in the same transaction.
  */
 export function transcriptIndexRepository({ db }: RepoContext) {
   return {
@@ -381,9 +383,8 @@ export function transcriptIndexRepository({ db }: RepoContext) {
         )
         .map((r) => r.id);
     },
-    /** Drops a run's rows (its transcript was deleted). */
+    /** Drops a run's rows (its transcript was deleted); a trigger removes the search rows with it. */
     remove(runId: string): void {
-      db.run(sql`DELETE FROM transcripts_fts WHERE run_id = ${runId}`);
       db.run(sql`DELETE FROM transcript_index WHERE run_id = ${runId}`);
     },
   };
