@@ -623,6 +623,7 @@ function run(project, mode, status, minAgo, task, usage) {
     reasoning: 0,
     requests: 12,
     cost_usd: usage / 50_000,
+    unpriced: 0, // every column: the prepared insert writes a missing one as NULL (VM-3081)
   });
   return created;
 }
