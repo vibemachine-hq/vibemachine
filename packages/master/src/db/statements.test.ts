@@ -135,3 +135,16 @@ it("reads when tasks entered review from those tasks' events, not from every tas
   expect(plan.map((r) => r.detail).join()).toMatch(/events_task_idx/);
   db.close();
 });
+
+it("counts a cycle and lists a project's active runs through their indexes (VM-3081)", () => {
+  const db = memoryDb();
+  const plan = (query: string) =>
+    (db.sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all('p', 'x') as { detail: string }[])
+      .map((r) => r.detail)
+      .join();
+  expect(plan('SELECT status, count(*) FROM tasks WHERE project_id = ? AND cycle_seq = ? GROUP BY status')).toMatch(
+    /tasks_project_cycle_idx/,
+  );
+  expect(plan('SELECT id FROM runs WHERE project_id = ? AND status = ?')).toMatch(/runs_project_status_idx/);
+  db.close();
+});

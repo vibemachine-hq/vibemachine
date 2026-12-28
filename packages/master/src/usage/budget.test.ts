@@ -1,7 +1,7 @@
 // Budget limits (task 55): per-run budget stops the run; daily budget (project, and the global cluster cap) stops the
 // runs and holds the project until the rolling 24 h spend drops, the owner answers `continue` or dismisses the item.
 import type { ConfigOverrides, Project, Run } from '@vibem/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
@@ -67,6 +67,14 @@ const project = (p: Project) => mdb.repos.projects.get(p.id) as Project;
 const budgetItems = () => mdb.repos.inbox.list({}).filter((i) => i.type === 'limit');
 
 describe('BudgetMonitor (task 55)', () => {
+  it('reads only limit items of the inbox on a usage report (VM-3081)', () => {
+    setBudget({ per_run_usd: 2 }, shop);
+    const list = vi.spyOn(mdb.repos.inbox, 'list');
+    spend(running(shop), 3);
+    expect(list).toHaveBeenCalled();
+    expect(list.mock.calls.filter(([filter]) => filter?.type !== 'limit')).toEqual([]);
+  });
+
   it('no budget configured: nothing is stopped or held', () => {
     const run = running(shop);
     spend(run, 500);
