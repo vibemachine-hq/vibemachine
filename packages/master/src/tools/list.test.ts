@@ -219,7 +219,7 @@ describe('overlapping edits (VM-1293, from the VM-1223 bug hunt)', () => {
     gates[1]!();
     await b;
     const list = projectTools(mdb.repos, mdb.repos.projects.get(p.id)!)?.project ?? [];
-    expect(list.sort()).toEqual(['nix:hello', 'nix:python3Packages.requests']);
+    expect([...list].sort()).toEqual(['nix:hello', 'nix:python3Packages.requests']);
   });
 
   it('an owner edit of the global list during the check is kept', async () => {
