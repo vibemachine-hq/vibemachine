@@ -91,10 +91,17 @@ describe('integration roles (VM-818)', () => {
 
   it('sets and clears each role; shows value, source layer and effective integrations', async () => {
     expect(await role('registry')).toMatchObject({ kind: 'registry', value: null, source: 'default', effective: [] });
-    expect((await setGlobal({ repo_host: 'hub', issue_sources: ['hub'] })).statusCode).toBe(200);
+    // The repo host of new projects is a git provider: `hub` has none, so only a project may name it (VM-3101).
+    expect((await setGlobal({ repo_host: 'hub' })).json().error).toMatchObject({
+      code: 'validation_failed',
+      details: { reason: 'not_allowed' },
+      message: expect.stringMatching(/hub \(fakehub\) cannot host the repos of new projects yet/),
+    });
+    expect((await setProject({ repo_host: 'hub' })).statusCode).toBe(200);
+    expect((await setGlobal({ issue_sources: ['hub'] })).statusCode).toBe(200);
     expect(await role('repo_host')).toMatchObject({
       value: 'hub',
-      source: 'global',
+      source: 'project',
       effective: [expect.objectContaining({ name: 'hub', provider: 'fakehub' })],
     });
     const set = await setProject({ registry: 'hub', notify: ['ntfy'], issue_sources: [] });
