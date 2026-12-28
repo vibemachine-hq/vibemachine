@@ -1786,11 +1786,36 @@ function withVerificationLevel(
   return out;
 }
 
+/** Effective configs kept by {@link resolveConfig}: a few per project of an installation. */
+const RESOLVED_MAX = 64;
+const RESOLVED = new Map<string, EffectiveConfig>();
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const v of Object.values(value)) deepFreeze(v);
+  return value;
+}
+
 /**
  * Computes the effective config: defaults → global → project → mode → task, with provenance for every leaf.
  * Each layer is validated first; throws `ConfigValidationError` with paths on invalid input.
+ *
+ * The result is shared between callers and frozen: the same layers give the same object. Validating them takes
+ * milliseconds and the master asks on every scheduler step and every usage report of a streaming run (VM-3081).
  */
 export function resolveConfig(layers: ConfigLayers = {}): EffectiveConfig {
+  const key = JSON.stringify(CONFIG_LAYERS.map((layer) => (layer === 'default' ? null : (layers[layer] ?? null))));
+  let resolved = RESOLVED.get(key);
+  if (resolved) RESOLVED.delete(key);
+  else resolved = deepFreeze(computeConfig(layers));
+  // Most recently used last: the first one goes when the map is full.
+  RESOLVED.set(key, resolved);
+  if (RESOLVED.size > RESOLVED_MAX) RESOLVED.delete(RESOLVED.keys().next().value!);
+  return resolved;
+}
+
+function computeConfig(layers: ConfigLayers): EffectiveConfig {
   const sources = new Map<string, { source: ConfigLayer; value: unknown }[]>();
   collectLeaves(DEFAULT_CONFIG, 'default', sources);
   let merged: unknown = DEFAULT_CONFIG;

@@ -122,9 +122,9 @@ export class BudgetMonitor {
     projectId: string | null,
   ): { item: InboxItem; until: number }[] {
     return this.opts.repos.inbox
-      .list(projectId ? { project_id: projectId } : {})
+      .list({ type: 'limit', ...(projectId ? { project_id: projectId } : {}) })
       .flatMap((item) => {
-        const m = item.type === 'limit' ? MARKER.exec(item.context) : null;
+        const m = MARKER.exec(item.context);
         return m && m[1] === kind && m[2] === key ? [{ item, until: m[3] ? Date.parse(m[3]) : 0 }] : [];
       })
       .sort((a, b) => (a.item.created_at < b.item.created_at ? 1 : -1));

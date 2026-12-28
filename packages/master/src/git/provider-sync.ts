@@ -40,6 +40,7 @@ import {
   type TrackerSource,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { OPEN_TASK_STATUSES } from '../db/repositories/tasks.js';
 import type { EventBus } from '../events/index.js';
 import type { InboxService } from '../inbox/service.js';
 import {
@@ -988,7 +989,14 @@ export class ProviderSync {
     try {
       const d = projectConfigOf(this.opts.repos, projectId).duplicates;
       if (!d.enabled) return null;
-      return findDuplicates(this.opts.repos.tasks.list(projectId), title, body, d.threshold)[0]?.key ?? null;
+      return (
+        findDuplicates(
+          this.opts.repos.tasks.list(projectId, { status: OPEN_TASK_STATUSES }),
+          title,
+          body,
+          d.threshold,
+        )[0]?.key ?? null
+      );
     } catch {
       return null;
     }
