@@ -348,9 +348,9 @@ describe('vibem ci artifacts / ci artifact get (VM-3094)', () => {
     expect(ls, ls.err).toMatchObject({ code: 0 });
     expect(ls.out.split('\n')).toEqual([
       `Nightly #30 on main at ${'f'.repeat(12)}: failure`,
-      expect.stringMatching(/^e2e  2(\.0)? Ki?B  expires 2026-12-24T01:40$/),
-      expect.stringMatching(/^e2e  /),
-      expect.stringMatching(/^old  2(\.0)? Ki?B  expired 2026-12-24T01:40$/),
+      expect.stringMatching(/^e2e {2}2(\.0)? Ki?B {2}expires 2026-12-24T01:40$/),
+      expect.stringMatching(/^e2e {2}/),
+      expect.stringMatching(/^old {2}2(\.0)? Ki?B {2}expired 2026-12-24T01:40$/),
     ]);
     expect(await run(runToken, ['ci', 'artifacts', '99'])).toMatchObject({
       code: 1,

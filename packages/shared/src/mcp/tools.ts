@@ -76,6 +76,8 @@ const EXCLUDED_OPS = new Set<string>([
   'lookupTasks',
   'previewRun',
   'integrationMcp',
+  // A zip of up to 2 GiB (VM-3094): `vibem ci artifact get` unpacks it; the op ci.artifacts lists it.
+  'getCiArtifactZip',
 ]);
 
 export function snakeName(operationId: string): string {

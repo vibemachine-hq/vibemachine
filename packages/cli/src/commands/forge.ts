@@ -683,10 +683,11 @@ export const forgeCommands: Command[] = [
       const project = ctx.str('project') ?? ctx.settings.project;
       if (repo) query.set('repo', repo);
       if (project) query.set('project', project);
+      const role = 'repo_host';
       const res = await raw(
         ctx,
         'GET',
-        `/integrations/${encodeURIComponent('repo_host')}/ci-runs/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(artifact.id)}/zip?${query.toString()}`,
+        `/integrations/${role}/ci-runs/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(artifact.id)}/zip?${query.toString()}`,
       );
       let got;
       try {
