@@ -7477,3 +7477,12 @@ command still ends at 10 min and a gate with a quiet phase does not. Servers are
 Not covered: a command that only waits for work outside the run's processes without printing anything (a silent
 `docker build` step) counts as idle, and one that prints for ever holds until the run's time limit. The run stays
 `succeeded`, because its commits and tasks are as the agent left them; its reason and summary name the stopped commands.
+
+### 2026-12-28 — CI artifacts go through the master, the CLI unpacks them (agent decision, VM-3094)
+
+`vibem ci artifact get` gets the whole zip streamed through the master and picks the files in the session. Handing out
+GitHub's short-lived download address would be cheaper, but it opens the artifact to anyone who sees it and skips the
+right and the audit. Unpacking on the master would put a zip from outside on the machine that holds the credentials. The
+cost is the traffic: a 200 MB artifact passes the master for one screenshot, without being held in memory or on disk
+there. The download needs `integrations.ops_read` set to `allow`: an approved call is made by the master and its answer
+stored, which does not fit a file of this size, so `ask` refuses it.

@@ -86,6 +86,8 @@ describe('route capabilities (VM-898)', () => {
       'undoHistory',
       'compactGlobalController',
       'callIntegrationOp',
+      // VM-3094: the service checks the right of the op ci.artifacts.
+      'getCiArtifactZip',
       'integrationMcp',
       'compactProjectController',
       'getProvision',

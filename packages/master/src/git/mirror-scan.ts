@@ -16,6 +16,7 @@
  * VM-1310) is dropped too. Secrets never leave this module unredacted.
  * Without a gitleaks binary the scan fails closed with a `gitleaks-unavailable` finding.
  */
+import { globToRegExp } from '@vibem/shared/archive';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -141,32 +142,7 @@ export function redactSecret(secret: string): string {
   return s.length >= 16 ? `${s.slice(0, 4)}…(${s.length} chars)` : `…(${s.length} chars)`;
 }
 
-/** A glob as a RegExp: `*` within a path segment, `**` across them, `?` one character, `[…]` a class. */
-export function globToRegExp(glob: string): RegExp {
-  let out = '';
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i]!;
-    if (c === '*') {
-      if (glob[i + 1] === '*') {
-        i++;
-        if (glob[i + 1] === '/') {
-          i++;
-          out += '(?:.*/)?';
-        } else out += '.*';
-      } else out += '[^/]*';
-    } else if (c === '?') out += '[^/]';
-    else if (c === '[') {
-      const end = glob.indexOf(']', i + 1);
-      if (end > i + 1) {
-        let cls = glob.slice(i + 1, end).replace(/\\/g, '\\\\');
-        if (cls.startsWith('!')) cls = `^${cls.slice(1)}`;
-        out += `[${cls}]`;
-        i = end;
-      } else out += '\\[';
-    } else out += c.replace(/[.+^${}()|\\]/g, '\\$&');
-  }
-  return new RegExp(`^${out}$`);
-}
+export { globToRegExp };
 
 /** The first pattern a path matches (no `/` in the pattern = the file name anywhere), else null. */
 export function deniedPattern(path: string, patterns: readonly string[]): string | null {

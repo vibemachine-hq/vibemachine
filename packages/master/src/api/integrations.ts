@@ -6,6 +6,7 @@
  */
 import { filtersOf, routes, type IntegrationAuthInput } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import { Readable } from 'node:stream';
 import type { LiveSmokeService } from '../integrations/live-smoke.js';
 import type { IntegrationMcpProxy } from '../integrations/mcp-proxy.js';
 import type { IntegrationOpsService } from '../integrations/ops.js';
@@ -14,6 +15,7 @@ import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
+import { attachmentHeader } from './files.js';
 import { ownerOnlyFields, pastedSecretsOnly, permissionOpens } from './owner-only.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -110,6 +112,22 @@ export function registerIntegrationRoutes(
   registerRoute(api, routes.callIntegrationOp, deps, ({ params, body, principal }) => {
     if (!agents) throw unavailable();
     return agents.ops.call(params.ref, params.op, body, callerOf(principal), actorOf(principal));
+  });
+  registerRoute(api, routes.getCiArtifactZip, deps, async ({ params, query, principal, reply }) => {
+    if (!agents) throw unavailable();
+    const { artifact, data } = await agents.ops.ciArtifact(
+      params.ref,
+      { run: params.run, artifact: params.artifact, ...query },
+      callerOf(principal),
+      actorOf(principal),
+    );
+    // No content-length: the listed size is the host's word, a wrong one would cut the answer off.
+    reply
+      .type('application/zip')
+      .header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'no-store')
+      .header('content-disposition', attachmentHeader(`${artifact.name}.zip`));
+    return reply.send(Readable.from(data, { objectMode: false })) as never;
   });
   registerRoute(api, routes.integrationMcp, deps, async ({ params, body, principal, request, reply }) => {
     if (!agents) throw unavailable();

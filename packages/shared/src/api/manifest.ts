@@ -102,6 +102,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getIntegrationSmoke: { operationId: 'getIntegrationSmoke', method: 'GET', path: '/integrations/smoke/last', body: false },
   getIntegrationOps: { operationId: 'getIntegrationOps', method: 'GET', path: '/integrations/:ref/ops', body: false },
   callIntegrationOp: { operationId: 'callIntegrationOp', method: 'POST', path: '/integrations/:ref/ops/:op', body: true },
+  getCiArtifactZip: { operationId: 'getCiArtifactZip', method: 'GET', path: '/integrations/:ref/ci-runs/:run/artifacts/:artifact/zip', body: false },
   integrationMcp: { operationId: 'integrationMcp', method: 'POST', path: '/integrations/:ref/mcp', body: true },
   getProjectIntegrations: { operationId: 'getProjectIntegrations', method: 'GET', path: '/projects/:id/integrations', body: false },
   listTasks: { operationId: 'listTasks', method: 'GET', path: '/projects/:id/tasks', body: false },

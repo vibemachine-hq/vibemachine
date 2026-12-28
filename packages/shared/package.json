@@ -28,6 +28,11 @@
       "types": "./dist/import-folder.d.ts",
       "default": "./dist/import-folder.js"
     },
+    "./archive": {
+      "@vibem/source": "./src/archive.ts",
+      "types": "./dist/archive.d.ts",
+      "default": "./dist/archive.js"
+    },
     "./testing": {
       "@vibem/source": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",

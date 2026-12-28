@@ -40,6 +40,7 @@ import {
   type CiRunInfo,
   type CheckAnnotation,
   type CiJobInfo,
+  type CiArtifactInfo,
   type CiDispatchResult,
   type IssueAuthorInfo,
   type IssueAuthorTrust,
@@ -1031,16 +1032,29 @@ export class GitHubProvider implements GitProvider {
    */
   async ciJobLog(name: string, jobId: string): Promise<string | null> {
     const repo = await this.repoPath(name);
+    const res = await this.redirected(`${repo}/actions/jobs/${enc(jobId)}/logs`, 'read the job log', () =>
+      AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
+    );
+    if (!res) return null;
+    const text = await res.text();
+    return text.length > CI_LOG_MAX_BYTES ? text.slice(-CI_LOG_MAX_BYTES) : text;
+  }
+
+  /**
+   * Reads content GitHub answers with a redirect to a short-lived download URL (job logs, artifacts), which is fetched
+   * without the token: it must not leave GitHub's API. Null when there is none (any more).
+   */
+  private async redirected(where: string, what: string, signal: () => AbortSignal): Promise<Response | null> {
     const token = await this.token();
-    const where = `${repo}/actions/jobs/${enc(jobId)}/logs`;
     const get = (url: string, headers: Record<string, string>) =>
       this.fetchFn(url, {
         method: 'GET',
         headers: { 'user-agent': 'VibeMachine', ...headers },
         redirect: 'manual',
-        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
+        signal: signal(),
       });
     let res: Response;
+    let storage = false;
     try {
       res = await get(`${this.api}${where}`, {
         accept: 'application/vnd.github+json',
@@ -1050,6 +1064,7 @@ export class GitHubProvider implements GitProvider {
       const location = res.headers.get('location');
       if (res.status >= 300 && res.status < 400 && location) {
         await res.body?.cancel().catch(() => undefined);
+        storage = true;
         res = await get(location, {});
       }
     } catch (err) {
@@ -1059,12 +1074,75 @@ export class GitHubProvider implements GitProvider {
         `GitHub: reading ${where} failed: ${fetchFailure(err, this.timeoutMs)}`,
       );
     }
-    if (res.status === 401) this.opts.tokenRefused?.(token);
-    if (res.status === 403) throw actionsDenied('read the job log', 'read');
+    if (res.ok) return res;
+    await res.body?.cancel().catch(() => undefined);
+    if (res.status === 401 && !storage) this.opts.tokenRefused?.(token);
+    if (res.status === 403 && !storage) throw actionsDenied(what, 'read');
     if (res.status === 404 || res.status === 410) return null;
-    if (!res.ok) throw new GitProviderError('unavailable', `GitHub error on ${where} (${res.status})`, res.status);
-    const text = await res.text();
-    return text.length > CI_LOG_MAX_BYTES ? text.slice(-CI_LOG_MAX_BYTES) : text;
+    throw new GitProviderError('unavailable', `GitHub error on ${where} (${res.status})`, res.status);
+  }
+
+  /** The artifacts of a run (VM-3094), expired ones included; at most {@link ARTIFACT_PAGES} pages of 100. */
+  async ciArtifacts(name: string, runId: string): Promise<CiArtifactInfo[]> {
+    const repo = await this.repoPath(name);
+    const out: CiArtifactInfo[] = [];
+    for (let page = 1; page <= ARTIFACT_PAGES; page++) {
+      const res = await this.request<{ artifacts?: GhArtifact[] }>(
+        'GET',
+        `${repo}/actions/runs/${enc(runId)}/artifacts?per_page=100${page > 1 ? `&page=${page}` : ''}`,
+        { allow: [403, 404] },
+      );
+      if (res.status === 403 && rateLimited(res)) {
+        throw new GitProviderError('unavailable', `GitHub rate limit reached (artifacts of CI run ${runId})`, 403);
+      }
+      if (res.status === 403) throw actionsDenied('list the artifacts of the Actions run', 'read');
+      const list = res.body?.artifacts ?? [];
+      for (const a of list) {
+        out.push({
+          id: String(a.id),
+          name: a.name ?? '',
+          size: a.size_in_bytes ?? 0,
+          expired: a.expired === true,
+          created_at: a.created_at ?? null,
+          expires_at: a.expires_at ?? null,
+        });
+      }
+      if (list.length < 100) break;
+    }
+    return out;
+  }
+
+  /** An artifact's zip as a stream (VM-3094); it fails when GitHub's storage sends nothing for a minute. */
+  async ciArtifactZip(name: string, artifactId: string): Promise<AsyncIterable<Uint8Array> | null> {
+    const repo = await this.repoPath(name);
+    const where = `${repo}/actions/artifacts/${enc(artifactId)}/zip`;
+    const idleMs = Math.max(this.timeoutMs, 60_000);
+    const stop = new AbortController();
+    const waiting = async <T>(step: () => Promise<T>): Promise<T> => {
+      const timer = setTimeout(() => stop.abort(new DOMException('no data', 'TimeoutError')), idleMs);
+      try {
+        return await step();
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const res = await waiting(() => this.redirected(where, 'read the artifact', () => stop.signal));
+    if (!res) return null;
+    const reader = res.body?.getReader();
+    return (async function* () {
+      try {
+        while (reader) {
+          const { done, value } = await waiting(() => reader.read());
+          if (done) return;
+          yield value;
+        }
+      } catch (err) {
+        // Never the download address: its signature opens the artifact to anyone.
+        throw new GitProviderError('unavailable', `GitHub: reading ${where} failed: ${fetchFailure(err, idleMs)}`);
+      } finally {
+        stop.abort();
+      }
+    })();
   }
 
   /**
@@ -1549,6 +1627,19 @@ interface GhWorkflowRun {
 
 /** The end of a job log a read keeps (VM-1382): enough for any tail, not a whole 50 MB log in memory twice. */
 export const CI_LOG_MAX_BYTES = 8 * 1024 * 1024;
+
+/** Pages of 100 artifacts of one run read at most (VM-3094). */
+const ARTIFACT_PAGES = 10;
+
+/** An artifact of a workflow run as GitHub lists it (VM-3094). */
+interface GhArtifact {
+  id: number;
+  name?: string | null;
+  size_in_bytes?: number | null;
+  expired?: boolean | null;
+  created_at?: string | null;
+  expires_at?: string | null;
+}
 
 /** A check run annotation as GitHub lists it (VM-1469). */
 interface GhAnnotation {

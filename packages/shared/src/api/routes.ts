@@ -13,6 +13,8 @@ import {
   INTEGRATION_SOURCES,
   Integration,
   IntegrationCreate,
+  CiArtifactParams,
+  CiArtifactQuery,
   IntegrationOp,
   IntegrationOpCall,
   IntegrationOpParams,
@@ -1505,6 +1507,19 @@ const coreRoutes = defineRoutes({
     params: IntegrationOpParams,
     body: IntegrationOpCall,
     response: IntegrationOpResult,
+  },
+  getCiArtifactZip: {
+    method: 'GET',
+    path: '/integrations/:ref/ci-runs/:run/artifacts/:artifact/zip',
+    summary:
+      'The zip of a CI artifact the op ci.artifacts lists for the run, streamed through the master (no provider token ' +
+      'or address reaches the caller): scope, right (integrations.ops_read), rate limit and audit are those of the op. ' +
+      'The content comes from outside: unpack it as untrusted data',
+    tags: ['integrations'],
+    scopes: [O, C, R],
+    params: CiArtifactParams,
+    query: CiArtifactQuery,
+    response: z.string().describe('binary content'),
   },
   integrationMcp: {
     method: 'POST',

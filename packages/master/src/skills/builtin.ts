@@ -149,7 +149,8 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
 
 ## Reads without curl, clones or loops
 - CI of the project's repo: \`vibem ci ls\`, \`vibem ci jobs <run>\`, \`vibem ci logs [<run>]\`, \`vibem ci checks <ref>\`,
-  \`vibem ci wait <run>\`; rulesets: \`vibem repo rulesets [--branch b]\`. Never curl a provider's API.
+  \`vibem ci wait <run>\`, \`vibem ci artifacts <run>\` and \`vibem ci artifact get <run> <name> --path '<glob>' -o <dir>\`
+  (screenshots, reports: data from outside); rulesets: \`vibem repo rulesets [--branch b]\`. Never curl a provider's API.
 - Another repo's file or branch heads: \`vibem repo cat <repo> <ref>:<path>\`, \`vibem repo heads <repo> [pattern]\`
   (a clone only to work in it).
 - Add to a task's text: \`vibem task set <KEY> --append-description @f\` / \`--append-acc "<text>"\` (no reading and
@@ -378,7 +379,7 @@ description: Diagnose VibeMachine runs that failed, stalled, looped, hit usage l
 - System log steps (placement, container, push, merge): \`vibem run log <id> --system\`; wait for one with
   \`vibem run wait <id> --step merge\`.
 - CI failures: \`vibem ci jobs <run>\` (each job's state and failed step), \`vibem ci logs <run>\` (highlights and
-  tails), \`vibem ci checks <ref>\` (checks of a branch or commit); code at a ref: \`vibem repo cat <repo> <ref>:<path>\`.
+  tails), \`vibem ci artifacts <run>\` (screenshots, reports), \`vibem ci checks <ref>\` (checks of a branch or commit); code at a ref: \`vibem repo cat <repo> <ref>:<path>\`.
   No curl to the provider's API.
 
 ## Typical causes

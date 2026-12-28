@@ -3266,7 +3266,15 @@ dev|test|merge] [--global]`.
   `issue.comment`; the rights are those of the operations. A task made of an entry is created in the backlog with
   `untrusted` and the entry's address as `external_url`. For a repo with integration `direct` the active rules of
   `merge_to` (`repo.rulesets`) that refuse a push are named on the opened repo.
-- **Trusted CI output (task VM-1538):** the CI ops `ci.runs`, `ci.run` and `ci.logs` judge each answer instead of
+- **CI artifacts (task VM-3094):** `vibem ci artifacts <run>` lists what a CI run kept (op `ci.artifacts`), `vibem ci
+  artifact get <run> <name> [--path <glob>] -o <dir>` saves files of it. The master reads the zip with the integration's
+  credential (GitHub: Actions: Read), which goes to the provider's API only and not to the storage its redirect names,
+  and streams it to the caller under the right, rate limit, trust verdict and audit of the op. The CLI treats the zip as
+  untrusted: it checks the whole directory before it writes, refuses an artifact with a path outside the target, a
+  damaged zip or more than `--max-mb` (512) or 20,000 matching files, leaves out links, devices and anything in a
+  `.git`, never overwrites a file, follows a link below the target or sets an execute bit, and removes what it wrote
+  when it fails.
+- **Trusted CI output (task VM-1538):** the CI ops (`ci.runs`, `ci.run`, `ci.logs`, `ci.jobs`, `ci.artifacts`) judge each answer instead of
   being untrusted as a whole (`git/ci-trust.ts`). A CI run is trusted when it was started by `push`, `schedule` or
   `workflow_dispatch` (only the repo's writers or its own schedule start these), its code came from the repo itself
   (`CiRunInfo.fork` false or unknown) and its ref is protected: the repo's `default_branch` or `merge_to`, `main`,
@@ -8971,7 +8979,7 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 project's current git provider (its record, not its kind) counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
 `vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|rerun|wait|logs|jobs|checks` over the git ops
 `ci.runs`, `ci.run`, `ci.logs` (VM-1382: a run's failed or named jobs with their highlights and last lines; at most five, failed before cancelled ones, `omitted` = how many more, VM-2406), `ci.jobs` and
-`ci.checks` (VM-1769: a run's jobs; the checks of a branch, tag or commit), `repo.rulesets` (`vibem repo rulesets`) and
+`ci.checks` (VM-1769: a run's jobs; the checks of a branch, tag or commit), `ci.artifacts` (VM-3094, below), `repo.rulesets` (`vibem repo rulesets`) and
 `ci.dispatch` (start a `workflow_dispatch` workflow such as the Nightly on a ref, then follow the run to its
 conclusion; a write op, so by default controllers start workflows without an owner approval: it changes no code and
 costs only CI minutes; the App needs the repository permission Actions: Read and write) and `ci.rerun` (VM-3073: run a

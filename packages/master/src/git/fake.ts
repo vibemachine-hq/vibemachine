@@ -6,6 +6,7 @@ import {
   type BranchPushAccess,
   type CiDispatchResult,
   type CiRunInfo,
+  type CiArtifactInfo,
   type CheckAnnotation,
   type CiJobInfo,
   type CommitFilesInput,
@@ -429,6 +430,24 @@ export class FakeGitProvider implements GitProvider {
   async ciJobLog(repo: string, jobId: string): Promise<string | null> {
     this.guard(`ciJobLog:${repo}:${jobId}`);
     return this.ciLogs.get(jobId) ?? null;
+  }
+
+  /** Artifacts per run id and zips per artifact id (VM-3094: `ci.artifacts`). */
+  readonly ciArtifactList = new Map<string, CiArtifactInfo[]>();
+  readonly ciArtifactZips = new Map<string, Uint8Array>();
+
+  async ciArtifacts(repo: string, runId: string): Promise<CiArtifactInfo[]> {
+    this.guard(`ciArtifacts:${repo}:${runId}`);
+    return this.ciArtifactList.get(runId) ?? [];
+  }
+
+  async ciArtifactZip(repo: string, artifactId: string): Promise<AsyncIterable<Uint8Array> | null> {
+    this.guard(`ciArtifactZip:${repo}:${artifactId}`);
+    const data = this.ciArtifactZips.get(artifactId);
+    if (!data) return null;
+    return (async function* () {
+      yield data;
+    })();
   }
 
   async dispatchWorkflow(

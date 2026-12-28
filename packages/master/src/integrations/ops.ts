@@ -19,6 +19,8 @@
 import {
   INTEGRATION_ROLE_NAMES,
   PULL_LIST_MAX,
+  type CiArtifactInfo,
+  type CiRunInfo,
   type GitProvider,
   type IntegrationRole,
   type IntegrationConfig,
@@ -50,6 +52,9 @@ export const OPS_PER_MINUTE = 60;
 /** Largest result an op may answer (JSON), so one call cannot flood a run's context. */
 const RESULT_MAX = 512 * 1024;
 const ERROR_MAX = 500;
+
+/** Largest CI artifact (zip) the master passes on (VM-3094). */
+export const CI_ARTIFACT_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
 export const OPS_READ = 'integrations.ops_read';
 export const OPS_WRITE = 'integrations.ops_write';
@@ -117,8 +122,22 @@ export type OpDef = IntegrationOpDef & { trust?: (result: unknown, ctx: OpTrustC
 /** A generic git op and whether a provider implements it. */
 export type GitOpDef = OpDef & { has: (g: GitProvider) => boolean };
 
-/** CI answers (`ci.runs`, `ci.run`, `ci.logs`): trusted for the project's own workflows on protected refs. */
+/** CI answers (`ci.runs`, `ci.run`, `ci.logs`, `ci.jobs`, `ci.artifacts`): trusted for the project's own workflows on protected refs. */
 const ciTrust = (result: unknown, ctx: OpTrustContext) => ciResultTrust(result, protectedRefs(ctx.record));
+
+const CI_ARTIFACTS = 'ci.artifacts';
+
+/** What `ci.artifacts` answers. */
+interface CiArtifacts {
+  run: CiRunInfo | null;
+  artifacts: CiArtifactInfo[];
+}
+
+/** The zip of a CI artifact on its way through the master (VM-3094). */
+export interface CiArtifactDownload {
+  artifact: CiArtifactInfo;
+  data: AsyncIterable<Uint8Array>;
+}
 
 /** The generic git ops over a {@link GitProvider} (whatever of them the provider implements). */
 export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[] {
@@ -327,6 +346,21 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
         const g = git(cfg);
         const run = (await g.ciRun!(repo(t), String(args.id))) ?? null;
         return { run, jobs: run ? await g.ciJobs!(repo(t), run.id) : [] };
+      },
+    },
+    {
+      name: CI_ARTIFACTS,
+      kind: 'git',
+      trust: ciTrust,
+      summary: "A CI workflow run with the artifacts it kept: each one's name, zip size and expiry (GitHub Actions)",
+      write: false,
+      target: 'repo',
+      args: [repoArg, { name: 'id', type: 'string', required: true, description: "the host's run id" }],
+      has: (g) => !!(g.ciRun && g.ciArtifacts && g.ciArtifactZip),
+      run: async (cfg, args, t): Promise<CiArtifacts> => {
+        const g = git(cfg);
+        const run = (await g.ciRun!(repo(t), String(args.id))) ?? null;
+        return { run, artifacts: run ? await g.ciArtifacts!(repo(t), run.id) : [] };
       },
     },
     {
@@ -973,6 +1007,84 @@ export class IntegrationOpsService {
     caller: OpsCaller,
     actor: string,
   ): Promise<IntegrationOpResult> {
+    const done = await this.execute(ref, opName, body, caller, actor, async (raw, { cfg, op }) => {
+      const result = this.deps.integrations.scrubAnswer(JSON.parse(JSON.stringify(raw ?? null)), cfg);
+      if (JSON.stringify(result).length > RESULT_MAX) {
+        throw new HttpError(502, 'unavailable', `${op} answered more than ${RESULT_MAX} bytes: narrow it`, {
+          reason: 'result_too_large',
+        });
+      }
+      return result;
+    });
+    return {
+      integration: done.integration,
+      op: opName,
+      untrusted: done.untrusted,
+      result: done.value,
+      ms: done.ms,
+    };
+  }
+
+  /**
+   * `GET /integrations/:ref/ci-runs/:run/artifacts/:artifact/zip` (VM-3094): the content of an artifact `ci.artifacts`
+   * lists for the run, with that op's right, scope, rate limit, trust verdict and audit event. The provider's token
+   * stays here: the caller gets the bytes, not the address they come from.
+   */
+  async ciArtifact(
+    ref: string,
+    body: { run: string; artifact: string; repo?: string; project?: string },
+    caller: OpsCaller,
+    actor: string,
+  ): Promise<CiArtifactDownload> {
+    const args = { id: body.run, ...(body.repo ? { repo: body.repo } : {}) };
+    const call = { args, ...(body.project ? { project: body.project } : {}) };
+    const done = await this.execute(ref, CI_ARTIFACTS, call, caller, actor, async (raw, { row, repo }) => {
+      const { run, artifacts } = raw as CiArtifacts;
+      if (!run) throw HttpError.notFound(`CI run ${body.run} not found`);
+      const artifact = artifacts.find((a) => a.id === body.artifact);
+      if (!artifact) throw HttpError.notFound(`CI run ${run.id} has no artifact ${body.artifact}`);
+      const expired = () =>
+        new HttpError(
+          404,
+          'not_found',
+          `artifact ${artifact.name} of CI run ${run.id} expired` +
+            `${artifact.expires_at ? ` (kept until ${artifact.expires_at})` : ''}: the host deleted its content`,
+          { reason: 'artifact_expired' },
+        );
+      if (artifact.expired) throw expired();
+      if (artifact.size > CI_ARTIFACT_MAX_BYTES) {
+        throw new HttpError(
+          413,
+          'bad_request',
+          `artifact ${artifact.name} has ${artifact.size} bytes; the master passes on at most ${CI_ARTIFACT_MAX_BYTES}`,
+          { reason: 'too_large' },
+        );
+      }
+      const data = await (await this.gitOf(row))!.git.ciArtifactZip!(repo, artifact.id);
+      if (!data) throw expired();
+      return { artifact, data: atMost(data, CI_ARTIFACT_MAX_BYTES) };
+    }).catch((err: unknown) => {
+      // An approved call is made by the master and its answer stored: not for a file of this size.
+      throw err instanceof AskRequired ? permissionDenied(err.entry) : err;
+    });
+    return done.value;
+  }
+
+  /**
+   * Runs an op as the caller may: scope, rate limit, rights, args and target checked, its answer judged and the call
+   * audited. `finish` turns the raw answer into what the caller gets; what it throws counts as the call's failure.
+   */
+  private async execute<T>(
+    ref: string,
+    opName: string,
+    body: { args?: Readonly<Record<string, string | number | boolean>>; project?: string },
+    caller: OpsCaller,
+    actor: string,
+    finish: (
+      raw: unknown,
+      ctx: { cfg: IntegrationConfig; op: string; row: IntegrationRow; repo: string },
+    ) => Promise<T>,
+  ): Promise<{ integration: string; untrusted: boolean; value: T; ms: number }> {
     const started = this.now();
     let projectId: string | null = null;
     const entry = {
@@ -992,7 +1104,14 @@ export class IntegrationOpsService {
       entry.integration_id = row.id;
       const op = this.catalog(row).find((o) => o.name === opName);
       if (!op) {
-        throw new HttpError(404, 'not_found', `integration ${row.name} has no op ${opName}`, { reason: 'unknown_op' });
+        throw new HttpError(
+          404,
+          'not_found',
+          opName === CI_ARTIFACTS
+            ? `integration ${row.name} (${row.provider}) has no CI artifacts to read: only GitHub Actions has them here`
+            : `integration ${row.name} has no op ${opName}`,
+          { reason: 'unknown_op' },
+        );
       }
       entry.untrusted = op.untrusted ?? true;
       this.allowed(caller, op.write, projectId, { throws: true });
@@ -1016,19 +1135,15 @@ export class IntegrationOpsService {
         entry.target = scoped.label;
       }
       let raw: unknown;
+      let value: T;
       try {
         raw = await op.run(cfg, args, target);
+        value = await finish(raw, { cfg, op: op.name, row, repo: target.repo ?? '' });
       } catch (err) {
         if (err instanceof HttpError) throw err; // the op refused its args
         const msg = err instanceof Error ? err.message : String(err);
         throw new HttpError(502, 'unavailable', this.deps.integrations.scrubFor(msg, cfg, ERROR_MAX), {
           reason: 'integration_failed',
-        });
-      }
-      const result = this.deps.integrations.scrubAnswer(JSON.parse(JSON.stringify(raw ?? null)), cfg);
-      if (JSON.stringify(result).length > RESULT_MAX) {
-        throw new HttpError(502, 'unavailable', `${op.name} answered more than ${RESULT_MAX} bytes: narrow it`, {
-          reason: 'result_too_large',
         });
       }
       if (op.trust) {
@@ -1039,12 +1154,22 @@ export class IntegrationOpsService {
       }
       const ms = this.now() - started;
       this.audit(caller, actor, entry, projectId, 'ok', ms);
-      return { integration: row.name, op: op.name, untrusted: entry.untrusted, result, ms };
+      return { integration: row.name, untrusted: entry.untrusted, value, ms };
     } catch (err) {
       const status = err instanceof HttpError ? `${err.statusCode} ${err.code}` : 'error';
       this.audit(caller, actor, entry, projectId, status, this.now() - started);
       throw err;
     }
+  }
+}
+
+/** `data`, failing once it is longer than `max` bytes: the size a host lists is only its word. */
+async function* atMost(data: AsyncIterable<Uint8Array>, max: number): AsyncGenerator<Uint8Array> {
+  let size = 0;
+  for await (const chunk of data) {
+    size += chunk.byteLength;
+    if (size > max) throw new Error(`more than ${max} bytes`);
+    yield chunk;
   }
 }
 

@@ -11,7 +11,7 @@ import { EventBus } from '../events/index.js';
 import { FakeGitProvider } from '../git/index.js';
 import { Redactor } from '../redact.js';
 import { InlineSecrets, SecretVault } from '../secrets/index.js';
-import { gitOps, IntegrationOpsService, workflowInputs } from './ops.js';
+import { CI_ARTIFACT_MAX_BYTES, gitOps, IntegrationOpsService, workflowInputs } from './ops.js';
 import { untrustedSources } from '../runs/merge.js';
 import { IntegrationService } from './service.js';
 
@@ -92,6 +92,7 @@ describe('git ops through a migrated git integration (VM-821)', () => {
       ['ci.run', true],
       ['ci.logs', true],
       ['ci.jobs', true],
+      ['ci.artifacts', true],
       ['ci.checks', true],
       ['repo.rulesets', true],
       ['ci.dispatch', false],
@@ -374,6 +375,88 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     expect(untrustedSources(mdb.repos, runRow())).toEqual([
       'integration home ci.logs on app — CI run 2: pull_request from fork mallory/shop-app',
     ]);
+  });
+
+  describe('ciArtifact: the content of a CI artifact (VM-3094)', () => {
+    const ciRun = (id: string, over: Record<string, unknown> = {}) =>
+      ({ id, workflow: 'Nightly', branch: 'main', event: 'schedule', fork: false, ...over }) as never;
+    const item = (id: string, over: Record<string, unknown> = {}) => ({
+      id,
+      name: `a${id}`,
+      size: 3,
+      expired: false,
+      created_at: null,
+      expires_at: '2026-12-24T00:00:00Z',
+      ...over,
+    });
+    const get = (ciRunId: string, artifact: string) =>
+      ops.ciArtifact('home', { run: ciRunId, artifact, repo: 'app' }, { grant: run }, 'run');
+    const runId = () => (run.kind === 'run' ? run.run : '');
+    const audit = () =>
+      mdb.repos.events
+        .list({ run_id: runId(), limit: 50, order: 'asc' })
+        .filter((e) => e.type === 'integration.called')
+        .map((e) => e.data);
+
+    beforeEach(() => {
+      git.ciRunList.set('shop-app', [
+        ciRun('1'),
+        ciRun('2', { event: 'pull_request', branch: 'patch-1', fork: true, head_repo: 'mallory/shop-app' }),
+      ]);
+      git.ciArtifactList.set('1', [
+        item('11'),
+        item('12', { expired: true }),
+        item('13', { size: CI_ARTIFACT_MAX_BYTES + 1 }),
+        item('14'),
+      ]);
+      git.ciArtifactList.set('2', [item('21')]);
+      git.ciArtifactZips.set('11', Buffer.from('zip'));
+      git.ciArtifactZips.set('21', Buffer.from('zip'));
+    });
+
+    it("passes the bytes on, audited with the CI run's trust; a fork's artifact holds the merge", async () => {
+      const got = await get('1', '11');
+      const parts: Uint8Array[] = [];
+      for await (const c of got.data) parts.push(c);
+      expect(Buffer.concat(parts).toString()).toBe('zip');
+      expect(audit()).toEqual([expect.objectContaining({ op: 'ci.artifacts', status: 'ok', untrusted: false })]);
+      expect(untrustedSources(mdb.repos, mdb.repos.runs.get(runId())!)).toEqual([]);
+      await get('2', '21');
+      expect(untrustedSources(mdb.repos, mdb.repos.runs.get(runId())!)).toEqual([
+        'integration home ci.artifacts on app — CI run 2: pull_request from fork mallory/shop-app',
+      ]);
+    });
+
+    it('refuses what the run does not have, what expired and what is too large', async () => {
+      // An artifact of another run would carry this run's trust.
+      await expect(get('1', '21')).rejects.toMatchObject({ statusCode: 404, message: 'CI run 1 has no artifact 21' });
+      await expect(get('3', '11')).rejects.toMatchObject({ statusCode: 404, message: 'CI run 3 not found' });
+      const expired = { statusCode: 404, details: { reason: 'artifact_expired' } };
+      await expect(get('1', '12')).rejects.toMatchObject(expired);
+      // Listed, but the host has no content any more.
+      await expect(get('1', '14')).rejects.toMatchObject(expired);
+      await expect(get('1', '13')).rejects.toMatchObject({ statusCode: 413 });
+      expect(audit().at(-1)).toMatchObject({ status: '413 bad_request' });
+      expect(git.calls.filter((c) => c.startsWith('ciArtifactZip:'))).toEqual(['ciArtifactZip:shop-app:14']);
+    });
+
+    it.each(['deny', 'ask'] as const)('needs the right of ci.logs: ops_read %s refuses it', async (value) => {
+      mdb.repos.config.put({ permissions: { dev: { integrations: { ops_read: value } } } } as never);
+      await expect(get('1', '11')).rejects.toMatchObject({ statusCode: 403 });
+      await expect(
+        ops.call('home', 'ci.logs', { args: { repo: 'app', id: '1' } }, { grant: run }, 'run'),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(git.calls.filter((c) => c.startsWith('ciArtifact'))).toEqual([]);
+    });
+
+    it('a provider without artifacts says so', async () => {
+      Object.assign(git, { ciArtifacts: undefined });
+      const none = { statusCode: 404, message: expect.stringContaining('(gitea) has no CI artifacts to read') };
+      await expect(get('1', '11')).rejects.toMatchObject(none);
+      await expect(
+        ops.call('home', 'ci.artifacts', { args: { repo: 'app', id: '1' } }, { grant: run }, 'run'),
+      ).rejects.toMatchObject(none);
+    });
   });
 
   it('workflowInputs takes a JSON object of scalars as strings', () => {
