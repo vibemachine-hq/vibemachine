@@ -173,17 +173,45 @@ describe('Start run on a task (task VM-499)', () => {
   });
 
   it('the drawer row: Start a run… for a ready task, the holding run as a link, offered in a paused project too', () => {
-    const ready = render(<StartRunAction task={task(1)} project={project} runs={[]} />);
+    const ready = render(
+      <StartRunAction task={task(1)} project={project} runs={[]} started={null} onStart={() => {}} />,
+    );
     expect(ready).toContain('Start a run…');
-    const held = render(<StartRunAction task={task(1, { status: 'in_progress' })} project={project} runs={[run()]} />);
+    const held = render(
+      <StartRunAction
+        task={task(1, { status: 'in_progress' })}
+        project={project}
+        runs={[run()]}
+        started={null}
+        onStart={() => {}}
+      />,
+    );
     expect(held).not.toContain('Start a run…');
     expect(held).toContain('href="/projects/shop/runs/01JRUN00000000000000000001"');
     expect(held).toMatch(/>Run<span[^>]*> on it</);
-    const paused = render(<StartRunAction task={task(1)} project={{ ...project, status: 'paused' }} runs={[]} />);
+    const paused = render(
+      <StartRunAction
+        task={task(1)}
+        project={{ ...project, status: 'paused' }}
+        runs={[]}
+        started={null}
+        onStart={() => {}}
+      />,
+    );
     // VM-939: paused stops only automatic starts; a start by hand stays offered.
     expect(paused).not.toMatch(/<button[^>]*disabled=""[^>]*>.*Start a run…/);
     expect(paused).toContain('Start a run…');
-    expect(render(<StartRunAction task={task(1, { status: 'done' })} project={project} runs={[]} />)).toBe('');
+    expect(
+      render(
+        <StartRunAction
+          task={task(1, { status: 'done' })}
+          project={project}
+          runs={[]}
+          started={null}
+          onStart={() => {}}
+        />,
+      ),
+    ).toBe('');
   });
 
   it('the drawer shows Start run for a ready task and the run link for a held one', () => {

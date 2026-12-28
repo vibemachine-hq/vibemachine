@@ -3404,6 +3404,16 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await dialog.getByLabel('Mode').selectOption('test');
       await expect(dialog.getByRole('alert')).toBeVisible();
       await check(page, w, info, 'vm1256-start-refused');
+      // The other layout (a phone turned on its side) keeps the open dialog and the picked mode (VM-3093).
+      const size = page.viewportSize()!;
+      const phone = size.width < 768;
+      const bar = page.getByTestId('task-action-bar');
+      await page.setViewportSize({ width: phone ? 1280 : 390, height: 844 });
+      await expect(bar).toHaveCount(phone ? 0 : 1);
+      await expect(dialog.getByLabel('Mode')).toHaveValue('test');
+      await page.setViewportSize(size);
+      await expect(bar).toHaveCount(phone ? 1 : 0);
+      await expect(dialog.getByLabel('Mode')).toHaveValue('test');
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await expect(dialog).toHaveCount(0);
       expect(failed).toEqual([]);

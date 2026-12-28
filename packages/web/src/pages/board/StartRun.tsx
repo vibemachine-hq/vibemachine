@@ -567,15 +567,17 @@ export function StartRunAction({
   task,
   project,
   runs,
-  onStarted,
+  started,
+  onStart,
 }: {
   task: BoardTask;
   project: Project;
   runs: readonly Run[] | undefined;
-  onStarted?: (run: Run) => void;
+  /** The run just started from here, noted below the row. */
+  started: Run | null;
+  /** Opens the start dialog; the caller holds it, so it outlives this row (VM-3093). */
+  onStart: () => void;
 }) {
-  const [confirm, setConfirm] = useState(false);
-  const [started, setStarted] = useState<Run | null>(null);
   const offer = startOffer(task, project, heldRun(runs, task.id));
   // Simple mode (VM-2214): the run mode and the model id are expert detail (the run page shows them).
   const detail = drawerExtras(useSimple() ? 'simple' : 'expert').runDetail;
@@ -584,7 +586,7 @@ export function StartRunAction({
   return (
     <div className="contents" data-testid="task-start-run">
       {offer?.kind === 'start' ? (
-        <Button kind="primary" onClick={() => setConfirm(true)}>
+        <Button kind="primary" onClick={onStart}>
           <Play size={13} aria-hidden="true" /> {START_RUN_LABEL}
         </Button>
       ) : offer?.kind === 'refused' ? (
@@ -627,18 +629,6 @@ export function StartRunAction({
         <div className="order-last basis-full">
           <StartedNote project={project} run={started} />
         </div>
-      ) : null}
-      {confirm ? (
-        <StartRunDialog
-          project={project}
-          task={task}
-          onClose={() => setConfirm(false)}
-          onStarted={(r) => {
-            setConfirm(false);
-            setStarted(r);
-            onStarted?.(r);
-          }}
-        />
       ) : null}
     </div>
   );

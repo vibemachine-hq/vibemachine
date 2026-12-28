@@ -20,6 +20,7 @@ import {
   type InboxItem,
   type MilestoneView,
   type Project,
+  type Run,
   type Task,
   type WorkMode,
   type TaskAction,
@@ -398,7 +399,6 @@ function PhoneActionBar({
   const mode = useSimple() ? 'simple' : 'expert';
   const bar = barActions(task, offer?.kind ?? null, mode);
   const { act, ask } = useTaskQuestions();
-  const [starting, setStarting] = useState(false);
   const [copied, copy] = useCopied();
   const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
   const points = usePausePoints(project.id);
@@ -426,7 +426,7 @@ function PhoneActionBar({
             type="button"
             disabled={offer.kind === 'refused'}
             title={offer.kind === 'refused' ? offer.reason : undefined}
-            onClick={() => setStarting(true)}
+            onClick={() => ask('start')}
             className={`${BAR_BUTTON} bg-ac text-ac-tx`}
           >
             <Play size={14} aria-hidden="true" /> {START_RUN_LABEL}
@@ -552,14 +552,6 @@ function PhoneActionBar({
             Delete task…
           </button>
         </Sheet>
-      ) : null}
-      {starting ? (
-        <StartRunDialog
-          project={project}
-          task={task}
-          onClose={() => setStarting(false)}
-          onStarted={() => setStarting(false)}
-        />
       ) : null}
     </>
   );
@@ -1625,11 +1617,13 @@ function useTaskAct(task: Task): {
   };
 }
 
-type TaskQuestion = 'pause' | 'model' | 'undo' | 'delete';
+type TaskQuestion = 'start' | 'pause' | 'model' | 'undo' | 'delete';
 
 const TaskQuestionsContext = createContext<{
   act: ReturnType<typeof useTaskAct>;
   ask: (question: TaskQuestion) => void;
+  /** The run started here on this task, for the action row's note. */
+  started: Run | null;
 } | null>(null);
 
 function useTaskQuestions() {
@@ -1641,7 +1635,7 @@ function useTaskQuestions() {
 /**
  * The dialogs the task's actions open, around both places that offer them: the action row and the phone's bar. A window
  * that gets narrower or wider (a phone turned on its side) swaps those two; the open dialog and what was typed in it
- * stay (VM-3091).
+ * stay (VM-3091, VM-3093).
  */
 export function TaskQuestions({
   task,
@@ -1656,12 +1650,24 @@ export function TaskQuestions({
 }) {
   const act = useTaskAct(task);
   const [asked, ask] = useState<TaskQuestion | null>(null);
+  const [started, setStarted] = useState<{ task: string; run: Run } | null>(null);
   const close = () => ask(null);
   const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
   return (
-    <TaskQuestionsContext.Provider value={{ act, ask }}>
+    <TaskQuestionsContext.Provider value={{ act, ask, started: started?.task === task.id ? started.run : null }}>
       {children}
       {act.prompt}
+      {asked === 'start' ? (
+        <StartRunDialog
+          project={project}
+          task={task}
+          onClose={close}
+          onStarted={(run) => {
+            close();
+            setStarted({ task: task.id, run });
+          }}
+        />
+      ) : null}
       {asked === 'pause' ? <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={close} /> : null}
       {asked === 'model' ? <ModelOverrideDialog task={task} onClose={close} /> : null}
       {asked === 'undo' ? (
@@ -1678,7 +1684,7 @@ export function TaskQuestions({
  * Remove.
  */
 function TaskActionRow({ task, project }: { task: Task; project: Project }) {
-  const { act, ask } = useTaskQuestions();
+  const { act, ask, started } = useTaskQuestions();
   const mode = useSimple() ? 'simple' : 'expert';
   const { shown, more } = drawerActions(task);
   const runs = useTaskRuns(task.id);
@@ -1705,7 +1711,7 @@ function TaskActionRow({ task, project }: { task: Task; project: Project }) {
   return (
     <div className="flex flex-col gap-2 px-4 pb-3">
       <div className="flex flex-wrap items-center gap-1.5">
-        <StartRunAction task={task} project={project} runs={runs.data} />
+        <StartRunAction task={task} project={project} runs={runs.data} started={started} onStart={() => ask('start')} />
         <div className="contents" role="group" aria-label="Status actions">
           {shown.map((a) => (
             <Button key={a} className="px-2.5!" disabled={act.pending} onClick={() => act.run(a)}>
