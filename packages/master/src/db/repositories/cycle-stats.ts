@@ -259,9 +259,10 @@ export function cycleStatsRepository({ db }: RepoContext) {
       const out: Record<string, string> = {};
       for (let i = 0; i < taskIds.length; i += 500) {
         const ids = taskIds.slice(i, i + 500);
+        // `+type`: by task, not through the type index, which holds every task change ever made (VM-3081).
         const rows = db.all<{ task_id: string; ts: string }>(sql`
           SELECT task_id, max(ts) AS ts FROM events
-          WHERE type = 'task.updated' AND task_id IN (${sql.join(
+          WHERE +type = 'task.updated' AND task_id IN (${sql.join(
             ids.map((id) => sql`${id}`),
             sql`, `,
           )}) AND json_extract(data, '$.to') = 'review'

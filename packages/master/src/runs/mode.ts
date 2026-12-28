@@ -280,7 +280,7 @@ export function selectMode(
   forced: WorkMode | null,
   now: number,
 ): ModeChoice {
-  const has = (mode: WorkMode) => deps.tasks.next(projectId, mode).task !== null;
+  const has = (mode: WorkMode) => deps.tasks.next(projectId, mode, { answers: false }).task !== null;
   const { tested, ...counters } = runCounters(deps.repos, projectId);
   const input: ModeInput = {
     forced,

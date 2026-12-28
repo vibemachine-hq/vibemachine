@@ -63,3 +63,19 @@ it('finds a recently done red test and a repeated create without the closed task
     tasks.create(project.id, { title: 'Broken: login.test.ts again', type: 'bug' }, who, undefined, check),
   ).toThrow(/similar to P-/);
 });
+
+it('mode choice reads no answered inbox items; the next task still brings its own', () => {
+  const { db, project, tasks } = world(0);
+  const { id } = db.repos.tasks.create({ project_id: project.id, title: 'Ready', status: 'ready' });
+  const item = (task: string) => {
+    const i = db.repos.inbox.create({ project_id: project.id, type: 'question', title: 'Q', task_ids: ['x', task] });
+    return db.repos.inbox.update(i.id, { status: 'answered' })!.id;
+  };
+  const mine = item(id);
+  item('other');
+  const list = vi.spyOn(db.repos.inbox, 'list');
+  expect(selectMode({ repos: db.repos, tasks }, project.id, CONFIG, null, NOW).mode).toBe('test');
+  expect(list.mock.calls.filter(([f]) => f?.status === 'answered')).toEqual([]);
+  const next = tasks.next(project.id, 'dev');
+  expect([next.task?.id, next.answers.map((a) => a.id)]).toEqual([id, [mine]]);
+});

@@ -528,6 +528,8 @@ export class TaskService {
       lane?: string | null;
       /** Without a task, say why (`reason`, VM-505): `tasks/next`, the lane view. Costs a pass over the project's tasks. */
       explain?: boolean;
+      /** false: leave `answers` empty, the caller only asks for the task (mode choice, VM-3081). */
+      answers?: boolean;
       /**
        * Only tasks that require devices or GPUs (VM-502): the scheduler starts a run with such a task, since a run gets
        * hardware only for the tasks it was started for.
@@ -599,6 +601,7 @@ export class TaskService {
       runId?: string;
       lane?: string | null;
       explain?: boolean;
+      answers?: boolean;
       count?: boolean;
       hardware?: boolean;
       profile?: ProfileWanted;
@@ -975,7 +978,10 @@ export class TaskService {
     }
     // The session holds what it was given until it ends (verified, rejected or left in review for the next session).
     if (task && testClaims && run) this.claimForRun(run.id, task.id);
-    const answers = task ? repos.inbox.list({ project_id: projectId, status: 'answered', task_id: task.id }) : [];
+    const answers =
+      task && context.answers !== false
+        ? repos.inbox.list({ project_id: projectId, status: 'answered', task_id: task.id })
+        : [];
     return { task, answers };
   }
 
@@ -1076,7 +1082,7 @@ export class TaskService {
     if (runId === null) {
       for (const r of repos.runs.list({ project_id: projectId, mode: 'dev', status: ['queued', 'starting'] })) {
         if (r.lane_id !== null || claimIds(r).length > 0) continue;
-        const id = this.next(projectId, 'dev', { runId: r.id }).task?.id;
+        const id = this.next(projectId, 'dev', { runId: r.id, answers: false }).task?.id;
         if (id) dispatched.add(id);
       }
     }

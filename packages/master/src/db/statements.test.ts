@@ -125,3 +125,13 @@ it('finds the last context window of an account and model in the index alone', (
   expect(plan.map((r) => r.detail).join()).toMatch(/COVERING INDEX runs_account_window_idx/);
   db.close();
 });
+
+it("reads when tasks entered review from those tasks' events, not from every task change", () => {
+  const db = memoryDb();
+  const prepare = vi.spyOn(db.sqlite, 'prepare');
+  db.repos.cycleStats.reviewEnteredAt(['a', 'b']);
+  const text = prepare.mock.calls.map(([q]) => q).find((q) => q.includes('FROM events'))!;
+  const plan = db.sqlite.prepare(`EXPLAIN QUERY PLAN ${text}`).all('a', 'b') as { detail: string }[];
+  expect(plan.map((r) => r.detail).join()).toMatch(/events_task_idx/);
+  db.close();
+});
