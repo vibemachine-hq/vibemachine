@@ -6668,8 +6668,16 @@ The owner can see **everything a run has started right now** and control it by h
   while one is still pending: a job that finished before the result never holds; when the last one completes during a
   hold the session gets the 30 s quiet time to start the notification turn, else stdin closes. While a background
   subagent runs the hold goes on, 10 min at a time, whatever else is open (VM-1501, VM-2239; the run's time limit bounds
-  it); commands still open when the last one reports get their 10 min from then. A work run whose agent
-  called `vibem summary` ends at its next result regardless (leftover jobs die with the container). A hold is a run-log
+  it); commands still open when the last one reports get their 10 min from then. **VM-3090:** during a hold for
+  commands the node samples, once a minute through the runtime's `exec`, the process tree of each (found by its command line). A command works when its tree used at least 5 % of one CPU or
+  its output file grew since the last sample; a process that listens on a port, with what it started, is a server:
+  its CPU does not count and the job's output is then taken for its log. A `Monitor` never counts. A command seen
+  working in the last 5 min (half a hold) at the end of the 10 min keeps the hold until it has been idle that long,
+  within the run's time limit; its completion then starts the agent's next turn as usual. Without `/proc` (macOS) the
+  10 min stand. A run whose jobs were stopped says so in its reason ("agent finished; background job(s) still running
+  were stopped: <commands>", for leftovers "…leftover background commands were stopped 5 min after its final result:
+  <commands>"), its transcript shows them `killed`, and its summary carries the reason, so the next run of the mode
+  reads it. A work run whose agent called `vibem summary` ends at its next result regardless (leftover jobs die with the container). A hold is a run-log
   `session` info step "holding for background job <task id> (<command>)…" (and "stopped waiting…" when the cap ends
   it), so the run page shows why it waits. A graceful stop of a waiting session first writes a wrap-up message
   ("commit your work, write the handoffs and the run summary now") and waits up to 3 min for its result before the
@@ -6682,7 +6690,7 @@ The owner can see **everything a run has started right now** and control it by h
   `commands`) puts the same on the run page and in `vibem run top`/`show` (activity `leftover {until, commands,
   killed_at}`). 5 minutes (`RUN_LEFTOVER_GRACE_MINUTES`, a setting until VM-1601) after the close the node stops the session and everything
   in it — run-log step "killed leftover background: <commands>", the open jobs `killed` in the transcript, `leftover`
-  `state: killed` — and the run ends `succeeded` ("agent finished; leftover background commands were stopped …")
+  `state: killed` — and the run ends `succeeded` ("agent finished; leftover background commands were stopped …: <commands>")
   when its last result was ok, with the usual push and merge. Foreground Bash calls the CLI moved to the background
   after their timeout ("moved to the background (ID: …)") are tracked as jobs with their command too. **VM-527:** a
   work run whose stdin is closed is not over yet — the CLI may still work (the background-job

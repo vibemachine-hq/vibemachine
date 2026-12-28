@@ -119,6 +119,17 @@ describe('RunSummaries (task 54)', () => {
     expect(summaries.afterRun(own).summary).toBeNull();
     expect(summaries.afterRun(mkRun({ status: 'failed' }))).toEqual({ summary: null, handoffs: [] });
   });
+
+  it('says in the summary which background jobs were stopped with the run (VM-3090)', () => {
+    const reason = 'agent finished; background job(s) still running were stopped: scripts/gate.sh';
+    const silent = mkRun({ started_at: at, status: 'succeeded', reason });
+    expect(summaries.afterRun(silent).summary!.body).toContain(`Outcome: succeeded — ${reason}.`);
+    const own = mkRun({ started_at: at, status: 'succeeded', reason });
+    summaries.write(own, 'My summary', as(own));
+    summaries.afterRun(own);
+    summaries.afterRun(own);
+    expect(mdb.repos.runs.summary(own.id)).toBe(`My summary\n\n**Not finished:** ${reason}.`);
+  });
 });
 
 describe('workshop chat summaries (task 440)', () => {

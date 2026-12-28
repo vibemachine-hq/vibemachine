@@ -5,7 +5,16 @@
  * fills the gaps after the run from the transcript tail — no model call: the final result text or the last assistant
  * messages, plus outcome, commits and tasks — so every run that started has a summary and no task loses its context.
  */
-import type { InboxItem, Memory, Project, Run, Task, TranscriptEntry } from '@vibem/shared';
+import {
+  JOBS_STOPPED_NOTE,
+  LEFTOVERS_STOPPED_NOTE,
+  type InboxItem,
+  type Memory,
+  type Project,
+  type Run,
+  type Task,
+  type TranscriptEntry,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HttpError } from '../errors.js';
@@ -110,6 +119,13 @@ export function needsYouSection(text: string): string | null {
     .trim();
   if (!body || emptyBody(body.split('\n')[0]!)) return null;
   return section;
+}
+
+/** The background jobs the node stopped with a succeeded run (VM-3090), as a summary line; null when none. */
+function stoppedJobsLine(run: Pick<Run, 'reason'>): string | null {
+  const reason = run.reason ?? '';
+  if (!reason.includes(JOBS_STOPPED_NOTE) && !reason.includes(LEFTOVERS_STOPPED_NOTE)) return null;
+  return `**Not finished:** ${reason}.`;
 }
 
 export const runTag = (runId: string) => `run:${runId.toLowerCase()}`;
@@ -410,8 +426,10 @@ export class RunSummaries {
     const own = this.find(run);
     if (own) {
       // The run's own summary gets the out-of-lane warning (SPEC §17.35, task 475) and a test run's UI checks line
-      // (task VM-161) appended.
-      const add = [laneWarning, uiChecks].filter((l): l is string => !!l && !own.body.includes(l));
+      // (task VM-161) appended, and the background jobs that were stopped with it (VM-3090): the next run reads it.
+      const add = [laneWarning, uiChecks, stoppedJobsLine(run)].filter(
+        (l): l is string => !!l && !own.body.includes(l),
+      );
       if (add.length) {
         const body = [own.body, ...add].join('\n\n');
         if (own.on === 'run') this.opts.repos.runs.setSummary(run.id, body);

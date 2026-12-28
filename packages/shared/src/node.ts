@@ -5,7 +5,15 @@
  * the node never touches). Types still come from the full entry (`import type … from '@vibem/shared'`, erased at
  * runtime). `node.test.ts` guards the runtime import graph; add a value here when node code needs it.
  */
-export { API_PREFIX, OOM_CHILD_NOTE, PLACEMENT_REFUSED_PREFIX, PROTOCOL_VERSION, VERSION } from './constants.js';
+export {
+  API_PREFIX,
+  JOBS_STOPPED_NOTE,
+  LEFTOVERS_STOPPED_NOTE,
+  OOM_CHILD_NOTE,
+  PLACEMENT_REFUSED_PREFIX,
+  PROTOCOL_VERSION,
+  VERSION,
+} from './constants.js';
 export { envCredentialHelper, printGitCredential } from './git-credential.js';
 export { mergeHead } from './merge-head.js';
 export { bootId, pidReused, processIdentity } from './process-identity.js';

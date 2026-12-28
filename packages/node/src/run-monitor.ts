@@ -41,6 +41,8 @@ export interface ProcSample {
   state: string;
   /** utime + stime in clock ticks. */
   ticks: number;
+  /** cutime + cstime: the CPU of its ended children, in clock ticks. */
+  child_ticks: number;
   /** Start time in ticks after boot. */
   start: number;
   rss_kb: number;
@@ -116,9 +118,17 @@ function parseStat(pid: number, stat: string): Omit<ProcSample, 'rss_kb' | 'sock
     .slice(close + 2)
     .trim()
     .split(/\s+/);
-  // After the command: state(3) ppid(4) … utime(14) stime(15) … starttime(22), i.e. indexes 0, 1, 11, 12, 19.
+  // After the command: state(3) ppid(4) … utime(14) stime(15) cutime(16) cstime(17) … starttime(22), i.e.
+  // indexes 0, 1, 11, 12, 13, 14, 19.
   const num = (i: number) => Number(f[i]) || 0;
-  return { pid, ppid: num(1), state: f[0] ?? '?', ticks: num(11) + num(12), start: num(19) };
+  return {
+    pid,
+    ppid: num(1),
+    state: f[0] ?? '?',
+    ticks: num(11) + num(12),
+    child_ticks: num(13) + num(14),
+    start: num(19),
+  };
 }
 
 /** A LISTEN (state 0A) line of `/proc/net/tcp[6]`. */

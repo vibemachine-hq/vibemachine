@@ -7467,3 +7467,13 @@ image. The purge now tells them apart as the prune does (VM-3088) and keeps such
 volumes it uses, running or stopped: a forced removal would take the image from under a stopped one. They are reported
 as "kept" in the job log, not as errors, because an error sends the purge again at every reconnect of the node. A kept
 image goes with the daily prune once no container uses it; a kept volume stays until the owner removes it.
+
+### 2026-12-28 — A background job that still works is waited for (agent decision, VM-3090)
+
+A test run ended its turn with the gate in the background; the 10 min hold (VM-338) killed the gate at minute 10 of 26
+and the run counted as a plain success. The hold now looks at what the job does: CPU time of its process tree or a
+growing output file. After the first 10 min it goes on only while the last work is less than 5 min old, so an idle
+command still ends at 10 min and a gate with a quiet phase does not. Servers are told apart by their listening port.
+Not covered: a command that only waits for work outside the run's processes without printing anything (a silent
+`docker build` step) counts as idle, and one that prints for ever holds until the run's time limit. The run stays
+`succeeded`, because its commits and tasks are as the agent left them; its reason and summary name the stopped commands.

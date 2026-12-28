@@ -76,6 +76,13 @@ export const OOM_CHILD_NOTE =
   'agent finished; a process was killed for memory during the run (OOM) — consider a higher memory limit';
 
 /**
+ * How a node words, in the reason of a succeeded run, that it stopped background jobs the agent left running (task
+ * VM-3090): the hold for them ran out, or they outlived the final result. The commands follow.
+ */
+export const JOBS_STOPPED_NOTE = 'background job(s) still running were stopped';
+export const LEFTOVERS_STOPPED_NOTE = 'leftover background commands were stopped';
+
+/**
  * How a node words a run it refused at start because of a node-side placement condition (task VM-135: a required
  * mount missing); such a failure is not the task's fault and counts no attempt (task VM-226).
  */
