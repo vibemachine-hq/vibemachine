@@ -16,7 +16,7 @@ import { newestTask, wholeTask } from './boardData.js';
 import { useBoardTasks } from './useBoard.js';
 import { LaneContext, laneIndex, useLanes } from './Lanes.js';
 import { taskKey } from './model.js';
-import { DrawerBody } from './TaskDrawer.js';
+import { DrawerBody, TaskQuestions } from './TaskDrawer.js';
 import { TaskFormDialog } from './TaskForm.js';
 import { inOtherProject, OwnProjectRedirect } from '../OwnProject.js';
 import { taskPageHref } from './taskRuns.js';
@@ -73,14 +73,15 @@ export function TaskPage({ project, taskRef }: { project: Project; taskRef: stri
         </header>
         <QueryRefreshError what="this task" q={q} />
         {task ? (
-          <DrawerBody
-            task={task}
-            project={project}
-            all={all}
-            milestones={ms}
-            onOpen={(key) => void navigate(taskPageHref(project, key))}
-            onClose={() => void navigate(board)}
-          />
+          <TaskQuestions task={task} project={project} onDeleted={() => void navigate(board)}>
+            <DrawerBody
+              task={task}
+              project={project}
+              all={all}
+              milestones={ms}
+              onOpen={(key) => void navigate(taskPageHref(project, key))}
+            />
+          </TaskQuestions>
         ) : q.error ? (
           <div className="p-4">
             <EmptyState title={isNotFound(q.error) ? 'Task not found' : 'Task not loaded'}>

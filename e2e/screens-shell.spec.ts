@@ -21,6 +21,7 @@ import {
   smallTargets,
   LONG,
   freshNode,
+  changeBoard,
 } from './helpers.js';
 
 /** A step of a merged flow test: the routes it added end with it, so the next step sees the real master. */
@@ -514,12 +515,8 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
     await step(page, 'phones: the board is one grouped column under one toolbar row (VM-1628)', async () => {
       // 25 finished tasks on top of the seed: Done folds, then shows its latest 20.
       const shop = await api<{ id: string }>(page, '/projects/shop');
-      const url = `**/api/v1/projects/${shop.id}/tasks?*`;
-      await page.route(url, async (r) => {
-        if (r.request().method() !== 'GET') return r.fallback();
-        const res = await r.fetch();
-        const body = (await res.json()) as { items: Record<string, unknown>[] };
-        const t0 = body.items[0]!;
+      await changeBoard(page, shop.id, (tasks) => {
+        const t0 = tasks[0]!;
         const done = Array.from({ length: 25 }, (_, i) => ({
           ...t0,
           id: `01SEEDDONE${String(i).padStart(16, '0')}`,
@@ -529,7 +526,7 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
           updated_at: new Date(Date.now() - i * 60_000).toISOString(),
           done_at: new Date(Date.now() - i * 60_000).toISOString(),
         }));
-        await r.fulfill({ response: res, json: { ...body, items: [...body.items, ...done] } });
+        return [...tasks, ...done];
       });
       await page.goto(`${base()}/projects/shop/board`);
       await settle(page);
@@ -564,7 +561,6 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
       await expect(done.getByRole('heading', { name: 'Done' })).toBeInViewport();
       await expect(done.getByRole('button', { name: 'Show all 25' })).toBeVisible();
       await check(page, w, info, 'vm1628-board-done');
-      await page.unroute(url);
     });
     await step(page, 'phones: compact task cards; ⋮ and a long press open the Move/Run sheet (VM-1629)', async () => {
       await page.goto(`${base()}/projects/shop/board`);
@@ -684,12 +680,8 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
     await step(page, 'phones in landscape: rail, one bar, the board columns side by side (VM-1634)', async () => {
       // Four tasks in each column on top of the seed.
       const shop = await api<{ id: string }>(page, '/projects/shop');
-      const url = `**/api/v1/projects/${shop.id}/tasks?*`;
-      await page.route(url, async (r) => {
-        if (r.request().method() !== 'GET') return r.fallback();
-        const res = await r.fetch();
-        const body = (await res.json()) as { items: Record<string, unknown>[] };
-        const t0 = body.items[0]!;
+      await changeBoard(page, shop.id, (tasks) => {
+        const t0 = tasks[0]!;
         const extra = ['ready', 'in_progress', 'review', 'done'].flatMap((status, c) =>
           Array.from({ length: 4 }, (_, i) => ({
             ...t0,
@@ -700,7 +692,7 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
             updated_at: new Date(Date.now() - i * 60_000).toISOString(),
           })),
         );
-        await r.fulfill({ response: res, json: { ...body, items: [...body.items, ...extra] } });
+        return [...tasks, ...extra];
       });
       await page.setViewportSize({ width: 998, height: 448 });
       try {
