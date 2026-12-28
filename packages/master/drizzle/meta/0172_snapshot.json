@@ -1,8 +1,8 @@
 {
+  "id": "0b367bed-cbba-4fbb-91eb-2dc29dbd5d55",
+  "prevId": "85d9fe5b-7b89-4497-9a16-6d051f0e678a",
   "version": "6",
   "dialect": "sqlite",
-  "id": "4294d2a7-0bfc-4125-a6b1-4e75841d58a6",
-  "prevId": "85d9fe5b-7b89-4497-9a16-6d051f0e678a",
   "tables": {
     "account_samples": {
       "name": "account_samples",
@@ -452,15 +452,15 @@
         "artifacts_project_id_projects_id_fk": {
           "name": "artifacts_project_id_projects_id_fk",
           "tableFrom": "artifacts",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -563,15 +563,15 @@
         "automation_executions_automation_id_automations_id_fk": {
           "name": "automation_executions_automation_id_automations_id_fk",
           "tableFrom": "automation_executions",
-          "tableTo": "automations",
           "columnsFrom": [
             "automation_id"
           ],
+          "tableTo": "automations",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -668,15 +668,15 @@
         "automations_project_id_projects_id_fk": {
           "name": "automations_project_id_projects_id_fk",
           "tableFrom": "automations",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -805,15 +805,15 @@
         "chat_requests_project_id_projects_id_fk": {
           "name": "chat_requests_project_id_projects_id_fk",
           "tableFrom": "chat_requests",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -937,15 +937,15 @@
         "config_sync_project_id_projects_id_fk": {
           "name": "config_sync_project_id_projects_id_fk",
           "tableFrom": "config_sync",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1069,15 +1069,15 @@
         "confirmations_inbox_item_id_inbox_items_id_fk": {
           "name": "confirmations_inbox_item_id_inbox_items_id_fk",
           "tableFrom": "confirmations",
-          "tableTo": "inbox_items",
           "columnsFrom": [
             "inbox_item_id"
           ],
+          "tableTo": "inbox_items",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1151,15 +1151,15 @@
         "controller_chats_project_id_projects_id_fk": {
           "name": "controller_chats_project_id_projects_id_fk",
           "tableFrom": "controller_chats",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1269,15 +1269,15 @@
         "controller_pending_project_id_projects_id_fk": {
           "name": "controller_pending_project_id_projects_id_fk",
           "tableFrom": "controller_pending",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1357,15 +1357,15 @@
         "controller_turn_inputs_run_id_runs_id_fk": {
           "name": "controller_turn_inputs_run_id_runs_id_fk",
           "tableFrom": "controller_turn_inputs",
-          "tableTo": "runs",
           "columnsFrom": [
             "run_id"
           ],
+          "tableTo": "runs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1468,15 +1468,15 @@
         "cycles_project_id_projects_id_fk": {
           "name": "cycles_project_id_projects_id_fk",
           "tableFrom": "cycles",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1847,28 +1847,28 @@
         "devices_node_id_nodes_id_fk": {
           "name": "devices_node_id_nodes_id_fk",
           "tableFrom": "devices",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "devices_lock_run_id_runs_id_fk": {
           "name": "devices_lock_run_id_runs_id_fk",
           "tableFrom": "devices",
-          "tableTo": "runs",
           "columnsFrom": [
             "lock_run_id"
           ],
+          "tableTo": "runs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -2021,15 +2021,15 @@
         "diagnoses_project_id_projects_id_fk": {
           "name": "diagnoses_project_id_projects_id_fk",
           "tableFrom": "diagnoses",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -2432,28 +2432,28 @@
         "flaky_tests_project_id_projects_id_fk": {
           "name": "flaky_tests_project_id_projects_id_fk",
           "tableFrom": "flaky_tests",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "flaky_tests_task_id_tasks_id_fk": {
           "name": "flaky_tests_task_id_tasks_id_fk",
           "tableFrom": "flaky_tests",
-          "tableTo": "tasks",
           "columnsFrom": [
             "task_id"
           ],
+          "tableTo": "tasks",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -2576,28 +2576,28 @@
         "followups_project_id_projects_id_fk": {
           "name": "followups_project_id_projects_id_fk",
           "tableFrom": "followups",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "followups_task_id_tasks_id_fk": {
           "name": "followups_task_id_tasks_id_fk",
           "tableFrom": "followups",
-          "tableTo": "tasks",
           "columnsFrom": [
             "task_id"
           ],
+          "tableTo": "tasks",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -2788,28 +2788,28 @@
         "git_links_project_id_projects_id_fk": {
           "name": "git_links_project_id_projects_id_fk",
           "tableFrom": "git_links",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "git_links_repo_id_repos_id_fk": {
           "name": "git_links_repo_id_repos_id_fk",
           "tableFrom": "git_links",
-          "tableTo": "repos",
           "columnsFrom": [
             "repo_id"
           ],
+          "tableTo": "repos",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -2966,15 +2966,15 @@
         "git_proxy_grants_project_id_projects_id_fk": {
           "name": "git_proxy_grants_project_id_projects_id_fk",
           "tableFrom": "git_proxy_grants",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -3341,28 +3341,28 @@
         "inbox_items_project_id_projects_id_fk": {
           "name": "inbox_items_project_id_projects_id_fk",
           "tableFrom": "inbox_items",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "inbox_items_run_id_runs_id_fk": {
           "name": "inbox_items_run_id_runs_id_fk",
           "tableFrom": "inbox_items",
-          "tableTo": "runs",
           "columnsFrom": [
             "run_id"
           ],
+          "tableTo": "runs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -3399,15 +3399,15 @@
         "inbox_secrets_inbox_id_inbox_items_id_fk": {
           "name": "inbox_secrets_inbox_id_inbox_items_id_fk",
           "tableFrom": "inbox_secrets",
-          "tableTo": "inbox_items",
           "columnsFrom": [
             "inbox_id"
           ],
+          "tableTo": "inbox_items",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -3761,15 +3761,15 @@
         "job_logs_job_id_jobs_id_fk": {
           "name": "job_logs_job_id_jobs_id_fk",
           "tableFrom": "job_logs",
-          "tableTo": "jobs",
           "columnsFrom": [
             "job_id"
           ],
+          "tableTo": "jobs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -4200,15 +4200,15 @@
         "lanes_project_id_projects_id_fk": {
           "name": "lanes_project_id_projects_id_fk",
           "tableFrom": "lanes",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -4769,28 +4769,28 @@
         "mcp_checks_name_mcp_catalog_name_fk": {
           "name": "mcp_checks_name_mcp_catalog_name_fk",
           "tableFrom": "mcp_checks",
-          "tableTo": "mcp_catalog",
           "columnsFrom": [
             "name"
           ],
+          "tableTo": "mcp_catalog",
           "columnsTo": [
             "name"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "mcp_checks_node_id_nodes_id_fk": {
           "name": "mcp_checks_node_id_nodes_id_fk",
           "tableFrom": "mcp_checks",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -4959,28 +4959,28 @@
         "memories_project_id_projects_id_fk": {
           "name": "memories_project_id_projects_id_fk",
           "tableFrom": "memories",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "memories_superseded_by_memories_id_fk": {
           "name": "memories_superseded_by_memories_id_fk",
           "tableFrom": "memories",
-          "tableTo": "memories",
           "columnsFrom": [
             "superseded_by"
           ],
+          "tableTo": "memories",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -5078,15 +5078,15 @@
         "milestones_project_id_projects_id_fk": {
           "name": "milestones_project_id_projects_id_fk",
           "tableFrom": "milestones",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5167,15 +5167,15 @@
         "node_log_lines_node_id_nodes_id_fk": {
           "name": "node_log_lines_node_id_nodes_id_fk",
           "tableFrom": "node_log_lines",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5234,15 +5234,15 @@
         "node_purges_node_id_nodes_id_fk": {
           "name": "node_purges_node_id_nodes_id_fk",
           "tableFrom": "node_purges",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -5526,15 +5526,15 @@
         "node_samples_node_id_nodes_id_fk": {
           "name": "node_samples_node_id_nodes_id_fk",
           "tableFrom": "node_samples",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -5864,15 +5864,15 @@
         "pause_points_project_id_projects_id_fk": {
           "name": "pause_points_project_id_projects_id_fk",
           "tableFrom": "pause_points",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5932,15 +5932,15 @@
         "pipeline_fires_pipeline_id_pipelines_id_fk": {
           "name": "pipeline_fires_pipeline_id_pipelines_id_fk",
           "tableFrom": "pipeline_fires",
-          "tableTo": "pipelines",
           "columnsFrom": [
             "pipeline_id"
           ],
+          "tableTo": "pipelines",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -5985,15 +5985,15 @@
         "pipeline_run_logs_run_id_pipeline_runs_id_fk": {
           "name": "pipeline_run_logs_run_id_pipeline_runs_id_fk",
           "tableFrom": "pipeline_run_logs",
-          "tableTo": "pipeline_runs",
           "columnsFrom": [
             "run_id"
           ],
+          "tableTo": "pipeline_runs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -6045,15 +6045,15 @@
         "pipeline_run_replaced_run_id_pipeline_runs_id_fk": {
           "name": "pipeline_run_replaced_run_id_pipeline_runs_id_fk",
           "tableFrom": "pipeline_run_replaced",
-          "tableTo": "pipeline_runs",
           "columnsFrom": [
             "run_id"
           ],
+          "tableTo": "pipeline_runs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -6228,15 +6228,15 @@
         "pipeline_runs_project_id_projects_id_fk": {
           "name": "pipeline_runs_project_id_projects_id_fk",
           "tableFrom": "pipeline_runs",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -6385,15 +6385,15 @@
         "pipelines_project_id_projects_id_fk": {
           "name": "pipelines_project_id_projects_id_fk",
           "tableFrom": "pipelines",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -6846,15 +6846,15 @@
         "prompt_versions_prompt_id_prompts_id_fk": {
           "name": "prompt_versions_prompt_id_prompts_id_fk",
           "tableFrom": "prompt_versions",
-          "tableTo": "prompts",
           "columnsFrom": [
             "prompt_id"
           ],
+          "tableTo": "prompts",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -6936,8 +6936,8 @@
           "columns": [
             "name"
           ],
-          "isUnique": true,
-          "where": "project_id IS NULL"
+          "where": "project_id IS NULL",
+          "isUnique": true
         },
         "prompts_project_name_uq": {
           "name": "prompts_project_name_uq",
@@ -6945,23 +6945,23 @@
             "project_id",
             "name"
           ],
-          "isUnique": true,
-          "where": "project_id IS NOT NULL"
+          "where": "project_id IS NOT NULL",
+          "isUnique": true
         }
       },
       "foreignKeys": {
         "prompts_project_id_projects_id_fk": {
           "name": "prompts_project_id_projects_id_fk",
           "tableFrom": "prompts",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -7499,23 +7499,23 @@
           "columns": [
             "project_id"
           ],
-          "isUnique": true,
-          "where": "role = 'workspace'"
+          "where": "role = 'workspace'",
+          "isUnique": true
         }
       },
       "foreignKeys": {
         "repos_project_id_projects_id_fk": {
           "name": "repos_project_id_projects_id_fk",
           "tableFrom": "repos",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -7545,15 +7545,15 @@
         "run_git_env_run_id_runs_id_fk": {
           "name": "run_git_env_run_id_runs_id_fk",
           "tableFrom": "run_git_env",
-          "tableTo": "runs",
           "columnsFrom": [
             "run_id"
           ],
+          "tableTo": "runs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -7648,15 +7648,15 @@
         "run_log_run_id_runs_id_fk": {
           "name": "run_log_run_id_runs_id_fk",
           "tableFrom": "run_log",
-          "tableTo": "runs",
           "columnsFrom": [
             "run_id"
           ],
+          "tableTo": "runs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -7901,15 +7901,15 @@
         "runbooks_project_id_projects_id_fk": {
           "name": "runbooks_project_id_projects_id_fk",
           "tableFrom": "runbooks",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -8246,57 +8246,47 @@
             "node_id"
           ],
           "isUnique": false
-        },
-        "runs_account_window_idx": {
-          "name": "runs_account_window_idx",
-          "columns": [
-            "account_id",
-            "model",
-            "created_at",
-            "context_window"
-          ],
-          "isUnique": false
         }
       },
       "foreignKeys": {
         "runs_project_id_projects_id_fk": {
           "name": "runs_project_id_projects_id_fk",
           "tableFrom": "runs",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "runs_node_id_nodes_id_fk": {
           "name": "runs_node_id_nodes_id_fk",
           "tableFrom": "runs",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "runs_account_id_accounts_id_fk": {
           "name": "runs_account_id_accounts_id_fk",
           "tableFrom": "runs",
-          "tableTo": "accounts",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "accounts",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -8407,15 +8397,15 @@
         "schedules_project_id_projects_id_fk": {
           "name": "schedules_project_id_projects_id_fk",
           "tableFrom": "schedules",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -8638,15 +8628,15 @@
         "skills_project_id_projects_id_fk": {
           "name": "skills_project_id_projects_id_fk",
           "tableFrom": "skills",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -8727,28 +8717,28 @@
         "task_notes_task_id_tasks_id_fk": {
           "name": "task_notes_task_id_tasks_id_fk",
           "tableFrom": "task_notes",
-          "tableTo": "tasks",
           "columnsFrom": [
             "task_id"
           ],
+          "tableTo": "tasks",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "task_notes_project_id_projects_id_fk": {
           "name": "task_notes_project_id_projects_id_fk",
           "tableFrom": "task_notes",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -9143,75 +9133,75 @@
             "project_id",
             "coalesce(\"done_at\", \"updated_at\")"
           ],
-          "isUnique": false,
-          "where": "status IN ('done', 'cancelled')"
+          "where": "status IN ('done', 'cancelled')",
+          "isUnique": false
         }
       },
       "foreignKeys": {
         "tasks_project_id_projects_id_fk": {
           "name": "tasks_project_id_projects_id_fk",
           "tableFrom": "tasks",
-          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
+          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "tasks_milestone_id_milestones_id_fk": {
           "name": "tasks_milestone_id_milestones_id_fk",
           "tableFrom": "tasks",
-          "tableTo": "milestones",
           "columnsFrom": [
             "milestone_id"
           ],
+          "tableTo": "milestones",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "tasks_parent_id_tasks_id_fk": {
           "name": "tasks_parent_id_tasks_id_fk",
           "tableFrom": "tasks",
-          "tableTo": "tasks",
           "columnsFrom": [
             "parent_id"
           ],
+          "tableTo": "tasks",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "tasks_for_task_id_tasks_id_fk": {
           "name": "tasks_for_task_id_tasks_id_fk",
           "tableFrom": "tasks",
-          "tableTo": "tasks",
           "columnsFrom": [
             "for_task_id"
           ],
+          "tableTo": "tasks",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "tasks_duplicate_of_tasks_id_fk": {
           "name": "tasks_duplicate_of_tasks_id_fk",
           "tableFrom": "tasks",
-          "tableTo": "tasks",
           "columnsFrom": [
             "duplicate_of"
           ],
+          "tableTo": "tasks",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -9397,9 +9387,9 @@
   "views": {},
   "enums": {},
   "_meta": {
+    "columns": {},
     "schemas": {},
-    "tables": {},
-    "columns": {}
+    "tables": {}
   },
   "internal": {
     "indexes": {

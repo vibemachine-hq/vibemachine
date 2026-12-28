@@ -1209,8 +1209,15 @@
     {
       "idx": 172,
       "version": "6",
-      "when": 1798455455481,
-      "tag": "0172_ingest_indexes",
+      "when": 1798456813124,
+      "tag": "0172_search_fts_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "6",
+      "when": 1798459264069,
+      "tag": "0173_ingest_indexes",
       "breakpoints": true
     }
   ]

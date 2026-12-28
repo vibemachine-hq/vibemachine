@@ -53,6 +53,16 @@ export function rolesFor(kinds: readonly string[]): IntegrationRole[] {
   return INTEGRATION_ROLE_NAMES.filter((r) => kinds.includes(INTEGRATION_ROLES[r].kind));
 }
 
+/**
+ * The roles its card offers: the global repo host only where new projects can get their repos, on a git provider or the
+ * built-in server; the master refuses the others (Forgejo, Bitbucket; VM-3101).
+ */
+export function offeredRoles(i: Pick<Integration, 'kinds' | 'migrated_from'>): IntegrationRole[] {
+  const from = i.migrated_from;
+  const hosts = from?.table === 'git_providers' || (from?.table === 'builtin' && from.key === 'builtin');
+  return rolesFor(i.kinds).filter((r) => r !== 'repo_host' || hosts);
+}
+
 /** The names a role value holds. */
 function names(value: unknown): string[] {
   if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string');
@@ -92,12 +102,12 @@ export function UsedFor({
   entry: i,
   config,
 }: {
-  entry: Pick<Integration, 'name' | 'kinds' | 'enabled'>;
+  entry: Pick<Integration, 'name' | 'kinds' | 'enabled' | 'migrated_from'>;
   /** The effective global config (`GET /config?effective=1`): the roles and the version to write against. */
   config: ConfigDocument | undefined;
 }) {
   const qc = useQueryClient();
-  const roles = rolesFor(i.kinds);
+  const roles = offeredRoles(i);
   // The switches show the requested state at once and fall back to the saved one once the config is re-read (also after
   // a refused write).
   const [wanted, setWanted] = useState<Partial<Record<IntegrationRole, boolean>>>({});

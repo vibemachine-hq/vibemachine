@@ -140,6 +140,38 @@ describe('the default git provider and the global repo_host role', () => {
     expect(named.json() as FolderImportResult).toMatchObject({ dry_run: true, files: 1 });
   });
 
+  it.each(['forgejo', 'bitbucket'])(
+    'a %s integration cannot take the role, the default stays (VM-3101)',
+    async (provider) => {
+      await start();
+      await addGitea();
+      await ok('POST', '/git/providers/lab/default');
+      await ok('POST', '/integrations', {
+        name: 'other',
+        provider,
+        kinds: ['git'],
+        ...(provider === 'forgejo' ? { url: 'https://forgejo.example.com' } : {}),
+        auth: { method: 'token', secret: { value: 'fake-other-token-0123456789' } }, // secret-scan: allow (fake)
+      });
+      const refused = await api('PATCH', '/config', { integrations: { roles: { repo_host: 'other' } } });
+      expect(refused.statusCode, refused.body).toBe(400);
+      expect(refused.json().error).toMatchObject({
+        message: expect.stringContaining('cannot host the repos of new projects yet'),
+        details: { reason: 'not_allowed' },
+      });
+      expect([defaultProvider(), await storedRole()]).toEqual(['lab', 'lab']);
+
+      // Stored by a master from before the refusal: the role names the default again and an unrelated write is let through.
+      const data = db.repos.config.get()!.data as { integrations: { roles: object } };
+      db.repos.config.put({
+        ...data,
+        integrations: { ...data.integrations, roles: { ...data.integrations.roles, repo_host: 'other' } },
+      } as never);
+      await ok('PATCH', '/config', { schedule: { timezone: 'Asia/Tokyo' } });
+      expect([defaultProvider(), await storedRole()]).toEqual(['lab', 'lab']);
+    },
+  );
+
   it('a master set up without a git server goes back to none', async () => {
     await start({ VIBEM_GIT_PROVIDER: 'none' });
     expect(defaultProvider()).toBe('none');
