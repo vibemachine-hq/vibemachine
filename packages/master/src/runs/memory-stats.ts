@@ -3,7 +3,13 @@
  * summed up per mode and overall, with a suggested project memory request and limit — and per mode the default
  * request/limit runs get when the config leaves them unset (task VM-974).
  */
-import { MEMORY_SUGGESTION_MIN_RUNS, type PeakMemoryStats, type ProjectMemoryStats, type Run } from '@vibem/shared';
+import {
+  MEMORY_SUGGESTION_MIN_RUNS,
+  type PeakMemoryStats,
+  type ProjectMemoryStats,
+  type Run,
+  type RunStatus,
+} from '@vibem/shared';
 import { ENDED_RUN_STATUSES } from './service.js';
 
 /** Nearest-rank percentile of sorted values (`p` in 0–100). */
@@ -55,8 +61,11 @@ export function peakPids(
 const roundUp = (mb: number, min: number) => Math.max(min, Math.ceil(mb / 128) * 128);
 
 /** Runs whose peak counts (task VM-974): ended runs and idle controller/chat sessions (they measured a segment). */
+/** The statuses of {@link measuredDone}. */
+export const measuredStatuses = (): RunStatus[] => [...ENDED_RUN_STATUSES, 'idle'];
 const measuredDone = (r: Pick<Run, 'status'>) => ENDED_RUN_STATUSES.has(r.status) || r.status === 'idle';
-const newestFirst = (a: Run, b: Run) => (b.ended_at ?? b.created_at).localeCompare(a.ended_at ?? a.created_at);
+const newestFirst = (a: Pick<Run, 'ended_at' | 'created_at'>, b: Pick<Run, 'ended_at' | 'created_at'>) =>
+  (b.ended_at ?? b.created_at).localeCompare(a.ended_at ?? a.created_at);
 
 /** Request (p50 × 1.25) and limit (p95 × 1.25, at least the request) from peak stats with enough measured runs. */
 export function suggestMemory(stats: PeakMemoryStats | null): { request_mb: number; limit_mb: number } | null {
@@ -113,11 +122,14 @@ export interface MeasuredMemory {
   limit_mb: number;
 }
 
+/** What the measured default reads of a run (`runs.newestMeasured`). */
+export type MeasuredRun = Pick<Run, 'mode' | 'status' | 'created_at' | 'ended_at' | 'resources_used'>;
+
 /**
  * The measured memory default of a mode (task VM-974): request p50 × 1.25 and limit p95 × 1.25 of the newest
  * {@link MEMORY_DEFAULT_WINDOW} measured runs of that mode in the project; null below `MEMORY_SUGGESTION_MIN_RUNS`.
  */
-export function measuredMemory(runs: readonly Run[], mode: string): MeasuredMemory | null {
+export function measuredMemory(runs: readonly MeasuredRun[], mode: string): MeasuredMemory | null {
   const list = runs
     .filter((r) => r.mode === mode && measuredDone(r))
     .sort(newestFirst)

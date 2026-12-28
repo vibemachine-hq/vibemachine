@@ -232,6 +232,26 @@ export function runRepository({ db, newId, now }: RepoContext) {
     },
 
     /**
+     * The project's newest `limit` runs of `mode` in one of `statuses` by their end (their start while they have none),
+     * with what they measured only: every run start reads them (VM-3081).
+     */
+    newestMeasured(projectId: string, mode: RunMode, statuses: readonly RunStatus[], limit: number) {
+      return db
+        .select({
+          mode: runs.mode,
+          status: runs.status,
+          created_at: runs.created_at,
+          ended_at: runs.ended_at,
+          resources_used: runs.resources_used,
+        })
+        .from(runs)
+        .where(and(eq(runs.project_id, projectId), eq(runs.mode, mode), inArray(runs.status, [...statuses])))
+        .orderBy(desc(sql`coalesce(${runs.ended_at}, ${runs.created_at})`), desc(runs.created_at), desc(runs.id))
+        .limit(limit)
+        .all();
+    },
+
+    /**
      * The newest context window reported for an account and model (task VM-78): the window a new session of it
      * starts with before its provider reports one.
      */

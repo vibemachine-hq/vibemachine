@@ -84,8 +84,8 @@ export class LimitPolicy {
     if (config.limits.on_limit === 'wait' && config.limits.wait.then === 'fallback') {
       if (this.waitExceeded(provider, project, config)) return true;
     }
-    return this.opts.repos.inbox.list({ project_id: project.id, status: 'answered' }).some((i) => {
-      const m = i.type === 'limit' ? MARKER.exec(i.context) : null;
+    return this.opts.repos.inbox.list({ project_id: project.id, status: 'answered', type: 'limit' }).some((i) => {
+      const m = MARKER.exec(i.context);
       return !!m && m[1] === provider && i.answer?.option === 'fallback' && Date.parse(m[2]!) > this.now;
     });
   }

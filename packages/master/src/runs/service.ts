@@ -106,7 +106,13 @@ import {
   type WantedResources,
 } from './resources.js';
 import { gitStatusFromNode, gitStatusFromRun, recordPushedTip, type PushedRuns } from './git-status.js';
-import { measuredMemory, memorySetBy, withMeasuredMemory } from './memory-stats.js';
+import {
+  MEMORY_DEFAULT_WINDOW,
+  measuredMemory,
+  measuredStatuses,
+  memorySetBy,
+  withMeasuredMemory,
+} from './memory-stats.js';
 import { RunMemoryWindow } from './memory-window.js';
 import { groupRuns, stampHash } from './stamps.js';
 import { settledByRuns } from './test-continuation.js';
@@ -915,11 +921,15 @@ export class RunService {
     }
     // Memory from measured history (task VM-974): the mode's p50/p95 × 1.25 where the config leaves memory unset.
     const sessionMode: Run['mode'] = interactive?.mode ?? mode;
-    const fromConfig = withMeasuredMemory(
-      runResources(config),
-      memorySetBy(effective.explain),
-      measuredMemory(this.opts.repos.runs.list({ project_id: project.id, mode: sessionMode }) as Run[], sessionMode),
-    );
+    const memorySet = memorySetBy(effective.explain);
+    const measured =
+      memorySet.request && memorySet.limit
+        ? null // nothing is left to the measured default
+        : measuredMemory(
+            this.opts.repos.runs.newestMeasured(project.id, sessionMode, measuredStatuses(), MEMORY_DEFAULT_WINDOW),
+            sessionMode,
+          );
+    const fromConfig = withMeasuredMemory(runResources(config), memorySet, measured);
     const configured: WantedResources = opts.oomRetry
       ? { ...fromConfig, limits: { ...fromConfig.limits, memory_mb: opts.oomRetry.memoryMb } }
       : fromConfig;
@@ -2843,8 +2853,8 @@ export class RunService {
   /** The chats with a live controller session in `project` (VM-2120): null = the main chat. */
   private controllerChatsOf(project: Project): (string | null)[] {
     const chats = new Set<string | null>([null]);
-    for (const r of this.opts.repos.runs.list({ project_id: project.id }) as Run[]) {
-      if (r.mode === 'controller' && !ENDED_RUN_STATUSES.has(r.status)) chats.add(r.chat_id ?? null);
+    for (const r of this.opts.repos.runs.list({ project_id: project.id, mode: 'controller' }) as Run[]) {
+      if (!ENDED_RUN_STATUSES.has(r.status)) chats.add(r.chat_id ?? null);
     }
     return [...chats];
   }
@@ -3551,9 +3561,8 @@ export class RunService {
 
   /** The node of another live chat of the global controller (VM-2121), for a new chat session to share it. */
   private siblingChatNode(project: Project, chat: string | null): string | null {
-    const live = (this.opts.repos.runs.list({ project_id: project.id }) as Run[]).filter(
+    const live = (this.opts.repos.runs.list({ project_id: project.id, mode: 'controller' }) as Run[]).filter(
       (r) =>
-        r.mode === 'controller' &&
         (r.chat_id ?? null) !== chat &&
         (r.status === 'running' || r.status === 'starting') &&
         !!r.node_id &&
@@ -4952,8 +4961,7 @@ export class RunService {
     };
     // Locality: nodes that ran this project lately keep its mirrors and caches warm.
     const recentNodes = new Set(
-      (repos.runs.list({ project_id: project.id } as never) as Run[])
-        .slice(0, 50)
+      (repos.runs.list({ project_id: project.id, limit: 50 }) as Run[])
         .map((r) => r.node_id)
         .filter((id): id is string => !!id),
     );
