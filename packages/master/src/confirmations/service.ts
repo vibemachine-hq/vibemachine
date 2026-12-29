@@ -52,6 +52,7 @@ import { TERMINAL_RUN_STATUSES, type Grant } from '../auth/tokens.js';
 import type { ConfirmationRow, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { CONFIRM_GATE, type InboxService } from '../inbox/service.js';
+import { confirmationSubject, type SubjectRepos } from './subject.js';
 
 /** How long an approval of a call from before VM-1035 (no stored request) can be used after the owner answered it. */
 export const CONFIRM_TTL_MS = 24 * 60 * 60 * 1000;
@@ -76,7 +77,8 @@ const RESULT_MARK = '\n\n---\n**Result**';
 const FINAL_JOB = new Set(['succeeded', 'failed', 'cancelled']);
 
 type Repos = Pick<Repositories, 'confirmations' | 'inbox' | 'projects'> &
-  Partial<Pick<Repositories, 'runs' | 'apiTokens' | 'jobs' | 'controllerChats' | 'nodes'>>;
+  Partial<Pick<Repositories, 'runs' | 'apiTokens' | 'jobs' | 'controllerChats' | 'nodes'>> &
+  SubjectRepos;
 
 /** Sends a session (its chat's current one when it ended) a message, waking it; rejects when none can take it. */
 export type ConfirmationTeller = (run: Run, text: string) => Promise<unknown>;
@@ -400,7 +402,7 @@ export class ConfirmationService {
       this.opts.inbox.raiseConfirmation(
         {
           projectId: projectId && repos.projects.get(projectId) ? projectId : null,
-          title: `${ask ? 'Allow once' : 'Confirm'}: ${route.summary.split(/[.;(]/)[0]!.trim()}${this.subject(raw)}`,
+          title: `${ask ? 'Allow once' : 'Confirm'}: ${route.summary.split(/[.;(]/)[0]!.trim()}${confirmationSubject(repos, route.path, raw, projectId)}`,
           context: this.context(
             route,
             raw,
@@ -444,14 +446,6 @@ export class ConfirmationService {
       ...(chat ? { in_chat: true } : {}),
       ...(ask ? { reason: 'permission_ask', capability: ask.capability, role: ask.role } : {}),
     });
-  }
-
-  /** Path params (`shop / lib`), else the body's `name` (`probe` of a new MCP server). */
-  private subject(raw: { params: unknown; body: unknown }): string {
-    const params = raw.params && typeof raw.params === 'object' ? Object.values(raw.params) : [];
-    const name = (raw.body as { name?: unknown } | null | undefined)?.name;
-    const vals = (params.length ? params : [name]).filter((v): v is string => typeof v === 'string');
-    return vals.length ? ` (${vals.join(' / ').slice(0, 80)})` : '';
   }
 
   private context(

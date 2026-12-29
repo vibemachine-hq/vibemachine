@@ -382,6 +382,26 @@ describe('a confirmation in the chat of the session that asked (task VM-3111)', 
     expect(told).toHaveLength(1);
   });
 
+  it('names the target of a call by id: project slug, repo and node name; an unknown id stays (VM-3114)', async () => {
+    const shop = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const blog = mdb.repos.projects.create({ slug: 'blog', name: 'Blog' });
+    const lib = mdb.repos.repos.create({ project_id: shop.id, name: 'lib', role: 'code' } as never);
+    const nodeId = await connectNode('pi', () => Promise.resolve(done()));
+    const unknown = '01M86ZZZZZZZZZZZZZZZZZZZZZ';
+    const titleOf = async (method: string, path: string, body?: unknown) => {
+      const res = await api(method, path, body, ctl);
+      expect(res.body.error?.code).toBe('confirmation_required');
+      return item(res.body.error!.details!.inbox_item_id as string).title;
+    };
+    expect(await titleOf('POST', `/projects/${shop.id}/archive`)).toBe('Confirm: Archive a project (shop)');
+    expect(await titleOf('POST', `/projects/${blog.id}/archive`)).toBe('Confirm: Archive a project (blog)');
+    expect(await titleOf('DELETE', `/projects/${shop.id}/repos/${lib.id}`)).toMatch(/ \(shop \/ lib\)$/);
+    expect(await titleOf('POST', `/nodes/${nodeId}/exec`, { command: 'id', as: 'host' })).toMatch(/ \(pi\)$/);
+    expect(await titleOf('DELETE', `/nodes/${unknown}`)).toContain(`(${unknown})`);
+    // The exact id stays in the card's details.
+    expect((await cards())[0]!.context).toContain(shop.id);
+  });
+
   it('an outcome its waiting call took is not sent again; one whose caller hung up is', async () => {
     await connectNode('pi', () => Promise.resolve(done()));
     const waited = await askFor('uptime');
