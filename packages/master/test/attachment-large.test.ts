@@ -146,7 +146,15 @@ it(`a ${SIZE_MB} MB chat attachment reaches the session's attachments/ folder wi
   };
   const base = mem();
   let peak = base;
-  const sampler = setInterval(() => (peak = Math.max(peak, mem())), 100);
+  // The next sample waits for at least twice what this one took: a fixed interval shorter than a full GC (a big heap, a
+  // busy node) ran GCs back to back and starved the transfer until the test timed out (VM-3116).
+  let sampler: NodeJS.Timeout;
+  const sample = () => {
+    const at = performance.now();
+    peak = Math.max(peak, mem());
+    sampler = setTimeout(sample, Math.max(100, 2 * (performance.now() - at)));
+  };
+  sampler = setTimeout(sample, 100);
   const started = Date.now();
 
   const staged = await uploads.put({
@@ -172,7 +180,7 @@ it(`a ${SIZE_MB} MB chat attachment reaches the session's attachments/ folder wi
   const ws = join(dir, 'ws');
   await mkdir(ws);
   const saved = await saveAttachments(ws, prepared.node, (id) => agent.fetchAttachment(run.id, id));
-  clearInterval(sampler);
+  clearTimeout(sampler);
   peak = Math.max(peak, mem());
   const seconds = (Date.now() - started) / 1000;
 
