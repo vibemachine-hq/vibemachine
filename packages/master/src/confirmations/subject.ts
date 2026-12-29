@@ -5,7 +5,8 @@
 import type { Repositories } from '../db/index.js';
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-const SUBJECT_MAX = 80;
+/** Of each name, not of the whole: a long project slug never cuts the repo's name after it (VM-3115). */
+const NAME_MAX = 80;
 
 /** The repositories of path segments whose ids have a readable name (`/projects/:id` → `projects`). */
 const NAMED = {
@@ -51,6 +52,7 @@ export function confirmationSubject(
   const name = (raw.body as { name?: unknown } | null | undefined)?.name;
   const vals = (params.length ? params : [['', name] as const])
     .filter((e): e is [string, string] => typeof e[1] === 'string')
-    .map(([param, v]) => readableName(repos, segments.get(param) ?? '', v, projectId) ?? v);
-  return vals.length ? ` (${vals.join(' / ').slice(0, SUBJECT_MAX)})` : '';
+    .map(([param, v]) => readableName(repos, segments.get(param) ?? '', v, projectId) ?? v)
+    .map((v) => v.slice(0, NAME_MAX));
+  return vals.length ? ` (${vals.join(' / ')})` : '';
 }

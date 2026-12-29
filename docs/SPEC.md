@@ -3817,7 +3817,8 @@ event's `data.placement`.
   rejected with the reason, or expired. It waits `inbox.confirmation_minutes` (default 120, 5–1440, owner-only; other
   callers' requests 30). The header's requests panel counts and leads to it; each row there shows the start of
   the command, else the session's reason (VM-3113). The title names the call's target as the owner knows it (project
-  slug, node or repo name, task key) also when the call used its id; the id is in the details (VM-3114). An open card of an ended controller session
+  slug, node or repo name, task key) also when the call used its id; the id is in the details (VM-3114); the panel's row
+  shows the target on a line of its own, never cut (VM-3115). An open card of an ended controller session
   is listed above the chat's current one and moves there when that session makes the same call.
   **The outcome wakes the session**: a result (of a started job when it ended), a rejection, an expiry that no waiting
   call took goes to the session as a message (a controller's to its chat's current session; the main chat when that

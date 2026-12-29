@@ -136,6 +136,7 @@ describe('confirmation card (VM-3111)', () => {
       card({ id: 'B', exec: exec('set -e\n  apt-get update') }),
       card({ id: 'C', exec: null, title: 'Confirm: Prune memory (shop)', why: 'Old notes' }),
       card({ id: 'D', exec: null, title: 'Confirm: Archive a project (shop)', why: null }),
+      card({ id: 'E', exec: null, title: 'Confirm: Remove a repo from a project (shop / lib (old))', why: null }),
     ];
     const now = Date.now();
     const html = renderToString(
@@ -152,8 +153,10 @@ describe('confirmation card (VM-3111)', () => {
     expect(rows).toEqual([
       'Run a command as root on pi 1 h 59 min left journalctl --vacuum-size=200M',
       'Run a command as root on pi 1 h 59 min left set -e apt-get update',
-      'Confirm: Prune memory (shop) 1 h 59 min left Old notes',
-      'Confirm: Archive a project (shop) 1 h 59 min left',
+      'Confirm: Prune memory 1 h 59 min left shop Old notes',
+      // The target has its own line, which no long action cuts (VM-3115).
+      'Confirm: Archive a project 1 h 59 min left shop',
+      'Confirm: Remove a repo from a project 1 h 59 min left shop / lib (old)',
     ]);
   });
 });

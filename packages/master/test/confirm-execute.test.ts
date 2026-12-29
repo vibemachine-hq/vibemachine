@@ -396,6 +396,11 @@ describe('a confirmation in the chat of the session that asked (task VM-3111)', 
     expect(await titleOf('POST', `/projects/${shop.id}/archive`)).toBe('Confirm: Archive a project (shop)');
     expect(await titleOf('POST', `/projects/${blog.id}/archive`)).toBe('Confirm: Archive a project (blog)');
     expect(await titleOf('DELETE', `/projects/${shop.id}/repos/${lib.id}`)).toMatch(/ \(shop \/ lib\)$/);
+    // A long slug does not cut the repo's name after it (VM-3115).
+    const long = mdb.repos.projects.create({ slug: `customer-portal-${'x'.repeat(24)}`, name: 'Portal' });
+    const repo = mdb.repos.repos.create({ project_id: long.id, name: `${'y'.repeat(50)}-api`, role: 'code' } as never);
+    const title = await titleOf('DELETE', `/projects/${long.id}/repos/${repo.id}`);
+    expect(title.endsWith(` (${long.slug} / ${repo.name})`)).toBe(true);
     expect(await titleOf('POST', `/nodes/${nodeId}/exec`, { command: 'id', as: 'host' })).toMatch(/ \(pi\)$/);
     expect(await titleOf('DELETE', `/nodes/${unknown}`)).toContain(`(${unknown})`);
     // The exact id stays in the card's details.

@@ -66,6 +66,16 @@ export function confirmationTitle(c: Pick<Card, 'exec' | 'title'>): string {
   return c.exec.as === 'host' ? `Run a command as root on ${c.exec.node}` : `Run a command on ${c.exec.node}`;
 }
 
+/**
+ * The title split before the target it ends with (`Confirm: Remove a repo from a project` + `shop / lib`), so a list
+ * can cut a long action and still show the target (VM-3115). The master writes no parenthesis into the action.
+ */
+export function confirmationParts(c: Pick<Card, 'exec' | 'title'>): { action: string; target: string | null } {
+  const title = confirmationTitle(c);
+  const m = c.exec ? null : /^([^(]+) \((.+)\)$/s.exec(title);
+  return m ? { action: m[1]!, target: m[2]! } : { action: title, target: null };
+}
+
 /** What tells it apart from others of the same title in a list, on one line: the command, else the session's reason. */
 export function confirmationDetail(c: Pick<Card, 'exec' | 'why'>): string {
   return (c.exec?.command ?? c.why ?? '').replace(/\s+/g, ' ').trim();

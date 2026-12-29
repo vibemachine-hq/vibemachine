@@ -20,7 +20,14 @@ import { useNow } from '../lib/pageClock.js';
 import { clock, fullTime, messageFullTime, messageTime, plural, shortDay } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
 import { useChatRequests, useRequestActions } from './chatRequestParts.js';
-import { cardWaits, confirmationDetail, confirmationTitle, timeLeft, useRunConfirmations } from './ConfirmationCard.js';
+import {
+  cardWaits,
+  confirmationDetail,
+  confirmationParts,
+  confirmationTitle,
+  timeLeft,
+  useRunConfirmations,
+} from './ConfirmationCard.js';
 import { followUpWhenLabel } from './FollowUpRequestCard.js';
 import { revealRow } from './VirtualList.js';
 import { useBackCloses } from '../ui/backClose.js';
@@ -343,6 +350,7 @@ function FollowUpRow({ request, now, onJump }: { request: ChatRequest; now: numb
 /** Several calls often share a title (`Run a command as root on pi`): the second line tells them apart (VM-3113). */
 function ConfirmationRow({ card, now, onJump }: { card: ConfirmationCard; now: number; onJump: () => void }) {
   const title = confirmationTitle(card);
+  const { action, target } = confirmationParts(card);
   const detail = confirmationDetail(card);
   return (
     <button
@@ -355,10 +363,11 @@ function ConfirmationRow({ card, now, onJump }: { card: ConfirmationCard; now: n
       <ShieldAlert size={13} className="shrink-0 self-start mt-0.5 text-ac" aria-hidden="true" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-2">
-          {/* A call's target ends its title: on a phone it is on the second line, not cut off (VM-3114). */}
-          <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] text-tx">{title}</span>
+          <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] text-tx">{action}</span>
           <span className="shrink-0 text-[11px] text-tx3">{timeLeft(card.expires_at, now)}</span>
         </span>
+        {/* On its own line and never cut: rows of the same action differ only here (VM-3115). */}
+        {target ? <span className="font-semibold [overflow-wrap:anywhere] text-tx">{target}</span> : null}
         {detail ? (
           <span
             className={`line-clamp-2 text-[11px] [overflow-wrap:anywhere] text-tx2 ${card.exec ? 'font-mono' : ''}`}
