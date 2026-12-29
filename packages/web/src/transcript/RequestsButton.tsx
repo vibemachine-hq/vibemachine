@@ -11,14 +11,16 @@ import {
   type ChatRequestFollowUpAnswer,
   type ChatRequestFollowUpSpec,
   type ChatRequestKind,
+  type ConfirmationCard,
 } from '@vibem/shared';
-import { AlarmClock, ListChecks, X } from 'lucide-react';
+import { AlarmClock, ListChecks, ShieldAlert, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { errorMessage } from '../lib/api.js';
 import { useNow } from '../lib/pageClock.js';
 import { clock, fullTime, messageFullTime, messageTime, plural, shortDay } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
 import { useChatRequests, useRequestActions } from './chatRequestParts.js';
+import { cardWaits, confirmationTitle, timeLeft, useRunConfirmations } from './ConfirmationCard.js';
 import { followUpWhenLabel } from './FollowUpRequestCard.js';
 import { revealRow } from './VirtualList.js';
 import { useBackCloses } from '../ui/backClose.js';
@@ -36,12 +38,19 @@ export interface RequestsPanel {
   open: ChatRequest[];
   /** Follow-ups that fired, expired or were cancelled in the last {@link RECENT_DAYS} days, newest first. */
   recent: ChatRequest[];
+  /** Calls of the session that wait for the owner's confirmation (VM-3111), oldest first. */
+  confirmations: ConfirmationCard[];
   /** The orange badge: what waits for the owner. Armed follow-ups need nothing from them (VM-2762). */
   count: number;
 }
 
 /** What the panel lists of a chat's requests. */
-export function requestsPanel(items: readonly ChatRequest[], now = Date.now()): RequestsPanel {
+export function requestsPanel(
+  items: readonly ChatRequest[],
+  now = Date.now(),
+  cards: readonly ConfirmationCard[] = [],
+): RequestsPanel {
+  const confirmations = cards.filter((c) => cardWaits(c, now));
   const pending = items.filter((r) => r.state === 'pending');
   const fireAt = (r: ChatRequest) => {
     const when = (r.spec as ChatRequestFollowUpSpec).when;
@@ -56,7 +65,7 @@ export function requestsPanel(items: readonly ChatRequest[], now = Date.now()): 
     .filter((r) => r.kind === 'follow_up' && r.state !== 'pending')
     .filter((r) => Date.parse(r.resolved_at ?? r.created_at) >= since)
     .sort((a, b) => (b.resolved_at ?? b.created_at).localeCompare(a.resolved_at ?? a.created_at));
-  return { followUps, open, recent, count: open.length };
+  return { followUps, open, recent, confirmations, count: open.length + confirmations.length };
 }
 
 /** When a follow-up ends unfired: `until 19:00` today, `until 30 Dec` on another day, never the year: it ends within days (VM-2816). */
@@ -120,6 +129,7 @@ export function requestsLabel(armed: number, waiting: number): string {
 
 export function RequestsButton({ runId }: { runId: string }) {
   const requests = useChatRequests(runId);
+  const cards = useRunConfirmations(runId);
   const now = useNow(30_000);
   const [open, setOpen] = useState(false);
   useBackCloses(open, () => setOpen(false));
@@ -158,12 +168,16 @@ export function RequestsButton({ runId }: { runId: string }) {
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
   }, [open]);
-  const panel = requestsPanel(requests.data ?? [], now);
+  const panel = requestsPanel(
+    requests.data ?? [],
+    now,
+    (cards.data ?? []).filter((c) => c.run_id === runId),
+  );
   // Nothing armed, open or recent: no button (the bar stays as it was).
   if (panel.count === 0 && panel.followUps.length === 0 && panel.recent.length === 0) return null;
   // Nothing for the owner, only armed follow-ups: their number in grey, under their own icon.
   const waits = panel.count === 0 && panel.followUps.length > 0;
-  const label = requestsLabel(panel.followUps.length, panel.open.length);
+  const label = requestsLabel(panel.followUps.length, panel.count);
   return (
     <div ref={root} className="shrink-0">
       <button
@@ -228,6 +242,27 @@ export function RequestsPanelBody({
 }) {
   return (
     <>
+      {panel.confirmations.length ? (
+        <section aria-label="Confirmations" className="flex min-w-0 flex-col gap-0.5">
+          <h3 className="text-[11px] tracking-wide text-tx3 uppercase">
+            {`Needs your confirmation (${panel.confirmations.length})`}
+          </h3>
+          {panel.confirmations.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              data-testid="chat-requests-confirmation"
+              onClick={() => void onJump(c.id)}
+              title="Show its card in the chat"
+              className={ROW}
+            >
+              <ShieldAlert size={13} className="shrink-0 text-ac" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate text-tx">{confirmationTitle(c)}</span>
+              <span className="shrink-0 text-[11px] text-tx3">{timeLeft(c.expires_at, now)}</span>
+            </button>
+          ))}
+        </section>
+      ) : null}
       {panel.open.length ? (
         <section aria-label="Open requests" className="flex min-w-0 flex-col gap-0.5">
           <h3 className="text-[11px] tracking-wide text-tx3 uppercase">{`Open requests (${panel.open.length})`}</h3>

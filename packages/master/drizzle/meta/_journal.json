@@ -1226,6 +1226,13 @@
       "when": 1798459591718,
       "tag": "0174_memory_transcript_fts_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "6",
+      "when": 1798570067466,
+      "tag": "0175_confirmation_chat_cards",
+      "breakpoints": true
     }
   ]
 }

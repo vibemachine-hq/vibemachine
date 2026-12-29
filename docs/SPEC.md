@@ -3804,13 +3804,24 @@ event's `data.placement`.
   events; destructive changes (delete project/repo, remove node, secrets) ask the owner for confirmation in chat.
   They work through the **built-in MCP** (§13.1) and **built-in skills** (§13.2).
   Implemented (task 147): registry routes carry a `destructive` flag; a controller's destructive call is refused with
-  409 `confirmation_required` plus an owner-only `approval` inbox item (gate `confirm`) shown as Approve/Reject cards
-  above the controller chat and in the Inbox; the same call repeated with `X-Vibem-Confirm: <item id>` (MCP `confirm`,
+  409 `confirmation_required` plus an owner-only `approval` inbox item (gate `confirm`) shown as a card in the chat of
+  the session that asked and in the Inbox; the same call repeated with `X-Vibem-Confirm: <item id>` (MCP `confirm`,
   CLI `--confirm`) runs once (API.md "Owner confirmation"). Since task VM-1035 the owner's Approve executes the stored
-  call at once (the master replays it as the caller, once, unchanged, within 30 min) and puts the result on the card;
-  the controller is not woken: its waiting CLI call (`--approval-wait`, default 120 s) prints the result, otherwise it
-  gets the outcome as context with the owner's next message (`GET /confirmations/:id`), in the global controller chat
-  whose session made the call (the main chat when that one is closed, VM-2362). Destructive: archive project, remove repo/volume, applied
+  call at once (the master replays it as the caller, once, unchanged, before it expires) and puts the result on the
+  card; a waiting CLI call (`--approval-wait`, default 120 s) prints the result.
+  **Card in the chat** (task VM-3111, owner 2026-12-29): a call of a controller or chat session is a card in that
+  session's transcript from the moment it is made — the same inbox item, answered through `POST /inbox/:id/answer` in
+  either place, so rights and checks are the Inbox's and it runs once. It shows what runs, for a node command the node,
+  the user (root on the host marked red) and the full command, the session's reason (`--why`), the time left, Approve
+  and Reject (with an optional reason); then running, the result with exit code, last output and a link to the job,
+  rejected with the reason, or expired. It waits `inbox.confirmation_minutes` (default 120, 5–1440, owner-only; other
+  callers' requests 30). The header's requests panel counts and leads to it. An open card of an ended controller session
+  is listed above the chat's current one and moves there when that session makes the same call.
+  **The outcome wakes the session**: a result (of a started job when it ended), a rejection, an expiry that no waiting
+  call took goes to the session as a message (a controller's to its chat's current session; the main chat when that
+  chat is closed, VM-2362), tried again for 24 h while its node is away; an owner's message that comes first carries it
+  as context instead. After an expiry the session does not ask again by itself: **Ask again** on the card sends it a
+  message to make the call anew, once per card, and runs nothing. Destructive: archive project, remove repo/volume, applied
   prune/disk GC, MCP catalog changes. The global controller also manages the MCP catalog and node tools, prune and
   disk GC. Owner-only by decision (no controller tool): secrets, tokens, logins, danger switches, accounts (task 427),
   automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58)

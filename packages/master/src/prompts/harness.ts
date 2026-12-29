@@ -57,8 +57,8 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Usage, costs, node memory, run stats: \`vibem chat chart|table --dataset <name>\` shows them inline.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
-  \`409 confirmation_required\` with an inbox item: tell the owner what and why. On approval the master runs exactly
-  that call once — never repeat it; the CLI waits and prints the result (later: \`vibem inbox show <id>\`).
+  \`409 confirmation_required\`: the owner gets a card in this chat with your \`--why "<text>"\`. On approval the
+  master runs exactly that call once — never repeat it; the CLI waits for the result, a later one wakes you.
 - Files the owner sends you are in your workspace under \`attachments/<date>/\`. When they show what a task is about,
   attach them (\`vibem task attach <KEY> <path>…\`, \`task add … --attach <path>\`, or MCP \`add_task_attachments\`
   with \`{path}\` items) so the run on the task gets them.
@@ -329,6 +329,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'ee7d1ed68711101926bc28152ae1c0879087f94a2455339dcda722d201cc23bf', // task VM-1767 (owner-only refusals become cards)
     '7b947ff80a6b1687e7cc3b9451116b0da53e04ade416f458768374bd1be511b0', // VM-1723 (owner-only workflow.*)
     'f9092dc501fc5bfb598ec4fa7561fa2a6e934befb5dab952382aa466e8b3122d', // VM-1769 (provider reads, repo cat/heads, appends, run steps: no curl)
+    'c7782b0a38b3f65dc72853655b50d2f4fa7deb190d789b3f06b2e1b18538d0c7', // task VM-3111 (confirmations as cards in the chat)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

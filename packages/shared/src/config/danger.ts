@@ -32,6 +32,8 @@ export const SECURITY_CONFIG_PATHS = [
   'notifications',
   /** Owner terminals' egress (task 513): `full` would give a controller's terminal-opening owner shells an open net. */
   'terminal.network',
+  /** How long a controller's call waits for the owner's approval (VM-3111): not the controller's to stretch. */
+  'inbox.confirmation_minutes',
 ] as const;
 
 /**

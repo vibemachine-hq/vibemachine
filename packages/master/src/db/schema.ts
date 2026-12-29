@@ -1341,8 +1341,16 @@ export const confirmations = sqliteTable(
     finished_at: text('finished_at'),
     /** The caller saw the outcome (its waiting CLI call, or context with the next owner message). */
     delivered_at: text('delivered_at'),
+    /** The session that made the call (task VM-3111): its chat shows the card and it is told the outcome. */
+    run_id: text('run_id'),
+    /** The owner had the session asked for an expired call again (once per card). */
+    asked_again_at: text('asked_again_at'),
   },
-  (t) => [index('confirmations_actor_idx').on(t.actor, t.fingerprint), index('confirmations_job_idx').on(t.job_id)],
+  (t) => [
+    index('confirmations_actor_idx').on(t.actor, t.fingerprint),
+    index('confirmations_job_idx').on(t.job_id),
+    index('confirmations_run_idx').on(t.run_id),
+  ],
 );
 
 /**

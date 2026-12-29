@@ -919,6 +919,11 @@ function build() {
        * with the owner (the controller takes none), `off` routes nothing.
        */
       owner_checks: z.enum(OWNER_CHECK_ROUTES),
+      /**
+       * Minutes a call of a controller or chat session waits for the owner's confirmation before it expires unexecuted
+       * (task VM-3111; its card stands in the session's chat). Other callers' requests wait 30 minutes. Owner-only.
+       */
+      confirmation_minutes: z.number().int().min(5).max(1440),
       /** Quiet hours pause the countdown. */
       pause_in_quiet_hours: z.boolean(),
       /**
@@ -1731,6 +1736,7 @@ export const DEFAULT_CONFIG: Config = {
     },
     assumption_cards: 'risky_only',
     owner_checks: 'controller_first',
+    confirmation_minutes: 120,
     pause_in_quiet_hours: false,
     stale: 'auto',
     stale_resolve_minutes: 60,

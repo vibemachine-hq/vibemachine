@@ -319,6 +319,8 @@ const GLOBAL_CONTROLLER_KEPT = [
   // The channels' destinations and credentials live on their integration rows since VM-1693: url, settings and auth
   // there are the owner's unless permissions open `integrations.edit` (api/integrations.ts).
   'notifications.ui_url',
+  // How long its own calls may wait for the owner's approval (VM-3111).
+  'inbox.confirmation_minutes',
 ] as const;
 
 export type Layers = { global: ConfigOverrides; project?: ConfigOverrides };

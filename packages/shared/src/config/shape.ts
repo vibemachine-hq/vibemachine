@@ -462,6 +462,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     },
     "assumption_cards": true,
     "owner_checks": true,
+    "confirmation_minutes": true,
     "pause_in_quiet_hours": true,
     "stale": true,
     "stale_resolve_minutes": true

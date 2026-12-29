@@ -222,7 +222,7 @@ import { ChatFiles } from './runs/chat-files.js';
 import { ChatProgress } from './runs/chat-progress.js';
 import { ChatData } from './runs/chat-data.js';
 import { ChatFollowUps } from './runs/chat-follow-ups.js';
-import { ChatRequests, sessionOpen } from './runs/chat-requests.js';
+import { ChatRequests, sessionOpen, type ChatRequestDeps } from './runs/chat-requests.js';
 import { ChatForms } from './runs/chat-forms.js';
 import { ChatLogins } from './runs/chat-logins.js';
 import { ChatOwnerActions } from './runs/chat-owner-actions.js';
@@ -4999,6 +4999,19 @@ export async function buildApp({
           repos: db.repos,
           inbox,
           now,
+          // A session's card stands in its chat (VM-3111): how long is the owner's setting, per project.
+          sessionTtlMs: (run) => {
+            try {
+              return (
+                resolveConfig({
+                  global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+                  project: (db.repos.projects.get(run.project_id)?.config_overrides ?? {}) as ConfigOverrides,
+                }).config.inbox.confirmation_minutes * 60_000
+              );
+            } catch {
+              return DEFAULT_CONFIG.inbox.confirmation_minutes * 60_000; // invalid config: the default
+            }
+          },
           // A SQL write's confirmation shows its dry run (task VM-461).
           preview: (op, raw) =>
             op === 'runDbSql' && typeof (raw.body as { statement?: unknown } | null)?.statement === 'string'
@@ -5058,6 +5071,7 @@ export async function buildApp({
             expiry = setInterval(() => {
               try {
                 confirmations.expireDue();
+                void confirmations.tellDue().catch((err: unknown) => app.log.warn({ err }, 'outcomes not sent'));
               } catch (err) {
                 app.log.warn({ err }, 'confirmation expiry sweep failed');
               }
@@ -5070,7 +5084,7 @@ export async function buildApp({
             off();
           });
         }
-        // Outcomes of approved calls reach a controller only as context of the owner's next message (VM-1035).
+        // An owner's message that comes before the outcome's own (VM-3111) carries it as context (VM-1035).
         runService?.setControllerNotes((actor, chat) => confirmations.takeNotes(actor, chat));
         // The 'Needs me' queue (VM-1752): open owner actions of every project, chat requests included.
         registerNeedsMeRoutes(api, { repos: db.repos }, () =>
@@ -6520,6 +6534,39 @@ export async function buildApp({
       if (db && runService) {
         const runs = runService;
         const global = globalController;
+        /** A message to a session, or to its chat's current one when it ended; wakes it. */
+        const deliverToSession: ChatRequestDeps['deliver'] = async (
+          run,
+          project,
+          text,
+          actor,
+          attachments = [],
+          link,
+        ) => {
+          // The request the message answers rides on its `run.input` event (VM-1150).
+          const opts = link ? { meta: { ...link } } : {};
+          // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
+          // them now (starting, asleep on a node that is away, no node) gets them once a session runs; the owner's
+          // get the 409 and send again.
+          const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
+          if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, held);
+          if (run.mode === 'controller') {
+            // Back to the chat that made the request (VM-2120); a chat closed meanwhile: the main chat.
+            return project.internal && global
+              ? global.say(text, actor, attachments, { ...held, chat: run.chat_id ?? null, orMain: true })
+              : runs.controllerSay(project, text, actor, attachments, held);
+          }
+          throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
+            reason: 'session_ended',
+          });
+        };
+        // The session that asked for a confirmation is told the outcome (VM-3111).
+        if (app.confirmations) {
+          app.confirmations.tell = async (run, text) => {
+            const project = db.repos.projects.get(run.project_id);
+            if (project) await deliverToSession(run, project, text, 'system');
+          };
+        }
         const chatRequests = new ChatRequests({
           repos: db.repos,
           // Progress cards (VM-1001): a job or run of the session's project, answered when it ends.
@@ -6569,24 +6616,7 @@ export async function buildApp({
               }
             : {}),
           log: (msg, data) => app.log.warn(data, msg),
-          deliver: async (run, project, text, actor, attachments = [], link) => {
-            // The request the message answers rides on its `run.input` event (VM-1150).
-            const opts = link ? { meta: { ...link } } : {};
-            // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
-            // them now (starting, asleep on a node that is away, no node) gets them once a session runs; the owner's
-            // get the 409 and send again.
-            const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
-            if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, held);
-            if (run.mode === 'controller') {
-              // Back to the chat that made the request (VM-2120); a chat closed meanwhile: the main chat.
-              return project.internal && global
-                ? global.say(text, actor, attachments, { ...held, chat: run.chat_id ?? null, orMain: true })
-                : runs.controllerSay(project, text, actor, attachments, held);
-            }
-            throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
-              reason: 'session_ended',
-            });
-          },
+          deliver: deliverToSession,
         });
         registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
         chatRequestsRef = chatRequests;

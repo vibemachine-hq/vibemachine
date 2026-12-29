@@ -7523,3 +7523,20 @@ triggers, so triggers on `transcript_index`, written after the rows in the same 
 after a failed update would index rows the map does not know, and removing such a transcript would leave its text in the
 search. The transcript index is mapped in place, not filled anew: it is the largest search table and FTS5 keeps its
 rowids through a VACUUM. With 180,000 entries of 3000 runs, removing one run's transcript went from about 110 to 10 ms.
+
+### 2026-12-29 — A session's confirmation is a card in its chat, and its outcome wakes the session (owner request, VM-3111)
+
+A root command the global controller asked for expired unseen: the 409 made an inbox item, and the bar at the top of the
+chat was scrolled away. The owner wants the request where they talk about it. It is not a chat request of a new kind:
+a second record would need its own state, and two places to answer could disagree. The card is a view of the inbox item
+(`GET /runs/:id/confirmations`) and Approve is the Inbox's own answer route, so rights, request hash and the single
+execution stay as they are. `execNode` stays refused as an `owner_action`.
+
+This replaces "approval never wakes or messages the session" (2026-12-07, VM-1035): an outcome no waiting CLI call took
+goes to the session as a message. An expiry is sent too, with the instruction not to ask again by itself, or a session
+nobody watches would ask, expire and be woken in a circle; **Ask again** is the owner's.
+
+A request in a chat waits 120 minutes instead of 30 (agent decision): long enough for a meeting or a meal, short enough
+that a root command is not approved against a machine that changed since. The setting `inbox.confirmation_minutes` is
+owner-only, also for the global controller. Requests of other callers keep 30 minutes. Outcomes from before the update
+are not told again: the migration links only open requests to their session.

@@ -6,7 +6,16 @@
 // owner's next message, once. Expired or changed requests are not executed and the card says why; a decline reaches
 // the controller's context with the reason; the replay header is worthless from outside.
 import { joinMaster, NodeAgent, nodeHello, type NodeExecInput, type NodeExecOutput } from '@vibem/node';
-import type { Confirmation, InboxItem, JobAccepted, NodeExecResult } from '@vibem/shared';
+import {
+  CALL_CONTEXT_HEADER,
+  encodeCallContext,
+  type Confirmation,
+  type ConfirmationCard,
+  type InboxItem,
+  type JobAccepted,
+  type NodeExecResult,
+  type Run,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -278,5 +287,184 @@ describe('confirmations execute on approval (task VM-1035)', () => {
       'x-vibem-confirm': id,
     });
     expect(forged.status).toBe(401);
+  });
+});
+
+// The same item as a card in the chat of the session that asked, and its outcome as a message to it (task VM-3111).
+describe('a confirmation in the chat of the session that asked (task VM-3111)', () => {
+  let session: Run;
+  let told: { run: string; text: string }[];
+
+  const newSession = (over: Partial<Run> = {}): Run => {
+    const internal =
+      mdb.repos.projects.resolve('internal') ??
+      mdb.repos.projects.create({ slug: 'internal', name: 'Internal', internal: true } as never);
+    return mdb.repos.runs.create({
+      project_id: internal.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      ...over,
+    } as never) as Run;
+  };
+  const tokenOf = (run: Run) =>
+    new TokenService({ repos: mdb.repos }).create({ scope: 'controller:global', name: `run ${run.id}` }).secret;
+  const cards = async (run = session) =>
+    (await api<{ items: ConfirmationCard[] }>('GET', `/runs/${run.id}/confirmations`)).body.items;
+  const askFor = async (command: string, why = 'the disk is full'): Promise<string> => {
+    const res = await api('POST', '/nodes/pi/exec', { command, as: 'host' }, ctl, {
+      [CALL_CONTEXT_HEADER]: encodeCallContext({ why })!,
+    });
+    expect(res.body.error).toMatchObject({ code: 'confirmation_required', details: { in_chat: true } });
+    return res.body.error!.details!.inbox_item_id as string;
+  };
+  const expire = (id: string) =>
+    mdb.sqlite
+      .prepare(`UPDATE confirmations SET request = json_set(request, '$.expires_at', ?) WHERE inbox_item_id = ?`)
+      .run(new Date(Date.now() - 1000).toISOString(), id);
+
+  beforeEach(() => {
+    session = newSession();
+    ctl = tokenOf(session);
+    told = [];
+    confirmations().tell = (run, text) => Promise.resolve(void told.push({ run: run.id, text }));
+    (confirmations() as unknown as { opts: { tellGraceMs: number } }).opts.tellGraceMs = 5;
+  });
+
+  it('shows the call at once; the owner approves, it runs once and the session is told the result', async () => {
+    const asked: NodeExecInput[] = [];
+    await connectNode('pi', (input, out) => {
+      asked.push(input);
+      out('stdout', ['freed 2 GB']);
+      return Promise.resolve(done({ exit_code: 3 }));
+    });
+    const long = `journalctl --vacuum-size=200M && ${'echo x; '.repeat(300)}true`;
+    const id = await askFor(long);
+    const [card] = await cards();
+    expect(card).toMatchObject({
+      id,
+      run_id: session.id,
+      state: 'pending',
+      item_status: 'open',
+      why: 'the disk is full',
+      exec: { command: long, node: 'pi', as: 'host' },
+      answer: null,
+    });
+    // A request in a chat waits inbox.confirmation_minutes (2 h), not 30 minutes.
+    expect(Math.round((Date.parse(card!.expires_at) - Date.now()) / 60_000)).toBe(120);
+    // The inbox shows the same item, with the same request hash.
+    expect(item(id).context).toContain(`- Request hash: \`${card!.hash}\``);
+
+    // Never the caller itself: not the item, not the card's list, not Ask again.
+    expect((await api('POST', `/inbox/${id}/answer`, { option: 'approve' }, ctl)).status).toBe(403);
+    expect((await api('GET', `/runs/${session.id}/confirmations`, undefined, ctl)).status).toBe(403);
+    expect((await api('POST', `/confirmations/${id}/ask-again`, undefined, ctl)).status).toBe(403);
+    expect(asked).toHaveLength(0);
+
+    expect((await api('POST', `/inbox/${id}/answer`, { option: 'approve' })).status).toBe(200);
+    await until(() => told.length > 0);
+    expect((await api('POST', `/inbox/${id}/answer`, { option: 'approve' })).status).toBe(409);
+    expect(asked).toHaveLength(1);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ run: session.id });
+    expect(told[0]!.text).toMatch(/approved and executed.*exit 3[\s\S]*freed 2 GB[\s\S]*do not repeat/);
+    expect((await cards())[0]).toMatchObject({
+      state: 'done',
+      answer: { option: 'approve' },
+      result: { job_status: 'failed', exit_code: 3, body: null },
+    });
+    // Told: not again with the owner's next message, nor by the sweep.
+    expect(confirmations().takeNotes('controller:global')).toBeNull();
+    await confirmations().tellDue();
+    expect(told).toHaveLength(1);
+  });
+
+  it('an outcome its waiting call took is not sent again; one whose caller hung up is', async () => {
+    await connectNode('pi', () => Promise.resolve(done()));
+    const waited = await askFor('uptime');
+    const blocked = view(waited, ctl, 10);
+    await new Promise((r) => setTimeout(r, 50));
+    await api('POST', `/inbox/${waited}/answer`, { option: 'reject', text: 'later' });
+    expect(await blocked).toMatchObject({ state: 'rejected' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(told).toHaveLength(0);
+
+    const killed = await askFor('df -h');
+    const abort = new AbortController();
+    const call = fetch(`http://127.0.0.1:${port}/api/v1/confirmations/${killed}?wait=10`, {
+      headers: { authorization: `Bearer ${ctl}` },
+      signal: abort.signal,
+    }).catch(() => null);
+    await new Promise((r) => setTimeout(r, 50));
+    abort.abort();
+    await call;
+    await new Promise((r) => setTimeout(r, 50));
+    await api('POST', `/inbox/${killed}/answer`, { option: 'reject', text: 'not now' });
+    await until(() => told.length > 0);
+    expect(told[0]!.text).toMatch(/not executed \(rejected\).*not now[\s\S]*Do not make this call again/);
+  });
+
+  it('an expired card tells the session; Ask again asks it once and runs nothing', async () => {
+    const asked: NodeExecInput[] = [];
+    await connectNode('pi', (input) => {
+      asked.push(input);
+      return Promise.resolve(done());
+    });
+    const id = await askFor('apt-get upgrade -y');
+    const early = await api('POST', `/confirmations/${id}/ask-again`);
+    expect([early.status, early.body.error?.details?.reason]).toEqual([409, 'not_expired']);
+    expire(id);
+    confirmations().expireDue();
+    await until(() => told.length > 0);
+    expect(told[0]!.text).toMatch(/expired[\s\S]*Do not ask again on your own/);
+    expect((await cards())[0]).toMatchObject({ state: 'expired', item_status: 'resolved', asked_again_at: null });
+    // The answer comes too late in either place.
+    expect((await api('POST', `/inbox/${id}/answer`, { option: 'approve' })).status).toBe(409);
+
+    const again = await api<ConfirmationCard>('POST', `/confirmations/${id}/ask-again`);
+    expect(again.status).toBe(200);
+    expect(again.body.asked_again_at).not.toBeNull();
+    expect(told[1]!.text).toContain('vibem node exec pi --as host -- apt-get upgrade -y');
+    expect(told[1]!.text).toContain('the disk is full');
+    expect((await api('POST', `/confirmations/${id}/ask-again`)).status).toBe(409);
+    expect(told).toHaveLength(2);
+    expect(asked).toHaveLength(0);
+    // The session's new call is a new card.
+    expect(await askFor('apt-get upgrade -y')).not.toBe(id);
+    expect((await cards()).map((c) => c.state)).toEqual(['expired', 'pending']);
+  });
+
+  it('an open call of an ended session is listed in the next one and moves there when it asks again', async () => {
+    await connectNode('pi', () => Promise.resolve(done()));
+    const id = await askFor('reboot');
+    mdb.repos.runs.update(session.id, { status: 'succeeded' } as never);
+    const next = newSession();
+    expect((await cards(next)).map((c) => [c.id, c.run_id])).toEqual([[id, session.id]]);
+    // Another chat of the global controller does not show it.
+    const chat = mdb.repos.controllerChats.create({ project_id: next.project_id, title: 'other', created_by: 'owner' } as never);
+    expect(await cards(newSession({ chat_id: chat.id } as never))).toEqual([]);
+    ctl = tokenOf(next);
+    expect(await askFor('reboot')).toBe(id);
+    expect((await cards(next)).map((c) => c.run_id)).toEqual([next.id]);
+    expect(await cards(session)).toEqual([]);
+  });
+
+  it('a session that cannot take the outcome gets it later; the setting decides how long a card waits', async () => {
+    await connectNode('pi', () => Promise.resolve(done()));
+    expect((await api('PATCH', '/config', { inbox: { confirmation_minutes: 10 } })).status).toBe(200);
+    const id = await askFor('reboot');
+    const [card] = await cards();
+    expect(Math.round((Date.parse(card!.expires_at) - Date.now()) / 60_000)).toBe(10);
+    let tries = 0;
+    const tell = confirmations().tell!;
+    confirmations().tell = () => Promise.reject(new Error(`node away ${++tries}`));
+    await api('POST', `/inbox/${id}/answer`, { option: 'reject' });
+    await until(() => tries === 1);
+    confirmations().tell = tell;
+    await new Promise((r) => setTimeout(r, 20));
+    await confirmations().tellDue();
+    expect(told).toHaveLength(1);
   });
 });

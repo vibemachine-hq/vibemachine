@@ -2038,6 +2038,18 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       subgroup: 'inbox',
     },
+    'inbox.confirmation_minutes': {
+      scope: 'project',
+      label: 'Confirmations expire after',
+      description:
+        'How long a call of a controller or chat session waits for your approval (e.g. a command as root on a node). ' +
+        'After that it is not executed: its card in the chat says so and offers Ask again. A shorter time means you ' +
+        'never approve something the session asked for long ago.',
+      control: minutes,
+      risk: 'careful',
+      effect: 'immediate',
+      subgroup: 'inbox',
+    },
     'inbox.stale': {
       scope: 'project',
       label: 'Stale items',

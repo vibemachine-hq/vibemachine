@@ -113,6 +113,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   answerChatRequest: 'runs.chat_requests',
   retryChatRequest: 'runs.chat_requests',
   startChatRequestLogin: 'runs.chat_requests',
+  askConfirmationAgain: 'runs.chat_requests',
+  getRunConfirmations: 'runs.chat_requests',
   getProjectControllerPending: 'runs.chat_requests',
   // Activity
   search: 'activity.search',

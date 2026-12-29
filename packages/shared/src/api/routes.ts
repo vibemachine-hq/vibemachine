@@ -71,7 +71,7 @@ import {
   FollowUpListQuery,
 } from '../schemas/chat-request.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
-import { Confirmation, ConfirmationQuery } from '../schemas/confirmation.js';
+import { Confirmation, ConfirmationCard, ConfirmationQuery } from '../schemas/confirmation.js';
 import {
   PROJECT_ARCHIVE_MAX_BYTES,
   ProjectArchive,
@@ -2192,6 +2192,17 @@ const coreRoutes = defineRoutes({
     query: ConfirmationQuery,
     response: Confirmation,
   },
+  askConfirmationAgain: {
+    method: 'POST',
+    path: '/confirmations/:id/ask-again',
+    summary:
+      'Ask the session whose call expired unanswered to make it again (once per card): the session gets a message, ' +
+      'nothing runs. 409 not_expired, asked_again, session_ended',
+    tags: ['inbox'],
+    scopes: [O],
+    params: IdParams,
+    response: ConfirmationCard,
+  },
   getInboxSecret: {
     method: 'GET',
     path: '/inbox/:id/secret',
@@ -3342,6 +3353,17 @@ const coreRoutes = defineRoutes({
     params: IdParams,
     query: ChatRequestListQuery,
     response: z.object({ items: z.array(ChatRequest) }),
+  },
+  getRunConfirmations: {
+    method: 'GET',
+    path: '/runs/:id/confirmations',
+    summary:
+      "The calls of a session that needed the owner's confirmation, as the cards of its chat, oldest first: the call, " +
+      "its state and result. A controller session's list also has the open ones of its chat's ended sessions",
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
+    response: z.object({ items: z.array(ConfirmationCard) }),
   },
   getRunFollowUps: {
     method: 'GET',

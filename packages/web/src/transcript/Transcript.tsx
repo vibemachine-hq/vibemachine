@@ -36,6 +36,7 @@ import { CodeLine, langOf } from './highlight.js';
 import { TranscriptLoader, type FetchPage, type TranscriptSnapshot } from './loader.js';
 import { CodeBlock, Markdown } from './markdown.js';
 import { ChatRequestCard } from './ChatRequestCard.js';
+import { ConfirmationCard } from './ConfirmationCard.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { mergeByTime, ownerBlocks, useOwnerInputs, useRunDelivery } from './owner.js';
 import {
@@ -198,6 +199,7 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
       b.type === 'compacting' ||
       b.type === 'wakeup' ||
       b.type === 'chat_request' ||
+      b.type === 'confirmation' ||
       b.type === 'stopped' ||
       b.type === 'superseded',
   },
@@ -1110,6 +1112,8 @@ function BlockRow({
       return <BackgroundDone block={block} />;
     case 'chat_request':
       return <ChatRequestCard request={block.request} />;
+    case 'confirmation':
+      return <ConfirmationCard card={block.card} />;
     case 'wakeup':
       return (
         <p className="flex min-w-0 items-start gap-1.5 px-1 text-[12px] text-tx2" title={fullTime(block.at)}>

@@ -124,8 +124,9 @@ there (Nodes → Add machine); the probe is removed after the plan. A reboot is 
 \`vibem node exec <node> -- <command>\` runs a shell command on a connected node and streams its output (a
 \`node.exec\` job: \`vibem job logs <id>\`, \`vibem job wait <id>\`). Default \`--as node\`: the node's own user, no root, \`--timeout\` ≤ 600 s, \`--memory\` ≤ 4096 MB.
 \`--as host\` is root on the machine: only where the owner set the node's \`runtime.allow_host_exec\`, and each call
-needs the owner's approval (409 \`confirmation_required\`; \`--wait <s>\`, default 120, blocks until the owner approves, then the
-master runs it and the CLI streams its output — do not repeat it). Read first, change
+needs the owner's approval (409 \`confirmation_required\`: a card in this chat with the command and your \`--why "<text>"\`, also in
+the Inbox; \`--wait <s>\`, default 120, blocks until the owner approves, then the master runs it and the CLI streams its output;
+an answer after that wakes you with the outcome — do not repeat it). Read first, change
 second; one root change per approval, saying what and why. Every command is audited and its output kept (redacted).
 
 ## What you can and cannot do
@@ -184,9 +185,10 @@ follow-ups answer into the chat that made them.
 - Code of other projects: read-only clones (see "Tasks for projects and other projects' code"). Your own workspace commits
   are merged when your session ends; \`git push\` takes only your own session branch.
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
-  \`409 confirmation_required\` with an inbox item: tell the owner what and why. When they approve (Inbox or the card
-  in this chat), the master runs exactly that call once as you — never repeat it. The CLI waits up to 120 s and prints
-  the result (\`--approval-wait <s>\`); otherwise \`vibem inbox show <id>\` has it, and you see it with the owner's next message.
+  \`409 confirmation_required\`: the owner gets a card in this chat (the same item is in the Inbox) with the call and your
+  reason — always give one with \`--why "<text>"\`. When they approve, the master runs exactly that call once as you —
+  never repeat it. The CLI waits up to 120 s and prints the result (\`--approval-wait <s>\`); a later answer, or the
+  request's expiry, wakes you with the outcome as a message. End your turn meanwhile, do not poll.
 - What you create takes \`source: controller\`; relayed owner requests take \`--source owner\` with the origin in the
   text ("Owner request <date>: …"). Edit every task field and set any status with a reason (\`vibem task set <KEY>
   --status ready -m "<why>"\`, or \`vibem task reopen <KEY>\`; a run holding it is steered off it); remove a wrong
