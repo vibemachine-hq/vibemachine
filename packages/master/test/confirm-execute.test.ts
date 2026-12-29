@@ -5,6 +5,7 @@
 // waiting `GET /confirmations/:id?wait=` returns the result; otherwise the controller sees it as context with the
 // owner's next message, once. Expired or changed requests are not executed and the card says why; a decline reaches
 // the controller's context with the reason; the replay header is worthless from outside.
+import { execFileSync } from 'node:child_process';
 import { joinMaster, NodeAgent, nodeHello, type NodeExecInput, type NodeExecOutput } from '@vibem/node';
 import {
   CALL_CONTEXT_HEADER,
@@ -313,8 +314,8 @@ describe('a confirmation in the chat of the session that asked (task VM-3111)', 
     new TokenService({ repos: mdb.repos }).create({ scope: 'controller:global', name: `run ${run.id}` }).secret;
   const cards = async (run = session) =>
     (await api<{ items: ConfirmationCard[] }>('GET', `/runs/${run.id}/confirmations`)).body.items;
-  const askFor = async (command: string, why = 'the disk is full'): Promise<string> => {
-    const res = await api('POST', '/nodes/pi/exec', { command, as: 'host' }, ctl, {
+  const askFor = async (command: string, why = 'the disk is full', options: object = {}): Promise<string> => {
+    const res = await api('POST', '/nodes/pi/exec', { command, as: 'host', ...options }, ctl, {
       [CALL_CONTEXT_HEADER]: encodeCallContext({ why })!,
     });
     expect(res.body.error).toMatchObject({ code: 'confirmation_required', details: { in_chat: true } });
@@ -426,7 +427,7 @@ describe('a confirmation in the chat of the session that asked (task VM-3111)', 
     const again = await api<ConfirmationCard>('POST', `/confirmations/${id}/ask-again`);
     expect(again.status).toBe(200);
     expect(again.body.asked_again_at).not.toBeNull();
-    expect(told[1]!.text).toContain('vibem node exec pi --as host -- apt-get upgrade -y');
+    expect(told[1]!.text).toContain("vibem node exec pi --as host -- 'apt-get upgrade -y'");
     expect(told[1]!.text).toContain('the disk is full');
     expect((await api('POST', `/confirmations/${id}/ask-again`)).status).toBe(409);
     expect(told).toHaveLength(2);
@@ -434,6 +435,45 @@ describe('a confirmation in the chat of the session that asked (task VM-3111)', 
     // The session's new call is a new card.
     expect(await askFor('apt-get upgrade -y')).not.toBe(id);
     expect((await cards()).map((c) => c.state)).toEqual(['expired', 'pending']);
+  });
+
+  it('Ask again gives the call in a form that repeats exactly it, or says that it is cut (task VM-3112)', async () => {
+    await connectNode('pi', () => Promise.resolve(done()));
+    const askedAgain = async (command: string, options: object = {}): Promise<string> => {
+      const id = await askFor(command, 'why '.repeat(400), options);
+      expire(id);
+      expect((await api('POST', `/confirmations/${id}/ask-again`)).status).toBe(200);
+      const { text } = told.findLast((t) => t.text.includes('asks you to make this call again'))!;
+      // What a message to a running session may hold (`run.steer`).
+      expect(text.length).toBeLessThanOrEqual(8000);
+      return text;
+    };
+    // What a shell makes of the line in the message: the arguments `vibem` gets, and nothing else runs.
+    const argv = (text: string): string[] => {
+      const line = /^(`{3,})sh\n([\s\S]*?)\n\1$/m.exec(text)![2]!;
+      const out = execFileSync('sh', ['-c', `vibem() { printf '%s\\0' "$@"; }\n${line}`], { encoding: 'utf8' });
+      return out.split('\0').slice(0, -1);
+    };
+    for (const command of [
+      `cd /var/log && rm -f old.log; echo "$HOME" | tail -1`,
+      "printf '%s\\n' 'it'\\''s' `id -u` $(id)\ncat <<'EOF' > /tmp/x\n```\nEOF\n",
+      `echo ${'x'.repeat(5000)}`,
+    ]) {
+      expect(argv(await askedAgain(command))).toEqual(['node', 'exec', 'pi', '--as', 'host', '--', command]);
+    }
+    const options = { timeout_s: 300, memory_mb: 1024, cwd: "/srv/it's here" };
+    expect(argv(await askedAgain('make && make install', options))).toEqual(
+      ['node', 'exec', 'pi', '--as', 'host', '--timeout', '300', '--memory', '1024', '--cwd', options.cwd].concat(
+        '--',
+        'make && make install',
+      ),
+    );
+    // Too long for a message, also when only the quoting makes it so.
+    for (const command of [`echo ${'x'.repeat(20_000)}`, `echo ${"'".repeat(3000)}`]) {
+      const text = await askedAgain(command);
+      expect(text).toContain('only the start of the call');
+      expect(text).not.toMatch(/^`{3,}sh$/m);
+    }
   });
 
   it('an open call of an ended session is listed in the next one and moves there when it asks again', async () => {

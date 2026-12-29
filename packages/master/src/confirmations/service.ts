@@ -33,6 +33,8 @@ import {
   CONFIRMATION_TTL_MS,
   isDestructive,
   isNegativeOption,
+  NODE_EXEC_DEFAULT_S,
+  NODE_EXEC_MEMORY_DEFAULT_MB,
   ROLE_LABELS,
   type ApiToken,
   type Confirmation,
@@ -67,6 +69,9 @@ const TELL_GRACE_MS = 3000;
 /** How long an outcome that could not be sent (the node away) is tried again. */
 const TELL_RETRY_MS = 24 * 60 * 60 * 1000;
 const SESSION_MODES: ReadonlySet<string> = new Set(['controller', 'chat']);
+/** Longest call an Ask again message repeats; a message to a running session holds 8000 characters (`run.steer`). */
+const CALL_TEXT_MAX = 6500;
+const CALL_TEXT_CUT = 1000;
 const RESULT_MARK = '\n\n---\n**Result**';
 const FINAL_JOB = new Set(['succeeded', 'failed', 'cancelled']);
 
@@ -1079,13 +1084,49 @@ const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0,
 const whyOf = (row: ConfirmationRow): string | null =>
   decodeCallContext(row.request?.call_context).why?.trim().slice(0, 2000) || null;
 
-/** The call in words the session can make it from again. */
+/** One word of a POSIX shell line, whatever it contains. */
+const shellWord = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
+const plainWord = (text: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(text) ? text : shellWord(text));
+
+/** A fenced block no line of `text` can close. */
+function fenced(text: string, lang: string): string {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = '`'.repeat(longest + 1);
+  return `${fence}${lang}\n${text}\n${fence}`;
+}
+
+/**
+ * The call in a form the session can repeat exactly (VM-3112): a node command as the `vibem` line with the command as
+ * one quoted argument, so that no part of it runs in the session's own shell; another call as its request. A call too
+ * long for a message is shown cut and says so.
+ */
 function callText(row: ConfirmationRow, card: Pick<ConfirmationCard, 'exec' | 'why'>): string {
   const why = card.why ? `\nWhy, as you said: ${cut(card.why, 500)}` : '';
-  if (card.exec)
-    return `vibem node exec ${card.exec.node} --as ${card.exec.as} -- ${cut(card.exec.command, 4000)}${why}`;
-  const body = isEmpty(row.request?.body) ? '' : ` ${shown(row.request?.body)}`;
-  return `${row.request?.method ?? ''} ${row.request?.url ?? row.operation_id}${body}${why}`;
+  const body = row.request?.body;
+  const text = card.exec
+    ? execLine(card.exec, body)
+    : `${row.request?.method ?? ''} ${row.request?.url ?? row.operation_id}` +
+      (isEmpty(body) ? '' : `\n${JSON.stringify(body, null, 2)}`);
+  if (text.length <= CALL_TEXT_MAX) return `\n${fenced(text, card.exec ? 'sh' : 'text')}${why}`;
+  return (
+    `\n${fenced(cut(text, CALL_TEXT_CUT), 'text')}\n` +
+    `This is only the start of the call (${text.length} characters, too long for this message): do not run it as ` +
+    `shown. Take the whole call from where you made it; if you no longer have it, say so.${why}`
+  );
+}
+
+/** The CLI line of a node command, with the options that differ from their defaults. */
+function execLine(exec: NonNullable<ConfirmationCard['exec']>, body: unknown): string {
+  const b = (body ?? {}) as { timeout_s?: unknown; memory_mb?: unknown; cwd?: unknown };
+  const options = [
+    `--as ${exec.as}`,
+    ...(typeof b.timeout_s === 'number' && b.timeout_s !== NODE_EXEC_DEFAULT_S ? [`--timeout ${b.timeout_s}`] : []),
+    ...(typeof b.memory_mb === 'number' && b.memory_mb !== NODE_EXEC_MEMORY_DEFAULT_MB
+      ? [`--memory ${b.memory_mb}`]
+      : []),
+    ...(typeof b.cwd === 'string' ? [`--cwd ${plainWord(b.cwd)}`] : []),
+  ];
+  return `vibem node exec ${plainWord(exec.node)} ${options.join(' ')} -- ${shellWord(exec.command)}`;
 }
 
 /** A node exec's command and where it runs, for the card. */

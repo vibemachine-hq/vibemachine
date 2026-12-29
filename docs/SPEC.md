@@ -3821,7 +3821,9 @@ event's `data.placement`.
   call took goes to the session as a message (a controller's to its chat's current session; the main chat when that
   chat is closed, VM-2362), tried again for 24 h while its node is away; an owner's message that comes first carries it
   as context instead. After an expiry the session does not ask again by itself: **Ask again** on the card sends it a
-  message to make the call anew, once per card, and runs nothing. Destructive: archive project, remove repo/volume, applied
+  message to make the call anew, once per card, and runs nothing. The message repeats the call exactly: a node command as
+  the `vibem node exec` line with its options and the command as one quoted argument, another call as its request; one
+  too long for a message is shown cut and marked as not to be run (VM-3112). Destructive: archive project, remove repo/volume, applied
   prune/disk GC, MCP catalog changes. The global controller also manages the MCP catalog and node tools, prune and
   disk GC. Owner-only by decision (no controller tool): secrets, tokens, logins, danger switches, accounts (task 427),
   automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58)
