@@ -85,16 +85,18 @@ test(
       await expect(card.getByLabel('Capabilities')).toContainText('repos.read');
       await shot(page, info, 'integrations-card-tested');
 
-      // Used for (VM-1757): the card sets the global repo host and clears it again.
+      // Used for (VM-1757): the card sets a global role and clears it again. New projects cannot get their repos on
+      // this provider, so that switch is not offered (VM-3101).
       const usedFor = card.getByRole('group', { name: `${name} used for` });
-      const repoHost = usedFor.getByRole('switch', { name: 'Use for repos of new projects' });
-      await repoHost.click();
-      await expect(repoHost).toBeChecked();
-      await expect(repoHost).toBeEnabled();
+      const notify = usedFor.getByRole('switch', { name: 'Use for notifications' });
+      await expect(usedFor.getByRole('switch', { name: 'Use for repos of new projects' })).toHaveCount(0);
+      await notify.click();
+      await expect(notify).toBeChecked();
+      await expect(notify).toBeEnabled();
       await shot(page, info, 'integrations-card-used-for');
-      await repoHost.click();
-      await expect(repoHost).not.toBeChecked();
-      await expect(repoHost).toBeEnabled();
+      await notify.click();
+      await expect(notify).not.toBeChecked();
+      await expect(notify).toBeEnabled();
 
       // Edit: rename keeps the card; disable shows it disabled.
       await card.getByRole('button', { name: `Edit ${name}` }).click();

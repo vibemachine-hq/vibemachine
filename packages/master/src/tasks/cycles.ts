@@ -60,7 +60,7 @@ export function fillingCycle(repos: CycleRepos, projectId: string): Cycle | null
 
 /** Tasks of cycle `seq` that hold a slot. */
 function members(repos: CycleRepos, projectId: string, seq: number): Task[] {
-  return repos.tasks.list(projectId).filter((t) => t.cycle_seq === seq);
+  return repos.tasks.ofCycle(projectId, seq);
 }
 
 /**
@@ -133,15 +133,16 @@ export function testPassEnded(repos: CycleRepos, projectId: string): Cycle | nul
 
 function view(repos: CycleRepos, cycle: Cycle | undefined): CycleView | null {
   if (!cycle) return null;
-  const tasks = members(repos, cycle.project_id, cycle.seq);
-  const count = (...s: string[]) => tasks.filter((t) => s.includes(t.status)).length;
+  // Counted in the database: the scheduler asks on every pass and status (VM-3081).
+  const counts = repos.tasks.cycleCounts(cycle.project_id, cycle.seq);
+  const count = (...s: string[]) => counts.reduce((sum, c) => (s.includes(c.status) ? sum + c.n : sum), 0);
   return {
     ...cycle,
     tasks: {
       in_progress: count('in_progress'),
       review: count('review'),
       verified: count('verified', 'done'),
-      total: tasks.filter((t) => HOLDS.has(t.status)).length,
+      total: count(...HOLDS),
     },
   };
 }

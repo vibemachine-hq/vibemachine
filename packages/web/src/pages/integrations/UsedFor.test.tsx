@@ -3,7 +3,7 @@ import type { ConfigDocument } from '@vibem/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { heldBy, holds, nextRoleValue, rolePatch, rolesFor, UsedFor } from './UsedFor.js';
+import { heldBy, holds, nextRoleValue, offeredRoles, rolePatch, rolesFor, UsedFor } from './UsedFor.js';
 
 const doc = (roles: Record<string, unknown>): ConfigDocument => ({
   layer: 'global',
@@ -13,7 +13,11 @@ const doc = (roles: Record<string, unknown>): ConfigDocument => ({
   updated_at: null,
   effective: { integrations: { roles } },
 });
-const card = (entry: { name: string; kinds: string[]; enabled: boolean }, roles: Record<string, unknown>) =>
+type From = { table: string; key: string } | null;
+const card = (
+  entry: { name: string; kinds: string[]; enabled: boolean; migrated_from?: From },
+  roles: Record<string, unknown>,
+) =>
   renderToString(
     <QueryClientProvider client={new QueryClient()}>
       <UsedFor entry={entry as never} config={doc(roles)} />
@@ -28,6 +32,15 @@ describe('UsedFor (VM-1757)', () => {
     expect(rolesFor(['deploy'])).toEqual(['deploy']);
     expect(rolesFor(['ai'])).toEqual([]);
     expect(rolesFor(['secrets', 'mcp'])).toEqual([]);
+  });
+
+  it('offers the repo host only where new projects can get their repos (VM-3101)', () => {
+    const git = (migrated_from: From) => offeredRoles({ kinds: ['git', 'tracker'], migrated_from } as never);
+    expect(git({ table: 'git_providers', key: 'lab' })).toEqual(['repo_host', 'issue_sources']);
+    expect(git({ table: 'builtin', key: 'builtin' })).toEqual(['repo_host', 'issue_sources']);
+    expect(git(null)).toEqual(['issue_sources']);
+    // A Forgejo that only hosts repos has no switch at all.
+    expect(card({ name: 'forgejo', kinds: ['git'], enabled: true, migrated_from: null }, {})).toBe('');
   });
 
   it('a single role takes the name or is unset; a list role adds or drops it', () => {
@@ -50,7 +63,12 @@ describe('UsedFor (VM-1757)', () => {
 
   it('renders a switch per role, on where the global role names it', () => {
     const html = card(
-      { name: 'gitea-lab', kinds: ['git', 'registry'], enabled: true },
+      {
+        name: 'gitea-lab',
+        kinds: ['git', 'registry'],
+        enabled: true,
+        migrated_from: { table: 'git_providers', key: 'gitea-lab' },
+      },
       { repo_host: 'gitea-lab', registry: 'builtin' },
     );
     expect(html).toContain('Default of every project');

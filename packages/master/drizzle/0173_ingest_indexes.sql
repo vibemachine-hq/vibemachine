@@ -1,0 +1,1 @@
+CREATE INDEX `runs_account_window_idx` ON `runs` (`account_id`,`model`,`created_at`,`context_window`);

@@ -7,7 +7,7 @@ import type {
   InboxType,
   Urgency,
 } from '@vibem/shared';
-import { and, asc, desc, eq, gt, isNull, like, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, like, lte, sql } from 'drizzle-orm';
 import { inboxItems, inboxSecrets } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -57,6 +57,8 @@ export interface InboxListFilter {
   group_key?: string;
   /** Run requests of one cause (task VM-888). */
   cause?: ControllerRequestCause;
+  /** Items linked to this task (VM-3081). */
+  task_id?: string;
 }
 
 export function inboxRepository({ db, newId, now }: RepoContext) {
@@ -186,6 +188,9 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
                 : undefined,
             filter.status ? eq(inboxItems.status, filter.status) : undefined,
             filter.type ? eq(inboxItems.type, filter.type) : undefined,
+            filter.task_id
+              ? sql`exists (select 1 from json_each(${inboxItems.task_ids}) where json_each.value = ${filter.task_id})`
+              : undefined,
             filter.urgency ? eq(inboxItems.urgency, filter.urgency) : undefined,
             filter.created_by ? eq(inboxItems.created_by, filter.created_by) : undefined,
             filter.group_key ? eq(inboxItems.group_key, filter.group_key) : undefined,

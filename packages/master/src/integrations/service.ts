@@ -74,7 +74,7 @@ import { registryRowProblem } from '../registry/of-row.js';
 import { NOTIFY_SETTING_CHANNELS, type NotifySettingChannel } from './notify-channels-migration.js';
 import { looksSecret } from '../mcp/service.js';
 import { eventSettingProblems } from './git-poll.js';
-import { LEGACY_CREATE_PROVIDERS, type LegacyBridge } from './legacy-bridge.js';
+import { hostsNewProjects, LEGACY_CREATE_PROVIDERS, type LegacyBridge } from './legacy-bridge.js';
 import {
   ExternalSecrets,
   secretInputName,
@@ -1344,6 +1344,14 @@ export class IntegrationService {
       const slug = this.deps.repos.projects.get(projectId)?.slug ?? projectId;
       return { reason: 'not_allowed', message: `${row.name} is not allowed for project ${slug}`, row };
     }
+    // The global repo host is where new projects get their repos (VM-3101); a project's own role only names who answers.
+    if (role === 'repo_host' && !projectId && !hostsNewProjects(row)) {
+      return {
+        reason: 'not_allowed',
+        message: `${row.name} (${row.provider}) cannot host the repos of new projects yet; the built-in git server, Gitea, GitHub and GitLab can`,
+        row,
+      };
+    }
     // Refused here rather than at the first image (VM-2393).
     const problem = role === 'registry' ? registryRowProblem(row) : null;
     return problem ? { reason: 'incomplete', message: `${row.name} ${problem}`, row } : null;
@@ -1352,7 +1360,7 @@ export class IntegrationService {
   /**
    * Checks role values a config patch adds (names already in the layer before are let through, like other references):
    * 400 `unknown_reference`, `wrong_kind`, `incomplete` (a registry without an address, namespace or login) or
-   * `not_allowed` (disabled, or not allowed for the project). The global layer
+   * `not_allowed` (disabled, not allowed for the project, or a global repo host new projects cannot use, VM-3101). The global layer
    * is the default of every project, so only a project layer checks allowed projects.
    */
   checkRoles(before: JsonObject | null | undefined, next: JsonObject, projectId?: string): void {

@@ -54,6 +54,7 @@ import {
   DEFAULT_DUPLICATE_SETTINGS,
   findDuplicates,
   findRedTestDuplicates,
+  RECENT_DONE_HOURS,
   RED_TEST_TYPES,
   redTestLines,
   repeatedCreate,
@@ -62,6 +63,7 @@ import {
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
+import { OPEN_TASK_STATUSES } from '../db/repositories/tasks.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { checkRunProfile, strictPinMet } from './run-profile.js';
 import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nodes/devices.js';
@@ -526,6 +528,8 @@ export class TaskService {
       lane?: string | null;
       /** Without a task, say why (`reason`, VM-505): `tasks/next`, the lane view. Costs a pass over the project's tasks. */
       explain?: boolean;
+      /** false: leave `answers` empty, the caller only asks for the task (mode choice, VM-3081). */
+      answers?: boolean;
       /**
        * Only tasks that require devices or GPUs (VM-502): the scheduler starts a run with such a task, since a run gets
        * hardware only for the tasks it was started for.
@@ -597,6 +601,7 @@ export class TaskService {
       runId?: string;
       lane?: string | null;
       explain?: boolean;
+      answers?: boolean;
       count?: boolean;
       hardware?: boolean;
       profile?: ProfileWanted;
@@ -947,9 +952,7 @@ export class TaskService {
         const more = blockers.length > shown ? `; ${blockers.length - shown} more` : '';
         reason = `no actionable ${mode} task${where}${focused}: ${blockers.slice(0, shown).join('; ')}${more}`;
       } else {
-        const all = repos.tasks
-          .list(projectId)
-          .filter((t) => inScope(t.id) && !['done', 'cancelled'].includes(t.status));
+        const all = repos.tasks.list(projectId, { status: OPEN_TASK_STATUSES }).filter((t) => inScope(t.id));
         const own = all.filter((t) => routed(t));
         const counts = new Map<string, number>();
         for (const t of own) counts.set(t.status, (counts.get(t.status) ?? 0) + 1);
@@ -975,9 +978,10 @@ export class TaskService {
     }
     // The session holds what it was given until it ends (verified, rejected or left in review for the next session).
     if (task && testClaims && run) this.claimForRun(run.id, task.id);
-    const answers = task
-      ? repos.inbox.list({ project_id: projectId, status: 'answered' }).filter((i) => i.task_ids.includes(task.id))
-      : [];
+    const answers =
+      task && context.answers !== false
+        ? repos.inbox.list({ project_id: projectId, status: 'answered', task_id: task.id })
+        : [];
     return { task, answers };
   }
 
@@ -1070,16 +1074,15 @@ export class TaskService {
   private parallelGuard(projectId: string, runId: string | null): (t: Task) => string | null {
     const repos = this.repos;
     const held = new Set<string>();
-    for (const r of repos.runs.list({ project_id: projectId })) {
-      if (r.id === runId || r.ended_at || !(ACTIVE_RUN as readonly string[]).includes(r.status)) continue;
+    for (const r of repos.runs.list({ project_id: projectId, status: ACTIVE_RUN })) {
+      if (r.id === runId || r.ended_at) continue;
       for (const id of claimIds(r)) held.add(id);
     }
     const dispatched = dispatchedFor(repos, projectId, runId ?? undefined);
     if (runId === null) {
-      for (const r of repos.runs.list({ project_id: projectId })) {
-        if ((r.status !== 'queued' && r.status !== 'starting') || r.mode !== 'dev') continue;
+      for (const r of repos.runs.list({ project_id: projectId, mode: 'dev', status: ['queued', 'starting'] })) {
         if (r.lane_id !== null || claimIds(r).length > 0) continue;
-        const id = this.next(projectId, 'dev', { runId: r.id }).task?.id;
+        const id = this.next(projectId, 'dev', { runId: r.id, answers: false }).task?.id;
         if (id) dispatched.add(id);
       }
     }
@@ -1249,17 +1252,21 @@ export class TaskService {
   private duplicateGate(projectId: string, input: ParsedCreate, who: TaskActor): Task | undefined {
     const settings = this.duplicateSettings(projectId);
     if (!settings.enabled) return undefined;
-    // Before the list: reading every task of the project is most of a create's cost (VM-2940).
+    // Before the list: reading the project's tasks is most of a create's cost (VM-2940).
     if (who.kind !== 'run' && input.allow_duplicate) return undefined;
-    const tasks = this.repos.tasks.list(projectId);
-    if (who.kind === 'run') {
-      const prior = repeatedCreate(tasks, who.actor, input.title, settings.window_seconds, this.now());
+    if (who.kind === 'run' && settings.window_seconds > 0) {
+      const now = this.now();
+      const since = new Date(now - settings.window_seconds * 1000).toISOString();
+      const mine = this.repos.tasks.createdSince(projectId, who.actor, since);
+      const prior = repeatedCreate(mine, who.actor, input.title, settings.window_seconds, now);
       if (prior) return prior;
     }
+    // Only the open ones: every closed task of the project with its texts took over 100 ms (VM-3081).
+    const tasks = this.repos.tasks.list(projectId, { status: OPEN_TASK_STATUSES });
     const candidates = findDuplicates(tasks, input.title, input.description, settings.threshold);
     const first = candidates[0];
     if (!first) {
-      this.redTestGate(tasks, input, who);
+      this.redTestGate(projectId, tasks, input, who);
       return undefined;
     }
     const how = first.exact ? 'the same title' : `similarity ${first.score}`;
@@ -1284,11 +1291,13 @@ export class TaskService {
    * open, in-review or recently done task (or reads much like another bug/test task) is refused with `similar_tasks`
    * listing them, unless the caller says `not_duplicate` (controllers: `allow_duplicate` too). The owner is not asked.
    */
-  private redTestGate(tasks: readonly Task[], input: ParsedCreate, who: TaskActor): void {
+  private redTestGate(projectId: string, open: readonly Task[], input: ParsedCreate, who: TaskActor): void {
     if (who.kind === 'owner' || input.not_duplicate) return;
     if (who.kind === 'controller' && input.allow_duplicate) return;
     if (!RED_TEST_TYPES.has(input.type ?? 'feature')) return;
-    const candidates = findRedTestDuplicates(tasks, input.title, input.description, this.now());
+    const now = this.now();
+    const done = this.repos.tasks.doneSince(projectId, new Date(now - RECENT_DONE_HOURS * 3_600_000).toISOString());
+    const candidates = findRedTestDuplicates([...open, ...done], input.title, input.description, now);
     if (candidates.length === 0) return;
     throw new HttpError(
       409,
@@ -2658,8 +2667,8 @@ export class TaskService {
     // Research and design tasks are dev work since VM-1839.
     const modeOf = (t: Task) => (t.type === 'merge' ? 'merge' : 'dev');
     const out: { parent: Task; subtasks: { task: Task; mode: string }[] }[] = [];
-    for (const t of this.repos.tasks.list(projectId)) {
-      if (t.status !== 'ready' || t.type === 'merge' || !inScope(t.id)) continue;
+    for (const t of this.repos.tasks.list(projectId, { status: 'ready' })) {
+      if (t.type === 'merge' || !inScope(t.id)) continue;
       const open = this.openSubtasks(t);
       if (!open.length) continue;
       const ready = open.filter((c) => c.status === 'ready');

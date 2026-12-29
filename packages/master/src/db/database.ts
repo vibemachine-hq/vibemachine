@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { copyDatabase } from './copy.js';
 import * as schema from './schema.js';
+import { reusingClient } from './statements.js';
 import { MIGRATION_GUARDS, type MigrationGuard } from './migration-guards.js';
 
 export type Schema = typeof schema;
@@ -92,7 +93,7 @@ export function openDatabase(opts: OpenDatabaseOptions): DatabaseHandle {
     sqlite.pragma('foreign_keys = ON');
     sqlite.pragma('busy_timeout = 5000');
     sqlite.pragma('synchronous = NORMAL');
-    const db = drizzle({ client: sqlite, schema });
+    const db = drizzle({ client: reusingClient(sqlite), schema });
     if (opts.migrate !== false && !copy) {
       if (file && opts.backupDir) backupBeforeMigrations(sqlite, opts);
       const result = runMigrations(sqlite, opts.migrationsDir);

@@ -31,6 +31,7 @@ import type {
   Task,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { OPEN_TASK_STATUSES } from '../db/repositories/tasks.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { awaitingDesignReview } from '../tasks/design-review.js';
@@ -200,8 +201,7 @@ export class PausePointService {
     // Pause after this cycle (VM-1607): the filling cycle closes at once; the drain waits for it to be verified.
     closeFilling(repos as never, project.id, 'pause');
     const ids = new Set<string>();
-    for (const t of repos.tasks.list(project.id))
-      if (t.status === 'in_progress' || t.status === 'review') ids.add(t.id);
+    for (const t of repos.tasks.list(project.id, { status: ['in_progress', 'review'] })) ids.add(t.id);
     for (const status of ACTIVE_RUN) {
       for (const r of repos.runs.list({ project_id: project.id, status })) {
         if (!SESSION_MODES.has(r.mode)) for (const id of r.task_ids) ids.add(id);
@@ -470,7 +470,7 @@ export function pauseFocus(
     if (p.trigger.kind === 'tasks') for (const id of p.trigger.task_ids) ids.add(id);
     else if (p.trigger.kind === 'milestone') {
       const milestone = p.trigger.milestone_id;
-      for (const t of repos.tasks.list(projectId)) if (t.milestone_id === milestone) ids.add(t.id);
+      for (const t of repos.tasks.list(projectId, { milestone_id: milestone })) ids.add(t.id);
     }
   }
   return drained ? new Set([...ids].filter((id) => drained.has(id))) : ids;
@@ -513,8 +513,14 @@ export function drainWaits(
   const cycle = new Set(point.trigger.task_ids);
   const unmerged = unmergedReview(repos, projectId, now);
   const design = awaitingDesignReview(repos, projectId);
-  const tasks = repos.tasks.list(projectId);
-  const cycleDeps = new Set(tasks.filter((t) => cycle.has(t.id)).flatMap((t) => t.depends_on));
+  // Nothing closed is waited for; closed cycle tasks still name the merge tasks they needed.
+  const tasks = repos.tasks.list(projectId, { status: OPEN_TASK_STATUSES });
+  const cycleDeps = new Set(
+    repos.tasks
+      .getMany([...cycle])
+      .filter((t) => t.project_id === projectId)
+      .flatMap((t) => t.depends_on),
+  );
   for (const t of tasks) {
     // Merge tasks the cycle needs: those its tasks depend on and those filed while it drains.
     const ofCycle =

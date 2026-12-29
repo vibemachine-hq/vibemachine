@@ -1622,8 +1622,8 @@ export class MergeService {
     if (!git.deleteMergedBranch) return;
     const since = Date.now() - CLEANUP_WINDOW_MS;
     const branches = new Map<string, Task[]>();
-    for (const t of repos.tasks.list(run.project_id)) {
-      if (t.type !== 'merge' || t.status === 'cancelled' || Date.parse(t.updated_at) < since) continue;
+    for (const t of repos.tasks.list(run.project_id, { type: 'merge' })) {
+      if (t.status === 'cancelled' || Date.parse(t.updated_at) < since) continue;
       const m = MERGE_TASK_TITLE.exec(t.title);
       if (m && m[2] === repo.merge_to && m[3] === repo.name && m[1] !== merged) {
         branches.set(m[1]!, [...(branches.get(m[1]!) ?? []), t]);

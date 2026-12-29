@@ -1,11 +1,11 @@
 // Transcript storage and ingestion (task 39): seq dedup/gaps, redaction, session_ref, file store gzip, route scopes.
-import { appendFileSync, existsSync, statSync, truncateSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunTranscript, TranscriptEntry } from '@vibem/shared';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
@@ -322,6 +322,97 @@ describe('FileTranscriptStore', () => {
       [entry(2), entry(3)].filter((e) => e.seq > last),
     );
     expect(store.read(id, 0, 10)).toEqual([entry(1), entry(2), entry(3)]);
+  });
+
+  it('a page parses only its own entries, live and compressed (VM-3081)', () => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ4';
+    const store = new FileTranscriptStore(dir);
+    const all = Array.from({ length: 40 }, (_, i) => entry(i + 1, [{ kind: 'text', text: `é${i}\n🙂` }]));
+    store.append(id, all.slice(0, 20));
+    store.read(id, 0, 1);
+    store.append(id, all.slice(20));
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      for (const s of [store, new FileTranscriptStore(dir)]) {
+        parse.mockClear();
+        expect(s.read(id, 18, 4)).toEqual(all.slice(18, 22));
+        expect(s.read(id, 38, 10)).toEqual(all.slice(38));
+        expect(s.read(id, 40, 10)).toEqual([]);
+        expect(s.lastSeq(id)).toBe(40);
+        // The new store looks at the last entry once: a glued line must not count (VM-3105).
+        expect(parse).toHaveBeenCalledTimes(s === store ? 6 : 7);
+        store.finalize(id);
+      }
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('skips half an entry with the replayed one glued to it, as masters before VM-2431 left it (VM-3105)', () => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ7';
+    const file = join(dir, `${id}.jsonl`);
+    const line = (seq: number) => `${JSON.stringify(entry(seq))}\n`;
+    const glued = (seq: number) => line(seq).slice(0, 30) + line(seq);
+    const seqs = (s: FileTranscriptStore, after: number, limit: number) => s.read(id, after, limit).map((e) => e.seq);
+    new FileTranscriptStore(dir); // creates the directory
+    writeFileSync(file, line(1) + glued(2) + line(3) + glued(4) + glued(5) + line(6) + glued(7));
+
+    const live = new FileTranscriptStore(dir);
+    expect(live.lastSeq(id)).toBe(6);
+    expect(seqs(new FileTranscriptStore(dir), 0, 100)).toEqual([1, 3, 6]);
+    // A page is filled past the glued lines: a short one would look like the end.
+    expect(seqs(new FileTranscriptStore(dir), 0, 2)).toEqual([1, 3]);
+    expect(seqs(new FileTranscriptStore(dir), 1, 2)).toEqual([3, 6]);
+    expect(seqs(live, 3, 1)).toEqual([6]);
+    expect(seqs(live, 6, 10)).toEqual([]);
+    live.append(id, [entry(7)]);
+    expect(seqs(live, 1, 100)).toEqual([3, 6, 7]);
+
+    live.finalize(id);
+    expect(seqs(live, 0, 100)).toEqual([1, 3, 6, 7]);
+    // Redaction of stored transcripts gets through and leaves the glued lines out.
+    expect(live.rewrite(id, (e) => (e.seq === 3 ? entry(3, [], 'redacted') : e))).toBe(true);
+    expect(live.read(id, 0, 100)).toEqual([entry(1), entry(3, [], 'redacted'), entry(6), entry(7)]);
+  });
+
+  it('shows entries that replace a torn last line of the same length (VM-3106)', () => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ8';
+    const store = new FileTranscriptStore(dir);
+    store.append(id, [entry(1)]);
+    const next = [entry(2), entry(3)];
+    const length = next.map((e) => `${JSON.stringify(e)}\n`).join('').length;
+    appendFileSync(join(dir, `${id}.jsonl`), JSON.stringify(entry(2, [], 'x'.repeat(length))).slice(0, length));
+    expect(store.read(id, 0, 10)).toEqual([entry(1)]); // the index covers the torn line
+    store.append(id, next);
+    expect(store.read(id, 0, 10)).toEqual([entry(1), ...next]);
+    store.append(id, [entry(4)]);
+    expect(store.read(id, 0, 10)).toEqual([entry(1), ...next, entry(4)]);
+  });
+
+  it('compresses in the background; an entry that arrives meanwhile is kept (VM-3081)', async () => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ5';
+    const store = new FileTranscriptStore(dir);
+    const plain = join(dir, `${id}.jsonl`);
+    store.append(id, [entry(1)]);
+    const first = store.finalizeLater(id);
+    expect(existsSync(plain)).toBe(true); // the caller goes on before it is compressed
+    store.append(id, [entry(2)]);
+    expect(await first).toBe(false);
+    expect(store.read(id, 0, 10)).toEqual([entry(1), entry(2)]);
+    expect(await store.finalizeLater(id)).toBe(true);
+    expect(readdirSync(dir)).toEqual([`${id}.jsonl.gz`]);
+    expect((statSync(`${plain}.gz`).mode & 0o777).toString(8)).toBe('600');
+    expect(store.read(id, 0, 10)).toEqual([entry(1), entry(2)]);
+    const gone = '01JABCDEFGHJKMNPQRSTVWXYZ6';
+    store.append(gone, [entry(1)]);
+    const later = store.finalizeLater(gone);
+    store.remove(gone);
+    expect(await later.catch(() => false)).toBe(false);
+    expect(readdirSync(dir)).toEqual([`${id}.jsonl.gz`]);
   });
 
   it('keeps the directory 0700 and transcript files 0600 regardless of the umask (task 231)', () => {

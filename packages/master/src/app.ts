@@ -105,7 +105,7 @@ import {
   lastToolPreinstall,
   previewDnsFacts,
   nodeFs,
-  sqliteFacts,
+  liveSqliteFacts,
   tlsCerts,
 } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
@@ -3630,8 +3630,8 @@ export async function buildApp({
           // Research and design tasks have their own type rules (VM-1840): the mode names the type.
           const types: readonly string[] = [mode];
           const waiting = db.repos.tasks
-            .list(project.id)
-            .filter((t) => t.status === 'ready' && types.includes(t.type))
+            .list(project.id, { status: 'ready' })
+            .filter((t) => types.includes(t.type))
             .map((t) => t.key);
           const parents = tasks
             .blockedParents(project.id)
@@ -3660,8 +3660,8 @@ export async function buildApp({
           const types: readonly string[] | null = isSideMode(stream.mode) ? [stream.mode] : null;
           const waiting = types
             ? db.repos.tasks
-                .list(project.id)
-                .filter((t) => t.status === 'ready' && types.includes(t.type))
+                .list(project.id, { status: 'ready' })
+                .filter((t) => types.includes(t.type))
                 .map((t) => t.key)
             : [];
           const item = placementWaitItem({
@@ -3771,7 +3771,7 @@ export async function buildApp({
           dbPath: env.dbPath === ':memory:' ? null : env.dbPath,
           fs: nodeFs,
           uid: process.getuid?.() ?? null,
-          db: sqliteFacts(db.sqlite),
+          db: liveSqliteFacts(db.sqlite),
           nodes: () => db.repos.nodes.list(),
           clockSkew: (n) => n.last_heartbeat?.clock_skew_ms ?? null,
           ...(tlsMaterial ? { certs: () => tlsCerts(nodeTls?.ensure() ?? tlsMaterial) } : {}),

@@ -17,6 +17,6 @@ export function deviceTaskFor(
   mode: 'dev' | 'test' = 'dev',
 ): string | null {
   if (mode === 'test') return tasks.next(projectId, 'test', { hardware: true }).task?.key ?? null;
-  const task = tasks.next(projectId, 'dev', { lane }).task;
+  const task = tasks.next(projectId, 'dev', { lane, answers: false }).task;
   return task && (requiredDevices(task).length > 0 || task.requirements?.gpu) ? task.key : null;
 }

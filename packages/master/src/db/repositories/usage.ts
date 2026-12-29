@@ -2,7 +2,7 @@
 import type { Provider } from '@vibem/shared';
 import { and, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
 import { runUsage, usageBuckets } from '../schema.js';
-import type { RepoContext } from './context.js';
+import { prepared, type RepoContext } from './context.js';
 
 export interface UsageAdd {
   /** Any time inside the minute. */
@@ -64,6 +64,52 @@ export function minuteOf(iso: string): string {
 }
 
 export function usageRepository({ db }: RepoContext) {
+  // Two writes per usage report of every running session (VM-3081): built once.
+  const { placeholder } = sql;
+  const counterValues = Object.fromEntries(COUNTERS.map((c) => [c, placeholder(c)])) as Record<
+    (typeof COUNTERS)[number],
+    ReturnType<typeof placeholder>
+  >;
+  const added = (table: typeof usageBuckets | typeof runUsage) =>
+    Object.fromEntries(COUNTERS.map((c) => [c, sql`${table[c]} + excluded.${sql.raw(c)}`])) as Record<
+      (typeof COUNTERS)[number],
+      SQL
+    >;
+  const addBucket = prepared(() =>
+    db
+      .insert(usageBuckets)
+      .values({
+        minute: placeholder('minute'),
+        project_id: placeholder('project_id'),
+        account_id: placeholder('account_id'),
+        provider: placeholder('provider'),
+        model: placeholder('model'),
+        ...counterValues,
+      })
+      .onConflictDoUpdate({
+        target: [
+          usageBuckets.minute,
+          usageBuckets.project_id,
+          usageBuckets.account_id,
+          usageBuckets.provider,
+          usageBuckets.model,
+        ],
+        set: added(usageBuckets),
+      })
+      .prepare(),
+  );
+  const addRunHour = prepared(() =>
+    db
+      .insert(runUsage)
+      .values({
+        hour: placeholder('hour'),
+        run_id: placeholder('run_id'),
+        model: placeholder('model'),
+        ...counterValues,
+      })
+      .onConflictDoUpdate({ target: [runUsage.hour, runUsage.run_id, runUsage.model], set: added(runUsage) })
+      .prepare(),
+  );
   return {
     /** Adds usage to its minute bucket. */
     add(u: UsageAdd): void {
@@ -82,32 +128,8 @@ export function usageRepository({ db }: RepoContext) {
         cost_usd: u.cost_usd,
         unpriced: u.unpriced,
       };
-      const set = Object.fromEntries(
-        COUNTERS.map((c) => [c, sql`${usageBuckets[c]} + excluded.${sql.raw(c)}`]),
-      ) as Record<(typeof COUNTERS)[number], SQL>;
-      db.insert(usageBuckets)
-        .values(row)
-        .onConflictDoUpdate({
-          target: [
-            usageBuckets.minute,
-            usageBuckets.project_id,
-            usageBuckets.account_id,
-            usageBuckets.provider,
-            usageBuckets.model,
-          ],
-          set,
-        })
-        .run();
-      if (u.run_id) {
-        const runSet = Object.fromEntries(
-          COUNTERS.map((c) => [c, sql`${runUsage[c]} + excluded.${sql.raw(c)}`]),
-        ) as Record<(typeof COUNTERS)[number], SQL>;
-        const { minute: _m, project_id: _p, account_id: _a, provider: _v, ...counters } = row;
-        db.insert(runUsage)
-          .values({ ...counters, hour: hourOf(u.at), run_id: u.run_id })
-          .onConflictDoUpdate({ target: [runUsage.hour, runUsage.run_id, runUsage.model], set: runSet })
-          .run();
-      }
+      addBucket().run(row);
+      if (u.run_id) addRunHour().run({ ...row, hour: hourOf(u.at), run_id: u.run_id });
     },
 
     /** Sums per bucket (minute/hour/day) × provider × model in `[since, until)`. */

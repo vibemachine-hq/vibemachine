@@ -332,10 +332,12 @@ export class TranscriptService {
     return this.activities.size;
   }
 
-  /** Compresses the transcript of a finished run. */
+  /** Compresses the transcript of a finished run in the background; what fails is left to the retention job. */
   finalize(runId: string): void {
     this.activities.delete(runId);
-    this.opts.store.finalize(runId);
+    this.opts.store.finalizeLater(runId).catch((err: unknown) => {
+      this.opts.log?.('transcript not compressed', { run_id: runId, error: (err as Error).message });
+    });
   }
 
   /** The last `entries` transcript entries of a run, oldest first (task 54: generated summaries). */

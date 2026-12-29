@@ -255,14 +255,11 @@ export function runCounters(
   repos: Pick<Repositories, 'runs'>,
   projectId: string,
 ): Pick<ModeInput, 'devRunsSinceTest' | 'lastTestAt' | 'untestedSince'> & { tested: boolean } {
-  const started = (r: { started_at: string | null }) => r.started_at !== null;
-  const lastTest = repos.runs.list({ project_id: projectId, mode: 'test' }).find(started);
-  const since = repos.runs
-    .list({ project_id: projectId, mode: 'dev', ...(lastTest ? { since: lastTest.created_at } : {}) })
-    .filter(started);
+  const lastTest = repos.runs.begun(projectId, 'test', { limit: 1 })[0];
+  const since = repos.runs.begun(projectId, 'dev', lastTest ? { since: lastTest.created_at } : {});
   // Untested work: dev runs that ended after the last test started (VM-771); running ones have nothing to test yet.
-  const ended = since.filter((r) => r.ended_at !== null && (!lastTest || r.ended_at > lastTest.started_at!));
-  const firstDev = since.filter((r) => !lastTest || r.started_at! > lastTest.started_at!).at(-1);
+  const ended = since.filter((r) => r.ended_at !== null && (!lastTest || r.ended_at > lastTest.started_at));
+  const firstDev = since.filter((r) => !lastTest || r.started_at > lastTest.started_at).at(-1);
   const oldest = ended.reduce<string | null>((m, r) => (m === null || r.ended_at! < m ? r.ended_at : m), null);
   return {
     devRunsSinceTest: ended.length,
@@ -283,7 +280,7 @@ export function selectMode(
   forced: WorkMode | null,
   now: number,
 ): ModeChoice {
-  const has = (mode: WorkMode) => deps.tasks.next(projectId, mode).task !== null;
+  const has = (mode: WorkMode) => deps.tasks.next(projectId, mode, { answers: false }).task !== null;
   const { tested, ...counters } = runCounters(deps.repos, projectId);
   const input: ModeInput = {
     forced,

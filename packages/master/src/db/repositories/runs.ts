@@ -11,7 +11,7 @@ import {
 } from '@vibem/shared';
 import { and, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { runs } from '../schema.js';
-import { defined, hasKeys, type RepoContext, bump } from './context.js';
+import { defined, hasKeys, type RepoContext, bump, prepared } from './context.js';
 
 /** Run as stored (= the API shape; `created_at` gives queue order, `started_at` is null while queued). */
 export type RunRecord = Run;
@@ -82,7 +82,7 @@ export interface RunListFilter {
   node_id?: string;
   /** Runs on this account (VM-1808). */
   account_id?: string;
-  status?: RunStatus;
+  status?: RunStatus | readonly RunStatus[];
   mode?: RunMode;
   /** Created at or after this timestamp. */
   since?: string;
@@ -94,8 +94,13 @@ export interface RunListFilter {
   task_id?: string;
   /** Only runs with a pending run merge (`stamps.merge_pending`, VM-2012). */
   merge_pending?: boolean;
+  /** Only runs after this one in the list's order: the next page (VM-3081). */
+  after?: Pick<RunRecord, 'created_at' | 'id'>;
   limit?: number;
 }
+
+/** A run that began (`runs.begun`). */
+export type BegunRun = Pick<RunRecord, 'created_at' | 'ended_at'> & { started_at: string };
 
 export function runRepository({ db, newId, now }: RepoContext) {
   // The events stream rechecks its run grant on every live delivery. Avoid loading the run's full JSON.
@@ -104,6 +109,29 @@ export function runRepository({ db, newId, now }: RepoContext) {
     .from(runs)
     .where(eq(runs.id, sql.placeholder('id')))
     .prepare();
+  // Hot in the transcript ingest and the scheduler (VM-3081): building these queries cost more than running them.
+  const byId = prepared(() =>
+    db
+      .select()
+      .from(runs)
+      .where(eq(runs.id, sql.placeholder('id')))
+      .prepare(),
+  );
+  const lastWindow = prepared(() =>
+    db
+      .select({ w: runs.context_window })
+      .from(runs)
+      .where(
+        and(
+          eq(runs.account_id, sql.placeholder('account')),
+          eq(runs.model, sql.placeholder('model')),
+          isNotNull(runs.context_window),
+        ),
+      )
+      .orderBy(desc(runs.created_at))
+      .limit(1)
+      .prepare(),
+  );
   return {
     tokenSubject(id: string) {
       return subject.get({ id });
@@ -154,7 +182,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
     },
 
     get(id: string): RunRecord | undefined {
-      return withStamps(db.select().from(runs).where(eq(runs.id, id)).get());
+      return withStamps(byId().get({ id }));
     },
 
     /** Newest first. */
@@ -167,13 +195,16 @@ export function runRepository({ db, newId, now }: RepoContext) {
             filter.project_id ? eq(runs.project_id, filter.project_id) : undefined,
             filter.node_id ? eq(runs.node_id, filter.node_id) : undefined,
             filter.account_id ? eq(runs.account_id, filter.account_id) : undefined,
-            filter.status ? eq(runs.status, filter.status) : undefined,
+            filter.status ? inArray(runs.status, [filter.status].flat() as RunStatus[]) : undefined,
             filter.mode ? eq(runs.mode, filter.mode) : undefined,
             filter.since ? gte(runs.created_at, filter.since) : undefined,
             filter.until ? lt(runs.created_at, filter.until) : undefined,
             filter.ended_since ? gte(runs.ended_at, filter.ended_since) : undefined,
             filter.task_id
               ? sql`exists (select 1 from json_each(${runs.task_ids}) where json_each.value = ${filter.task_id})`
+              : undefined,
+            filter.after
+              ? sql`(${runs.created_at}, ${runs.id}) < (${filter.after.created_at}, ${filter.after.id})`
               : undefined,
             filter.merge_pending ? sql`json_extract(${runs.stamps}, '$.merge_pending') is not null` : undefined,
           ),
@@ -182,19 +213,50 @@ export function runRepository({ db, newId, now }: RepoContext) {
       return (filter.limit !== undefined ? query.limit(filter.limit).all() : query.all()).map((r) => withStamps(r));
     },
 
+    /** When the project's runs of `mode` that began were created, began and ended, newest first; without their JSON. */
+    begun(projectId: string, mode: RunMode, opts: { since?: string; limit?: number } = {}): BegunRun[] {
+      return db
+        .select({ created_at: runs.created_at, started_at: sql<string>`${runs.started_at}`, ended_at: runs.ended_at })
+        .from(runs)
+        .where(
+          and(
+            eq(runs.project_id, projectId),
+            eq(runs.mode, mode),
+            isNotNull(runs.started_at),
+            opts.since ? gte(runs.created_at, opts.since) : undefined,
+          ),
+        )
+        .orderBy(desc(runs.created_at), desc(runs.id))
+        .limit(opts.limit ?? -1)
+        .all();
+    },
+
+    /**
+     * The project's newest `limit` runs of `mode` in one of `statuses` by their end (their start while they have none),
+     * with what they measured only: every run start reads them (VM-3081).
+     */
+    newestMeasured(projectId: string, mode: RunMode, statuses: readonly RunStatus[], limit: number) {
+      return db
+        .select({
+          mode: runs.mode,
+          status: runs.status,
+          created_at: runs.created_at,
+          ended_at: runs.ended_at,
+          resources_used: runs.resources_used,
+        })
+        .from(runs)
+        .where(and(eq(runs.project_id, projectId), eq(runs.mode, mode), inArray(runs.status, [...statuses])))
+        .orderBy(desc(sql`coalesce(${runs.ended_at}, ${runs.created_at})`), desc(runs.created_at), desc(runs.id))
+        .limit(limit)
+        .all();
+    },
+
     /**
      * The newest context window reported for an account and model (task VM-78): the window a new session of it
      * starts with before its provider reports one.
      */
     lastContextWindow(accountId: string, model: string): number | null {
-      const row = db
-        .select({ w: runs.context_window })
-        .from(runs)
-        .where(and(eq(runs.account_id, accountId), eq(runs.model, model), sql`${runs.context_window} is not null`))
-        .orderBy(desc(runs.created_at))
-        .limit(1)
-        .get();
-      return row?.w ?? null;
+      return lastWindow().get({ account: accountId, model })?.w ?? null;
     },
 
     /** Run counts per status (metrics). */

@@ -55,6 +55,8 @@ it('names the tables that lose rows; the real write tells the same as its dry ru
       { table: 'projects', rows: 1 },
     ]),
   );
+  // The search index's own tables are not data the owner loses (VM-3103).
+  expect(dry.removed!.filter((r) => r.table.includes('_fts'))).toEqual([]);
   expect(dry.changes).toBe(dry.removed!.reduce((n, r) => n + r.rows, 0));
   expect(db.preview(DELETE)).toMatch(/rows would change \(deleted: tasks 5, .*projects 1/);
   const real = db.sql(

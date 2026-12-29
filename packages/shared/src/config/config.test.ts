@@ -211,6 +211,15 @@ describe('mergeConfig', () => {
 });
 
 describe('resolveConfig layering and provenance', () => {
+  it('gives the same frozen result for the same layers and another one after a change (VM-3081)', () => {
+    const layers = (hours: number) => ({ global: { cycle: { max_hours: hours } } });
+    const first = resolveConfig(layers(3));
+    expect(resolveConfig(layers(3))).toBe(first);
+    expect(Object.isFrozen(first.config.cycle)).toBe(true);
+    expect(resolveConfig(layers(5)).config.cycle.max_hours).toBe(5);
+    expect(first.config.cycle.max_hours).toBe(3);
+  });
+
   const layers = {
     global: { models: { dev: { claude: { effort: 'high' as const } } }, resources: { limits: { cpus: 3 } } },
     project: {

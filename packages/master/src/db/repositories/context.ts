@@ -38,3 +38,12 @@ export function hasKeys(obj: object): boolean {
 export function bump() {
   return { version: sql`version + 1` };
 }
+
+/**
+ * A query prepared at its first use and kept (VM-3081). Not when the repositories are built: they also open databases
+ * whose migrations are not applied yet.
+ */
+export function prepared<T>(prepare: () => T): () => T {
+  let query: T | undefined;
+  return () => (query ??= prepare());
+}

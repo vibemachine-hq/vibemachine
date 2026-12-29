@@ -9,6 +9,8 @@ import { ensurePrivateDir } from '../fs-private.js';
 import {
   appendFileSync,
   closeSync,
+  createReadStream,
+  createWriteStream,
   existsSync,
   openSync,
   readFileSync,
@@ -20,7 +22,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { createGzip, gunzipSync, gzipSync } from 'node:zlib';
 import type { TranscriptEntry } from '@vibem/shared';
 
 export interface TranscriptStore {
@@ -35,6 +38,11 @@ export interface TranscriptStore {
    * compressed something (false: already compressed or none).
    */
   finalize(runId: string): boolean;
+  /**
+   * {@link finalize} without holding up the caller (VM-3081: compressing a long run's transcript stopped the master).
+   * An entry that arrives meanwhile keeps the transcript plain; the retention job compresses it later.
+   */
+  finalizeLater(runId: string): Promise<boolean>;
   /**
    * Replaces every stored entry by `map(entry)` (same seqs); `map` returns the entry itself when it stays. True when
    * something changed; an unchanged transcript is not written.
@@ -67,6 +75,9 @@ export class MemoryTranscriptStore implements TranscriptStore {
     this.finalized.add(runId);
     return true;
   }
+  finalizeLater(runId: string): Promise<boolean> {
+    return Promise.resolve(this.finalize(runId));
+  }
   rewrite(runId: string, map: (entry: TranscriptEntry) => TranscriptEntry): boolean {
     const before = this.runs.get(runId) ?? [];
     const after = before.map(map);
@@ -85,10 +96,28 @@ export class MemoryTranscriptStore implements TranscriptStore {
 
 /** Runs whose last seq is cached; live runs append all the time and stay in. */
 const LAST_SEQ_KEPT = 1000;
+/** Live transcripts whose line positions are kept (the most recently read or written). */
+const INDEXES_KEPT = 50;
+
+/** Where each entry of a transcript starts, so a page parses only its own lines (VM-3081). */
+interface LineIndex {
+  /** Bytes covered. */
+  size: number;
+  seqs: number[];
+  offsets: number[];
+}
+
+/** The line positions of a transcript and a reader of its bytes. */
+interface OpenTranscript {
+  index: LineIndex;
+  bytes: (start: number, end: number) => Buffer;
+}
 
 export class FileTranscriptStore implements TranscriptStore {
   /** Last seq per run, read from disk once (the most recently used {@link LAST_SEQ_KEPT} runs, VM-688). */
   private readonly last = new Map<string, number>();
+  private readonly indexes = new Map<string, LineIndex>();
+  private readonly compressing = new Map<string, Promise<boolean>>();
 
   constructor(
     private readonly dir: string,
@@ -105,11 +134,21 @@ export class FileTranscriptStore implements TranscriptStore {
     return `${this.plain(runId)}.gz`;
   }
 
+  /** A compressed file being written by {@link finalizeLater}. */
+  private part(runId: string): string {
+    return `${this.gz(runId)}.part`;
+  }
+
   lastSeq(runId: string): number {
     const known = this.last.get(runId);
     if (known !== undefined) return known;
-    const all = this.readAll(runId);
-    const seq = all.at(-1)?.seq ?? 0;
+    const opened = this.open(runId);
+    let seq = 0;
+    if (opened) {
+      const { index } = opened;
+      // A last line that is no entry leaves the index; the one before it is next.
+      for (let n = index.seqs.length; n > 0 && seq === 0; n--) seq = readEntries(opened, n - 1, n)[0]?.seq ?? 0;
+    }
     boundedSet(this.last, runId, seq, LAST_SEQ_KEPT);
     return seq;
   }
@@ -125,22 +164,38 @@ export class FileTranscriptStore implements TranscriptStore {
     }
     const file = this.plain(runId);
     const size = repairTail(file);
+    // The index covers a tail that is gone; new lines as long as it would make the index look current (VM-3106).
+    if (this.indexes.get(runId)?.size !== size) this.indexes.delete(runId);
+    const lines = entries.map((e) => `${JSON.stringify(e)}\n`);
     try {
-      this.write(file, entries.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
+      this.write(file, lines.join(''), { mode: 0o600 });
     } catch (err) {
       // A full disk takes a part of the text first: whole entries that count as lost, then half a line (VM-2430).
       if (existsSync(file)) truncateSync(file, size);
       throw err;
     }
     boundedSet(this.last, runId, entries.at(-1)!.seq, LAST_SEQ_KEPT);
+    const index = this.indexes.get(runId);
+    if (index) {
+      lines.forEach((line, i) => {
+        index.seqs.push(entries[i]!.seq);
+        index.offsets.push(index.size);
+        index.size += Buffer.byteLength(line);
+      });
+    }
   }
 
   read(runId: string, afterSeq: number, limit: number): TranscriptEntry[] {
+    const opened = this.open(runId);
+    if (!opened) return [];
+    const { index } = opened;
+    const from = firstAfter(index.seqs, afterSeq);
+    const count = Math.max(limit, 0);
     const out: TranscriptEntry[] = [];
-    for (const e of this.readAll(runId)) {
-      if (e.seq <= afterSeq) continue;
-      out.push(e);
-      if (out.length >= limit) break;
+    // Lines that turn out to be no entry leave the index: the next ones fill the page.
+    while (out.length < count && from + out.length < index.seqs.length) {
+      const at = from + out.length;
+      for (const e of readEntries(opened, at, Math.min(from + count, index.seqs.length))) out.push(e);
     }
     return out;
   }
@@ -152,7 +207,37 @@ export class FileTranscriptStore implements TranscriptStore {
     writeFileSync(tmp, gzipSync(readFileSync(plain)), { mode: 0o600 });
     renameSync(tmp, this.gz(runId));
     rmSync(plain);
+    rmSync(this.part(runId), { force: true });
+    this.indexes.delete(runId);
     return true;
+  }
+
+  finalizeLater(runId: string): Promise<boolean> {
+    let work = this.compressing.get(runId);
+    if (!work) {
+      work = this.compress(runId).finally(() => this.compressing.delete(runId));
+      this.compressing.set(runId, work);
+    }
+    return work;
+  }
+
+  private async compress(runId: string): Promise<boolean> {
+    const plain = this.plain(runId);
+    const before = statSync(plain, { throwIfNoEntry: false });
+    if (!before) return false;
+    const part = this.part(runId);
+    try {
+      await pipeline(createReadStream(plain), createGzip(), createWriteStream(part, { mode: 0o600 }));
+      // Appended to, redacted, compressed or removed meanwhile: what was read is not the transcript any more.
+      const now = statSync(plain, { throwIfNoEntry: false });
+      if (!now || now.ino !== before.ino || now.size !== before.size || now.mtimeMs !== before.mtimeMs) return false;
+      renameSync(part, this.gz(runId));
+      rmSync(plain);
+      this.indexes.delete(runId);
+      return true;
+    } finally {
+      rmSync(part, { force: true });
+    }
   }
 
   rewrite(runId: string, map: (entry: TranscriptEntry) => TranscriptEntry): boolean {
@@ -165,6 +250,7 @@ export class FileTranscriptStore implements TranscriptStore {
     const text = after.map((e) => `${JSON.stringify(e)}\n`).join('');
     writeFileSync(`${file}.tmp`, plain ? text : gzipSync(text), { mode: 0o600 });
     renameSync(`${file}.tmp`, file);
+    this.indexes.delete(runId);
     return true;
   }
 
@@ -172,7 +258,9 @@ export class FileTranscriptStore implements TranscriptStore {
   remove(runId: string): void {
     rmSync(this.plain(runId), { force: true });
     rmSync(this.gz(runId), { force: true });
+    rmSync(this.part(runId), { force: true });
     this.last.delete(runId);
+    this.indexes.delete(runId);
   }
 
   ref(runId: string): string {
@@ -180,21 +268,114 @@ export class FileTranscriptStore implements TranscriptStore {
   }
 
   private readAll(runId: string): TranscriptEntry[] {
-    let text: string;
-    if (existsSync(this.plain(runId))) text = readFileSync(this.plain(runId), 'utf8');
-    else if (existsSync(this.gz(runId))) text = gunzipSync(readFileSync(this.gz(runId))).toString('utf8');
-    else return [];
-    const out: TranscriptEntry[] = [];
-    for (const line of text.split('\n')) {
-      if (!line) continue;
-      try {
-        out.push(JSON.parse(line) as TranscriptEntry);
-      } catch {
-        // A torn last line (crash mid-append) is skipped; the node replays it (it was never acked), and append()
-        // cuts it off first.
-      }
+    return this.read(runId, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY);
+  }
+
+  /** A run's transcript; undefined without one. */
+  private open(runId: string): OpenTranscript | undefined {
+    const plain = this.plain(runId);
+    const size = statSync(plain, { throwIfNoEntry: false })?.size;
+    if (size === undefined) {
+      if (!existsSync(this.gz(runId))) return undefined;
+      const all = gunzipSync(readFileSync(this.gz(runId)));
+      return { index: scanLines(all), bytes: (start, end) => all.subarray(start, end) };
     }
-    return out;
+    let index = this.indexes.get(runId);
+    if (index?.size !== size) index = scanLines(readFileSync(plain));
+    boundedSet(this.indexes, runId, index, INDEXES_KEPT);
+    return { index, bytes: (start, end) => readRange(plain, start, end) };
+  }
+}
+
+/**
+ * Positions of the entries in a transcript's bytes. A torn last line (crash mid-append) is left out; the node replays it
+ * (it was never acked), and append() cuts it off first.
+ */
+function scanLines(data: Buffer): LineIndex {
+  const index: LineIndex = { size: data.length, seqs: [], offsets: [] };
+  for (let at = 0; at < data.length;) {
+    const eol = data.indexOf(NEWLINE, at);
+    const end = eol < 0 ? data.length : eol;
+    const seq = end > at ? seqOf(data, at, end, eol >= 0) : undefined;
+    if (seq !== undefined) {
+      index.seqs.push(seq);
+      index.offsets.push(at);
+    }
+    at = end + 1;
+  }
+  return index;
+}
+
+/**
+ * The entries at the positions `from` to `to` (exclusive) of the index. A line that does not parse is left out and
+ * dropped from the index: half an entry with the replayed one glued to it, as masters before VM-2431 left it after a
+ * crash, looks like an entry to {@link seqOf} (VM-3105).
+ */
+function readEntries({ index, bytes }: OpenTranscript, from: number, to: number): TranscriptEntry[] {
+  const { seqs, offsets } = index;
+  const start = offsets[from]!;
+  const text = bytes(start, offsets[to] ?? index.size);
+  const out: TranscriptEntry[] = [];
+  const torn = new Set<number>();
+  for (let i = from; i < to; i++) {
+    // A line that is no entry (a torn one between two entries) belongs to the entry before it: cut at the line break.
+    const line = text.subarray(offsets[i]! - start, (offsets[i + 1] ?? index.size) - start);
+    const eol = line.indexOf(NEWLINE);
+    try {
+      out.push(JSON.parse(line.toString('utf8', 0, eol < 0 ? line.length : eol)) as TranscriptEntry);
+    } catch {
+      torn.add(i);
+    }
+  }
+  if (torn.size > 0) {
+    index.seqs = seqs.filter((_, i) => !torn.has(i));
+    index.offsets = offsets.filter((_, i) => !torn.has(i));
+  }
+  return out;
+}
+
+/**
+ * The seq of the entry in a line, undefined when the line is not one. Whole lines start with it and are not parsed, so
+ * a damaged one can still pass (see {@link readEntries}).
+ */
+function seqOf(data: Buffer, start: number, end: number, whole: boolean): number | undefined {
+  if (whole && data[end - 1] === CLOSING_BRACE) {
+    const head = /^\{"seq":(\d+),/.exec(data.toString('latin1', start, Math.min(end, start + 32)));
+    if (head) return Number(head[1]);
+  }
+  try {
+    const { seq } = JSON.parse(data.toString('utf8', start, end)) as { seq?: unknown };
+    return typeof seq === 'number' ? seq : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Position of the first seq after `seq` in an ascending list. */
+function firstAfter(seqs: readonly number[], seq: number): number {
+  let lo = 0;
+  let hi = seqs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (seqs[mid]! <= seq) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function readRange(file: string, start: number, end: number): Buffer {
+  const out = Buffer.alloc(end - start);
+  const fd = openSync(file, 'r');
+  try {
+    let done = 0;
+    while (done < out.length) {
+      const n = readSync(fd, out, done, out.length - done, start + done);
+      if (n === 0) break;
+      done += n;
+    }
+    return out.subarray(0, done);
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -219,6 +400,7 @@ function repairTail(file: string): number {
 }
 
 const NEWLINE = 0x0a;
+const CLOSING_BRACE = 0x7d;
 
 function lastByte(file: string, size: number): number | undefined {
   const fd = openSync(file, 'r');
