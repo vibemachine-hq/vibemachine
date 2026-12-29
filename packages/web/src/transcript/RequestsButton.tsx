@@ -20,7 +20,7 @@ import { useNow } from '../lib/pageClock.js';
 import { clock, fullTime, messageFullTime, messageTime, plural, shortDay } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
 import { useChatRequests, useRequestActions } from './chatRequestParts.js';
-import { cardWaits, confirmationTitle, timeLeft, useRunConfirmations } from './ConfirmationCard.js';
+import { cardWaits, confirmationDetail, confirmationTitle, timeLeft, useRunConfirmations } from './ConfirmationCard.js';
 import { followUpWhenLabel } from './FollowUpRequestCard.js';
 import { revealRow } from './VirtualList.js';
 import { useBackCloses } from '../ui/backClose.js';
@@ -248,18 +248,7 @@ export function RequestsPanelBody({
             {`Needs your confirmation (${panel.confirmations.length})`}
           </h3>
           {panel.confirmations.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              data-testid="chat-requests-confirmation"
-              onClick={() => void onJump(c.id)}
-              title="Show its card in the chat"
-              className={ROW}
-            >
-              <ShieldAlert size={13} className="shrink-0 text-ac" aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate text-tx">{confirmationTitle(c)}</span>
-              <span className="shrink-0 text-[11px] text-tx3">{timeLeft(c.expires_at, now)}</span>
-            </button>
+            <ConfirmationRow key={c.id} card={c} now={now} onJump={() => void onJump(c.id)} />
           ))}
         </section>
       ) : null}
@@ -348,6 +337,36 @@ function FollowUpRow({ request, now, onJump }: { request: ChatRequest; now: numb
         </p>
       ) : null}
     </article>
+  );
+}
+
+/** Several calls often share a title (`Run a command as root on pi`): the second line tells them apart (VM-3113). */
+function ConfirmationRow({ card, now, onJump }: { card: ConfirmationCard; now: number; onJump: () => void }) {
+  const title = confirmationTitle(card);
+  const detail = confirmationDetail(card);
+  return (
+    <button
+      type="button"
+      data-testid="chat-requests-confirmation"
+      onClick={onJump}
+      title={[title, card.exec?.command ?? card.why, 'Show its card in the chat'].filter(Boolean).join('\n')}
+      className={ROW}
+    >
+      <ShieldAlert size={13} className="shrink-0 self-start mt-0.5 text-ac" aria-hidden="true" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="min-w-0 flex-1 truncate text-tx">{title}</span>
+          <span className="shrink-0 text-[11px] text-tx3">{timeLeft(card.expires_at, now)}</span>
+        </span>
+        {detail ? (
+          <span
+            className={`line-clamp-2 text-[11px] [overflow-wrap:anywhere] text-tx2 ${card.exec ? 'font-mono' : ''}`}
+          >
+            {detail}
+          </span>
+        ) : null}
+      </span>
+    </button>
   );
 }
 

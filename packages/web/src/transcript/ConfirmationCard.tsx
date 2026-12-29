@@ -66,6 +66,11 @@ export function confirmationTitle(c: Pick<Card, 'exec' | 'title'>): string {
   return c.exec.as === 'host' ? `Run a command as root on ${c.exec.node}` : `Run a command on ${c.exec.node}`;
 }
 
+/** What tells it apart from others of the same title in a list, on one line: the command, else the session's reason. */
+export function confirmationDetail(c: Pick<Card, 'exec' | 'why'>): string {
+  return (c.exec?.command ?? c.why ?? '').replace(/\s+/g, ' ').trim();
+}
+
 /** `1 h 58 min left`, `4 min left`, `under a minute left`. */
 export function timeLeft(expiresAt: string, now: number): string {
   const min = Math.floor((Date.parse(expiresAt) - now) / 60_000);

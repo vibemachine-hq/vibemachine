@@ -12,7 +12,7 @@ import {
   confirmationOutcome,
   timeLeft,
 } from './ConfirmationCard.js';
-import { requestsPanel } from './RequestsButton.js';
+import { requestsPanel, RequestsPanelBody } from './RequestsButton.js';
 
 const inMinutes = (n: number) => new Date(Date.now() + n * 60_000).toISOString();
 
@@ -127,5 +127,33 @@ describe('confirmation card (VM-3111)', () => {
     });
     const panel = requestsPanel([], Date.now(), [card(), card({ id: 'B', state: 'done' })]);
     expect([panel.count, panel.confirmations.length]).toEqual([1, 1]);
+  });
+
+  it('the requests panel tells calls of the same title apart by their command, else the reason (VM-3113)', () => {
+    const exec = (command: string) => ({ command, node: 'pi', as: 'host' as const });
+    const cards = [
+      card({ id: 'A', exec: exec('journalctl --vacuum-size=200M') }),
+      card({ id: 'B', exec: exec('set -e\n  apt-get update') }),
+      card({ id: 'C', exec: null, title: 'Confirm: Prune memory (shop)', why: 'Old notes' }),
+      card({ id: 'D', exec: null, title: 'Confirm: Archive a project (shop)', why: null }),
+    ];
+    const now = Date.now();
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <RequestsPanelBody panel={requestsPanel([], now, cards)} now={now} onJump={() => Promise.resolve(true)} />
+      </QueryClientProvider>,
+    );
+    const rows = [...html.matchAll(/<button[^>]*chat-requests-confirmation.*?<\/button>/gs)].map((m) =>
+      m[0]
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    );
+    expect(rows).toEqual([
+      'Run a command as root on pi 1 h 59 min left journalctl --vacuum-size=200M',
+      'Run a command as root on pi 1 h 59 min left set -e apt-get update',
+      'Confirm: Prune memory (shop) 1 h 59 min left Old notes',
+      'Confirm: Archive a project (shop) 1 h 59 min left',
+    ]);
   });
 });
