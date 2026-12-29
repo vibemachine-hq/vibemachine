@@ -127,7 +127,7 @@ export function ConfirmationCard({ card }: { card: Card }) {
     >
       <p className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-tx3">
         <ShieldAlert size={13} aria-hidden="true" className={`shrink-0 ${waits ? 'text-ac' : ''}`} />
-        <span>Needs your confirmation · </span>
+        <span>{waits ? 'Needs your confirmation · ' : 'Confirmation · '}</span>
         <time dateTime={card.created_at} title={messageFullTime(card.created_at)}>
           {messageTime(card.created_at)}
         </time>

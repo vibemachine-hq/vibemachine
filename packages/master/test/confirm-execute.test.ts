@@ -443,7 +443,11 @@ describe('a confirmation in the chat of the session that asked (task VM-3111)', 
     const next = newSession();
     expect((await cards(next)).map((c) => [c.id, c.run_id])).toEqual([[id, session.id]]);
     // Another chat of the global controller does not show it.
-    const chat = mdb.repos.controllerChats.create({ project_id: next.project_id, title: 'other', created_by: 'owner' } as never);
+    const chat = mdb.repos.controllerChats.create({
+      project_id: next.project_id,
+      title: 'other',
+      created_by: 'owner',
+    } as never);
     expect(await cards(newSession({ chat_id: chat.id } as never))).toEqual([]);
     ctl = tokenOf(next);
     expect(await askFor('reboot')).toBe(id);
