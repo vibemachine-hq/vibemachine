@@ -179,8 +179,12 @@ export function Lightbox({
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // The failure message lies on the stage: a finger swipes on it too, but it is not captured (a captured tap would
+    // click the stage instead of 'Download file'; a finger stays with its element anyway). A mouse only clicks there.
+    const onMessage = (e.target as Element).closest('[role="alert"]') !== null;
+    if (onMessage && e.pointerType === 'mouse') return;
     const at = pointOf(e);
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    if (!onMessage) e.currentTarget.setPointerCapture?.(e.pointerId);
     const g = gesture.current;
     if (g?.points.size) {
       g.points.set(e.pointerId, at);
@@ -305,7 +309,25 @@ export function Lightbox({
           onPointerCancel={onPointerEnd}
           onClick={onStageClick}
         >
-          {failed ? null : (
+          {failed ? (
+            <div
+              role="alert"
+              onClick={(e) => e.stopPropagation()}
+              style={{ transform: swipe ? `translateX(${swipe}px)` : undefined }}
+              className="absolute inset-x-14 top-1/2 flex -translate-y-1/2 flex-col items-center gap-3 text-center"
+            >
+              <p>This picture could not be loaded. The file may be gone or damaged.</p>
+              <a
+                href={src}
+                download={current.name}
+                draggable={false}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-white/30 px-3 font-semibold hover:bg-white/10 max-md:min-h-11"
+              >
+                <Download size={14} aria-hidden="true" />
+                Download file
+              </a>
+            </div>
+          ) : (
             <img
               key={src}
               src={src}
@@ -330,22 +352,7 @@ export function Lightbox({
             />
           )}
         </div>
-        {failed ? (
-          <div
-            role="alert"
-            className="absolute inset-x-14 top-1/2 flex -translate-y-1/2 flex-col items-center gap-3 text-center"
-          >
-            <p>This picture could not be loaded. The file may be gone or damaged.</p>
-            <a
-              href={src}
-              download={current.name}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-white/30 px-3 font-semibold hover:bg-white/10 max-md:min-h-11"
-            >
-              <Download size={14} aria-hidden="true" />
-              Download file
-            </a>
-          </div>
-        ) : pic ? null : (
+        {failed || pic ? null : (
           <p className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-white/70">
             Loading…
           </p>

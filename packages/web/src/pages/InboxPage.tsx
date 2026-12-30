@@ -75,7 +75,7 @@ import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIAN
 import { UiShots } from './board/UiShots.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 import { InboxConfirmationBatch } from '../transcript/ConfirmationBatch.js';
-import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
+import { confirmCardOf, groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 import { FyiBundle, isLone, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
 import {
   cardControls,
@@ -819,6 +819,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     list.data ? loaded.filter((i) => passes(i, f)) : undefined,
     (i) => i.id,
     `${listAt}|${show}|${type ?? ''}|${focus ?? ''}|${group ?? ''}|${cause ?? ''}`,
+    confirmCardOf,
   );
   // A deep link (`?item=`, notifications, digests) to a card the filters hide: shown anyway, with a note.
   const linked = useQuery({

@@ -29,6 +29,23 @@ describe('admitLive', () => {
     });
   });
 
+  it('hovered: a card of several items lists new ones itself and stays while one of them is left (VM-3146)', () => {
+    const cardOf = (s: string) => (s.startsWith('x') ? 'card' : null);
+    const known = new Set(['x1', 'x2', 'b', 'card']);
+    expect(admitLive(['x5', 'n1', 'x1', 'b'], id, known, true, cardOf)).toEqual({
+      shown: ['x1', 'b'],
+      admitted: [],
+      held: 1,
+    });
+    expect(admitLive(['x5', 'n1', 'b'], id, known, true, cardOf)).toEqual({
+      shown: ['x5', 'b'],
+      admitted: ['x5'],
+      held: 1,
+    });
+    // A card that was not on screen waits like any other row.
+    expect(admitLive(['x5', 'b'], id, new Set(['b']), true, cardOf).held).toBe(1);
+  });
+
   it('a removed row goes even while hovered (an answered item must vanish)', () => {
     expect(admitLive(['a', 'c'], id, new Set(['a', 'b', 'c']), true)).toEqual({
       shown: ['a', 'c'],
