@@ -31,7 +31,7 @@ import type { CheckAnnotation } from './provider.js';
 
 export { failingTests } from './ci-logs.js';
 import { remoteName } from './provider-sync.js';
-import type { ProjectGit } from './providers.js';
+import { repoGit, type ProjectGit } from './providers.js';
 
 /** Highlight lines a handoff section carries at most (the attachment has the tail). */
 const HANDOFF_HIGHLIGHTS = 60;
@@ -47,7 +47,7 @@ export function annotationLine(a: CheckAnnotation): string {
 
 export interface CiLogAttachDeps {
   repos: Pick<Repositories, 'repos' | 'tasks'>;
-  gitFor: Pick<ProjectGit, 'forProject'>;
+  gitFor: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   tasks: Pick<TaskService, 'handoff' | 'act'>;
   artifacts?: Pick<ArtifactService, 'attachToTask'> | undefined;
   /** The master's redactor (vault values and secret shapes). */
@@ -95,7 +95,7 @@ export class CiLogAttacher {
     const repo = this.deps.repos.repos.list(event.project_id).find((r: Repo) => r.name === d.repo);
     const remote = repo ? remoteName(repo) : null;
     if (!repo || !remote) return 'no_repo';
-    const git = this.deps.gitFor.forProject(event.project_id);
+    const git = repoGit(this.deps.gitFor, repo);
     if (!git.ciJobLog && !git.checkAnnotations) return 'unsupported';
     this.jobs.add(job.job);
     const why = (err: unknown) => (err instanceof Error ? err.message : String(err));

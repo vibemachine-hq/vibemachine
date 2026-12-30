@@ -19,7 +19,7 @@ import { HttpError } from '../errors.js';
 import { BuiltinGitProvider } from '../git/builtin.js';
 import { LfsStore } from '../git/lfs-store.js';
 import { credentialArgs, hostGitExec, type Creds, type GitExec } from '../git/mirrors.js';
-import type { ProjectGit } from '../git/providers.js';
+import { repoGit, type ProjectGit } from '../git/providers.js';
 import { remoteName } from '../git/provider-sync.js';
 import { repoCredential } from '../git/remote-creds.js';
 
@@ -27,7 +27,7 @@ const REFSPECS = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'];
 const PUSH_REFSPECS = ['refs/heads/*:refs/heads/*', 'refs/tags/*:refs/tags/*'];
 
 export interface RepoHistoryOptions {
-  gitFor: Pick<ProjectGit, 'forProject'>;
+  gitFor: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   vault?: { reveal(name: string): string };
   exec?: GitExec;
   /** Parent of the throwaway repos (default the OS temp dir). */
@@ -54,7 +54,9 @@ export function provisionedOnImport(
   const remote = typeof row.remote === 'string' ? row.remote : '';
   if (!remote) return true;
   if (row.provider_access !== true || sourceProvider === null || sourceProvider === 'none') return false;
-  return (sourceKind ?? sourceProvider) === BUILTIN_KIND;
+  // A repo on a host of its own (VM-3117); the built-in git is the provider named `builtin`.
+  const host = typeof row.host === 'string' && row.host ? row.host : null;
+  return (host ?? sourceKind ?? sourceProvider) === BUILTIN_KIND;
 }
 
 /** Kind of the master's own git server: the only provider whose repos travel as bundles. */
@@ -98,7 +100,7 @@ export class RepoHistory {
       if (!bundle) continue;
       count(bundle.bytes, repo);
       // After the refs: every pointer in the bundle was pushed after its contents (VM-2901).
-      const store = lfsStoreOf(this.opts.gitFor.forProject(repo.project_id), repo.remote);
+      const store = lfsStoreOf(repoGit(this.opts.gitFor, repo), repo.remote);
       const stored = (await store?.list()) ?? [];
       for (const o of stored) count(o.size, repo);
       const lfs = [];
@@ -114,7 +116,7 @@ export class RepoHistory {
     }
     const creds: Creds = await repoCredential(repo, {
       reveal: (name) => this.reveal(name),
-      provider: () => this.opts.gitFor.forProject(repo.project_id).gitCredential?.(),
+      provider: () => repoGit(this.opts.gitFor, repo).gitCredential?.(),
     });
     return this.inTemp(async (dir) => {
       const bare = join(dir, 'repo.git');
