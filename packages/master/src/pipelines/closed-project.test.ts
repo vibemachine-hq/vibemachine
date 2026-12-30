@@ -4,7 +4,7 @@
  */
 import { createHmac } from 'node:crypto';
 import type { ActivityEvent, Pipeline, PipelineRun, ProjectStatus } from '@vibem/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MasterDatabase } from '../db/index.js';
 import { JobService } from '../jobs/index.js';
 import { memoryDb } from '../../test/db.js';
@@ -83,8 +83,10 @@ const hourly = () => add(`name: nightly-deploy\ntriggers: [{type: schedule, cron
 const manual = (p: Pipeline) => runs.manual(p.id, {}, undefined, owner);
 const row = (r: PipelineRun) => db.repos.pipelineRuns.get(r.id)!;
 
+// Waits for the job service, and fails when it does not get there: giving up silently after a fixed number of event loop
+// turns let a loaded CI runner go on before the deploy had started.
 async function until(done: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !done(); i++) await new Promise((next) => setImmediate(next));
+  await vi.waitFor(() => expect(done()).toBe(true), { timeout: 10_000, interval: 5 });
 }
 
 describe('triggers', () => {

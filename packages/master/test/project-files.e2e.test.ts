@@ -15,7 +15,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { memoryDb } from './db.js';
-import { freeTestPort } from './ports.js';
+import { listenOnTestPort } from './ports.js';
 
 let dir: string;
 let db: MasterDatabase;
@@ -37,8 +37,7 @@ beforeEach(async () => {
     db,
     tokens,
   });
-  const port = await freeTestPort();
-  await app.listen({ host: '127.0.0.1', port });
+  const port = await listenOnTestPort((p) => app.listen({ host: '127.0.0.1', port: p }));
   url = `http://127.0.0.1:${port}`;
   project = db.repos.projects.create({ slug: 'demo', name: 'Demo' }).id;
   db.repos.config.put({ project_files: { min_free_gb: 0 } } as never);
