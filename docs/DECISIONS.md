@@ -7643,3 +7643,11 @@ no artifact and the record must outlive the file. "Superseded" and "current on a
 disagree with the mark or the installation history. Builds use the rights of artifacts instead of a group of their own:
 whoever may store a file for the project may say what it is. Commit and repo are recorded as given; checking them would
 need a clone for every record.
+
+### 2026-12-30 — Facts of builds are parsed in the master, without tools (VM-3141)
+
+Agent decisions: small parsers of our own instead of `aapt`, `apksigner` or `dpkg-deb`, which the master image does not
+have and which would run on untrusted files. The tar reader of the folder import moved to `src/archive/tar.ts` and
+serves both. One new dependency, `xz-decompress` (MIT, WebAssembly, no dependencies of its own): Debian packs its
+control files with xz, which Node cannot unpack. Signatures are not checked: that would vouch for a file, and nothing
+here decides on it.

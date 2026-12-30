@@ -40,6 +40,30 @@ const ImageRef = z
 const Text = z.string().max(4000);
 const Label = z.string().trim().min(1).max(100);
 
+export const BUILD_FORMATS = ['apk', 'npm', 'wheel', 'sdist', 'deb'] as const;
+/** What the file says about itself (task VM-3141): read, not verified — a signature is named, never checked. */
+export const BuildFacts = named(
+  'BuildFacts',
+  z.object({
+    format: z.enum(BUILD_FORMATS),
+    /** The package's own name (`com.example.app`, `@scope/lib`). */
+    name: z.string().nullable(),
+    version: z.string().nullable(),
+    /** APK: what Android compares on an update. */
+    version_code: z.int().min(0).optional(),
+    min_sdk: z.int().min(0).optional(),
+    /** APK: processors it has native code for; empty = runs on all. */
+    abis: z.array(z.string()).optional(),
+    /** APK: sha256 (hex) of each signer's certificate, as `apksigner verify --print-certs` shows it. */
+    signers: z.array(z.string()).optional(),
+    /** Debian architecture, or the platform tags of a wheel. */
+    architecture: z.string().optional(),
+    /** Runtime it asks for: `node >=18`, `python >=3.9`. */
+    requires: z.string().optional(),
+  }),
+);
+export type BuildFacts = z.infer<typeof BuildFacts>;
+
 export const BuildInstall = named(
   'BuildInstall',
   z.object({
@@ -65,7 +89,7 @@ export const Build = named(
     package: BuildPackage,
     /** Counts up per package. */
     number: z.int().min(1),
-    /** The package's own version (`1.4.2`); null when none was given. */
+    /** The package's own version (`1.4.2`), given or read from the file; null when neither says it. */
     build_version: z.string().nullable(),
     repo: z.string().nullable(),
     commit: z.string().nullable(),
@@ -74,6 +98,8 @@ export const Build = named(
     artifact_id: Ulid.nullable(),
     file: z.object({ name: z.string(), size: z.int().min(0), sha256: z.string() }).nullable(),
     image: z.object({ ref: z.string(), digest: z.string().nullable() }).nullable(),
+    /** Read from the file; null for an image and a file of another or unreadable format. */
+    facts: BuildFacts.nullable(),
     /** Tasks that came in since the package's previous build. */
     tasks: z.array(z.object({ id: Ulid, key: z.string(), title: z.string() })),
     tests: BuildTestState,

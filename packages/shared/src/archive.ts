@@ -5,7 +5,7 @@
  */
 import { createReadStream } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { crc32, createInflateRaw } from 'node:zlib';
+import { crc32, createInflateRaw, inflateRawSync } from 'node:zlib';
 
 export { globToRegExp } from './glob.js';
 
@@ -37,7 +37,12 @@ export function archiveText(bytes: Uint8Array): string {
 /** The central directory is held in memory (100 000 entries are about 10 MB). */
 const ZIP_DIRECTORY_MAX = 64 * 1024 * 1024;
 
-async function readAt(fh: FileHandle, at: number, length: number): Promise<Buffer> {
+/** Reads at a position, as a `FileHandle` does; also what is not a local file can be read this way. */
+export interface RandomRead {
+  read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
+}
+
+async function readAt(fh: RandomRead, at: number, length: number): Promise<Buffer> {
   const out = Buffer.alloc(length);
   let got = 0;
   while (got < length) {
@@ -54,7 +59,12 @@ const u64 = (b: Buffer, at: number): number => {
   return n;
 };
 
-export async function zipDirectory(fh: FileHandle, fileSize: number): Promise<{ data: Buffer; entries: number }> {
+/** The central directory: its bytes, where it starts and how many entries it claims. */
+export async function zipDirectory(
+  fh: RandomRead,
+  fileSize: number,
+  maxBytes = ZIP_DIRECTORY_MAX,
+): Promise<{ data: Buffer; at: number; entries: number }> {
   const tailAt = Math.max(0, fileSize - (22 + 0xffff));
   const tail = await readAt(fh, tailAt, fileSize - tailAt);
   const end = tail.lastIndexOf(Buffer.from('PK\x05\x06', 'latin1'));
@@ -72,8 +82,8 @@ export async function zipDirectory(fh: FileHandle, fileSize: number): Promise<{ 
       at = u64(z, 48);
     }
   }
-  if (size > ZIP_DIRECTORY_MAX || at + size > fileSize) throw new ZipError('the zip directory is out of range');
-  return { data: await readAt(fh, at, size), entries };
+  if (size > maxBytes || at + size > fileSize) throw new ZipError('the zip directory is out of range');
+  return { data: await readAt(fh, at, size), at, entries };
 }
 
 export interface ZipEntry {
@@ -127,6 +137,20 @@ export function* zipEntries(data: Buffer): Generator<ZipEntry> {
     yield e;
     at = next;
   }
+}
+
+/** The content of a small entry in memory, checked like {@link zipContent}; more than `maxBytes` is refused unread. */
+export async function zipSmallContent(fh: RandomRead, e: ZipEntry, maxBytes: number): Promise<Buffer> {
+  if (e.flags & 1 || (e.method !== 0 && e.method !== 8)) throw new ZipError(`${shownPath(e.name)} cannot be unpacked`);
+  if (e.size > maxBytes || e.packed > maxBytes) throw new ZipError(`${shownPath(e.name)} is too large`);
+  const local = await readAt(fh, e.header, 30);
+  if (local.readUInt32LE(0) !== 0x04034b50) throw new ZipError(`${shownPath(e.name)} has no header`);
+  const raw = await readAt(fh, e.header + 30 + local.readUInt16LE(26) + local.readUInt16LE(28), e.packed);
+  const out = e.method === 8 ? inflateRawSync(raw, { maxOutputLength: Math.max(1, e.size) }) : raw;
+  if (out.length !== e.size || crc32(out) !== e.crc) {
+    throw new ZipError(`${shownPath(e.name)} does not match its size and checksum`);
+  }
+  return out;
 }
 
 /** The content of an entry, checked against its size and checksum. */

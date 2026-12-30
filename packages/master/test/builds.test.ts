@@ -14,6 +14,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { memoryDb } from './db.js';
+import { demoApk, SIGNER_SHA256, signApk } from './package-files.js';
 
 const DIGEST = `sha256:${'a'.repeat(64)}`;
 let dir: string;
@@ -220,6 +221,43 @@ describe('builds', () => {
     expect((await get(best)).artifact_id).toBe(best.artifact_id);
     expect((await get(installed)).artifact_id).toBe(installed.artifact_id);
     for (const b of [plain, replaced]) expect(await get(b)).toMatchObject({ artifact_id: null, file: b.file });
+  });
+
+  it('reads the facts of a file; a version not given comes from them, a damaged file is still a build', async () => {
+    const run = db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never);
+    const upload = async (name: string, data: Buffer) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/runs/${run.id}/artifacts?name=${name}&kind=build`,
+        headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/octet-stream' },
+        payload: data,
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      return res.json<{ id: string }>().id;
+    };
+    const apk = signApk(demoApk());
+    const first = await record({ artifact_id: await upload('demo.apk', apk) });
+    expect(first).toMatchObject({
+      build_version: '1.4.2',
+      facts: { format: 'apk', name: 'com.example.demo', version_code: 1042, signers: [SIGNER_SHA256] },
+    });
+    const given = await record({ artifact_id: await upload('demo.apk', apk), build_version: '1.4.2-rc1' });
+    expect(given.build_version).toBe('1.4.2-rc1');
+    const cut = await record({ artifact_id: await upload('cut.apk', apk.subarray(0, 500)) });
+    expect(cut).toMatchObject({ number: 3, build_version: null, facts: null, file: { size: 500 } });
+    // Two records of one file at once: one of them is refused.
+    const id = await upload('twice.apk', apk);
+    const both = await Promise.all(
+      [1, 2].map(() => call('POST', '/builds', { project: project.slug, package: 'twice', artifact_id: id })),
+    );
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
   });
 
   it('removes a record without its file', async () => {

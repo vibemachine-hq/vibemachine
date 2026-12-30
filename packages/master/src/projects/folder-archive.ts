@@ -25,6 +25,7 @@ import {
   ZipError,
 } from '@vibem/shared/archive';
 import type { SkippedFile } from '@vibem/shared/import-folder';
+import { tarEntries, TarError } from '../archive/tar.js';
 import { HttpError } from '../errors.js';
 
 export interface UnpackLimits {
@@ -237,146 +238,19 @@ class FolderWriter {
 
 // ── tar.gz ────────────────────────────────────────────────────────────────
 
-const BLOCK = 512;
-/** Long names and pax headers are held in memory. */
-const META_MAX = 1024 * 1024;
-
-/** Exact reads from a stream. */
-class ByteReader {
-  private readonly it: AsyncIterator<Buffer>;
-  private rest: Buffer = Buffer.alloc(0);
-
-  constructor(stream: AsyncIterable<Buffer>) {
-    this.it = stream[Symbol.asyncIterator]();
-  }
-
-  /** Up to `max` bytes; null at the end of the stream. */
-  private async some(max: number): Promise<Buffer | null> {
-    while (this.rest.length === 0) {
-      const next = await this.it.next();
-      if (next.done) return null;
-      this.rest = next.value;
-    }
-    const out = this.rest.subarray(0, max);
-    this.rest = this.rest.subarray(out.length);
-    return out;
-  }
-
-  async *take(n: number): AsyncGenerator<Buffer> {
-    for (let left = n; left > 0;) {
-      const chunk = await this.some(left);
-      if (!chunk) throw damaged('it ends in the middle of a file');
-      left -= chunk.length;
-      yield chunk;
-    }
-  }
-
-  /** `n` bytes, or null when the stream has ended before the first one. */
-  async read(n: number): Promise<Buffer | null> {
-    const first = await this.some(n);
-    if (!first) return null;
-    if (first.length === n) return first;
-    const parts = [first];
-    for await (const chunk of this.take(n - first.length)) parts.push(chunk);
-    return Buffer.concat(parts);
-  }
-}
-
-function cString(b: Buffer): string {
-  const end = b.indexOf(0);
-  return text(end === -1 ? b : b.subarray(0, end));
-}
-
-function tarNumber(b: Buffer): number {
-  let n: number;
-  if (b[0]! & 0x80) {
-    n = b[0]! & 0x7f;
-    for (const byte of b.subarray(1)) n = n * 256 + byte;
-  } else {
-    const digits = b.toString('latin1').replace(/\0.*$/s, '').trim();
-    n = digits === '' ? 0 : /^[0-7]+$/.test(digits) ? parseInt(digits, 8) : NaN;
-  }
-  if (!Number.isSafeInteger(n)) throw damaged('a tar header has no valid size');
-  return n;
-}
-
-function checkTarHeader(h: Buffer): void {
-  let sum = 0;
-  for (let i = 0; i < BLOCK; i++) sum += i >= 148 && i < 156 ? 32 : h[i]!;
-  if (tarNumber(h.subarray(148, 156)) !== sum) throw damaged('it is not a tar archive, or a header is broken');
-}
-
-/** pax records: `<length> <key>=<value>\n`. */
-function paxRecords(data: Buffer): Map<string, string> {
-  const out = new Map<string, string>();
-  for (let at = 0; at < data.length;) {
-    const space = data.indexOf(0x20, at);
-    const length = space === -1 ? NaN : Number(data.toString('latin1', at, space));
-    const eq = data.indexOf(0x3d, space);
-    if (!Number.isInteger(length) || length <= 0 || at + length > data.length || eq === -1 || eq >= at + length) {
-      throw damaged('a pax header is broken');
-    }
-    out.set(data.toString('latin1', space + 1, eq), text(data.subarray(eq + 1, at + length - 1)));
-    at += length;
-  }
-  return out;
-}
-
 async function unpackTar(stream: AsyncIterable<Buffer>, writer: FolderWriter): Promise<void> {
-  const reader = new ByteReader(stream);
-  const padding = async (size: number) => {
-    for await (const _ of reader.take((BLOCK - (size % BLOCK)) % BLOCK));
-  };
-  let pax = new Map<string, string>();
-  let longName: string | undefined;
-  let longLink: string | undefined;
-  for (;;) {
-    const h = await reader.read(BLOCK);
-    // The end is two empty blocks; some packers write none.
-    if (!h || h.every((b) => b === 0)) return;
-    checkTarHeader(h);
-    // Every header counts, so headers alone cannot go on for ever.
-    writer.count();
-    const type = String.fromCharCode(h[156]! || 0x30);
-    const declared = tarNumber(h.subarray(124, 136));
-    if ('xgLK'.includes(type)) {
-      if (declared > META_MAX) throw damaged('a header is too long');
-      const data = (declared ? await reader.read(declared) : null) ?? Buffer.alloc(0);
-      if (data.length !== declared) throw damaged('it ends in the middle of a header');
-      await padding(declared);
-      if (type === 'x') pax = paxRecords(data);
-      else if (type === 'L') longName = cString(data);
-      else if (type === 'K') longLink = cString(data);
-      continue;
-    }
-    if (type === 'S' || [...pax.keys()].some((k) => k.startsWith('GNU.sparse.'))) {
+  // Every header counts, so headers alone cannot go on for ever.
+  for await (const { path, target, type, mode, size, sparse, content } of tarEntries(stream, () => writer.count())) {
+    if (sparse) {
       throw invalid('the archive has sparse files; pack it without --sparse', { reason: 'unsupported' });
     }
-    const ustar = h.toString('latin1', 257, 263) === 'ustar\0';
-    const prefix = ustar ? cString(h.subarray(345, 500)) : '';
-    const short = cString(h.subarray(0, 100));
-    const path = pax.get('path') ?? longName ?? (prefix ? `${prefix}/${short}` : short);
-    const target = pax.get('linkpath') ?? longLink ?? cString(h.subarray(157, 257));
-    const paxSize = pax.get('size');
-    if (paxSize !== undefined && !/^\d{1,15}$/.test(paxSize)) throw damaged('a pax header has no valid size');
-    const size = paxSize !== undefined ? Number(paxSize) : declared;
-    pax = new Map();
-    longName = longLink = undefined;
-
     const isFile = type === '0' || type === '7';
     if (type === '1') await writer.hardLink(path, target);
     else if (type === '2') await writer.link(path, target);
     else if (type === '5' || (isFile && path.endsWith('/'))) await writer.dir(path);
     else if (!isFile) writer.other(path);
-    // Links, folders and devices have no content, whatever their size field says.
-    if ('123456'.includes(type)) continue;
     writer.announce(size);
-    if (isFile && !path.endsWith('/')) {
-      await writer.file(path, (tarNumber(h.subarray(100, 108)) & 0o100) !== 0, reader.take(size));
-    } else {
-      for await (const _ of reader.take(size));
-    }
-    await padding(size);
+    if (isFile && !path.endsWith('/')) await writer.file(path, (mode & 0o100) !== 0, content);
   }
 }
 
@@ -455,7 +329,7 @@ export async function unpackFolder(file: string, dest: string, limits: UnpackLim
 }
 
 function zlibError(err: unknown): never {
-  if (err instanceof ZipError) throw damaged(err.message);
+  if (err instanceof ZipError || err instanceof TarError) throw damaged(err.message);
   const code = (err as { code?: unknown }).code;
   if (typeof code === 'string' && /^(?:Z_|ERR_.*ZLIB|ERR_BUFFER_OUT_OF_BOUNDS|ERR_OUT_OF_RANGE)/.test(code)) {
     throw damaged('its compressed data cannot be read');

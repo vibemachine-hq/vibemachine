@@ -96,6 +96,22 @@ const buildLine = (b: Build) =>
     b.id,
   );
 
+/** What the file says about itself, on one line. */
+function factsOf({ facts: f }: Build): string | null {
+  if (!f) return null;
+  return [
+    `${f.format} ${[f.name, f.version].filter(Boolean).join(' ')}`,
+    f.version_code !== undefined && `version code ${f.version_code}`,
+    f.min_sdk !== undefined && `Android SDK ${f.min_sdk} or newer`,
+    f.abis?.length && f.abis.join(', '),
+    f.architecture,
+    f.requires && `needs ${f.requires}`,
+    f.signers?.length && `signed with certificate ${f.signers.join(', ')}`,
+  ]
+    .filter(Boolean)
+    .join('; ');
+}
+
 const buildLines = (b: Build): string[] => [
   ...detail([
     ['build', nameOf(b)],
@@ -104,6 +120,7 @@ const buildLines = (b: Build): string[] => [
     ['tests', b.tests],
     [b.image ? 'image' : 'file', contentOf(b)],
     ['sha256', b.file?.sha256],
+    ['says it is', factsOf(b)],
     ['artifact', b.artifact_id],
     ['commit', b.commit && `${b.commit}${b.repo ? ` (${b.repo})` : ''}`],
     ['run', b.run_id],

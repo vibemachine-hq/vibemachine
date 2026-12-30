@@ -6920,7 +6920,11 @@ export async function buildApp({
         );
       }
       if (db) {
-        registerBuildRoutes(api, { repos: db.repos }, new BuildService({ db, ...(bus ? { events: bus } : {}) }));
+        registerBuildRoutes(
+          api,
+          { repos: db.repos },
+          new BuildService({ db, store: artifactStore, log: logger, ...(bus ? { events: bus } : {}) }),
+        );
       }
       if (db && projectFiles) await registerProjectFileRoutes(api, { repos: db.repos }, projectFiles);
       if (db && logins && bus)

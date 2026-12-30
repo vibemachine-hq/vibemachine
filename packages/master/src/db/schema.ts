@@ -22,6 +22,7 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  BuildFacts,
   BuildTargetKind,
   BuildTestState,
   RunProfile,
@@ -2022,6 +2023,8 @@ export const builds = sqliteTable(
     /** Stays when the artifact is removed. */
     file: json<{ name: string; size: number; sha256: string }>('file'),
     image: json<{ ref: string; digest: string | null }>('image'),
+    /** What the file says about itself (VM-3141). */
+    facts: json<BuildFacts>('facts'),
     task_ids: json<string[]>('task_ids').notNull(),
     tests: text('tests').$type<BuildTestState>().notNull().default('unknown'),
     channel: text('channel').notNull(),

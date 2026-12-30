@@ -3,12 +3,24 @@
  * a controller or the owner records them; one per package and channel is recommended, and an installation says where a
  * build runs. The record outlives the file: its name, size and sha256 stay when retention removes the artifact.
  */
-import type { Build, BuildCreate, BuildInstall, BuildInstallCreate, BuildPatch, Project, Task } from '@vibem/shared';
+import type {
+  ArtifactStore,
+  Build,
+  BuildCreate,
+  BuildFacts,
+  BuildInstall,
+  BuildInstallCreate,
+  BuildPatch,
+  Project,
+  Task,
+} from '@vibem/shared';
 import { BUILD_DEFAULT_CHANNEL } from '@vibem/shared';
 import type { MasterDatabase } from '../db/index.js';
+import type { ArtifactRecord } from '../db/repositories/artifacts.js';
 import { installKey, type BuildRow } from '../db/repositories/builds.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { readFacts } from './facts/index.js';
 
 /** The image with its digest, also when the reference carries it (`name@sha256:…`). */
 function imageOf(image: NonNullable<BuildCreate['image']>): { ref: string; digest: string | null } {
@@ -20,7 +32,15 @@ function imageOf(image: NonNullable<BuildCreate['image']>): { ref: string; diges
 }
 
 export class BuildService {
-  constructor(private readonly opts: { db: MasterDatabase; events?: EventBus }) {}
+  constructor(
+    private readonly opts: {
+      db: MasterDatabase;
+      events?: EventBus;
+      /** Where the files are, to read their facts (VM-3141). */
+      store?: ArtifactStore;
+      log?: { warn(obj: object, msg: string): void };
+    },
+  ) {}
 
   private get repos() {
     return this.opts.db.repos;
@@ -41,17 +61,13 @@ export class BuildService {
     return this.shape(this.repos.builds.list(filter));
   }
 
-  create(project: Project, input: BuildCreate, actor: string, runId: string | null): Build {
+  async create(project: Project, input: BuildCreate, actor: string, runId: string | null): Promise<Build> {
     const { repos } = this;
-    const artifact = input.artifact_id ? repos.artifacts.get(input.artifact_id) : undefined;
-    if (input.artifact_id && artifact?.project_id !== project.id) throw HttpError.notFound('artifact not found');
-    const same = artifact && repos.builds.list({ project_id: project.id }).find((b) => b.artifact_id === artifact.id);
-    if (same) {
-      throw HttpError.conflict(`the artifact is build ${same.number} of ${same.package} already`, {
-        reason: 'already_a_build',
-        build_id: same.id,
-      });
-    }
+    const file = this.fileOf(project.id, input);
+    input.tasks?.forEach((ref) => this.taskOf(project.id, ref));
+    const facts = file ? await this.facts(file) : null;
+    // Reading took a while: the file may be gone or recorded by another call meanwhile.
+    const artifact = this.fileOf(project.id, input);
     const taskIds = input.tasks
       ? input.tasks.map((ref) => this.taskOf(project.id, ref).id)
       : this.mergedSince(project.id, input.package);
@@ -61,13 +77,14 @@ export class BuildService {
       return repos.builds.create({
         project_id: project.id,
         package: input.package,
-        build_version: input.build_version ?? null,
+        build_version: input.build_version ?? facts?.version?.slice(0, 100) ?? null,
         repo: input.repo ?? null,
         commit: input.commit ?? null,
         run_id: runId ?? artifact?.run_id ?? null,
         artifact_id: artifact?.id ?? null,
         file: artifact ? { name: artifact.name, size: artifact.size, sha256: artifact.sha256 } : null,
         image: input.image ? imageOf(input.image) : null,
+        facts,
         task_ids: [...new Set(taskIds)],
         tests: input.tests ?? 'unknown',
         channel,
@@ -78,6 +95,28 @@ export class BuildService {
     });
     this.publish('build.created', row, actor, 'recorded');
     return this.get(row.id);
+  }
+
+  /** The artifact the build is made of: the project's own, and no build yet. */
+  private fileOf(projectId: string, input: BuildCreate): ArtifactRecord | undefined {
+    if (!input.artifact_id) return undefined;
+    const artifact = this.repos.artifacts.get(input.artifact_id);
+    if (artifact?.project_id !== projectId) throw HttpError.notFound('artifact not found');
+    const same = this.repos.builds.list({ project_id: projectId }).find((b) => b.artifact_id === artifact.id);
+    if (same) {
+      throw HttpError.conflict(`the artifact is build ${same.number} of ${same.package} already`, {
+        reason: 'already_a_build',
+        build_id: same.id,
+      });
+    }
+    return artifact;
+  }
+
+  private async facts(file: ArtifactRecord): Promise<BuildFacts | null> {
+    if (!this.opts.store) return null;
+    return readFacts(this.opts.store, file, (err) =>
+      this.opts.log?.warn({ err, artifact_id: file.id }, 'the file of a build could not be read for its facts'),
+    );
   }
 
   update(id: string, patch: BuildPatch, actor: string, own: string | null, ifMatch?: number[]): Build {

@@ -65,6 +65,7 @@ beforeAll(async () => {
     artifact_id: ids.artifact,
     file: { name: 'a.txt', size: 1, sha256: '0'.repeat(64) },
     image: null,
+    facts: null,
     task_ids: [],
     tests: 'unknown',
     channel: 'test',

@@ -9953,6 +9953,13 @@ add|ls|show|recommend|installed|rm`.
   the package's own version, commit and repo, run, tasks, test state (`unknown`, `passed`, `failed`), channel, notes. It
   points to a file artifact (one build per artifact) or to an image reference with its digest, and keeps the file's
   name, size and sha256 when the artifact is gone (`artifact_id` null).
+- **Facts** (VM-3141, `src/builds/facts/`): when a file is recorded the master reads what it says about itself. An APK:
+  package, version name and code, minimum SDK, processors with native code, sha256 of each signer's certificate (as
+  `apksigner` prints it; scheme v3, v2, else v1). An npm tarball, a Python wheel or sdist, a Debian package: name,
+  version, and architecture or required runtime. The format is told by the content. A version that was not given is
+  taken from the facts. Only the needed parts are read (byte ranges of the store), each within a size limit on what
+  really comes out, at most 30 s in all; a damaged, oversized or unknown file is a build without facts. Facts are read,
+  not verified: a signer is named, its signature is not checked.
 - **Commit and repo are what the recorder said**, not checked against the repo.
 - **Recommended**: at most one build per package and channel (a unique index); recommending another takes the mark.
   An older build of that channel is *superseded*: computed when read, never stored.
