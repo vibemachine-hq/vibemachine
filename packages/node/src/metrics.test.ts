@@ -450,4 +450,22 @@ describe('planOfLogin (VM-970)', () => {
     expect(planOfLogin('codex', JSON.stringify({ OPENAI_API_KEY: 'sk-x' }))).toBeNull();
     expect(planOfLogin('codex', JSON.stringify({ tokens: { id_token: 'garbage' } }))).toBeNull();
   });
+
+  it('looks at the network in the background, once a minute, and keeps the last answer (VM-3128)', async () => {
+    let now = 0;
+    let rounds = 0;
+    const phone = { service: 'adb' as const, host: '192.0.2.30', port: 5555, instance: 'adb-A', name: 'A' };
+    const network = () => (rounds++ ? Promise.reject(new Error('no network')) : Promise.resolve([phone]));
+    const m = new MetricsCollector({ probe: fakeProbe({}), network, now: () => now });
+    expect((await m.collect()).network).toBeUndefined();
+    await m.networkSettled();
+    now = 59_000;
+    expect((await m.collect()).network).toEqual([phone]);
+    expect(rounds).toBe(1);
+    now = 60_000;
+    await m.collect();
+    await m.networkSettled();
+    expect(rounds).toBe(2);
+    expect((await m.collect()).network).toEqual([phone]);
+  });
 });

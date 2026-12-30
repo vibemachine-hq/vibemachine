@@ -17,6 +17,7 @@ import {
   type NodeCapabilitiesInput,
   type NodeCapabilityOptions,
 } from './capabilities.js';
+import { networkBrowser } from './mdns.js';
 import { discoverDevices, hostGpuProbe, realDeviceFs } from './devices.js';
 import type { DiskReport } from './disk.js';
 import { DockerEngine } from './docker/engine.js';
@@ -127,6 +128,8 @@ export function nodeCore(input: NodeCoreInput): NodeCore {
     // Devices (task 518) with GPU facts (task VM-189): nvidia-smi and Docker's runtimes, cached; only asked when an
     // NVIDIA GPU is present.
     devices: input.devices ?? (() => discoverDevices(realDeviceFs, '/sys', gpuProbe)),
+    // Possible test devices on the network (task VM-3128); `VIBEM_NODE_MDNS=0`: this node does not ask.
+    ...(inspect && env.VIBEM_NODE_MDNS?.trim() !== '0' ? { network: networkBrowser() } : {}),
     // System facts for the node page and `vibem node show` (task VM-133), once a minute.
     system:
       input.system ??

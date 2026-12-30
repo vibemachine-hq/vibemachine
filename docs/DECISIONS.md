@@ -7585,6 +7585,17 @@ Owner request: one registry for every kind of test device, with one reservation.
 - The run that takes a device reads its facts, with one script for every connection. The master needs no way in for
   that, and it also works for devices only a node reaches. The master itself uses adb only to pair a device.
 
+### 2026-12-30 — Nodes propose test devices, by USB and mDNS only (agent decision, VM-3128)
+
+- No port scans: a network belongs to more people than the owner of the node, and what wants to be found announces
+  itself. The queries are one-shot from an ordinary port, so the host's own mDNS daemon is not disturbed.
+- Findings are not stored and cannot be dismissed: they come with every heartbeat and vanish with the device. Machines
+  with SSH, of which a network may have many, are folded instead.
+- Only the port of a known Android device follows an announcement, never its address: anybody can announce anything,
+  and ADB does not prove to the client which device it reached.
+- Nodes in a container do not see the LAN's multicast. Host networking for them would cost more isolation than the
+  convenience is worth; the owner types the address there.
+
 ### 2026-12-30 — A repo may live on another git host than its project (agent decision, VM-3117)
 
 `repos.host` names the git integration, for every provider, also Forgejo and Bitbucket, which cannot host a whole

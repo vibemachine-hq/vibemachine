@@ -5,6 +5,8 @@
  * run gets it. The credential is a vault secret kept out of every session except that of the holder.
  */
 import type {
+  DiscoveredDevice,
+  NetworkFinding,
   TestDevice,
   TestDeviceAccess,
   TestDeviceAuthorize,
@@ -12,6 +14,7 @@ import type {
   TestDeviceCreate,
   TestDeviceFacts,
   TestDevicePatch,
+  TestDeviceProposal,
   TestDeviceUse,
   TestDeviceView,
   Run,
@@ -36,6 +39,7 @@ import type { EventBus } from '../events/index.js';
 import type { InlineSecrets } from '../secrets/inline.js';
 import type { SecretVault } from '../secrets/vault.js';
 import { hostAdb, newAdbKey, type AdbTool } from './adb.js';
+import { FoundDevices } from './found-devices.js';
 import {
   tcpCheck,
   testDeviceAdapters,
@@ -61,12 +65,18 @@ export class TestDeviceService {
   private readonly now: () => number;
   private readonly misses = new Map<string, number>();
   private readonly adapters: TestDeviceAdapters;
+  private readonly found: FoundDevices;
+  private readonly tcp: PortCheck;
+  /** What announced itself where a device answered (its id → mDNS instance), to know it again under another port. */
+  private readonly instances = new Map<string, string>();
 
   constructor(private readonly opts: TestDeviceServiceOptions) {
     this.now = opts.now ?? Date.now;
+    this.found = new FoundDevices(opts.repos, this.now);
+    this.tcp = opts.check ?? tcpCheck;
     this.adapters = testDeviceAdapters({
       repos: opts.repos,
-      tcp: opts.check ?? tcpCheck,
+      tcp: this.tcp,
       adb: opts.adb ?? hostAdb(),
     });
   }
@@ -83,6 +93,11 @@ export class TestDeviceService {
       .list()
       .filter((d) => projectId === undefined || this.allowed(d, projectId))
       .map((d) => this.view(d));
+  }
+
+  /** Devices nodes found that are not registered: for the owner to add. */
+  proposals(): TestDeviceProposal[] {
+    return this.found.proposals(this.opts.repos.testDevices.list());
   }
 
   create(body: z.output<typeof TestDeviceCreate>, actor: string): TestDeviceView {
@@ -132,6 +147,7 @@ export class TestDeviceService {
     if (moved) {
       // Another address or cable: what was known about the old one says nothing.
       this.misses.delete(d.id);
+      this.instances.delete(d.id);
       this.set(d, { online: null, facts: null, facts_at: null });
       void this.checkOne(d.id);
     }
@@ -147,6 +163,7 @@ export class TestDeviceService {
     if (holder) throw this.inUse(d, holder);
     this.opts.repos.testDevices.delete(d.id);
     this.misses.delete(d.id);
+    this.instances.delete(d.id);
     this.opts.inline?.deleteUnused(d.credential ? [d.credential] : [], actor);
     this.publish('test_device.deleted', d, actor, `test device "${d.name}" removed`);
   }
@@ -321,8 +338,9 @@ export class TestDeviceService {
 
   // --- state ---
 
-  /** A node's devices changed: the attached ones are checked at once. */
-  nodesChanged(): void {
+  /** A node's heartbeat: what it found, and the attached devices are checked at once. */
+  nodeReported(nodeId: string, devices: readonly DiscoveredDevice[], network: readonly NetworkFinding[]): void {
+    this.found.note(nodeId, devices, network);
     for (const d of this.opts.repos.testDevices.list()) if (attachedDevice(d) !== null) void this.checkOne(d.id);
   }
 
@@ -340,12 +358,21 @@ export class TestDeviceService {
     const before = this.opts.repos.testDevices.get(id);
     if (!before) return;
     const adapter = this.adapter(before.connection);
-    const ok = await adapter.check(before.connection).catch(() => false);
-    const d = this.opts.repos.testDevices.get(id);
+    const answers = await adapter.check(before.connection).catch(() => false);
+    const port = answers ? null : await this.newPort(before);
+    const ok = answers || port !== null;
+    let d = this.opts.repos.testDevices.get(id);
     // Removed or moved to another address meanwhile: this answer is about the old one.
     if (!d || JSON.stringify(d.connection) !== JSON.stringify(before.connection)) return;
+    if (port !== null && d.connection.type === 'adb_wifi') {
+      d = this.opts.repos.testDevices.update(id, { connection: { ...d.connection, port } }) ?? d;
+      this.publish('test_device.updated', d, 'system', `test device "${d.name}" has a new port: ${port}`, {
+        fields: ['connection'],
+      });
+    }
     if (ok) {
       this.misses.delete(id);
+      this.recognize(d);
       const next = this.set(d, { online: true, last_seen_at: new Date(this.now()).toISOString() });
       if (d.online !== true) {
         this.publish('test_device.online', next, 'system', `test device "${d.name}" is online`);
@@ -357,6 +384,30 @@ export class TestDeviceService {
     if (d.online === false || (d.online === true && misses < adapter.misses)) return;
     const next = this.set(d, { online: false });
     this.publish('test_device.offline', next, 'system', `test device "${d.name}" does not answer`);
+  }
+
+  /**
+   * Android picks another port when wireless debugging is switched on again, and announces it. It is followed when it
+   * is the only one at the address, answers, and was not announced by another device before. The address is never
+   * followed: anybody on the network can announce anything.
+   */
+  private async newPort(d: TestDevice): Promise<number | null> {
+    const c = d.connection;
+    if (c.type !== 'adb_wifi') return null;
+    const [f, ...others] = this.found.adbAt(c.host);
+    if (!f || others.length || f.port === c.port) return null;
+    if ((this.instances.get(d.id) ?? f.instance) !== f.instance) return null;
+    const taken = this.opts.repos.testDevices
+      .list()
+      .some((x) => x.id !== d.id && x.connection.type === c.type && x.connection.host === c.host);
+    if (taken) return null;
+    return (await this.tcp(c.host, f.port).catch(() => false)) ? f.port : null;
+  }
+
+  private recognize({ id, connection: c }: TestDevice): void {
+    if (c.type !== 'adb_wifi') return;
+    const f = this.found.adbAt(c.host).find((x) => x.port === c.port);
+    if (f) this.instances.set(id, f.instance);
   }
 
   // --- helpers ---

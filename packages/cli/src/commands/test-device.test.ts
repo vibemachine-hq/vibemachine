@@ -154,3 +154,28 @@ describe('vibem test-device add', () => {
     expect(body).toEqual({ name: 'X', connection, labels: ['tv', 'arm64'] });
   });
 });
+
+describe('vibem test-device found', () => {
+  it('lists what nodes found with the command that adds each', async () => {
+    const node = { id: 'N1', name: 'pi' };
+    const items = [
+      { name: 'Pixel 7', connection: { type: 'adb_usb', device_id: 'D1' }, serial: 'S1', node },
+      { name: 'Tablet', connection: { type: 'adb_wifi', host: '192.0.2.30', port: 37123 }, serial: null, node },
+      { name: 'nas', connection: { type: 'ssh', host: '192.0.2.40', port: 22, username: '' }, serial: null, node },
+    ];
+    const io = fakeIO({
+      env: { VIBEM_API: 'http://m', VIBEM_TOKEN: 't' },
+      fetch: (() =>
+        Promise.resolve({
+          ...{ status: 200, ok: true, statusText: '' },
+          text: () => Promise.resolve(JSON.stringify({ items })),
+        })) as never,
+    });
+    expect(await main(['test-device', 'found'], io)).toBe(0);
+    const out = io.stdout.join('\n');
+    expect(out).toContain('serial S1');
+    expect(out).toContain('vibem test-device add "Pixel 7" --adb-usb D1');
+    expect(out).toContain('vibem test-device add "Tablet" --adb 192.0.2.30:37123');
+    expect(out).toContain('vibem test-device add "nas" --ssh 192.0.2.40:22');
+  });
+});

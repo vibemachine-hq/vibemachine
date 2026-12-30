@@ -315,6 +315,7 @@ import {
   TestDeviceCreate,
   TestDeviceFacts,
   TestDevicePatch,
+  TestDeviceProposal,
   TestDeviceUse,
   TestDeviceView,
 } from '../schemas/test-device.js';
@@ -5368,6 +5369,15 @@ const nodeRoutes = defineRoutes({
     tags: ['nodes'],
     scopes: [O, C, R],
     response: z.object({ items: z.array(TestDeviceView) }),
+  },
+  getFoundTestDevices: {
+    method: 'GET',
+    path: '/test-devices/found',
+    summary:
+      'Devices nodes found over USB and on their network that are not registered yet; each is ready to be added (SPEC §4.8)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    response: z.object({ items: z.array(TestDeviceProposal) }),
   },
   createTestDevice: {
     method: 'POST',
