@@ -115,7 +115,7 @@ export const ConfirmationCard = named(
     asked_again_at: described(Timestamp.nullable(), 'when the owner had the session asked for an expired call again'),
     group: described(
       z.string().nullable(),
-      'the batch it is shown in (`group_key` of its inbox item, task VM-3125); null = a card of its own',
+      'the batch it is shown in (`group_key` of its inbox item); null = a card of its own',
     ),
   }),
 );

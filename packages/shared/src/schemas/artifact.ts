@@ -140,7 +140,7 @@ export const GalleryItem = named(
     /** The linked tasks that still exist. */
     tasks: z.array(z.object({ id: Ulid, key: z.string(), title: z.string() })),
   }),
-  'A picture, video, sound or PDF of a project with its source (task VM-3126)',
+  'A picture, video, sound or PDF of a project with its source',
 );
 export type GalleryItem = z.infer<typeof GalleryItem>;
 

@@ -30,6 +30,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
     'vibem self-update': 'the master does not update itself (VM-1582)',
   },
   'pages/settings/DiagnosticsSettings.tsx': { 'vibem-master doctor': 'the master is down: no page can be opened' },
+  'pages/settings/ProjectFiles.tsx': { 'vibem files': 'a browser cannot see symbolic links and executable bits' },
   'pages/settings/SecretsTransfer.tsx': { 'vibem secret': 'hint' },
   'pages/templates/Templates.tsx': { 'vibem template': 'hint' },
 };
