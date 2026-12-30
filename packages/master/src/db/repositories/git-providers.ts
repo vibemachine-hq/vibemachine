@@ -1,5 +1,5 @@
 import { asc, count, eq, isNull, sql } from 'drizzle-orm';
-import { gitProviders, projects } from '../schema.js';
+import { gitProviders, projects, repos } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
 /** A configured git provider row (decision 59, task 411). */
@@ -81,7 +81,10 @@ export function gitProviderRepository({ db, now }: RepoContext) {
           .where(eq(gitProviders.name, from))
           .returning()
           .get();
-        if (row) tx.update(projects).set({ git_provider: to }).where(eq(projects.git_provider, from)).run();
+        if (row) {
+          tx.update(projects).set({ git_provider: to }).where(eq(projects.git_provider, from)).run();
+          tx.update(repos).set({ host: to }).where(eq(repos.host, from)).run();
+        }
         return row;
       });
     },
@@ -102,6 +105,15 @@ export function gitProviderRepository({ db, now }: RepoContext) {
         .groupBy(projects.git_provider)
         .all();
       return new Map(rows.filter((r) => r.name !== null).map((r) => [r.name!, r.n]));
+    },
+
+    /** Repos hosted on `name` although their project is on another provider (VM-3117). */
+    hostedRepos(name: string): { project_id: string; name: string }[] {
+      return db
+        .select({ project_id: repos.project_id, name: repos.name })
+        .from(repos)
+        .where(eq(repos.host, name))
+        .all();
     },
 
     /** Records `name` on projects created before providers were configurable (they keep the provider of then). */

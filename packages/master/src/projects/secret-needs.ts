@@ -58,6 +58,9 @@ export class ProjectSecretNeeds {
     const { repos, mcpCatalog, automations } = this.deps.repos;
     for (const repo of repos.list(project.id)) {
       add(repo.credential, `repo ${repo.name}`);
+      if (this.deps.gitProviders && repo.host && !this.deps.gitProviders.get(repo.host)) {
+        add(repo.host, `repo ${repo.name}`, 'git_provider');
+      }
       for (const m of repo.mirrors ?? []) add(m.credential, `mirror ${m.name} of repo ${repo.name}`);
     }
     const config = project.config_overrides ?? {};

@@ -149,6 +149,11 @@ export const Repo = named(
     role: RepoRole,
     /** Git provider ref or URL. */
     remote: z.string(),
+    /**
+     * The git integration that hosts this repo when it is not the project's (VM-3117); null = the project's
+     * `git_provider`. Set when the repo is added. Absent from an older master.
+     */
+    host: z.string().nullable().optional(),
     /** Relative mount path in the workspace; the workspace repo is ".". */
     path: z.string(),
     default_branch: z.string(),

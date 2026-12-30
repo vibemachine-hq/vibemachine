@@ -24,7 +24,7 @@ import {
 import type { Repositories } from '../db/index.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import { credentialArgs, hostGitExec, type Creds, type GitExec } from '../git/mirrors.js';
-import type { ProjectGit } from '../git/providers.js';
+import { repoGit, type ProjectGit } from '../git/providers.js';
 import { repoCredential } from '../git/remote-creds.js';
 
 export const VULN_SCAN_JOB = 'vuln_scan';
@@ -205,7 +205,7 @@ function security(repos: Pick<Repositories, 'projects' | 'config'>, projectId: s
 export interface VulnScanOptions {
   repos: Pick<Repositories, 'repos' | 'projects' | 'config' | 'tasks'>;
   git: Pick<GitProvider, 'gitCredential'>;
-  gitFor?: Pick<ProjectGit, 'forProject'>;
+  gitFor?: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   vault?: { reveal(name: string): string };
   /** `<data>/vuln-scan-cache` (fetched repos). */
   cacheDir: string;
@@ -259,7 +259,7 @@ export function vulnScanRunner(opts: VulnScanOptions): JobRunner {
       });
     const source: Creds = await repoCredential(repo, {
       reveal: (name) => reveal(opts, name),
-      provider: () => (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.(),
+      provider: () => (opts.gitFor ? repoGit(opts.gitFor, repo) : opts.git).gitCredential?.(),
     });
     await mkdir(opts.cacheDir, { recursive: true });
     const cache = join(opts.cacheDir, `${repo.id}.git`);

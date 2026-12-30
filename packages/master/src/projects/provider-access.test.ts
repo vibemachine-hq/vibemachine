@@ -36,7 +36,7 @@ describe('provider access repair (VM-1369)', () => {
 
     const r = await repairProviderAccess({
       db: mdb,
-      gitFor: (id) => (id === other.id ? down : git),
+      gitFor: ({ project_id: id }) => (id === other.id ? down : git),
       events: bus,
       now: () => Date.parse('2026-12-09T00:00:00Z'),
     });
@@ -71,7 +71,11 @@ describe('provider access repair (VM-1369)', () => {
 
     // A second start finds nothing more and raises nothing.
     expect(
-      await repairProviderAccess({ db: mdb, gitFor: (id) => (id === other.id ? down : git), events: bus }),
+      await repairProviderAccess({
+        db: mdb,
+        gitFor: ({ project_id: id }) => (id === other.id ? down : git),
+        events: bus,
+      }),
     ).toEqual({
       cleared: [],
       unknown: ['other/ext'],
@@ -92,7 +96,7 @@ describe('provider access repair (VM-1369)', () => {
       });
     }
     const noRepos = { capabilities: { repos: false, scopedTokens: false, pullRequests: false }, getRepo: git.getRepo };
-    const r = await repairProviderAccess({ db: mdb, gitFor: (id) => (id === none.id ? noRepos : git) });
+    const r = await repairProviderAccess({ db: mdb, gitFor: ({ project_id: id }) => (id === none.id ? noRepos : git) });
     expect(r).toEqual({ cleared: [], unknown: [] });
     expect(mdb.repos.repos.list(archived.id)[0]!.provider_access).toBe(true);
     expect(mdb.repos.repos.list(none.id)[0]!.provider_access).toBe(true);

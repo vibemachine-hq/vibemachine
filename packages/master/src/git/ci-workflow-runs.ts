@@ -8,7 +8,7 @@
 import type { ChatRequestFollowUpSpec, Repo, WorkflowRunInfo } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/bus.js';
-import type { ProjectGit } from './providers.js';
+import { repoGit, type ProjectGit } from './providers.js';
 import { ciRunTrust, protectedRefs } from './ci-trust.js';
 import { workflowFileOf, workflowOrigin } from './github.js';
 import { remoteName } from './provider-sync.js';
@@ -31,7 +31,7 @@ export type RerunState = 'running' | 'unread';
 export interface CiWorkflowRunsDeps {
   repos: Pick<Repositories, 'repos' | 'events' | 'chatRequests' | 'runs'> & Partial<Pick<Repositories, 'pipelines'>>;
   events?: Pick<EventBus, 'publish'>;
-  gitFor: Pick<ProjectGit, 'forProject'>;
+  gitFor: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   log?: (msg: string, data?: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -155,10 +155,12 @@ export class CiWorkflowRuns {
 
   /** Why the project's CI runs cannot be watched, or null: a repo on a host whose workflow runs can be read. */
   problem(projectId: string): string | null {
-    const git = this.deps.gitFor.forProject(projectId);
     const repos = this.deps.repos.repos.list(projectId).filter((r) => r.provider_access && remoteName(r));
     if (repos.length === 0) return 'it has no repo on its git provider';
-    if (!git.workflowRuns) return `its git provider (${git.name}) does not report workflow runs; GitHub does`;
+    const gits = repos.map((r) => repoGit(this.deps.gitFor, r));
+    const git = gits[0]!;
+    if (!gits.some((g) => g.workflowRuns))
+      return `its git provider (${git.name}) does not report workflow runs; GitHub does`;
     return null;
   }
 
@@ -211,7 +213,7 @@ export class CiWorkflowRuns {
     if (!run || !ciRunTrust(run, protectedRefs(repo)).trusted) return false;
     let failed: string[] = [];
     if (run.conclusion === 'failure') {
-      const git = this.deps.gitFor.forProject(repo.project_id) as {
+      const git = repoGit(this.deps.gitFor, repo) as {
         failedJobs?: (r: string, id: string) => Promise<string[]>;
       };
       const remote = remoteName(repo);
@@ -228,7 +230,7 @@ export class CiWorkflowRuns {
   async rerun(repoId: string, runId: string): Promise<RerunState | null> {
     const repo = this.deps.repos.repos.get(repoId);
     const remote = repo?.provider_access ? remoteName(repo) : null;
-    const git = repo && remote ? this.deps.gitFor.forProject(repo.project_id) : undefined;
+    const git = repo && remote ? repoGit(this.deps.gitFor, repo) : undefined;
     if (!repo || !remote || !git?.ciRun) return null;
     const key = `${repoId}:${runId}`;
     const now = (this.deps.now ?? Date.now)();
@@ -316,11 +318,11 @@ export class CiWorkflowRuns {
         }
       }
       for (const { projectId, branch, file, run: pinned, since, wants } of reads.values()) {
-        const git = this.deps.gitFor.forProject(projectId);
-        if (!git.workflowRuns) continue;
         for (const repo of this.deps.repos.repos.list(projectId)) {
           const remote = remoteName(repo);
           if (!remote || !repo.provider_access) continue;
+          const git = repoGit(this.deps.gitFor, repo);
+          if (!git.workflowRuns) continue;
           let stored: StoredRun[] | undefined;
           const wanted = (run: Omit<WorkflowRunInfo, 'failed_jobs'>) =>
             wants.some((w) =>

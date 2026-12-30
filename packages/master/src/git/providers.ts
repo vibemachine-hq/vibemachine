@@ -6,6 +6,7 @@
  */
 import { maskUrlSecrets } from '../server-environment.js';
 import type {
+  Repo,
   ExtensionRegistry,
   GitProvider,
   GitProviderCreate,
@@ -24,9 +25,21 @@ import { secretInputName, type InlineSecrets, type SecretVault } from '../secret
 /** What services need: the provider of a project, and the one a new project gets. */
 export interface ProjectGit {
   forProject(projectId: string): GitProvider;
+  /**
+   * The provider hosting one repo (VM-3117): its own `host`, else the project's. A host that is gone hosts nothing: the
+   * project's credential must never go to another host's remote. Use {@link repoGit}.
+   */
+  forRepo?(repo: RepoHostRef): GitProvider;
   /** The name of the project's provider record; `forProject(id).name` is its kind (`github`), shared by accounts. */
   nameFor(projectId: string): string;
   forNewProject(name?: string): { name: string; git: GitProvider };
+}
+
+export type RepoHostRef = Pick<Repo, 'project_id' | 'host'>;
+
+/** The provider hosting `repo`; every call for one repo goes through here, project-wide ones through `forProject`. */
+export function repoGit(gitFor: Pick<ProjectGit, 'forProject' | 'forRepo'>, repo: RepoHostRef): GitProvider {
+  return gitFor.forRepo ? gitFor.forRepo(repo) : gitFor.forProject(repo.project_id);
 }
 
 const BUILTIN_KINDS = ['none', 'builtin', 'gitea'] as const;
@@ -193,6 +206,11 @@ export class GitProviderService implements ProjectGit {
 
   forProject(projectId: string): GitProvider {
     return this.get(this.nameFor(projectId)) ?? this.default();
+  }
+
+  forRepo(repo: RepoHostRef): GitProvider {
+    if (!repo.host) return this.forProject(repo.project_id);
+    return this.get(repo.host) ?? this.deps.registry.require('git', 'none');
   }
 
   nameFor(projectId: string): string {
@@ -407,6 +425,13 @@ export class GitProviderService implements ProjectGit {
     // Every project counts here, the internal one too: removing its provider would break the global controller.
     const used = this.repos.usage({ includeInternal: true }).get(name) ?? 0;
     if (used > 0) throw HttpError.conflict(`${used} project${used === 1 ? '' : 's'} use ${name}`, { projects: used });
+    const hosted = this.repos.hostedRepos(name);
+    if (hosted.length > 0) {
+      const names = hosted.map((r) => `${this.deps.repos.projects.get(r.project_id)?.slug ?? r.project_id}/${r.name}`);
+      throw HttpError.conflict(`${name} hosts ${names.join(', ')}: remove those repos from their projects first`, {
+        repos: names,
+      });
+    }
     const result = this.atomic(() => {
       this.repos.delete(name);
       this.publish('git_provider.deleted', row, actor, `git provider ${name} removed`);
