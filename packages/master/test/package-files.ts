@@ -119,7 +119,7 @@ export const demoApk = (more: ArchiveEntry[] = [], manifest = binaryManifest(DEM
 
 /** A Debian package (`ar`) with the given members. */
 export function deb(members: readonly { name: string; data: Buffer }[]): Buffer {
-  const parts = [Buffer.from('!<arch>\n')];
+  const parts: Buffer[] = [Buffer.from('!<arch>\n')];
   for (const { name, data } of [{ name: 'debian-binary', data: Buffer.from('2.0\n') }, ...members]) {
     const head = `${name.padEnd(16)}${'0'.padEnd(12)}${'0'.padEnd(6)}${'0'.padEnd(6)}${'100644'.padEnd(8)}`;
     parts.push(Buffer.from(`${head}${String(data.length).padEnd(10)}\`\n`), data, Buffer.alloc(data.length % 2, '\n'));
