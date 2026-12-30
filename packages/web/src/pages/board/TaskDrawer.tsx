@@ -957,6 +957,7 @@ export function DrawerBody({
         <UiShots taskId={task.id} section={(title, body) => <Section title={title}>{body}</Section>} />
         <TaskAttachments
           task={task}
+          project={project.slug}
           section={(title, right, body) => (
             <Section title={title} right={right} fold>
               {body}

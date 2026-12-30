@@ -7645,6 +7645,12 @@ the window; the master makes no small copies (no image library). Every project g
 modes; the page of all projects is an expert entry, as simple mode's sidebar is the owner's list. Workshops have the
 tab behind More.
 
+### 2026-12-30 — Builds have a project tab (agent decision, VM-3140)
+
+A ninth tab beside the Gallery instead of a section of Runs: a build outlives its run, and the question is which version
+to use, not which run made it. Simple mode shows the tab once the project has a build, as most projects make none. The
+page has no filters besides the channel: packages are few, and old builds fold behind Show all.
+
 ### 2026-12-30 — Builds are records of their own (owner request VM-3127, VM-3139)
 
 Agent decisions: a build is a row that points to an artifact or an image, not a flag on an artifact, because an image has

@@ -20,6 +20,7 @@ export type EntityRef =
   | { kind: 'run'; project: string; id: string; mode?: string | undefined }
   | { kind: 'chat'; project: string; id: string }
   | { kind: 'milestone'; project: string; id: string }
+  | { kind: 'build'; project: string; id: string }
   | { kind: 'repo'; project: string }
   | { kind: 'pipeline'; project?: string | null | undefined; name: string; run?: string | undefined }
   | { kind: 'job'; id: string }
@@ -53,6 +54,8 @@ export function entityHref(ref: EntityRef): string {
       return `/projects/${enc(ref.project)}/chats/${enc(ref.id)}`;
     case 'milestone':
       return `/projects/${enc(ref.project)}/board?view=milestones&m=${enc(ref.id)}`;
+    case 'build':
+      return `/projects/${enc(ref.project)}/builds?build=${enc(ref.id)}`;
     case 'repo':
       return `/projects/${enc(ref.project)}/settings?section=repos`;
     case 'pipeline': {

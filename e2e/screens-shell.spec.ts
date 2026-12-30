@@ -324,7 +324,17 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
         const [r, a] = await Promise.all([row.boundingBox(), active.boundingBox()]);
         return !!r && !!a && a.x >= r.x - 2 && a.x + a.width <= r.x + r.width + 2;
       };
-      const tabs = ['controller', 'board', 'runs', 'gallery', 'workbench', 'memory', 'automation', 'settings'] as const;
+      const tabs = [
+        'controller',
+        'board',
+        'runs',
+        'gallery',
+        'builds',
+        'workbench',
+        'memory',
+        'automation',
+        'settings',
+      ] as const;
       if (phone) {
         // Design VM-1598: one 48 px bar (back · name + section ▾ · Needs you · ⋮), no tab row, no app bar above it.
         const bar = page.getByTestId('phone-bar');

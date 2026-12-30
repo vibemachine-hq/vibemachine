@@ -69,6 +69,8 @@ describe('interface mode (VM-1779)', () => {
       'settings',
     ]);
     expect(visibleTabs(product, 'product', true, 'memory').map((t) => t.key)).toContain('memory');
+    // Builds once the project has one (VM-3140).
+    expect(visibleTabs(product, 'product', true, 'board', true).map((t) => t.key)).toContain('builds');
     expect(visibleTabs(product, 'product', false)).toEqual(product);
     const workshop = projectTabs('workshop');
     expect(visibleTabs(workshop, 'workshop', true)).toEqual(workshop);

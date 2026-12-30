@@ -16,6 +16,8 @@ import { Lightbox } from '../../ui/Lightbox.js';
 import { Button, ConfirmDialog } from '../controls.js';
 import { shortRun } from '../runs/model.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { BuildLine } from '../builds/BuildMark.js';
+import { useArtifactBuilds } from '../builds/buildQueries.js';
 import { contentUrl } from '../runs/contentUrl.js';
 
 export const taskAttachmentsKey = (id: string) => ['tasks', id, 'attachments'] as const;
@@ -95,9 +97,12 @@ export function groupTaskArtifacts(items: readonly Artifact[]): AttachmentGroups
 
 export function TaskAttachments({
   task,
+  project,
   section,
 }: {
   task: { id: string; key: string };
+  /** Its project's slug, for the links to its builds. */
+  project: string;
   section: (title: string, right: ReactNode, body: ReactNode) => ReactNode;
 }) {
   const qc = useQueryClient();
@@ -131,6 +136,12 @@ export function TaskAttachments({
   const [removing, setRemoving] = useState<Artifact | null>(null);
   const listed = withoutShownShots(list.data ?? []);
   const groups = groupTaskArtifacts(listed);
+  // A file recorded as a build says which one it is and whether it is still the one to use (VM-3140).
+  const builds = useArtifactBuilds(listed.filter((a) => !isViewableImage(a)).map((a) => a.id));
+  const buildLine = (a: Artifact) => {
+    const b = builds.get(a.id);
+    return b ? <BuildLine build={b} project={project} /> : null;
+  };
   const total = list.data?.length ?? 0;
   const open = (items: Artifact[], a: Artifact) => {
     const images = items.filter(isViewableImage);
@@ -146,6 +157,7 @@ export function TaskAttachments({
       {groups.own.length ? (
         <ArtifactGrid
           items={groups.own}
+          note={buildLine}
           onOpen={(a) => open(groups.own, a)}
           onRemove={(a) => {
             remove.reset();
@@ -187,7 +199,7 @@ export function TaskAttachments({
             {/* shortRun() already says 'run' (VM-549: 'from run run 2cacwkzm'). */}
             from <span className="font-mono text-tx2">{shortRun(g.runId)}</span>
           </p>
-          <ArtifactGrid items={g.items} onOpen={(a) => open(g.items, a)} />
+          <ArtifactGrid items={g.items} note={buildLine} onOpen={(a) => open(g.items, a)} />
         </div>
       ))}
       {removing ? (
@@ -219,8 +231,11 @@ function ArtifactGrid({
   items,
   onOpen,
   onRemove,
+  note,
 }: {
   items: Artifact[];
+  /** A line under a file's name. */
+  note: (a: Artifact) => ReactNode;
   onOpen: (a: Artifact) => void;
   onRemove?: (a: Artifact) => void;
 }) {
@@ -269,22 +284,22 @@ function ArtifactGrid({
       {files.length ? (
         <ul className="flex min-w-0 flex-col gap-1">
           {files.map((a) => (
-            <li
-              key={a.id}
-              className="flex min-w-0 items-center gap-2 rounded-md border border-bd bg-s2 pl-2 text-[12px]"
-            >
-              <FileText size={14} aria-hidden="true" className="shrink-0 text-tx3" />
-              <a
-                href={contentUrl(a.id)}
-                download={a.name}
-                className="min-w-0 flex-1 truncate py-1.5 font-mono text-[12px] text-tx hover:underline"
-                title={`${a.name} · ${fullTime(a.created_at)}`}
-              >
-                {a.name}
-              </a>
-              <span className="shrink-0 font-mono text-[11px] text-tx3">{formatSize(a.size)}</span>
-              <span className="shrink-0 text-[11px] text-tx3 max-md:hidden">{ago(a.created_at)}</span>
-              {del(a) ?? <span className="w-1" />}
+            <li key={a.id} className="flex min-w-0 flex-col rounded-md border border-bd bg-s2 pl-2 text-[12px]">
+              <div className="flex min-w-0 items-center gap-2">
+                <FileText size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+                <a
+                  href={contentUrl(a.id)}
+                  download={a.name}
+                  className="min-w-0 flex-1 truncate py-1.5 font-mono text-[12px] text-tx hover:underline"
+                  title={`${a.name} · ${fullTime(a.created_at)}`}
+                >
+                  {a.name}
+                </a>
+                <span className="shrink-0 font-mono text-[11px] text-tx3">{formatSize(a.size)}</span>
+                <span className="shrink-0 text-[11px] text-tx3 max-md:hidden">{ago(a.created_at)}</span>
+                {del(a) ?? <span className="w-1" />}
+              </div>
+              {note(a) ? <div className="min-w-0 pr-2 pb-1.5 pl-[22px]">{note(a)}</div> : null}
             </li>
           ))}
         </ul>
