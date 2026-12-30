@@ -130,6 +130,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   downloads k3d/kubectl/helm into a test machine, starts a k3d cluster (one k3s server, 1200 MB) and runs
   `packages/master/test/pipeline-kubernetes.it.test.ts` (manifests with a kubeconfig, Helm with a bearer token: deploy,
   rollout wait, a rollout that never finishes, rollback); the cluster is deleted after it (~2 min of tests).
+- Test devices (task VM-3120): `scripts/test-devices-it.sh` starts `vibem-test-devices` (256 MB: Debian's adbd and sshd)
+  and runs `packages/master/test/test-devices.it.test.ts`: an Android (ADB) and an SSH device registered, held and used
+  through the real CLI. Inside runs only; needs `adb` and `ssh` (`vibem tool add android-tools`). Accepting a key and
+  pairing need a real Android device.
 - Host runtime (task 466): `scripts/host-it.sh` runs `packages/node/test/host.it.test.ts` against the host's real systemd
   (needs `sudo -n`; units `vibem-run-it-*`, 48–128 MB, stopped and reset afterwards).
 - Provisioning probe (tasks 420/503/504): `scripts/probe-it.sh` builds the probe for this arch and

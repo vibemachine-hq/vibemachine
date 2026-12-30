@@ -29,7 +29,7 @@ import { ago, fullTime, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
 import { TestMachinesCard } from './TestMachinesList.js';
 import { JoinTokensCard } from './JoinTokensCard.js';
-import { NetworkDevicesCard } from './NetworkDevicesCard.js';
+import { TestDevicesCard } from './TestDevicesCard.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { ProvisionDetail, ProvisionsCard } from './provisions/ProvisionPages.js';
 import {
@@ -423,7 +423,7 @@ function NodeList() {
           ))}
         </ul>
       </div>
-      <NetworkDevicesCard />
+      <TestDevicesCard />
       <ProvisionsCard />
       <JoinTokensCard />
     </div>

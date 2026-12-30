@@ -3201,7 +3201,6 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   projects whose **own** role names it (the global default falls back per project). `vibem integration use` adds to list
   roles (from the role's current value there) and sets single roles; `--remove` takes a name out.
 
-
 - **2026-12-06 — SSH remotes through the git proxy: a per-request SSH bridge on the master (task VM-960, from VM-954
   option a).** Runs clone fresh through the master's proxy (VM-805), which only spoke http(s) upstream, so sessions
   with SSH remotes stayed on the node's mirror path and nodes held the deploy key. The proxy now keeps its smart HTTP
@@ -5965,7 +5964,6 @@ node streams them from the artifact store over node protocol 49 into the workspa
 artifact store's largest object), `total_max_mb` ≤ 1024, `image_max_mb` ≤ 24 (images still travel inline as provider
 image input). A protocol-48 node is refused a large message attachment (409) and gets no large task files.
 
-
 ### 2026-12-17 — Parallel chats with the global controller (VM-2116, VM-2120)
 
 Owner decision 2026-12-17: up to 5 chats with the global controller at once, each its own provider session; memory,
@@ -6090,7 +6088,6 @@ longer dies with the node's pipes; a re-adopting node reads on from saved byte o
 reader no longer holds the command (VM-1972): output waits on disk instead of in memory, and the files go with the
 unit. The relay needs the pipe on the same kernel, so it is on for Docker on Linux only (`VIBEM_STDIN_RELAY=0` turns
 it off) and never in a shared session container. Browser sessions still live in the node process and are drained.
-
 
 ### 2026-12-21 — A push the remote refuses fails the run and holds the project like a setup failure (VM-2182)
 
@@ -7566,11 +7563,22 @@ busy day had 51; it now lists up to 100 in one last section, each with a Change 
 
 ## 2026-12-30 — Test devices on the network are held by one run (VM-3120)
 
-Owner request: one registry for every kind of test device, with one reservation. The first part covers SSH devices. Agent
-decisions: a device is asked for in `requirements.devices` like a node device, so names and labels may not overlap; the
-hold starts when the run is created, not at its dispatch, so two starts at once cannot both count on the device; the
-owner's "in use" mark does not take a device from the run that holds it; a device the master cannot reach is given to no
-run.
+### 2026-12-30 — One registry of test devices, whatever connects them (VM-3120)
+
+Owner request: one registry for every kind of test device, with one reservation. Agent decisions:
+
+- A device is asked for by name in `requirements.devices`, like a node device's label, so names and labels may not
+  overlap. The hold starts when the run is created, not at its dispatch, so two starts at once cannot both count on the
+  device. The owner's "in use" mark does not take a device from the run that holds it. A device that does not answer is
+  given to no run.
+- An attached device (USB, serial) refers to the device its node discovered and gives it its name as label. The node
+  keeps doing what it did (discovery, passing it into the container); reservation is the registry's. Node devices that
+  nobody registers work as before.
+- A run cannot take an attached device after its start or give it back early: it is part of the run's container.
+- Each Android device has an ADB key of its own, made when it is added. A device has to accept a key once; a key per run
+  would ask on its screen every time, and one key for all would let a run into devices it does not hold.
+- The run that takes a device reads its facts, with one script for every connection. The master needs no way in for
+  that, and it also works for devices only a node reaches. The master itself uses adb only to pair a device.
 
 ### 2026-12-30 — A repo may live on another git host than its project (agent decision, VM-3117)
 

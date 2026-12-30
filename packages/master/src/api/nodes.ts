@@ -17,7 +17,7 @@ import { DockerActionService, type DockerActionRequest, type NodeService } from 
 import type { EventBus } from '../events/index.js';
 import type { JobService } from '../jobs/index.js';
 import type { DeviceService } from '../nodes/devices.js';
-import type { NetworkDeviceService } from '../nodes/network-devices.js';
+import type { TestDeviceService } from '../nodes/test-devices.js';
 import type { PruneParams } from '../nodes/prune.js';
 import type { Principal } from '../auth/routes.js';
 import type { InboxService } from '../inbox/service.js';
@@ -524,12 +524,8 @@ export function registerDeviceRoutes(api: FastifyInstance, deps: RegisterDeps, d
   );
 }
 
-/** `/network-devices` (task VM-3120, SPEC §4.8). */
-export function registerNetworkDeviceRoutes(
-  api: FastifyInstance,
-  deps: RegisterDeps,
-  devices: NetworkDeviceService,
-): void {
+/** `/test-devices` (task VM-3120, SPEC §4.8). */
+export function registerTestDeviceRoutes(api: FastifyInstance, deps: RegisterDeps, devices: TestDeviceService): void {
   /** The project a run or project controller is confined to; undefined = every device. */
   const projectOf = (principal: Principal | null): string | undefined => {
     const grant = principal?.grant;
@@ -539,30 +535,34 @@ export function registerNetworkDeviceRoutes(
     if (principal?.grant.kind !== 'run') throw new HttpError(403, 'forbidden', 'only a run can do this');
     return principal.grant.run;
   };
-  registerRoute(api, routes.getNetworkDevices, deps, ({ principal }) => ({
+  registerRoute(api, routes.getTestDevices, deps, ({ principal }) => ({
     items: devices.list(projectOf(principal)),
   }));
-  registerRoute(api, routes.createNetworkDevice, deps, ({ body, principal }) =>
-    devices.create(body, actorOf(principal)),
-  );
-  registerRoute(api, routes.updateNetworkDevice, deps, ({ params, body, ifMatch, principal }) =>
+  registerRoute(api, routes.createTestDevice, deps, ({ body, principal }) => devices.create(body, actorOf(principal)));
+  registerRoute(api, routes.updateTestDevice, deps, ({ params, body, ifMatch, principal }) =>
     devices.patch(params.dev, body, actorOf(principal), ifMatch),
   );
-  registerRoute(api, routes.deleteNetworkDevice, deps, ({ params, principal }) => {
+  registerRoute(api, routes.deleteTestDevice, deps, ({ params, principal }) => {
     devices.delete(params.dev, actorOf(principal));
     return { ok: true as const };
   });
-  registerRoute(api, routes.useNetworkDevice, deps, ({ params, body, principal }) =>
+  registerRoute(api, routes.useTestDevice, deps, ({ params, body, principal }) =>
     devices.use(params.dev, body, actorOf(principal)),
   );
-  registerRoute(api, routes.takeNetworkDevice, deps, ({ params, principal }) =>
+  registerRoute(api, routes.takeTestDevice, deps, ({ params, principal }) =>
     devices.take(params.dev, runOf(principal)),
   );
-  registerRoute(api, routes.releaseNetworkDevice, deps, ({ params, principal }) =>
+  registerRoute(api, routes.releaseTestDevice, deps, ({ params, principal }) =>
     devices.giveBack(params.dev, runOf(principal)),
   );
-  registerRoute(api, routes.getNetworkDeviceCredential, deps, ({ params, principal }) =>
-    devices.credential(params.dev, runOf(principal)),
+  registerRoute(api, routes.getTestDeviceConnection, deps, ({ params, principal }) =>
+    devices.access(params.dev, runOf(principal)),
+  );
+  registerRoute(api, routes.reportTestDevice, deps, ({ params, body, principal }) =>
+    devices.report(params.dev, runOf(principal), body),
+  );
+  registerRoute(api, routes.authorizeTestDevice, deps, ({ params, body, principal }) =>
+    devices.authorize(params.dev, body, actorOf(principal)),
   );
 }
 
