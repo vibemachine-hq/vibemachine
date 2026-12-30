@@ -2754,7 +2754,11 @@ function DetailCard({
       ) : item.type === 'digest' ? (
         // The morning digest (task VM-200) is markdown built by code: sections, lists and links into the app.
         <Section label="Summary">
-          <div className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] max-md:text-[14px]" data-testid="digest-body">
+          {/* Rows with a Change link are 44 px high on phones: closer rows cover each other's tap areas (VM-3122). */}
+          <div
+            className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] max-md:text-[14px] max-md:[&_li:has([href*=answer])]:py-3"
+            data-testid="digest-body"
+          >
             <Markdown text={context} breaks />
           </div>
         </Section>
