@@ -4,7 +4,7 @@
  * remote); in an edit an emptied field stores the default its placeholder names, and an emptied remote is refused
  * (VM-2555).
  */
-import type { GitWebhookInstallResult, Repo, RepoMirror, RepoRole, SecretInput } from '@vibem/shared';
+import type { GitWebhookInstallResult, Integration, Repo, RepoMirror, RepoRole, SecretInput } from '@vibem/shared';
 import {
   agentBranchPatternProblem,
   genericRemoteInfo,
@@ -17,6 +17,11 @@ export interface RepoForm {
   name: string;
   role: RepoRole;
   remote: string;
+  /** A new repo's git integration (VM-3117); '' = the project's git provider. */
+  host: string;
+  /** Its name there when it is created; '' = the default, `<project>-<repo>`. */
+  remote_name: string;
+  visibility: 'private' | 'public';
   path: string;
   default_branch: string;
   merge_to: string;
@@ -48,6 +53,9 @@ export function repoForm(r: Repo | null): RepoForm {
     name: r?.name ?? '',
     role: r?.role ?? 'code',
     remote: r?.remote ?? '',
+    host: r?.host ?? '',
+    remote_name: '',
+    visibility: 'private',
     path: r?.path ?? '',
     default_branch: r?.default_branch ?? '',
     merge_to: r?.merge_to ?? '',
@@ -71,13 +79,38 @@ export function repoDefaults(f: RepoForm): Pick<RepoForm, 'path' | 'default_bran
 
 const REMOTE_FORMS = 'http(s) or ssh URL, or gitea:owner/repo.';
 
+/** Name, visibility and host are asked for a new repo the agents change (VM-3117). */
+export const choosesHost = (f: Pick<RepoForm, 'role'>, r: Repo | null): boolean => !r && f.role !== 'reference';
+
+/** A git integration a repo can be hosted with; `host` is what `Repo.host` calls it. */
+export interface GitHost {
+  host: string;
+  integration: Pick<Integration, 'name' | 'provider' | 'url'>;
+}
+
+/** The enabled git integrations the project may use, besides its own provider `own` (VM-3117); the server decides. */
+export function gitHosts(
+  integrations: readonly Integration[] | undefined,
+  projectId: string,
+  own: string | null | undefined,
+): GitHost[] {
+  return (integrations ?? []).flatMap((i) => {
+    const from = i.migrated_from;
+    if (!i.enabled || !i.kinds.includes('git')) return [];
+    if (i.allowed_projects.length && !i.allowed_projects.includes(projectId)) return [];
+    if (from && from.table !== 'git_providers' && from.table !== 'builtin') return [];
+    const host = from ? from.key : i.name;
+    return host === own ? [] : [{ host, integration: i }];
+  });
+}
+
 /** The hint of the Remote field: what an empty one means here (VM-2555). `hosts`: the git provider creates repos. */
 export function remoteHint(f: RepoForm, r: Repo | null, hosts: boolean): string {
   if (f.role === 'reference') return `Required for a reference repo. ${REMOTE_FORMS}`;
   if (r?.remote) return REMOTE_FORMS;
   return r || !hosts
     ? `Empty = no remote: runs cannot start until it has one. ${REMOTE_FORMS}`
-    : `Empty = a repo hosted by the git provider. ${REMOTE_FORMS}`;
+    : `Empty = a new repo is created on ${choosesHost(f, r) && f.host ? f.host : 'the git provider'}. ${REMOTE_FORMS}`;
 }
 
 /** Why the remote cannot be saved empty, or null (VM-2555): only a new repo gets one from the git provider. */
@@ -116,6 +149,14 @@ export function repoBody(f: RepoForm, r: Repo | null): Record<string, unknown> {
     const out: Record<string, unknown> = { name: f.name.trim(), role: f.role };
     for (const k of ['remote', 'path', 'default_branch', 'merge_to'] as const) {
       if (f[k].trim()) out[k] = f[k].trim();
+    }
+    if (choosesHost(f, r)) {
+      if (f.host) out['host'] = f.host;
+      // Only for a repo created there: with a remote the master refuses them.
+      if (!f.remote.trim()) {
+        if (f.remote_name.trim()) out['remote_name'] = f.remote_name.trim();
+        if (f.visibility === 'public') out['visibility'] = 'public';
+      }
     }
     if (credential) out['credential'] = credential;
     if (f.readonly) out['readonly'] = true;
@@ -211,11 +252,22 @@ export interface RepoHosting {
 }
 
 export function repoHosting(
-  r: Pick<Repo, 'remote' | 'credential'>,
-  provider: { kind: string; url: string | null; poll_minutes: number } | undefined,
+  r: Pick<Repo, 'remote' | 'credential' | 'host'>,
+  provider: { kind: string; url: string | null; poll_minutes: number } | null | undefined,
 ): RepoHosting {
   if (!r.remote)
     return { label: 'local only', features: 'No remote: runs cannot start until it has one.', generic: false };
+  // On a git integration of its own (VM-3117): the master checked that it hosts the remote.
+  if (r.host) {
+    return {
+      label: r.host,
+      features:
+        provider === null
+          ? `The git integration ${r.host} is not available: runs and merges cannot reach this repo.`
+          : `Hosted with the git integration ${r.host}, not the project's git provider.`,
+      generic: false,
+    };
+  }
   const ssh = isSshRemoteUrl(r.remote);
   const polled = provider && provider.poll_minutes > 0 ? `polled every ${provider.poll_minutes} min` : 'not polled';
   const hosted =
@@ -250,11 +302,14 @@ export function repoHosting(
  * merged, so they have no integration at all.
  */
 export function integrationBlock(
-  r: Pick<Repo, 'remote' | 'credential' | 'role' | 'readonly'>,
+  r: Pick<Repo, 'remote' | 'credential' | 'role' | 'readonly' | 'host'>,
   provider:
-    { kind: string; url: string | null; poll_minutes: number; capabilities?: { pull_requests: boolean } } | undefined,
+    | { kind: string; url: string | null; poll_minutes: number; capabilities?: { pull_requests: boolean } }
+    | null
+    | undefined,
 ): string | null {
   if (r.role === 'reference' || r.readonly) return 'Read-only repos are never merged.';
+  if (provider === null) return `The git integration ${r.host} is not available.`;
   if (!provider) return 'Loading the git provider…';
   if (!provider.capabilities?.pull_requests) {
     const kind = provider.kind === 'builtin' ? 'the built-in git server' : provider.kind;

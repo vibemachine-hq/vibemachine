@@ -24,3 +24,25 @@ export function checkVerificationReported(
     { task: task.key, missing },
   );
 }
+
+/**
+ * The run's part of a split owner check (task VM-3124): a test run verifies only when its note says how each step went,
+ * else 409 `verification_unreported`. The dev handoff does not count: it names the steps before anyone did them.
+ */
+export function checkRunStepsReported(
+  run: Pick<Run, 'mode'> | undefined,
+  task: Pick<Task, 'key' | 'owner_check'>,
+  note: string | undefined,
+): void {
+  if (run?.mode !== 'test' || !task.owner_check) return;
+  const missing = unreportedChecks(task.owner_check.run_steps.map((s) => `- ${s}`).join('\n'), note ?? '');
+  if (!missing.length) return;
+  throw new HttpError(
+    409,
+    'verification_unreported',
+    `${task.key} has an owner check whose first part is yours; the verify note does not report: ` +
+      `${missing.map((m) => `"${m}"`).join(', ')}. Do each step and verify with -m repeating it with its result; ` +
+      `what you cannot do: \`vibem task wait-owner ${task.key} --run-cannot "<why>"\``,
+    { task: task.key, missing },
+  );
+}

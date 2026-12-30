@@ -32,7 +32,7 @@ import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { SshKeyField } from '../../ui/SshKeyField.js';
 import { repoNameFromUrl } from '../FirstProjectFields.js';
 import { RepoAccess } from './RepoAccess.js';
-import { useGitProvider, useGitProviders } from '../../ui/git.js';
+import { PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
 import {
   DEFAULT_RUN_BRANCH,
   hasCredential,
@@ -45,6 +45,8 @@ import {
   repoDefaults,
   repoForm,
   repoHosting,
+  choosesHost,
+  gitHosts,
   REPO_ROLE_HINT,
   WEBHOOK_KINDS,
   WEBHOOK_PING_WAIT_S,
@@ -56,13 +58,14 @@ import {
 import { CiSection } from './Ci.js';
 import { ReviewsCard } from './Reviews.js';
 import { BlockingRuleNote, BranchRules } from './BranchRules.js';
-import { projectRolesKey } from '../integrations/model.js';
+import { projectRolesKey, providerLabel } from '../integrations/model.js';
 import { MoveProvider } from './MoveProvider.js';
 import { MirrorsSection } from './Mirrors.js';
 import { PushRules } from './PushRules.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { reposKey } from './queryKeys.js';
+import { useIntegrations } from '../integrations/query.js';
 export const deployKeyKey = (projectId: string) => ['repos', 'deploy-key', projectId] as const;
 export const gitAccountKey = (projectId: string) => ['repos', 'git-account', projectId] as const;
 
@@ -99,6 +102,22 @@ export function useProjectGitProvider(project: Pick<Project, 'git_provider'>) {
     name: entry.name,
     checked: false,
   };
+}
+
+/**
+ * The git provider of one repo (VM-3117): its own host, else the project's. A host only integrations know (Forgejo,
+ * Bitbucket) opens pull requests like the others. undefined = loading, null = the host is gone or off.
+ */
+function useRepoGitProvider(project: Project, r: Pick<Repo, 'host'>) {
+  const own = useProjectGitProvider(project);
+  const entry = useGitProviders().data?.find((g) => g.name === r.host);
+  const integrations = useIntegrations().data;
+  const row = integrations?.find((i) => i.name === r.host && i.enabled && !i.migrated_from);
+  if (!r.host) return own;
+  const poll_minutes = own?.poll_minutes ?? 0;
+  if (entry) return { kind: entry.kind, url: entry.url, poll_minutes, capabilities: entry.capabilities };
+  if (!row) return integrations ? null : undefined;
+  return { kind: row.provider, url: row.url, poll_minutes, capabilities: { pull_requests: true } };
 }
 
 /** Where the project's repos live (task 383): its git provider, URL and owner, reachability. */
@@ -499,7 +518,7 @@ function RepoRow({
   onEdit: () => void;
   onRemove: () => void;
 }) {
-  const provider = useProjectGitProvider(project);
+  const provider = useRepoGitProvider(project, r);
   const hosting = repoHosting(r, provider);
   const owner = useMe().data?.scope === 'owner';
   const integration = r.role === 'reference' || r.readonly ? null : INTEGRATION_LABELS[r.integration];
@@ -635,7 +654,7 @@ const INTEGRATION_LABELS = { direct: 'direct', pull_request: 'pull request' } as
  */
 function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }) {
   const qc = useQueryClient();
-  const block = integrationBlock(r, useProjectGitProvider(project));
+  const block = integrationBlock(r, useRepoGitProvider(project, r));
   const tracker = useQuery({
     queryKey: projectRolesKey(project.id),
     queryFn: () => api.ops.getProjectIntegrations({ params: { id: project.id } }) as Promise<ProjectIntegrations>,
@@ -741,7 +760,16 @@ export function savedWarningTitle(repo: Pick<Repo, 'name' | 'warnings'>): string
 export const ADDABLE_ROLES = ['code', 'reference'] as const;
 
 /** Repo dialog fields that show a refusal at their input (VM-2096). */
-const REPO_FIELDS = new Set(['name', 'remote', 'default_branch', 'merge_to', 'path']);
+const REPO_FIELDS = new Set([
+  'name',
+  'host',
+  'remote_name',
+  'visibility',
+  'remote',
+  'default_branch',
+  'merge_to',
+  'path',
+]);
 /** The same for the push rules, which only show in expert mode (VM-2831). */
 const PUSH_FIELDS = new Set<string>(['push_allow', 'push_deny', 'agent_branch_pattern'] satisfies PushRuleField[]);
 
@@ -765,7 +793,13 @@ export function RepoDialog({
   const problems = repo ? pushRuleProblems(form, repo) : {};
   const defaults = repoDefaults(form);
   const noRemote = remoteProblem(form, repo);
-  const hosts = useProjectGitProvider(project)?.capabilities.repos ?? true;
+  const own = useProjectGitProvider(project);
+  const ownCreates = own?.capabilities.repos ?? true;
+  const choices = gitHosts(useIntegrations().data, project.id, project.git_provider ?? own?.name);
+  // A chosen host creates the repo; which ones cannot (a GitHub App on a user account) the master says.
+  const hosts = form.host !== '' || ownCreates;
+  const choosing = choosesHost(form, repo);
+  const creates = choosing && hosts && !form.remote.trim();
   const save = useMutation({
     mutationFn: () =>
       repo
@@ -843,6 +877,27 @@ export function RepoDialog({
             </Labeled>
           </>
         )}
+        {choosing && choices.length ? (
+          <Labeled label="Git host" hint="Where this repo lives. The project's other repos stay where they are.">
+            <select
+              aria-label="Git host"
+              value={form.host}
+              onChange={(e) => set('host', e.target.value)}
+              aria-invalid={shownAt === 'host' || undefined}
+              className={input}
+            >
+              <option value="">
+                {`Project's git provider${own ? ` (${own.name ?? GIT_KIND_LABEL[own.kind] ?? own.kind})` : ''}`}
+              </option>
+              {choices.map((c) => (
+                <option key={c.host} value={c.host}>
+                  {`${c.host} · ${PROVIDER_KIND[c.integration.provider] ?? providerLabel(c.integration.provider)}`}
+                </option>
+              ))}
+            </select>
+            {at('host')}
+          </Labeled>
+        ) : null}
         <Labeled label="Remote" hint={remoteHint(form, repo, hosts)}>
           <input
             aria-label="Remote"
@@ -861,6 +916,39 @@ export function RepoDialog({
             at('remote')
           )}
         </Labeled>
+        {creates ? (
+          <>
+            <Labeled label="Name at the host" hint="A name that is taken there is refused; nothing is changed.">
+              <input
+                aria-label="Name at the host"
+                autoComplete="off"
+                value={form.remote_name}
+                onChange={(e) => set('remote_name', e.target.value)}
+                placeholder={`default: ${project.slug}-${form.name.trim() || 'the repo name'}`}
+                aria-invalid={shownAt === 'remote_name' || undefined}
+                className={`${input} font-mono`}
+              />
+              {at('remote_name')}
+            </Labeled>
+            <Labeled
+              label="Visibility"
+              hint={
+                form.visibility === 'public'
+                  ? 'Anyone can read a public repo, with its whole history.'
+                  : 'Only accounts with access at the host can read it.'
+              }
+              group
+            >
+              <Segmented
+                label="Visibility"
+                value={form.visibility}
+                options={['private', 'public'] as const}
+                onChange={(v) => set('visibility', v)}
+              />
+              {at('visibility')}
+            </Labeled>
+          </>
+        ) : null}
         <label className="flex items-center gap-2 text-[13px]">
           <input type="checkbox" checked={form.readonly} onChange={(e) => set('readonly', e.target.checked)} />
           Read-only (runs never push it)

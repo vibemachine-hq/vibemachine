@@ -1264,13 +1264,29 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   them is the approved plan of `POST /nodes/:id/update` (§17.36). The job result (`PackagesUpdateResult`) is the node
   page's summary card; what changed joins the day's `updates-applied` item, failures stay `health` items, event
   `node.packages_updated` (node activity).
-- **Owner checks** (task VM-113): an acceptance criterion a run cannot check (host, hardware, the owner's eyes) — after
-  trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" --verified-in <place> (--evidence "<ref>"
-  | --reason "<why>") --left "<what is left>" [--verified "<what was checked>"]` (`POST /tasks/:id/wait-owner`, from
-  in_progress or review): an `owner_task` item "Owner check needed: <key> <title>" with the steps, options
-  `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
-  (test runs skip it: it is not in review). Answering **done** finishes the task, anything else rejects it (back to
-  `ready`, attempts + 1, the owner's note in the handoff); the item resolves. Dev and test prompts carry the rule.
+- **Owner checks** (tasks VM-113, VM-3124): an acceptance criterion a run cannot check, after trying what the run has.
+  The check is **split** when it is filed (`vibem task wait-owner <KEY>`, `POST /tasks/:id/wait-owner`, from in_progress
+  or review): `--run-step "<step>"` = what a run can do (install, configure, read logs over any connection it has),
+  `--owner-step "<do> :: <look for> :: <minutes>"` = what needs a person (sound, feel, a button, their login), `--place`
+  = the device, site or place.
+  - *With run steps* the check stays on the task (`owner_check`) and the task goes on to review as usual. Its test run
+    sees the steps in its task block, does them and repeats each with its result in the verify note (else 409
+    `verification_unreported`). The verify then files the owner's card with only the owner steps and the task waits on
+    it; without owner steps the verify finishes the task and the owner sees nothing. A rejected task keeps its check. When
+    `place` names a registered test device the project may use and that answers, it is added to
+    `requirements.devices`, so the test run gets it.
+  - *What the test run cannot do*: `--run-cannot "<why>"` alone; the rest comes from the task's check. The card then
+    lists those steps too, with "Why a run could not do it". A dev run may say it at once with its `--run-step`s.
+  - *Without run steps* the card is filed now.
+  - Refused (400): git commands, builds and shell commands in an owner step; git and builds a run "cannot" do; run steps
+    from a test run without `run_cannot`; run steps where `require_test_verification` is off; free text (`-m`) from
+    anyone but the owner.
+  The card is an `owner_task` item "Owner check needed: <key> <title>", options `done`/`failed`, each step with what to
+  look for and its time; the task is `waiting` with `waiting_on` = the item (test runs skip it). Answering **done**
+  finishes the task, anything else rejects it (back to `ready`, attempts + 1, the owner's note in the handoff).
+  *Sessions*: the item's `owner_check {place, session, minutes, cannot}`. Open checks with one `session` (the registered
+  device in every project, else the place's name within the project, compared without case, spaces and punctuation) stand
+  together in Needs me under the place with their number and total time; each is answered by itself.
   An owner check is for what Docker (incl. foreign architectures under QEMU) cannot verify: physical devices/GPU, the owner's
   devices/browser/push, a real separate machine over the real network, owner-only credentials, host-only scripts.
   *Run evidence first* (task VM-1662): the check carries where the run verified it before asking — `verified_in`
@@ -1282,8 +1298,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   "Left for you: real Pi" and the evidence, an artifact id as a link with the artifact's name.
   Measure: owner checks answered `failed` per window, by place (cycle stats `owner_checks`, "Cycle measures";
   the Runs tab's work cycle card, `vibem cycle stats`), the target under 5 %.
-  *Controller first* (task VM-1761, `inbox.owner_checks`, per project): `controller_first` (default) classifies each
-  owner check a run raises from its title, steps and "left for the owner" line (not from what the run already
+  *Controller first* (task VM-1761, `inbox.owner_checks`, per project): with `controller_first` (default) a card with
+  owner steps is the owner's; one made only of steps no run could do is classified from its title, steps and "left for the owner" line (not from what the run already
   verified): words for the owner's device (phone, tablet, PWA, push to their phone), a browser login (OAuth, 2FA,
   signing in to their account), their credentials (their/production tokens, passwords, keys), real hardware (Pi, USB,
   GPU, physical), their own eyes or their mail/chat keep it with the owner (thread note "Kept for the owner: needs
@@ -1298,22 +1314,20 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   says `vibem inbox say <id> "needs the owner: <why>"`, when no controller session can take it (one that is queued,
   starting or waking can: the check is held and goes in once it runs, like run requests, design reviews and guard
   holds, VM-2355), and when nobody answered within 24 h (the inbox sweep). Checks the owner or a controller raise themselves are not classified.
-  `owner` = always the owner: nothing is classified and **Take this check** is refused (409) for the project's checks;
-  `off` = nothing is classified (every check is the owner's; Take this check in danger mode still works).
+  `owner` = always the owner: nothing is split or classified (the card lists the run steps too and says why) and **Take this check** is refused (409) for the project's checks;
+  `off` = nothing is split or classified (every check is the owner's; Take this check in danger mode still works).
   Tests: `packages/master/test/owner-check-route.test.ts`, `packages/master/src/inbox/owner-check-router.test.ts`.
   In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
   run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
   Discuss opens the controller. These items get no one-tap quick options in the list.
   *The build* (task VM-276): `wait-owner` from a running run makes the master push the run branch at once (push on
   demand, VM-154; one retry after its rate limit) and write a `## How to get this build` section into the item before
-  the answer hint — per repo the branch, commit and commit count, and commands that test it in a throwaway worktree
-  (`git fetch origin <branch> && git worktree add --detach /tmp/<key>-<repo> FETCH_HEAD`, …, `git worktree remove`)
-  without touching the owner's checkout; no commits on the branch → "test `<merge_to>` as it is"; a failed push says
+  the answer hint — per repo the branch, commit and commit count, no git commands (VM-3124); a card with only owner
+  steps gets no section; no commits on the branch → "test `<merge_to>` as it is"; a failed push says
   so (the item is still created) and the run is steered to commit and `vibem run push`. When the run's branch is
   merged (`run.merged`), the section becomes "Now in `<base>` at `<sha>`" (event `inbox.updated`). With several repos
-  each keeps its own line — on its branch, not pushed (with the reason), or now in `<base>` — and only the branches not
-  merged yet keep their commands (VM-2462). The inbox shows it
-  as its own block with a **Copy** button for the commands. Run prompts: commit before `wait-owner`; steps refer to
+  each keeps its own line — on its branch, not pushed (with the reason), or now in `<base>` — (VM-2462). The inbox shows it
+  as its own block. Run prompts: commit before `wait-owner`; steps refer to
   that build, not to "a main that includes …".
 - **Live answers** (task VM-141): when the owner answers an item, running work runs (dev, test, merge) that hold a
   linked task, asked the item themselves, or — test runs — have a linked task in their review queue are steered with
@@ -9034,6 +9048,9 @@ like `notifications.*`: a controller that could re-point a role could route code
   used exactly; a taken one is a 409 and changes nothing. A controller's public repo waits for the owner's approval.
   Git, merges, sync, webhooks and run credentials of the repo use its host; the project's other repos stay where they
   are. An integration that hosts repos cannot be removed or narrowed away from their project.
+  An imported project keeps a repo's host when an integration of that name is here, open to every project, and hosts
+  the remote; else the repo is linked by its URL and a note says why. When the project's own provider fails at run start,
+  the credentials of the other hosts are still handed out.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).
