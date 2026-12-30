@@ -10,8 +10,10 @@ import { actorOf } from './actor.js';
 import { attachmentHeader } from './files.js';
 import { registerRoute, type RegisterDeps, type RouteCall } from './register.js';
 
-/** `bytes=<from>-[<to>]` within `size`; null = the whole file; 416 for one that starts past the end. */
+/** `bytes=<from>-[<to>]` or `bytes=-<last n>` within `size`; null = the whole file; 416 for one that starts past the end. */
 export function byteRange(header: string | undefined, size: number): { start: number; end: number } | null {
+  const tail = /^bytes=-(\d{1,15})$/.exec(header?.trim() ?? '');
+  if (tail && size > 0 && Number(tail[1]) > 0) return { start: Math.max(0, size - Number(tail[1])), end: size - 1 };
   const m = /^bytes=(\d{1,15})-(\d{1,15})?$/.exec(header?.trim() ?? '');
   if (!m) return null;
   const start = Number(m[1]);

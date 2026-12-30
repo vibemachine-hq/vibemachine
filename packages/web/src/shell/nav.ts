@@ -6,6 +6,7 @@ import {
   Bot,
   FolderKanban,
   History,
+  Images,
   Inbox,
   LayoutDashboard,
   ListChecks,
@@ -42,6 +43,7 @@ export const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/inbox', label: 'Inbox', icon: Inbox, badge: 'inbox', expert: true },
   { to: '/projects', label: 'Projects', icon: FolderKanban },
+  { to: '/gallery', label: 'Gallery', icon: Images, expert: true },
   { to: '/nodes', label: 'Nodes', icon: Server, expert: true },
   { to: '/integrations', label: 'Integrations', icon: Plug, expert: true },
   { to: '/pipelines', label: 'Pipelines', icon: Workflow, expert: true },
@@ -60,7 +62,7 @@ export const SIDEBAR_NAV: NavItem[] = NAV.flatMap((n) => (n.to === '/usage' ? [n
 
 /**
  * The entries a mode shows (VM-1779): simple mode keeps Needs me, the Controller, the Dashboard, Projects, Usage and
- * Settings — the Inbox (Needs me lists what in it waits), Nodes (the dashboard has its card), Integrations, Pipelines
+ * Settings — the Inbox (Needs me lists what in it waits), Nodes (the dashboard has its card), the Gallery of all projects (each project has its own), Integrations, Pipelines
  * and Activity · Jobs · History are expert entries.
  */
 export function navFor<T extends Pick<NavItem, 'expert'>>(items: readonly T[], simple: boolean): T[] {

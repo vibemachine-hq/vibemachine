@@ -67,12 +67,13 @@ describe('workshop UI (task 331)', () => {
     const ws = projectTabs('workshop');
     expect(ws.map((t) => t.tab.path)).not.toContain('milestones');
     expect(projectTabs('product')[0]!.label).toBe('Controller');
-    // Products (VM-1440, design VM-1426): seven tabs, no More.
+    // Products (VM-1440, design VM-1426): eight tabs with the Gallery (VM-3126), no More.
     const product = projectTabs('product');
     expect(product.map((t) => t.label)).toEqual([
       'Controller',
       'Board',
       'Runs',
+      'Gallery',
       'Workbench',
       'Memory',
       'Automation',
@@ -95,6 +96,7 @@ describe('workshop UI (task 331)', () => {
       'Controller',
       'Board',
       'Runs',
+      'Gallery',
       'Automation', // VM-1440: Inbox → Needs you, Repos → Settings, Containers → Files, rules → Automation
     ]);
     expect(currentTab(ws, '').key).toBe('chats');

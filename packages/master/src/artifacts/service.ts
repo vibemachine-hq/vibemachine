@@ -10,6 +10,7 @@ import {
   type Artifact,
   type ArtifactKind,
   type ArtifactStore,
+  type ByteRange,
 } from '@vibem/shared';
 import type { Grant } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
@@ -218,10 +219,13 @@ export class ArtifactService {
     return a;
   }
 
-  async content(record: ArtifactRecord): Promise<AsyncIterable<Uint8Array>> {
-    const data = await this.opts.store.get(record.store_ref);
+  async content(record: ArtifactRecord, range?: ByteRange): Promise<AsyncIterable<Uint8Array>> {
+    const { store } = this.opts;
+    const data = await (range && store.capabilities.ranges
+      ? store.get(record.store_ref, range)
+      : store.get(record.store_ref));
     if (!data) throw HttpError.notFound('artifact content is missing from the store');
-    return data;
+    return range && !store.capabilities.ranges ? slice(data, range) : data;
   }
 
   async delete(id: string, actor: string, ownProject: string | null = null, ifMatch?: number[]): Promise<void> {
@@ -261,6 +265,17 @@ export class ArtifactService {
       bytes += a.size;
     }
     return { removed, bytes, kept_for_open_tasks: kept };
+  }
+}
+
+/** The bytes of `range` out of a whole object (a store that cannot read a part of one). */
+async function* slice(data: AsyncIterable<Uint8Array>, { start, end }: ByteRange): AsyncIterable<Uint8Array> {
+  let at = 0;
+  for await (const chunk of data) {
+    const part = chunk.subarray(Math.max(0, start - at), Math.max(0, end + 1 - at));
+    if (part.byteLength) yield part;
+    at += chunk.byteLength;
+    if (at > end) return;
   }
 }
 

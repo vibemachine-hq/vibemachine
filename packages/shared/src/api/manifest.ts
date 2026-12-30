@@ -295,6 +295,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   uploadAttachment: { operationId: 'uploadAttachment', method: 'POST', path: '/uploads', body: false },
   uploadArtifact: { operationId: 'uploadArtifact', method: 'POST', path: '/runs/:id/artifacts', body: false },
   listArtifacts: { operationId: 'listArtifacts', method: 'GET', path: '/artifacts', body: false },
+  listGallery: { operationId: 'listGallery', method: 'GET', path: '/gallery', body: false },
   getArtifact: { operationId: 'getArtifact', method: 'GET', path: '/artifacts/:id', body: false },
   getArtifactContent: { operationId: 'getArtifactContent', method: 'GET', path: '/artifacts/:id/content', body: false },
   addTaskAttachments: { operationId: 'addTaskAttachments', method: 'POST', path: '/tasks/:id/attachments', body: true },

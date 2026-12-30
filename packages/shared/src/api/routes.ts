@@ -121,7 +121,14 @@ import {
   TestMachineParams,
   TestMachineRemoved,
 } from '../schemas/test-machines.js';
-import { Artifact, ArtifactListQuery, ArtifactUploadQuery, TaskAttachmentListQuery } from '../schemas/artifact.js';
+import {
+  Artifact,
+  ArtifactListQuery,
+  ArtifactUploadQuery,
+  GalleryItem,
+  GalleryQuery,
+  TaskAttachmentListQuery,
+} from '../schemas/artifact.js';
 import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
 import { described } from '../schemas/registry.js';
 import { PermissionsQuery, PermissionsView } from '../permissions.js';
@@ -3742,6 +3749,17 @@ const coreRoutes = defineRoutes({
     query: ArtifactListQuery,
     response: listOf(Artifact),
   },
+  listGallery: {
+    method: 'GET',
+    path: '/gallery',
+    summary:
+      'Pictures, videos, sounds and PDFs of tasks, runs and chats with their source, newest first ' +
+      '(filter by project, media, source, task, run, name and time)',
+    tags: ['artifacts'],
+    scopes: [O, C, R],
+    query: GalleryQuery,
+    response: listOf(GalleryItem),
+  },
   getArtifact: {
     method: 'GET',
     path: '/artifacts/:id',
@@ -3754,7 +3772,8 @@ const coreRoutes = defineRoutes({
   getArtifactContent: {
     method: 'GET',
     path: '/artifacts/:id/content',
-    summary: 'Artifact content (its mime type; HTML/SVG are sent as attachments, sandboxed)',
+    summary:
+      'Artifact content (its mime type; HTML/SVG are sent as attachments, sandboxed); one byte `Range` answers 206',
     tags: ['artifacts'],
     scopes: [O, C, R],
     params: IdParams,
