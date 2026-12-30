@@ -152,3 +152,6 @@ export const IMPORT_LISTED_FILES = 1000;
  */
 export const DOCKER_LEFTOVER_KINDS = ['containers', 'images', 'build_cache', 'volumes'] as const;
 export type DockerLeftoverKind = (typeof DOCKER_LEFTOVER_KINDS)[number];
+
+/** Names of project run images built from `.vibemachine/Dockerfile`: this and the project's slug. */
+export const PROJECT_IMAGE_PREFIX = 'vibem-project-';

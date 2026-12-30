@@ -4944,7 +4944,9 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   builds the image. Where the node has none (no run of the project there yet, or an older node), the server is tried in
   the plain run image: an answer counts as passed, a failure is stored as **not checkable** (`ok: false`,
   `checkable: false`). That is no failure: runs still get the server and no inbox item is raised. A failure in the
-  project's image is one, as is any failure of a global server or of one with a node install.
+  project's image is one, as is any failure of a global server or of one with a node install. A project whose last
+  session on the node ran on the plain image is judged there, unless its latest work run on any node used an image of
+  its own (`server.project.own_image`, VM-3107): then the node has no image of it.
 - Implemented (task VM-1666): the default `mcp.dev` / `mcp.test` lists name `gitea`, which only fits a Gitea repo
   host. While a mode's list is the default one, `gitea` follows the project's repo host: kept for a Gitea host, left
   out for GitHub, GitLab, the built-in git or no host (GitHub/GitLab servers come from their integration's "MCP for
