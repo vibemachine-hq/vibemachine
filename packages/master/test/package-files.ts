@@ -71,7 +71,7 @@ export function binaryManifest(v: ManifestValues, encoding: 'utf8' | 'utf16le' =
     Buffer.alloc(0),
     Buffer.concat([
       pool,
-      chunk(0x0180, Buffer.alloc(0), Buffer.concat(Object.values(RESOURCES).map(u32))),
+      chunk(0x0180, Buffer.alloc(0), Buffer.concat(Object.values(RESOURCES).map((id) => u32(id)))),
       element('manifest', [
         attribute('versionCode', 0x10, v.versionCode),
         v.versionName === null
@@ -90,7 +90,7 @@ const prefixed = (...parts: Buffer[]) => {
 };
 
 /** Puts an APK Signing Block (scheme v2 by default) with the certificate before the zip's directory. */
-export function signApk(apk: Buffer, scheme = 0x7109871a, cert = SIGNER_CERT): Buffer {
+export function signApk(apk: Buffer, scheme = 0x7109871a, cert: Buffer = SIGNER_CERT): Buffer {
   const directory = apk.readUInt32LE(apk.length - 6);
   const signed = prefixed(prefixed(), prefixed(prefixed(cert)));
   const value = prefixed(prefixed(signed));
