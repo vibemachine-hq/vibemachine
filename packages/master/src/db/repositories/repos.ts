@@ -14,6 +14,8 @@ export interface RepoInput {
   name: string;
   role?: RepoRole;
   remote?: string;
+  /** Git provider hosting it, when not the project's (VM-3117). */
+  host?: string | null;
   /** Default: "." for the workspace repo, the repo name otherwise. */
   path?: string;
   default_branch?: string;
@@ -71,6 +73,7 @@ export function repoRepository({ db, newId }: RepoContext) {
           name: input.name,
           role,
           remote: input.remote ?? '',
+          host: input.host ?? null,
           path: input.path ?? (role === 'workspace' ? '.' : input.name),
           default_branch: defaultBranch,
           readonly: input.readonly ?? role === 'reference',

@@ -90,7 +90,7 @@ import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, repoHostMcp, usableWithGit } from '../mcp/service.js';
 import { entryRunInstalls } from '../tools/preinstall.js';
 import type { SkillService } from '../skills/service.js';
-import type { ProjectGit } from '../git/providers.js';
+import { repoGit, type ProjectGit } from '../git/providers.js';
 import { parseCredential, REMOTE_CREDS_ENV, type RemoteCredential } from '../git/remote-creds.js';
 import { RunGitCipher, type SecretVault } from '../secrets/vault.js';
 import { dangerRepoPlan, type DangerRepoPlan } from './danger-repos.js';
@@ -162,7 +162,7 @@ export interface NodeRunDispatcherOptions {
   git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'> &
     Partial<Pick<GitProvider, 'gitCredential'>> & { readonly name?: string };
   /** Providers per project (decision 59, task 411); preferred over `git`. */
-  gitFor?: Pick<ProjectGit, 'forProject'>;
+  gitFor?: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   /** The run's system log (task VM-54): node steps (`run.step`) and the session start. */
   runLog?: Pick<RunLogService, 'record'>;
   /** Pins the SSH host keys of the run's SSH remotes before the node connects (task 323). */
@@ -1469,6 +1469,43 @@ export class NodeRunDispatcher implements RunDispatcher {
    * issue.
    */
   private async issueRepoTokens(
+    projectId: string,
+    principal: string,
+    repos: NodeRunStartMessage['run']['repos'],
+    names: { read: string; push?: string },
+  ): Promise<Record<string, string> | null> {
+    const rows = this.opts.repos.repos.list(projectId);
+    const elsewhere = new Set(rows.filter((r) => r.host).map((r) => r.name));
+    const own = await this.issueProjectTokens(
+      projectId,
+      principal,
+      repos.filter((r) => !elsewhere.has(r.name)),
+      names,
+    );
+    // Repos on a host of their own (VM-3117): that host's credential, for the node only.
+    const extra: RemoteCredential[] = [];
+    for (const row of rows.filter((r) => r.host && !r.credential && r.provider_access)) {
+      const spec = repos.find((r) => r.name === row.name);
+      const url = spec && parseUrl(spec.remote);
+      if (!spec || !url || !this.opts.gitFor) continue;
+      try {
+        const got = await this.providerNodeCredentials(repoGit(this.opts.gitFor, row), [{ r: spec, url }], url.origin);
+        extra.push(...(JSON.parse(got?.[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[]));
+      } catch (err) {
+        this.opts.log?.('git credential of a repo host not available', {
+          project_id: projectId,
+          repo: row.name,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    if (!extra.length) return own;
+    const earlier = JSON.parse(own?.[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[];
+    return { ...own, [REMOTE_CREDS_ENV]: JSON.stringify([...earlier, ...extra]) };
+  }
+
+  /** {@link issueRepoTokens} for the repos on the project's own provider. */
+  private async issueProjectTokens(
     projectId: string,
     principal: string,
     repos: NodeRunStartMessage['run']['repos'],

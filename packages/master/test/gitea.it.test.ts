@@ -978,7 +978,7 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
         registerGitReadProxy(
           app,
           readProxy,
-          projectReadProxyUpstream(t.db.repos, (id) => t.providers.forProject(id)),
+          projectReadProxyUpstream(t.db.repos, (repo) => t.providers.forRepo(repo)),
         );
         const port = await freeTestPort();
         await app.listen({ host: '127.0.0.1', port });

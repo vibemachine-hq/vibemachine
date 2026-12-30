@@ -502,13 +502,31 @@ export class IntegrationPoller {
       );
   }
 
-  /** Projects whose git provider is this integration (by name, or the legacy provider it was migrated from). */
+  /** Whether a git provider's name is this integration (its name, or the legacy provider it was migrated from). */
+  private isHost(row: IntegrationRow, provider: string | null | undefined): boolean {
+    const name = provider?.toLowerCase();
+    if (!name) return false;
+    return (
+      name === row.name.toLowerCase() ||
+      (row.migrated_table === 'git_providers' && name === row.migrated_key?.toLowerCase())
+    );
+  }
+
+  /** The project's repos on this integration: by their own host (VM-3117), else by the project's git provider. */
+  private reposOn(row: IntegrationRow, projectId: string): Repo[] {
+    const provider = this.opts.repos.projects.get(projectId)?.git_provider;
+    return this.opts.repos.repos.list(projectId).filter((r) => this.isHost(row, r.host ?? provider));
+  }
+
+  /** Projects whose git provider is this integration, or with a repo hosted on it. */
   private projectsOf(row: IntegrationRow): string[] {
-    const names = new Set([row.name.toLowerCase()]);
-    if (row.migrated_table === 'git_providers' && row.migrated_key) names.add(row.migrated_key.toLowerCase());
     return this.opts.repos.projects
       .list()
-      .filter((p) => p.git_provider && names.has(p.git_provider.toLowerCase()))
+      .filter(
+        (p) =>
+          this.isHost(row, p.git_provider) ||
+          this.opts.repos.repos.list(p.id).some((r) => r.host && this.isHost(row, r.host)),
+      )
       .map((p) => p.id);
   }
 
@@ -518,8 +536,8 @@ export class IntegrationPoller {
   }
 
   /** Whether webhooks cover the project: every repo a pass would read had a delivery of its own (VM-2461). */
-  private covered(projectId: string, now: number): boolean {
-    const repos = this.opts.repos.repos.list(projectId).filter((r) => r.provider_access && remotePath(r));
+  private covered(row: IntegrationRow, projectId: string, now: number): boolean {
+    const repos = this.reposOn(row, projectId).filter((r) => r.provider_access && remotePath(r));
     if (repos.length) return repos.every((r) => this.repoFresh(r.id, now));
     const at = this.webhooks.get(projectId);
     return at !== undefined && now - at < WEBHOOK_FRESH_MS;
@@ -535,7 +553,7 @@ export class IntegrationPoller {
     if (intervalS <= 0) return { active: 'off', projects: [] };
     const projects = this.projectsOf(row);
     if (mode === 'poll') return { active: 'poll', projects };
-    const quiet = projects.filter((p) => !this.covered(p, now));
+    const quiet = projects.filter((p) => !this.covered(row, p, now));
     if (projects.length > 0 && quiet.length === 0) return { active: 'webhook', projects: [] };
     return { active: 'poll', projects: quiet };
   }
@@ -612,7 +630,7 @@ export class IntegrationPoller {
         if (silent >= UNREACHABLE_MAX) break;
         const seen: Seen = { published: 0, activity: false };
         try {
-          for (const repo of this.opts.repos.repos.list(projectId)) {
+          for (const repo of this.reposOn(row, projectId)) {
             if (!repo.provider_access || skip?.(repo)) continue;
             const path = this.repoStateOf(repo).path ?? remotePath(repo, cfg);
             const plan = path ? watchPlan(cfg, path) : null;
@@ -959,8 +977,7 @@ export class IntegrationPoller {
       const since = new Date(from).toISOString();
       const until = new Date(now - WEBHOOK_SILENT_AFTER_MS).toISOString();
       const remote = new Set(
-        this.opts.repos.repos
-          .list(projectId)
+        this.reposOn(row, projectId)
           .filter((r) => r.provider_access && r.role !== 'reference')
           .map((r) => r.name),
       );
@@ -1068,7 +1085,7 @@ export class IntegrationPoller {
     let undelivered = false;
     const cut: string[] = [];
     for (const p of this.projectsOf(row)) {
-      for (const r of active === 'poll' ? this.opts.repos.repos.list(p) : []) {
+      for (const r of active === 'poll' ? this.reposOn(row, p) : []) {
         if (mode === 'auto' && this.repoFresh(r.id, now)) continue; // its pushes are delivered
         if (r.provider_access && this.repoState.get(r.id)?.cut)
           cut.push(`${this.opts.repos.projects.get(p)?.slug ?? p}/${r.name}`);

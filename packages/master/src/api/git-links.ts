@@ -6,8 +6,9 @@ import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import type { GitProvider } from '../git/provider.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
-import type { ProjectGit } from '../git/providers.js';
+import { repoGit, type ProjectGit } from '../git/providers.js';
 import { ensureWebhookSecret, webhookKindOf, type WebhookVault } from '../webhooks/git.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -21,7 +22,7 @@ export function registerGitLinkRoutes(
     /** Webhook installation (task VM-14): the vault for the secret, the providers and the default base URL. */
     webhooks?: {
       vault: WebhookVault;
-      gitFor: Pick<ProjectGit, 'forProject'>;
+      gitFor: Pick<ProjectGit, 'forProject' | 'forRepo'>;
       baseUrl: string;
       /** Install times and deliveries per project (the integration poller, VM-2195): the ping is waited for there. */
       deliveries?: { noteInstalled(projectId: string): void; lastWebhook(projectId: string): number | undefined };
@@ -52,34 +53,39 @@ export function registerGitLinkRoutes(
     const p = project(params.id);
     const hooks = opts.webhooks;
     if (!hooks) throw new HttpError(503, 'unavailable', 'the secrets vault is not available');
+    const repos = opts.repos.repos.list(p.id);
     const git = hooks.gitFor.forProject(p.id);
-    if (!git.ensureWebhook) {
+    // Repos on a host of their own (VM-3117) get their hook there.
+    if (!git.ensureWebhook && !repos.some((r) => r.host && repoGit(hooks.gitFor, r).ensureWebhook)) {
       throw new HttpError(409, 'conflict', `the git provider ${git.name} cannot install webhooks`);
     }
     const base = (body.base_url ?? hooks.baseUrl).replace(/\/+$/, '');
-    const { kind, events } = webhookKindOf(git.name);
-    const url = `${base}/api/v1/webhooks/${kind}/${encodeURIComponent(p.slug)}`;
+    const urlFor = (kind: string) => `${base}/api/v1/webhooks/${kind}/${encodeURIComponent(p.slug)}`;
+    const url = urlFor(webhookKindOf(git.name).kind);
     const secret = ensureWebhookSecret(hooks.vault, p.id);
     const now = opts.now ?? Date.now;
     const installedAt = now();
     hooks.deliveries?.noteInstalled(p.id);
-    const installed: string[] = [];
+    const installed: { host: GitProvider; remote: string; url: string }[] = [];
     const out: {
       repo: string;
       status: 'created' | 'updated' | 'failed' | 'skipped';
       events: string[];
       message: string | null;
     }[] = [];
-    for (const repo of opts.repos.repos.list(p.id)) {
+    for (const repo of repos) {
       const remote = repo.provider_access && repo.role !== 'reference' ? remoteName(repo) : null;
       if (!remote) {
         out.push({ repo: repo.name, status: 'skipped', events: [], message: 'not a repo on the git provider' });
         continue;
       }
       try {
-        const r = await git.ensureWebhook({ repo: remote, url, secret, events });
+        const host = repoGit(hooks.gitFor, repo);
+        if (!host.ensureWebhook) throw new Error(`the git provider ${host.name} cannot install webhooks`);
+        const { kind, events } = webhookKindOf(host.name);
+        const r = await host.ensureWebhook({ repo: remote, url: urlFor(kind), secret, events });
         out.push({ repo: repo.name, status: r.status, events: r.events, message: null });
-        installed.push(remote);
+        installed.push({ host, remote, url: urlFor(kind) });
       } catch (err) {
         out.push({
           repo: repo.name,
@@ -92,10 +98,8 @@ export function registerGitLinkRoutes(
     // A harmless test delivery (VM-2195), waited for when asked: proves the git server reaches the master and signs
     // with the master's secret.
     let sent = false;
-    if (git.pingWebhook) {
-      for (const remote of installed) {
-        sent = (await git.pingWebhook({ repo: remote, url }).catch(() => false)) || sent;
-      }
+    for (const h of installed) {
+      sent = (await h.host.pingWebhook?.({ repo: h.remote, url: h.url }).catch(() => false)) || sent;
     }
     const wait = (body.wait_s ?? 0) * 1000;
     let ping: 'received' | 'not_received' | 'sent' | 'not_sent' = sent ? 'sent' : 'not_sent';

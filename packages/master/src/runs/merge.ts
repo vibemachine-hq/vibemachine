@@ -44,7 +44,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { dropLinks, foreignLinks } from '../git/links.js';
 import { reviewMoves } from '../git/ref-events.js';
-import type { ProjectGit } from '../git/providers.js';
+import { repoGit, type ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
 import { claimIds, superseded } from '../tasks/claims.js';
 import { recordDocChange } from '../tasks/document-review.js';
@@ -242,7 +242,7 @@ export interface MergeServiceOptions {
   git: Pick<GitProvider, 'capabilities' | 'mergeBranch' | 'deleteMergedBranch'> &
     Partial<Pick<GitProvider, 'openPullRequest' | 'commentIssue'>>;
   /** Providers per project (task 411); preferred over `git`. */
-  gitFor?: Pick<ProjectGit, 'forProject'>;
+  gitFor?: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   tasks: Pick<TaskService, 'create'> & Partial<Pick<TaskService, 'act' | 'waitPullRequest' | 'addNote'>>;
   /** Base URL of the web UI (`notifications.ui_url`) for links in pull request bodies (task VM-21). */
   uiUrl?: () => string | null;
@@ -609,15 +609,17 @@ export class MergeService {
     await Promise.all([...this.queue.values()]);
   }
 
+  /** The provider a repo is merged on (VM-3117: its own host, else the project's). */
+  private gitOf(repo: Repo) {
+    return this.opts.gitFor ? repoGit(this.opts.gitFor, repo) : this.opts.git;
+  }
+
   /** `wait` takes a repo whose node is away (VM-2265): true = it is merged later and not in the answer. */
   private async merge(run: Run, again?: Again, wait?: (repo: string) => boolean): Promise<RepoMerge[]> {
     const { repos } = this.opts;
-    const git = this.opts.gitFor?.forProject(run.project_id) ?? this.opts.git;
     if (!MERGED_OUTCOMES.has(run.status)) return [];
-    const mergeBranch = git.capabilities.merge ? git.mergeBranch?.bind(git) : undefined;
     const nodeMerge = this.opts.nodeMerge;
-    const pulls = git.capabilities.pullRequests && git.openPullRequest ? true : false;
-    if (!mergeBranch && !nodeMerge && !pulls) return [];
+    if (!nodeMerge && !repos.repos.list(run.project_id).some((r) => canMerge(this.gitOf(r)))) return [];
     const fresh = (repos.runs.get(run.id) as Run | undefined) ?? run;
     const project = repos.projects.get(run.project_id);
     if (!project) return [];
@@ -633,6 +635,9 @@ export class MergeService {
       const branch = fresh.branches?.[repo.name];
       const commits = (fresh.commits ?? []).filter((c) => c.repo === repo.name);
       if (!branch || commits.length === 0 || repo.readonly || repo.role === 'reference') continue;
+      const git = this.gitOf(repo);
+      const mergeBranch = git.capabilities.merge ? git.mergeBranch?.bind(git) : undefined;
+      const pulls = Boolean(git.capabilities.pullRequests && git.openPullRequest);
       // Generic remotes (own credential, task 332) merge on the run's node (task 333), the others on the provider.
       // SSH remotes (deploy key, task 323) are never on the provider's http API either.
       const generic = Boolean(repo.credential) || isSshRemote(repo.remote);
@@ -1234,11 +1239,9 @@ export class MergeService {
     asked: number,
   ): Promise<TaskIntegration[]> {
     const { repos } = this.opts;
-    const git = this.opts.gitFor?.forProject(run.project_id) ?? this.opts.git;
     const fresh = (repos.runs.get(run.id) as Run | undefined) ?? run;
     const projectRepos = repos.repos.list(run.project_id);
     const sources = untrustedSources(repos, fresh);
-    const mergeBranch = git.capabilities.merge ? git.mergeBranch?.bind(git) : undefined;
     const out: TaskIntegration[] = [];
     const landed: (TaskMerge & { repo: string; status: string; merge_sha: string | null })[] = [];
     let merged: Record<string, TaskMerge> = { ...(repos.tasks.get(task.id)?.merged ?? {}) };
@@ -1250,6 +1253,8 @@ export class MergeService {
         out.push({ repo: item.repo, status: 'error', message: `the project has no repo ${item.repo}` });
         continue;
       }
+      const git = this.gitOf(repo);
+      const mergeBranch = git.capabilities.merge ? git.mergeBranch?.bind(git) : undefined;
       // `branches` comes from the node (run end, older nodes); a plain `git push` of the run branch through the
       // master's git proxy (or `vibem run push`) records the pushed tip (VM-1715): either names the branch to merge.
       const branch = fresh.branches?.[repo.name] ?? fresh.pushed?.[repo.name]?.branch;
@@ -1954,6 +1959,11 @@ function mergeFailedHint(m: RepoMerge): string {
 /** A merge that moved the merge branch. */
 function landedHere(m: RepoMerge): boolean {
   return m.result.status === 'fast_forward' || m.result.status === 'merged';
+}
+
+function canMerge(git: Pick<GitProvider, 'capabilities' | 'mergeBranch' | 'openPullRequest'>): boolean {
+  const { merge, pullRequests } = git.capabilities;
+  return Boolean((merge && git.mergeBranch) || (pullRequests && git.openPullRequest));
 }
 
 /** Repo name on the git provider: the last path segment of an http(s) remote (as for run credentials). */
