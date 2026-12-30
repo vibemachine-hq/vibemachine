@@ -5,6 +5,7 @@
  * what needs the database (secrets, integrations, nodes, placeholders) and answers every problem in one 400.
  */
 import { z } from 'zod';
+import { BUILD_TEST_STATES, BuildChannel, BuildPackage, BuildTargetKind } from './build.js';
 import { Timestamp, Ulid, Version } from './common.js';
 import { DeployTargetName } from './deploy-target.js';
 import { SecretRefName } from './misc.js';
@@ -406,6 +407,66 @@ export function pipelineTargetKind(t: PipelineTarget): PipelineTargetKind {
   return PIPELINE_TARGET_KINDS.find((k) => t[k] !== undefined) ?? 'node';
 }
 
+/**
+ * A build a pipeline takes as input (VM-3142): the recommended build of `package` in `channel`, fixed when the run is
+ * created. Steps get it as `VIBEM_BUILD_<NAME>_VERSION`, `_COMMIT`, `_FILE`, `_IMAGE`, ….
+ */
+export const PipelineBuildInput = named(
+  'PipelineBuildInput',
+  z.strictObject({ name: PipelineName, package: BuildPackage, channel: BuildChannel }),
+);
+export type PipelineBuildInput = z.infer<typeof PipelineBuildInput>;
+export const PIPELINE_BUILDS_MAX = 10;
+
+/** Text with placeholders, filled once the step succeeded (its own outputs too: `{{steps.<this step>.outputs.x}}`). */
+const RecordText = z.string().trim().min(1).max(500);
+
+/** The build a step made (VM-3142): recorded when the step succeeded. */
+export const PipelineRecordBuild = named(
+  'PipelineRecordBuild',
+  z
+    .strictObject({
+      package: BuildPackage,
+      channel: BuildChannel.optional(),
+      /** Image reference, with its digest here or in `digest`. */
+      image: RecordText.optional(),
+      digest: RecordText.optional(),
+      /** The id of a stored artifact, instead of an image. */
+      artifact: RecordText.optional(),
+      version: RecordText.optional(),
+      /** Default: the commit the run checked out (of `repo`, or of its only repo). */
+      commit: RecordText.optional(),
+      repo: z.string().min(1).max(100).optional(),
+      tests: z.enum(BUILD_TEST_STATES).optional(),
+      recommended: z.boolean().optional(),
+      notes: RecordText.optional(),
+    })
+    .refine((b) => (b.image === undefined) !== (b.artifact === undefined), {
+      message: 'record_build takes either image or artifact',
+    })
+    .refine((b) => b.digest === undefined || b.image !== undefined, { message: 'digest goes with image' }),
+);
+export type PipelineRecordBuild = z.infer<typeof PipelineRecordBuild>;
+
+/** Where a step installed a build (VM-3142): recorded when the step succeeded. */
+export const PipelineRecordInstall = named(
+  'PipelineRecordInstall',
+  z
+    .strictObject({
+      /** One of the pipeline's `builds` by its name. */
+      build: PipelineName.optional(),
+      /** Or the package of a build a step of this run recorded. */
+      package: BuildPackage.optional(),
+      kind: BuildTargetKind,
+      target: RecordText,
+      note: RecordText.optional(),
+    })
+    .refine((i) => (i.build === undefined) !== (i.package === undefined), {
+      message: 'an installation names either build (an input) or package (recorded in this run)',
+    }),
+);
+export type PipelineRecordInstall = z.infer<typeof PipelineRecordInstall>;
+
 export const PipelineStep = named(
   'PipelineStep',
   z.strictObject({
@@ -427,6 +488,8 @@ export const PipelineStep = named(
      * run back in the queue at this step instead of failing it. Default false: a deploy step never runs twice unasked.
      */
     resume_after_restart: z.boolean().optional(),
+    record_build: PipelineRecordBuild.optional(),
+    record_installs: z.array(PipelineRecordInstall).max(20).optional(),
   }),
 );
 export type PipelineStep = z.infer<typeof PipelineStep>;
@@ -543,6 +606,7 @@ const DefinitionFields = {
   rules: PipelineRules.optional(),
   vars: PipelineVars.optional(),
   secrets: z.array(PipelineSecretRef).max(50).optional(),
+  builds: z.array(PipelineBuildInput).max(PIPELINE_BUILDS_MAX).optional(),
   steps: z.array(PipelineStep).min(1).max(50).optional(),
   rollback_steps: z.array(PipelineStep).max(50).optional(),
   /** An approval inbox card before every run (§17.45.4); default false. Turning it off is owner-only. */
@@ -565,6 +629,8 @@ export const Pipeline = named(
     rules: PipelineRules,
     vars: z.record(z.string(), z.string()),
     secrets: z.array(PipelineSecretRef),
+    /** Recommended builds its runs take as input (VM-3142). */
+    builds: z.array(PipelineBuildInput),
     steps: z.array(PipelineStep),
     rollback_steps: z.array(PipelineStep),
     approval: z.boolean(),
@@ -706,7 +772,10 @@ export const PipelineRunStep = named(
     duration_ms: z.int().nullable(),
     /** What the step wrote to `$VIBEM_OUTPUT` (later steps get `VIBEM_STEP_<STEP>_<KEY>`). */
     outputs: z.record(z.string(), z.string()),
-    /** Why it failed or was skipped (`timed out after 15 min`, `copied from run …`). */
+    /**
+     * Why it failed or was skipped (`timed out after 15 min`, `copied from run …`); of a succeeded step, what it could
+     * not record (`record_build`, `record_installs`).
+     */
     error: z.string().nullable(),
   }),
 );
@@ -722,6 +791,27 @@ export const PipelineRunTrigger = z.object({
   data: z.record(z.string(), z.unknown()),
 });
 export type PipelineRunTrigger = z.infer<typeof PipelineRunTrigger>;
+
+/** An input build as a run got it (VM-3142): it stays the same when another build is recommended meanwhile. */
+export const PipelineRunBuild = named(
+  'PipelineRunBuild',
+  PipelineBuildInput.extend({
+    /** null: the channel had no recommended build when the run was created; the run fails before its first step. */
+    build: z
+      .object({
+        id: Ulid,
+        number: z.int().min(1),
+        build_version: z.string().nullable(),
+        repo: z.string().nullable(),
+        commit: z.string().nullable(),
+        artifact_id: Ulid.nullable(),
+        file: z.object({ name: z.string(), size: z.int().min(0), sha256: z.string() }).nullable(),
+        image: z.object({ ref: z.string(), digest: z.string().nullable() }).nullable(),
+      })
+      .nullable(),
+  }),
+);
+export type PipelineRunBuild = z.infer<typeof PipelineRunBuild>;
 
 export const PipelineRun = named(
   'PipelineRun',
@@ -741,6 +831,8 @@ export const PipelineRun = named(
      * (VM-2476). Null: the run is older than this record.
      */
     commits: z.record(z.string(), z.string()).nullable(),
+    /** The input builds (VM-3142); a rerun keeps the old run's. Null: the run is older than this record. */
+    builds: z.array(PipelineRunBuild).nullable(),
     status: z.enum(PIPELINE_RUN_STATUSES),
     steps: z.array(PipelineRunStep),
     /** The run this one reruns (`/rerun`), and the step it started from. */

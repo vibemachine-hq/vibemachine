@@ -46,7 +46,9 @@ import type {
   ConfirmationState,
   AutomationAction,
   PausePointTrigger,
+  PipelineBuildInput,
   PipelineRules,
+  PipelineRunBuild,
   PipelineRunStatus,
   PipelineRunStep,
   PipelineRunTrigger,
@@ -1736,6 +1738,8 @@ export const pipelines = sqliteTable(
     rules: json<PipelineRules>('rules').notNull(),
     vars: json<Record<string, string>>('vars').notNull(),
     secrets: json<{ env: string; secret: string }[]>('secrets').notNull(),
+    /** Recommended builds the runs take as input (VM-3142). */
+    builds: json<PipelineBuildInput[]>('builds').notNull().default([]),
     steps: json<PipelineStep[]>('steps').notNull(),
     rollback_steps: json<PipelineStep[]>('rollback_steps').notNull(),
     approval: bool('approval').notNull().default(false),
@@ -1765,6 +1769,8 @@ export const pipelineRuns = sqliteTable(
     vars: json<Record<string, string>>('vars').notNull(),
     /** Commits by repo the node steps check out (VM-2476); null in runs from before it. */
     commits: json<Record<string, string>>('commits'),
+    /** The input builds, fixed when the run was created (VM-3142); null in runs from before it. */
+    builds: json<PipelineRunBuild[]>('builds'),
     status: text('status').$type<PipelineRunStatus>().notNull(),
     steps: json<PipelineRunStep[]>('steps').notNull(),
     rerun_of: text('rerun_of'),
@@ -2019,6 +2025,8 @@ export const builds = sqliteTable(
     /** As the recorder said it, not checked against the repo. */
     commit: text('commit'),
     run_id: text('run_id'),
+    /** The pipeline run that recorded it (VM-3142). */
+    pipeline_run_id: text('pipeline_run_id'),
     artifact_id: text('artifact_id').references(() => artifacts.id, { onDelete: 'set null' }),
     /** Stays when the artifact is removed. */
     file: json<{ name: string; size: number; sha256: string }>('file'),
@@ -2055,6 +2063,8 @@ export const buildInstalls = sqliteTable(
     note: text('note').notNull().default(''),
     at: text('at').notNull(),
     by: text('by').notNull(),
+    /** The pipeline run that recorded it (VM-3142). */
+    pipeline_run_id: text('pipeline_run_id'),
   },
   (t) => [index('build_installs_build_idx').on(t.build_id)],
 );

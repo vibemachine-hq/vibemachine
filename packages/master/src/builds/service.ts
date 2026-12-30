@@ -61,7 +61,14 @@ export class BuildService {
     return this.shape(this.repos.builds.list(filter));
   }
 
-  async create(project: Project, input: BuildCreate, actor: string, runId: string | null): Promise<Build> {
+  /** `pipelineRunId`: a pipeline step records it (VM-3142). */
+  async create(
+    project: Project,
+    input: BuildCreate,
+    actor: string,
+    runId: string | null,
+    pipelineRunId: string | null = null,
+  ): Promise<Build> {
     const { repos } = this;
     const file = this.fileOf(project.id, input);
     input.tasks?.forEach((ref) => this.taskOf(project.id, ref));
@@ -81,6 +88,7 @@ export class BuildService {
         repo: input.repo ?? null,
         commit: input.commit ?? null,
         run_id: runId ?? artifact?.run_id ?? null,
+        pipeline_run_id: pipelineRunId,
         artifact_id: artifact?.id ?? null,
         file: artifact ? { name: artifact.name, size: artifact.size, sha256: artifact.sha256 } : null,
         image: input.image ? imageOf(input.image) : null,
@@ -95,6 +103,20 @@ export class BuildService {
     });
     this.publish('build.created', row, actor, 'recorded');
     return this.get(row.id);
+  }
+
+  /** The recommended build of a package's channel. */
+  recommended(projectId: string, pkg: string, channel: string): BuildRow | undefined {
+    return this.repos.builds
+      .list({ project_id: projectId, package: pkg })
+      .find((b) => b.recommended && b.channel === channel);
+  }
+
+  /** The newest build of `pkg` a pipeline run recorded. */
+  ofPipelineRun(projectId: string, pkg: string, pipelineRunId: string): BuildRow | undefined {
+    return this.repos.builds
+      .list({ project_id: projectId, package: pkg })
+      .find((b) => b.pipeline_run_id === pipelineRunId);
   }
 
   /** The artifact the build is made of: the project's own, and no build yet. */
@@ -141,10 +163,23 @@ export class BuildService {
     return this.get(id);
   }
 
-  install(id: string, input: BuildInstallCreate, actor: string, own: string | null): Build {
+  install(
+    id: string,
+    input: BuildInstallCreate,
+    actor: string,
+    own: string | null,
+    pipelineRunId: string | null = null,
+  ): Build {
     const row = this.load(id, own);
     const target = this.targetOf(row.project_id, input);
-    this.repos.builds.addInstall({ build_id: row.id, kind: input.kind, target, note: input.note ?? '', by: actor });
+    this.repos.builds.addInstall({
+      build_id: row.id,
+      kind: input.kind,
+      target,
+      note: input.note ?? '',
+      by: actor,
+      pipeline_run_id: pipelineRunId,
+    });
     this.publish('build.installed', row, actor, `installed on ${target}`);
     return this.get(id);
   }
@@ -155,8 +190,8 @@ export class BuildService {
     this.publish('build.deleted', row, actor, 'record removed');
   }
 
-  /** The target's own name, so one device named by id and by name is one target. */
-  private targetOf(projectId: string, input: BuildInstallCreate): string {
+  /** The target's own name (404 for a device or node that is not there), so one device named by id and by name is one target. */
+  targetOf(projectId: string, input: BuildInstallCreate): string {
     const ref = input.target.trim();
     if (input.kind === 'device') {
       const device = this.repos.testDevices

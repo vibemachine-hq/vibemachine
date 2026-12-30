@@ -5,9 +5,9 @@ import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
 export type PipelineRunInput = Omit<
   PipelineRun,
-  'id' | 'version' | 'created_at' | 'started_at' | 'ended_at' | 'job_id' | 'error' | 'commits'
+  'id' | 'version' | 'created_at' | 'started_at' | 'ended_at' | 'job_id' | 'error' | 'commits' | 'builds'
 > &
-  Partial<Pick<PipelineRun, 'commits' | 'error' | 'ended_at' | 'started_at'>>;
+  Partial<Pick<PipelineRun, 'commits' | 'builds' | 'error' | 'ended_at' | 'started_at'>>;
 
 export type PipelineRunUpdate = Partial<
   Pick<PipelineRun, 'status' | 'steps' | 'commits' | 'job_id' | 'error' | 'started_at' | 'ended_at'>
@@ -19,7 +19,15 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
     create(input: PipelineRunInput): PipelineRun {
       return db
         .insert(pipelineRuns)
-        .values({ id: newId(), commits: {}, ...input, job_id: null, error: input.error ?? null, created_at: now() })
+        .values({
+          id: newId(),
+          commits: {},
+          builds: [],
+          ...input,
+          job_id: null,
+          error: input.error ?? null,
+          created_at: now(),
+        })
         .returning()
         .get();
     },

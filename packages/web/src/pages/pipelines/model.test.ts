@@ -67,6 +67,7 @@ const pipeline: Pipeline = {
   triggers: [{ type: 'merge', repo: 'web' }],
   rules: { concurrency: 'replace' },
   vars: { APP_URL: 'https://app.example.com' },
+  builds: [{ name: 'app', package: 'com.example.app', channel: 'stable' }],
   secrets: [{ env: 'DEPLOY_KEY', secret: 'WEB_DEPLOY_KEY' }],
   steps: [
     { name: 'build', target: { node: { repos: ['web'] } }, run: 'scripts/build.sh' },
@@ -118,6 +119,7 @@ describe('pipelines page model (VM-990)', () => {
     expect(Object.keys(body).sort()).toEqual(
       [
         'approval',
+        'builds',
         'description',
         'enabled',
         'name',

@@ -54,7 +54,9 @@ export function buildRepository({ db, newId, now }: RepoContext) {
       return db.delete(builds).where(eq(builds.id, id)).run().changes > 0;
     },
 
-    addInstall(input: Pick<BuildInstallRow, 'build_id' | 'kind' | 'target' | 'note' | 'by'>): BuildInstallRow {
+    addInstall(
+      input: Pick<BuildInstallRow, 'build_id' | 'kind' | 'target' | 'note' | 'by' | 'pipeline_run_id'>,
+    ): BuildInstallRow {
       return db
         .insert(buildInstalls)
         .values({ ...input, id: newId(), at: now() })

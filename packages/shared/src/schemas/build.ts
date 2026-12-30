@@ -25,7 +25,8 @@ export const BuildPackage = z
   .min(1)
   .max(200)
   .regex(/^[A-Za-z0-9@][A-Za-z0-9._@/+-]*$/, 'letters, digits and ._@/+-');
-const Channel = z
+/** `stable`, `test` or any name. */
+export const BuildChannel = z
   .string()
   .min(1)
   .max(40)
@@ -74,6 +75,8 @@ export const BuildInstall = named(
     note: z.string(),
     at: Timestamp,
     by: z.string(),
+    /** The pipeline run that recorded it (VM-3142). */
+    pipeline_run_id: Ulid.nullable(),
     /** False once another build of the package was installed on the same target. */
     current: z.boolean(),
   }),
@@ -94,6 +97,8 @@ export const Build = named(
     repo: z.string().nullable(),
     commit: z.string().nullable(),
     run_id: Ulid.nullable(),
+    /** The pipeline run that recorded it (VM-3142). */
+    pipeline_run_id: Ulid.nullable(),
     /** The file; null for an image and once the artifact was removed (`file` stays). */
     artifact_id: Ulid.nullable(),
     file: z.object({ name: z.string(), size: z.int().min(0), sha256: z.string() }).nullable(),
@@ -132,7 +137,7 @@ export const BuildCreate = named(
       /** Task keys or ids; without them the tasks merged since the package's previous build. */
       tasks: z.array(z.string().min(1).max(64)).max(500).optional(),
       tests: BuildTestState.optional(),
-      channel: Channel.default(BUILD_DEFAULT_CHANNEL),
+      channel: BuildChannel.default(BUILD_DEFAULT_CHANNEL),
       recommended: z.boolean().optional(),
       notes: Text.optional(),
     })
@@ -146,7 +151,7 @@ export const BuildPatch = named(
   'BuildPatch',
   z.strictObject({
     tests: BuildTestState.optional(),
-    channel: Channel.optional(),
+    channel: BuildChannel.optional(),
     recommended: z.boolean().optional(),
     notes: Text.optional(),
   }),

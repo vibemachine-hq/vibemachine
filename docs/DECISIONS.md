@@ -7660,3 +7660,10 @@ have and which would run on untrusted files. The tar reader of the folder import
 serves both. One new dependency, `xz-decompress` (MIT, WebAssembly, no dependencies of its own): Debian packs its
 control files with xz, which Node cannot unpack. Signatures are not checked: that would vouch for a file, and nothing
 here decides on it.
+
+### 2026-12-30 — Builds as pipeline input and record (VM-3142)
+
+Agent decisions: the input build is fixed when the run is created, not when its first step starts, so the owner approves
+the build that is then deployed. A record that fails does not fail its step, because `on_failure: rollback` would undo a
+working deploy for it. The file is mounted outside the checkout, so it changes no `git status` and no build context. A
+file a step builds itself cannot be recorded yet: node steps have no way to store an artifact.
