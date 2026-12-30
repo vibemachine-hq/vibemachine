@@ -538,6 +538,7 @@ export function registerTestDeviceRoutes(api: FastifyInstance, deps: RegisterDep
   registerRoute(api, routes.getTestDevices, deps, ({ principal }) => ({
     items: devices.list(projectOf(principal)),
   }));
+  registerRoute(api, routes.getFoundTestDevices, deps, () => ({ items: devices.proposals() }));
   registerRoute(api, routes.createTestDevice, deps, ({ body, principal }) => devices.create(body, actorOf(principal)));
   registerRoute(api, routes.updateTestDevice, deps, ({ params, body, ifMatch, principal }) =>
     devices.patch(params.dev, body, actorOf(principal), ifMatch),

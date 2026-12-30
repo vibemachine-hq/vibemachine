@@ -5,6 +5,7 @@ import type { Artifact } from '@vibem/shared';
 import {
   ApiError,
   attachmentPathName,
+  MEDIA_MIME,
   UI_PREVIEW_ARTIFACT,
   UI_SHOT_PHASES,
   UI_SHOT_WIDTHS,
@@ -41,6 +42,8 @@ const MIME: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
   svg: 'image/svg+xml',
+  avif: 'image/avif',
+  ...MEDIA_MIME,
   txt: 'text/plain',
   log: 'text/plain',
   md: 'text/markdown',

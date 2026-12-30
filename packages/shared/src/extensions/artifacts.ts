@@ -6,6 +6,14 @@ export interface ArtifactStoreCapabilities {
   maxBytes: number;
   /** Can hand out time-limited direct URLs. */
   signedUrls: boolean;
+  /** `get` takes a byte range; without it the master reads the object and drops what is outside the range. */
+  ranges?: boolean;
+}
+
+/** Bytes `start` to `end`, both included. */
+export interface ByteRange {
+  start: number;
+  end: number;
 }
 
 export interface ArtifactPut {
@@ -29,7 +37,7 @@ export interface ArtifactStore extends Extension<ArtifactStoreCapabilities> {
   readonly name: string;
   /** Stores the content; more than `maxBytes` → rejects without keeping a partial object. */
   put(input: ArtifactPut): Promise<StoredArtifact>;
-  /** Content stream, or null when missing. */
-  get(storeRef: string): Promise<AsyncIterable<Uint8Array> | null>;
+  /** Content stream (of `range` only, where `capabilities.ranges`), or null when missing. */
+  get(storeRef: string, range?: ByteRange): Promise<AsyncIterable<Uint8Array> | null>;
   delete(storeRef: string): Promise<boolean>;
 }

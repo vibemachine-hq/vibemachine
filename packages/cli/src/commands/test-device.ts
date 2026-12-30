@@ -1,6 +1,12 @@
-// Test devices (task VM-3120, SPEC §4.8): `vibem test-device ls|add|set|rm|use|free|authorize` for the owner,
+// Test devices (task VM-3120, SPEC §4.8): `vibem test-device ls|found|add|set|rm|use|free|authorize` for the owner,
 // `take|release` for the run that works on one.
-import type { TestDeviceConnection, TestDeviceCreate, TestDevicePatch, TestDeviceView } from '@vibem/shared';
+import type {
+  TestDeviceConnection,
+  TestDeviceCreate,
+  TestDevicePatch,
+  TestDeviceProposal,
+  TestDeviceView,
+} from '@vibem/shared';
 import { ApiError } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
@@ -28,7 +34,7 @@ function stateText(d: TestDeviceView): string {
   return 'free';
 }
 
-function address(d: TestDeviceView): string {
+function address(d: Pick<TestDeviceView, 'connection' | 'node'>): string {
   const c = d.connection;
   if ('device_id' in c) return d.node ? `on ${d.node.name}` : 'on a removed node';
   const host = c.host.includes(':') ? `[${c.host}]` : c.host;
@@ -53,6 +59,16 @@ function deviceLine(d: TestDeviceView): string {
     d.labels.length ? `labels: ${d.labels.join(', ')}` : '',
     [d.facts?.model, d.facts?.os, d.facts?.os_version, d.facts?.arch].filter(Boolean).join(' '),
   );
+}
+
+/** A found device with the command that adds it. */
+function proposalLines(p: TestDeviceProposal): string[] {
+  const c = p.connection;
+  const how = 'device_id' in c ? `--adb-usb ${c.device_id}` : `--${c.type === 'ssh' ? 'ssh' : 'adb'} ${address(p)}`;
+  return [
+    line(p.name, `${c.type} ${address(p)}`, p.serial ? `serial ${p.serial}` : '', `found by ${p.node.name}`),
+    `  vibem test-device add "${p.name}" ${how}`,
+  ];
 }
 
 const connectionOpts = {
@@ -159,6 +175,14 @@ export const testDeviceCommands: Command[] = [
     async run(ctx) {
       const res = await ctx.call('getTestDevices', {});
       ctx.print(res, () => (res.items.length ? res.items.map(deviceLine) : ['no test devices']));
+    },
+  },
+  {
+    path: ['test-device', 'found'],
+    summary: 'devices nodes found over USB and on their network (mDNS) that are not registered, with how to add them',
+    async run(ctx) {
+      const res = await ctx.call('getFoundTestDevices', {});
+      ctx.print(res, () => (res.items.length ? res.items.flatMap(proposalLines) : ['nothing new found']));
     },
   },
   {

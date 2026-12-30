@@ -7585,6 +7585,17 @@ Owner request: one registry for every kind of test device, with one reservation.
 - The run that takes a device reads its facts, with one script for every connection. The master needs no way in for
   that, and it also works for devices only a node reaches. The master itself uses adb only to pair a device.
 
+### 2026-12-30 — Nodes propose test devices, by USB and mDNS only (agent decision, VM-3128)
+
+- No port scans: a network belongs to more people than the owner of the node, and what wants to be found announces
+  itself. The queries are one-shot from an ordinary port, so the host's own mDNS daemon is not disturbed.
+- Findings are not stored and cannot be dismissed: they come with every heartbeat and vanish with the device. Machines
+  with SSH, of which a network may have many, are folded instead.
+- Only the port of a known Android device follows an announcement, never its address: anybody can announce anything,
+  and ADB does not prove to the client which device it reached.
+- Nodes in a container do not see the LAN's multicast. Host networking for them would cost more isolation than the
+  convenience is worth; the owner types the address there.
+
 ### 2026-12-30 — A repo may live on another git host than its project (agent decision, VM-3117)
 
 `repos.host` names the git integration, for every provider, also Forgejo and Bitbucket, which cannot host a whole
@@ -7608,6 +7619,15 @@ names. An import takes an archived host only from an integration open to every p
   VM-276). A session is a registered test device across projects, else a place name within one project: the same words
   in two projects may mean two places. `inbox.owner_checks: owner|off` keeps every step with the owner.
 
+### 2026-12-30 — A run merge waits for a git server that does not answer (agent decision, VM-3135)
+
+The run-end merge uses the mark and the queue of a merge that waits for its node (VM-2265), but without a time limit: the
+outage has a card and holds the project's runs already, so there is nothing to fail early for. The whole merge of the run
+waits, also for its repos on servers that answer: the pre-merge gate judges all paths of a run together, and a secret scan
+that cannot fetch would raise a card about the outage. After the wait the holds are judged again. The server is asked
+directly instead of guessing from the error text; the text only decides whether a short cut is tried once more. A merge on
+review does not wait, since the agent would sit idle: the run-end merge takes the work.
+
 ### 2026-12-30 — Confirmations of one kind share a card, not an approval (owner request, VM-3125)
 
 Four MCP servers added in a row were four cards. They are now one, but only in how they are shown: every call keeps its
@@ -7617,14 +7637,13 @@ Agent decisions: 10 minutes from the newest open call (a waiting CLI call takes 
 are already several minutes apart), at most 20 calls, the same session, operation and project. Calls that act on a
 machine never join a card, so a root command is always approved by itself.
 
-### 2026-12-30 — A run merge waits for a git server that does not answer (agent decision, VM-3135)
+### 2026-12-30 — The gallery reads the artifacts (agent decision, VM-3126)
 
-The run-end merge uses the mark and the queue of a merge that waits for its node (VM-2265), but without a time limit: the
-outage has a card and holds the project's runs already, so there is nothing to fail early for. The whole merge of the run
-waits, also for its repos on servers that answer: the pre-merge gate judges all paths of a run together, and a secret scan
-that cannot fetch would raise a card about the outage. After the wait the holds are judged again. The server is asked
-directly instead of guessing from the error text; the text only decides whether a short cut is tried once more. A merge on
-review does not wait, since the agent would sit idle: the run-end merge takes the work.
+Files of tasks, runs and chats are artifacts already, so the gallery is a filtered, paged view of them, not a store of
+its own: rights, retention and deletion stay one thing. Thumbnails are the files themselves, loaded when they come near
+the window; the master makes no small copies (no image library). Every project gets a Gallery tab in both interface
+modes; the page of all projects is an expert entry, as simple mode's sidebar is the owner's list. Workshops have the
+tab behind More.
 
 ### 2026-12-30 — Builds are records of their own (owner request VM-3127, VM-3139)
 

@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import type { ArtifactPut, ArtifactStore, StoredArtifact } from '@vibem/shared';
+import type { ArtifactPut, ArtifactStore, ByteRange, StoredArtifact } from '@vibem/shared';
 
 /** Thrown when the content exceeds the store's (or the caller's) byte limit. */
 export class ArtifactTooLargeError extends Error {
@@ -19,12 +19,12 @@ export class ArtifactTooLargeError extends Error {
 
 export class LocalArtifactStore implements ArtifactStore {
   readonly name = 'local';
-  readonly capabilities: { maxBytes: number; signedUrls: boolean };
+  readonly capabilities: { maxBytes: number; signedUrls: boolean; ranges: boolean };
   private readonly root: string;
 
   constructor(root: string, opts: { maxBytes: number; now?: () => Date }) {
     this.root = resolve(root);
-    this.capabilities = { maxBytes: opts.maxBytes, signedUrls: false };
+    this.capabilities = { maxBytes: opts.maxBytes, signedUrls: false, ranges: true };
     this.now = opts.now ?? (() => new Date());
   }
 
@@ -58,10 +58,10 @@ export class LocalArtifactStore implements ArtifactStore {
     return { storeRef: ref, size, sha256: hash.digest('hex') };
   }
 
-  async get(storeRef: string): Promise<AsyncIterable<Uint8Array> | null> {
+  async get(storeRef: string, range?: ByteRange): Promise<AsyncIterable<Uint8Array> | null> {
     const path = this.path(storeRef);
     const st = await stat(path).catch(() => null);
-    return st?.isFile() ? createReadStream(path) : null;
+    return st?.isFile() ? createReadStream(path, range) : null;
   }
 
   async delete(storeRef: string): Promise<boolean> {

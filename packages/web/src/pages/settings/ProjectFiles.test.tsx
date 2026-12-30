@@ -108,6 +108,7 @@ describe('ProjectFilesSection', () => {
     expect(html).toContain('dir=game%2Fbin%2Flib');
     expect(html).toMatch(/10 MB · executable · added/);
     expect(html).toContain('link to run');
+    expect(html).toContain('href="/nodes/N2"');
     expect(html).toContain(`content/${'b'.repeat(64)}?name=run`);
     // No download for a link, a folder or lost content.
     expect(html.match(/aria-label="Download /g)).toHaveLength(1);

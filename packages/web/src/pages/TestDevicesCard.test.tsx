@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { expect, it } from 'vitest';
-import { attachable, endOfUse, TEST_DEVICES_KEY, TestDevicesCard } from './TestDevicesCard.js';
+import { attachable, endOfUse, FOUND_DEVICES_KEY, TEST_DEVICES_KEY, TestDevicesCard } from './TestDevicesCard.js';
 
 const DEVICE = {
   id: '01MB26PXCMBWNDSSK944C8KY01',
@@ -25,9 +25,10 @@ const DEVICE = {
   holder: null,
 };
 
-const render = (items: unknown[]) => {
+const render = (items: unknown[], found: unknown[] = []) => {
   const qc = new QueryClient();
   qc.setQueryData(TEST_DEVICES_KEY, items);
+  qc.setQueryData(FOUND_DEVICES_KEY, found);
   return renderToString(
     <MemoryRouter>
       <QueryClientProvider client={qc}>
@@ -87,4 +88,18 @@ it('offers the devices of the nodes that fit the connection and are not taken', 
   expect(ids('adb_usb')).toEqual(['A']);
   expect(ids('node')).toEqual(['A', 'B', 'D']);
   expect(ids('node', ['A'])).toEqual(['B', 'D']);
+});
+
+it('lists what nodes found below, other machines folded; nothing found shows nothing (VM-3128)', () => {
+  const node = { id: 'N1', name: 'pi' };
+  const phone = { name: 'Pixel 7', connection: { type: 'adb_usb', device_id: 'D1' }, serial: 'S1', node };
+  const ssh = (name: string, host: string) => ({
+    ...{ name, connection: { type: 'ssh', host, port: 22, username: '' }, serial: null, node },
+  });
+  const html = render([DEVICE], [phone, ssh('nas', '192.0.2.40'), ssh('desk', '192.0.2.41')]);
+  expect(html).toContain('Android over USB (ADB) · node pi · serial S1');
+  expect(html).toContain('2 other machines with SSH');
+  expect(html).toContain('SSH · 192.0.2.40:22 · found by pi');
+  expect(html).toContain('aria-label="Add Pixel 7"');
+  expect(render([DEVICE])).not.toContain('Found, not added');
 });

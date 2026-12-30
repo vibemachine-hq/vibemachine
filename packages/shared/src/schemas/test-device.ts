@@ -132,6 +132,21 @@ export const TestDeviceView = named(
 );
 export type TestDeviceView = z.infer<typeof TestDeviceView>;
 
+/** A device a node found and nobody registered (task VM-3128): `connection` is ready for `POST /test-devices`. */
+export const TestDeviceProposal = named(
+  'TestDeviceProposal',
+  z.object({
+    /** What it calls itself, as far as a name may hold it; the owner may pick another. */
+    name: z.string(),
+    connection: TestDeviceConnection,
+    /** Android's serial number; null for other machines. */
+    serial: z.string().nullable(),
+    /** The node that found it. */
+    node: z.object({ id: Ulid, name: z.string() }),
+  }),
+);
+export type TestDeviceProposal = z.infer<typeof TestDeviceProposal>;
+
 const fields = {
   name: TestDeviceName,
   connection: TestDeviceConnection,

@@ -13,6 +13,7 @@ import { Link, useSearchParams } from 'react-router';
 import { useMe } from '../../auth/AuthGate.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { CommandLine } from '../../ui/CommandLine.js';
+import { ENTITY_HIT, EntityLink } from '../../ui/EntityLink.js';
 import { ago, plural } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill, QueryLoadError, QueryRefreshError, type Tone } from '../../ui/kit.js';
 import { Skeleton } from '../../ui/Skeleton.js';
@@ -495,9 +496,9 @@ function Copy({ copy: c }: { copy: ProjectFileCopy }) {
   const s = copyState(c);
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
-      <Link to={`/nodes/${encodeURIComponent(c.node_name)}`} className="min-w-0 text-blue hover:underline">
+      <EntityLink to={{ kind: 'node', id: c.node_id }} className={ENTITY_HIT}>
         {c.node_name}
-      </Link>
+      </EntityLink>
       <Pill tone={s.tone}>{s.word}</Pill>
       <span
         className={`min-w-0 flex-1 basis-[180px] text-[12px] [overflow-wrap:anywhere] ${c.state === 'failed' ? 'text-red' : 'text-tx3'}`}

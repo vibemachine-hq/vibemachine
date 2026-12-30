@@ -93,6 +93,10 @@ export function openDatabase(opts: OpenDatabaseOptions): DatabaseHandle {
     sqlite.pragma('foreign_keys = ON');
     sqlite.pragma('busy_timeout = 5000');
     sqlite.pragma('synchronous = NORMAL');
+    // SQLite's own lower() and LIKE know the case of Latin letters only (VM-3126: file names in any script).
+    sqlite.function('vibem_contains', { deterministic: true }, (text, part) =>
+      String(text).toLowerCase().includes(String(part).toLowerCase()) ? 1 : 0,
+    );
     const db = drizzle({ client: reusingClient(sqlite), schema });
     if (opts.migrate !== false && !copy) {
       if (file && opts.backupDir) backupBeforeMigrations(sqlite, opts);

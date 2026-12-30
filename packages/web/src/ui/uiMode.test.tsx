@@ -65,6 +65,7 @@ describe('interface mode (VM-1779)', () => {
       'controller',
       'board',
       'runs',
+      'gallery',
       'settings',
     ]);
     expect(visibleTabs(product, 'product', true, 'memory').map((t) => t.key)).toContain('memory');

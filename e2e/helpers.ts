@@ -227,6 +227,8 @@ export const STATIC: [string, string][] = [
   ['global-controller', '/controller'],
   ['project-milestones', '/projects/shop/milestones'],
   ['project-runs', '/projects/shop/runs'],
+  ['project-gallery', '/projects/sync-music/gallery'],
+  ['gallery', '/gallery'],
   ['project-workbench', '/projects/shop/workbench'],
   ['project-containers-empty', '/projects/shop/containers'],
   ['project-memory', '/projects/shop/memory'],
