@@ -1678,10 +1678,16 @@ export const NodeScriptRunMessage = z.object({
      * the variable `env` holds its path.
      */
     files: z.array(ScriptFile).max(10).optional(),
+    /**
+     * A file the script leaves in its checkout (protocol 52, VM-3148): once it exited with 0 the node uploads the one
+     * file that matches `path` (relative to the checkout, `*` in the file name) with `POST /runs/<script id>/artifacts`,
+     * before it answers. What goes wrong is `collect_error` of the result.
+     */
+    collect: z.object({ path: z.string().min(1).max(500) }).optional(),
   }),
 });
 
-/** First protocol whose `script.run` takes `files` (VM-3142). */
+/** First protocol whose `script.run` takes `files` (VM-3142) and `collect` (VM-3148). */
 export const SCRIPT_FILES_PROTOCOL = 52;
 /** First protocol whose `script.run` takes `tools` (VM-849). */
 export const SCRIPT_TOOLS_PROTOCOL = 40;
@@ -1726,6 +1732,8 @@ export const ScriptRunResult = z.object({
   commits: z.record(z.string(), z.string()).optional(),
   /** Ended by `script.stop` (protocol 42, VM-1152). */
   stopped: z.boolean().optional(),
+  /** Why the file of `collect` was not stored (protocol 52, VM-3148). */
+  collect_error: z.string().optional(),
 });
 export type ScriptRunResult = z.infer<typeof ScriptRunResult>;
 

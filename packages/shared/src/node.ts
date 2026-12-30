@@ -115,4 +115,6 @@ export {
 } from './schemas/project-files-rules.js';
 export { ATTACHMENTS_DIR } from './schemas/attachment-limits.js';
 export { ATTACHMENT_PATH } from './schemas/attachment.js';
+export { attachmentFileName } from './schemas/attachment-names.js';
+export { ARTIFACT_MAX_BYTES } from './schemas/artifact.js';
 export { TERMINAL_SCROLLBACK_BYTES } from './schemas/terminal.js';

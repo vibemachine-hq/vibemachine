@@ -23,11 +23,12 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { describeBuild } from './build-fields.js';
 import type { PipelineDefinition } from './executor.js';
-import type { PipelineStepContext } from './targets.js';
+import type { PipelineStepContext, PipelineStepResult } from './targets.js';
 import { fill } from './targets/http.js';
 
 /** What recording reads of a step's context. */
-export type RecordContext = Pick<PipelineStepContext, 'run' | 'step' | 'env' | 'outputs' | 'redact'>;
+export type RecordContext = Pick<PipelineStepContext, 'run' | 'step' | 'env' | 'outputs' | 'redact'> &
+  Pick<PipelineStepResult, 'file'>;
 
 export interface PipelineBuildsDeps {
   service: BuildService;
@@ -102,14 +103,25 @@ export class PipelineBuilds {
         problems.push(`${what}: ${err instanceof Error ? err.message : String(err)}`);
       }
     };
-    if (made) await attempt(`build of ${made.package} not recorded`, () => this.recordBuild(ctx, made));
+    if (made) {
+      await attempt(`build of ${made.package} not recorded`, async () => {
+        if (made.file === undefined) return this.recordBuild(ctx, made);
+        const stored = ctx.file ?? { error: 'the step stored no file' };
+        if ('error' in stored) throw new Error(stored.error);
+        return this.recordBuild(ctx, made, stored.artifact_id).catch((err: unknown) => {
+          const why = err instanceof Error ? err.message : String(err);
+          throw new Error(`${why} (its file is stored as artifact ${stored.artifact_id})`);
+        });
+      });
+    }
     for (const i of installs) {
       await attempt(`installation on ${i.kind} ${i.target} not recorded`, () => this.recordInstall(ctx, i));
     }
     return problems.length ? problems.join('; ') : null;
   }
 
-  private async recordBuild(ctx: RecordContext, r: PipelineRecordBuild): Promise<string> {
+  /** `stored`: the artifact of the file the step built. */
+  private async recordBuild(ctx: RecordContext, r: PipelineRecordBuild, stored?: string): Promise<string> {
     const project = ctx.run.project_id ? this.deps.repos.projects.get(ctx.run.project_id) : undefined;
     if (!project) throw new Error('a build belongs to a project');
     const text = filler(ctx);
@@ -123,6 +135,7 @@ export class PipelineBuilds {
       package: r.package,
       ...(r.image !== undefined ? { image: { ref: text(r.image), ...(digest ? { digest } : {}) } } : {}),
       ...(r.artifact !== undefined ? { artifact_id: text(r.artifact) } : {}),
+      ...(stored !== undefined ? { artifact_id: stored } : {}),
       build_version: optional(r.version),
       commit: commit ?? source?.[1],
       repo: r.repo ?? (commit ? undefined : source?.[0]),

@@ -678,6 +678,9 @@ export class PipelineService {
     };
     if (made) {
       texts(`${where}.record_build`, made);
+      if (made.file && !s.target.node && !s.target.docker) {
+        out.push(`${where}.record_build.file: only node and docker steps have a checkout to take a file from`);
+      }
       if (made.repo && !projectRepos.includes(made.repo)) {
         out.push(`${where}.record_build.repo: the project has no repo ${made.repo}`);
       }

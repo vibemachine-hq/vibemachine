@@ -56,7 +56,7 @@ import { buildEnv, describeBuild } from './build-fields.js';
 import { closedProject, inWindows } from './rules.js';
 import { summary, type PipelineCaller, type PipelineService } from './service.js';
 import { ReplacedVersions } from './replaced.js';
-import type { PipelineTargets } from './targets.js';
+import type { PipelineStepResult, PipelineTargets } from './targets.js';
 
 export const PIPELINE_RUN_JOB = 'pipeline_run';
 /** Dedup key prefix of a run's approval card: `pipeline-run:<run id>`. */
@@ -1259,6 +1259,7 @@ export class PipelineRunService {
     for (const ref of ex.def.secrets) env[ref.env] = ex.env[ref.env]!;
 
     const maxAttempts = (step.retries ?? 0) + 1;
+    let file: PipelineStepResult['file'];
     const timeoutMs = (step.timeout_minutes ?? DEFAULT_TIMEOUT_MIN) * this.minuteMs;
     const started = this.now();
     rec.started_at = this.iso();
@@ -1329,6 +1330,7 @@ export class PipelineRunService {
               log.note(`${rec.name}: nothing more to do, the run ends here: ${res.end_run}`);
             }
             rec.exit_code = res.exit_code;
+            file = res.file;
             if (res.exit_code !== 0) error = res.error ?? `exit code ${res.exit_code}`;
             if (res.output) {
               const parsed = parseOutputs(res.output, (t) => ex.redactor.redact(t));
@@ -1391,7 +1393,7 @@ export class PipelineRunService {
     let unrecorded: string | null = null;
     if (rec.error === null && (step.record_build || step.record_installs?.length)) {
       const redact = (text: string) => ex.redactor.redact(text);
-      const ctx = { run: ex.run, step, env, outputs: { ...ex.outputs }, redact };
+      const ctx = { run: ex.run, step, env, outputs: { ...ex.outputs }, redact, ...(file ? { file } : {}) };
       unrecorded = this.deps.builds
         ? await this.deps.builds.record(ctx, (line) => log.note(`${rec.name}: ${line}`))
         : 'no builds on this master';

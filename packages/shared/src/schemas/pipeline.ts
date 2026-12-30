@@ -421,6 +421,16 @@ export const PIPELINE_BUILDS_MAX = 10;
 /** Text with placeholders, filled once the step succeeded (its own outputs too: `{{steps.<this step>.outputs.x}}`). */
 const RecordText = z.string().trim().min(1).max(500);
 
+/** Whether `path` names a file inside a checkout: relative, no `.` or `..` part, `*` only in the file name. */
+const insideCheckout = (path: string) => {
+  const parts = path.split('/');
+  return (
+    !/[\\\p{Cc}]/u.test(path) &&
+    parts.every((p) => p !== '' && p !== '.' && p !== '..') &&
+    !parts.slice(0, -1).some((p) => p.includes('*'))
+  );
+};
+
 /** The build a step made (VM-3142): recorded when the step succeeded. */
 export const PipelineRecordBuild = named(
   'PipelineRecordBuild',
@@ -433,6 +443,13 @@ export const PipelineRecordBuild = named(
       digest: RecordText.optional(),
       /** The id of a stored artifact, instead of an image. */
       artifact: RecordText.optional(),
+      /**
+       * A file the step left in its checkout (VM-3148; node and docker steps): the node stores it as an artifact of the
+       * project. Relative path, `*` in the file name matches any text; exactly one file must match. No placeholders.
+       */
+      file: RecordText.refine((f) => !f.includes('{{'), { message: 'file takes no placeholders, use * instead' })
+        .refine(insideCheckout, { message: 'file is a path inside the checkout, with * only in the file name' })
+        .optional(),
       version: RecordText.optional(),
       /** Default: the commit the run checked out (of `repo`, or of its only repo). */
       commit: RecordText.optional(),
@@ -441,8 +458,8 @@ export const PipelineRecordBuild = named(
       recommended: z.boolean().optional(),
       notes: RecordText.optional(),
     })
-    .refine((b) => (b.image === undefined) !== (b.artifact === undefined), {
-      message: 'record_build takes either image or artifact',
+    .refine((b) => [b.image, b.artifact, b.file].filter((v) => v !== undefined).length === 1, {
+      message: 'record_build takes exactly one of image, artifact and file',
     })
     .refine((b) => b.digest === undefined || b.image !== undefined, { message: 'digest goes with image' }),
 );

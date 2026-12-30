@@ -16,7 +16,7 @@ import {
 import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { ProjectFilesNoSpace, type MasterGet, type ProjectFilesCache } from './project-files.js';
 import { checkNodeMounts, skippedMountsText, type NodeMountCheckOptions } from './node-mounts.js';
-import { fetchScriptFiles } from './script-files.js';
+import { collectScriptFile, fetchScriptFiles, type MasterPost } from './script-files.js';
 import { prepareStdinDir } from './stdin-relay.js';
 import type { SheddableRun } from './shedding.js';
 import {
@@ -225,6 +225,8 @@ export interface RunChannel {
   fetchAttachment?(runId: string, artifactId: string): AsyncIterable<Uint8Array>;
   /** A `GET` below the master's API with the node token (project files, VM-3075). */
   masterGet?: MasterGet;
+  /** A `POST` of a file, likewise (the file a script built, VM-3148). */
+  masterPost?: MasterPost;
   reportProjectFiles?(copies: NodeProjectFilesCopy[], full: boolean): void;
   runEvent(runId: string, line: string, events: readonly AgentEvent[]): Promise<void>;
   closeRun(runId: string): Promise<void>;
@@ -620,6 +622,8 @@ export const RUN_GIT_STATUS_CACHE_MS = 3_000;
 /** `script.stop` of one running script (VM-1152). */
 interface ScriptStopControl {
   stopped: boolean;
+  /** Ends the upload of the file the script built (VM-3148). */
+  upload: AbortController;
   handle?: RuntimeHandle;
 }
 
@@ -2192,7 +2196,7 @@ export class RunExecutor {
     // A deployment's target (task VM-231) is checked before anything is checked out.
     const target = spec.deploy_target ? await this.deployTarget(spec.deploy_target) : undefined;
     this.scripts.add(spec.id);
-    const stop: ScriptStopControl = { stopped: false };
+    const stop: ScriptStopControl = { stopped: false, upload: new AbortController() };
     this.scriptStops.set(spec.id, stop);
     let shared: SharedScriptWorkspace | undefined;
     const started = this.now();
@@ -2342,7 +2346,21 @@ export class RunExecutor {
       for await (const line of handle.output()) tail.push(line);
       const exit = await handle.wait();
       ended = true;
+      clearTimeout(timer);
+      let collectError: string | undefined;
+      if (spec.collect && exit.exitCode === 0 && !timedOut && !stop.stopped) {
+        await collectScriptFile(
+          ws.dir,
+          spec.collect.path,
+          spec.id,
+          channel.masterPost?.bind(channel),
+          stop.upload.signal,
+        ).catch((err: unknown) => {
+          collectError = err instanceof Error ? err.message : String(err);
+        });
+      }
       return {
+        ...(collectError !== undefined ? { collect_error: collectError } : {}),
         ...(stop.stopped ? { stopped: true } : {}),
         exit_code: exit.exitCode,
         output: tail.text(),
@@ -2395,6 +2413,7 @@ export class RunExecutor {
     const control = this.scriptStops.get(id);
     if (!control) return Promise.resolve({ stopped: false });
     control.stopped = true;
+    control.upload.abort();
     void control.handle?.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
     return Promise.resolve({ stopped: true });
   }

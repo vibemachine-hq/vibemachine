@@ -12,6 +12,7 @@ import { HttpError } from '../errors.js';
 import { attachmentData, validateAttachments, type AttachmentSources } from '../runs/attachments.js';
 import { mbLabel, UPLOAD_MB, type UploadStore } from '../runs/uploads.js';
 import { actorOf } from './actor.js';
+import type { NodeScripts } from '../pipelines/node-scripts.js';
 import { attachmentHeader } from './files.js';
 import { decodeCursor, defaultLimit, encodeCursor, pageList } from './list.js';
 import { byteRange } from './project-files.js';
@@ -42,6 +43,8 @@ export async function registerArtifactRoutes(
   artifacts: ArtifactService,
   attach?: TaskAttachmentDeps,
   uploads?: UploadDeps,
+  /** The files pipeline steps build (VM-3148). */
+  scripts?: () => Pick<NodeScripts, 'collect'> | undefined,
 ): Promise<void> {
   await api.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -49,15 +52,29 @@ export async function registerArtifactRoutes(
     registerRoute(scope, routes.uploadArtifact, deps, async ({ params, query, request, principal }) => {
       if (!principal) throw new HttpError(401, 'unauthorized', 'authentication required');
       const length = Number(request.headers['content-length']);
-      const body = request.body as AsyncIterable<Uint8Array> | undefined;
-      return artifacts.upload({
-        runId: params.id,
+      const file = {
         name: query.name,
-        kind: query.kind,
         mime: request.headers['content-type'],
-        tasks: query.task === undefined ? [] : Array.isArray(query.task) ? query.task : [query.task],
-        data: body ?? emptyBody(),
+        data: (request.body as AsyncIterable<Uint8Array> | undefined) ?? emptyBody(),
         ...(Number.isFinite(length) && request.headers['content-length'] !== undefined ? { length } : {}),
+      };
+      if (principal.grant.kind === 'node') {
+        // The script's id takes the run's place, as for the files a step gets.
+        const stored = scripts?.()?.collect(principal.grant.node!, params.id, (of) =>
+          artifacts.storeStepFile({
+            ...file,
+            projectId: of.project_id,
+            pipelineRunId: of.pipeline_run_id,
+            actor: of.actor,
+          }),
+        );
+        if (stored) return stored;
+      }
+      return artifacts.upload({
+        ...file,
+        runId: params.id,
+        kind: query.kind,
+        tasks: query.task === undefined ? [] : Array.isArray(query.task) ? query.task : [query.task],
         grant: principal.grant,
         actor: actorOf(principal),
       });

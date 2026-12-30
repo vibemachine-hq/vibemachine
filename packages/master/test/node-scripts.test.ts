@@ -2,7 +2,7 @@
 // token of the script principal and a read-proxy token, the node may fetch only that script's env while it runs, and
 // both tokens are revoked at its end.
 import { randomBytes } from 'node:crypto';
-import type { Node, NodeScriptRunMessage, ScriptRunResult } from '@vibem/shared';
+import type { Artifact, Node, NodeScriptRunMessage, ScriptRunResult } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GitReadProxy } from '../src/git/read-proxy.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -138,6 +138,28 @@ describe('NodeScripts.dispatch (task 356, VM-991)', () => {
     expect(seen).toEqual([true, false, false]);
     expect(may('N1', FILE)).toBe(false);
     expect(h.sent[0]!.script.files).toEqual(files);
+  });
+
+  it('takes one file from its own node, only while it runs and only when it leaves one (VM-3148)', async () => {
+    const collect = { path: 'dist/*.zip', pipeline_run_id: 'P1', actor: 'pipeline:X' };
+    const stored = { id: 'A1' } as Artifact;
+    const params = { id: ID, command: 'x', timeout_s: 60, memory_mb: 512 };
+    const ctx = { signal: new AbortController().signal, log: () => undefined, progress: () => undefined };
+    const h = harness({ proto: 52 });
+    const send = (nodeId: string, store = () => Promise.resolve(stored)) => h.scripts.collect(nodeId, ID, store);
+    const run = (with_: object) => h.scripts.dispatch(ctx, { ...params, project_id: h.project.id, ...with_ });
+    const taken: boolean[] = [];
+    h.whileRunning(() => taken.push(...['N2', 'N1', 'N1'].map((n) => send(n) !== null)));
+    expect((await run({ collect })).collected).toEqual({ artifact_id: 'A1' });
+    expect(h.sent[0]!.script.collect).toEqual({ path: collect.path });
+    expect((await run({})).collected).toBeUndefined();
+    expect(taken).toEqual([false, true, false, false, false, false]);
+    expect(send('N1')).toBeNull();
+
+    h.whileRunning(() => void send('N1', () => Promise.reject(new Error('full')))?.catch(() => undefined));
+    expect((await run({ collect })).collected).toEqual({ error: 'full' });
+    h.whileRunning(() => undefined);
+    expect((await run({ collect })).collected).toEqual({ error: 'node pi sent no file' });
   });
 
   it('needs a ready node of protocol 17', async () => {

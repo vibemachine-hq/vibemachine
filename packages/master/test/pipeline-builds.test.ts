@@ -202,6 +202,32 @@ steps:
     expect((await run()).error).toContain('was removed');
   });
 
+  it('takes a file only from the checkout of a node or docker step (VM-3148)', async () => {
+    const step = (target: string, record: string) =>
+      add(
+        `{name: deploy, steps: [{name: a, target: ${target}, run: "true", record_build: {package: web, ${record}}}]}`,
+      );
+    for (const [record, why] of [
+      ['file: /etc/passwd', 'inside the checkout'],
+      ['file: dist/../../x', 'inside the checkout'],
+      ['file: "*/app.zip"', 'inside the checkout'],
+      ['file: "{{vars.x}}"', 'no placeholders'],
+      ['file: a.zip, image: "registry.example.com/a:1"', 'exactly one of'],
+    ]) {
+      const res = await step('{node: {}}', record!);
+      expect(res.status, record).toBe(400);
+      expect(JSON.stringify(res.body)).toContain(why);
+    }
+    const ssh = await step('{ssh: {host: 192.0.2.10, user: deploy, key_secret: K}}', 'file: a.zip');
+    expect(JSON.stringify(ssh.body)).toContain('only node and docker steps');
+    expect((await step('{node: {}}', 'file: "dist/app-*.zip"')).status).toBe(201);
+    // This master's fake target stores nothing: said at the step.
+    expect((await run()).steps[0]).toMatchObject({
+      status: 'succeeded',
+      error: 'build of web not recorded: the step stored no file',
+    });
+  });
+
   it('refuses names that lead nowhere', async () => {
     const res = await add(`
 name: deploy

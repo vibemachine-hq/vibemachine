@@ -153,6 +153,63 @@ export class ArtifactService {
   }
 
   /**
+   * The file a pipeline step built (VM-3148): a `build` artifact of the project without a run, with the limits of a run's
+   * uploads; the files of the builds a pipeline run recorded count towards its total.
+   */
+  async storeStepFile(input: {
+    projectId: string;
+    pipelineRunId: string;
+    name: string;
+    mime: string | undefined;
+    data: AsyncIterable<Uint8Array>;
+    length?: number;
+    actor: string;
+  }): Promise<Artifact> {
+    const mime = (input.mime ?? 'application/octet-stream').trim();
+    if (!MIME.test(mime) || mime.length > 200) throw HttpError.badRequest('Content-Type must be a mime type');
+    const cap = this.opts.runMaxBytes ?? ARTIFACT_RUN_MAX_BYTES;
+    const used = (this.repos.builds?.list({ project_id: input.projectId }) ?? [])
+      .filter((b) => b.pipeline_run_id === input.pipelineRunId)
+      .reduce((n, b) => n + (b.file?.size ?? 0), 0);
+    if (used >= cap) throw tooLarge(`the files of the pipeline run's builds reached ${cap} bytes`);
+    const limit = Math.min(this.opts.store.capabilities.maxBytes, cap - used);
+    if (input.length !== undefined && input.length > limit) throw tooLarge(`artifact larger than ${limit} bytes`);
+    let stored;
+    try {
+      stored = await this.opts.store.put({
+        key: `pipeline-runs/${input.pipelineRunId}/${input.name}`,
+        mime,
+        data: input.data,
+        maxBytes: limit,
+      });
+    } catch (err) {
+      if (err instanceof ArtifactTooLargeError) throw tooLarge(`artifact larger than ${limit} bytes`);
+      throw err;
+    }
+    const record = this.repos.artifacts.create({
+      project_id: input.projectId,
+      run_id: null,
+      task_ids: [],
+      kind: 'build',
+      name: input.name,
+      mime,
+      size: stored.size,
+      sha256: stored.sha256,
+      store_ref: stored.storeRef,
+      created_by: input.actor,
+      expires_at: new Date(this.now() + ARTIFACT_RETENTION_DAYS.build * DAY_MS).toISOString(),
+    });
+    this.opts.events?.publish({
+      type: 'artifact.created',
+      actor: input.actor,
+      project_id: input.projectId,
+      summary: `artifact ${record.name} (${record.kind}, ${record.size} bytes)`,
+      data: { artifact_id: record.id, kind: record.kind, name: record.name, size: record.size },
+    });
+    return this.repos.artifacts.publicFields(record);
+  }
+
+  /**
    * Files attached to a task without a run (task VM-147): stored like run artifacts under `tasks/<task id>/`, linked to
    * the task, images as `screenshot` and other files as `attachment`; retention keeps them while the task is open.
    * The caller has validated them (count, types, sizes, redaction) against the project's config `attachments`.

@@ -84,6 +84,7 @@ import {
   NO_TIME_LIMIT_PROTOCOL,
   TASK_ATTACHMENTS_PROTOCOL,
   ATTACHMENT_CHUNK_BYTES,
+  ARTIFACT_MAX_BYTES,
   ATTACHMENT_STREAM_PROTOCOL,
   ATTACHMENT_STREAM_WINDOW,
   WATCHDOG_PROTOCOL,
@@ -1611,8 +1612,10 @@ export class NodeService {
       nodeId,
       SCRIPT_PROTOCOL,
       'automation scripts',
-      // The files come before the script's own time starts (VM-3142).
-      script.timeout_s * 1000 + SCRIPT_SLACK_MS + streamMs((script.files ?? []).reduce((n, f) => n + f.size, 0)),
+      // The files come before the script's own time starts (VM-3142), the one it built goes up after it (VM-3148).
+      script.timeout_s * 1000 +
+        SCRIPT_SLACK_MS +
+        streamMs((script.files ?? []).reduce((n, f) => n + f.size, script.collect ? ARTIFACT_MAX_BYTES : 0)),
       (request_id) => ({ type: 'script.run', request_id, script }),
     );
     if (!res.ok) throw new Error(res.error?.message ?? 'the node could not run the script');

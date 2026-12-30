@@ -6942,6 +6942,7 @@ export async function buildApp({
             sources: attachmentSources,
           },
           uploadStore ? { store: uploadStore, limits: attachmentLimits } : undefined,
+          () => nodeScripts,
         );
       }
       if (db) {

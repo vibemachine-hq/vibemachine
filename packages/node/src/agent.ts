@@ -44,7 +44,7 @@ import type {
   NodeLogBatch,
   WatchdogEvent,
 } from '@vibem/shared';
-import { masterStream } from './join.js';
+import { masterStream, masterUpload } from './join.js';
 import type { ProjectFilesCache } from './project-files.js';
 import {
   MasterToNodeMessage,
@@ -1896,6 +1896,19 @@ export class NodeAgent {
   /** A `GET` below the master's API with the node token, over the address and CA of the node channel (VM-3075). */
   masterGet(path: string, opts: { from?: number; signal?: AbortSignal }): ReturnType<typeof masterStream> {
     return masterStream(`${this.opts.master.replace(/\/+$/, '')}${API_PREFIX}${path}`, {
+      token: this.opts.token,
+      ...(this.opts.ca ? { ca: this.opts.ca } : {}),
+      ...opts,
+    });
+  }
+
+  /** A `POST` of a file below the master's API with the node token, like {@link masterGet} (VM-3148). */
+  masterPost(
+    path: string,
+    body: AsyncIterable<Uint8Array>,
+    opts: { size: number; mime: string; signal?: AbortSignal },
+  ): ReturnType<typeof masterUpload> {
+    return masterUpload(`${this.opts.master.replace(/\/+$/, '')}${API_PREFIX}${path}`, body, {
       token: this.opts.token,
       ...(this.opts.ca ? { ca: this.opts.ca } : {}),
       ...opts,
