@@ -543,4 +543,10 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   uploadProjectFile: { operationId: 'uploadProjectFile', method: 'PUT', path: '/projects/:id/project-files/uploads/:upload', body: false },
   cancelProjectFileUpload: { operationId: 'cancelProjectFileUpload', method: 'DELETE', path: '/projects/:id/project-files/uploads/:upload', body: false },
   removeProjectFiles: { operationId: 'removeProjectFiles', method: 'DELETE', path: '/projects/:id/project-files', body: false },
+  listBuilds: { operationId: 'listBuilds', method: 'GET', path: '/builds', body: false },
+  createBuild: { operationId: 'createBuild', method: 'POST', path: '/builds', body: true },
+  getBuild: { operationId: 'getBuild', method: 'GET', path: '/builds/:id', body: false },
+  updateBuild: { operationId: 'updateBuild', method: 'PATCH', path: '/builds/:id', body: true, ifMatch: true },
+  addBuildInstall: { operationId: 'addBuildInstall', method: 'POST', path: '/builds/:id/installs', body: true },
+  deleteBuild: { operationId: 'deleteBuild', method: 'DELETE', path: '/builds/:id', body: false, ifMatch: true },
 };

@@ -56,6 +56,7 @@ import { usageRepository } from './repositories/usage.js';
 import { usageInsightsRepository } from './repositories/usage-insights.js';
 import { cycleStatsRepository } from './repositories/cycle-stats.js';
 import { artifactRepository } from './repositories/artifacts.js';
+import { buildRepository } from './repositories/builds.js';
 import {
   apiTokenRepository,
   configRepository,
@@ -182,6 +183,7 @@ export function createRepositories(base: RepoContext) {
     usageInsights: usageInsightsRepository(ctx),
     cycleStats: cycleStatsRepository(ctx),
     artifacts: artifactRepository(ctx),
+    builds: buildRepository(ctx),
     runbooks: runbookRepository(ctx),
     projectFiles: projectFileRepository(ctx),
   };

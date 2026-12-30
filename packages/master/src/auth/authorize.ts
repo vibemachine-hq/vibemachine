@@ -25,6 +25,7 @@ type TargetRepos = Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' |
       Repositories,
       | 'jobs'
       | 'artifacts'
+      | 'builds'
       | 'skills'
       | 'schedules'
       | 'runbooks'
@@ -45,7 +46,7 @@ const ofProject = (id: string | null | undefined): AccessTarget =>
 
 /**
  * The object a request names in its path (`null` = none): `:id` of (`/projects/:id…`, `/tasks/:id…`, `/runs/:id…`,
- * `/memory/:id`, `/inbox/:id…`, `/jobs/:id…`, `/artifacts/:id…`,
+ * `/memory/:id`, `/inbox/:id…`, `/jobs/:id…`, `/artifacts/:id…`, `/builds/:id…`,
  * `/schedules/:id…`, `/pipelines/:id…`, `/pipeline-runs/:id…`, `/runbooks/:id…`, `/chat-requests/:id…`, `/diagnoses/:id…`, project `/skills/:id`).
  */
 function pathTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts, repos: TargetRepos): AccessTarget | null {
@@ -68,6 +69,8 @@ function pathTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts, repos: T
         return ofProject(repos.jobs?.get(id)?.project_id);
       case 'artifacts':
         return ofProject(repos.artifacts?.get(id)?.project_id);
+      case 'builds':
+        return ofProject(repos.builds?.get(id)?.project_id);
       case 'schedules':
         return ofProject(repos.schedules?.get(id)?.project_id);
       case 'pipelines': {

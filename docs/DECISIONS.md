@@ -7624,3 +7624,11 @@ its own: rights, retention and deletion stay one thing. Thumbnails are the files
 the window; the master makes no small copies (no image library). Every project gets a Gallery tab in both interface
 modes; the page of all projects is an expert entry, as simple mode's sidebar is the owner's list. Workshops have the
 tab behind More.
+
+### 2026-12-30 — Builds are records of their own (owner request VM-3127, VM-3139)
+
+Agent decisions: a build is a row that points to an artifact or an image, not a flag on an artifact, because an image has
+no artifact and the record must outlive the file. "Superseded" and "current on a target" are computed, so they cannot
+disagree with the mark or the installation history. Builds use the rights of artifacts instead of a group of their own:
+whoever may store a file for the project may say what it is. Commit and repo are recorded as given; checking them would
+need a clone for every record.

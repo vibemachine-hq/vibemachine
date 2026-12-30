@@ -495,6 +495,33 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
     ]);
   });
 
+  it('builds: every role records them, only controllers remove one (VM-3139)', async () => {
+    const image = { ref: 'registry.example.com/app:1' };
+    const made: Partial<Record<Role, string>> = {};
+    await check([
+      {
+        row: 'artifacts.create: record a build',
+        expect: ALL_OK,
+        call: (f, r) => ['POST', '/builds', { project: f.project.id, package: `app-${r}`, image }],
+      },
+      { row: 'artifacts.read: list builds', expect: ALL_OK, call: (f) => ['GET', `/builds?project=${f.project.id}`] },
+      {
+        row: 'artifacts.create: recommend a build',
+        expect: ALL_OK,
+        call: (f, r) => {
+          made[r] = db.repos.builds.list({ project_id: f.project.id, package: `app-${r}` })[0]!.id;
+          return ['PATCH', `/builds/${made[r]}`, { recommended: true }];
+        },
+      },
+      {
+        row: 'artifacts.create: record an installation',
+        expect: ALL_OK,
+        call: (_f, r) => ['POST', `/builds/${made[r]}/installs`, { kind: 'server', target: 'web-1' }],
+      },
+      { row: 'artifacts.delete: remove a build', expect: CTL_ONLY, call: (_f, r) => ['DELETE', `/builds/${made[r]}`] },
+    ]);
+  });
+
   it('tasks: filing and reverting (rows read the earlier tasks rows’ writes)', async () => {
     await check([
       {

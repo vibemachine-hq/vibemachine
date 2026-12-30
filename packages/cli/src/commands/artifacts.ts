@@ -59,6 +59,10 @@ const MIME: Record<string, string> = {
   tgz: 'application/gzip',
 };
 
+/** The content type sent for a file of this name. */
+export const mimeOf = (name: string): string =>
+  MIME[/\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''] ?? 'application/octet-stream';
+
 /** Kind guessed from the file name when `--kind` is not given. */
 function guessKind(name: string): string {
   if (/\.(png|jpe?g|gif|webp)$/i.test(name)) return 'screenshot';
@@ -137,7 +141,6 @@ export const artifactCommands: Command[] = [
       if (!KINDS.includes(kind)) throw new UsageError(`--kind must be one of ${KINDS.join(', ')}`, ctx.command);
       if (!ctx.io.readBytes) throw new UsageError('this CLI build cannot read binary files', ctx.command);
       const data = await ctx.io.readBytes(file);
-      const ext = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
       const query = new URLSearchParams({ name, kind });
       for (const t of ctx.strs('task')) query.append('task', t);
       const tasks = ctx.strs('task');
@@ -145,7 +148,7 @@ export const artifactCommands: Command[] = [
       try {
         res = await raw(ctx, 'POST', `/runs/${encodeURIComponent(run)}/artifacts?${query.toString()}`, {
           body: data,
-          type: ctx.str('mime') ?? MIME[ext] ?? 'application/octet-stream',
+          type: ctx.str('mime') ?? mimeOf(name),
         });
       } catch (err) {
         // A task of another project (the global controller's run has none of its own; task VM-854): with -p the

@@ -9930,3 +9930,27 @@ it read-only at `/vibem/files` (env `VIBEM_FILES`) on any node, without placemen
   transfer that does not fit is refused with the sizes in the message. Backups: `backups.project_files`, off.
 - **Rights**: `project_files.read` for all, `project_files.write` for the owner and controllers; run types may be
   allowed to publish by the owner. Nodes below protocol 51 take no runs of a project with files.
+
+### 17.47 Builds (task VM-3139, owner 2026-12-30)
+A project's packages (app file, archive, installer, container image, library, firmware) and which build of each is the
+one to use. Schemas `packages/shared/src/schemas/build.ts`; master `src/builds/`; CLI `vibem build
+add|ls|show|recommend|installed|rm`.
+- **A build is a record of its own**, not a flag on an artifact: project, package, a number that counts up per package,
+  the package's own version, commit and repo, run, tasks, test state (`unknown`, `passed`, `failed`), channel, notes. It
+  points to a file artifact (one build per artifact) or to an image reference with its digest, and keeps the file's
+  name, size and sha256 when the artifact is gone (`artifact_id` null).
+- **Commit and repo are what the recorder said**, not checked against the repo.
+- **Recommended**: at most one build per package and channel (a unique index); recommending another takes the mark.
+  An older build of that channel is *superseded*: computed when read, never stored.
+- **Tasks since the previous build**: `vibem build add` reads the task keys from the messages of
+  `<previous commit>..<commit>` in the checkout, leaving out keys that are no task. Without a commit, when git does not know one of the two, or when
+  the commits name no task, the master takes the project's tasks merged after the previous build was recorded
+  (per-task merges, §4.3). A package's first build lists none unless they are given.
+- **Installations** (`build_installs`): a build on a target of kind `device` (a test device the project may use), `node`,
+  `server`, `deploy_target` or `other`. The first two are checked and stored by name. The newest installation of a
+  package on a target is `current`; earlier ones stay as history. Nothing is installed by recording it.
+- **Retention**: `gc` leaves the file of a recommended build and of a build that is current on a target; other files
+  follow the artifact's retention (§17.5). Removing the artifact by hand always works.
+- **Rights**: those of artifacts (`artifacts.read`, `.create`, `.delete`): every run may record, recommend and note
+  installations in its project, the owner and controllers remove records.
+- Project archives do not carry builds, as they carry no artifact contents. A backup does (they are database rows).

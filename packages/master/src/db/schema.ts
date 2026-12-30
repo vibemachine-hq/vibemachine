@@ -22,6 +22,8 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  BuildTargetKind,
+  BuildTestState,
   RunProfile,
   TaskMerge,
   TaskRunWait,
@@ -1997,6 +1999,61 @@ export const artifacts = sqliteTable(
     index('artifacts_run_idx').on(t.run_id),
     index('artifacts_expires_idx').on(t.expires_at),
   ],
+);
+
+/** Builds of a project's packages (SPEC §17.47, task VM-3139): a file artifact or a registry image. */
+export const builds = sqliteTable(
+  'builds',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    package: text('package').notNull(),
+    /** Counts up per project and package. */
+    number: integer('number').notNull(),
+    build_version: text('build_version'),
+    repo: text('repo'),
+    /** As the recorder said it, not checked against the repo. */
+    commit: text('commit'),
+    run_id: text('run_id'),
+    artifact_id: text('artifact_id').references(() => artifacts.id, { onDelete: 'set null' }),
+    /** Stays when the artifact is removed. */
+    file: json<{ name: string; size: number; sha256: string }>('file'),
+    image: json<{ ref: string; digest: string | null }>('image'),
+    task_ids: json<string[]>('task_ids').notNull(),
+    tests: text('tests').$type<BuildTestState>().notNull().default('unknown'),
+    channel: text('channel').notNull(),
+    recommended: bool('recommended').notNull().default(false),
+    notes: text('notes').notNull().default(''),
+    created_at: text('created_at').notNull(),
+    created_by: text('created_by').notNull(),
+  },
+  (t) => [
+    uniqueIndex('builds_number_ux').on(t.project_id, t.package, t.number),
+    uniqueIndex('builds_recommended_ux')
+      .on(t.project_id, t.package, t.channel)
+      .where(sql`recommended = 1`),
+    index('builds_artifact_idx').on(t.artifact_id),
+  ],
+);
+
+/** Where builds were installed; the newest row of a target says what it holds now. */
+export const buildInstalls = sqliteTable(
+  'build_installs',
+  {
+    id: text('id').primaryKey(),
+    build_id: text('build_id')
+      .notNull()
+      .references(() => builds.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<BuildTargetKind>().notNull(),
+    target: text('target').notNull(),
+    note: text('note').notNull().default(''),
+    at: text('at').notNull(),
+    by: text('by').notNull(),
+  },
+  (t) => [index('build_installs_build_idx').on(t.build_id)],
 );
 
 /** Latest MCP check per server and node (task 137, SPEC §13 "Check"). */
