@@ -1,4 +1,4 @@
-import type { Pipeline, PipelineRules, PipelineStep, PipelineTrigger } from '@vibem/shared';
+import type { Pipeline, PipelineBuildInput, PipelineRules, PipelineStep, PipelineTrigger } from '@vibem/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { chatRequests, followups, pipelines } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
@@ -12,6 +12,7 @@ export interface PipelineInput {
   rules: PipelineRules;
   vars: Record<string, string>;
   secrets: { env: string; secret: string }[];
+  builds?: PipelineBuildInput[];
   steps: PipelineStep[];
   rollback_steps: PipelineStep[];
   approval?: boolean;

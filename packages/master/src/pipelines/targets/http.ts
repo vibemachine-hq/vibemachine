@@ -8,6 +8,7 @@
  * (VM-1151, `via-node.ts`): the same request, prepared here, is sent from a container on that node.
  */
 import type { PipelineStep } from '@vibem/shared';
+import { buildFields } from '../build-fields.js';
 import type {
   PipelineStepContext,
   PipelineStepResult,
@@ -80,7 +81,13 @@ export function placeholderValue(path: string, ctx: Pick<PipelineStepContext, 'e
     if (v === undefined) throw fail();
     return v;
   }
-  throw new Error(`{{${path}}} is not a placeholder (vars.*, trigger.*, steps.<step>.outputs.*)`);
+  if (parts[0] === 'builds' && parts.length === 3) {
+    const b = ctx.run.builds?.find((x) => x.name === parts[1]);
+    const v = b && (buildFields(b) as Record<string, string>)[parts[2]!];
+    if (v === undefined) throw fail();
+    return v;
+  }
+  throw new Error(`{{${path}}} is not a placeholder (vars.*, trigger.*, builds.*, steps.<step>.outputs.*)`);
 }
 
 /** `text` with every placeholder replaced by `escape(value)`. */

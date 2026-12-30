@@ -169,6 +169,7 @@ export const pipelineCommands: Command[] = [
           ['triggers', triggersText(p)],
           ['vars', Object.keys(p.vars).join(', ') || '-'],
           ['secrets', p.secrets.map((s) => `${s.env}←${s.secret}`).join(', ') || '-'],
+          ['builds', p.builds?.map((b) => `${b.name}←${b.package} (${b.channel})`).join(', ') || '-'],
           ['version', String(p.version)],
           ['created by', p.created_by],
         ]),

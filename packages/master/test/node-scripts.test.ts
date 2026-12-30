@@ -40,6 +40,7 @@ function harness(opts: { nodes?: Node[]; proto?: number; readProxy?: GitReadProx
   });
   const sent: { nodeId: string; script: NodeScriptRunMessage['script'] }[] = [];
   const gitCalls: string[] = [];
+  let hook = () => {};
   let during: ReturnType<NodeScripts['sessionTarget']> = null;
   let envDuring: Record<string, string> = {};
   const scripts: NodeScripts = new NodeScripts({
@@ -59,6 +60,7 @@ function harness(opts: { nodes?: Node[]; proto?: number; readProxy?: GitReadProx
       protocolOf: () => opts.proto ?? 17,
       runScript: (nodeId, script) => {
         sent.push({ nodeId, script });
+        hook();
         during = scripts.sessionTarget(script.id);
         envDuring = scripts.sessionEnv(script.id);
         return Promise.resolve(ok);
@@ -70,7 +72,18 @@ function harness(opts: { nodes?: Node[]; proto?: number; readProxy?: GitReadProx
   const ctx = { signal: new AbortController().signal, progress: () => undefined, log: (l: string) => logs.push(l) };
   const run = () =>
     scripts.dispatch(ctx, { id: ID, project_id: project.id, command: 'make deploy', timeout_s: 60, memory_mb: 512 });
-  return { project, sent, logs, scripts, gitCalls, run, during: () => during, envDuring: () => envDuring };
+  const whileRunning = (fn: () => void) => void (hook = fn);
+  return {
+    whileRunning,
+    project,
+    sent,
+    logs,
+    scripts,
+    gitCalls,
+    run,
+    during: () => during,
+    envDuring: () => envDuring,
+  };
 }
 
 describe('NodeScripts.dispatch (task 356, VM-991)', () => {
@@ -109,6 +122,22 @@ describe('NodeScripts.dispatch (task 356, VM-991)', () => {
     const token = h.envDuring().VIBEM_GIT_READ_TOKEN!;
     expect(token).toMatch(/^vgr_/);
     expect(readProxy.access(token)).toBeUndefined();
+  });
+
+  it('lets only its own node stream the files it was sent with, only while it runs (VM-3142)', async () => {
+    const FILE = '01MB2J8Q13XYY2R5WF8PT0ECMZ';
+    const h = harness({ proto: 52 });
+    const seen: boolean[] = [];
+    const may = (node: string, artifact: string) => h.scripts.mayFetch(node, ID, artifact);
+    const log = () => undefined;
+    const progress = () => undefined;
+    const files = [{ env: 'VIBEM_BUILD_APP_FILE', name: 'a.apk', artifact_id: FILE, size: 1, sha256: 'b'.repeat(64) }];
+    h.whileRunning(() => seen.push(may('N1', FILE), may('N2', FILE), may('N1', ID)));
+    const params = { id: ID, project_id: h.project.id, command: 'x', timeout_s: 60, memory_mb: 512, files };
+    await h.scripts.dispatch({ signal: new AbortController().signal, log, progress }, params);
+    expect(seen).toEqual([true, false, false]);
+    expect(may('N1', FILE)).toBe(false);
+    expect(h.sent[0]!.script.files).toEqual(files);
   });
 
   it('needs a ready node of protocol 17', async () => {

@@ -62,6 +62,7 @@ beforeAll(async () => {
     repo: null,
     commit: null,
     run_id: null,
+    pipeline_run_id: null,
     artifact_id: ids.artifact,
     file: { name: 'a.txt', size: 1, sha256: '0'.repeat(64) },
     image: null,

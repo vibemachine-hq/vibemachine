@@ -1608,6 +1608,17 @@ export const ScriptCheckout = z.union([
 ]);
 export type ScriptCheckout = z.infer<typeof ScriptCheckout>;
 
+/** `script.run.files` (protocol 52, VM-3142). */
+export const ScriptFile = z.object({
+  env: z.string().regex(/^VIBEM_BUILD_[A-Z0-9_]{1,64}$/),
+  /** One path part: no directory, not `.` or `..`. */
+  name: z.string().regex(/^(?!\.{1,2}$)[A-Za-z0-9._][A-Za-z0-9 ._()+,=@-]{0,199}$/),
+  artifact_id: Ulid,
+  size: z.int().min(0),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type ScriptFile = z.infer<typeof ScriptFile>;
+
 /** Output a `script.run` result carries at most (the tail; task 356). */
 export const SCRIPT_OUTPUT_MAX_BYTES = 64 * 1024;
 
@@ -1661,9 +1672,17 @@ export const NodeScriptRunMessage = z.object({
       .string()
       .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
       .optional(),
+    /**
+     * Stored files the script gets (protocol 52, VM-3142: a pipeline's input builds): the node streams each with
+     * `attachment.fetch` (`run_id` = the script id), checks its sha256 and mounts it read-only outside the checkout;
+     * the variable `env` holds its path.
+     */
+    files: z.array(ScriptFile).max(10).optional(),
   }),
 });
 
+/** First protocol whose `script.run` takes `files` (VM-3142). */
+export const SCRIPT_FILES_PROTOCOL = 52;
 /** First protocol whose `script.run` takes `tools` (VM-849). */
 export const SCRIPT_TOOLS_PROTOCOL = 40;
 /** First protocol with `script.run.workspace_key`, `script.release` and `script.stop` (VM-1152). */

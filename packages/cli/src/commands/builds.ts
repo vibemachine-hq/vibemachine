@@ -124,6 +124,7 @@ const buildLines = (b: Build): string[] => [
     ['artifact', b.artifact_id],
     ['commit', b.commit && `${b.commit}${b.repo ? ` (${b.repo})` : ''}`],
     ['run', b.run_id],
+    ['pipeline run', b.pipeline_run_id],
     ['notes', b.notes || null],
     ['created', `${b.created_at} by ${b.created_by}`],
   ]),
