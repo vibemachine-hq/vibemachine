@@ -9807,3 +9807,26 @@ Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
   failure cancels it, and the next hold comes from a new run with new commits. So the same pair is never checked
   twice, and a cache would only add state to keep consistent. A batch (`--and`) gives the saving the cache was meant
   for: several held branches pay for one run of the commands.
+
+### 17.46 Project files (task VM-3075, owner 2026-12-27; planned)
+Large files outside git (game builds, datasets, firmware images, media): added to a project once, seen by every run of
+it read-only at `/vibem/files` (env `VIBEM_FILES`) on any node, without placement rules. Schemas and path rules:
+`packages/shared/src/schemas/project-files*.ts`. The rest of this section is the design, not built yet.
+- **Master store**: `<data>/project_files/<project id>/blobs/<aa>/<sha256>`, content-addressed per project (never shared
+  between projects), unfinished uploads beside it. The database keeps the entries (path, type `file`/`dir`/`symlink`,
+  size, sha256, executable, link target), the open uploads and the nodes' copies. A version (`rev`) is the sha256 of
+  the sorted entries. Links must stay inside the project's files.
+- **Upload**: entries are announced first, so size limits refuse before a byte is sent; content goes up in pieces at an
+  offset. What arrived before a broken connection stays, and announcing the same file again continues it. The CLI sends the
+  sha256 (checked; known content is not sent again), links and executable bits. A browser folder pick cannot tell
+  either: the master recognises programs by their first bytes, and links arrive as copies.
+- **Transfer to a node**: before the session starts, over HTTP(S) to the same master address with the node token and
+  the pinned CA, `Range` continuing a partial file; each file is checked by its sha256. A node may read a project's
+  files only while it has a run or a recorded copy of it. The node caches files by hash and builds a tree of hard
+  links per version, mounted read-only; a tree in use by a run stays until that run ends.
+- **Removing** deletes unreferenced content on the master and sends connected nodes `project_files.prune`; the others
+  get it when they connect. Purging a project removes everything.
+- **Limits**: `project_files.max_gb` per project, `project_files.min_free_gb` left free on the master and on a node; a
+  transfer that does not fit is refused with the sizes in the message. Backups: `backups.project_files`, off.
+- **Rights**: `project_files.read` for all, `project_files.write` for the owner and controllers; run types may be
+  allowed to publish by the owner. Nodes below protocol 51 take no runs of a project with files.

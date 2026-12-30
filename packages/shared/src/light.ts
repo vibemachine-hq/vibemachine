@@ -22,6 +22,7 @@ export {
   SETTINGS_CONFIG_REFUSED,
   parseArchiveParts,
 } from './schemas/archive-parts.js';
+export * from './schemas/project-files-rules.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
 export * from './schemas/run-profile-core.js';
 export {

@@ -7548,3 +7548,9 @@ without the Dockerfile was enough, and the check of a server from the project's 
 inbox. The master knows the image of the latest work run on any node and now sends that with the check. A project
 without an image of its own is still judged on the plain one, so its broken servers are reported. The node could not
 decide this alone: it does not see the other nodes' runs.
+
+- 2026-12-30 (task VM-3075, agent decisions): **project files are copied before the run starts, not fetched on
+  demand.** On demand needs a FUSE mount on every node and makes a run fail in the middle when the master is away; a
+  cached copy costs one transfer per node. Nodes fetch over HTTP with their node token, not in channel messages: `Range`
+  gives resume, and base64 pieces of several GB would delay heartbeats. Runs only read by default; publishing is a
+  permission the owner may give a run type. An external store (S3, NAS) can come later behind the same API.
