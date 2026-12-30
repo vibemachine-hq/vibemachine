@@ -74,7 +74,13 @@ async function ownerCheck(steps: string, left: string): Promise<{ task: Task; it
     actor: 'owner',
   });
   const task = mdb.repos.tasks.update(created.id, { status: 'review' }) as Task;
-  const body: WaitOwnerBody = { steps, verified_in: 'docker', evidence: 'run log', left_for_owner: left };
+  const body: WaitOwnerBody = {
+    run_steps: [steps],
+    run_cannot: 'no access from a run',
+    verified_in: 'docker',
+    evidence: 'run log',
+    left_for_owner: left,
+  };
   const waiting = tasks.waitOwner(task, body, run);
   await Promise.resolve();
   return { task: waiting, item: mdb.repos.inbox.get(waiting.waiting_on!) as InboxItem };
@@ -203,7 +209,7 @@ describe('owner checks routed to the controller (VM-1761)', () => {
     const task = mdb.repos.tasks.update(created.id, { status: 'review' }) as Task;
     const w = tasks.waitOwner(
       task,
-      { steps: CI, verified_in: 'none', reason: 'by hand', left_for_owner: 'CI' },
+      { run_steps: [CI], run_cannot: 'no token', verified_in: 'none', reason: 'by hand', left_for_owner: 'CI' },
       { kind: 'controller', actor: `controller:${project.id}` },
     );
     expect(mdb.repos.inbox.get(w.waiting_on!)).toMatchObject({ handled_by: null, thread: [] });

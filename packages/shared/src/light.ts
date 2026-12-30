@@ -28,6 +28,8 @@ export * from './schemas/run-profile-core.js';
 export {
   OWNER_CHECK_VERIFIED_IN,
   OWNER_CHECK_VERIFIED_IN_LABELS,
+  aboutMinutes,
+  runPartLines,
   type OwnerCheckVerifiedIn,
 } from './schemas/owner-check.js';
 export { TEMPLATE_WORKSPACE_FILES } from './schemas/template-files.js';

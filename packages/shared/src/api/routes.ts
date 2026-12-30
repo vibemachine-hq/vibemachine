@@ -1581,7 +1581,10 @@ const coreRoutes = defineRoutes({
     params: ProjectParams,
     response: ProjectIntegrations,
   },
+});
 
+/** Tasks, pause points, milestones and lanes: their answers repeat the whole task. */
+const taskRoutes = defineRoutes({
   // ── Tasks ─────────────────────────────────────────────────────────────────
   listTasks: {
     method: 'GET',
@@ -1825,7 +1828,8 @@ const coreRoutes = defineRoutes({
   waitOwner: {
     method: 'POST',
     path: '/tasks/:id/wait-owner',
-    summary: 'Hand a check to the owner (owner_task item; the task waits on it)',
+    summary:
+      'Split an owner check: a test run does its run steps, the owner gets those that need a person (owner_task item)',
     tags: ['tasks'],
     scopes: [O, R, C],
     params: TaskParams,
@@ -2076,7 +2080,9 @@ const coreRoutes = defineRoutes({
     ifMatch: true,
     response: LaneView,
   },
+});
 
+const restRoutes = defineRoutes({
   // ── Inbox and activity ────────────────────────────────────────────────────
   listInbox: {
     method: 'GET',
@@ -4783,8 +4789,8 @@ const coreRoutes = defineRoutes({
   },
 });
 
-// The registry is split in two `defineRoutes` calls: as one object literal its inferred type grew past what the
-// compiler serializes into declarations (TS7056). Keep new sections in either half.
+// The registry is split into several `defineRoutes` calls: as one object literal its inferred type grew past what the
+// compiler serializes into declarations (TS7056). Keep new sections in any part.
 const nodeRoutes = defineRoutes({
   // ── Nodes and accounts (read) ─────────────────────────────────────────────
   listNodes: {
@@ -6401,12 +6407,21 @@ const projectFileRoutes = defineRoutes({
   },
 });
 
-for (const id of [...Object.keys(nodeRoutes), ...Object.keys(projectFileRoutes)]) {
-  if (Object.hasOwn(coreRoutes, id)) throw new Error(`duplicate route operation id: ${id}`);
+const operationIds = [coreRoutes, taskRoutes, restRoutes, nodeRoutes, projectFileRoutes].flatMap((part) =>
+  Object.keys(part),
+);
+for (const [i, id] of operationIds.entries()) {
+  if (operationIds.indexOf(id) !== i) throw new Error(`duplicate route operation id: ${id}`);
 }
 
-export const routes: typeof coreRoutes & typeof nodeRoutes & typeof projectFileRoutes = {
+export const routes: typeof coreRoutes &
+  typeof taskRoutes &
+  typeof restRoutes &
+  typeof nodeRoutes &
+  typeof projectFileRoutes = {
   ...coreRoutes,
+  ...taskRoutes,
+  ...restRoutes,
   ...nodeRoutes,
   ...projectFileRoutes,
 };

@@ -1,7 +1,7 @@
 // Inbox, ask, propose and approve-request commands (task 196, API.md "Inbox, activity").
 import { loadProjectSlugs, taskKeys } from './slugs.js';
 import type { FollowupView, InboxBulkAction, InboxBulkResult, InboxCreate, InboxItem } from '@vibem/shared';
-import { ApiError, hideMarkers, recordedWithoutCard } from '@vibem/shared/light';
+import { aboutMinutes, ApiError, hideMarkers, recordedWithoutCard } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { outlast } from '../outlast.js';
@@ -71,6 +71,8 @@ function inboxDetail(i: InboxItem, names: { project?: string; tasks?: string[] }
       ['tasks', names.tasks ?? i.task_ids],
       ['run', i.run_id],
       ['created', `${i.created_at} by ${i.created_by}`],
+      ['place', i.owner_check?.place],
+      ['takes', i.owner_check?.minutes && aboutMinutes(i.owner_check.minutes)],
       ['group', i.group_key],
       ['cause', i.cause],
       ['stale', i.stale_reason && `${i.stale_reason} (since ${i.stale_at ?? '?'})`],

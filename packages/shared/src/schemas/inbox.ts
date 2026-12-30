@@ -162,6 +162,25 @@ export const InboxItemRef = z.object({
 });
 export type InboxItemRef = z.infer<typeof InboxItemRef>;
 
+/** An owner check's place and effort (task VM-3124). */
+export interface InboxOwnerCheck {
+  place: string | null;
+  session: string | null;
+  minutes: number | null;
+  cannot: string | null;
+}
+export const InboxOwnerCheck: z.ZodType<InboxOwnerCheck> = named(
+  'InboxOwnerCheck',
+  z.object({
+    /** The device, site or place; null = none named. */
+    place: z.string().nullable(),
+    /** The same for every check of one registered device, or of one place of a project. */
+    session: z.string().nullable(),
+    minutes: z.int().min(1).nullable(),
+    cannot: z.string().nullable(),
+  }),
+);
+
 export const InboxItem = named(
   'InboxItem',
   z.object({
@@ -231,6 +250,11 @@ export const InboxItem = named(
      */
     handled_by: z.string().nullable().optional(),
     handled_at: Timestamp.nullable().optional(),
+    /**
+     * Split owner checks (task VM-3124): where the check happens, about how long its steps take, and why a run could not
+     * do it (null = its steps need a person). Open checks with one `session` are done in one go. Absent/null = other items.
+     */
+    owner_check: InboxOwnerCheck.nullable().optional(),
     /**
      * Grouping context (task VM-929), filled by `GET /inbox` and `GET /inbox/:id`: the item's project (null = a global
      * item or a project that is gone) and its linked tasks in `task_ids` order (tasks that are gone are left out). The
