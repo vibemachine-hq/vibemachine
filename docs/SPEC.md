@@ -3884,6 +3884,13 @@ event's `data.placement`.
   slug, node or repo name, task key) also when the call used its id; the id is in the details (VM-3114); the panel's row
   shows the target on a line of its own, never cut (VM-3115). An open card of an ended controller session
   is listed above the chat's current one and moves there when that session makes the same call.
+  **Calls of one kind are one card** (task VM-3125): calls of the same session to the same operation (and project), each
+  made at most 10 min after the one before while that still waits, share a card (at most 20) in the chat, the Inbox and
+  Needs me. It lists every call with its exact request; the owner approves or rejects the ticked ones and each shows
+  its own result. Each call stays an inbox item with its own hash, expiry and answer, so an approval covers exactly the
+  ticked calls; one that joins after the card was shown starts unticked. Repeating an open request returns its item.
+  Calls that act on a machine (routes under `/nodes`, `/diagnostics`, `/admin`, `/probes`, `/provisions`, and every
+  `…/exec`) always have a card of their own.
   **The outcome wakes the session**: a result (of a started job when it ended), a rejection, an expiry that no waiting
   call took goes to the session as a message (a controller's to its chat's current session; the main chat when that
   chat is closed, VM-2362), tried again for 24 h while its node is away; an owner's message that comes first carries it

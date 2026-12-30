@@ -22,6 +22,7 @@ import { Pill, type Tone } from '../ui/kit.js';
 import { useChatRequests, useRequestActions } from './chatRequestParts.js';
 import {
   cardWaits,
+  confirmationCards,
   confirmationDetail,
   confirmationParts,
   confirmationTitle,
@@ -108,12 +109,13 @@ const titleOf = (r: ChatRequest) => {
 
 /**
  * Scrolls the request's card into view (its title carries the id). A long transcript is windowed: the card's row is
- * revealed first (mounted), then the card is centred and flashed. False when the card is not in this chat.
+ * revealed first (mounted), then the card is centred and flashed. False when the card is not in this chat. `row`: the
+ * first call of the batch it is shown in (VM-3125), whose id names the row.
  */
-async function jumpTo(id: string): Promise<boolean> {
+async function jumpTo(id: string, row = id): Promise<boolean> {
   const find = () => document.getElementById(`chat-request-${id}`);
   // Always through the list: it scrolls to the row (mounting it) and the chat stops following its end.
-  revealRow(`chat-request-${id}`);
+  revealRow(`chat-request-${row}`);
   for (let i = 0; i < 10 && !find(); i++) await new Promise((r) => requestAnimationFrame(r));
   const el = find();
   if (!el) return false;
@@ -175,11 +177,9 @@ export function RequestsButton({ runId }: { runId: string }) {
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
   }, [open]);
-  const panel = requestsPanel(
-    requests.data ?? [],
-    now,
-    (cards.data ?? []).filter((c) => c.run_id === runId),
-  );
+  const own = (cards.data ?? []).filter((c) => c.run_id === runId);
+  const rowOf = (id: string) => confirmationCards(own).find((calls) => calls.some((c) => c.id === id))?.[0].id;
+  const panel = requestsPanel(requests.data ?? [], now, own);
   // Nothing armed, open or recent: no button (the bar stays as it was).
   if (panel.count === 0 && panel.followUps.length === 0 && panel.recent.length === 0) return null;
   // Nothing for the owner, only armed follow-ups: their number in grey, under their own icon.
@@ -220,7 +220,7 @@ export function RequestsButton({ runId }: { runId: string }) {
               panel={panel}
               now={now}
               onJump={(id) =>
-                jumpTo(id).then((ok) => {
+                jumpTo(id, rowOf(id)).then((ok) => {
                   if (ok) setOpen(false);
                   return ok;
                 })

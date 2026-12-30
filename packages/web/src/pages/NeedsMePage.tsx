@@ -14,6 +14,7 @@ import { useId, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ChatRequestCard } from '../transcript/ChatRequestCard.js';
+import { InboxConfirmationBatch } from '../transcript/ConfirmationBatch.js';
 import { RequestFrameless } from '../transcript/chatRequestParts.js';
 import { Markdown } from '../transcript/markdown.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
@@ -40,7 +41,9 @@ import {
   itemHref,
   NEEDS_ME_GROUP_LABELS,
   NEEDS_ME_GROUPS,
+  isBatched,
   needsMeKey,
+  needsMeRows,
   parseGroup,
 } from './needs-me/model.js';
 import { useNeedsMe } from './needs-me/query.js';
@@ -265,9 +268,21 @@ export function NeedsMePage() {
       ) : null}
 
       <ul className="flex min-w-0 flex-col gap-2" aria-label="Owner actions">
-        {shown.map((item) => (
+        {needsMeRows(shown).map(([item, ...more]) => (
           <li key={`${item.source}:${item.id}`}>
-            <NeedsMeCard item={item} acceptAll={plan.ids.length > 0} onDone={refresh} />
+            {item.inbox && isBatched(item) ? (
+              <InboxConfirmationBatch
+                group={item.inbox.group_key!}
+                items={[item, ...more].flatMap((i) => i.inbox ?? [])}
+                head={
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{`${item.project?.name ?? 'Global'} · `}</span>
+                }
+                corner={<OpenLink item={item} />}
+                onAnswered={refresh}
+              />
+            ) : (
+              <NeedsMeCard item={item} acceptAll={plan.ids.length > 0} onDone={refresh} />
+            )}
           </li>
         ))}
       </ul>

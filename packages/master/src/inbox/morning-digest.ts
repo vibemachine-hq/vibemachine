@@ -39,6 +39,7 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { CONFIRM_GATE } from './service.js';
 
 export const DIGEST_OPTION = 'read';
 /** A digest resolves itself after this long. */
@@ -451,7 +452,7 @@ export class MorningDigest {
 
     const waiting: Record<string, number> = {};
     const waitingItems: DigestLine[] = [];
-    const groups = new Map<string, { line: DigestLine; count: number }>();
+    const groups = new Map<string, { line: DigestLine; count: number; first: string }>();
     let newItems = 0;
     const health: DigestLine[] = [];
     for (const item of repos.inbox.list({})) {
@@ -477,10 +478,14 @@ export class MorningDigest {
         const seen = key ? groups.get(key) : undefined;
         if (seen) {
           seen.count++;
-          seen.line.text = `${slug ? `${slug} · ` : ''}${item.group_key}: ${plural(seen.count, 'question')}`;
+          // Confirmations of one kind (VM-3125) have no name of their own: the newest one's title stands for them.
+          seen.line.text =
+            item.gate === CONFIRM_GATE
+              ? `${seen.first} and ${seen.count - 1} more like it`
+              : `${slug ? `${slug} · ` : ''}${item.group_key}: ${plural(seen.count, 'question')}`;
           seen.line.url = `/inbox?group=${encodeURIComponent(item.group_key ?? '')}`;
         } else {
-          const entry = { line: { ...line }, count: 1 };
+          const entry = { line: { ...line }, count: 1, first: line.text };
           if (key) groups.set(key, entry);
           waitingItems.push(entry.line);
         }

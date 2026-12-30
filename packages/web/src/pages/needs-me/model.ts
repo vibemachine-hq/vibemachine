@@ -115,3 +115,24 @@ export function acceptPlan(items: readonly NeedsMeItem[]): { ids: string[]; left
   const ids = acceptAllIds(items);
   return { ids, left: items.length - ids.length };
 }
+
+/** A confirmation shown in one card with others of its kind (VM-3125). */
+export const isBatched = (item: NeedsMeItem): boolean => item.inbox?.gate === 'confirm' && !!item.inbox.group_key;
+
+/** The queue's cards: an item each, those of one batch together at the place of the first. */
+export function needsMeRows(items: readonly NeedsMeItem[]): [NeedsMeItem, ...NeedsMeItem[]][] {
+  const rows: [NeedsMeItem, ...NeedsMeItem[]][] = [];
+  const batches = new Map<string, [NeedsMeItem, ...NeedsMeItem[]]>();
+  for (const item of items) {
+    const group = isBatched(item) ? item.inbox!.group_key! : null;
+    const seen = group ? batches.get(group) : undefined;
+    if (seen) {
+      seen.push(item);
+      continue;
+    }
+    const row: [NeedsMeItem, ...NeedsMeItem[]] = [item];
+    rows.push(row);
+    if (group) batches.set(group, row);
+  }
+  return rows;
+}
