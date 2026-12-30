@@ -2027,11 +2027,11 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       scope: 'project',
       label: 'Owner checks',
       description:
-        'Who does an acceptance check a run cannot do itself. Controller first = each check is read: one that needs ' +
-        'your device, a browser login, your credentials or real hardware comes to you; the others go to the ' +
-        'Controller, which runs them and answers Done or Failed with evidence, and you get a notice. Always me = ' +
-        'every check is yours and the Controller takes none. Off = every check is yours (you can still hand one over ' +
-        'with Take this check in danger mode).',
+        'Who does an acceptance check a run cannot do itself. Controller first = a test run does the steps a run can ' +
+        'do, and you get only those that need a person. Steps no run can do go to the Controller, unless they need ' +
+        'your device, a browser login, your credentials or real hardware; it answers Done or Failed with evidence, ' +
+        'and you get a notice. Always me = every step is yours and the Controller takes none. Off = every step is ' +
+        'yours (you can still hand one over with Take this check in danger mode).',
       control: sel(['controller_first', 'owner', 'off'], {
         controller_first: 'Controller first',
         owner: 'Always me',

@@ -461,7 +461,8 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
           'POST',
           `/tasks/${f.heldWait.id}/wait-owner`,
           {
-            steps: 'Open the page on a phone and check it',
+            owner_steps: [{ do: 'Open the page on a phone', look_for: 'no sideways scrolling', minutes: 2 }],
+            place: 'Phone',
             verified_in: 'fixtures',
             evidence: 'unit tests of the page',
             left_for_owner: 'a real phone',

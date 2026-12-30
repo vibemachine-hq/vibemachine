@@ -72,6 +72,8 @@ import type {
   ArtifactKind,
   McpInstall,
   AccountState,
+  InboxOwnerCheck,
+  TaskOwnerCheck,
   DeviceKind,
   DeviceMatch,
   DeviceOwnerUse,
@@ -398,6 +400,8 @@ export const tasks = sqliteTable(
     verification: text('verification'),
     /** A test run for document-only work (VM-2736): false = none, true = always; null = by the task's type. */
     test_verification: bool('test_verification'),
+    /** The split owner check a test run works on first (task VM-3124); null = none. */
+    owner_check: json<TaskOwnerCheck>('owner_check'),
     /** The work cycle the task belongs to (task VM-1607): `cycles.seq` of its project; null = in none. */
     cycle_seq: integer('cycle_seq'),
     /** Repo-relative globs the task will change (VM-1643, its footprint for automatic parallelism); [] = not given. */
@@ -774,6 +778,8 @@ export const inboxItems = sqliteTable(
     handled_by: text('handled_by'),
     /** When `handled_by` was set (the hand-back deadline counts from it). */
     handled_at: text('handled_at'),
+    /** Split owner checks (task VM-3124): place, session, minutes, why a run could not do it; null = other items. */
+    owner_check: json<InboxOwnerCheck>('owner_check'),
     /** The item has an owner-only value in `inbox_secrets` (task VM-437). */
     has_owner_value: bool('has_owner_value').notNull().default(false),
     status: text('status').$type<InboxStatus>().notNull().default('open'),

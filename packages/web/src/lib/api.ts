@@ -143,7 +143,7 @@ function sentence(msg: string): string {
  * fault (`aria-invalid`).
  */
 export function errorField(err: unknown): string | null {
-  if (!(err instanceof ApiError) || err.status !== 400) return null;
+  if (!(err instanceof ApiError) || (err.status !== 400 && err.status !== 409)) return null;
   const d = err.details;
   if (Array.isArray(d)) {
     const issue = d[0] as { path?: unknown; instancePath?: unknown } | undefined;

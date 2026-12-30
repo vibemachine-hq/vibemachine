@@ -1,6 +1,16 @@
 import type { NeedsMeItem } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { acceptPlan, blockHref, groupCounts, groupOf, inProject, itemHref, parseGroup, projectsOf } from './model.js';
+import {
+  acceptPlan,
+  blockHref,
+  checkSessions,
+  groupCounts,
+  groupOf,
+  inProject,
+  itemHref,
+  parseGroup,
+  projectsOf,
+} from './model.js';
 
 const shop = { id: '01M9QZVXZYKTH1W0RW0KRGNAZA', slug: 'shop', name: 'Shop', internal: false };
 const row = (over: Partial<NeedsMeItem>): NeedsMeItem =>
@@ -76,5 +86,21 @@ describe("'Needs me' screen model (VM-1752)", () => {
     ]);
     expect(items.filter((i) => inProject(i, 'global'))).toHaveLength(1);
     expect(items.filter((i) => inProject(i, null))).toHaveLength(3);
+  });
+});
+
+describe('checkSessions (VM-3124)', () => {
+  const at = (id: string, session: string | null, minutes: number | null = 2) =>
+    ({
+      source: 'inbox',
+      id,
+      inbox: { owner_check: session ? { place: `At ${session}`, session, minutes, cannot: null } : null },
+    }) as unknown as NeedsMeItem;
+
+  it('gathers the checks of one place where the first stands; a lone one stays a card', () => {
+    const rows = checkSessions([at('q', null), at('a', 'x'), at('b', 'y'), at('c', 'x', null), at('d', 'x', 5)]);
+    expect(
+      rows.map((r) => (r.kind === 'item' ? r.item.id : [r.place, r.minutes, ...r.items.map((i) => i.id)])),
+    ).toEqual(['q', ['At x', 7, 'a', 'c', 'd'], 'b']);
   });
 });

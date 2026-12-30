@@ -1517,12 +1517,17 @@ export class NodeRunDispatcher implements RunDispatcher {
   ): Promise<Record<string, string> | null> {
     const rows = this.opts.repos.repos.list(projectId);
     const elsewhere = new Set(rows.filter((r) => r.host).map((r) => r.name));
+    // The project's provider failing leaves the other hosts' credentials in place; without any the failure is the answer.
+    let failed: { err: unknown } | undefined;
     const own = await this.issueProjectTokens(
       projectId,
       principal,
       repos.filter((r) => !elsewhere.has(r.name)),
       names,
-    );
+    ).catch((err: unknown) => {
+      failed = { err };
+      return null;
+    });
     // Repos on a host of their own (VM-3117): a credential of that host, for the node only.
     const extra: RemoteCredential[] = [];
     const hosted = new Map<string, Repo[]>();
@@ -1548,7 +1553,16 @@ export class NodeRunDispatcher implements RunDispatcher {
         });
       }
     }
-    if (!extra.length) return own;
+    if (!extra.length) {
+      if (failed) throw failed.err;
+      return own;
+    }
+    if (failed) {
+      this.opts.log?.("git tokens of the project's provider not available", {
+        project_id: projectId,
+        error: failed.err instanceof Error ? failed.err.message : String(failed.err),
+      });
+    }
     const earlier = JSON.parse(own?.[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[];
     return { ...own, [REMOTE_CREDS_ENV]: JSON.stringify([...earlier, ...extra]) };
   }

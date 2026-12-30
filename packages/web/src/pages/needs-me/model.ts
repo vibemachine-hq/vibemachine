@@ -116,6 +116,34 @@ export function acceptPlan(items: readonly NeedsMeItem[]): { ids: string[]; left
   return { ids, left: items.length - ids.length };
 }
 
+/** A row of the queue: one item, or the open owner checks of one place (task VM-3124). */
+export type NeedsMeRow =
+  | { kind: 'item'; item: NeedsMeItem }
+  | { kind: 'session'; key: string; place: string; minutes: number; items: NeedsMeItem[] };
+
+/**
+ * The queue with the owner checks of one device, site or place gathered where the first of them stands, in the queue's
+ * order. A place with one check stays a plain card. `minutes` = the known durations added up.
+ */
+export function checkSessions(items: readonly NeedsMeItem[]): NeedsMeRow[] {
+  const byPlace = new Map<string, NeedsMeItem[]>();
+  for (const item of items) {
+    const key = item.inbox?.owner_check?.session;
+    if (key) byPlace.set(key, [...(byPlace.get(key) ?? []), item]);
+  }
+  const rows: NeedsMeRow[] = [];
+  for (const item of items) {
+    const check = item.inbox?.owner_check;
+    const same = check?.session ? byPlace.get(check.session)! : [];
+    if (same.length < 2) rows.push({ kind: 'item', item });
+    else if (same[0] === item) {
+      const minutes = same.reduce((sum, i) => sum + (i.inbox?.owner_check?.minutes ?? 0), 0);
+      rows.push({ kind: 'session', key: check!.session!, place: check!.place ?? '', minutes, items: same });
+    }
+  }
+  return rows;
+}
+
 /** A confirmation shown in one card with others of its kind (VM-3125). */
 export const isBatched = (item: NeedsMeItem): boolean => item.inbox?.gate === 'confirm' && !!item.inbox.group_key;
 

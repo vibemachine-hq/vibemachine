@@ -23,7 +23,7 @@ import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkFinishRequest, checkRunDeadline } from '../tasks/deadline.js';
 import { kindOfType, projectConfigOf, runSideRules, sideKindRules, sideRoutes } from '../runs/side-modes.js';
-import { checkVerificationReported } from '../tasks/verification-gate.js';
+import { checkRunStepsReported, checkVerificationReported } from '../tasks/verification-gate.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
 import { checkContextGuard, checkReviewGate } from '../tasks/review-gate.js';
 import { reviewChecks, shellCommands, type TranscriptReader } from '../tasks/path-checks.js';
@@ -353,6 +353,7 @@ export function registerTaskRoutes(
       }
       // Extra checks of the task (VM-1746): each one reported in the handoff or the note before it is verified.
       checkVerificationReported(deps.repos.runs.get(grant.run) ?? undefined, task, note);
+      checkRunStepsReported(deps.repos.runs.get(grant.run) ?? undefined, task, note);
       if (noBrowser && note) note = `${NO_BROWSER_PREFIX}${note.trim()}`;
     } else if (name === 'verify' && (body as { no_browser?: boolean }).no_browser) {
       // The owner and controllers pass no browser gate, but the history says why nobody looked (VM-2826).

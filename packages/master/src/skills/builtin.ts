@@ -23,9 +23,9 @@ description: Do "Owner check needed" items yourself - ones sent to you (they nee
 
 An owner check (\`owner_task\` item) is an acceptance step a run could not do: the host, host-only scripts, a fresh
 machine, a deploy, CI. Two ways reach you:
-- **Owner check for you** (\`inbox.owner_checks: controller_first\`): the master read the check and found
-  nothing only the owner has in it (their device, a browser login, their credentials, real hardware), so it is yours
-  and the owner does not see it. Do it with what you have - fixtures, Docker, a test machine through a run, CI logs,
+- **Owner check for you** (\`inbox.owner_checks: controller_first\`): a run could not do these steps ("Why a run
+  could not do it"), and the master found nothing only the owner has in them (their device, a browser login, their
+  credentials, real hardware), so it is yours and the owner does not see it. Do it with what you have - fixtures, Docker, a test machine through a run, CI logs,
   the API - and answer it with evidence; the owner gets a notice. What you cannot do (it needs the owner after all,
   or the host and danger mode is off): \`vibem inbox say <id> "needs the owner: <why; what you checked>"\` hands it back
   to the owner at once. Unanswered after 24 h it goes back by itself.
@@ -72,6 +72,9 @@ machine, a deploy, CI. Two ways reach you:
   \`Tested <repo>@<sha>. Ran: <cmd> -> <key line>; ... Not checked: <step> - <why>.\`
 - Partly runnable: check what you can, then leave the item open with
   \`vibem inbox say <id> "needs the owner: <step> - <why>; checked: <summary>"\` and tell the owner in the chat.
+- Filing a check yourself: split it. \`vibem task wait-owner <KEY> --run-step "<step>" --owner-step "<do> :: <look for>
+  :: <minutes>" --place "<device or site>" --verified-in fixtures --evidence "<ref>"\`: a test run does the run steps, the owner gets a card with
+  only what needs a person. Never a command, a git step or a build in an owner step.
 - A flaky step (passes on a rerun): say so in the evidence and file a flaky-test task.
 
 ## 4. Clean up - every time, also after a failure
