@@ -120,7 +120,9 @@ export class BuildService {
   private targetOf(projectId: string, input: BuildInstallCreate): string {
     const ref = input.target.trim();
     if (input.kind === 'device') {
-      const device = this.repos.testDevices.list().find((d) => d.id === ref || d.name === ref);
+      const device = this.repos.testDevices
+        .list()
+        .find((d) => d.id === ref || d.name.toLowerCase() === ref.toLowerCase());
       // A device of other projects is not told apart from one that does not exist.
       if (!device || !(device.all_projects || device.allowed_projects.includes(projectId))) {
         throw HttpError.notFound(`no test device ${ref} for this project`);
@@ -141,7 +143,7 @@ export class BuildService {
     return task;
   }
 
-  /** Tasks merged (newest first) after the package's previous build; none for its first build, where all of them would be meant. */
+  /** Tasks merged after the package's previous build, newest first; none for its first build (all would be meant). */
   private mergedSince(projectId: string, pkg: string): string[] {
     const since = this.repos.builds.list({ project_id: projectId, package: pkg })[0]?.created_at;
     if (!since) return [];

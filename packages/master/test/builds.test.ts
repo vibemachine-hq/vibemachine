@@ -162,6 +162,29 @@ describe('builds', () => {
     expect((await on(one, 'device', 'missing')).status).toBe(404);
   });
 
+  it('takes a test device by id or name in any case, only one the project may use', async () => {
+    const device = (name: string, allowed_projects: string[]) =>
+      db.repos.testDevices.create({
+        name,
+        connection: { type: 'adb_wifi', host: '192.0.2.20', port: 5555 },
+        credential: null,
+        labels: [],
+        notes: '',
+        allowed_projects,
+        all_projects: false,
+      });
+    const mine = device('Living Room TV', [project.id]);
+    device('Not Mine', []);
+    const b = await record(image('1'));
+    const on = (target: string) => call('POST', `/builds/${b.id}/installs`, { kind: 'device', target });
+    await on('living room tv');
+    expect((await on(mine.id)).body.installs.map((i) => [i.target, i.current])).toEqual([
+      ['Living Room TV', true],
+      ['Living Room TV', false],
+    ]);
+    expect((await on('Not Mine')).status).toBe(404);
+  });
+
   it("keeps a run's token to its own project", async () => {
     const b = await record(image('1'));
     const elsewhere = db.repos.projects.create({ slug: `other-${n}`, name: 'Other' });
