@@ -104,6 +104,7 @@ export {
   ATTACHMENT_INLINE_MAX_MB,
   ATTACHMENT_FILE_MAX_MB,
   attachmentMimeOf,
+  MEDIA_MIME,
 } from './schemas/attachment-limits.js';
 export { attachmentPathName } from './schemas/attachment-names.js';
 export * from './schemas/follow-up-when.js';

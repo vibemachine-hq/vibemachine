@@ -148,6 +148,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   deleteMilestone: 'milestones.edit',
   // Artifacts
   listArtifacts: 'artifacts.read',
+  listGallery: 'artifacts.read',
   getArtifact: 'artifacts.read',
   getArtifactContent: 'artifacts.read',
   uploadArtifact: 'artifacts.create',
@@ -240,6 +241,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   setNodeEnv: 'nodes.manage',
   unsetNodeEnv: 'nodes.manage',
   patchNodeDevice: 'nodes.manage',
+  getFoundTestDevices: 'nodes.manage',
   createTestDevice: 'nodes.manage',
   updateTestDevice: 'nodes.manage',
   deleteTestDevice: 'nodes.manage',

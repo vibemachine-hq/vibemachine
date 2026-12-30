@@ -7,11 +7,10 @@
  */
 import type {
   Device,
-  DeviceKind,
-  DeviceMatch,
   DevicePatch,
   DiscoveredDevice,
   GpuRequest,
+  NetworkFinding,
   NodeRunStartMessage,
 } from '@vibem/shared';
 import { attachedDevice, deviceHost, gpuName, pickDevices, pickGpus, sharedHolders } from '@vibem/shared';
@@ -24,7 +23,10 @@ export type RunDevice = NonNullable<NodeRunStartMessage['run']['devices']>[numbe
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { deviceKey } from './device-key.js';
 import type { TestDeviceService } from './test-devices.js';
+
+export { deviceKey };
 
 export interface DeviceServiceOptions {
   repos: Pick<Repositories, 'devices' | 'nodes'> & Partial<Pick<Repositories, 'projects' | 'testDevices'>>;
@@ -33,12 +35,7 @@ export interface DeviceServiceOptions {
   events?: EventBus;
   now?: () => number;
   /** Test devices (task VM-3120): runs name them like node devices, they are taken and released together. */
-  testDevices?: Pick<TestDeviceService, 'acquire' | 'release' | 'held' | 'promptNote' | 'nodesChanged'>;
-}
-
-/** The identity of a device on its node. */
-export function deviceKey(kind: DeviceKind, m: DeviceMatch): string {
-  return [kind, m.vendor ?? '', m.product ?? '', m.serial ? `s:${m.serial}` : `p:${m.path ?? ''}`].join('|');
+  testDevices?: Pick<TestDeviceService, 'acquire' | 'release' | 'held' | 'promptNote' | 'nodeReported'>;
 }
 
 /**
@@ -100,8 +97,8 @@ export class DeviceService {
     });
   }
 
-  /** Applies a node's discovered list (a heartbeat): new devices, replugs, unplugs. */
-  sync(nodeId: string, discovered: readonly DiscoveredDevice[]): void {
+  /** Applies what a node discovered (a heartbeat): new devices, replugs, unplugs; `network`: seen around it. */
+  sync(nodeId: string, discovered: readonly DiscoveredDevice[], network: readonly NetworkFinding[] = []): void {
     const node = this.opts.repos.nodes.get(nodeId);
     if (!node) return;
     const at = new Date(this.now()).toISOString();
@@ -162,7 +159,7 @@ export class DeviceService {
         `${d.kind} device "${d.label || d.name}" was unplugged from ${node.name}`,
       );
     }
-    this.opts.testDevices?.nodesChanged();
+    this.opts.testDevices?.nodeReported(nodeId, discovered, network);
   }
 
   /**

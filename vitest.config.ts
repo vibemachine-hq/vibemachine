@@ -77,6 +77,6 @@ export default defineConfig({
     // VM-3038); a failed hook fails every test of its file.
     hookTimeout: 30_000,
     // Nodes started by tests never remove run containers of real VibeMachine instances on this host (task 269).
-    env: { VIBEM_NODE_REAP_ORPHANS: '0' },
+    env: { VIBEM_NODE_REAP_ORPHANS: '0', VIBEM_NODE_MDNS: '0' },
   },
 });

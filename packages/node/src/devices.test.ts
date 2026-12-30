@@ -134,6 +134,23 @@ describe('discoverDevices (task 518)', () => {
     ]);
   });
 
+  it('tells an Android device with USB debugging on by its ADB interface (VM-3128)', async () => {
+    const iface = (n: number, ids: [string, string, string]) =>
+      Object.fromEntries(
+        ['bInterfaceClass', 'bInterfaceSubClass', 'bInterfaceProtocol'].map((f, i) => [
+          `${STICK}/1-1:1.${n}/${f}`,
+          ids[i]!,
+        ]),
+      );
+    const adbOf = async (extra: Record<string, string>) =>
+      (await discoverDevices(fakeFs({ ...files, ...extra }, links))).filter((d) => d.adb).map((d) => d.dev_path);
+    expect(await adbOf({ ...iface(0, ['06', '01', '01']), ...iface(1, ['ff', '42', '01']) })).toEqual([
+      '/dev/bus/usb/001/004',
+    ]);
+    // Fastboot is ff/42/03, file transfer alone 06/01/01.
+    expect(await adbOf({ ...iface(0, ['06', '01', '01']), ...iface(1, ['ff', '42', '03']) })).toEqual([]);
+  });
+
   it('lists a Linux USB gadget (vendor 1d6b) behind a hub, but no root hub and no hub (VM-3108)', async () => {
     const usb = (dir: string, f: Record<string, string>) =>
       Object.fromEntries(Object.entries(f).map(([k, v]) => [`${dir}/${k}`, v]));

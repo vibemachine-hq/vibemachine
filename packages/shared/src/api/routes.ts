@@ -121,7 +121,14 @@ import {
   TestMachineParams,
   TestMachineRemoved,
 } from '../schemas/test-machines.js';
-import { Artifact, ArtifactListQuery, ArtifactUploadQuery, TaskAttachmentListQuery } from '../schemas/artifact.js';
+import {
+  Artifact,
+  ArtifactListQuery,
+  ArtifactUploadQuery,
+  GalleryItem,
+  GalleryQuery,
+  TaskAttachmentListQuery,
+} from '../schemas/artifact.js';
 import { Build, BuildCreate, BuildInstallCreate, BuildListQuery, BuildPatch } from '../schemas/build.js';
 import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
 import { described } from '../schemas/registry.js';
@@ -308,6 +315,7 @@ import {
   TestDeviceCreate,
   TestDeviceFacts,
   TestDevicePatch,
+  TestDeviceProposal,
   TestDeviceUse,
   TestDeviceView,
 } from '../schemas/test-device.js';
@@ -3749,6 +3757,17 @@ const restRoutes = defineRoutes({
     query: ArtifactListQuery,
     response: listOf(Artifact),
   },
+  listGallery: {
+    method: 'GET',
+    path: '/gallery',
+    summary:
+      'Pictures, videos, sounds and PDFs of tasks, runs and chats with their source, newest first ' +
+      '(filter by project, media, source, task, run, name and time)',
+    tags: ['artifacts'],
+    scopes: [O, C, R],
+    query: GalleryQuery,
+    response: listOf(GalleryItem),
+  },
   getArtifact: {
     method: 'GET',
     path: '/artifacts/:id',
@@ -3761,7 +3780,8 @@ const restRoutes = defineRoutes({
   getArtifactContent: {
     method: 'GET',
     path: '/artifacts/:id/content',
-    summary: 'Artifact content (its mime type; HTML/SVG are sent as attachments, sandboxed)',
+    summary:
+      'Artifact content (its mime type; HTML/SVG are sent as attachments, sandboxed); one byte `Range` answers 206',
     tags: ['artifacts'],
     scopes: [O, C, R],
     params: IdParams,
@@ -5349,6 +5369,15 @@ const nodeRoutes = defineRoutes({
     tags: ['nodes'],
     scopes: [O, C, R],
     response: z.object({ items: z.array(TestDeviceView) }),
+  },
+  getFoundTestDevices: {
+    method: 'GET',
+    path: '/test-devices/found',
+    summary:
+      'Devices nodes found over USB and on their network that are not registered yet; each is ready to be added (SPEC §4.8)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    response: z.object({ items: z.array(TestDeviceProposal) }),
   },
   createTestDevice: {
     method: 'POST',

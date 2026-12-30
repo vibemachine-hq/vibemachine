@@ -73,6 +73,7 @@ import { lazyPage } from '../ui/lazyPage.js';
 const AutomationTab = lazyPage(() => import('./automations/AutomationTab.js').then((m) => m.AutomationTab));
 const ChatsPage = lazyPage(() => import('./chats/ChatsPage.js').then((m) => m.ChatsPage));
 const ControllerTab = lazyPage(() => import('./controller/ProjectControllerTab.js').then((m) => m.ControllerTab));
+const GalleryPage = lazyPage(() => import('./gallery/GalleryPage.js').then((m) => m.GalleryPage));
 const MemoryPage = lazyPage(() => import('./memory/MemoryPage.js').then((m) => m.MemoryPage));
 const MilestonesPage = lazyPage(() => import('./milestones/MilestonesPage.js').then((m) => m.MilestonesPage));
 const ProjectSettings = lazyPage(() => import('./settings/ProjectSettings.js').then((m) => m.ProjectSettings));
@@ -89,6 +90,7 @@ export const PROJECT_TABS = [
   { path: 'milestones', label: 'Milestones', task: 64, what: 'Milestones with progress and acceptance.' },
   { path: 'lanes', label: 'Lanes', task: 1014, what: 'Parallel lanes with all their settings.' },
   { path: 'runs', label: 'Runs', task: 66, what: 'Runs of this project, live, with transcripts.' },
+  { path: 'gallery', label: 'Gallery', task: 3126, what: 'Pictures, videos, audio and PDFs of tasks, runs and chats.' },
   { path: 'inbox', label: 'Inbox', task: 1027, what: 'What this project’s runs and controller asked of you.' },
   { path: 'chats', label: 'Chats', task: 80, what: 'Manual chats with Claude or Codex in the project.' },
   { path: 'workbench', label: 'Workbench', task: 168, what: 'Files, browser and terminals of the workspace.' },
@@ -117,7 +119,7 @@ export type ProjectTab = (typeof PROJECT_TABS)[number];
 const WORKSHOP_PRIMARY = ['chats', 'workbench', 'runbooks', 'memory', 'terminal', 'settings'] as const;
 // VM-1440: the project inbox is the header's Needs you, Repos a Settings section, Containers a Workbench view and
 // rules an Automation section, as for products.
-const WORKSHOP_MORE = ['controller', 'board', 'runs', 'automation'] as const;
+const WORKSHOP_MORE = ['controller', 'board', 'runs', 'gallery', 'automation'] as const;
 const WORKSHOP_LABELS: Partial<Record<ProjectTab['path'], string>> = { chats: 'Chat', workbench: 'Files' };
 
 /** One entry of a project's tab bar: `key` is unique, `to` the path under the project, `more` = behind "More". */
@@ -132,12 +134,21 @@ export interface ProjectTabItem {
 const tabOf = (path: ProjectTab['path']) => PROJECT_TABS.find((t) => t.path === path)!;
 
 /**
- * Product projects (VM-1440, design VM-1426; supersedes the VM-1144 "More" row): seven tabs, no "More". Lanes and
+ * Product projects (VM-1440, design VM-1426; supersedes the VM-1144 "More" row): eight tabs (Gallery since VM-3126), no "More". Lanes and
  * Milestones are Board views, Chats sit in the Controller tab, Containers in the Workbench, Repos in Settings,
  * pipelines, rules and runbooks in Automation, and the project inbox is the header's Needs you button; their old URLs
  * redirect ({@link movedTab}).
  */
-const PRODUCT_TABS = ['controller', 'board', 'runs', 'workbench', 'memory', 'automation', 'settings'] as const;
+const PRODUCT_TABS = [
+  'controller',
+  'board',
+  'runs',
+  'gallery',
+  'workbench',
+  'memory',
+  'automation',
+  'settings',
+] as const;
 
 export function projectTabs(kind: Project['kind']): ProjectTabItem[] {
   if (kind !== 'workshop') {
@@ -168,7 +179,7 @@ export function projectTabs(kind: Project['kind']): ProjectTabItem[] {
 
 /**
  * Product tabs simple mode hides (VM-1779): the Workbench (files, terminals, containers), Memory and Automation
- * (pipelines, rules, schedules). Controller, Board, Runs and Settings stay. Workshops keep their tabs.
+ * (pipelines, rules, schedules). Controller, Board, Runs, Gallery and Settings stay. Workshops keep their tabs.
  */
 export const EXPERT_TABS: ReadonlySet<string> = new Set(['workbench', 'memory', 'automation']);
 
@@ -381,6 +392,8 @@ function ProjectView({
             )
           ) : tab.path === 'memory' ? (
             <MemoryPage key={project.id} project={project} />
+          ) : tab.path === 'gallery' ? (
+            <GalleryPage key={project.id} project={project} />
           ) : tab.path === 'workbench' ? (
             <WorkbenchPage project={project} sub={rest.split('/')[1]} />
           ) : tab.path === 'settings' ? (

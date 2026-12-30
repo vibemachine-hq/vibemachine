@@ -3304,7 +3304,7 @@ export class NodeService {
     const node = this.repos.nodes.get(nodeId);
     if (!node) return;
     // Devices live in their own table (task 518), not in the stored heartbeat.
-    const { devices, ...rest } = heartbeat;
+    const { devices, network, ...rest } = heartbeat;
     // The node's own clock in `at` gives the clock skew for the self-test (task VM-121); `at` becomes receipt time.
     const received = this.now();
     const sent = typeof rest.at === 'string' ? Date.parse(rest.at) : NaN;
@@ -3327,7 +3327,7 @@ export class NodeService {
     }
     if (Array.isArray(devices)) {
       try {
-        this.opts.devices?.sync(nodeId, devices);
+        this.opts.devices?.sync(nodeId, devices, network);
       } catch {
         // a bad device list must not break the heartbeat
       }

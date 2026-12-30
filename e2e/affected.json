@@ -102,6 +102,7 @@
     { "paths": ["packages/web/src/ui/scheduler.tsx"], "grep": "research side mode|design side mode|scheduler" },
     { "paths": ["packages/web/src/pages/pause-points/"], "grep": "pause point|pause after cycle" },
     { "paths": ["packages/web/src/pages/runs/"], "grep": "run" },
+    { "paths": ["packages/web/src/pages/gallery/"], "grep": "gallery|sweep: project" },
     {
       "paths": ["packages/web/src/pages/controller/", "packages/web/src/pages/chats/"],
       "grep": "chat|controller|slash|composer|compaction|context meter"
