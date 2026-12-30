@@ -97,7 +97,7 @@ function PackageCard({
   const shown = all ? inChannel : shownBuilds(inChannel, linked);
   return (
     <Card>
-      <CardHeader title={<span className="[overflow-wrap:anywhere]">{g.name}</span>} />
+      <CardHeader title={<span className="[overflow-wrap:anywhere] whitespace-normal">{g.name}</span>} />
       {g.channels.length > 1 ? (
         <div role="group" aria-label={`Channels of ${g.name}`} className="flex flex-wrap gap-1.5 px-4 pt-2.5">
           {[null, ...g.channels].map((c) => (

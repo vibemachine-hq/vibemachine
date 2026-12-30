@@ -250,9 +250,10 @@ export function CardHeader({
     <header
       className={`flex min-h-11 items-center justify-between gap-3 border-b border-bd px-4 py-2 ${wrap ? 'flex-wrap gap-y-2' : ''} ${phone === 'hidden' ? 'max-md:hidden' : ''}`}
     >
-      {/* overflow: clip with a margin keeps the ellipsis but not the phone touch area of a glossary term (VM-1879). */}
+      {/* overflow: clip with a margin keeps the ellipsis but not the phone touch area of a glossary term (VM-1879); unlike
+          hidden it leaves the automatic minimum width, so a long title needs min-w-0 to stay in the card (VM-3140). */}
       <h2
-        className={`truncate text-[13px] font-[650] max-md:[overflow:clip] max-md:[overflow-clip-margin:13px] ${phone === 'untitled' ? 'max-md:hidden' : ''}`}
+        className={`min-w-0 truncate text-[13px] font-[650] max-md:[overflow:clip] max-md:[overflow-clip-margin:13px] ${phone === 'untitled' ? 'max-md:hidden' : ''}`}
       >
         {title}
       </h2>
