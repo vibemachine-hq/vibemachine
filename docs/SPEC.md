@@ -3032,6 +3032,28 @@ dev|test|merge] [--global]`.
   when one fits (system log `setup retry moves from <a> to node <b>`); else, or when the start named the node (by hand,
   a danger session: `stamps.node_pinned`), it stays on its node (`no other node fits the setup
   retry, it stays on <a>: <why per node>`).
+- Outside services that do not answer (task VM-3123, `packages/master/src/outages/`): git servers of any provider,
+  container registries and package sources. The master asks each git server that repos of active projects live on (every
+  clone and push goes through its proxy) once a minute for the first request of a clone, without a credential (ssh: the
+  banner), and gives it 15 s. Any answer means it is up, a 401 too; no connection, no answer in time and HTTP
+  502/503/504 mean it is not. The first failure holds starts, an immediate second one makes it an outage (then probed
+  every 30 s); one good probe ends it. Registries and package sources are asked only when a run's setup error names one
+  this master knows (registry integrations, the usual public hosts; never an address taken from an error text), and hold
+  the projects that ran into it: an image already on the node needs no registry. The built-in git server is not probed.
+  While a service is down:
+  - no run that needs it starts: the scheduler shows the project as `waiting` with `<service> does not answer: runs wait
+    until it is back`, a start by hand answers 409 `service_unavailable` (the owner may `force` it), a pipeline's agent
+    step waits within its timeout; controller and chat sessions still start; projects on other servers are not affected;
+  - the projects' ready tasks carry the reason in `run_wait` (task drawer, `vibem task show`), cleared on recovery;
+  - a run that fails in setup because of it ends `stopped` with the service named: no attempt, no setup hold, no stall.
+    When the outage was not known yet, the run gets a setup retry (once also for git's "could not read Username", which
+    is how a proxy without an upstream answer reads) while the service is asked, and then stops or goes on;
+  - a push cut by it is not taken for a refused credential (VM-2182); the node keeps the work;
+  - one `health` item per service (key `service-outage:<integration id or origin>`) names the service, the error and the
+    waiting projects, replaces the integration's own "is failing" item, and resolves itself on recovery; the scheduler
+    goes on at once. Events `service.outage` / `service.recovered`; the last one of a service carries an outage over a
+    master restart.
+  Off on test masters (`VIBEM_TESTING=1`) unless `VIBEM_SERVICE_CHECK=1`; `VIBEM_SERVICE_CHECK=0` turns it off.
 - Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).

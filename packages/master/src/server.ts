@@ -6,6 +6,7 @@ import { githubReleaseSource } from './updates/release-check.js';
 import type { FastifyInstance } from 'fastify';
 import { cliBundleSource, NodeDataDir } from '@vibem/node';
 import { buildApp } from './app.js';
+import { probeService } from './outages/probe.js';
 import { fakeIntegrationsEnabled, fakeProviderFetch } from './extensions.js';
 import { createMasterDatabase, type MasterDatabase } from './db/index.js';
 import { applyDataMigrations, DATA_MIGRATIONS } from './db/data-migrations.js';
@@ -145,6 +146,9 @@ export async function startMaster(
       // Anthropic's model list for the pickers (VM-2218): one free call a day with an API-key account. Off for test
       // masters (VIBEM_TESTING=1) unless VIBEM_MODEL_LIST_CHECK=1; VIBEM_MODEL_LIST_CHECK=0 turns it off.
       modelListCheck: modelListCheckOn(process.env),
+      // Outages of git servers and registries (VM-3123): the master asks each git server every minute whether it
+      // answers. Off for test masters (VIBEM_TESTING=1) unless VIBEM_SERVICE_CHECK=1; VIBEM_SERVICE_CHECK=0 turns it off.
+      ...(serviceCheckOn(process.env) ? { serviceProbe: probeService() } : {}),
       // UI e2e masters (VIBEM_TESTING=1 + VIBEM_TEST_FAKE_INTEGRATIONS=1): API key checks answer from a fake (VM-2216).
       ...(fakeIntegrationsEnabled(process.env) ? { providerFetch: fakeProviderFetch } : {}),
       ...(env.dbPath === ':memory:'
@@ -317,6 +321,13 @@ export function accountLoginCheckOn(env: Record<string, string | undefined>): bo
 /** The daily model list read is on unless `VIBEM_MODEL_LIST_CHECK=0`; test masters (`VIBEM_TESTING=1`) need `=1`. */
 export function modelListCheckOn(env: Record<string, string | undefined>): boolean {
   const v = env.VIBEM_MODEL_LIST_CHECK?.trim();
+  if (v) return !/^(?:0|false|no|off)$/i.test(v);
+  return env.VIBEM_TESTING !== '1';
+}
+
+/** Watching outside services is on unless `VIBEM_SERVICE_CHECK=0`; test masters (`VIBEM_TESTING=1`) need `=1`. */
+export function serviceCheckOn(env: Record<string, string | undefined>): boolean {
+  const v = env.VIBEM_SERVICE_CHECK?.trim();
   if (v) return !/^(?:0|false|no|off)$/i.test(v);
   return env.VIBEM_TESTING !== '1';
 }

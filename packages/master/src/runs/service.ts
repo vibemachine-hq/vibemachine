@@ -147,12 +147,15 @@ import {
   type ValidatedAttachment,
 } from './attachments.js';
 import { setupErrorKey } from './setup-hold.js';
+import type { ServiceOutages } from '../outages/service-outages.js';
 import {
   afterRetriesReason,
   isTransientSetupFailure,
+  outageReason,
   planSetupRetry,
   SETUP_RETRY_EVENT,
   SETUP_RETRY_MAX,
+  SETUP_RETRY_MODES,
   SETUP_RETRY_WINDOW_MS,
   setupRetryReason,
 } from './setup-retry.js';
@@ -277,6 +280,11 @@ export interface RunServiceOptions {
    * held. Refuses every start but interactive sessions (controller, chats), which help to fix it.
    */
   secretsHold?: (project: Project) => string | null;
+  /**
+   * Outside services that do not answer (task VM-3123): starts that need one are refused (409 `service_unavailable`),
+   * like {@link secretsHold} not for interactive sessions; a run that fails in setup because of one ends `stopped`.
+   */
+  outages?: Pick<ServiceOutages, 'hold' | 'verdict' | 'setupFailure'>;
   /** Share of the project's daily budget spent today, 0–100 (model policy input; null = no budget). */
   budgetPct?: (project: Project, config: Config) => number | null;
   /**
@@ -837,6 +845,9 @@ export class RunService {
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
     const needs = interactive ? null : (this.opts.secretsHold?.(project) ?? null);
     if (needs) throw new HttpError(409, 'needs_secrets', needs);
+    // The owner may start anyway (`force`): the master's view of the service may be the wrong one.
+    const outage = interactive || force ? null : (this.opts.outages?.hold(project) ?? null);
+    if (outage) throw new HttpError(409, 'service_unavailable', outage);
     const effective = resolveConfig({
       global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
@@ -1831,6 +1842,22 @@ export class RunService {
   }
 
   /**
+   * A work run that failed before its agent started while a service it needs does not answer (task VM-3123): the
+   * reason to end it `stopped` with — no attempt, no stall, no setup hold; the tasks wait for the service. Null = its
+   * failure stands (a service only suspected is probed now, and {@link retrySetup} tries the run again).
+   */
+  outageStop(run: Run, reason: string): string | null {
+    if (run.started_at || !SETUP_RETRY_MODES.has(run.mode)) return null;
+    const verdict = this.opts.outages?.setupFailure({ id: run.project_id }, reason);
+    return verdict?.state === 'down' ? outageReason(verdict.message, reason) : null;
+  }
+
+  /** Whether a service the run's project needs does not answer now (VM-3123): a refused push then says nothing. */
+  serviceDown(run: Pick<Run, 'project_id'>): boolean {
+    return this.opts.outages?.verdict({ id: run.project_id })?.state === 'down';
+  }
+
+  /**
    * A task run that failed in setup (VM-1744, SPEC §6.4): with a transient cause and retries left it goes back to
    * `queued` and {@link dispatchSetupRetries} sends it again after the backoff; its tasks stay with it (no attempt
    * counted, no setup hold, no stall). Returns whether it was re-queued; false = end it as before.
@@ -1849,7 +1876,9 @@ export class RunService {
     )
       .filter((e) => (e.data as { key?: unknown } | null)?.key === key)
       .map((e) => e.ts);
-    const plan = planSetupRetry(run, reason, recent, now);
+    const suspected =
+      !run.started_at && this.opts.outages?.setupFailure({ id: run.project_id }, reason)?.state === 'checking';
+    const plan = planSetupRetry(run, reason, recent, now, suspected);
     if (!plan.retry) {
       if (plan.attempts > 0 || isTransientSetupFailure(reason)) {
         this.opts.runLog?.record(run.id, {
@@ -1906,7 +1935,16 @@ export class RunService {
     const out: Run[] = [];
     for (const run of this.opts.repos.runs.list({ status: 'queued' }) as Run[]) {
       const retry = run.stamps?.setup_retry;
-      if (!retry?.next_at || Date.parse(retry.next_at) > now) continue;
+      if (!retry?.next_at) continue;
+      // The service it needs turned out to be down (VM-3123): it ends now and its tasks wait, not the run. One that
+      // is still being checked keeps the run waiting.
+      const outage = this.opts.outages?.verdict({ id: run.project_id });
+      if (outage?.state === 'down') {
+        const last = retry.attempts.at(-1)?.reason ?? '';
+        out.push(this.end(run, 'stopped', outageReason(outage.message, last), 'system'));
+        continue;
+      }
+      if (outage || Date.parse(retry.next_at) > now) continue;
       // Claimed by clearing `next_at` while still queued: a stop meanwhile, or a second tick, wins or skips.
       const claimed = this.opts.repos.runs.updateIfStatus(run.id, ['queued'], {
         reason: null,
@@ -1930,7 +1968,9 @@ export class RunService {
         this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'failed', output: why });
         const current = this.opts.repos.runs.get(run.id) as Run | undefined;
         if (!current || ENDED_RUN_STATUSES.has(current.status)) continue;
-        if (!this.retrySetup(current, why, 'system')) {
+        const down = this.outageStop(current, why);
+        if (down) out.push(this.end(current, 'stopped', down, 'system'));
+        else if (!this.retrySetup(current, why, 'system')) {
           out.push(this.end(current, 'failed', afterRetriesReason(why, n), 'system'));
         }
       }
