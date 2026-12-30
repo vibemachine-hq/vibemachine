@@ -192,7 +192,7 @@ export function ProjectFilesSection({ project }: { project: Project }) {
             >
               Add a folder…
             </Button>
-            <span className="min-w-0 text-[12px] text-tx3">
+            <span className={`min-w-0 text-[12px] text-tx3 ${reading ? '' : 'max-md:hidden'}`}>
               {reading ? 'Reading the folder…' : `or drop them here${dir ? `, into ${dir}` : ''}`}
             </span>
           </div>
