@@ -449,6 +449,25 @@ describe('ServiceOutages', () => {
     expect(cards()).toEqual([]);
   });
 
+  it('a run started by hand in a paused project is spared too', async () => {
+    const { p, task } = project('a', 'https://git.example.com/o/a.git');
+    mdb.repos.projects.update(p.id, { status: 'paused' } as never);
+    down.add('git.example.com');
+    await outages.tick();
+    expect(probed).toEqual([]);
+    const run = await cloning(p, task.id);
+    fail(run, STALL);
+    await settle();
+    await outages.tick();
+    await runs.dispatchSetupRetries();
+    expect(getRun(run.id).status).toBe('stopped');
+    expect(mdb.repos.tasks.get(task.id)!.attempts).toBe(0);
+    down.clear();
+    clock += PROBE_DOWN_EVERY_MS;
+    await outages.tick();
+    expect(cards()).toEqual([]);
+  });
+
   it('a push cut by the outage is not taken for a refused credential', async () => {
     const { p, task } = project('a', 'https://git.example.com/o/a.git');
     const run = await cloning(p, task.id);

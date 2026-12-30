@@ -1131,9 +1131,9 @@ export async function buildApp({
         })
       : undefined;
   gitProviders?.seed();
-  // Integrations (SPEC §17.44, task VM-817): adapters come from the extension registry (kind `adapter`).
   // Created with the run services below; the integrations' own failure items ask it (task VM-3123).
   let serviceOutages: ServiceOutages | undefined;
+  // Integrations (SPEC §17.44, task VM-817): adapters come from the extension registry (kind `adapter`).
   const integrationService = db
     ? new IntegrationService({
         repos: db.repos,

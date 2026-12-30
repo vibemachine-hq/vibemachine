@@ -120,6 +120,9 @@ const GIT_FAILURE = /\bclon(?:e|ing)\b|\bgit\b|\bfetch\b|could not read (?:usern
 /** The end of the reason on a waiting task; tells ours from a run profile's (VM-1911). */
 const WAITS = 'runs wait until it is back';
 
+/** Projects whose runs can start at all. */
+const RUNS_START: ReadonlySet<string> = new Set(['active', 'paused']);
+
 const hostOf = (origin: string) => new URL(origin).hostname.toLowerCase();
 /** `host`, with the port when it is not the scheme's own. */
 function shownHost(origin: string): string {
@@ -150,15 +153,15 @@ export class ServiceOutages {
   start(tickMs = TICK_MS): void {
     this.restore();
     this.sync();
-    const tick = () =>
-      void this.tick().catch((err: unknown) =>
-        this.deps.log?.('checking outside services failed', {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      );
+    const tick = () => void this.tick().catch((err: unknown) => this.failed(err));
     this.timer = setInterval(tick, tickMs);
     this.timer.unref();
     tick();
+  }
+
+  private failed(err: unknown): void {
+    if (this.closed) return;
+    this.deps.log?.('checking outside services failed', { error: err instanceof Error ? err.message : String(err) });
   }
 
   stop(): void {
@@ -230,7 +233,7 @@ export class ServiceOutages {
     if (!looksLikeOutage(reason)) return null;
     for (const s of touched) {
       if (s.status === 'up') this.set(s, 'suspect', 'a run could not reach it');
-      void this.check(s);
+      void this.check(s).catch((err: unknown) => this.failed(err));
     }
     return { state: 'checking', message: this.message(touched) };
   }
@@ -246,7 +249,7 @@ export class ServiceOutages {
     for (const [origin, url] of servers) this.state(origin, 'git', url);
     for (const s of [...this.states.values()]) {
       // Nothing active lives there any more: no reason to ask, and nothing waits for it.
-      if (s.kind === 'git' ? !servers.has(s.origin) : !this.affected(s).length) this.forget(s);
+      if (s.kind === 'git' && s.status === 'up' ? !servers.has(s.origin) : !this.affected(s).length) this.forget(s);
     }
     const now = this.now();
     await Promise.all(
@@ -306,7 +309,7 @@ export class ServiceOutages {
   private forget(s: ServiceState): void {
     this.states.delete(s.origin);
     if (s.status !== 'down') return;
-    this.publishRecovered(s, 'is not needed by an active project any more');
+    this.publishRecovered(s, 'is not needed by any project any more');
     this.sync();
   }
 
@@ -371,13 +374,13 @@ export class ServiceOutages {
     return bad.filter((s) => (s.kind === 'git' && git.has(s.origin)) || s.projects.has(projectId));
   }
 
-  /** The active projects that need the service, by name. */
+  /** The projects that need the service, by name; paused ones too, whose runs are started by hand. */
   private affected(s: ServiceState): Project[] {
     return this.deps.repos.projects
       .list()
       .filter(
         (p) =>
-          p.status === 'active' &&
+          RUNS_START.has(p.status) &&
           ((s.kind === 'git' && this.gitServers([p.id]).has(s.origin)) || s.projects.has(p.id)),
       )
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -485,7 +488,7 @@ export class ServiceOutages {
   private syncTasks(): void {
     const { projects, tasks } = this.deps.repos;
     for (const p of projects.list()) {
-      const bad = p.status === 'active' ? this.badFor(p.id).filter((s) => s.status === 'down') : [];
+      const bad = RUNS_START.has(p.status) ? this.badFor(p.id).filter((s) => s.status === 'down') : [];
       const reason = bad.length ? this.message(bad) : null;
       for (const task of tasks.list(p.id, { status: 'ready' })) {
         const current = task.run_wait ?? null;
