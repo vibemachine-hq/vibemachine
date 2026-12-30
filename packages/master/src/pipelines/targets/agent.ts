@@ -17,6 +17,7 @@
 import { estimateCostUsd } from '@vibem/agent-adapters';
 import type { PipelineCheck, PipelineStep, Run, RunPipelineStep, Usage, WorkMode } from '@vibem/shared';
 import type { AccountHeadroom } from '../../accounts/strategy.js';
+import { HttpError } from '../../errors.js';
 import { ENDED_RUN_STATUSES as ENDED } from '../../runs/service.js';
 import type {
   PipelineStepContext,
@@ -176,12 +177,30 @@ export class AgentTarget implements PipelineTargetRunner {
     );
   }
 
+  /** A start refused because an outside service does not answer (VM-3123) waits for it, within the step's timeout. */
+  private async whenServicesAnswer<T>(ctx: PipelineStepContext, attempt: () => Promise<T>): Promise<T> {
+    for (let said = ''; ;) {
+      try {
+        return await attempt();
+      } catch (err) {
+        if (!(err instanceof HttpError) || err.code !== 'service_unavailable') throw err;
+        if (ctx.signal.aborted)
+          throw new Error(`${err.message} (${String(ctx.signal.reason ?? 'cancel')})`, { cause: err });
+        if (err.message !== said) ctx.log(`waiting: ${err.message}\n`);
+        said = err.message;
+        await sleep(Math.max(this.opts.pollMs ?? 2000, 1), ctx.signal);
+      }
+    }
+  }
+
   async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
     const t = settings(ctx.step);
     if (t.mode === 'chat') throw new Error('agent step mode chat is not supported (use research or test)');
     const projectId = ctx.run.project_id;
     if (!projectId) throw new Error('agent steps need a project pipeline');
-    const skip = await this.capCheck(projectId, t, (c) => ctx.log(`${c.check}: ${c.detail}\n`));
+    const skip = await this.whenServicesAnswer(ctx, () =>
+      this.capCheck(projectId, t, (c) => ctx.log(`${c.check}: ${c.detail}\n`)),
+    );
     if (skip) return { exit_code: 0, skipped: skip };
     const cap = t.token_cap!;
     const step: RunPipelineStep = {
@@ -192,7 +211,7 @@ export class AgentTarget implements PipelineTargetRunner {
       inputs: agentInputs(t.inputs ?? [], ctx),
       ...(t.mode === 'research' ? { kind: 'research' as const } : {}),
     };
-    let run = await this.opts.start(projectId, runModeOf(t.mode), step);
+    let run = await this.whenServicesAnswer(ctx, () => this.opts.start(projectId, runModeOf(t.mode), step));
     ctx.log(`agent ${t.mode} step: ${run.mode} run ${run.id} started\n`);
     const poll = this.opts.pollMs ?? 2000;
     const stopRun = async (why: string) => {

@@ -150,7 +150,9 @@ export interface NodeRunDispatcherOptions {
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
   runs: Pick<RunService, 'end'> &
-    Partial<Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup' | 'deliverPendingStop'>>;
+    Partial<
+      Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup' | 'outageStop' | 'serviceDown' | 'deliverPendingStop'>
+    >;
   /** Seconds a work run works before a usage limit keeps its session (VM-1677; default {@link LIMIT_KEEP_AFTER_S}). */
   limitKeepAfterS?: number;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
@@ -942,10 +944,21 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
     // The remote refused the post-run push for auth/permission (VM-2182): the repo's credential cannot write, so every
     // run would end the same way. Failed (nothing of it merges), with the remote's message; setup-hold counts it.
+    // Not while its server does not answer (VM-3123): the node keeps the work and pushes it later.
     const denied =
-      !interactive && (msg.outcome === 'succeeded' || msg.outcome === 'failed') ? pushDenials(msg.git_errors) : [];
+      !interactive && (msg.outcome === 'succeeded' || msg.outcome === 'failed') && !this.opts.runs.serviceDown?.(run)
+        ? pushDenials(msg.git_errors)
+        : [];
     if (denied.length) {
       this.opts.runs.end(run, 'failed', pushDeniedReason(denied), `node:${nodeId}`);
+      if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+      return;
+    }
+    // A service it needs does not answer (VM-3123): not the run's failure nor its tasks'; they wait for the service.
+    const outage =
+      msg.outcome === 'failed' && !requested ? (this.opts.runs.outageStop?.(run, why || 'failed') ?? null) : null;
+    if (outage) {
+      this.opts.runs.end(run, 'stopped', outage, `node:${nodeId}`);
       if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
       return;
     }
