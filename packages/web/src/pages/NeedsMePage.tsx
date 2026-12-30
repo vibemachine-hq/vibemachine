@@ -66,6 +66,7 @@ export function NeedsMePage() {
   const projectName = projects.find((p) => p.slug === project)?.name ?? null;
   const ofProject = all.filter((i) => inProject(i, project));
   const shown = ofProject.filter((i) => inGroup(i, group));
+  const batches = new Map(needsMeRows(shown).map((row) => [row[0], row]));
   const counts = groupCounts(ofProject);
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
@@ -80,7 +81,6 @@ export function NeedsMePage() {
     setParams(next, { replace: true });
   };
   const plan = acceptPlan(shown);
-  const batches = new Map(needsMeRows(shown).map((row) => [row[0], row]));
   const phone = useMediaQuery(PHONE_QUERY);
   const [sheetOpen, setSheetOpen] = useState(false);
   const projectSelect =
@@ -271,35 +271,31 @@ export function NeedsMePage() {
       ) : null}
 
       <ul className="flex min-w-0 flex-col gap-2" aria-label="Owner actions">
-        {checkSessions(shown).map((row) => {
+        {checkSessions([...batches.keys()]).map((row) => {
           const card = (item: NeedsMeItem) => (
             <li key={`${item.source}:${item.id}`} className="min-w-0">
-              <NeedsMeCard item={item} acceptAll={plan.ids.length > 0} onDone={refresh} />
+              {item.inbox && isBatched(item) ? (
+                <InboxConfirmationBatch
+                  group={item.inbox.group_key!}
+                  items={batches.get(item)!.flatMap((i) => i.inbox ?? [])}
+                  head={
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{`${item.project?.name ?? 'Global'} · `}</span>
+                  }
+                  corner={<OpenLink item={item} />}
+                  onAnswered={refresh}
+                />
+              ) : (
+                <NeedsMeCard item={item} acceptAll={plan.ids.length > 0} onDone={refresh} />
+              )}
             </li>
           );
-          if (row.kind === 'session')
-            return (
-              <li key={row.key} className="min-w-0">
-                <CheckSession row={row}>{row.items.map(card)}</CheckSession>
-              </li>
-            );
-          const { item } = row;
-          if (!item.inbox || !isBatched(item)) return card(item);
-          // The batch's card stands at its first item; the others are inside it.
-          const batch = batches.get(item);
-          return batch ? (
-            <li key={`${item.source}:${item.id}`} className="min-w-0">
-              <InboxConfirmationBatch
-                group={item.inbox.group_key!}
-                items={batch.flatMap((i) => i.inbox ?? [])}
-                head={
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{`${item.project?.name ?? 'Global'} · `}</span>
-                }
-                corner={<OpenLink item={item} />}
-                onAnswered={refresh}
-              />
+          return row.kind === 'item' ? (
+            card(row.item)
+          ) : (
+            <li key={row.key} className="min-w-0">
+              <CheckSession row={row}>{row.items.map(card)}</CheckSession>
             </li>
-          ) : null;
+          );
         })}
       </ul>
     </div>

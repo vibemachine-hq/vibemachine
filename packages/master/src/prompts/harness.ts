@@ -171,7 +171,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'f4044839279adc6b138883665dad68092d902618420b5c745a62acac4b8f6d6f', // VM-3090 (never end the turn before a needed command ended)
     '24ba0f3ecada102a5c1dc660e6e67913d22101cc124c78c6fd14936eea9b4d9c', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
     '70122223779028b4e6a89e31760c00be21214e83c61a0c666a8cf14b8d461784', // VM-3124 (owner checks split: --run-step, --owner-step, --run-cannot)
-    '54a0776c7831c2e9876b63f1db8146ecc62fb9a2878ffd4a4ba343d4e1b569a4', // VM-3122 + VM-3124 (both changes merged)
+    '54a0776c7831c2e9876b63f1db8146ecc62fb9a2878ffd4a4ba343d4e1b569a4', // merge VM-3124 (owner checks split + --risky)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -216,7 +216,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '55717413b9c2f8408a4e59f27d72c924e3daf755cda25807563d62ac61d30a1a', // VM-3090 (never end the turn before a needed command ended)
     '92d6502c81668b7d7296204a2973f4db36bc9a498f0d8544d9cbf7a6fec284a8', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
     '67d10d8e8d32a126b0d152edd8342c7981c010b798f68cd8950c18ea71ca745d', // VM-3124 (owner checks split: --run-step, --owner-step, --run-cannot)
-    'a9b84e556c668b82912a3eef7a6e477f64fdccec785d7c2fcb567e6930028ea4', // VM-3122 + VM-3124 (both changes merged)
+    'a9b84e556c668b82912a3eef7a6e477f64fdccec785d7c2fcb567e6930028ea4', // merge VM-3124 (owner checks split + --risky)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',

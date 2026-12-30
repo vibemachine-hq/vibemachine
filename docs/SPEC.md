@@ -9048,6 +9048,9 @@ like `notifications.*`: a controller that could re-point a role could route code
   used exactly; a taken one is a 409 and changes nothing. A controller's public repo waits for the owner's approval.
   Git, merges, sync, webhooks and run credentials of the repo use its host; the project's other repos stay where they
   are. An integration that hosts repos cannot be removed or narrowed away from their project.
+  An imported project keeps a repo's host when an integration of that name is here, open to every project, and hosts
+  the remote; else the repo is linked by its URL and a note says why. When the project's own provider fails at run start,
+  the credentials of the other hosts are still handed out.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).
