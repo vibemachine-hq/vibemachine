@@ -134,6 +134,10 @@ describe('gallery page (VM-3126)', () => {
     // The file is not asked for before the tile is near the window.
     expect(html).not.toMatch(/<video[^>]*src=/);
     expect(html).toMatch(/<audio[^>]*src="\/api\/v1\/artifacts\/A\/content"/);
+    // Only the sound takes two columns: its player needs the width for a seek bar (VM-3151).
+    expect(html.match(/<li data-media="\w+" class="col-span-2 /g)).toEqual([
+      '<li data-media="audio" class="col-span-2 ',
+    ]);
     expect(html).toContain('aria-label="Open report.pdf"');
     expect(html).toContain('Load older');
     expect(html).not.toContain('>Shop<');

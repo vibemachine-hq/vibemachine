@@ -155,7 +155,8 @@ export function GalleryPage({ project }: { project?: Pick<Project, 'id' | 'slug'
               if (m !== e.target) m.pause();
             }
           }}
-          className={`grid grid-cols-2 gap-2 md:grid-cols-[repeat(auto-fill,minmax(220px,1fr))] md:gap-3 ${q.isPlaceholderData ? 'opacity-60' : ''}`}
+          // Dense: a sound takes two columns, the next small tile fills the gap before it.
+          className={`grid grid-flow-row-dense grid-cols-2 gap-2 md:grid-cols-[repeat(auto-fill,minmax(220px,1fr))] md:gap-3 ${q.isPlaceholderData ? 'opacity-60' : ''}`}
         >
           {items.map((a) => (
             <Tile
@@ -407,12 +408,14 @@ export function Tile({
   // A task's own file already names its task as the source.
   const tasks = a.source === 'task' ? a.tasks.slice(1) : a.tasks;
   const link = `${ENTITY_LINK} ${ENTITY_HIT}`;
+  // One column leaves the browser's audio player no seek bar (VM-3151).
+  const audio = a.media === 'audio';
   return (
     <li
       data-media={a.media}
-      className={`flex min-w-0 flex-col overflow-hidden rounded-lg border bg-s1 ${picked ? 'border-ac' : 'border-bd'}`}
+      className={`${audio ? 'col-span-2' : ''} flex min-w-0 flex-col overflow-hidden rounded-lg border bg-s1 ${picked ? 'border-ac' : 'border-bd'}`}
     >
-      <div className="relative aspect-[4/3] bg-s2">
+      <div className={`relative bg-s2 ${audio ? 'min-h-24 grow' : 'aspect-[4/3]'}`}>
         <TileMedia item={a} onOpen={onOpen} />
         {a.media === 'image' ? (
           <button
