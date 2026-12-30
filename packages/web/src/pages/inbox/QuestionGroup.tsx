@@ -20,9 +20,9 @@ export type InboxRow<T> = { kind: 'item'; item: T } | { kind: 'group'; key: stri
  * Rows of the list (pure): items of one question group (same project and `group_key`) are gathered at the place of
  * the first of them in `items`' order, oldest question first inside; other items stay where they are.
  */
-export function groupRows<T extends Pick<InboxItem, 'id' | 'project_id' | 'group_key' | 'created_at'>>(
-  items: readonly T[],
-): InboxRow<T>[] {
+export function groupRows<
+  T extends Pick<InboxItem, 'id' | 'project_id' | 'group_key' | 'created_at'> & Partial<Pick<InboxItem, 'gate'>>,
+>(items: readonly T[]): InboxRow<T>[] {
   const rows: InboxRow<T>[] = [];
   const groups = new Map<string, { kind: 'group'; key: string; group: string; items: T[] }>();
   for (const item of items) {
@@ -30,7 +30,8 @@ export function groupRows<T extends Pick<InboxItem, 'id' | 'project_id' | 'group
       rows.push({ kind: 'item', item });
       continue;
     }
-    const key = `${item.project_id ?? 'global'}|${item.group_key}`;
+    // Confirmations of one kind (VM-3125) are a card of their own, whatever a question group is called.
+    const key = `${item.gate === 'confirm' ? 'confirm|' : ''}${item.project_id ?? 'global'}|${item.group_key}`;
     const seen = groups.get(key);
     if (seen) seen.items.push(item);
     else {

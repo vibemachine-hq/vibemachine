@@ -210,8 +210,17 @@ export type Block =
   | { type: 'wakeup'; key: string; seq: number; at: string; delaySeconds: number | null; reason: string }
   /** A request the session sent into its chat (task VM-994): an inline window the owner answers. */
   | { type: 'chat_request'; key: string; seq: number; at: string; request: ChatRequest }
-  /** A call of the session that needs the owner's confirmation (task VM-3111): the inbox item as a card. */
-  | { type: 'confirmation'; key: string; seq: number; at: string; card: ConfirmationCard };
+  /**
+   * A call of the session that needs the owner's confirmation (task VM-3111): the inbox item as a card; several of one
+   * kind are one card (VM-3125).
+   */
+  | {
+      type: 'confirmation';
+      key: string;
+      seq: number;
+      at: string;
+      calls: [ConfirmationCard, ...ConfirmationCard[]];
+    };
 
 /**
  * A chat request's answer as the session got it (VM-1150): the request (by the input's data, else the message's

@@ -7596,3 +7596,12 @@ for these repos only, held by the node; the built-in server's own credential wou
 
 GitHub does not list a fine-grained token's permissions, so the test sends requests without their required fields:
 403 = permission missing, 422 = present, nothing created. Checked against the docs and scripted answers, not yet live.
+
+### 2026-12-30 — Confirmations of one kind share a card, not an approval (owner request, VM-3125)
+
+Four MCP servers added in a row were four cards. They are now one, but only in how they are shown: every call keeps its
+item, hash, expiry, answer and result, and the card answers the ticked items one after another. A batch approval of its
+own was rejected: it would need a rule for calls that join while the owner reads. Now such a call starts unticked.
+Agent decisions: 10 minutes from the newest open call (a waiting CLI call takes up to 2 minutes, so four in a row
+are already several minutes apart), at most 20 calls, the same session, operation and project. Calls that act on a
+machine never join a card, so a root command is always approved by itself.

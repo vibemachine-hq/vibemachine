@@ -24,11 +24,11 @@ export const runConfirmationsKey = (runId: string) => ['runs', runId, 'confirmat
 const POLL_MS = 2000;
 
 /** Nothing more will change: final, and a job it started has ended. */
-export const cardSettled = (c: Card): boolean =>
+export const cardSettled = (c: Pick<Card, 'state' | 'result'>): boolean =>
   CONFIRMATION_FINAL.has(c.state) && !(c.result?.job_id && !c.result.job_status);
 
 /** Whether it waits for the owner (an answer given elsewhere counts at once, before the master acted on it). */
-export const cardWaits = (c: Card, now = Date.now()): boolean =>
+export const cardWaits = (c: Pick<Card, 'state' | 'answer' | 'expires_at'>, now = Date.now()): boolean =>
   c.state === 'pending' && !c.answer && Date.parse(c.expires_at) > now;
 
 /** A session's confirmations (a controller's also the open ones of its chat's ended sessions); null = none. */
@@ -48,15 +48,31 @@ export function useRunConfirmations(runId: string | null) {
   });
 }
 
-/** Transcript blocks of a session's confirmations, at the time each was asked. */
+/** A session's calls by card: those of one batch together (VM-3125), at the place of its first. Oldest first. */
+export function confirmationCards(items: readonly Card[]): [Card, ...Card[]][] {
+  const cards: [Card, ...Card[]][] = [];
+  const batches = new Map<string, [Card, ...Card[]]>();
+  for (const c of items) {
+    const batch = c.group ? batches.get(c.group) : undefined;
+    if (batch) batch.push(c);
+    else {
+      const card: [Card, ...Card[]] = [c];
+      cards.push(card);
+      if (c.group) batches.set(c.group, card);
+    }
+  }
+  return cards;
+}
+
+/** Transcript blocks of a session's confirmations, at the time each was asked; a batch at that of its last call. */
 export function confirmationBlocks(items: readonly Card[]): Block[] {
-  return items.map((card) => ({
+  return confirmationCards(items).map((calls) => ({
     type: 'confirmation' as const,
     // The prefix of every card in the chat: the header's requests panel jumps to it.
-    key: `chat-request-${card.id}`,
+    key: `chat-request-${calls[0].id}`,
     seq: -1,
-    at: card.created_at,
-    card,
+    at: calls.at(-1)!.created_at,
+    calls,
   }));
 }
 
@@ -89,7 +105,10 @@ export function timeLeft(expiresAt: string, now: number): string {
 }
 
 /** The state after the answer (or without one): a pill and a line. */
-export function confirmationOutcome(c: Card, now = Date.now()): { label: string; tone: Tone; text: string } | null {
+export function confirmationOutcome(
+  c: Pick<Card, 'state' | 'answer' | 'expires_at' | 'result' | 'reason'>,
+  now = Date.now(),
+): { label: string; tone: Tone; text: string } | null {
   if (cardWaits(c, now)) return null;
   const r = c.result;
   switch (c.state) {
@@ -214,7 +233,7 @@ function Command({ text }: { text: string }) {
   );
 }
 
-function useRefresh() {
+export function useRefreshConfirmations() {
   const qc = useQueryClient();
   return () => {
     void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'runs' && q.queryKey[2] === 'confirmations' });
@@ -225,7 +244,7 @@ function useRefresh() {
 
 /** Approve and Reject: the answer of the inbox item, with the Inbox's own checks. */
 function Answer({ card, root }: { card: Card; root: boolean }) {
-  const refresh = useRefresh();
+  const refresh = useRefreshConfirmations();
   const [{ rejecting, reason }, setDraft] = useRequestDraft(card.id, () => ({ rejecting: false, reason: '' }));
   const [clicked, setClicked] = useState(false);
   const answer = useMutation({
@@ -292,8 +311,15 @@ function Answer({ card, root }: { card: Card; root: boolean }) {
   );
 }
 
-function Outcome({ card, outcome }: { card: Card; outcome: NonNullable<ReturnType<typeof confirmationOutcome>> }) {
-  const refresh = useRefresh();
+/** The outcome of a call; `asked_again_at` undefined = without Ask again (the Inbox). */
+export function Outcome({
+  card,
+  outcome,
+}: {
+  card: Pick<Card, 'id' | 'result'> & { asked_again_at?: Card['asked_again_at'] | undefined };
+  outcome: NonNullable<ReturnType<typeof confirmationOutcome>>;
+}) {
+  const refresh = useRefreshConfirmations();
   const again = useMutation({
     mutationFn: () => api.ops.askConfirmationAgain({ params: { id: card.id } }),
     onSettled: refresh,
@@ -322,7 +348,7 @@ function Outcome({ card, outcome }: { card: Card; outcome: NonNullable<ReturnTyp
           <Pre>{tail}</Pre>
         </details>
       ) : null}
-      {outcome.label === 'expired' ? (
+      {outcome.label === 'expired' && card.asked_again_at !== undefined ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {card.asked_again_at ? (
             <span className="text-[12px] text-tx3">
