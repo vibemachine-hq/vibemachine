@@ -135,7 +135,8 @@ export function ProjectFilesSection({ project }: { project: Project }) {
   };
   // The files this page is sending have their own progress above.
   const unfinished = upload?.status === 'running' ? [] : v.uploads;
-  const empty = v.rev === null && v.uploads.length === 0;
+  // `rev` covers only what runs get: it is null too when every file lost its content on the master.
+  const empty = v.rev === null && v.missing === 0 && v.uploads.length === 0;
 
   return (
     <div className="flex flex-col gap-3">
