@@ -43,6 +43,8 @@ let clock: number;
 let authorized: { host: string; key: string; pairing?: unknown }[];
 /** Whether the device's port answers. */
 let up: boolean;
+/** Ports nothing listens on, while `up`. */
+let closed: Set<number>;
 /** The node refuses the next start. */
 let refuse: boolean;
 let started: { id: string; prompt: string; devices?: unknown[]; network: { policy: string; allow: string[] } }[];
@@ -51,6 +53,7 @@ beforeEach(async () => {
   db = memoryDb();
   clock = T0;
   up = true;
+  closed = new Set();
   refuse = false;
   authorized = [];
   started = [];
@@ -79,7 +82,7 @@ beforeEach(async () => {
     inline: new InlineSecrets(vault, events),
     events,
     now,
-    check: () => Promise.resolve(up),
+    check: (_host, port) => Promise.resolve(up && !closed.has(port)),
     adb: {
       authorize: (req) => {
         authorized.push(req);
@@ -398,6 +401,109 @@ describe('Android and attached devices (VM-3120)', () => {
   });
 });
 
+describe('devices nodes found (VM-3128)', () => {
+  const usbPhone = (serial: string, over: object = {}) => ({
+    ...{ kind: 'usb', match: { vendor: '18d1', product: '4ee7', serial }, name: 'Google Pixel 7', adb: true },
+    dev_path: '/dev/bus/usb/001/004',
+    ...over,
+  });
+  const seen = (service: string, host: string, port: number, instance: string, name = instance) => ({
+    ...{ service, host, port, instance, name },
+  });
+  const report = (usb: object[], network: object[], node = nodeId) =>
+    devices.sync(node, usb as never, network as never);
+  const add = (name: string, connection: TestDeviceConnection) =>
+    net.create(
+      { name, connection, credential: null, labels: [], notes: '', allowed_projects: [], all_projects: true },
+      'owner',
+    );
+  const proposed = () => net.proposals().map((p) => `${p.name}: ${p.connection.type}`);
+
+  it('proposes Android on USB and what announces itself, each once and only until it is added', () => {
+    const second = db.repos.nodes.create({ name: 'big', url: 'http://big', arch: 'amd64', status: 'ready' } as never);
+    const tls = seen('adb_tls', '192.0.2.30', 37123, 'adb-WIFI1-aB3dE9', 'Zoë’s phone');
+    const network = [
+      seen('ssh', '192.0.2.40', 22, 'nas'),
+      seen('adb', '192.0.2.30', 5555, 'adb-WIFI1'),
+      tls,
+      // Registered as "Lab Board" already.
+      seen('ssh', '192.0.2.20', 2222, 'board'),
+    ];
+    const keyboard = { ...usbPhone('K1'), adb: undefined };
+    const nameless = { ...usbPhone(''), match: { vendor: '18d1', product: '4ee7', path: '1-2' } };
+    report([usbPhone('USB1'), keyboard, nameless], network);
+    report([], [tls], second.id);
+    expect(net.proposals()).toMatchObject([
+      { name: 'Google Pixel 7', connection: { type: 'adb_usb' }, serial: 'USB1', node: { name: 'pi' } },
+      { name: 'Zoe s phone', connection: { type: 'adb_wifi', host: '192.0.2.30', port: 37123 }, serial: 'WIFI1' },
+      { name: 'nas', connection: { type: 'ssh', host: '192.0.2.40', port: 22, username: '' }, serial: null },
+    ]);
+    // Nothing is registered, so no run can name or take one.
+    expect(net.list().map((d) => d.name)).toEqual(['Lab Board']);
+    expect(() => net.take('nas', newRun().id)).toThrow('not found');
+    for (const p of net.proposals()) add(p.name, p.connection);
+    expect(net.proposals()).toEqual([]);
+  });
+
+  it('one phone by cable and over Wi-Fi is not proposed a second time', () => {
+    const wifi = seen('adb_tls', '192.0.2.30', 37123, 'adb-PHONE1-aB3dE9');
+    report([usbPhone('PHONE1')], [wifi]);
+    expect(proposed()).toEqual(['Google Pixel 7: adb_usb', 'adb-PHONE1-aB3dE9: adb_wifi']);
+    const row = add('Phone', { type: 'adb_wifi', host: '192.0.2.30', port: 37123 });
+    expect(proposed()).toEqual([]);
+    net.delete(row.id, 'owner');
+    add('Phone', net.proposals()[0]!.connection);
+    expect(proposed()).toEqual([]);
+  });
+
+  it('forgets what is unplugged and what a silent node reported', () => {
+    report([usbPhone('USB1')], [seen('ssh', '192.0.2.40', 22, 'nas')]);
+    report([], [seen('ssh', '192.0.2.40', 22, 'nas')]);
+    expect(proposed()).toEqual(['nas: ssh']);
+    clock += 180_000;
+    expect(proposed()).toEqual([]);
+  });
+
+  it('follows the new wireless debugging port of a known device, also while a run holds it', async () => {
+    add('Phone', { type: 'adb_wifi', host: '192.0.2.30', port: 37123 });
+    const phone = () => net.list().find((d) => d.name === 'Phone')!;
+    report([], [seen('adb_tls', '192.0.2.30', 37123, 'adb-P1-aB3dE9')]);
+    await net.tick();
+    const run = newRun();
+    net.take('Phone', run.id);
+    // Announced, but the old port still answers.
+    report([], [seen('adb_tls', '192.0.2.30', 40001, 'adb-P1-aB3dE9')]);
+    await net.tick();
+    expect(phone().connection).toMatchObject({ port: 37123 });
+    closed.add(37123);
+    await net.tick();
+    expect(phone()).toMatchObject({ connection: { host: '192.0.2.30', port: 40001 }, online: true });
+    expect(net.access('Phone', run.id).adb_serial).toBe('192.0.2.30:40001');
+  });
+
+  it('does not follow another device, a choice of several, or a port that does not answer', async () => {
+    add('Phone', { type: 'adb_wifi', host: '192.0.2.30', port: 37123 });
+    const port = () => (net.list().find((d) => d.name === 'Phone')!.connection as { port: number }).port;
+    report([], [seen('adb_tls', '192.0.2.30', 37123, 'adb-P1-aB3dE9')]);
+    await net.tick();
+    closed.add(37123);
+    const now = async (...network: object[]) => {
+      report([], network);
+      await net.tick();
+      return port();
+    };
+    // Its address went to another phone.
+    expect(await now(seen('adb_tls', '192.0.2.30', 40001, 'adb-P2-zzzzzz'))).toBe(37123);
+    const own = seen('adb_tls', '192.0.2.30', 40001, 'adb-P1-aB3dE9');
+    expect(await now(own, seen('adb_tls', '192.0.2.30', 40002, 'adb-P3-yyyyyy'))).toBe(37123);
+    expect(await now({ ...own, host: '192.0.2.31' })).toBe(37123);
+    closed.add(40001);
+    expect(await now(own)).toBe(37123);
+    closed.delete(40001);
+    expect(await now(own)).toBe(40001);
+  });
+});
+
 describe('/test-devices routes', () => {
   let app: FastifyInstance;
   let tokens: TokenService;
@@ -426,6 +532,8 @@ describe('/test-devices routes', () => {
       (await call('POST', '', owner, { name: 'x', connection: { type: 'ssh', host: '-oProxyCommand=sh' } })).status,
     ).toBe(400);
     expect((await call('GET', '', run)).body.items.map((d) => d.name)).toEqual(['Lab Board']);
+    expect((await call('GET', '/found', run)).status).toBe(403);
+    expect(await call('GET', '/found', owner)).toMatchObject({ status: 200, body: { items: [] } });
     const taken = await call('POST', '/lab%20board/take', run);
     expect([taken.status, taken.body.holder?.run_id]).toEqual([200, holder.id]);
     const refused = await call('POST', '/lab%20board/take', other);

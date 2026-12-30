@@ -445,6 +445,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getNodeDevices: { operationId: 'getNodeDevices', method: 'GET', path: '/nodes/:id/devices', body: false },
   patchNodeDevice: { operationId: 'patchNodeDevice', method: 'PATCH', path: '/nodes/:id/devices/:dev', body: true, ifMatch: true },
   getTestDevices: { operationId: 'getTestDevices', method: 'GET', path: '/test-devices', body: false },
+  getFoundTestDevices: { operationId: 'getFoundTestDevices', method: 'GET', path: '/test-devices/found', body: false },
   createTestDevice: { operationId: 'createTestDevice', method: 'POST', path: '/test-devices', body: true },
   updateTestDevice: { operationId: 'updateTestDevice', method: 'PATCH', path: '/test-devices/:dev', body: true, ifMatch: true },
   deleteTestDevice: { operationId: 'deleteTestDevice', method: 'DELETE', path: '/test-devices/:dev', body: false },

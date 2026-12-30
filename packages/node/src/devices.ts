@@ -178,6 +178,18 @@ async function usbInfo(fs: DeviceFs, dir: string): Promise<UsbInfo | null> {
   };
 }
 
+/** Whether one of the device's interfaces is ADB's: vendor specific (ff), subclass 42, protocol 1. */
+async function speaksAdb(fs: DeviceFs, dir: string, port: string): Promise<boolean> {
+  for (const entry of await fs.list(dir)) {
+    if (!entry.startsWith(`${port}:`)) continue;
+    const ids = ['bInterfaceClass', 'bInterfaceSubClass', 'bInterfaceProtocol'].map((f) =>
+      fs.read(join(dir, entry, f)),
+    );
+    if ((await Promise.all(ids)).join('/') === 'ff/42/01') return true;
+  }
+  return false;
+}
+
 /** The USB device a sysfs device path hangs off (walking up to the directory with `idVendor`). */
 async function usbAncestor(fs: DeviceFs, path: string): Promise<UsbInfo | null> {
   for (let dir = path; dir !== '/' && dir !== '.' && dir.length > 1; dir = dirname(dir)) {
@@ -242,11 +254,13 @@ export async function discoverDevices(
     if (!u) continue;
     if ((await fs.read(join(dir, 'bDeviceClass'))) === HUB_CLASS) continue;
     const pad = (n: string | null) => (n ?? '').padStart(3, '0');
+    const adb = await speaksAdb(fs, dir, u.port);
     out.push({
       kind: 'usb',
       match: usbMatch(u),
       name: u.name,
       dev_path: u.busnum && u.devnum ? `/dev/bus/usb/${pad(u.busnum)}/${pad(u.devnum)}` : null,
+      ...(adb ? { adb } : {}),
     });
   }
 

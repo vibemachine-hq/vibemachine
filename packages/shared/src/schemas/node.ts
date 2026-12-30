@@ -1,7 +1,7 @@
 import { DOCKER_LEFTOVER_KINDS } from '../constants.js';
 import { z } from 'zod';
 import { NonEmptyString, StringMap, TEXT_LIMITS, Timestamp, Ulid, Version } from './common.js';
-import { Device, DiscoveredDevice, GPU_VENDORS } from './device.js';
+import { Device, DiscoveredDevice, GPU_VENDORS, NetworkFinding } from './device.js';
 import { named } from './registry.js';
 import { parseWorkWindow } from '../config/schedule.js';
 import { nodeReserveMemoryMb, NODE_RESERVE_DEFAULT } from './node-reserve.js';
@@ -479,6 +479,8 @@ export const NodeHeartbeat = named(
     run_vram_mb: z.record(z.string(), z.number()).optional(),
     /** Devices discovered on the node (task 518); the master keeps them as `Device`s, not in the stored heartbeat. */
     devices: z.array(DiscoveredDevice).max(200).optional(),
+    /** What announces itself on the node's network (task VM-3128); not stored either. Absent = the node does not look. */
+    network: z.array(NetworkFinding).max(100).optional(),
     /** System facts (task VM-133), at most once a minute; older nodes send none. */
     system: NodeSystemInfo.optional(),
     /**

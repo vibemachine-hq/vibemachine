@@ -11,7 +11,13 @@ import { request } from 'node:http';
 import { cpus, freemem, homedir, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { getHeapStatistics } from 'node:v8';
-import type { DiscoveredDevice, NodeHeartbeat, NodeMemoryPressure, NodeSystemInfo } from '@vibem/shared';
+import type {
+  DiscoveredDevice,
+  NetworkFinding,
+  NodeHeartbeat,
+  NodeMemoryPressure,
+  NodeSystemInfo,
+} from '@vibem/shared';
 import type { DiskReport } from './disk.js';
 import type { GpuUsageReport } from './gpu-usage.js';
 import { heapLiveBytes } from './heap-live.js';
@@ -107,6 +113,8 @@ export interface MetricsOptions {
   /** Devices plugged into the node (task 518): sysfs discovery, at most every `devicesEveryMs` (default 10 s). */
   devices?: () => Promise<DiscoveredDevice[]>;
   devicesEveryMs?: number;
+  /** What announces itself on the network (task VM-3128), asked in the background once a minute. */
+  network?: () => Promise<NetworkFinding[]>;
   /** System facts (task VM-133), collected in the background at most every `systemEveryMs` (default 60 s). */
   system?: () => Promise<NodeSystemInfo>;
   systemEveryMs?: number;
@@ -250,6 +258,9 @@ export class MetricsCollector {
   private gpu: GpuUsageReport | undefined;
   private gpuStarted: number | undefined;
   private gpuInflight: Promise<void> | undefined;
+  private networkFound: NetworkFinding[] | undefined;
+  private networkStarted: number | undefined;
+  private networkInflight: Promise<void> | undefined;
   private deviceList: { at: number; devices: DiscoveredDevice[] } | undefined;
   private systemInfo: NodeSystemInfo | undefined;
   private systemStarted: number | undefined;
@@ -342,6 +353,8 @@ export class MetricsCollector {
     }
     const devices = await this.discovered(now);
     if (devices) hb.devices = devices;
+    this.refreshNetwork(now);
+    if (this.networkFound) hb.network = this.networkFound;
     this.refreshSystem(now);
     if (this.systemInfo) hb.system = this.systemInfo;
     hb.agent_memory = await this.agentMemory();
@@ -371,6 +384,22 @@ export class MetricsCollector {
   /** Resolves when a running system-facts collection finished (tests). */
   async systemSettled(): Promise<void> {
     await this.systemInflight;
+  }
+
+  private refreshNetwork(now: number): void {
+    const browse = this.opts.network;
+    if (!browse || this.networkInflight) return;
+    if (this.networkStarted !== undefined && now - this.networkStarted < 60_000) return;
+    this.networkStarted = now;
+    this.networkInflight = browse()
+      .then((found) => void (this.networkFound = found))
+      .catch(() => undefined)
+      .finally(() => (this.networkInflight = undefined));
+  }
+
+  /** Resolves when a running look at the network finished (tests). */
+  async networkSettled(): Promise<void> {
+    await this.networkInflight;
   }
 
   /** The discovered devices, rescanned at most every `devicesEveryMs`; a failing scan keeps the last list. */
