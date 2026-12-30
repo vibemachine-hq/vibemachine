@@ -1104,6 +1104,7 @@ export async function buildApp({
   // VIBEM_GIT_PROVIDER must name a registered provider (unknown name → startup error), with or without a registry.
   const envGit = git ?? selectGitProvider(registry, env);
   // A git provider record's integration row (VM-1159: a GitHub App row's auth reaches its provider); set below.
+  let integrationHosts: ((name: string) => GitProvider | undefined) | undefined;
   let integrationRowConfig: ((providerName: string) => IntegrationConfig | undefined) | undefined;
   const gitProviders =
     !git && db
@@ -1115,6 +1116,7 @@ export async function buildApp({
           // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
           probeGitea: ({ token, ...cfg }) =>
             giteaFactory({ reveal: () => token }, registry)({ ...cfg, tokenSecret: 'probe' }),
+          integrationGit: (name) => integrationHosts?.(name),
           createHosted: hostedFactory(secretVault, registry, (name) => integrationRowConfig?.(name)),
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
@@ -1163,6 +1165,7 @@ export async function buildApp({
       })
     : undefined;
   if (integrationService && db) {
+    integrationHosts = (name) => integrationService.integrationGit(name);
     integrationRowConfig = (name) => {
       const row = db.repos.integrations
         .list()
@@ -4631,19 +4634,30 @@ export async function buildApp({
             : {}),
           git: gitProvider,
           gitFor: projectGit,
+          ...(integrationService && gitProviders
+            ? {
+                host: async (ref: string, projectId: string) => {
+                  const name = await integrationService.gitHost(ref, projectId);
+                  const git = gitProviders.hostNamed(name);
+                  if (!git)
+                    throw HttpError.badRequest(`the git integration ${name} is not available`, { field: 'host' });
+                  return { name, git };
+                },
+              }
+            : {}),
           identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           log: (msg) => app.log.warn(msg),
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { secrets: secretVault } : {}),
           // Default branch and warnings from the remote (task VM-69): http(s) only, the repo's own credential, or the
           // provider's for remotes given as a provider ref.
-          inspectRemote: async ({ projectId, remote, credential, provider }) => {
+          inspectRemote: async ({ projectId, remote, credential, provider, host }) => {
             if (!/^https?:\/\//i.test(remote)) return null;
             const cred =
               credential && secretVault?.get(credential)
                 ? parseCredential(secretVault.reveal(credential))
                 : provider
-                  ? ((await projectGit.forProject(projectId).gitCredential?.()) ?? null)
+                  ? ((await repoGit(projectGit, { project_id: projectId, host }).gitCredential?.()) ?? null)
                   : null;
             return (remoteInfo ?? gitRemoteInfo)(remote, cred ?? { username: '', password: '' });
           },

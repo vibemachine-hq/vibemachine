@@ -7554,3 +7554,15 @@ decide this alone: it does not see the other nodes' runs.
   cached copy costs one transfer per node. Nodes fetch over HTTP with their node token, not in channel messages: `Range`
   gives resume, and base64 pieces of several GB would delay heartbeats. Runs only read by default; publishing is a
   permission the owner may give a run type. An external store (S3, NAS) can come later behind the same API.
+
+### 2026-12-30 — A repo may live on another git host than its project (agent decision, VM-3117)
+
+`repos.host` names the git integration, for every provider, also Forgejo and Bitbucket, which cannot host a whole
+project yet. A repo asked for by host, name or visibility gets exactly that name or a 409: the hashed second name is
+only for names VibeMachine chose. A controller's public repo waits for the owner; the owner's `allow_approvals` preset
+counts as that approval. New projects refuse the three fields, or a template could publish without a question. A host
+that is gone hosts nothing: the project's credential never goes to another host. Hosts that mint tokens give runs one
+for these repos only, held by the node; the built-in server's own credential would open every project.
+
+GitHub does not list a fine-grained token's permissions, so the test sends requests without their required fields:
+403 = permission missing, 422 = present, nothing created. Checked against the docs and scripted answers, not yet live.

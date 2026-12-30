@@ -1052,6 +1052,8 @@ const coreRoutes = defineRoutes({
     tags: ['repos'],
     scopes: [O, C],
     params: ProjectParams,
+    // Publishing is the owner's decision (VM-3117); a private repo needs `repos.edit` only.
+    destructive: ({ body }) => (body as { visibility?: string } | undefined)?.visibility === 'public',
     body: RepoCreate,
     response: Repo,
     status: 201,

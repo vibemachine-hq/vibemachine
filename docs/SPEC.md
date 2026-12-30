@@ -8958,8 +8958,11 @@ like `notifications.*`: a controller that could re-point a role could route code
   `wrong_kind`), the `registry` role only one with all a registry needs (address, namespace, login; else 400
   `incomplete` naming the setting, VM-2393); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
   providers today.
-- A repo may override `repo_host` with `repo.host` (mixed projects, §17.33; not implemented yet: one provider per
-  project); generic remotes keep `repo.credential`.
+- A repo may live on another host than its project (`repo.host`, VM-3117): the name of any enabled git integration the
+  project may use, chosen when the repo is added (`host`, `remote_name`, `visibility`, default private). The name is
+  used exactly; a taken one is a 409 and changes nothing. A controller's public repo waits for the owner's approval.
+  Git, merges, sync, webhooks and run credentials of the repo use its host; the project's other repos stay where they
+  are. An integration that hosts repos cannot be removed or narrowed away from their project.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).
