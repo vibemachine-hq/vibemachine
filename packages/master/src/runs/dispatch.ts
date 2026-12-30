@@ -171,7 +171,7 @@ export interface NodeRunDispatcherOptions {
   knownHosts?: { ensure(remotes: readonly string[]): Promise<void> };
   /** Host devices of the run's tasks (task 519): locked and passed into the container. */
   devices?: Pick<DeviceService, 'acquire' | 'release'> &
-    Partial<Pick<DeviceService, 'acquireGpus' | 'networkHeld' | 'networkNote'>>;
+    Partial<Pick<DeviceService, 'acquireGpus' | 'testDeviceHosts' | 'testDeviceNote'>>;
   /** Skills of the run's mode (task 145): delivered by the node to the provider CLI. */
   skills?: Pick<SkillService, 'forRun'>;
   /** "MCP for agents" (VM-821): integration MCP servers a project's runs of a mode get, through the master's proxy. */
@@ -352,8 +352,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       payload.prompt = `${payload.prompt.trimEnd()}\n\n${taskFilesNote(task.key, files)}\n`;
       if (files.files.length) payload.attachments = taskFileAttachments(task.key, files.files);
     }
-    // Its network test devices (VM-3120): the address and what the owner says must not be touched.
-    const deviceNote = this.opts.devices?.networkNote?.(this.deviceLabels(run));
+    // Its test devices (VM-3120): the address and what the owner says must not be touched.
+    const deviceNote = this.opts.devices?.testDeviceNote?.(this.deviceLabels(run));
     if (deviceNote) payload.prompt = `${payload.prompt.trimEnd()}\n\n${deviceNote}\n`;
     // An interactive session's first user message follows the assembled context (task 360).
     if (opts.message) payload.prompt = `${payload.prompt.trimEnd()}\n\n${opts.message}\n`;
@@ -500,8 +500,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     try {
       const devices = this.lockDevices(run);
       if (devices.length) payload.devices = devices;
-      // The run's network test devices (VM-3120) are reachable under an allow list too.
-      const hosts = this.opts.devices?.networkHeld?.(run.id).map((d) => d.host) ?? [];
+      // The run's test devices (VM-3120) are reachable under an allow list too.
+      const hosts = this.opts.devices?.testDeviceHosts?.(run.id) ?? [];
       if (hosts.length && payload.network.policy === 'allowlist') {
         payload.network.allow = [...new Set([...payload.network.allow, ...hosts])];
       }

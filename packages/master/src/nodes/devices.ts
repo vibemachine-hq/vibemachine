@@ -12,10 +12,9 @@ import type {
   DevicePatch,
   DiscoveredDevice,
   GpuRequest,
-  NetworkDevice,
   NodeRunStartMessage,
 } from '@vibem/shared';
-import { gpuName, pickDevices, pickGpus, sharedHolders } from '@vibem/shared';
+import { attachedDevice, deviceHost, gpuName, pickDevices, pickGpus, sharedHolders } from '@vibem/shared';
 
 // Pure picking rules, shared with the web UI's requirements warning (VM-2826).
 export { pickDevices, pickGpus, sharedHolders };
@@ -25,16 +24,16 @@ export type RunDevice = NonNullable<NodeRunStartMessage['run']['devices']>[numbe
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import type { NetworkDeviceService } from './network-devices.js';
+import type { TestDeviceService } from './test-devices.js';
 
 export interface DeviceServiceOptions {
-  repos: Pick<Repositories, 'devices' | 'nodes'> & Partial<Pick<Repositories, 'projects' | 'networkDevices'>>;
+  repos: Pick<Repositories, 'devices' | 'nodes'> & Partial<Pick<Repositories, 'projects' | 'testDevices'>>;
   /** Whether a run still holds what it locked (an ended run's lock is stale; task 519). */
   runActive?: (runId: string) => boolean;
   events?: EventBus;
   now?: () => number;
-  /** Network test devices (task VM-3120): runs name them like node devices, they are taken and released together. */
-  network?: Pick<NetworkDeviceService, 'acquire' | 'release' | 'held' | 'promptNote'>;
+  /** Test devices (task VM-3120): runs name them like node devices, they are taken and released together. */
+  testDevices?: Pick<TestDeviceService, 'acquire' | 'release' | 'held' | 'promptNote' | 'nodesChanged'>;
 }
 
 /** The identity of a device on its node. */
@@ -163,6 +162,7 @@ export class DeviceService {
         `${d.kind} device "${d.label || d.name}" was unplugged from ${node.name}`,
       );
     }
+    this.opts.testDevices?.nodesChanged();
   }
 
   /**
@@ -172,8 +172,9 @@ export class DeviceService {
    * an ended run is stale and taken over. 409 when a label has no usable device or it is locked by another run.
    */
   acquire(runId: string, nodeId: string, required: readonly string[], projectId: string): RunDevice[] {
-    const labels = this.opts.network?.acquire(runId, required, projectId) ?? required;
-    if (!labels.length) return [];
+    const labels = this.opts.testDevices?.acquire(runId, required, projectId) ?? required;
+    const attached = this.attached(runId, nodeId);
+    if (!labels.length) return attached;
     const node = this.opts.repos.nodes.get(nodeId);
     const res = pickDevices(this.opts.repos.devices.list(nodeId), labels, projectId, runId, this.opts.runActive);
     if ('short' in res) {
@@ -196,7 +197,10 @@ export class DeviceService {
     for (const d of picked) {
       if (d.exclusive && d.lock_run_id !== runId) this.opts.repos.devices.update(d.id, { lock_run_id: runId });
     }
-    return picked.map((d) => ({ path: d.dev_path!, kind: d.kind, label: d.label, protect: d.protect }));
+    return [
+      ...attached,
+      ...picked.map((d) => ({ path: d.dev_path!, kind: d.kind, label: d.label, protect: d.protect })),
+    ];
   }
 
   /**
@@ -230,19 +234,37 @@ export class DeviceService {
     }));
   }
 
-  /** The network test devices the run holds. */
-  networkHeld(runId: string): NetworkDevice[] {
-    return this.opts.network?.held(runId) ?? [];
+  /** The hosts of the test devices the run holds: an allow-list network policy lets them through. */
+  testDeviceHosts(runId: string): string[] {
+    return (this.opts.testDevices?.held(runId) ?? []).flatMap((d) => deviceHost(d) ?? []);
   }
 
-  /** The prompt's paragraph about the network test devices among `labels`. */
-  networkNote(labels: readonly string[]): string {
-    return this.opts.network?.promptNote(labels) ?? '';
+  /** The prompt's paragraph about the test devices among `labels`. */
+  testDeviceNote(labels: readonly string[]): string {
+    return this.opts.testDevices?.promptNote(labels) ?? '';
   }
 
-  /** Releases the run's device locks, network devices and shared GPU places (its end). */
+  /** The attached test devices the run holds, for its container (VM-3120). */
+  private attached(runId: string, nodeId: string): RunDevice[] {
+    return (this.opts.testDevices?.held(runId) ?? []).flatMap((t) => {
+      const id = attachedDevice(t);
+      if (id === null) return [];
+      const d = this.opts.repos.devices.get(id);
+      if (!d?.connected || !d.dev_path || d.node_id !== nodeId) {
+        const why = d && d.node_id !== nodeId ? 'it is attached to another node' : 'it is not plugged in';
+        throw new HttpError(409, 'conflict', `device "${t.name}" is not available: ${why}`, {
+          reason: 'device_unavailable',
+          device: t.name,
+        });
+      }
+      if (d.lock_run_id !== runId) this.opts.repos.devices.update(d.id, { lock_run_id: runId });
+      return [{ path: d.dev_path, kind: d.kind, label: t.name, protect: d.protect }];
+    });
+  }
+
+  /** Releases the run's device locks, test devices and shared GPU places (its end). */
   release(runId: string): void {
-    this.opts.network?.release(runId);
+    this.opts.testDevices?.release(runId);
     for (const node of this.opts.repos.nodes.list()) {
       for (const d of this.opts.repos.devices.list(node.id)) {
         if (d.lock_run_id === runId) this.opts.repos.devices.update(d.id, { lock_run_id: null });
@@ -278,8 +300,19 @@ export class DeviceService {
     const d = checkVersion(this.resolve(node.id, devId), ifMatch);
     const label = body.label?.trim();
     if (label !== undefined && label.length > 100) throw HttpError.badRequest('label: at most 100 characters');
-    if (label && this.opts.repos.networkDevices?.list().some((n) => n.name.toLowerCase() === label.toLowerCase())) {
-      throw HttpError.conflict(`the label "${label}" is the name of a network device`, { reason: 'exists' });
+    const tests = this.opts.repos.testDevices?.list() ?? [];
+    const own = tests.find((t) => attachedDevice(t) === d.id);
+    const fixed = (['label', 'expose', 'exclusive', 'allowed_projects', 'all_projects'] as const).find(
+      (k) => body[k] !== undefined,
+    );
+    if (own && fixed) {
+      throw HttpError.conflict(`this is the test device "${own.name}": change its name and projects there`, {
+        reason: 'test_device',
+        field: fixed,
+      });
+    }
+    if (label && tests.some((t) => t.name.toLowerCase() === label.toLowerCase())) {
+      throw HttpError.conflict(`the label "${label}" is the name of a test device`, { reason: 'exists' });
     }
     if ((body.share !== undefined || body.max_shared_runs !== undefined) && d.kind !== 'gpu') {
       throw HttpError.badRequest('share and max_shared_runs apply to GPUs only');

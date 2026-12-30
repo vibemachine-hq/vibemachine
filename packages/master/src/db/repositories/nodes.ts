@@ -4,7 +4,7 @@ import type {
   DeviceKind,
   DeviceMatch,
   DeviceProtect,
-  NetworkDevice,
+  TestDevice,
   Node,
   NodeCapacity,
   NodeHeartbeat,
@@ -17,7 +17,7 @@ import type {
 import { effectiveNodeResources, effectiveNodeSettings } from '@vibem/shared';
 import { and, asc, desc, eq, gt, gte, inArray, lt, lte, or, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { devices, networkDevices, nodeLogLines, nodePurges, nodeSamples, nodes } from '../schema.js';
+import { devices, testDevices, nodeLogLines, nodePurges, nodeSamples, nodes } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump, prepared } from './context.js';
 
 /** Conservative defaults for a new node (Pi-sized); the owner tunes them in node settings. */
@@ -241,50 +241,51 @@ export function deviceRepository({ db, newId }: RepoContext) {
   };
 }
 
-export type NetworkDeviceInput = Pick<
-  NetworkDevice,
-  'name' | 'host' | 'port' | 'username' | 'credential' | 'notes' | 'allowed_projects' | 'all_projects'
+export type TestDeviceInput = Pick<
+  TestDevice,
+  'name' | 'connection' | 'credential' | 'labels' | 'notes' | 'allowed_projects' | 'all_projects'
 >;
-export type NetworkDeviceState = Partial<Pick<NetworkDevice, 'online' | 'last_seen_at' | 'lock_run_id' | 'owner_use'>>;
+export type TestDeviceState = Partial<
+  Pick<TestDevice, 'online' | 'last_seen_at' | 'lock_run_id' | 'owner_use' | 'facts' | 'facts_at'>
+>;
 
-/** Network test devices (task VM-3120). */
-export function networkDeviceRepository({ db, newId }: RepoContext) {
-  const get = (id: string): NetworkDevice | undefined =>
-    db.select().from(networkDevices).where(eq(networkDevices.id, id)).get();
+/** Test devices (task VM-3120). */
+export function testDeviceRepository({ db, newId }: RepoContext) {
+  const get = (id: string): TestDevice | undefined => db.select().from(testDevices).where(eq(testDevices.id, id)).get();
   return {
     get,
 
-    create(input: NetworkDeviceInput): NetworkDevice {
+    create(input: TestDeviceInput): TestDevice {
       return db
-        .insert(networkDevices)
+        .insert(testDevices)
         .values({ ...input, id: newId() })
         .returning()
         .get();
     },
 
-    list(): NetworkDevice[] {
-      return db.select().from(networkDevices).orderBy(asc(networkDevices.name), asc(networkDevices.id)).all();
+    list(): TestDevice[] {
+      return db.select().from(testDevices).orderBy(asc(testDevices.name), asc(testDevices.id)).all();
     },
 
     /** An edit of the owner. */
-    update(id: string, patch: Partial<NetworkDeviceInput>): NetworkDevice | undefined {
+    update(id: string, patch: Partial<TestDeviceInput>): TestDevice | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return get(id);
       return db
-        .update(networkDevices)
+        .update(testDevices)
         .set({ ...values, ...bump() })
-        .where(eq(networkDevices.id, id))
+        .where(eq(testDevices.id, id))
         .returning()
         .get();
     },
 
     /** Checks, holds and "in use" marks: no edits, so `version` stays and an open form is not stale. */
-    setState(id: string, patch: NetworkDeviceState): NetworkDevice | undefined {
-      return db.update(networkDevices).set(patch).where(eq(networkDevices.id, id)).returning().get();
+    setState(id: string, patch: TestDeviceState): TestDevice | undefined {
+      return db.update(testDevices).set(patch).where(eq(testDevices.id, id)).returning().get();
     },
 
     delete(id: string): boolean {
-      return db.delete(networkDevices).where(eq(networkDevices.id, id)).run().changes > 0;
+      return db.delete(testDevices).where(eq(testDevices.id, id)).run().changes > 0;
     },
   };
 }
@@ -621,5 +622,5 @@ export interface NodeSampleRaw {
   disk_total_mb: number | null;
 }
 export type NodePurgeRepository = ReturnType<typeof nodePurgeRepository>;
-export type NetworkDeviceRepository = ReturnType<typeof networkDeviceRepository>;
+export type TestDeviceRepository = ReturnType<typeof testDeviceRepository>;
 export type DeviceRepository = ReturnType<typeof deviceRepository>;

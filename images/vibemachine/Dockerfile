@@ -118,6 +118,7 @@ ENV NODE_ENV=production \
 # decision 35). openssh-client: SSH remotes with the project's deploy key and ssh-keyscan host key pinning (task 323).
 # git-lfs: the node uploads the LFS files of a run before it pushes the branch (task VM-2410);
 # only that: without the system-wide filters the package sets up, which would download LFS files in every checkout.
+# adb: pairs Android test devices (task VM-3120); `adb pair` needs version 30, bookworm itself has 29.
 # npm, yarn and corepack are not needed at runtime.
 # /etc/passwd and /etc/group are writable for any uid (task VM-1325, like the run image's VM-752): the entrypoint adds
 # an entry for a container uid the image does not know (compose's VIBEM_UID), which ssh needs. No setuid/setgid bits
@@ -125,7 +126,9 @@ ENV NODE_ENV=production \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini ca-certificates git git-lfs openssh-client \
  && git lfs uninstall --system --skip-repo \
- && rm -rf /var/lib/apt/lists/* \
+ && echo 'deb http://deb.debian.org/debian bookworm-backports main' > /etc/apt/sources.list.d/backports.list \
+ && apt-get update && apt-get install -y --no-install-recommends -t bookworm-backports adb \
+ && rm -rf /etc/apt/sources.list.d/backports.list /var/lib/apt/lists/* \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
  && mkdir -p /data && chown node:node /data \

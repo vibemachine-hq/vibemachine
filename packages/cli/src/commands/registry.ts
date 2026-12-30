@@ -58,7 +58,7 @@ export const COMMAND_MODULES: readonly CommandModule[] = [
   },
   { words: ['node', 'registry'], load: async () => (await import('./nodes.js')).nodeCommands },
   { words: ['device'], load: async () => (await import('./nodes.js')).deviceCommands },
-  { words: ['netdev'], load: async () => (await import('./netdev.js')).netdevCommands },
+  { words: ['test-device'], load: async () => (await import('./test-device.js')).testDeviceCommands },
   { words: ['provision', 'probe'], load: async () => (await import('./provisions.js')).provisionCommands },
   { words: ['container', 'image', 'volume'], load: async () => (await import('./containers.js')).containerCommands },
   {

@@ -288,12 +288,14 @@ import {
 } from '../schemas/node.js';
 import { Device, DevicePatch } from '../schemas/device.js';
 import {
-  NetworkDeviceCreate,
-  NetworkDeviceCredential,
-  NetworkDevicePatch,
-  NetworkDeviceUse,
-  NetworkDeviceView,
-} from '../schemas/network-device.js';
+  TestDeviceAccess,
+  TestDeviceAuthorize,
+  TestDeviceCreate,
+  TestDeviceFacts,
+  TestDevicePatch,
+  TestDeviceUse,
+  TestDeviceView,
+} from '../schemas/test-device.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate, NodeRemoveResult } from '../schemas/node-protocol.js';
 import {
   ContainerLogsQuery,
@@ -550,8 +552,8 @@ const SecretParams = z.object({ name: SecretName });
 const AccountParams = z.object({ id: described(NonEmptyString, 'Account ULID or name') });
 const SetupTokenParams = z.object({ login_id: Ulid });
 const NodeParams = z.object({ id: described(NonEmptyString, 'Node ULID or name') });
-const NetworkDeviceParams = z.object({
-  dev: described(z.string().min(1).max(100), 'Network device ULID or name (case-insensitive)'),
+const TestDeviceParams = z.object({
+  dev: described(z.string().min(1).max(100), 'Test device ULID or name (case-insensitive)'),
 });
 const NodeToolParams = NodeParams.extend({ name: described(NonEmptyString.max(64), 'Tool name (claude, codex)') });
 const ContainerParams = NodeParams.extend({
@@ -5318,82 +5320,105 @@ const nodeRoutes = defineRoutes({
     ifMatch: true,
     response: Device,
   },
-  getNetworkDevices: {
+  getTestDevices: {
     method: 'GET',
-    path: '/network-devices',
+    path: '/test-devices',
     summary:
-      'Network test devices (SSH) with their state and who holds them; runs and project controllers see those of their project (SPEC §4.8)',
+      'Test devices with their state and who holds them; runs and project controllers see those of their project (SPEC §4.8)',
     tags: ['nodes'],
     scopes: [O, C, R],
-    response: z.object({ items: z.array(NetworkDeviceView) }),
+    response: z.object({ items: z.array(TestDeviceView) }),
   },
-  createNetworkDevice: {
+  createTestDevice: {
     method: 'POST',
-    path: '/network-devices',
-    summary: 'Register a network test device: address, credential from the vault, allowed projects, notes',
+    path: '/test-devices',
+    summary:
+      'Register a test device: connection (SSH, ADB, attached to a node), credential, labels, allowed projects, notes',
     tags: ['nodes'],
     scopes: [O, CG],
-    body: NetworkDeviceCreate,
-    response: NetworkDeviceView,
+    body: TestDeviceCreate,
+    response: TestDeviceView,
     status: 201,
   },
-  updateNetworkDevice: {
+  updateTestDevice: {
     method: 'PATCH',
-    path: '/network-devices/:dev',
-    summary: 'Change a network test device',
+    path: '/test-devices/:dev',
+    summary: 'Change a test device',
     tags: ['nodes'],
     scopes: [O, CG],
-    params: NetworkDeviceParams,
-    body: NetworkDevicePatch,
+    params: TestDeviceParams,
+    body: TestDevicePatch,
     ifMatch: true,
-    response: NetworkDeviceView,
+    response: TestDeviceView,
   },
-  deleteNetworkDevice: {
+  deleteTestDevice: {
     method: 'DELETE',
-    path: '/network-devices/:dev',
-    summary: 'Remove a network test device (409 while a run holds it)',
+    path: '/test-devices/:dev',
+    summary: 'Remove a test device (409 while a run holds it)',
     tags: ['nodes'],
     scopes: [O, CG],
     destructive: true,
-    params: NetworkDeviceParams,
+    params: TestDeviceParams,
     response: OkResponse,
   },
-  useNetworkDevice: {
+  useTestDevice: {
     method: 'POST',
-    path: '/network-devices/:dev/use',
-    summary: 'Mark a network test device as in use by the owner (optionally until a time) or free it again',
+    path: '/test-devices/:dev/use',
+    summary: 'Mark a test device as in use by the owner (optionally until a time) or free it again',
     tags: ['nodes'],
     scopes: [O, CG],
-    params: NetworkDeviceParams,
-    body: NetworkDeviceUse,
-    response: NetworkDeviceView,
+    params: TestDeviceParams,
+    body: TestDeviceUse,
+    response: TestDeviceView,
   },
-  takeNetworkDevice: {
+  takeTestDevice: {
     method: 'POST',
-    path: '/network-devices/:dev/take',
-    summary: 'Take a network test device for the calling run, exclusively until it ends or releases it (409 with why)',
+    path: '/test-devices/:dev/take',
+    summary: 'Take a test device for the calling run, exclusively until it ends or releases it (409 with why)',
     tags: ['nodes'],
     scopes: [R],
-    params: NetworkDeviceParams,
-    response: NetworkDeviceView,
+    params: TestDeviceParams,
+    response: TestDeviceView,
   },
-  releaseNetworkDevice: {
+  releaseTestDevice: {
     method: 'POST',
-    path: '/network-devices/:dev/release',
-    summary: 'Give back a network test device the calling run holds',
+    path: '/test-devices/:dev/release',
+    summary: 'Give back a test device the calling run holds',
     tags: ['nodes'],
     scopes: [R],
-    params: NetworkDeviceParams,
-    response: NetworkDeviceView,
+    params: TestDeviceParams,
+    response: TestDeviceView,
   },
-  getNetworkDeviceCredential: {
+  getTestDeviceConnection: {
     method: 'GET',
-    path: '/network-devices/:dev/credential',
-    summary: 'Address and credential of a network test device, only for the run holding it',
+    path: '/test-devices/:dev/connection',
+    summary:
+      'How to reach a test device (address, adb serial or device node) and its credential, only for the run holding it',
     tags: ['nodes'],
     scopes: [R],
-    params: NetworkDeviceParams,
-    response: NetworkDeviceCredential,
+    params: TestDeviceParams,
+    response: TestDeviceAccess,
+  },
+  reportTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/facts',
+    summary: 'What the run holding a test device read from it: model, OS, architecture, screen, battery, free space',
+    tags: ['nodes'],
+    scopes: [R],
+    params: TestDeviceParams,
+    body: TestDeviceFacts,
+    response: TestDeviceView,
+  },
+  authorizeTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/authorize',
+    summary:
+      'Have an Android device over Wi-Fi accept the ADB key: with its pairing code, or by the question on its screen',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: TestDeviceParams,
+    body: TestDeviceAuthorize,
+    response: TestDeviceView,
   },
   patchNode: {
     method: 'PATCH',

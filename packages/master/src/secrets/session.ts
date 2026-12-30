@@ -35,7 +35,7 @@ export interface SessionSecretsOptions {
   /** Owner opt-in: deliver over plain ws:// to non-loopback nodes (trusted LAN/VPN). */
   allowInsecure?: boolean;
   sources?: SessionSecretSource[];
-  /** Vault secrets no session gets as a project secret (VM-3120: credentials of network devices; the holder's source adds its own). */
+  /** Vault secrets no session gets as a project secret (VM-3120: credentials of test devices; the holder's source adds its own). */
   withheld?: () => ReadonlySet<string>;
   /**
    * Node scripts (pipeline steps, task 356) and workspace terminals (task 481): an id the node may ask for while it prepares. Its env is built
