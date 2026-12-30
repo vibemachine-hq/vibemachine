@@ -120,6 +120,9 @@ import { NodeExecs } from './nodes/exec.js';
 import { TestMachines } from './runs/test-machines.js';
 import { registerTestMachineRoutes } from './api/test-machines.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
+import { registerProjectFileRoutes } from './api/project-files.js';
+import { ProjectFileService } from './project-files/service.js';
+import { ProjectFileStore } from './project-files/store.js';
 import { registerNativeBundleRoutes } from './api/native-bundles.js';
 import { readArtifact, taskFilesLoader } from './runs/task-files.js';
 import { UploadStore } from './runs/uploads.js';
@@ -3072,6 +3075,40 @@ export async function buildApp({
         },
       })
     : undefined;
+  // Project files (VM-3075): kept on the master, fetched by the nodes, pruned there when they change.
+  const projectFiles = db
+    ? new ProjectFileService({
+        db,
+        store: new ProjectFileStore(join(env.dataDir, 'project_files')),
+        config: (projectId) =>
+          resolveConfig({
+            global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+            project: (db.repos.projects.get(projectId)?.config_overrides ?? {}) as ConfigOverrides,
+          }).config,
+        ...(bus ? { events: bus } : {}),
+        now,
+        onChanged: (projectId, rev, nodeIds) => {
+          for (const id of nodeIds)
+            void nodeService?.pruneProjectFiles(id, projectId, rev).catch((err: unknown) => {
+              app.log.warn({ err, node_id: id, project_id: projectId }, 'pruning project files on a node failed');
+            });
+        },
+      })
+    : undefined;
+  if (projectFiles) {
+    if (nodeService) nodeService.projectFileCopies = (nodeId, msg) => projectFiles.copies(nodeId, msg);
+    const sweep = () =>
+      void projectFiles.sweep().catch((err: unknown) => app.log.warn({ err }, 'project files sweep failed'));
+    let timer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      timer = setInterval(sweep, WORKSHOP_SWEEP_MS);
+      timer.unref();
+    });
+    app.addHook('onClose', async () => {
+      clearInterval(timer);
+      projectFiles.close();
+    });
+  }
   // Manual runs (task 267); the node dispatcher arrives with task 268.
   const runService = db
     ? new RunService({
@@ -3095,6 +3132,8 @@ export async function buildApp({
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
         ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
+        ...(nodeService ? { nodeProtocol: (nodeId: string) => nodeService.protocolOf(nodeId) } : {}),
+        ...(projectFiles ? { hasProjectFiles: (id: string) => projectFiles.forRun(id) !== null } : {}),
         // Run stamps name builds, not bare versions (task VM-533): `0.4.0+3ecb144f`.
         buildStamps: (node: Node) => {
           const live = nodeService?.liveBuild(node.id);
@@ -3413,6 +3452,7 @@ export async function buildApp({
           ...(skillService ? { skills: skillService } : {}),
           // "MCP for agents" (VM-821): integration servers through the master's proxy.
           ...(integrationMcp ? { integrationMcp } : {}),
+          ...(projectFiles ? { projectFiles } : {}),
           // The task's files into the run's workspace and prompt (task VM-150).
           ...(artifactService
             ? {
@@ -4275,6 +4315,7 @@ export async function buildApp({
         dataDir: env.dataDir,
         ...(artifactService ? { artifacts: artifactService } : {}),
         ...(transcripts ? { transcripts } : {}),
+        ...(projectFiles ? { projectFiles } : {}),
         ...(nodeService ? { nodePurge: (project) => nodeService.purgeProject(project) } : {}),
         tasksPurged: (project) => new TaskService({ db, ...(bus ? { events: bus } : {}) }).projectPurged(project),
         now,
@@ -6845,6 +6886,7 @@ export async function buildApp({
           uploadStore ? { store: uploadStore, limits: attachmentLimits } : undefined,
         );
       }
+      if (db && projectFiles) await registerProjectFileRoutes(api, { repos: db.repos }, projectFiles);
       if (db && logins && bus)
         registerEventsWs(api, {
           bus,

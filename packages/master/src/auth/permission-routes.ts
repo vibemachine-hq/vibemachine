@@ -155,6 +155,13 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   sendChatFiles: 'artifacts.create',
   addTaskAttachments: 'artifacts.create',
   deleteArtifact: 'artifacts.delete',
+  getProjectFiles: 'project_files.read',
+  getProjectFilesManifest: 'project_files.read',
+  getProjectFileContent: 'project_files.read',
+  addProjectFiles: 'project_files.write',
+  uploadProjectFile: 'project_files.write',
+  cancelProjectFileUpload: 'project_files.write',
+  removeProjectFiles: 'project_files.write',
   // Git and repos
   pushRun: 'git.push_own',
   listRepos: 'repos.read',

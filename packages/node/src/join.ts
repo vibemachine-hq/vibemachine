@@ -157,6 +157,40 @@ export async function masterDownload(
 }
 
 /**
+ * A `GET` to the master with the node token whose body is read as it comes (project files, VM-3075); `from` asks for
+ * the rest of a file. Trusts like {@link masterDownload}. Any status resolves; a broken body throws while it is read.
+ */
+export async function masterStream(
+  url: string,
+  opts: { token: string; ca?: string; from?: number; signal?: AbortSignal; timeoutMs?: number },
+): Promise<{ status: number; contentRange?: string | undefined; body: AsyncIterable<Uint8Array> }> {
+  const https = url.startsWith('https:');
+  const { request } = https ? await import('node:https') : await import('node:http');
+  return new Promise((resolve, reject) => {
+    const req = request(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          'user-agent': 'vibem-node',
+          authorization: `Bearer ${opts.token}`,
+          ...(opts.from ? { range: `bytes=${opts.from}-` } : {}),
+        },
+        ...(https && opts.ca ? { ca: opts.ca, checkServerIdentity: () => undefined } : {}),
+        // Idle time: a connection that sends nothing for this long is dead.
+        timeout: opts.timeoutMs ?? 60_000,
+        agent: false,
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      },
+      (res) => resolve({ status: res.statusCode ?? 0, contentRange: res.headers['content-range'], body: res }),
+    );
+    req.on('timeout', () => req.destroy(new Error(`${url}: timed out`)));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/**
  * The master's internal CA (task 260): fetched from `GET /nodes/ca` and accepted only when its fingerprint matches the
  * one of the join token, and when the master's own certificate is issued by it. Returns the PEM.
  */

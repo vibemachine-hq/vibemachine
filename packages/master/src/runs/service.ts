@@ -91,7 +91,7 @@ import { chatModel, chooseModel, variantModel, type ModelChoice, type ProfileInp
 import { explainPlacement, modeLimitRefusal, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
 import type { TestDeviceService } from '../nodes/test-devices.js';
-import { requiredMountRefusal } from '../nodes/mounts.js';
+import { projectFilesRefusal, requiredMountRefusal } from '../nodes/mounts.js';
 import type { NodeScopeTarget } from '@vibem/shared';
 import type { RunLogService } from './run-log.js';
 import {
@@ -232,6 +232,10 @@ export interface RunDispatcher {
 }
 
 export interface RunServiceOptions {
+  /** The project has files (VM-3075): only nodes that can fetch them take its runs. */
+  hasProjectFiles?: (projectId: string) => boolean;
+  /** The protocol a connected node speaks; null = not connected. */
+  nodeProtocol?: (nodeId: string) => number | null;
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
     Partial<
@@ -5019,6 +5023,7 @@ export class RunService {
       holds,
       this.now(),
     );
+    const hasFiles = this.opts.hasProjectFiles?.(project.id) ?? false;
     const deviceRefusal = (node: Node): string | null => {
       const { short, picked, rest } = wantedDevices;
       if (short) return `device "${short.label}": ${short.why}`;
@@ -5070,7 +5075,7 @@ export class RunService {
             projectId: project.id,
             projectSlug: project.slug,
             mode: configModeOf(runMode ?? 'dev') as NodeScopeTarget['mode'],
-          }),
+          }) ?? projectFilesRefusal(hasFiles, this.opts.nodeProtocol?.(node.id) ?? null),
       });
     const result = attempt(force);
     const explain = explainPlacement(result);

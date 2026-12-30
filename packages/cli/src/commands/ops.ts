@@ -181,7 +181,17 @@ function backupLines(list: BackupList): string[] {
 }
 
 /** Backup parts (VM-1530) with the CLI's short aliases. */
-const BACKUP_PARTS = ['database', 'vault_key', 'tls', 'git', 'artifacts', 'transcripts', 'registry', 'node'] as const;
+const BACKUP_PARTS = [
+  'database',
+  'vault_key',
+  'tls',
+  'git',
+  'artifacts',
+  'transcripts',
+  'registry',
+  'node',
+  'project_files',
+] as const;
 type BackupPart = (typeof BACKUP_PARTS)[number];
 const PART_ALIASES: Record<string, BackupPart> = { db: 'database', key: 'vault_key', repos: 'git' };
 
@@ -484,7 +494,7 @@ export const opsCommands: Command[] = [
     path: ['backup'],
     summary:
       'back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, ' +
-      'transcripts, registry, node; --only/--skip pick parts, default the scheduled selection); restore with ' +
+      'transcripts, registry, node, project_files; --only/--skip pick parts, default the scheduled selection); restore with ' +
       '`vibem-master restore <dir>` on the stopped master',
     options: {
       ...waitOptions,

@@ -6,6 +6,7 @@ const layout = {
   workspaces: '/d/workspaces',
   cache: '/d/cache',
   browserProfiles: '/d/browser-profiles',
+  files: '/d/files',
   nix: '/d/nix',
 };
 const ID = '01M8FD2YBBFN4Y9QTKJAJ10JQJ';
@@ -50,6 +51,7 @@ describe('project purge on a node (task 452)', () => {
       '/d/workspaces/shop',
       `/d/cache/${ID}`,
       `/d/browser-profiles/${ID}`,
+      `/d/files/${ID}`,
       `/d/nix/var/vibem/profiles/project-${ID}`,
     ]);
     const r = await purgeProject(layout, f.fs, f.docker, { project_id: ID, slug: 'shop' });
@@ -59,6 +61,7 @@ describe('project purge on a node (task 452)', () => {
       '/d/workspaces/shop',
       `/d/cache/${ID}`,
       `/d/browser-profiles/${ID}`,
+      `/d/files/${ID}`,
       `/d/nix/var/vibem/profiles/project-${ID}`,
     ]);
     // Idempotent: nothing left on the second pass.
