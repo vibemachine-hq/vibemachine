@@ -10005,6 +10005,8 @@ add|ls|show|recommend|installed|rm`.
   taken from the facts. Only the needed parts are read (byte ranges of the store), each within a size limit on what
   really comes out, at most 30 s in all; a damaged, oversized or unknown file is a build without facts. Facts are read,
   not verified: a signer is named, its signature is not checked.
+- **The file is stored with a run of the same project**: `vibem build add <file>` refuses a run of another project
+  before it uploads anything (VM-3155).
 - **Commit and repo are what the recorder said**, not checked against the repo.
 - **Recommended**: at most one build per package and channel (a unique index); recommending another takes the mark.
   An older build of that channel is *superseded*: computed when read, never stored.

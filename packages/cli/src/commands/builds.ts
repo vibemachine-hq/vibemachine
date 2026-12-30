@@ -152,11 +152,24 @@ async function source(ctx: Context, dir: string): Promise<{ commit?: string; rep
   return { ...(commit ? { commit } : {}), ...(repo ? { repo } : {}) };
 }
 
-async function upload(ctx: Context, file: string): Promise<string> {
-  const run = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
-  if (!run) {
+/** The run a file is stored with. One of another project is refused here: its artifact could not become the build. */
+async function runFor(ctx: Context, project: string): Promise<string> {
+  const id = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
+  if (!id) {
     throw new UsageError('a file is stored with a run: pass --run <id>, or --artifact <id> of one', ctx.command);
   }
+  const run = await ctx.call('getRun', { params: { id } });
+  const own = await ctx.call('getProject', { params: { id: project } });
+  if (run.project_id !== own.id) {
+    throw new UsageError(
+      `run ${id} belongs to another project, not to ${own.slug}: pass --run <id> of a run of ${own.slug}`,
+      ctx.command,
+    );
+  }
+  return id;
+}
+
+async function upload(ctx: Context, file: string, run: string): Promise<string> {
   if (!ctx.io.readBytes) throw new UsageError('this CLI build cannot read binary files', ctx.command);
   const name = file.split(/[\\/]/).pop() ?? file;
   const query = new URLSearchParams({ name, kind: 'build' });
@@ -214,6 +227,7 @@ export const buildCommands: Command[] = [
       const tests = ctx.str('tests');
       if (tests && !TESTS.includes(tests)) throw new UsageError(`--tests is ${TESTS.join('|')}`, ctx.command);
       const project = ctx.project();
+      const run = file !== undefined ? await runFor(ctx, project) : undefined;
       const dir = process.cwd();
       const from = await source(ctx, dir);
       let tasks: string[] | undefined = ctx.strs('task').length ? ctx.strs('task') : undefined;
@@ -230,7 +244,7 @@ export const buildCommands: Command[] = [
           }
         }
       }
-      const artifactId = file !== undefined ? await upload(ctx, file as string) : artifact;
+      const artifactId = run !== undefined ? await upload(ctx, file as string, run) : artifact;
       const channel = ctx.str('channel');
       const version = ctx.str('build-version');
       const notes = ctx.str('notes');
