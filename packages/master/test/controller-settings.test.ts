@@ -124,6 +124,7 @@ describe('controller settings coverage (task 147)', () => {
         'archiveProject',
         'cleanupRegistry',
         'createMcp',
+        'createRepo',
         'deleteGitProvider',
         'deleteIntegration',
         'deleteMcp',
@@ -134,6 +135,7 @@ describe('controller settings coverage (task 147)', () => {
         'gcPackages',
         'importMcp',
         'deleteRepo',
+        'deleteTestDevice',
         // Drops the project's PR/issue links (VM-1355); owner, or a controller under allow_all.
         'moveProjectGitProvider',
         'nodeDiskGc',
@@ -143,6 +145,7 @@ describe('controller settings coverage (task 147)', () => {
         'pruneMemory',
         'pruneNode',
         'pruneProject',
+        'removeProjectFiles',
         'removeVolume',
         // Danger mode only (task VM-461): a SQL write of the global controller.
         'runDbSql',
