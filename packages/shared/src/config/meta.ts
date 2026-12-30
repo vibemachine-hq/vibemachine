@@ -2013,9 +2013,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       scope: 'project',
       label: 'Agent decisions as inbox cards',
       description:
-        "Which of an agent's own decisions (vibem assume) get an inbox card. Only risky = those the run marks risky " +
-        'or hard to undo; the others are recorded as confirmed: on the task, in the daily digest and in the Archive, ' +
-        'where you can still change them. All = a card for each one; Off = none.',
+        "Which of an agent's own decisions (vibem assume) get an inbox card. Only risky = those where a " +
+        'wrong guess risks data loss, publishing, money, security or your devices; the others are recorded as ' +
+        'confirmed: on the task, in the daily digest and in the Archive, where you can still change them. All = a card for each one; Off = none.',
       control: sel(['risky_only', 'all', 'off'], { risky_only: 'Only risky', all: 'All', off: 'Off' }),
       effect: 'immediate',
       related: ['inbox.auto_resolve_minutes.assumption'],

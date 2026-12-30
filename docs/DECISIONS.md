@@ -7554,3 +7554,12 @@ decide this alone: it does not see the other nodes' runs.
   cached copy costs one transfer per node. Nodes fetch over HTTP with their node token, not in channel messages: `Range`
   gives resume, and base64 pieces of several GB would delay heartbeats. Runs only read by default; publishing is a
   permission the owner may give a run type. An external store (S3, NAS) can come later behind the same API.
+
+### 2026-12-30 — A card for an agent decision needs a kind of risk; the digest lists them all (agent decision, VM-3122)
+
+101 assumption "cards" of one week, all expired, were not cards: a decision without a card is stored as `expired` with
+OK by `auto`, the state of a card nobody answered. Lists now call it `recorded`. The stored state stays, because Change
+and the Archive work on it. `--risky` took any choice, so it now names what is at stake (data loss, publishing, money,
+security, the owner's devices) and the CLI refuses anything else. The API still takes a bare `risky: true` from older
+run images: one card too many is better than a lost security guess. The digest cut each project at 8 decisions while a
+busy day had 51; it now lists up to 100 in one last section, each with a Change link.

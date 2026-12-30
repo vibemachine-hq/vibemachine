@@ -1851,7 +1851,7 @@ const coreRoutes = defineRoutes({
   addAssumption: {
     method: 'POST',
     path: '/tasks/:id/assumptions',
-    summary: 'Record an assumption (an inbox card when risky or per inbox.assumption_cards)',
+    summary: 'Record an assumption (an inbox card with a risk, or per inbox.assumption_cards)',
     tags: ['tasks'],
     scopes: [R],
     params: TaskParams,

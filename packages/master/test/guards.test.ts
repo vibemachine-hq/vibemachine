@@ -346,6 +346,7 @@ describe('every call of a run that opens a task or an inbox item counts (VM-2367
     const url = (_run: string, task: string) => `/tasks/${task}/assumptions`;
     const free = [true, true, true, true];
     expect(await attempts(url, { text: '#', risky: true })).toEqual(guarded);
+    expect(await attempts(url, { text: '#', risk: 'money' })).toEqual(guarded);
     expect(await attempts(url, { text: '#' })).toEqual(free);
     expect(await attempts(url, { text: '#' }, { assumption_cards: 'all' })).toEqual(guarded);
     expect(await attempts(url, { text: '#', risky: true }, { assumption_cards: 'off' })).toEqual(free);

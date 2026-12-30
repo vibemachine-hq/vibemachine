@@ -14,6 +14,8 @@ import type {
 } from '@vibem/shared';
 import {
   ApiError,
+  ASSUMPTION_RISKS,
+  type AssumptionRisk,
   codeChangeHint,
   formatTaskNext,
   formatTaskNote,
@@ -649,8 +651,11 @@ const textCommand = (name: 'handoff' | 'assume', summary: string): Command => ({
     ? {
         options: {
           risky: {
-            type: 'boolean' as const,
-            description: 'risky or hard to undo: the owner gets an inbox card',
+            type: 'string' as const,
+            value: '<kind>',
+            description:
+              `what a wrong guess would cost: ${ASSUMPTION_RISKS.join('|')}; the owner gets an inbox card. ` +
+              'Without it (design, naming, any choice that is easy to change) it goes to the daily digest',
           },
         },
       }
@@ -659,10 +664,16 @@ const textCommand = (name: 'handoff' | 'assume', summary: string): Command => ({
   async run(ctx) {
     const text = (await textArg(ctx, ctx.arg('text'))) as string;
     if (!text.trim()) throw new UsageError('empty text', ctx.command);
-    const risky = name === 'assume' && ctx.flag('risky');
+    const risk = name === 'assume' ? ctx.str('risky') : undefined;
+    if (risk !== undefined && !(ASSUMPTION_RISKS as readonly string[]).includes(risk)) {
+      throw new UsageError(
+        `--risky must be one of ${ASSUMPTION_RISKS.join(', ')}; leave it out for any other choice (daily digest)`,
+        ctx.command,
+      );
+    }
     const t = await ctx.call(name === 'handoff' ? 'writeHandoff' : 'addAssumption', {
       params: { id: ctx.arg('key') as string },
-      body: { text, ...(risky ? { risky: true } : {}) },
+      body: { text, ...(risk ? { risk: risk as AssumptionRisk } : {}) },
     });
     ctx.print(t, () => [
       name === 'handoff'
@@ -1309,7 +1320,10 @@ export const taskCommands: Command[] = [
       ctx.print(r, () => [`summary saved for run ${run}`, ...(r.continue ? ['', r.continue.message] : [])]);
     },
   },
-  textCommand('assume', 'record an assumption on the task, a card for the owner with --risky (runs; text, - or @file)'),
+  textCommand(
+    'assume',
+    'record an assumption on the task, a card for the owner with --risky <kind> (runs; text, - or @file)',
+  ),
   {
     path: ['verdict'],
     summary: "a pipeline agent step's result (its run only): pass|fail, with the evidence in one line",

@@ -10,6 +10,8 @@ import {
   HEALTH_EXPIRED_OPTION,
   HEALTH_ONE_SHOT_DAYS,
   ANSWERED_ASSUMPTION_PREFIX,
+  ASSUMPTION_RISK_LABELS,
+  type AssumptionRisk,
   addActiveMinutes,
   AUTO_RESOLVE_MAX_MINUTES,
   DEFAULT_CONFIG,
@@ -632,7 +634,8 @@ export class InboxService {
    * (options OK / Change, default OK, linked to the task and the run), in one transaction. The task's assumption
    * carries the item's marker (`(inbox <id>; open until answered)`), so answers update it like question defaults.
    *
-   * Cards (task VM-1621, `inbox.assumption_cards`): `risky_only` (default) opens the item only for a `risky` one, `all`
+   * Cards (task VM-1621, `inbox.assumption_cards`): `risky_only` (default) opens the item only for one with a `risk`
+   * (what a wrong guess would cost, task VM-3122; the card names it) or the older bare `risky`, `all`
    * for each, `off` for none. Without a card the item is recorded already confirmed — `expired` with OK by `auto`, as
    * auto-resolve leaves it — so it sits in the Archive (Change still works), on the task and in the daily digest, and
    * nobody is notified.
@@ -641,10 +644,10 @@ export class InboxService {
     task: Task,
     text: string,
     who: TaskActor,
-    opts: { risky?: boolean } = {},
+    opts: { risky?: boolean; risk?: AssumptionRisk } = {},
   ): { task: Task; item: InboxItem } {
     const mode = this.config(task.project_id).inbox.assumption_cards;
-    const card = mode === 'all' || (mode === 'risky_only' && opts.risky === true);
+    const card = mode === 'all' || (mode === 'risky_only' && (opts.risky === true || !!opts.risk));
     if (!card) return this.recordQuietAssumption(task, text, who);
     const clean = text.trim();
     if (!clean) throw new HttpError(400, 'validation_failed', 'text is required');
@@ -656,13 +659,14 @@ export class InboxService {
       options: ASSUMPTION_OPTIONS,
       default: ASSUMPTION_OK,
     };
+    const cost = opts.risk ? `**At stake if wrong:** ${ASSUMPTION_RISK_LABELS[opts.risk]}\n\n` : '';
     const auto = this.autoResolve(input, task.project_id, 'low');
     return this.atomic(() => {
       const item = this.repos.inbox.create({
         project_id: task.project_id,
         type: 'assumption',
         title,
-        context: `${clean}\n\nTask ${task.key}: ${task.title}`.slice(0, TEXT_MAX),
+        context: `${clean}\n\n${cost}Task ${task.key}: ${task.title}`.slice(0, TEXT_MAX),
         options: ASSUMPTION_OPTIONS,
         default_option: ASSUMPTION_OK,
         urgency: 'low',

@@ -1,7 +1,16 @@
 // Agent decisions in the inbox (task VM-97): every `vibem assume` raises a low-urgency `assumption` item linked to the
 // task and the run; OK confirms it, Change creates a "Revisit assumption" task, Discuss hands it to the project
 // controller; it auto-confirms after 48 h by default (configurable globally and per project, null = never).
-import { ANSWERED_ASSUMPTION_PREFIX, type EventEnvelope, type InboxItem, type Project, type Task } from '@vibem/shared';
+import {
+  ANSWERED_ASSUMPTION_PREFIX,
+  ASSUMPTION_RISK_LABELS,
+  ASSUMPTION_RISKS,
+  recordedWithoutCard,
+  type EventEnvelope,
+  type InboxItem,
+  type Project,
+  type Task,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -300,6 +309,31 @@ describe('cards (VM-1621: inbox.assumption_cards)', () => {
     // risky: false is the same as no flag.
     expect((await assume('not risky', false)).item.status).toBe('expired');
     expect((await assume('risky one', true)).item.status).toBe('open');
+  });
+
+  it("a guess about data loss, publishing, money, security or the owner's devices is a card that says so (VM-3122)", async () => {
+    const run = runToken();
+    const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'risks' })).body;
+    expect((await call('POST', `/tasks/${t.key}/start`, undefined, run.token)).status).toBe(200);
+    const url = `/tasks/${t.key}/assumptions`;
+    for (const risk of ASSUMPTION_RISKS) {
+      expect((await call('POST', url, { text: `Guess ${risk}`, risk }, run.token)).status).toBe(200);
+      const item = (await listInbox('&status=open')).find((i) => i.title === `Guess ${risk}`)!;
+      expect(item.context).toContain(`**At stake if wrong:** ${ASSUMPTION_RISK_LABELS[risk]}`);
+      expect(recordedWithoutCard(item)).toBe(false);
+    }
+    // A design or naming choice is none of them: no such kind, and without one it is only recorded.
+    expect((await call('POST', url, { text: 'The badge sits right', risk: 'design' }, run.token)).status).toBe(400);
+    expect((await call('POST', url, { text: 'The badge sits right' }, run.token)).status).toBe(200);
+    expect(await listInbox('&status=open')).toHaveLength(ASSUMPTION_RISKS.length);
+    const quiet = (await listInbox()).find((i) => i.title === 'The badge sits right')!;
+    expect(recordedWithoutCard(quiet)).toBe(true);
+    // A card nobody answered is not the same thing, although both are `expired` with OK by auto.
+    clock += 49 * HOUR;
+    app.inbox!.expireDue();
+    const missed = (await listInbox()).find((i) => i.title === 'Guess money')!;
+    expect(missed).toMatchObject({ status: 'expired', answer: { option: 'ok', by: 'auto' } });
+    expect(recordedWithoutCard(missed)).toBe(false);
   });
 
   it('all = a card for each, off = none (even risky); per project', async () => {

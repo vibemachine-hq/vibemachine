@@ -2469,6 +2469,11 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       await expect(body.getByText('### ')).toHaveCount(0); // rendered, not raw markdown
       await expect(body.getByText(/Agent decisions \(confirmed unless you change them\)/).first()).toBeVisible();
       await check(page, w, info, 'inbox-digest-detail');
+      // Each decision has Change (VM-3122): it opens the decision with Change picked, nothing is answered yet.
+      await body.getByRole('link', { name: 'Change', exact: true }).first().click();
+      await expect(page.getByText('What should be done instead?').locator('visible=true').first()).toBeVisible();
+      await page.goBack();
+      await settle(page);
       // A link opens its page in place (client-side), not a new tab.
       await body.getByRole('link', { name: 'Sync Music', exact: true }).click();
       await expect(page).toHaveURL(`${base()}/projects/sync-music`);

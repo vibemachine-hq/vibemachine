@@ -909,7 +909,7 @@ function build() {
       }),
       /**
        * Which agent decisions (`vibem assume`) become an inbox card (task VM-1621): `risky_only` = only those the run
-       * marks `--risky` (risky or hard to undo), `all` = every one, `off` = none. The others are recorded confirmed
+       * marks `--risky <kind>` (`ASSUMPTION_RISKS`, task VM-3122), `all` = every one, `off` = none. The others are recorded confirmed
        * (Archive, reviewable), on the task and in the daily digest.
        */
       assumption_cards: z.enum(['off', 'risky_only', 'all']),

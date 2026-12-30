@@ -24,6 +24,7 @@ import {
   CONTROLLER_REQUEST_CAUSE_LABELS,
   CONTROLLER_REQUEST_CAUSES,
   hideMarkers,
+  recordedWithoutCard,
   type ControllerRequestCause,
 } from '@vibem/shared/light';
 import {
@@ -338,6 +339,14 @@ export function needsText(item: Pick<InboxItem, 'type' | 'gate'>, option: string
  */
 export function optionClick(item: Pick<InboxItem, 'type' | 'gate'>, key: string): 'answer' | 'pick' {
   return needsText(item, key) ? 'pick' : 'answer';
+}
+
+/**
+ * The option a link picks (`?item=<id>&answer=change`, the digest's Change; task VM-3122). Only one that needs a text
+ * first: a link never answers by itself.
+ */
+export function linkedOption(item: Pick<InboxItem, 'type' | 'gate' | 'options'>, answer: string | null): string | null {
+  return answer !== null && needsText(item, answer) && item.options.some((o) => o.key === answer) ? answer : null;
 }
 
 /**
@@ -715,6 +724,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         const t = parseType(next.get('type'));
         if (key === 'view' && t && !typeMatchesShow(t, parseShow(value))) next.delete('type');
         if (key !== 'item') next.delete('item');
+        next.delete('answer');
         return next;
       },
       { replace: key !== 'item' },
@@ -2486,7 +2496,8 @@ function DetailCard({
     queryFn: () => api.ops.getDangerSwitches(),
     staleTime: 30_000,
   });
-  const [option, setOption] = useState<string | null>(null);
+  const [params] = useLiveSearchParams();
+  const [option, setOption] = useState<string | null>(() => linkedOption(item, params.get('answer')));
   const [text, setText] = useState('');
   const [reply, setReply] = useState('');
   // An auto-resolved (`expired`) item stays reviewable (SPEC §17.24): the owner can still answer it.
@@ -2506,6 +2517,8 @@ function DetailCard({
   // Owner checks (task VM-139): the steps as a checklist, Done / Failed with a note.
   const ownerCheck = item.type === 'owner_task' ? ownerCheckParts(context) : null;
   const checkTask = ownerCheckTask(item);
+  // The digest lists its agent decisions itself, up to 100 (VM-3122): no second list of them as chips.
+  const refs = (item.refs ?? []).filter((r) => item.type !== 'digest' || r.type !== 'assumption');
 
   const submit = (key: string | null) => {
     const t = text.trim();
@@ -2755,9 +2768,9 @@ function DetailCard({
         </Section>
       ) : null}
 
-      {item.refs?.length ? (
+      {refs.length ? (
         <Section label="Mentioned items">
-          <RefChips refs={item.refs} />
+          <RefChips refs={refs} />
         </Section>
       ) : null}
 
@@ -2873,9 +2886,11 @@ function DetailCard({
         <Section label={answerHeading}>
           {reviewing ? (
             <p className="text-[12px] text-tx3">
-              {item.type === 'assumption'
-                ? 'Nobody answered in time, so it counts as confirmed. You can still change it.'
-                : 'The default applied on its own. Answer differently to create a "Revisit assumption" task.'}
+              {recordedWithoutCard(item)
+                ? 'Recorded without asking you, so it counts as confirmed. You can still change it.'
+                : item.type === 'assumption'
+                  ? 'Nobody answered in time, so it counts as confirmed. You can still change it.'
+                  : 'The default applied on its own. Answer differently to create a "Revisit assumption" task.'}
             </p>
           ) : null}
           {item.options.length ? (
