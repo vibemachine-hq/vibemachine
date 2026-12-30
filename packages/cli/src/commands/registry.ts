@@ -75,6 +75,7 @@ export const COMMAND_MODULES: readonly CommandModule[] = [
   { words: ['integration'], load: async () => (await import('./integrations.js')).integrationCommands },
   { words: ['pr', 'issue', 'ci', 'repo'], load: async () => (await import('./forge.js')).forgeCommands },
   { words: ['artifact', 'task'], load: async () => (await import('./artifacts.js')).artifactCommands },
+  { words: ['build'], load: async () => (await import('./builds.js')).buildCommands },
   { words: ['automation'], load: async () => (await import('./automations.js')).automationCommands },
   { words: ['schedule'], load: async () => (await import('./schedules.js')).scheduleCommands },
   { words: ['pipeline'], load: async () => (await import('./pipelines.js')).pipelineCommands },

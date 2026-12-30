@@ -7625,3 +7625,11 @@ waits, also for its repos on servers that answer: the pre-merge gate judges all 
 that cannot fetch would raise a card about the outage. After the wait the holds are judged again. The server is asked
 directly instead of guessing from the error text; the text only decides whether a short cut is tried once more. A merge on
 review does not wait, since the agent would sit idle: the run-end merge takes the work.
+
+### 2026-12-30 — Builds are records of their own (owner request VM-3127, VM-3139)
+
+Agent decisions: a build is a row that points to an artifact or an image, not a flag on an artifact, because an image has
+no artifact and the record must outlive the file. "Superseded" and "current on a target" are computed, so they cannot
+disagree with the mark or the installation history. Builds use the rights of artifacts instead of a group of their own:
+whoever may store a file for the project may say what it is. Commit and repo are recorded as given; checking them would
+need a clone for every record.

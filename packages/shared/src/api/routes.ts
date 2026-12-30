@@ -122,6 +122,7 @@ import {
   TestMachineRemoved,
 } from '../schemas/test-machines.js';
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery, TaskAttachmentListQuery } from '../schemas/artifact.js';
+import { Build, BuildCreate, BuildInstallCreate, BuildListQuery, BuildPatch } from '../schemas/build.js';
 import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
 import { described } from '../schemas/registry.js';
 import { PermissionsQuery, PermissionsView } from '../permissions.js';
@@ -6388,7 +6389,74 @@ const projectFileRoutes = defineRoutes({
   },
 });
 
-const operationIds = [coreRoutes, taskRoutes, restRoutes, nodeRoutes, projectFileRoutes].flatMap((part) =>
+/** Builds (SPEC §17.47, task VM-3139). */
+const buildRoutes = defineRoutes({
+  listBuilds: {
+    method: 'GET',
+    path: '/builds',
+    summary: 'Builds, newest first (filter by project, package, channel; `artifact`: the builds of these files)',
+    tags: ['builds'],
+    scopes: [O, C, R],
+    query: BuildListQuery,
+    response: listOf(Build),
+  },
+  createBuild: {
+    method: 'POST',
+    path: '/builds',
+    summary:
+      'Record a file artifact or a registry image as a build of a named package; without `tasks` it lists the ' +
+      "project's tasks merged since the package's previous build",
+    tags: ['builds'],
+    scopes: [O, C, R],
+    body: BuildCreate,
+    response: Build,
+    status: 201,
+  },
+  getBuild: {
+    method: 'GET',
+    path: '/builds/:id',
+    summary: 'A build with its tasks and installations',
+    tags: ['builds'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: Build,
+  },
+  updateBuild: {
+    method: 'PATCH',
+    path: '/builds/:id',
+    summary:
+      "Change a build's test state, channel or notes, or recommend it (takes the mark from its channel's previous one)",
+    tags: ['builds'],
+    scopes: [O, C, R],
+    params: IdParams,
+    ifMatch: true,
+    body: BuildPatch,
+    response: Build,
+  },
+  addBuildInstall: {
+    method: 'POST',
+    path: '/builds/:id/installs',
+    summary: 'Record that a build was installed on a test device, node, server, deploy target or anything else',
+    tags: ['builds'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: BuildInstallCreate,
+    response: Build,
+    status: 201,
+  },
+  deleteBuild: {
+    method: 'DELETE',
+    path: '/builds/:id',
+    summary: "Remove a build's record (its file stays an artifact)",
+    tags: ['builds'],
+    scopes: [O, C],
+    params: IdParams,
+    ifMatch: true,
+    response: OkResponse,
+  },
+});
+
+const operationIds = [coreRoutes, taskRoutes, restRoutes, nodeRoutes, projectFileRoutes, buildRoutes].flatMap((part) =>
   Object.keys(part),
 );
 for (const [i, id] of operationIds.entries()) {
@@ -6399,12 +6467,14 @@ export const routes: typeof coreRoutes &
   typeof taskRoutes &
   typeof restRoutes &
   typeof nodeRoutes &
-  typeof projectFileRoutes = {
+  typeof projectFileRoutes &
+  typeof buildRoutes = {
   ...coreRoutes,
   ...taskRoutes,
   ...restRoutes,
   ...nodeRoutes,
   ...projectFileRoutes,
+  ...buildRoutes,
 };
 
 export type Routes = typeof routes;
