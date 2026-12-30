@@ -7605,3 +7605,12 @@ own was rejected: it would need a rule for calls that join while the owner reads
 Agent decisions: 10 minutes from the newest open call (a waiting CLI call takes up to 2 minutes, so four in a row
 are already several minutes apart), at most 20 calls, the same session, operation and project. Calls that act on a
 machine never join a card, so a root command is always approved by itself.
+
+### 2026-12-30 — A run merge waits for a git server that does not answer (agent decision, VM-3135)
+
+The run-end merge uses the mark and the queue of a merge that waits for its node (VM-2265), but without a time limit: the
+outage has a card and holds the project's runs already, so there is nothing to fail early for. The whole merge of the run
+waits, also for its repos on servers that answer: the pre-merge gate judges all paths of a run together, and a secret scan
+that cannot fetch would raise a card about the outage. After the wait the holds are judged again. The server is asked
+directly instead of guessing from the error text; the text only decides whether a short cut is tried once more. A merge on
+review does not wait, since the agent would sit idle: the run-end merge takes the work.
