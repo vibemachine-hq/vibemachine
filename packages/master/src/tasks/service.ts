@@ -43,6 +43,11 @@ import {
   attachedDevice,
   attachedElsewhere,
   pickTestDevices,
+  aboutMinutes,
+  gitOrBuildIn,
+  placeKey,
+  runWorkIn,
+  type TaskOwnerCheck,
 } from '@vibem/shared';
 import { cycleMoved } from './cycles.js';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
@@ -2392,7 +2397,12 @@ export class TaskService {
   repeatedAction(task: Pick<Task, 'id'>, action: TaskAction, who: TaskActor): Task | null {
     if (who.kind !== 'run' || (action !== 'review' && action !== 'verify')) return null;
     const fresh = this.repos.tasks.get(task.id);
-    if (!fresh || !REPEATED[action].includes(fresh.status)) return null;
+    // A verify that filed the owner's part of a split check (VM-3124) left the task waiting on this run's card.
+    const filed =
+      action === 'verify' && fresh?.status === 'waiting' && fresh.waiting_on
+        ? this.repos.inbox.get(fresh.waiting_on)?.run_id === who.runId
+        : false;
+    if (!fresh || !(filed || REPEATED[action].includes(fresh.status))) return null;
     return holds(this.repos, this.repos.runs.get(who.runId), fresh) ? fresh : null;
   }
 
@@ -2990,11 +3000,20 @@ export class TaskService {
         }
         if (this.opts.requireTestVerification?.(task.project_id) === false) {
           const why = 'Test verification is off for this project (require_test_verification: false).';
+          if (task.owner_check) {
+            // Nobody will do the run's part (VM-3124): the owner gets the whole check and why.
+            const card = this.ownerCard(task, task.owner_check, who, why);
+            created.push(card);
+            return repos.tasks.update(task.id, { status: 'waiting', waiting_on: card.id, owner_check: null });
+          }
           return this.applyAction(task, 'verify', who, now, created, note ? `${note}\n\n${why}` : why);
         }
         return repos.tasks.update(task.id, { status: 'review' });
       case 'verify': {
-        if (!task.owner_review) return repos.tasks.update(task.id, { status: 'done', done_at: now });
+        // The run's part of a split owner check is done: now the owner's (VM-3124). The owner's own verify is both.
+        const waiting = who.kind === 'owner' ? null : this.ownerPart(task, who, created, note);
+        if (waiting) return waiting;
+        if (!task.owner_review) return repos.tasks.update(task.id, { status: 'done', done_at: now, owner_check: null });
         created.push(
           repos.inbox.create({
             project_id: task.project_id,
@@ -3011,10 +3030,13 @@ export class TaskService {
             created_by: who.actor,
           }),
         );
-        return repos.tasks.update(task.id, { status: 'verified' });
+        return repos.tasks.update(task.id, { status: 'verified', owner_check: null });
       }
-      case 'done':
-        return repos.tasks.update(task.id, { status: 'done', done_at: now, waiting_on: null });
+      case 'done': {
+        const waiting = who.kind === 'run' ? this.ownerPart(task, who, created, note) : null;
+        if (waiting) return waiting;
+        return repos.tasks.update(task.id, { status: 'done', done_at: now, waiting_on: null, owner_check: null });
+      }
       case 'reject': {
         // Rejecting a parent because its subtasks are still open costs no attempt (task VM-108).
         if (this.openSubtasks(task).length) {
@@ -3046,6 +3068,7 @@ export class TaskService {
         return repos.tasks.update(task.id, {
           status: 'cancelled',
           waiting_on: null,
+          owner_check: null,
           duplicate_of: duplicateOf ?? null,
         });
       case 'release': {
@@ -3396,10 +3419,11 @@ export class TaskService {
   }
 
   /**
-   * `POST /tasks/:id/wait-owner` (task VM-113): an acceptance check the run cannot do (host, hardware, the owner's
-   * eyes) becomes an `owner_task` inbox item with the steps — linked to the task, options Done / Failed — and the task
-   * waits on it (`waiting`, `waiting_on` = the item) instead of sitting in review. Test runs skip it (not in review);
-   * the owner's answer moves it on ({@link ownerChecked}).
+   * `POST /tasks/:id/wait-owner` (tasks VM-113, VM-3124): an acceptance check the run cannot do. Its steps are split:
+   * those a run can do stay on the task (`owner_check`) for its test run, whose verify files the owner's card
+   * ({@link ownerPart}); a check that needs only a person, or that no run can do, becomes the card now — an
+   * `owner_task` item with options Done / Failed the task waits on (`waiting`, `waiting_on` = the item). The owner's
+   * answer moves it on ({@link ownerChecked}).
    */
   waitOwner(task: Task, input: WaitOwnerBody, who: TaskActor): Task {
     if (!OWNER_WAIT_FROM.includes(task.status)) {
@@ -3410,62 +3434,35 @@ export class TaskService {
     }
     // Only the run that holds the task sends it to the owner (VM-2009), and then holds it below.
     this.checkClaim(task, who, 'wait_owner');
+    const plan = input.steps ? null : this.checkPlan(task, input, who);
+    if (!plan && who.kind !== 'owner') {
+      throw HttpError.badRequest(
+        'split the check: owner_steps (--owner-step) for what needs a person, run_steps (--run-step) for the rest',
+        { field: 'steps' },
+      );
+    }
     // Never ask the owner to answer an item that is answered already (VM-1074): the run gets the answer instead.
     if (who.kind !== 'owner') {
       const confined = who.actor !== 'controller:global' && who.actor !== SYSTEM.actor;
+      const steps = [...(plan?.owner_steps ?? []).flatMap((s) => [s.do, s.look_for]), ...(plan?.run_steps ?? [])];
       refuseAnsweredAsk(
-        `${input.steps}\n${input.verified ?? ''}`,
+        [...steps, plan?.verified ?? ''].join('\n'),
         task.project_id,
         inboxRefLookup(this.repos),
         confined,
       );
     }
+    let cannot = input.run_cannot ?? null;
+    if (plan?.run_steps.length && !cannot) {
+      const route = this.variantConfig(task.project_id)?.inbox.owner_checks ?? 'controller_first';
+      if (route === 'controller_first') return this.keepForTestRun(task, plan, who);
+      cannot = `This project's owner checks are all yours (inbox.owner_checks: ${route}), so no run was asked.`;
+    }
     const from = task.status;
-    const dropped = this.droppedCriteria(task);
-    const context = [
-      `## Steps for the owner\n${input.steps.trim()}`,
-      ownerCheckEvidence(input),
-      input.verified?.trim() ? `## Already verified by ${who.actor}\n${input.verified.trim()}` : '',
-      dropped,
-      `Answer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-      .slice(0, TEXT_MAX);
-    const title = `Owner check needed: ${task.key} ${task.title}`.slice(0, 200);
-    // Task VM-1761: a run's check that needs nothing only the owner has goes to the project controller
-    // (`inbox.owner_checks: controller_first`); marked before the event, so it pushes nothing to the owner.
-    const config = this.variantConfig(task.project_id);
-    const routed = who.kind === 'run' && config ? routeOwnerCheck(config.inbox.owner_checks, { title, context }) : null;
-    const toController = routed?.who === 'controller';
     const { item, updated } = this.atomic(() => {
-      const created = this.repos.inbox.create({
-        project_id: task.project_id,
-        type: 'owner_task',
-        title,
-        context,
-        options: [
-          { key: 'done', label: 'Done — it works' },
-          { key: 'failed', label: 'Failed' },
-        ],
-        task_ids: [task.id],
-        ...(who.kind === 'run' ? { run_id: who.runId } : {}),
-        created_by: who.actor,
-      });
-      const at = new Date(this.now()).toISOString();
-      const item = routed
-        ? (this.repos.inbox.update(created.id, {
-            ...(toController ? { handled_by: projectController(task.project_id), handled_at: at } : {}),
-            thread: [
-              {
-                by: 'system',
-                text: toController ? routedNote(routed.reason) : `Kept for the owner: ${routed.reason}.`,
-                at,
-              },
-            ],
-          }) ?? created)
-        : created;
-      const updated = this.repos.tasks.update(task.id, { status: 'waiting', waiting_on: item.id }) ?? task;
+      const item = this.ownerCard(task, plan ?? input, who, cannot);
+      const updated =
+        this.repos.tasks.update(task.id, { status: 'waiting', waiting_on: item.id, owner_check: null }) ?? task;
       if (who.kind === 'run') this.claimForRun(who.runId, task.id);
       return { item, updated };
     });
@@ -3476,16 +3473,201 @@ export class TaskService {
       summary: item.title,
       data: item as unknown as JsonObject,
     });
+    const left = plan ? (plan.left_for_owner ?? plan.owner_steps.map((s) => s.do).join('; ')) : input.left_for_owner;
     this.publish('task.updated', updated, who, `${task.key}: ${from} → waiting (owner check ${item.id})`, {
       action: 'wait_owner',
       from,
       to: 'waiting',
       waiting_on: item.id,
       // Task VM-1662: where the run checked it first (owner check measures by place).
-      verified_in: input.verified_in,
-      left_for_owner: input.left_for_owner.trim().slice(0, 300),
+      verified_in: plan?.verified_in ?? input.verified_in ?? 'none',
+      left_for_owner: (left || cannot || '').trim().slice(0, 300),
     });
     return updated;
+  }
+
+  /**
+   * The split check of a `wait-owner` call: what it leaves out comes from the check the task carries, so a test run
+   * that cannot do its part only says why. Git commands and builds are never a person's part.
+   */
+  private checkPlan(task: Task, input: WaitOwnerBody, who: TaskActor): TaskOwnerCheck {
+    const refuse = (field: string, message: string) => HttpError.badRequest(message, { field });
+    const kept = task.owner_check ?? null;
+    const owner_steps = input.owner_steps ?? kept?.owner_steps ?? [];
+    const run_steps = input.run_steps ?? (input.run_cannot ? (kept?.run_steps ?? []) : []);
+    const verified_in = input.verified_in ?? kept?.verified_in;
+    if (!owner_steps.length && !run_steps.length) {
+      throw refuse('run_steps', `${task.key} carries no owner check: name its steps (run_steps, owner_steps)`);
+    }
+    if (input.run_cannot && !run_steps.length) {
+      throw refuse('run_steps', 'run_cannot says why no run can do the run_steps: name them');
+    }
+    if (!verified_in) throw refuse('verified_in', 'verified_in is required: where the run checked it first');
+    const place = input.place ?? kept?.place ?? null;
+    if (owner_steps.length && !place) throw refuse('place', 'place is required with owner_steps');
+    for (const s of owner_steps) {
+      const work = runWorkIn(`${s.do} ${s.look_for}`);
+      if (work) {
+        throw refuse(
+          'owner_steps',
+          `"${work}" is a run's work, not the owner's: put that step in run_steps (--run-step) and leave the owner ` +
+            'only what needs a person',
+        );
+      }
+    }
+    for (const s of input.run_cannot ? run_steps : []) {
+      const work = gitOrBuildIn(s);
+      if (work) {
+        throw refuse('run_steps', `"${work}": a run can always do that; do it and name only the steps no run can do`);
+      }
+    }
+    return {
+      run_steps,
+      owner_steps,
+      place: place && (this.testDeviceAt(place)?.name ?? place),
+      verified: input.verified?.trim() || kept?.verified || null,
+      verified_in,
+      evidence: input.verified_in ? (input.evidence ?? null) : (kept?.evidence ?? null),
+      reason: input.verified_in ? (input.reason ?? null) : (kept?.reason ?? null),
+      left_for_owner: input.left_for_owner ?? null,
+      by: who.actor,
+    };
+  }
+
+  /** The registered test device a check's place names, if any. */
+  private testDeviceAt(place: string) {
+    return this.repos.testDevices?.list().find((d) => placeKey(d.name) === placeKey(place));
+  }
+
+  /**
+   * A check with steps a run can do (task VM-3124) stays on its task: the test run that verifies it does them first.
+   * A registered test device the project may use now becomes a requirement, so that run gets it.
+   */
+  private keepForTestRun(task: Task, plan: TaskOwnerCheck, who: TaskActor): Task {
+    if (who.kind === 'run' && who.mode === 'test') {
+      throw HttpError.badRequest(
+        'you are the test run: do the run_steps now, then file only the owner_steps; what you cannot do needs ' +
+          'run_cannot (--run-cannot "<why>")',
+        { field: 'run_steps' },
+      );
+    }
+    if (who.kind === 'run' && this.opts.requireTestVerification?.(task.project_id) === false) {
+      throw HttpError.badRequest(
+        'this project has no test runs (require_test_verification: false): do the run_steps yourself, or say why no ' +
+          'run can with run_cannot',
+        { field: 'run_steps' },
+      );
+    }
+    const device = plan.place ? this.testDeviceAt(plan.place) : undefined;
+    const usable =
+      device?.online && (device.all_projects || device.allowed_projects.includes(task.project_id)) ? device : null;
+    const devices = task.requirements?.devices ?? [];
+    const named = devices.some((d) => d.trim().toLowerCase() === usable?.name.trim().toLowerCase());
+    const updated = this.atomic(() => {
+      const next = this.repos.tasks.update(task.id, {
+        owner_check: plan,
+        ...(usable && !named ? { requirements: { ...task.requirements, devices: [...devices, usable.name] } } : {}),
+      });
+      if (who.kind === 'run') this.claimForRun(who.runId, task.id);
+      return next ?? task;
+    });
+    const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+    this.publish(
+      'task.updated',
+      updated,
+      who,
+      `${task.key}: owner check split (${count(plan.run_steps.length, 'step')} for its test run, ` +
+        `${plan.owner_steps.length} for the owner)`,
+      { action: 'split_owner_check', from: task.status, to: updated.status },
+    );
+    return updated;
+  }
+
+  /**
+   * The owner's part of a split check once its test run did the rest (task VM-3124): the card, and the task waits on
+   * it. Null when nothing is left for the owner.
+   */
+  private ownerPart(task: Task, who: TaskActor, created: InboxItem[], note?: string): Task | null {
+    const plan = task.owner_check;
+    if (!plan?.owner_steps.length) return null;
+    const verified = [note?.trim(), plan.verified].filter(Boolean).join('\n\n');
+    const card = this.ownerCard(task, { ...plan, run_steps: [], verified, by: who.actor }, who, null);
+    created.push(card);
+    return this.repos.tasks.update(task.id, { status: 'waiting', waiting_on: card.id, owner_check: null }) ?? task;
+  }
+
+  /** The `owner_task` item of a check: a split one, or the owner's own free text. */
+  private ownerCard(
+    task: Task,
+    check: TaskOwnerCheck | WaitOwnerBody,
+    who: TaskActor,
+    cannot: string | null,
+  ): InboxItem {
+    const plan = 'by' in check ? check : null;
+    const mine = plan?.owner_steps ?? [];
+    const steps = plan
+      ? [
+          ...plan.run_steps,
+          ...mine.map((s) => `${s.do}\n   Look for: ${s.look_for}\n   Time: ${aboutMinutes(s.minutes)}`),
+        ]
+          .map((s, i) => `${i + 1}. ${s}`)
+          .join('\n')
+      : ((check as WaitOwnerBody).steps ?? '').trim();
+    const context = [
+      `## Steps for the owner\n${steps}`,
+      cannot ? `## Why a run could not do it\n${cannot}` : '',
+      ownerCheckEvidence(check),
+      check.verified?.trim() ? `## Already verified by ${plan?.by ?? who.actor}\n${check.verified.trim()}` : '',
+      this.droppedCriteria(task),
+      `Answer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, TEXT_MAX);
+    const title = `Owner check needed: ${task.key} ${task.title}`.slice(0, 200);
+    const place = plan?.place ?? null;
+    const device = place ? this.testDeviceAt(place) : undefined;
+    const created = this.repos.inbox.create({
+      project_id: task.project_id,
+      type: 'owner_task',
+      title,
+      context,
+      options: [
+        { key: 'done', label: 'Done — it works' },
+        { key: 'failed', label: 'Failed' },
+      ],
+      task_ids: [task.id],
+      ...(who.kind === 'run' ? { run_id: who.runId } : {}),
+      ...(plan
+        ? {
+            owner_check: {
+              place,
+              session: device ? `device:${device.id}` : place && `${task.project_id}:${placeKey(place)}`,
+              minutes: mine.length ? mine.reduce((sum, s) => sum + s.minutes, 0) : null,
+              cannot,
+            },
+          }
+        : {}),
+      created_by: who.actor,
+    });
+    // Task VM-1761: a run's check without a step that needs a person goes to the project controller
+    // (`inbox.owner_checks: controller_first`); marked before the event, so it pushes nothing to the owner.
+    const route = who.kind === 'run' ? this.variantConfig(task.project_id)?.inbox.owner_checks : undefined;
+    const routed = !route
+      ? null
+      : mine.length && route === 'controller_first'
+        ? { who: 'owner' as const, reason: `${mine.length} step${mine.length === 1 ? ' needs' : 's need'} a person` }
+        : routeOwnerCheck(route, { title, context });
+    if (!routed) return created;
+    const at = new Date(this.now()).toISOString();
+    const toController = routed.who === 'controller';
+    const text = toController ? routedNote(routed.reason) : `Kept for the owner: ${routed.reason}.`;
+    return (
+      this.repos.inbox.update(created.id, {
+        ...(toController ? { handled_by: projectController(task.project_id), handled_at: at } : {}),
+        thread: [{ by: 'system', text, at }],
+      }) ?? created
+    );
   }
 
   /**
@@ -3854,7 +4036,7 @@ export function descriptionExcerpt(text: string, max = 240): string {
  * nothing could), and what is left for the owner. The inbox card reads it back (`ownerCheckParts` in the web app).
  */
 export function ownerCheckEvidence(
-  input: Pick<WaitOwnerBody, 'verified_in' | 'evidence' | 'reason' | 'left_for_owner'>,
+  input: Pick<WaitOwnerBody | TaskOwnerCheck, 'verified_in' | 'evidence' | 'reason' | 'left_for_owner'>,
 ) {
   const line = (t: string) => t.trim().replace(/\s+/g, ' ');
   return [
@@ -3863,6 +4045,6 @@ export function ownerCheckEvidence(
     input.verified_in === 'none'
       ? `- Why not: ${line(input.reason ?? '')}`
       : `- Reference: ${line(input.evidence ?? '')}`,
-    `- Left for the owner: ${line(input.left_for_owner)}`,
+    ...(input.left_for_owner ? [`- Left for the owner: ${line(input.left_for_owner)}`] : []),
   ].join('\n');
 }

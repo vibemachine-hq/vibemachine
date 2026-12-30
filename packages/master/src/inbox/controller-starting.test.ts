@@ -56,7 +56,8 @@ function ownerCheck(n: number): string {
   const task = tasks.create(w.shop.id, { title: `check ${n}` } as never, { kind: 'owner', actor: 'owner' });
   w.mdb.repos.tasks.update(task.id, { status: 'review' } as never);
   const body: WaitOwnerBody = {
-    steps: `Read the CI logs of build ${n} and say why it failed.`,
+    run_steps: [`Read the CI logs of build ${n} and say why it failed.`],
+    run_cannot: 'no token for the CI',
     verified_in: 'docker',
     evidence: 'run log',
     left_for_owner: 'reading the CI logs',

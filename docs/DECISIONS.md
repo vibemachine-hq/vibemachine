@@ -7596,3 +7596,10 @@ for these repos only, held by the node; the built-in server's own credential wou
 
 GitHub does not list a fine-grained token's permissions, so the test sends requests without their required fields:
 403 = permission missing, 422 = present, nothing created. Checked against the docs and scripted answers, not yet live.
+- **2026-12-30 — Owner checks are split into a run's part and a person's part (task VM-3124, owner request).** The run
+  that files the check names both parts (`run_steps`, `owner_steps`); free text from runs is refused, because a word
+  list cannot tell who can do a step. The run's part goes first and stays on the task in review, so the existing test
+  run, device reservation and reject paths carry it, and a failure there never reaches the owner. Git commands and
+  builds are refused in the owner's part, and the card's build section lost its git commands (it had them since
+  VM-276). A session is a registered test device across projects, else a place name within one project: the same words
+  in two projects may mean two places. `inbox.owner_checks: owner|off` keeps every step with the owner.
