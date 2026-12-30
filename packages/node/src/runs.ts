@@ -14,6 +14,7 @@ import {
   type CloneWatchLimits,
 } from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
+import { ProjectFilesNoSpace, type MasterGet, type ProjectFilesCache } from './project-files.js';
 import { checkNodeMounts, skippedMountsText, type NodeMountCheckOptions } from './node-mounts.js';
 import { prepareStdinDir } from './stdin-relay.js';
 import type { SheddableRun } from './shedding.js';
@@ -34,6 +35,7 @@ import type {
   NodeAttachment,
   NodeMcpInstallSpec,
   NodeRunExitMessage,
+  NodeProjectFilesCopy,
   NodeRunSalvagedMessage,
   NodeRunStartMessage,
   NodeRunStatusMessage,
@@ -55,6 +57,9 @@ import type {
 } from '@vibem/shared';
 import {
   PLACEMENT_REFUSED_PREFIX,
+  PROJECT_FILES_ENV,
+  PROJECT_FILES_PATH,
+  projectFilesSize,
   salvageBranch,
   managedLabels,
   planRunNetwork,
@@ -217,6 +222,9 @@ export interface RunChannel {
   requestSecrets(runId: string, opts?: { adopt?: boolean }): Promise<Record<string, string>>;
   /** A large attachment's content from the master (protocol 49, task VM-2106); absent on older agents. */
   fetchAttachment?(runId: string, artifactId: string): AsyncIterable<Uint8Array>;
+  /** A `GET` below the master's API with the node token (project files, VM-3075). */
+  masterGet?: MasterGet;
+  reportProjectFiles?(copies: NodeProjectFilesCopy[], full: boolean): void;
   runEvent(runId: string, line: string, events: readonly AgentEvent[]): Promise<void>;
   closeRun(runId: string): Promise<void>;
   /** Lifecycle reports; `run.step` (task VM-54) goes only to masters on protocol ≥ 24 (the agent checks). */
@@ -237,6 +245,8 @@ export interface RunToolSet {
 }
 
 export interface RunExecutorOptions {
+  /** The node's copies of project files (VM-3075): brought up to date before a run starts, mounted read-only. */
+  projectFiles?: Pick<ProjectFilesCache, 'ensure' | 'release'>;
   runtime: Runtime;
   /** Peak memory per run (task VM-441), recorded by the heartbeat's run stats; reported in `run.exit`. */
   runPeaks?: RunPeaks;
@@ -885,6 +895,11 @@ export class RunExecutor {
   /** Binds the node channel (the agent is built after its options). */
   attach(channel: RunChannel): void {
     this.channel = channel;
+  }
+
+  /** The attached node channel. */
+  get link(): RunChannel | undefined {
+    return this.channel;
   }
 
   /**
@@ -3842,6 +3857,8 @@ export class RunExecutor {
     /** Pids the run image's entrypoint reported (VM-758), summed over the session's containers (steer resumes). */
     let endedPids: RuntimeExit['pids'] | undefined;
     let nodeMounts: RuntimeMount[] = [];
+    /** The project's files (VM-3075), read-only. */
+    let fileMounts: RuntimeMount[] = [];
     /** The session (container, unit) and, for a run this process started, what a steer continuation needs. */
     let handle: RuntimeHandle;
     let launched:
@@ -3919,6 +3936,29 @@ export class RunExecutor {
         done('ok', {
           detail: Object.keys(secrets).length ? `names: ${Object.keys(secrets).sort().join(', ')}` : 'none',
         });
+        // The project's files next: a node they do not fit on refuses the run before anything is cloned.
+        if (run.project_files) {
+          begin('files', `${run.project_files.files} files, ${projectFilesSize(run.project_files.bytes)}`);
+          if (!this.opts.projectFiles) throw new Error('this node keeps no project files');
+          const files = await this.opts.projectFiles
+            .ensure(
+              run.project_id,
+              run.project_files,
+              run.id,
+              AbortSignal.any([entry.abort.signal, this.closing.signal]),
+            )
+            .catch((err: Error) => {
+              if (err instanceof ProjectFilesNoSpace) throw new Error(`${PLACEMENT_REFUSED_PREFIX}${err.message}`);
+              throw err;
+            });
+          if (files) fileMounts = [{ source: files.dir, target: PROJECT_FILES_PATH, readonly: true, keepOwner: true }];
+          done('ok', {
+            detail: files
+              ? `${files.files} files, ${projectFilesSize(files.bytes)} at ${PROJECT_FILES_PATH} (` +
+                `${files.fetched ? `${projectFilesSize(files.fetched)} fetched` : 'all on this node already'})`
+              : 'none any more',
+          });
+        }
         credentials = gitCredentials(secrets);
         remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
         ssh = await this.sshProxy(secrets);
@@ -4347,6 +4387,7 @@ export class RunExecutor {
               ...session.env,
               VIBEM_API: this.opts.masterUrl,
               ...this.sessionCaEnv(),
+              ...(fileMounts.length ? { [PROJECT_FILES_ENV]: PROJECT_FILES_PATH } : {}),
             },
             { ...visibleSecrets, ...withMcp?.env },
             { ...plan.env, ...dockerEnv, ...deviceEnv(run.devices), ...skills.env, ...command.env },
@@ -4355,7 +4396,7 @@ export class RunExecutor {
           ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
           ...(command.stdinOpen ? { stdinOpen: true } : {}),
           ...(Object.keys(files).length ? { files } : {}),
-          mounts: [...ws.mounts, ...session.mounts, ...dockerMounts, ...nodeMounts],
+          mounts: [...ws.mounts, ...session.mounts, ...dockerMounts, ...nodeMounts, ...fileMounts],
           // Host devices the master granted the run (task 519); the host runtime has no device passthrough.
           ...(run.devices?.length && !entry.host
             ? { devices: run.devices.map((d) => ({ path: d.path, readonly: d.protect === 'readonly' })) }
@@ -4939,6 +4980,10 @@ export class RunExecutor {
         await entry.dockerProxy?.close().catch(() => undefined);
         this.active.delete(run.id);
       } else {
+        // Its version of the project's files goes unless it is the current one or another run has it.
+        await this.opts.projectFiles
+          ?.release(run.project_id, run.id)
+          .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the project files failed: ${err.message}`));
         // The run's test stack goes with it (task 97): containers, networks, volumes, images and tags it created through
         // the proxy (images labelled vibem.keep=true stay for runtime.run_image_ttl_hours, VM-884).
         if (entry.dockerProxy) {

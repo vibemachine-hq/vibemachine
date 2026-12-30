@@ -397,6 +397,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       // Heartbeats, inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) —
       // shared with the in-process node of a master+node master (task 254).
       ...core.agent,
+      ...(cfg.ca ? { ca: cfg.ca } : {}),
       ...(io.connect ? { connect: io.connect } : cfg.ca ? { connect: pinnedWebSocketFactory(cfg.ca) } : {}),
       watchdog,
       nodeLog,
@@ -463,6 +464,9 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       return [] as string[];
     });
     if (adopted.length) log(`re-adopted ${adopted.length} run(s) of the previous node process: ${adopted.join(', ')}`);
+    void caps.projectFiles
+      .reconcile(caps.runs.activeRuns())
+      .catch((err: Error) => io.err(`cleaning up project files failed: ${err.message}`));
     // Nothing else is live after a (re)start: other leftover run containers are orphans (task 269).
     // `VIBEM_NODE_REAP_ORPHANS=0` keeps them (tests on a host with other VibeMachine runs).
     if (io.env.VIBEM_NODE_REAP_ORPHANS?.trim() !== '0') {

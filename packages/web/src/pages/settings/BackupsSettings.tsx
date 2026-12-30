@@ -38,6 +38,7 @@ export const BACKUP_KEYS = [
   'backups.path',
   'backups.transcripts',
   'backups.registry',
+  'backups.project_files',
   'backups.parts',
 ] as const;
 
@@ -51,6 +52,7 @@ export const PART_LABELS: Record<BackupPartId, string> = {
   transcripts: 'Transcripts',
   registry: 'Registry images',
   node: 'Node settings',
+  project_files: 'Project files',
 };
 
 const PART_HINTS: Partial<Record<BackupPartId, string>> = {
@@ -59,6 +61,7 @@ const PART_HINTS: Partial<Record<BackupPartId, string>> = {
   tls: 'the CA your nodes pin',
   registry: 'large; images can be rebuilt',
   node: "the in-process node's identity, accounts and settings",
+  project_files: 'large files of the projects; can take as much space again as on the master',
 };
 
 const CODE = 'rounded-sm bg-s2 px-1 font-mono text-[0.92em]';

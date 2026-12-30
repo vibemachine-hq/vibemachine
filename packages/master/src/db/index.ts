@@ -37,6 +37,7 @@ import { dbSampleRepository } from './repositories/db-samples.js';
 import { QueryTiming } from './timing.js';
 import { masterUpdateRepository } from './repositories/master-updates.js';
 import { runbookRepository } from './repositories/runbooks.js';
+import { projectFileRepository } from './repositories/project-files.js';
 import { projectRepository } from './repositories/projects.js';
 import { promptRepository } from './repositories/prompts.js';
 import { ownerRepository, sessionRepository } from './repositories/auth.js';
@@ -182,6 +183,7 @@ export function createRepositories(base: RepoContext) {
     cycleStats: cycleStatsRepository(ctx),
     artifacts: artifactRepository(ctx),
     runbooks: runbookRepository(ctx),
+    projectFiles: projectFileRepository(ctx),
   };
 }
 

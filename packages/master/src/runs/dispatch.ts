@@ -37,6 +37,10 @@ import {
   TEST_RUN_MAX_TASKS,
   FINISHED_ON_REQUEST_REASON,
   pinsOfKind,
+  PROJECT_FILES_ENV,
+  PROJECT_FILES_PATH,
+  projectFilesSize,
+  type RunProjectFiles,
 } from '@vibem/shared';
 import type {
   GitProvider,
@@ -181,6 +185,11 @@ export interface NodeRunDispatcherOptions {
    * under `attachments/task-<KEY>/` and named in the prompt; images also go to the CLI as image input.
    */
   taskFiles?: (task: Task) => Promise<TaskFiles>;
+  /** The project's files (SPEC §17.46): what the node must have, and the names at the top for the prompt. */
+  projectFiles?: {
+    forRun(projectId: string): RunProjectFiles | null;
+    top(projectId: string, limit: number): { name: string; dir: boolean; size: number }[];
+  };
   log?: (msg: string, data?: Record<string, unknown>) => void;
   /** The master's own run image (`VIBEM_RUN_IMAGE`, task VM-298): `run.start.master_image` of Docker runs. */
   masterRunImage?: string;
@@ -355,6 +364,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     // Its test devices (VM-3120): the address and what the owner says must not be touched.
     const deviceNote = this.opts.devices?.testDeviceNote?.(this.deviceLabels(run));
     if (deviceNote) payload.prompt = `${payload.prompt.trimEnd()}\n\n${deviceNote}\n`;
+    // The project's files (VM-3075) are at a fixed path in every run; the node fetches what it lacks first.
+    const shared = this.opts.projectFiles?.forRun(run.project_id);
+    if (shared) {
+      payload.project_files = shared;
+      const top = this.opts.projectFiles!.top(run.project_id, PROJECT_FILES_NAMED + 1);
+      payload.prompt = `${payload.prompt.trimEnd()}\n\n${projectFilesNote(shared, top)}\n`;
+    }
     // An interactive session's first user message follows the assembled context (task 360).
     if (opts.message) payload.prompt = `${payload.prompt.trimEnd()}\n\n${opts.message}\n`;
     // Its attachments (task 537) are saved into the workspace by the node; images go to the CLI as image input.
@@ -589,6 +605,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.attachDevices(run, payload);
     this.nodeCeilings(run, payload);
     this.nodeMounts(run, payload);
+    const files = this.opts.projectFiles?.forRun(run.project_id);
+    if (files) payload.project_files = files;
     await this.startOnNode(run, run.node_id, payload);
   }
 
@@ -2355,6 +2373,24 @@ export function taskFileAttachments(key: string, files: readonly TaskFile[]): No
     ...(f.data !== undefined ? { data: f.data } : { size: f.size }),
     artifact_id: f.artifact_id,
   }));
+}
+
+/** Names of project files the prompt lists. */
+const PROJECT_FILES_NAMED = 20;
+
+/** What the prompt says about the project's files (VM-3075). */
+export function projectFilesNote(
+  files: RunProjectFiles,
+  top: readonly { name: string; dir: boolean; size: number }[],
+): string {
+  const shown = top.slice(0, PROJECT_FILES_NAMED);
+  return [
+    '## Project files',
+    `Large files of this project are at ${PROJECT_FILES_PATH} (env ${PROJECT_FILES_ENV}), read-only and not in git ` +
+      `(${files.files} files, ${projectFilesSize(files.bytes)}); copy what you must change. At the top:`,
+    ...shown.map((e) => `- ${e.name}${e.dir ? '/' : ''} (${projectFilesSize(e.size)})`),
+    ...(top.length > shown.length ? ['- …'] : []),
+  ].join('\n');
 }
 
 /** What the prompt says about the task's files (task VM-150). */

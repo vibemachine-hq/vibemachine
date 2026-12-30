@@ -196,6 +196,9 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
           return [] as string[];
         })
       : Promise.resolve([] as string[]);
+  void adopting
+    .then(() => caps.projectFiles.reconcile(caps.runs.activeRuns()))
+    .catch((err: Error) => opts.log?.(`local node: cleaning up project files failed: ${err.message}`));
   if (opts.reapOrphans === true) {
     void adopting.then(() =>
       caps.runs.reapOrphans().catch((err: Error) => opts.log?.(`local node: orphan reaping failed: ${err.message}`)),

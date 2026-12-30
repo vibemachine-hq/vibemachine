@@ -218,6 +218,11 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     create: all('Attach artifacts'),
     delete: ctl('Delete artifacts'),
   },
+  // VM-3075: runs read the files at /vibem/files; publishing from a run is the owner's choice per run type.
+  project_files: {
+    read: all("List the project's files", { read: true }),
+    write: ctl("Add and remove the project's files"),
+  },
   git: {
     clone: all('Clone the project repos', { read: true }),
     fetch: all('Fetch and pull, also branches pushed later', { read: true }),

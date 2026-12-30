@@ -89,7 +89,7 @@ describe('Free disk space dialog (VM-2822)', () => {
     expect(stillUsed(usage, out)).toEqual([
       { label: 'Images in use, or the newest of their kind', mb: 6 * GB },
       { label: 'Workspaces of projects that are not archived', mb: 4 * GB },
-      { label: 'Caches of active projects and shared caches', mb: 3 * GB },
+      { label: 'Caches and files of active projects, shared caches', mb: 3 * GB },
       { label: 'Files in containers', mb: GB },
     ]);
   });

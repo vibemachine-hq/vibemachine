@@ -15,6 +15,7 @@ import {
   normalMountPath,
   nodeScopeMatches,
   pathWithin,
+  PROJECT_FILES_PROTOCOL,
   type Node,
   type NodeEnvVar,
   type NodeMount,
@@ -144,6 +145,15 @@ export function runNodeMounts(
       ...(env.length ? { node_env: env.map((e) => e.name) } : {}),
     },
   };
+}
+
+/** Placement (VM-3075): a node too old to bring the project's files gets no run of a project that has some. */
+export function projectFilesRefusal(hasFiles: boolean, protocol: number | null): string | null {
+  if (!hasFiles || protocol === null || protocol >= PROJECT_FILES_PROTOCOL) return null;
+  return (
+    `the project has files, which this node's version cannot fetch ` +
+    `(protocol ${protocol} < ${PROJECT_FILES_PROTOCOL}); update the node`
+  );
 }
 
 /** Forbidden-tree check for stored mounts too (a master data dir configured later): kept as a helper. */

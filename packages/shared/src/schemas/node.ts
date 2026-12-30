@@ -444,6 +444,8 @@ export const NodeHeartbeat = named(
         images_mb: z.number(),
         caches_mb: z.number(),
         workspaces_mb: z.number(),
+        /** Copies of project files (VM-3075); absent from older nodes. */
+        project_files_mb: z.number().optional(),
         /** The node's Nix store (packages, task 297); absent from older nodes. */
         nix_mb: z.number().optional(),
         /** All of Docker on the machine, also what is not VibeMachine's (VM-3077); absent from older nodes. */
