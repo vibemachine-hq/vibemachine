@@ -57,7 +57,7 @@ import type { TaskActor, TaskService } from '../tasks/service.js';
 import { fileCiFailure, noteTask, openCiTask, type CiFailure } from './ci-failures.js';
 import { closeIntakeCards, dropLinks, foreignLinks, INTAKE_ACTOR, intakeCards, ISSUE_INTAKE_KEY } from './links.js';
 import { GitProviderError } from './provider.js';
-import type { ProjectGit } from './providers.js';
+import { repoGit, type ProjectGit } from './providers.js';
 import { remotePath } from './remote-path.js';
 
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
@@ -91,7 +91,7 @@ type IntakeSettings = Config['integrations']['issue_intake'];
 
 export interface ProviderSyncOptions {
   repos: Pick<Repositories, 'repos' | 'gitLinks' | 'tasks' | 'config' | 'projects' | 'inbox'>;
-  gitFor: Pick<ProjectGit, 'forProject'>;
+  gitFor: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   tasks: Pick<TaskService, 'act' | 'handoff' | 'create' | 'addNote' | 'update' | 'rejoinPullRequest'>;
   /**
    * The inbox for the intake's confirm cards (task VM-1227; resolved lazily: the inbox service starts later). Without
@@ -282,27 +282,33 @@ export class ProviderSync {
       return scope ? { src: tracker, scope } : null;
     }
     const remote = remoteName(repo);
-    return remote ? { src: this.opts.gitFor.forProject(repo.project_id), scope: remote } : null;
+    return remote ? { src: repoGit(this.opts.gitFor, repo), scope: remote } : null;
   }
 
   private async pass(projectId: string): Promise<ProviderSyncReport> {
     const report = emptyReport();
-    const git = this.opts.gitFor.forProject(projectId);
     const { tracker, error } = await this.trackerOf(projectId);
     if (error) report.errors.push(`issues: the project's issue tracker cannot be used: ${error}`);
-    if (git.branchChecks) {
-      for (const repo of this.opts.repos.repos.list(projectId)) {
-        const remote = remoteName(repo);
-        if (repo.provider_access && remote)
-          await this.guard(report, repo, 'CI checks', () => this.syncChecks(git, repo, remote, report));
-      }
+    for (const repo of this.opts.repos.repos.list(projectId)) {
+      const git = repoGit(this.opts.gitFor, repo);
+      const remote = remoteName(repo);
+      if (git.branchChecks && repo.provider_access && remote)
+        await this.guard(report, repo, 'CI checks', () => this.syncChecks(git, repo, remote, report));
     }
-    const pulls = git.capabilities.pullRequests;
-    if (!pulls && !tracker) return report;
-    const author = issueAuthorLookup(tracker ?? git);
-    // Review comments are trusted only from the repo's owner and collaborators (VM-1305).
-    const gitAuthor = tracker ? issueAuthorLookup(git) : author;
+    // One lookup per host and pass (each remembers whom it asked about).
+    const lookups = new Map<unknown, IntakeAuthor>();
+    const authorOf = (src: Parameters<typeof issueAuthorLookup>[0]) => {
+      const known = lookups.get(src) ?? issueAuthorLookup(src);
+      lookups.set(src, known);
+      return known;
+    };
     for (const repo of this.candidates(projectId, !!tracker)) {
+      const git = repoGit(this.opts.gitFor, repo);
+      const pulls = git.capabilities.pullRequests;
+      if (!pulls && !tracker) continue;
+      const author = authorOf(tracker ?? git);
+      // Review comments are trusted only from the repo's owner and collaborators (VM-1305).
+      const gitAuthor = authorOf(git);
       const remote = remoteName(repo);
       if (remote && !(await this.dropForeign(git, repo, remote, !tracker && !error, report))) continue;
       if (pulls && remote) {

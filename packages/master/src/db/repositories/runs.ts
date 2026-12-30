@@ -251,6 +251,26 @@ export function runRepository({ db, newId, now }: RepoContext) {
         .all();
     },
 
+    /** The image of the project's newest Docker work run (dev, test, merge) that started, on any node (VM-3107). */
+    lastWorkImage(projectId: string): string | null {
+      const image = sql<string | null>`json_extract(${runs.stamps}, '$.image')`;
+      const row = db
+        .select({ image })
+        .from(runs)
+        .where(
+          and(
+            eq(runs.project_id, projectId),
+            inArray(runs.mode, ['dev', 'test', 'merge']),
+            eq(runs.runtime, 'docker'),
+            sql`${image} is not null`,
+          ),
+        )
+        .orderBy(desc(runs.created_at), desc(runs.id))
+        .limit(1)
+        .get();
+      return row?.image ?? null;
+    },
+
     /**
      * The newest context window reported for an account and model (task VM-78): the window a new session of it
      * starts with before its provider reports one.

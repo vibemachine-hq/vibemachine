@@ -189,6 +189,8 @@ export const repos = sqliteTable(
     name: text('name').notNull(),
     role: text('role').$type<RepoRole>().notNull(),
     remote: text('remote').notNull().default(''),
+    /** Name of the git provider hosting this repo when it is not the project's (VM-3117); null = the project's. */
+    host: text('host'),
     path: text('path').notNull(),
     default_branch: text('default_branch').notNull(),
     readonly: bool('readonly').notNull().default(false),

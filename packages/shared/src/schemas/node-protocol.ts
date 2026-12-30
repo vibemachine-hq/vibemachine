@@ -1086,7 +1086,17 @@ export const NodeMcpCheckMessage = z.object({
      * The project of a project-only stdio server (VM-3083): it is checked in that project's run image. The result's
      * `project_image` says whether the node had it; older nodes ignore this field and report no `project_image`.
      */
-    project: z.object({ id: Ulid, slug: z.string().min(1).max(200) }).optional(),
+    project: z
+      .object({
+        id: Ulid,
+        slug: z.string().min(1).max(200),
+        /**
+         * The project's latest work run, on any node, used an image of the project's own (VM-3107): a session here that
+         * ran on the plain image (an older checkout) does not make that the project's image. Older nodes ignore it.
+         */
+        own_image: z.literal(true).optional(),
+      })
+      .optional(),
   }),
 });
 export type NodeMcpCheckMessage = z.infer<typeof NodeMcpCheckMessage>;

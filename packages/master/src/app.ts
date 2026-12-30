@@ -319,7 +319,7 @@ import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
 import { NODE_RETURN_MS, NodeScripts } from './pipelines/node-scripts.js';
 import { registerSkillRoutes } from './api/skills.js';
 import { SkillService } from './skills/service.js';
-import { fixedProjectGit, GitProviderService, type ProjectGit } from './git/providers.js';
+import { fixedProjectGit, GitProviderService, repoGit, type ProjectGit } from './git/providers.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, LiveLogins, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase, Repositories } from './db/index.js';
@@ -1507,7 +1507,7 @@ export async function buildApp({
       gitReadProxy,
       projectReadProxyUpstream(
         db.repos,
-        (id) => projectGit.forProject(id),
+        (repo) => repoGit(projectGit, repo),
         secretVault,
         // SSH remotes over the master's SSH bridge (VM-960): the deploy key and pinned host keys stay here.
         secretVault
@@ -2607,7 +2607,9 @@ export async function buildApp({
                     // through the proxy too, which reads the credential per request.
                     let viaProxy: string[];
                     try {
-                      viaProxy = nodeProxyRepos(db.repos.repos.list(project.id), projectGit.forProject(project.id));
+                      viaProxy = db.repos.repos
+                        .list(project.id)
+                        .flatMap((r) => nodeProxyRepos([r], repoGit(projectGit, r)));
                     } catch {
                       viaProxy = [];
                     }
@@ -4432,7 +4434,7 @@ export async function buildApp({
       // Provider access only where the provider hosts the remote (VM-1369, rows bound before VM-1364).
       void repairProviderAccess({
         db,
-        gitFor: (id) => projectGit.forProject(id),
+        gitFor: (repo) => repoGit(projectGit, repo),
         ...(bus ? { events: bus } : {}),
         log: (msg) => app.log.warn(msg),
       }).then(
@@ -4444,11 +4446,12 @@ export async function buildApp({
       // Per provider: the repos of the projects it hosts (task 411).
       const byProvider = new Map<GitProvider, Repo[]>();
       for (const p of db.repos.projects.list().filter((p) => p.status !== 'archived')) {
-        const provider = projectGit.forProject(p.id);
-        if (!provider.capabilities.branchProtection) continue;
-        // Only repos the project may reach on the provider (task 414).
-        const rows = db.repos.repos.list(p.id).filter((r) => r.provider_access);
-        byProvider.set(provider, [...(byProvider.get(provider) ?? []), ...rows]);
+        // Only repos the project may reach on their provider (task 414).
+        for (const row of db.repos.repos.list(p.id).filter((r) => r.provider_access)) {
+          const provider = repoGit(projectGit, row);
+          if (!provider.capabilities.branchProtection) continue;
+          byProvider.set(provider, [...(byProvider.get(provider) ?? []), row]);
+        }
       }
       for (const [provider, rows] of byProvider) {
         void reconcileBranchProtection(provider, rows, (msg) => app.log.warn(msg)).then(
@@ -4649,7 +4652,7 @@ export async function buildApp({
         const accessCredential = async (repo: Repo) => {
           const cred = await repoCredential(repo, {
             reveal: (name) => (secretVault?.get(name) ? secretVault.reveal(name) : null),
-            provider: () => projectGit.forProject(repo.project_id).gitCredential?.(),
+            provider: () => repoGit(projectGit, repo).gitCredential?.(),
           });
           return cred ?? { username: '', password: '' };
         };
@@ -4699,7 +4702,7 @@ export async function buildApp({
               branchAccess: async (repo: Repo, branch: string) => {
                 const name = repo.provider_access ? remoteName(repo) : null;
                 if (!name) return null;
-                const git = projectGit.forProject(repo.project_id);
+                const git = repoGit(projectGit, repo);
                 if (!git.branchPushAccess) return null;
                 return { provider: git.name, access: await git.branchPushAccess(name, branch) };
               },

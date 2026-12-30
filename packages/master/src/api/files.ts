@@ -17,7 +17,8 @@ import {
   type Project,
 } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import type { GitProvider, Repo } from '@vibem/shared';
+import type { Repo } from '@vibem/shared';
+import { repoGit, type ProjectGit } from '../git/providers.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { gitLsRemote, type LsRemote, type RemoteHeads } from '../git/poll.js';
@@ -38,7 +39,7 @@ export interface RemoteHeadDeps {
    * The provider of the repo's project (task 411): its own git identity (built-in git, Gitea) reads repos with provider
    * access and no credential of their own.
    */
-  gitFor?: { forProject(projectId: string): Pick<GitProvider, 'gitCredential'> };
+  gitFor?: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   vault?: { get(name: string): unknown; reveal(name: string): string };
   now?: () => number;
 }
@@ -72,7 +73,7 @@ export class RemoteHeadCache {
     const { vault } = this.deps;
     const credential = await repoCredential(repo, {
       reveal: (name) => (vault?.get(name) ? vault.reveal(name) : null),
-      provider: () => this.deps.gitFor?.forProject(repo.project_id).gitCredential?.(),
+      provider: () => this.deps.gitFor && repoGit(this.deps.gitFor, repo).gitCredential?.(),
     });
     return (this.deps.lsRemote ?? gitLsRemote)(repo.remote, credential ?? { username: '', password: '' });
   }

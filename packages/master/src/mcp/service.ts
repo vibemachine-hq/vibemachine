@@ -40,6 +40,7 @@ import {
   mcpServesProvider,
   mcpTools,
   parseToolFilter,
+  PROJECT_IMAGE_PREFIX,
   RUN_MODES,
   toolsContextCost,
   allMcpTools,
@@ -102,7 +103,7 @@ const CHECK_FIELDS = ['transport', 'command', 'args', 'url', 'env', 'headers', '
 export interface McpServiceDeps {
   repos: Pick<Repositories, 'mcpCatalog' | 'mcpChecks' | 'config' | 'projects' | 'nodes'> &
     Partial<Pick<Repositories, 'inbox'>> &
-    Partial<Pick<Repositories, 'inbox' | 'events' | 'secrets'>>;
+    Partial<Pick<Repositories, 'inbox' | 'events' | 'secrets' | 'runs'>>;
   /** Send secrets for checks over plain ws:// too (`VIBEM_NODE_SECRETS_INSECURE`, task 214). */
   allowInsecureSecrets?: boolean;
   now?: () => number;
@@ -858,7 +859,18 @@ export class McpService {
         // Installed servers are checked against their installed version on the node (task 257).
         ...(nodeInstallable(entry) ? { install: entry.install } : {}),
         // A project-only server may exist only in its project's run image (VM-3083).
-        ...(project ? { project: { id: project.id, slug: project.slug } } : {}),
+        ...(project
+          ? {
+              project: {
+                id: project.id,
+                slug: project.slug,
+                // A node that only saw the project on the plain image cannot tell that it has its own (VM-3107).
+                ...(this.repos.runs?.lastWorkImage(project.id)?.startsWith(PROJECT_IMAGE_PREFIX)
+                  ? { own_image: true as const }
+                  : {}),
+              },
+            }
+          : {}),
       },
       skipped,
     };

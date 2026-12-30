@@ -103,6 +103,15 @@ export {
   FILES_SEARCH_MAX,
   FILES_TREE_MAX,
 } from './schemas/files.js';
+export {
+  PROJECT_FILES_ENV,
+  PROJECT_FILES_PATH,
+  PROJECT_FILES_PROTOCOL,
+  projectFilePathProblem,
+  projectFilesCanonical,
+  projectFilesSize,
+  projectLinkProblem,
+} from './schemas/project-files-rules.js';
 export { ATTACHMENTS_DIR } from './schemas/attachment-limits.js';
 export { ATTACHMENT_PATH } from './schemas/attachment.js';
 export { TERMINAL_SCROLLBACK_BYTES } from './schemas/terminal.js';

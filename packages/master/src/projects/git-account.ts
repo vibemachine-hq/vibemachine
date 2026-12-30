@@ -13,7 +13,7 @@ import type { ProjectGit } from '../git/providers.js';
 
 export interface GitAccountServiceDeps {
   repos: Pick<Repositories, 'runs'>;
-  gitFor: Pick<ProjectGit, 'forProject'>;
+  gitFor: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   /** Name of the default provider (a project without `git_provider` uses it); absent = unknown. */
   defaultProvider?: () => string | null;
   /**

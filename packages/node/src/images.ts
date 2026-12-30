@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import type { RegistryAccess } from '@vibem/shared';
+import { PROJECT_IMAGE_PREFIX, type RegistryAccess } from '@vibem/shared';
 import { managedLabels } from '@vibem/shared/node';
 
 /** Image labels set on project images (ownership + cache key). */
@@ -122,7 +122,7 @@ export class ImageBuildError extends Error {
 }
 
 /** `vibem-project-<slug>` — image names start with `vibem-` like every other VibeMachine Docker object. */
-export const projectImageName = (slug: string) => `vibem-project-${slug.toLowerCase()}`;
+export const projectImageName = (slug: string) => `${PROJECT_IMAGE_PREFIX}${slug.toLowerCase()}`;
 
 /** A build (or registry pull) that every run waiting for the image shares; no single run owns it (VM-2495). */
 interface SharedJob {
@@ -149,10 +149,15 @@ export class ProjectImages {
 
   /**
    * The run image the project's last run on this node used, without a checkout or a build (MCP checks, VM-3083):
-   * null = the base image, undefined = not known here (no run yet, or the image is gone).
+   * null = the base image, undefined = not known here (no run yet, or the image is gone). With `own_image` the project
+   * is known to have an image of its own: a session here on the base (an older checkout) says nothing (VM-3107).
    */
-  async current(project: { id: string; slug: string }): Promise<string | null | undefined> {
-    if (this.onBase.has(project.id)) return null;
+  async current(project: {
+    id: string;
+    slug: string;
+    own_image?: true | undefined;
+  }): Promise<string | null | undefined> {
+    if (!project.own_image && this.onBase.has(project.id)) return null;
     const latest = `${projectImageName(project.slug)}:latest`;
     const info = await this.docker.inspect(latest);
     // An image of an earlier project with the same slug is not this one's.
