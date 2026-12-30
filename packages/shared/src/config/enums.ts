@@ -18,7 +18,7 @@ export type RegistryKind = (typeof REGISTRY_KINDS)[number];
 /**
  * Parts a backup may hold (VM-1530): the database (with the doctor's state), the vault key (`master.key`, only when it
  * lives in the data dir), the internal TLS CA, built-in git repos, artifacts, run transcripts, the built-in container
- * registry's images and the in-process node's identity and settings.
+ * registry's images, the in-process node's identity and settings, and the projects' files (VM-3075).
  */
 export const BACKUP_PARTS = [
   'database',
@@ -29,4 +29,6 @@ export const BACKUP_PARTS = [
   'transcripts',
   'registry',
   'node',
+  /** Large files of projects (SPEC §17.46). */
+  'project_files',
 ] as const;

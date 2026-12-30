@@ -7557,6 +7557,17 @@ decide this alone: it does not see the other nodes' runs.
   front would hold projects for nothing. A run caught by an outage ends `stopped` rather than waiting `queued`: its task
   is free, and `stopped` already costs no attempt, stall or setup hold. The owner can start anyway with `force`.
 
+### 2026-12-30 — A card for an agent decision needs a kind of risk; the digest lists them all (agent decision, VM-3122)
+
+101 assumption "cards" of one week, all expired, were not cards: a decision without a card is stored as `expired` with
+OK by `auto`, the state of a card nobody answered. Lists now call it `recorded`. The stored state stays, because Change
+and the Archive work on it. `--risky` took any choice, so it now names what is at stake (data loss, publishing, money,
+security, the owner's devices) and the CLI refuses anything else. The API still takes a bare `risky: true` from older
+run images: one card too many is better than a lost security guess. The digest cut each project at 8 decisions while a
+busy day had 51; it now lists up to 100 in one last section, each with a Change link.
+
+## 2026-12-30 — Test devices on the network are held by one run (VM-3120)
+
 ### 2026-12-30 — One registry of test devices, whatever connects them (VM-3120)
 
 Owner request: one registry for every kind of test device, with one reservation. Agent decisions:

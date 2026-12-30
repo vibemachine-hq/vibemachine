@@ -77,6 +77,8 @@ import {
   NodeResourceSettings,
   NodeToMasterMessage,
   DOCKER_LEFTOVERS_PROTOCOL,
+  PROJECT_FILES_PROTOCOL,
+  type NodeProjectFilesCopiesMessage,
   PROTOCOL_VERSION,
   LEGACY_MAX_RUN_MINUTES,
   NO_TIME_LIMIT_PROTOCOL,
@@ -1096,6 +1098,27 @@ export class NodeService {
       });
     }
     return result;
+  }
+
+  /** What nodes report about their copies of project files (VM-3075); set by the app. */
+  projectFileCopies?: (nodeId: string, msg: NodeProjectFilesCopiesMessage) => void;
+
+  /**
+   * Has the node drop what version `rev` of a project's files does not need (null: everything). A node that is away
+   * hears it when it next reports its copies, right after its hello.
+   */
+  async pruneProjectFiles(nodeId: string, projectId: string, rev: string | null): Promise<boolean> {
+    const proto = this.protocolOf(nodeId);
+    if (proto === null || proto < PROJECT_FILES_PROTOCOL) return false;
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      PROJECT_FILES_PROTOCOL,
+      'project files',
+      DISK_GC_TIMEOUT_MS,
+      (request_id) => ({ type: 'project_files.prune', request_id, project_id: projectId, rev }),
+    );
+    if (!res.ok) throw new Error(res.error?.message ?? 'failed');
+    return true;
   }
 
   /** Completion of device logins on nodes (task 281); set by the app to the account registry. */
@@ -2980,6 +3003,10 @@ export class NodeService {
     }
     if (msg.type === 'attachment.fetch') {
       void this.onAttachmentFetch(nodeId, conn, msg.request_id, msg.run_id, msg.artifact_id);
+      return;
+    }
+    if (msg.type === 'project_files.copies') {
+      this.projectFileCopies?.(nodeId, msg);
       return;
     }
     if (msg.type === 'attachment.ack') {

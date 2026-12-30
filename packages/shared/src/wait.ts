@@ -32,6 +32,7 @@ export const RUN_WAIT_STEPS = [
   'dispatch',
   'secrets',
   'workspace',
+  'files',
   'tools',
   'image',
   'container',

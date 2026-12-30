@@ -72,7 +72,10 @@ export function stillUsed(usage: DiskUsage | undefined, result: NodeDiskGcResult
       label: 'Images in use, or the newest of their kind',
       mb: usage.images_mb - gone('dangling_image', 'old_run_image'),
     },
-    { label: 'Caches of active projects and shared caches', mb: usage.caches_mb - gone('inactive_cache') },
+    {
+      label: 'Caches and files of active projects, shared caches',
+      mb: usage.caches_mb + (usage.project_files_mb ?? 0) - gone('inactive_cache'),
+    },
     { label: 'Workspaces of projects that are not archived', mb: usage.workspaces_mb - gone('archived_workspace') },
     { label: 'Nix packages', mb: (usage.nix_mb ?? 0) - gone('nix_store') },
   ];

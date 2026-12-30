@@ -126,17 +126,20 @@ describe('groupInbox', () => {
 
   // VM-2072: items that are no longer open count by status, not as 'need you' or FYI.
   it('counts closed items by status, open ones as need you or FYI', () => {
+    const byAuto = { option: 'ok', text: null, by: 'auto', at: '2026-12-06T12:00:00.000Z' };
     const groups = groupInbox(
       [
         item({ status: 'answered' }),
         item({ status: 'resolved', type: 'approval' }),
         item({ status: 'resolved', type: 'assumption' }),
-        item({ status: 'expired', type: 'assumption' }),
+        item({ status: 'expired', type: 'assumption', auto_resolve_at: '2026-12-06T12:00:00.000Z', answer: byAuto }),
+        // Never a card (VM-3122): recorded, not expired.
+        item({ status: 'expired', type: 'assumption', auto_resolve_at: null, answer: byAuto }),
         item({ status: 'open' }),
       ],
       'urgent',
     );
-    expect(groups[0]).toMatchObject({ needs: 1, fyi: 0, answered: 1, resolved: 2, expired: 1 });
+    expect(groups[0]).toMatchObject({ needs: 1, fyi: 0, answered: 1, resolved: 2, expired: 1, recorded: 1 });
   });
 
   it('keeps items of a gone task in Not tied to a task', () => {

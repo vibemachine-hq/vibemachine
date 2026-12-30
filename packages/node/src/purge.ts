@@ -1,7 +1,7 @@
 /**
  * `project.purge` (protocol 20, decision 65, task 452): removes everything one purged project left on this node —
  * containers, images and volumes labelled `vibem.project=<id>`, its workspace (`<workspaces>/<slug>/`: sessions,
- * the file browser's copies and old mirrors), its cache (`<data>/cache/<id>`), its browser profile (`<data>/browser-profiles/<id>`) and its Nix profile
+ * the file browser's copies and old mirrors), its cache (`<data>/cache/<id>`), its browser profile (`<data>/browser-profiles/<id>`), its copy of the project files (`<data>/files/<id>`) and its Nix profile
  * with GC root (`<data>/nix/var/vibem/profiles/project-<id>`, `<data>/nix/var/nix/gcroots/vibem/project-<id>`).
  * Containers VibeMachine did not start stay, also those made from a project image (Docker copies its labels to them),
  * with the image and volumes they use (VM-3089).
@@ -48,6 +48,8 @@ export interface PurgeLayout {
   workspaces: string;
   cache: string;
   browserProfiles: string;
+  /** Copies of project files (VM-3075). */
+  files: string;
   /** `<data>/nix`. */
   nix: string;
 }
@@ -131,6 +133,7 @@ export async function purgeProject(
     [`workspaces/${input.slug}`, join(layout.workspaces, input.slug)],
     [`cache/${input.project_id}`, join(layout.cache, input.project_id)],
     [`browser-profiles/${input.project_id}`, join(layout.browserProfiles, input.project_id)],
+    [`files/${input.project_id}`, join(layout.files, input.project_id)],
     [`nix profile ${profile}`, join(layout.nix, 'var', 'vibem', 'profiles', profile)],
     [`nix gcroot ${profile}`, join(layout.nix, 'var', 'nix', 'gcroots', 'vibem', profile)],
   ];

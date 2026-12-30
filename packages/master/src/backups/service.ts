@@ -140,6 +140,7 @@ export class BackupService {
         keep: config.keep,
         transcripts: config.transcripts,
         registry: config.registry,
+        project_files: config.project_files,
         parts:
           asked && asked.length > 0 ? asked : params.full === true ? defaultParts(config) : this.scheduledParts(config),
         scheduled: this.scheduledParts(config),

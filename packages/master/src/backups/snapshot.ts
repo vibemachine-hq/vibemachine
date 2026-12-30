@@ -6,7 +6,7 @@
  * - `master.key` — the vault key, when it lives in the data dir (a key from `VIBEM_MASTER_KEY[_FILE]` is not copied;
  *   the manifest says so and a restore needs the same key);
  * - `tls/` (the internal CA nodes pin), `git/` (built-in git hosting), `artifacts/`, `transcripts/` (optional),
- *   `registry/` (optional, large) and the in-process node's identity and settings (`node/*.json`, `accounts/`,
+ *   `registry/` and `project_files/` (optional, large) and the in-process node's identity and settings (`node/*.json`, `accounts/`,
  *   `config/`, `skills/`, `mcp/`).
  * Disposable or rebuildable parts stay out: `mirror-cache/`, `nixpkgs/`, `spool/`, node tools/caches/workspaces,
  * `backups/` itself, lock files.
@@ -55,7 +55,7 @@ const NAME_RE = /^vibem-backup-\d{8}T\d{6}(\d{3})?Z$/;
 
 /** Parts of the data dir a backup copies (besides the database). */
 export type BackupPart =
-  'master.key' | 'tls' | 'git' | 'artifacts' | 'transcripts' | 'registry' | 'node' | 'doctor.json';
+  'master.key' | 'tls' | 'git' | 'artifacts' | 'transcripts' | 'registry' | 'node' | 'doctor.json' | 'project_files';
 
 export interface BackupManifestEntry {
   /** Path relative to the data dir (and to the backup). */
@@ -117,6 +117,7 @@ const PATH_PART: Record<string, BackupPartId> = {
   transcripts: 'transcripts',
   registry: 'registry',
   node: 'node',
+  project_files: 'project_files',
 };
 
 /** The parts of a manifest (format 1: the database and whatever its entries hold). */
@@ -143,10 +144,17 @@ export function manifestSizes(m: BackupManifest): BackupInfo['sizes'] {
   return manifestParts(m).map((part) => ({ part, ...(sizes.get(part) ?? { files: 0, bytes: 0 }) }));
 }
 
-/** The default selection: every part, transcripts and the registry by their switches. */
-export function defaultParts(opts: { transcripts?: boolean; registry?: boolean }): BackupPartId[] {
+/** The default selection: every part, transcripts, the registry and project files by their switches. */
+export function defaultParts(opts: {
+  transcripts?: boolean;
+  registry?: boolean;
+  project_files?: boolean;
+}): BackupPartId[] {
   return BACKUP_PARTS.filter(
-    (p) => !(p === 'transcripts' && opts.transcripts === false) && !(p === 'registry' && !opts.registry),
+    (p) =>
+      !(p === 'transcripts' && opts.transcripts === false) &&
+      !(p === 'registry' && !opts.registry) &&
+      !(p === 'project_files' && !opts.project_files),
   );
 }
 
@@ -216,6 +224,9 @@ function partPaths(part: BackupPartId, repos: readonly string[] | null): PartPat
           },
         },
       ];
+    case 'project_files':
+      // `<project>/blobs/…`: unfinished uploads stay out.
+      return [{ path: part, filter: (rel) => rel.split('/')[1] !== 'uploads' }];
     default:
       return [{ path: part }];
   }
@@ -232,7 +243,8 @@ export interface CreateBackupOptions {
   keep?: number;
   transcripts?: boolean;
   registry?: boolean;
-  /** The parts to back up (VM-1530); undefined = {@link defaultParts} of `transcripts`/`registry`. */
+  project_files?: boolean;
+  /** The parts to back up (VM-1530); undefined = {@link defaultParts} of the switches above. */
   parts?: readonly BackupPartId[];
   /** The parts of a scheduled backup, for the retention (VM-2384); undefined = {@link defaultParts}. */
   scheduled?: readonly BackupPartId[];

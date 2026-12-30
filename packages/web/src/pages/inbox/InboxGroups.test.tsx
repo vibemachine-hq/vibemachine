@@ -15,6 +15,7 @@ const group: ProjectGroup<InboxItem> = {
   answered: 0,
   resolved: 0,
   expired: 0,
+  recorded: 0,
   urgent: 0,
   blocking: 0,
   autoAt: null,
