@@ -1667,6 +1667,74 @@ for (const [name, w, h, cards] of [
   );
 }
 
+// Builds of Sync Music (VM-3140): one app file built three times under one name (attached to a done task), its file of
+// the first build gone, a second channel; an image; a package with a long name and one build.
+{
+  const file = (name, size, tasks) =>
+    artifacts.upload({
+      runId: laneRun.id,
+      name,
+      kind: 'build',
+      mime: 'application/octet-stream',
+      tasks,
+      data: (async function* () {
+        yield new Uint8Array(Buffer.alloc(size, name));
+      })(),
+      grant: { kind: 'owner' },
+      actor: `run:${laneRun.id}`,
+    });
+  const build = (minAgo, b) => {
+    const row = r.builds.create({
+      ...{ project_id: music.id, build_version: null, repo: 'workspace', commit: null, run_id: laneRun.id },
+      ...{ artifact_id: null, file: null, image: null, task_ids: [], tests: 'unknown', channel: 'test' },
+      ...{ recommended: false, notes: '', created_by: `run:${laneRun.id}` },
+      ...b,
+    });
+    db.sqlite.prepare('UPDATE builds SET created_at = ? WHERE id = ?').run(iso(minAgo), row.id);
+    return row;
+  };
+  const stored = (a) => ({ artifact_id: a.id, file: { name: a.name, size: a.size, sha256: a.sha256 } });
+  const install = (b, kind, target, note = '') =>
+    r.builds.addInstall({ build_id: b.id, kind, target, note, by: 'owner' });
+  const app = 'com.example.syncmusic';
+  const first = build(60 * 24 * 9, {
+    ...{ package: app, build_version: '1.3.0', commit: '4f1c2d9e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e', tests: 'passed' },
+    file: { name: 'app-release.apk', size: 23_400_000, sha256: 'a'.repeat(64) },
+  });
+  install(first, 'device', 'Old phone');
+  install(first, 'device', 'Living room TV');
+  const second = build(60 * 24 * 3, {
+    ...{ package: app, build_version: '1.4.0', commit: '9b3e5a7c1d2f4e6a8b0c2d4e6f8a0b1c3d5e7f90', tests: 'passed' },
+    ...stored(await file('app-release.apk', 184_000, [la3.id])),
+    ...{ task_ids: [la3.id], notes: 'Playlists sync again after a reconnect.\nInstall over 1.3.0, no reset needed.' },
+  });
+  install(second, 'device', 'Living room TV', 'after the film evening');
+  const third = build(60 * 20, {
+    ...{ package: app, build_version: '1.4.1', commit: 'c07d1e2f3a4b5c6d7e8f90a1b2c3d4e5f6a7b8c9', tests: 'passed' },
+    ...stored(await file('app-release.apk', 185_200, [la3.id])),
+    ...{ task_ids: [la3.id, designTask.id], recommended: true },
+  });
+  install(third, 'device', 'Lab Board');
+  build(60 * 3, {
+    ...{ package: app, build_version: '1.5.0-beta.1', commit: '1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d' },
+    ...stored(await file('app-release.apk', 190_000, [])),
+    ...{ channel: 'beta', tests: 'failed' },
+  });
+  const image = 'registry.example.com/sync-music/server';
+  build(60 * 24 * 2, {
+    ...{ package: 'sync-music-server', build_version: '2.8.0', commit: '77aa88bb99cc00dd11ee22ff33aa44bb55cc66dd' },
+    ...{ image: { ref: `${image}:2.8.0`, digest: `sha256:${'b7'.repeat(32)}` }, channel: 'stable', recommended: true },
+  });
+  build(60 * 24 * 6, {
+    ...{ package: '@sync-music/a-shared-library-with-a-very-long-package-name-for-every-client-platform' },
+    file: {
+      name: 'sync-music-shared-library-with-a-very-long-file-name-0.0.12.tgz',
+      size: 9_120,
+      sha256: 'c'.repeat(64),
+    },
+  });
+}
+
 // Failure diagnoses of Shop (VM-2828): one held after three repeats, one with the controller, one done. Without inbox
 // notices, so the inbox screens keep their items.
 {
