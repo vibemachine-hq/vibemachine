@@ -331,20 +331,18 @@ ${step6}`;
  */
 const ownerCheck = (
   mode: 'dev' | 'test',
-) => `   Cannot check an acceptance criterion in this run (host, hardware, the owner's senses)? Check it first with what the
-   run has (Docker, QEMU, \`vibem test-machine create\`, \`vibem test-device ls\`, fixtures) and keep an artifact or
-   run-log reference. Split what is left: a run installs, configures, starts and reads logs over any connection it has;
-   a person gets only what needs one (sound, feel, a button, their login, their credentials), never commands or builds:
-   \`vibem task wait-owner <KEY>${mode === 'dev' ? ' --run-step "<step>"' : ''} --owner-step "<do> :: <look for> :: <minutes>" --place "<device or site>"
-   --verified-in docker|test_machine|fixtures|none --evidence "<ref>"\` (none: \`--reason "<why>"\`; steps repeat; name
-   the place as other checks do). ${
-     mode === 'dev'
-       ? `With run steps, hand the task over as usual with \`vibem task review\`: its test run does them,
-   then the owner gets the rest. Without any the task waits for the owner now (commit first).`
-       : `A task that brings an "Owner check": do its run steps, then verify with each
-   step and its result in \`-m\`; that files the owner's card. A step you cannot do after trying:
-   \`vibem task wait-owner <KEY> --run-cannot "<why, what you tried>"\`.`
-   }
+) => `   Cannot check an acceptance criterion in this run? Check it first with what the run has (Docker, QEMU,
+   \`vibem test-machine create\`, \`vibem test-device ls\`, fixtures) and keep an artifact or run-log reference. Then
+   split what is left; a person gets only what needs one (sound, feel, a button, their login), no commands or builds:
+   \`vibem task wait-owner <KEY> --owner-step "<do> :: <look for> :: <minutes>" --place "<device or site>"
+   --verified-in docker|test_machine|fixtures|none --evidence "<ref>"\` (none: \`--reason "<why>"\`).
+${
+  mode === 'dev'
+    ? `   Installing, configuring, reading logs: \`--run-step "<step>"\`, then \`vibem task review\` as usual; the test run does
+   them before the owner gets the rest. Without run steps commit first: the task waits for the owner at once.`
+    : `   A task with an "Owner check": do its run steps and verify with each step and its result in \`-m\`; that files the
+   owner's card. Tried and impossible: \`vibem task wait-owner <KEY> --run-cannot "<why>"\`.`
+}
    Never leave a task in review with only "needs the owner/host" in the handoff.`;
 
 /** What a test run's gate step runs (VM-1437: the gate's default e2e selection, not a forced whole e2e suite). */

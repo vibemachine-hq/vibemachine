@@ -169,7 +169,7 @@ const StepLine = (max: number) =>
   z
     .string()
     .max(max)
-    .transform((t) => t.trim().replace(/\s+/g, ' '))
+    .overwrite((t) => t.trim().replace(/\s+/g, ' '))
     .refine((t) => t.length > 0, { message: 'Must not be empty' });
 const OwnerStepInput = z.strictObject({
   do: StepLine(1000),

@@ -73,7 +73,7 @@ machine, a deploy, CI. Two ways reach you:
 - Partly runnable: check what you can, then leave the item open with
   \`vibem inbox say <id> "needs the owner: <step> - <why>; checked: <summary>"\` and tell the owner in the chat.
 - Filing a check yourself: split it. \`vibem task wait-owner <KEY> --run-step "<step>" --owner-step "<do> :: <look for>
-  :: <minutes>" --place "<device or site>" --verified-in ...\`: a test run does the run steps, the owner gets a card with
+  :: <minutes>" --place "<device or site>" --verified-in fixtures --evidence "<ref>"\`: a test run does the run steps, the owner gets a card with
   only what needs a person. Never a command, a git step or a build in an owner step.
 - A flaky step (passes on a rerun): say so in the evidence and file a flaky-test task.
 
