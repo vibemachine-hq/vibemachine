@@ -884,6 +884,13 @@ function build() {
       /** Mime patterns of accepted files (`text/*`, `application/pdf`; `*\/*` = any). */
       file_types: z.array(z.string().min(1).max(200)),
     }),
+    /** Project files (SPEC §17.46, task VM-3075): large files outside git that every run of the project sees. */
+    project_files: obj({
+      /** Most one project may store on the master (equal files count once). */
+      max_gb: z.number().positive().max(100_000),
+      /** Free space a transfer leaves on the disk of the master and of a node. */
+      min_free_gb: z.number().min(0).max(10_000),
+    }),
     schedule: obj({
       /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = UTC (SPEC §17.24, VM-1736). */
       timezone: z.string().refine(isValidTimeZone, 'expected an IANA timezone such as Europe/Lisbon').nullable(),
@@ -909,7 +916,7 @@ function build() {
       }),
       /**
        * Which agent decisions (`vibem assume`) become an inbox card (task VM-1621): `risky_only` = only those the run
-       * marks `--risky` (risky or hard to undo), `all` = every one, `off` = none. The others are recorded confirmed
+       * marks `--risky <kind>` (`ASSUMPTION_RISKS`, task VM-3122), `all` = every one, `off` = none. The others are recorded confirmed
        * (Archive, reviewable), on the task and in the daily digest.
        */
       assumption_cards: z.enum(['off', 'risky_only', 'all']),
@@ -1220,9 +1227,11 @@ function build() {
       transcripts: z.boolean(),
       /** Include the built-in container registry's images (large; they can be rebuilt). */
       registry: z.boolean(),
+      /** Include the projects' files (large; SPEC §17.46). */
+      project_files: z.boolean(),
       /**
-       * Parts of scheduled backups and of `POST /backup` without `parts` (VM-1530); null = every part, transcripts and
-       * the registry by the two switches above.
+       * Parts of scheduled backups and of `POST /backup` without `parts` (VM-1530); null = every part, transcripts,
+       * the registry and project files by the switches above.
        */
       parts: z
         .array(z.enum(BACKUP_PARTS))
@@ -1721,6 +1730,7 @@ export const DEFAULT_CONFIG: Config = {
     total_max_mb: 20,
     file_types: ['*/*'],
   },
+  project_files: { max_gb: 20, min_free_gb: 5 },
   schedule: {
     timezone: null,
     work_windows: [],
@@ -1818,7 +1828,15 @@ export const DEFAULT_CONFIG: Config = {
   memory: { fact_review_days: 30, controller_summaries: 10, retired_delete_days: 90 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
-  backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },
+  backups: {
+    interval_hours: 24,
+    keep: 7,
+    path: null,
+    transcripts: true,
+    registry: false,
+    project_files: false,
+    parts: null,
+  },
   whats_new: { smoke_check: false },
   updates: { check: true, channel: 'stable', interval_hours: 6, command: null, skipped_version: null },
   db_health: { growth_mb_per_day: 200, wal_mb: 512, write_p95_ms: 100, lock_failures: 0, samples: 5 },

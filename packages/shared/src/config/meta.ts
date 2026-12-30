@@ -168,6 +168,8 @@ export const STORAGE_RETENTION_KEYS = [
   'memory.fact_review_days',
   'memory.controller_summaries',
   'memory.retired_delete_days',
+  'project_files.max_gb',
+  'project_files.min_free_gb',
 ] as const;
 
 /**
@@ -2013,9 +2015,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       scope: 'project',
       label: 'Agent decisions as inbox cards',
       description:
-        "Which of an agent's own decisions (vibem assume) get an inbox card. Only risky = those the run marks risky " +
-        'or hard to undo; the others are recorded as confirmed: on the task, in the daily digest and in the Archive, ' +
-        'where you can still change them. All = a card for each one; Off = none.',
+        "Which of an agent's own decisions (vibem assume) get an inbox card. Only risky = those where a " +
+        'wrong guess risks data loss, publishing, money, security or your devices; the others are recorded as ' +
+        'confirmed: on the task, in the daily digest and in the Archive, where you can still change them. All = a card for each one; Off = none.',
       control: sel(['risky_only', 'all', 'off'], { risky_only: 'Only risky', all: 'All', off: 'Off' }),
       effect: 'immediate',
       related: ['inbox.auto_resolve_minutes.assumption'],
@@ -2251,6 +2253,28 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   }),
 
   ...group('retention', {
+    'project_files.max_gb': {
+      scope: 'project',
+      label: 'Project files: largest total',
+      description:
+        "How much a project's files (Settings › Files) may take on the master's disk; equal files count once. An " +
+        'upload that would pass it is refused before anything is sent.',
+      control: { kind: 'number', min: 0.1, max: 100_000 },
+      unit: 'GB',
+      effect: 'immediate',
+      related: ['project_files.min_free_gb'],
+    },
+    'project_files.min_free_gb': {
+      scope: 'master',
+      label: 'Project files: keep free',
+      description:
+        "Free disk space that uploads of project files leave on the master, and a run's transfer of them on its " +
+        'node. A transfer that would go below it is refused.',
+      control: { kind: 'number', min: 0, max: 10_000 },
+      unit: 'GB',
+      effect: 'immediate',
+      related: ['project_files.max_gb'],
+    },
     'history.retention_days.*': {
       scope: 'master',
       subgroup: 'retention',
@@ -2392,13 +2416,23 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sw,
       effect: 'immediate',
     },
+    'backups.project_files': {
+      scope: 'master',
+      subgroup: 'backups',
+      label: 'Back up project files',
+      description:
+        "Include the projects' files (large files outside git). Every backup kept holds its own copy, so this is off: " +
+        'after a restore without them they must be added again.',
+      control: sw,
+      effect: 'immediate',
+    },
     'backups.parts': {
       scope: 'master',
       subgroup: 'backups',
       label: 'Parts of scheduled backups',
       description:
-        'What scheduled backups (and Back up now without a choice) hold. Empty = everything, transcripts and the ' +
-        'registry by their switches. A backup with the vault key opens every secret in it.',
+        'What scheduled backups (and Back up now without a choice) hold. Empty = everything, transcripts, the ' +
+        'registry and project files by their switches. A backup with the vault key opens every secret in it.',
       control: chips(BACKUP_PARTS, {
         database: 'Database',
         vault_key: 'Vault key',
@@ -2408,6 +2442,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         transcripts: 'Transcripts',
         registry: 'Registry images',
         node: 'Node settings',
+        project_files: 'Project files',
       }),
       effect: 'immediate',
       nullLabel: 'everything',

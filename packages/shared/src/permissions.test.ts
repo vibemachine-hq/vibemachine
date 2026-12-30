@@ -25,7 +25,7 @@ describe('capability catalog', () => {
     expect(new Set(CAPABILITIES.map((c) => c.id)).size).toBe(CAPABILITIES.length);
     for (const c of CAPABILITIES) {
       expect(c.id).toBe(`${c.group}.${c.action}`);
-      expect(c.id).toMatch(/^[a-z]+\.[a-z_]+$/);
+      expect(c.id).toMatch(/^[a-z_]+\.[a-z_]+$/);
       expect(c.label.length, c.id).toBeGreaterThanOrEqual(10);
       expect(Object.keys(c.defaults).sort()).toEqual([...PERMISSION_ROLES].sort());
     }

@@ -34,6 +34,7 @@ export const STEP_LABELS: Record<RunLogStep, string> = {
   dispatch: 'Dispatch',
   secrets: 'Secrets',
   workspace: 'Workspace',
+  files: 'Project files',
   tools: 'Tools',
   image: 'Image',
   container: 'Container',

@@ -1504,6 +1504,8 @@ export const RUN_LOG_STEPS = [
   'dispatch',
   'secrets',
   'workspace',
+  /** The project's files fetched to the node (VM-3075). */
+  'files',
   'tools',
   'image',
   'container',

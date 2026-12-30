@@ -45,7 +45,7 @@ const cases = [
 
 it.each(cases)('deleting a project deletes its package cache: %s', async (_name, readOnly) => {
   await goModule(join(tmp, 'cache', PROJECT), readOnly);
-  const paths = { ...layout(), browserProfiles: join(tmp, 'bp'), nix: join(tmp, 'nix') };
+  const paths = { ...layout(), browserProfiles: join(tmp, 'bp'), files: join(tmp, 'files'), nix: join(tmp, 'nix') };
   const r = await purgeProject(paths, hostPurgeFs(), noDocker, { project_id: PROJECT, slug: 'alpha' });
   expect({ errors: r.errors, left: await readdir(join(tmp, 'cache')) }).toEqual({ errors: [], left: [] });
 });

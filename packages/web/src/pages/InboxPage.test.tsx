@@ -770,7 +770,7 @@ describe('system health items (VM-145)', () => {
 
 describe('agent decisions (VM-97)', () => {
   it('filter chip, label, low urgency after the rest, Change needs a text', async () => {
-    const { inboxOrder, needsText } = await import('./InboxPage.js');
+    const { inboxOrder, linkedOption, needsText } = await import('./InboxPage.js');
     expect(parseType('assumption')).toBe('assumption');
     expect(typeLabel('assumption')).toBe('agent decision');
     const at = (urgency: 'low' | 'normal' | 'urgent', created_at: string) => ({ urgency, created_at });
@@ -788,6 +788,15 @@ describe('agent decisions (VM-97)', () => {
     ]);
     expect(needsText({ type: 'assumption', gate: null }, 'change')).toBe(true);
     expect(needsText({ type: 'assumption', gate: null }, 'ok')).toBe(false);
+    // The digest's Change link picks the option; a link never answers by itself (VM-3122).
+    const options = [
+      { key: 'ok', label: 'OK' },
+      { key: 'change', label: 'Change' },
+    ];
+    expect(linkedOption({ type: 'assumption', gate: null, options }, 'change')).toBe('change');
+    expect(linkedOption({ type: 'assumption', gate: null, options }, 'ok')).toBeNull();
+    expect(linkedOption({ type: 'question', gate: null, options }, 'change')).toBeNull();
+    expect(linkedOption({ type: 'assumption', gate: null, options }, null)).toBeNull();
     // A design's Request changes says what to change (VM-218); Approve needs no text.
     expect(needsText({ type: 'approval', gate: 'design' }, 'changes')).toBe(true);
     expect(needsText({ type: 'approval', gate: 'design' }, 'approve')).toBe(false);

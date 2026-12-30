@@ -3,7 +3,7 @@
  * item with it — the coloured left edge, the pills, the title and the answer controls. What differs is passed in: the
  * Inbox makes the head a button that expands the card, Needs me adds what the item blocks and a link to the Inbox.
  */
-import type { InboxItem, InboxType, Urgency } from '@vibem/shared';
+import { recordedWithoutCard, type InboxItem, type InboxType, type Urgency } from '@vibem/shared';
 import { BellOff, CalendarRange, Check, CircleArrowUp, HeartPulse, Newspaper } from 'lucide-react';
 import type { ComponentProps, HTMLAttributes, ReactNode } from 'react';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../../ui/EntityLink.js';
@@ -164,6 +164,13 @@ export function Pills({
         <Pill tone="gray" title={`Muted until ${fullTime(outcome.until)}`}>
           <BellOff size={12} aria-hidden="true" />
           {`muted until ${untilText(outcome.until)}`}
+        </Pill>
+      ) : recordedWithoutCard(item) ? (
+        <Pill
+          tone="gray"
+          title="Never an inbox card: a wrong guess is easy to change, so it was only listed in the digest"
+        >
+          recorded
         </Pill>
       ) : item.status !== 'open' ? (
         <Pill tone="tx2">{item.status}</Pill>

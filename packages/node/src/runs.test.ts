@@ -5759,6 +5759,9 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       expect(boxes.boxes.get('c1')!.stdinRelay).toEqual({ dir: io, target: RUN_STDIN_DIR });
       expect(statSync(join(io, 'stdin')).isFIFO()).toBe(true);
       expect((JSON.parse(readFileSync(stateFile(), 'utf8')).adopt as { stdinDir?: string }).stdinDir).toBe(io);
+      // The state is on disk a moment before the session takes input.
+      const begun = (first as unknown as { active: Map<string, { startedAt?: number }> }).active;
+      await until(() => begun.get(RUN)?.startedAt !== undefined);
       await first.steer(RUN, 'before', 'owner');
       expect(boxes.boxes.get('c1')!.input.at(-1)).toContain('before');
       die(first, boxes);

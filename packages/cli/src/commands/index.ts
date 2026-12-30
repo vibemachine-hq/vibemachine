@@ -9,6 +9,7 @@ import { pipelineCommands } from './pipelines.js';
 import { laneCommands } from './lanes.js';
 import { diagnosisCommands } from './diagnoses.js';
 import { permissionCommands } from './permissions.js';
+import { projectFileCommands } from './project-files.js';
 import { runbookCommands } from './runbooks.js';
 import { skillCommands } from './skills.js';
 import { browserCommands } from './browsers.js';
@@ -78,6 +79,7 @@ export const COMMANDS: readonly Command[] = [
   ...pipelineCommands,
   ...laneCommands,
   ...diagnosisCommands,
+  ...projectFileCommands,
   ...runbookCommands,
   ...skillCommands,
   ...browserCommands,

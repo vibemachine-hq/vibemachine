@@ -17,6 +17,7 @@ import {
   TASK_TYPES,
 } from './common.js';
 import { listQuery, type FilterSpec } from '../api/list.js';
+import { ASSUMPTION_RISKS } from '../constants.js';
 import { GpuRequest } from './device.js';
 import { InboxItem } from './inbox.js';
 import { OWNER_CHECK_VERIFIED_IN } from './owner-check.js';
@@ -640,14 +641,16 @@ export const TextBody = named(
 export type TextBody = z.input<typeof TextBody>;
 
 /**
- * `POST /tasks/:id/assumptions` (task VM-97): the decision; `risky` (task VM-1621) marks one that is risky or hard to
- * undo — with `inbox.assumption_cards: risky_only` (the default) only those become an inbox card.
+ * `POST /tasks/:id/assumptions` (task VM-97): the decision; `risk` (task VM-3122) says what a wrong guess would cost.
+ * With `inbox.assumption_cards: risky_only` (the default) only those become an inbox card. `risky` (task VM-1621) is
+ * the same mark without a kind, as CLIs from before `risk` send it: still a card, so no costly guess is lost.
  */
 export const AssumptionBody = named(
   'AssumptionBody',
   z.object({
     text: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }),
     risky: z.boolean().optional(),
+    risk: z.enum(ASSUMPTION_RISKS).optional(),
   }),
 );
 export type AssumptionBody = z.input<typeof AssumptionBody>;
