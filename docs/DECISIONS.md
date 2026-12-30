@@ -3201,7 +3201,6 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   projects whose **own** role names it (the global default falls back per project). `vibem integration use` adds to list
   roles (from the role's current value there) and sets single roles; `--remove` takes a name out.
 
-
 - **2026-12-06 — SSH remotes through the git proxy: a per-request SSH bridge on the master (task VM-960, from VM-954
   option a).** Runs clone fresh through the master's proxy (VM-805), which only spoke http(s) upstream, so sessions
   with SSH remotes stayed on the node's mirror path and nodes held the deploy key. The proxy now keeps its smart HTTP
@@ -5965,7 +5964,6 @@ node streams them from the artifact store over node protocol 49 into the workspa
 artifact store's largest object), `total_max_mb` ≤ 1024, `image_max_mb` ≤ 24 (images still travel inline as provider
 image input). A protocol-48 node is refused a large message attachment (409) and gets no large task files.
 
-
 ### 2026-12-17 — Parallel chats with the global controller (VM-2116, VM-2120)
 
 Owner decision 2026-12-17: up to 5 chats with the global controller at once, each its own provider session; memory,
@@ -6090,7 +6088,6 @@ longer dies with the node's pipes; a re-adopting node reads on from saved byte o
 reader no longer holds the command (VM-1972): output waits on disk instead of in memory, and the files go with the
 unit. The relay needs the pipe on the same kernel, so it is on for Docker on Linux only (`VIBEM_STDIN_RELAY=0` turns
 it off) and never in a shared session container. Browser sessions still live in the node process and are drained.
-
 
 ### 2026-12-21 — A push the remote refuses fails the run and holds the project like a setup failure (VM-2182)
 
@@ -7571,3 +7568,15 @@ Owner request: one registry for every kind of test device, with one reservation.
   would ask on its screen every time, and one key for all would let a run into devices it does not hold.
 - The run that takes a device reads its facts, with one script for every connection. The master needs no way in for
   that, and it also works for devices only a node reaches. The master itself uses adb only to pair a device.
+
+### 2026-12-30 — A repo may live on another git host than its project (agent decision, VM-3117)
+
+`repos.host` names the git integration, for every provider, also Forgejo and Bitbucket, which cannot host a whole
+project yet. A repo asked for by host, name or visibility gets exactly that name or a 409: the hashed second name is
+only for names VibeMachine chose. A controller's public repo waits for the owner; the owner's `allow_approvals` preset
+counts as that approval. New projects refuse the three fields, or a template could publish without a question. A host
+that is gone hosts nothing: the project's credential never goes to another host. Hosts that mint tokens give runs one
+for these repos only, held by the node; the built-in server's own credential would open every project.
+
+GitHub does not list a fine-grained token's permissions, so the test sends requests without their required fields:
+403 = permission missing, 422 = present, nothing created. Checked against the docs and scripted answers, not yet live.

@@ -63,6 +63,11 @@ export interface GitProviderServiceDeps {
     /** The record's name (VM-1159). */
     name?: string;
   }) => GitProvider;
+  /**
+   * The git provider of an integration without a `git_providers` record (Forgejo, Bitbucket; VM-3117), by the
+   * integration's name; undefined when there is none or it is disabled.
+   */
+  integrationGit?: (name: string) => GitProvider | undefined;
   /** Builds a Gitea instance with a token in hand (not in the vault yet): the setup wizard's test (task VM-44). */
   probeGitea?: (cfg: { url: string; owner: string | null; token: string }) => GitProvider;
 }
@@ -210,7 +215,12 @@ export class GitProviderService implements ProjectGit {
 
   forRepo(repo: RepoHostRef): GitProvider {
     if (!repo.host) return this.forProject(repo.project_id);
-    return this.get(repo.host) ?? this.deps.registry.require('git', 'none');
+    return this.hostNamed(repo.host) ?? this.deps.registry.require('git', 'none');
+  }
+
+  /** The provider a `repos.host` value names; undefined when it is gone or unusable. */
+  hostNamed(name: string): GitProvider | undefined {
+    return this.repos.get(name) ? this.get(name) : this.deps.integrationGit?.(name);
   }
 
   nameFor(projectId: string): string {

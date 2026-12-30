@@ -414,3 +414,14 @@ describe('remote checks on add and change (task VM-69)', () => {
     }
   });
 });
+
+it("a controller's public repo waits for the owner, a private one does not (VM-3117)", async () => {
+  const add = (name: string, visibility: string) =>
+    call('POST', '/projects/sync-music/repos', { name, visibility }, ctl);
+  const res = await add('site', 'public');
+  expect(res.status).toBeGreaterThanOrEqual(400);
+  expect(JSON.stringify(res.body)).toContain('confirmation');
+  expect(git.repos.has('sync-music-site')).toBe(false);
+  expect((await add('tools', 'private')).status).toBe(201);
+  expect(git.repos.get('sync-music-tools')).toMatchObject({ private: true });
+});

@@ -133,6 +133,16 @@ export function repoRepository({ db, newId }: RepoContext) {
         .get();
     },
 
+    /** Repos on the git host `name` although their project is on another one (VM-3117). */
+    onHost(name: string): Repo[] {
+      return db.select().from(repos).where(eq(repos.host, name)).orderBy(asc(repos.project_id), asc(repos.name)).all();
+    },
+
+    /** The git host was renamed. */
+    renameHost(from: string, to: string): void {
+      db.update(repos).set({ host: to }).where(eq(repos.host, from)).run();
+    },
+
     delete(id: string): boolean {
       return db.delete(repos).where(eq(repos.id, id)).run().changes > 0;
     },

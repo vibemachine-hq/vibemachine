@@ -7,7 +7,7 @@ import type {
   ProjectGitProviderMoveResult,
   ProjectPatch,
   ProjectStatus,
-  RepoCreate,
+  ProjectRepoCreate,
 } from '@vibem/shared';
 import { projectCreatorOf } from '@vibem/shared';
 import type { ResolvedRepoInput } from './repo-secrets.js';
@@ -176,7 +176,7 @@ export function checkMirrorCredentials(
   }
 }
 
-type ResolvedRepoCreate = ResolvedRepoInput<RepoCreate>;
+type ResolvedRepoCreate = ResolvedRepoInput<ProjectRepoCreate>;
 type ProjectCreateInput = Omit<ProjectCreate, 'repos'> & { repos?: ResolvedRepoCreate[] | undefined };
 
 interface PlannedRepo extends ResolvedRepoCreate {
@@ -458,7 +458,10 @@ export class ProjectService {
     const old = this.opts.gitFor.forProject(project.id);
     const hosts = (g: GitProvider, remote: string) =>
       isSshRemote(remote) ? providerRepoNameSsh(g, remote) : providerRepoName(g, remote);
-    const rows = repos.list(project.id);
+    // Repos on another host stay there; one on the new provider becomes the project's own again (VM-3117).
+    const all = repos.list(project.id);
+    const rows = all.filter((r) => !r.host || r.host === name);
+    const staying = new Set(all.filter((r) => !rows.includes(r)).map((r) => r.id));
     const report: ProjectGitProviderMoveRepo[] = [];
     const blocking: string[] = [];
     for (const r of rows) {
@@ -473,7 +476,7 @@ export class ProjectService {
       // Only a repo the old provider still hosts blocks: moving would cut its access. A remote it does not host (an
       // external one bound with its access) just loses a credential it should not get; an old provider that cannot
       // answer blocks (its repos may be there).
-      if (r.provider_access && !hosted) {
+      if (r.provider_access && !hosted && !r.host) {
         const onOld = await hosts(old, r.remote).then(
           (n) => n !== null,
           () => true,
@@ -498,7 +501,10 @@ export class ProjectService {
       );
     }
     // The same provider's links name the same objects: they stay.
-    const links = same ? 0 : (gitLinks?.list({ project_id: project.id }).length ?? 0);
+    const oldLinks = same
+      ? []
+      : (gitLinks?.list({ project_id: project.id }) ?? []).filter((l) => !staying.has(l.repo_id));
+    const links = oldLinks.length;
     const result = (p: Project, dryRun: boolean): ProjectGitProviderMoveResult => ({
       dry_run: dryRun,
       from: project.git_provider ?? '',
@@ -520,9 +526,11 @@ export class ProjectService {
     const updated = this.atomic(() => {
       for (const r of report) {
         const row = rows.find((x) => x.name === r.name)!;
-        if (row.provider_access !== r.provider_access) repos.update(row.id, { provider_access: r.provider_access });
+        if (row.provider_access !== r.provider_access || row.host) {
+          repos.update(row.id, { provider_access: r.provider_access, host: null });
+        }
       }
-      if (!same) gitLinks?.removeForProject(project.id);
+      gitLinks?.remove(oldLinks.map((l) => l.id));
       const moved = projects.update(project.id, { git_provider: name }) ?? project;
       this.opts.events?.publish({
         type: 'project.updated',
@@ -542,7 +550,7 @@ export class ProjectService {
       return moved;
     });
     // The new provider's protection for its repos (task 287), in the background like a changed remote.
-    for (const row of repos.list(project.id).filter((r) => r.provider_access)) {
+    for (const row of repos.list(project.id).filter((r) => r.provider_access && !r.host)) {
       void protectRepoBranches(git, row).catch(() => false);
     }
     return result(updated, false);

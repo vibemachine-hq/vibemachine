@@ -1462,8 +1462,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.retireSecrets(tokenName);
     const project = this.opts.repos.projects.getBySlug(slug);
     const git = project ? this.git(project.id) : this.opts.git;
-    if (!git) return Promise.resolve();
-    return this.gitCall(slug, () => git.revokeScopedTokens(slug, [tokenName, `${tokenName}-push`]));
+    return this.revokeTokens(git, project?.id, slug, [tokenName, `${tokenName}-push`]);
   }
 
   /** Revokes a script's token (best effort, queued behind the principal's other token calls). */
@@ -1471,8 +1470,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.retireSecrets(tokenName);
     const project = this.opts.repos.projects.getBySlug(slug);
     const git = project ? this.git(project.id) : this.opts.git;
-    if (!git) return Promise.resolve();
-    return this.gitCall(slug, () => git.revokeScopedTokens(slug, [tokenName]));
+    return this.revokeTokens(git, project?.id, slug, [tokenName]);
   }
 
   /**
@@ -1494,19 +1492,27 @@ export class NodeRunDispatcher implements RunDispatcher {
       repos.filter((r) => !elsewhere.has(r.name)),
       names,
     );
-    // Repos on a host of their own (VM-3117): that host's credential, for the node only.
+    // Repos on a host of their own (VM-3117): a credential of that host, for the node only.
     const extra: RemoteCredential[] = [];
+    const hosted = new Map<string, Repo[]>();
     for (const row of rows.filter((r) => r.host && !r.credential && r.provider_access)) {
-      const spec = repos.find((r) => r.name === row.name);
-      const url = spec && parseUrl(spec.remote);
-      if (!spec || !url || !this.opts.gitFor) continue;
+      hosted.set(row.host!, [...(hosted.get(row.host!) ?? []), row]);
+    }
+    for (const [host, onHost] of hosted) {
+      if (!this.opts.gitFor) break;
+      const specs = onHost.flatMap((row) => {
+        const r = repos.find((x) => x.name === row.name);
+        const url = r && parseUrl(r.remote);
+        return r && url ? [{ r, url }] : [];
+      });
+      if (!specs.length) continue;
       try {
-        const got = await this.providerNodeCredentials(repoGit(this.opts.gitFor, row), [{ r: spec, url }], url.origin);
-        extra.push(...(JSON.parse(got?.[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[]));
+        extra.push(...(await this.hostCredentials(repoGit(this.opts.gitFor, onHost[0]!), principal, specs, names)));
       } catch (err) {
         this.opts.log?.('git credential of a repo host not available', {
           project_id: projectId,
-          repo: row.name,
+          host,
+          repos: specs.map((x) => x.r.name).join(', '),
           error: err instanceof Error ? err.message : String(err),
         });
       }
@@ -1514,6 +1520,68 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (!extra.length) return own;
     const earlier = JSON.parse(own?.[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[];
     return { ...own, [REMOTE_CREDS_ENV]: JSON.stringify([...earlier, ...extra]) };
+  }
+
+  /**
+   * Node-only credentials for repos on a host other than the project's (VM-3117): a token for exactly these repos where
+   * the host mints them (revoked like the run's other tokens), else the host's own credential.
+   */
+  private async hostCredentials(
+    git: GitProvider,
+    principal: string,
+    specs: readonly OnProvider[],
+    names: { read: string; push?: string },
+  ): Promise<RemoteCredential[]> {
+    if (git.capabilities.scopedTokens) {
+      const access = specs.map(repoAccess);
+      const scope = names.push && access.some((r) => r.access === 'write') ? 'write' : 'read';
+      const tokenName = scope === 'write' ? names.push! : names.read;
+      try {
+        const token = await this.gitCall(principal, () =>
+          git.issueScopedToken({ principal, repos: access, tokenName, scope }),
+        );
+        this.addOwnSecret(names.read, token.token);
+        return specs.map((x) => ({
+          repo: x.r.name,
+          remote: x.r.remote,
+          username: token.username,
+          password: token.token,
+        }));
+      } catch (err) {
+        // Known only after the first call: this host mints none (a regular Gitea token).
+        if (git.capabilities.scopedTokens) throw err;
+      }
+    }
+    const creds: RemoteCredential[] = [];
+    for (const origin of new Set(specs.map((x) => x.url.origin))) {
+      const got = await this.providerNodeCredentials(git, specs, origin);
+      creds.push(...(JSON.parse(got?.[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[]));
+    }
+    return creds;
+  }
+
+  /** The other hosts of a project's repos that mint tokens: a principal's tokens are revoked there too (VM-3117). */
+  private tokenHosts(projectId: string): GitProvider[] {
+    const { gitFor } = this.opts;
+    if (!gitFor) return [];
+    const rows = this.opts.repos.repos.list(projectId).filter((r) => r.host);
+    const hosts = new Map(rows.map((r) => [r.host!, repoGit(gitFor, r)]));
+    return [...hosts.values()].filter((g) => g.capabilities.scopedTokens);
+  }
+
+  /** Revokes a principal's tokens on every host of the project's repos, one call after the other. */
+  private async revokeTokens(
+    own: Pick<GitProvider, 'capabilities' | 'revokeScopedTokens'> | undefined,
+    projectId: string | undefined,
+    principal: string,
+    names: readonly string[],
+  ): Promise<void> {
+    const hosts = [...(own ? [own] : []), ...(projectId ? this.tokenHosts(projectId) : [])];
+    const done = await Promise.allSettled(
+      hosts.map((g) => this.gitCall(principal, () => g.revokeScopedTokens(principal, names))),
+    );
+    const failed = done.find((d) => d.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 
   /** {@link issueRepoTokens} for the repos on the project's own provider. */
@@ -1543,15 +1611,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     // A provider that mints no per-run tokens (a Gitea regular-mode token, task VM-178): the node clones, fetches and
     // pushes the repos with the provider's own credential, which never enters the container (like a repo credential).
     if (!git.capabilities.scopedTokens) return this.providerNodeCredentials(git, onProvider, origin);
-    const access = onProvider
-      .filter((x) => x.url.origin === origin)
-      .map((x) => ({
-        name: x.url.pathname
-          .split('/')
-          .pop()!
-          .replace(/\.git$/, ''),
-        access: (x.r.readonly || x.r.role === 'reference' ? 'read' : 'write') as 'read' | 'write',
-      }));
+    const access = onProvider.filter((x) => x.url.origin === origin).map(repoAccess);
     return this.gitCall(principal, async () => {
       let read: Awaited<ReturnType<typeof git.issueScopedToken>>;
       try {
@@ -1624,14 +1684,14 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
     this.dangerPrincipals.delete(runId);
     this.dangerPlans.delete(runId);
-    if (!principal || !git?.capabilities.scopedTokens) return;
+    if (!principal) return;
     const names = runGitTokenNames(runId);
-    void this.gitCall(principal, () => git.revokeScopedTokens(principal, [names.read, names.push])).catch(
-      (err: unknown) =>
-        this.opts.log?.('run git tokens could not be revoked', {
-          run_id: runId,
-          error: err instanceof Error ? err.message : String(err),
-        }),
+    const own = git?.capabilities.scopedTokens ? git : undefined;
+    void this.revokeTokens(own, run?.project_id, principal, [names.read, names.push]).catch((err: unknown) =>
+      this.opts.log?.('run git tokens could not be revoked', {
+        run_id: runId,
+        error: err instanceof Error ? err.message : String(err),
+      }),
     );
   }
 
@@ -2363,5 +2423,22 @@ export function laneNotices(
       lane: lane?.key ?? laneId,
       items: shown.map((i) => ({ id: i.id, by: i.created_by, at: i.created_at, text: i.context || i.title })),
     },
+  };
+}
+
+/** A repo of a run on a git provider, with its parsed remote. */
+interface OnProvider {
+  r: NodeRunStartMessage['run']['repos'][number];
+  url: URL;
+}
+
+/** What a run may do with a repo, by its name at the provider. */
+function repoAccess(x: OnProvider): { name: string; access: 'read' | 'write' } {
+  return {
+    name: x.url.pathname
+      .split('/')
+      .pop()!
+      .replace(/\.git$/, ''),
+    access: x.r.readonly || x.r.role === 'reference' ? 'read' : 'write',
   };
 }
