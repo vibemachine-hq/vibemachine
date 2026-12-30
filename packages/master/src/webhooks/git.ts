@@ -485,12 +485,13 @@ export class GitWebhooks {
       return { status: 400, body: { error: { code: 'validation_failed', message: 'body is not a JSON object' } } };
     }
     const repoName = payloadRepoName(kind, payload);
-    const repo =
-      repoName !== null
-        ? this.opts.repos.repos
-            .list(project.id)
-            .find((r) => r.provider_access && remoteName(r)?.toLowerCase() === repoName.toLowerCase())
-        : undefined;
+    const rows = this.opts.repos.repos.list(project.id);
+    const named = rows.filter(
+      (r) => repoName !== null && r.provider_access && remoteName(r)?.toLowerCase() === repoName.toLowerCase(),
+    );
+    // Two hosts may each have a repo of this name (VM-3117): the delivery is about the one of its own kind.
+    const gitFor = this.opts.gitFor;
+    const repo = rows.some((r) => r.host) && gitFor ? named.find((r) => repoGit(gitFor, r).name === kind) : named[0];
     if (!repo) return { status: 202, body: { accepted: false, reason: 'repo is not part of the project' } };
     this.opts.delivered?.(project.id, repo.id);
     // A redelivery publishes nothing again: tag and merge pipelines would deploy twice (VM-1273).

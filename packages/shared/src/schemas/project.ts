@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { JsonObject, KeyPrefix, NonEmptyString, Slug, Timestamp, Ulid, BodyText, NameText, Version } from './common.js';
 import { IMPORT_MAX_FILE_MB_LIMIT } from '../constants.js';
 import { named } from './registry.js';
-import { RepoCreate } from './repo.js';
+import { ProjectRepoCreate } from './repo.js';
 
 /** SPEC §4.1; `deleted` = in the trash (decision 65, task 452): hidden, restorable until `purge_at`. */
 export const PROJECT_STATUSES = ['active', 'paused', 'archived', 'done', 'deleted'] as const;
@@ -91,7 +91,7 @@ export const ProjectCreate = named(
   z.object({
     name: NameText,
     description: BodyText.optional(),
-    repos: z.array(RepoCreate).optional(),
+    repos: z.array(ProjectRepoCreate).optional(),
     template: z.string().optional(),
     /** Explicit task key prefix; derived from the slug when omitted (SPEC §4.1). */
     key_prefix: KeyPrefix.optional(),

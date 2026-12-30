@@ -62,6 +62,17 @@ export const LEGACY_CREATE_PROVIDERS: ReadonlySet<string> = new Set([...ACCOUNT_
 export const hostsNewProjects = (row: Pick<IntegrationRow, 'migrated_table' | 'migrated_key'>): boolean =>
   row.migrated_table === 'git_providers' || (row.migrated_table === 'builtin' && row.migrated_key === 'builtin');
 
+/**
+ * What `repos.host` and `projects.git_provider` call this integration (VM-3117): the name of the git provider it
+ * mirrors, else its own; null when it hosts no repos.
+ */
+export function gitHostName(
+  row: Pick<IntegrationRow, 'name' | 'kinds' | 'migrated_table' | 'migrated_key'>,
+): string | null {
+  if (hostsNewProjects(row)) return row.migrated_key;
+  return !row.migrated_table && row.kinds.includes('git') ? row.name : null;
+}
+
 const secretName = (s: SecretInput): string | undefined =>
   typeof s === 'string' ? s : 'secret' in s ? s.secret : undefined;
 const secretValue = (s: SecretInput): string | undefined =>
