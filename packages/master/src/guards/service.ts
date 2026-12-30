@@ -60,7 +60,8 @@ const COUNTED: Record<string, (body: unknown, guards: GuardConfig) => Partial<Re
   requestController: () => ({ inbox_items: 1 }),
   // Only an assumption that opens a card (`InboxService.recordAssumption`); recording one on the task stays free.
   addAssumption: (body, { assumption_cards }) => {
-    const risky = (body as { risky?: unknown } | undefined)?.risky === true;
+    const b = body as { risky?: unknown; risk?: unknown } | undefined;
+    const risky = b?.risky === true || !!b?.risk;
     return assumption_cards === 'all' || (assumption_cards === 'risky_only' && risky) ? { inbox_items: 1 } : {};
   },
   createMemory: () => ({ memory_entries: 1 }),

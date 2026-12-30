@@ -1346,14 +1346,20 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   blocking and cannot be created through `POST /inbox`. The inbox has an "Agent decisions" filter; the task drawer
   shows each assumption's item state (open / OK / changed / auto). Assumptions recorded before VM-97 got no item (no
   backfill: the owner had already accepted the three open ones, VM-44/47/67, on 2026-11-29).
-  **Cards only for risky ones** (task VM-1621, VM-1594: 153 cards on prod, nearly all auto-confirmed unread): setting
-  `inbox.assumption_cards` (`risky_only` default, `all`, `off`; per project). With `risky_only` only an assumption
-  the run marks `vibem assume … --risky` (`{risky: true}`: risky or hard to undo) is an open card as above; `all`
-  makes one for each, `off` for none. The others get the same item recorded already confirmed — status `expired`,
-  OK by `auto`, no auto-resolve time, a thread line saying why, no `inbox.created` (nobody is notified) — so they sit
-  in the Archive where Change still works; the task's assumption reads `Answered: <text> (inbox <id>; recorded
-  without a card)`. The morning digest lists the period's agent decisions per project (cards or not, "Agent decisions
-  (confirmed unless you change them)"), and they are news on their own.
+  **Cards only for costly guesses** (tasks VM-1621, VM-3122): setting `inbox.assumption_cards` (`risky_only` default,
+  `all`, `off`; per project). With `risky_only` only an assumption whose wrong guess risks data loss, publishing, money,
+  security or the owner's devices is an open card as above: the run names the kind, `vibem assume … --risky
+  <data_loss|publishing|money|security|owner_device>` (`{risk}`), and the card says what is at stake. The CLI refuses
+  `--risky` without one of these kinds, so a design or naming choice cannot be a card; `{risky: true}` without a kind,
+  as CLIs from before VM-3122 send it, still makes one. `all` makes one for each, `off` for none. The others get the
+  same item recorded already confirmed — status `expired`, OK by `auto`, no auto-resolve time, a thread line saying
+  why, no `inbox.created` (nobody is notified) — so they sit in the Archive where Change still works; the task's
+  assumption reads `Answered: <text> (inbox <id>; recorded without a card)`. Because a card nobody answered ends in the
+  same state, the UI and `vibem inbox ls` show the recorded ones as `recorded` (`recordedWithoutCard`), not expired.
+  The morning digest's last section, "Agent decisions (confirmed unless you change them)", lists the period's decisions
+  of every project, cards or not, up to 100 (the rest: a link to the Archive), each with **Change**, which opens the
+  decision with Change picked (`/inbox?item=<id>&answer=change`; a link only picks an option that needs a text, it never
+  answers). They are news on their own.
 - **Blocking**: linked tasks → `blocked`; answering moves them back to `ready` and the answer is injected into the
   next run's context.
 - "Discuss" opens the project controller with the item in context; the controller may answer on the owner's behalf
