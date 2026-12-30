@@ -35,6 +35,20 @@ export const ANSWERED_ASSUMPTION_PREFIX = 'Answered: ';
 export const isOpenAssumption = (text: string): boolean => !text.startsWith(ANSWERED_ASSUMPTION_PREFIX);
 
 /**
+ * What a wrong guess would cost (`vibem assume --risky <kind>`, task VM-3122): only an assumption of one of these kinds
+ * is an inbox card of its own. Everything else, design and naming choices included, goes to the morning digest.
+ */
+export const ASSUMPTION_RISKS = ['data_loss', 'publishing', 'money', 'security', 'owner_device'] as const;
+export type AssumptionRisk = (typeof ASSUMPTION_RISKS)[number];
+export const ASSUMPTION_RISK_LABELS: Record<AssumptionRisk, string> = {
+  data_loss: 'data loss',
+  publishing: 'publishing',
+  money: 'money',
+  security: 'security',
+  owner_device: "the owner's devices",
+};
+
+/**
  * Built-in skills a global controller session gets on top of `skills.controller` (SPEC §13.2: global-only skills,
  * task 146); the UI names them instead of "not enabled" (task 451). `owner-checks` (task VM-460) is used in danger mode.
  * `pipeline-planning` and `chat-files` are also project controller defaults; listed here so the global controller keeps
@@ -155,3 +169,15 @@ export type DockerLeftoverKind = (typeof DOCKER_LEFTOVER_KINDS)[number];
 
 /** Names of project run images built from `.vibemachine/Dockerfile`: this and the project's slug. */
 export const PROJECT_IMAGE_PREFIX = 'vibem-project-';
+
+/**
+ * Whether an agent decision was recorded without a card (tasks VM-1621, VM-3122): it is stored as `expired` with OK by
+ * `auto`, like a card nobody answered, but never had an auto-resolve time. Nobody was asked, so it is no missed card.
+ */
+export const recordedWithoutCard = (item: {
+  type: string;
+  status: string;
+  auto_resolve_at?: string | null | undefined;
+  answer?: { by: string } | null | undefined;
+}): boolean =>
+  item.type === 'assumption' && item.status === 'expired' && item.answer?.by === 'auto' && !item.auto_resolve_at;

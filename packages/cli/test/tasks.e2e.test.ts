@@ -384,6 +384,15 @@ describe('vibem next / handoff / assume', () => {
     const as = await vibem(['assume', k, '-'], { env: { VIBEM_TOKEN: dev }, stdin: 'UTC everywhere\n' });
     expect(as.out[0]).toMatch(new RegExp(`^assumption 1 recorded {2}${k} `));
     expect((await vibem(['task', 'show', k, '--json'])).out.join('\n')).toContain('UTC everywhere');
+    // A card needs the kind of risk (VM-3122); a design choice has none.
+    const bare = await vibem(['assume', k, 'Badge on the right', '--risky', 'design'], { env: { VIBEM_TOKEN: dev } });
+    expect(bare.code).not.toBe(0);
+    expect(bare.err.join('\n')).toMatch(/--risky must be one of data_loss, publishing, money, security, owner_device/);
+    const card = await vibem(['assume', k, 'Drops old rows', '--risky', 'data_loss'], { env: { VIBEM_TOKEN: dev } });
+    expect(card.code).toBe(0);
+    const ls = (await vibem(['inbox', 'ls', '--type', 'assumption'])).out.join('\n');
+    expect(ls).toMatch(/assumption\s+recorded\(no card\).*UTC everywhere/);
+    expect(ls).toMatch(/assumption\s+open.*Drops old rows/);
     expect((await vibem(['assume', k, 'x'])).err[0]).toMatch(/forbidden/); // runs only
     expect((await vibem(['handoff', k], { env: { VIBEM_TOKEN: dev } })).code).toBe(2);
     expect((await vibem(['handoff', k, '   '], { env: { VIBEM_TOKEN: dev } })).code).toBe(2);

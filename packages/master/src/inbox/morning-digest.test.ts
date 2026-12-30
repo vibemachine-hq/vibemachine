@@ -316,7 +316,7 @@ describe('morning digest item (task VM-200)', () => {
     expect(digest().tick()).toBeNull();
   });
 
-  it("lists the night's agent decisions per project, cards or not, and they are news on their own (VM-1621)", () => {
+  it("lists the night's agent decisions in one section with Change, cards or not; they are news on their own (VM-1621, VM-3122)", () => {
     const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     at('2026-12-02T23:00:00.000Z');
     const quiet = db.repos.inbox.create({ project_id: p.id, type: 'assumption', title: 'Kept the old cache format' });
@@ -327,15 +327,45 @@ describe('morning digest item (task VM-200)', () => {
     expect(facts.projects[0]!.assumptions).toHaveLength(2);
     expect(facts.projects[0]!.assumptions).toEqual(
       expect.arrayContaining([
-        { text: 'Kept the old cache format', url: `/inbox?item=${quiet.id}` },
-        { text: 'Dropped the v1 endpoint', url: `/inbox?item=${card.id}` },
+        {
+          text: 'Kept the old cache format',
+          url: `/inbox?item=${quiet.id}`,
+          change: `/inbox?item=${quiet.id}&answer=change`,
+        },
+        {
+          text: 'Dropped the v1 endpoint',
+          url: `/inbox?item=${card.id}`,
+          change: `/inbox?item=${card.id}&answer=change`,
+        },
       ]),
     );
     expect(facts.new_items).toBe(0);
     const item = digest().tick()!;
     expect(item.title).toBe('Morning digest: 2 agent decisions');
-    expect(item.context).toContain('**Agent decisions (confirmed unless you change them)** (2)');
-    expect(item.context).toContain(`[Kept the old cache format](/inbox?item=${quiet.id})`);
+    expect(item.context).toContain('### Agent decisions (confirmed unless you change them)\n\n**Shop** (2)\n- ');
+    expect(item.context).toContain(
+      `- [Kept the old cache format](/inbox?item=${quiet.id}) · [Change](/inbox?item=${quiet.id}&answer=change)`,
+    );
+    // No project section without other news.
+    expect(item.context).not.toContain('### [Shop]');
+  });
+
+  it('lists every decision of a busy day, then links the Archive; an answered one has no Change (VM-3122)', () => {
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const zoo = db.repos.projects.create({ slug: 'zoo', name: 'Zoo' });
+    at('2026-12-02T23:00:00.000Z');
+    const add = (project_id: string, title: string) => db.repos.inbox.create({ project_id, type: 'assumption', title });
+    for (let i = 0; i < 51; i++) add(shop.id, `Choice ${i}`);
+    db.repos.inbox.update(add(shop.id, 'Settled').id, { status: 'answered' });
+    for (let i = 0; i < 60; i++) add(zoo.id, `Zoo ${i}`);
+    at('2026-12-03T08:30:00.000Z');
+    const text = digest().tick()!.context;
+    expect(text.match(/### Agent decisions/g)).toHaveLength(1);
+    expect(text).toContain('**Shop** (52)');
+    expect(text.match(/\[Choice \d+\]/g)).toHaveLength(51);
+    expect(text).toMatch(/- \[Settled\]\([^)]*\)(\n|$)/);
+    expect(text.match(/\[Zoo \d+\]/g)).toHaveLength(48);
+    expect(text).toContain('- [12 more in the Archive](/inbox?status=archive&type=assumption&project=zoo)');
   });
 
   it('renders nothing for an empty period, and long lists end with a count', () => {

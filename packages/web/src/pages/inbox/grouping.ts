@@ -6,7 +6,7 @@
  * like the Needs me queue leaves them out (VM-2080). VM-1129: also by status (the VM-1015 order: open first, then
  * expired, resolved), type or title, newest first within each.
  */
-import { inboxNeedsMe } from '@vibem/shared';
+import { inboxNeedsMe, recordedWithoutCard } from '@vibem/shared';
 import type { InboxItem, InboxProjectRef, InboxTaskRef, InboxType } from '@vibem/shared';
 import { statusRank } from '../../ui/sort.js';
 
@@ -145,6 +145,8 @@ export interface ProjectGroup<T> {
   answered: number;
   resolved: number;
   expired: number;
+  /** Agent decisions that never were a card (VM-3122): stored as expired, not counted as such. */
+  recorded: number;
   urgent: number;
   blocking: number;
   /** The soonest auto-answer of an open item that needs the owner, or null. */
@@ -156,7 +158,9 @@ export const projectKey = (projectId: string | null) => projectId ?? PLATFORM_KE
 export const taskKey = (projectId: string | null, taskId: string | null) =>
   `${projectKey(projectId)}/${taskId ?? 'none'}`;
 
-type Groupable = Rankable & Pick<InboxItem, 'project_id' | 'task_ids'> & Partial<Pick<InboxItem, 'project' | 'tasks'>>;
+type Groupable = Rankable &
+  Pick<InboxItem, 'project_id' | 'task_ids'> &
+  Partial<Pick<InboxItem, 'project' | 'tasks' | 'answer'>>;
 
 /** The task an item groups under: its first linked task that still exists. */
 export function firstTask(item: Pick<InboxItem, 'task_ids'> & Partial<Pick<InboxItem, 'tasks'>>): InboxTaskRef | null {
@@ -182,6 +186,7 @@ export function groupInbox<T extends Groupable>(items: readonly T[], sort: Inbox
         answered: 0,
         resolved: 0,
         expired: 0,
+        recorded: 0,
         urgent: 0,
         blocking: 0,
         autoAt: null,
@@ -198,7 +203,8 @@ export function groupInbox<T extends Groupable>(items: readonly T[], sort: Inbox
     }
     (itemIsFyi(item) ? t.fyi : t.needs).push(item);
     if (item.created_at < t.oldest) t.oldest = item.created_at;
-    if (item.status !== 'open') p[item.status]++;
+    if (recordedWithoutCard(item)) p.recorded++;
+    else if (item.status !== 'open') p[item.status]++;
     else if (itemIsFyi(item)) p.fyi++;
     else p.needs++;
     if (item.status === 'open' && item.urgency === 'urgent') p.urgent++;

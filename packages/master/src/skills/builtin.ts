@@ -117,8 +117,10 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
   owner gets a notice with Reopen).
 
 ## Decisions and questions
-- Small product choice: decide, then \`vibem assume <KEY> "<what you chose and why>"\` and continue. Add \`--risky\`
-  when it is risky or hard to undo: only those reach the owner as an inbox card; the rest go to the daily digest.
+- Small product choice: decide, then \`vibem assume <KEY> "<what you chose and why>"\` and continue. It goes to
+  the owner's daily digest; name the choices that matter in the handoff too.
+- A guess that is costly or hard to undo when wrong: add \`--risky <kind>\` (data_loss, publishing, money, security,
+  owner_device); only those are an inbox card. Design, naming, layout and implementation choices never are.
 - The owner must decide: \`vibem ask "<question>" --opt a=<label> --opt b=<label> --default a --recommend b\`
   (non-blocking; the default applies if nobody answers).
 - One question per card: options that answer that one question, a default, your recommendation and a link to the
