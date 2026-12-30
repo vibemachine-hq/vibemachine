@@ -107,6 +107,13 @@ export const SETTINGS_SECTIONS: readonly SectionEntry[] = [
     projectOnly: true,
   },
   {
+    key: 'project-files',
+    label: 'Files',
+    keywords: 'files large data dataset archive upload share nodes media builds',
+    project: 'files',
+    projectOnly: true,
+  },
+  {
     key: 'project-danger',
     label: 'Danger zone',
     keywords: 'danger switches delete finish archive project',

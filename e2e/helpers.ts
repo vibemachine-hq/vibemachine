@@ -233,6 +233,7 @@ export const STATIC: [string, string][] = [
   ['project-repos', '/projects/shop/repos'],
   ['project-settings', '/projects/shop/settings'],
   ['project-settings-secrets', '/projects/shop/settings?section=secrets'],
+  ['project-settings-files', '/projects/shop/settings?section=files'],
   ['project-settings-tools', '/projects/shop/settings?section=tools'],
   ['project-settings-registry', '/projects/shop/settings?section=registry'],
   ['project-settings-permissions', '/projects/shop/settings?section=permissions'],
