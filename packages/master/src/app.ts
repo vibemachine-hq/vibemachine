@@ -533,7 +533,7 @@ import { HealthEvents } from './inbox/health-events.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
 import type { ServiceProbe } from './outages/probe.js';
-import { ServiceOutages } from './outages/service-outages.js';
+import { isServiceRecovered, ServiceOutages } from './outages/service-outages.js';
 import { queueVulnScans, VULN_SCAN_JOB, vulnScanRunner } from './security/vuln-scan.js';
 import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } from './git/merge-scan.js';
 import { MasterDownItems, watchdogChannel, watchdogConfig, watchdogTargets } from './inbox/master-down.js';
@@ -3436,6 +3436,11 @@ export async function buildApp({
     app.addHook('onClose', async () => void offScan());
   }
   if (bus) {
+    // Run merges that waited for a git server that did not answer (VM-3135).
+    const offRecovered = bus.subscribe((event) => {
+      if (isServiceRecovered(event)) runMerges?.serviceRecovered();
+    });
+    app.addHook('onClose', async () => void offRecovered());
     // The owner's answer on a held merge (VM-856): merge the held branches or send the run's tasks back.
     const offHold = bus.subscribe((event) => {
       if (event.type !== 'inbox.answered') return;
@@ -3571,6 +3576,8 @@ export async function buildApp({
                 }
               : {}),
             ...(bus ? { events: bus } : {}),
+            // A git server that does not answer (VM-3123): the merge waits for it (VM-3135).
+            serviceDown: async (repo: Repo) => (await serviceOutages?.gitDown(repo)) ?? null,
             // SSH remotes merge on the master (VM-963); generic remotes with a vault credential on the run's node.
             nodeMerge: (run, repo, input) =>
               sshRemote(repo.remote)

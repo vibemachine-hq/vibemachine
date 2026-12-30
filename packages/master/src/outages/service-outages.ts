@@ -13,7 +13,14 @@
  *
  * An outage survives a restart through its last event (`service.outage` / `service.recovered`).
  */
-import { DEFAULT_EGRESS_ALLOW, integrationHealthKey, type JsonObject, type Project } from '@vibem/shared';
+import {
+  DEFAULT_EGRESS_ALLOW,
+  integrationHealthKey,
+  type EventEnvelope,
+  type JsonObject,
+  type Project,
+  type Repo,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import type { EventBus } from '../events/index.js';
@@ -24,6 +31,9 @@ import type { ServiceProbe } from './probe.js';
 
 export const SERVICE_OUTAGE_EVENT = 'service.outage';
 export const SERVICE_RECOVERED_EVENT = 'service.recovered';
+/** Whether a bus event says a service answers again (it has no type of its own there: it travels as `activity`). */
+export const isServiceRecovered = (event: EventEnvelope): boolean =>
+  event.type === 'activity' && (event.data as { type?: unknown } | null)?.type === SERVICE_RECOVERED_EVENT;
 /** Health item key: `service-outage:<integration id>`, or the origin of a server without an integration. */
 export const SERVICE_OUTAGE_KEY = 'service-outage:';
 
@@ -207,6 +217,20 @@ export class ServiceOutages {
   }
 
   /**
+   * `<service> does not answer` when the git server of a repo is down, asked now unless that is known; null = it answers
+   * or is not watched (the built-in server, a project whose runs cannot start). A run merge waits for it (VM-3135).
+   */
+  async gitDown(repo: Pick<Repo, 'project_id' | 'remote'>): Promise<string | null> {
+    const origin = remoteOrigin(repo.remote);
+    if (!origin || origin === this.deps.ownOrigin) return null;
+    if (!RUNS_START.has(this.deps.repos.projects.get(repo.project_id)?.status ?? '')) return null;
+    const s = this.state(origin, 'git', origin.startsWith('ssh:') ? origin : refsUrl(repo.remote));
+    if (s.status !== 'down') await this.check(s);
+    // Still `suspect` = the master shut down while it asked: the next process asks again.
+    return s.status === 'up' ? null : `${this.nameOf(s)} does not answer`;
+  }
+
+  /**
    * A run failed before its agent started: whether a service it needs is the cause. An error that points at a service
    * thought to be up has it probed now (`checking`): the caller tries the run again instead of blaming the project.
    */
@@ -248,6 +272,8 @@ export class ServiceOutages {
     const servers = this.gitServers();
     for (const [origin, url] of servers) this.state(origin, 'git', url);
     for (const s of [...this.states.values()]) {
+      // Being asked now, for a merge of a paused project perhaps (VM-3135): the answer decides.
+      if (this.checking.has(s.origin)) continue;
       // Nothing active lives there any more: no reason to ask, and nothing waits for it.
       if (s.kind === 'git' && s.status === 'up' ? !servers.has(s.origin) : !this.affected(s).length) this.forget(s);
     }

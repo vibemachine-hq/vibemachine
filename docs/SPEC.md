@@ -3077,6 +3077,13 @@ dev|test|merge] [--global]`.
     When the outage was not known yet, the run gets a setup retry (once also for git's "could not read Username", which
     is how a proxy without an upstream answer reads) while the service is asked, and then stops or goes on;
   - a push cut by it is not taken for a refused credential (VM-2182); the node keeps the work;
+  - a run-end merge waits (VM-3135): the master asks the git servers of the run's repos before it scans, gates or merges
+    anything, and again when a merge or a pull request fails. While one does not answer, `stamps.merge_pending` stays on
+    the run with the repos left, the run log says what it waits for, tests of the project wait as for a running merge,
+    and the merge runs on `service.recovered`, without a time limit and over master restarts: no `run.merge_failed`, no
+    merge task. A connection cut while the server answers is tried once more. A merge the server refuses fails as before.
+    A merge on review answers `skipped` with the service named; the work merges when the run ends. A workspace terminal's
+    merge does not wait;
   - one `health` item per service (key `service-outage:<integration id or origin>`) names the service, the error and the
     waiting projects, replaces the integration's own "is failing" item, and resolves itself on recovery; the scheduler
     goes on at once. Events `service.outage` / `service.recovered`; the last one of a service carries an outage over a

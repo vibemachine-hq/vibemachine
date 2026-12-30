@@ -7619,6 +7619,15 @@ names. An import takes an archived host only from an integration open to every p
   VM-276). A session is a registered test device across projects, else a place name within one project: the same words
   in two projects may mean two places. `inbox.owner_checks: owner|off` keeps every step with the owner.
 
+### 2026-12-30 — A run merge waits for a git server that does not answer (agent decision, VM-3135)
+
+The run-end merge uses the mark and the queue of a merge that waits for its node (VM-2265), but without a time limit: the
+outage has a card and holds the project's runs already, so there is nothing to fail early for. The whole merge of the run
+waits, also for its repos on servers that answer: the pre-merge gate judges all paths of a run together, and a secret scan
+that cannot fetch would raise a card about the outage. After the wait the holds are judged again. The server is asked
+directly instead of guessing from the error text; the text only decides whether a short cut is tried once more. A merge on
+review does not wait, since the agent would sit idle: the run-end merge takes the work.
+
 ### 2026-12-30 — Confirmations of one kind share a card, not an approval (owner request, VM-3125)
 
 Four MCP servers added in a row were four cards. They are now one, but only in how they are shown: every call keeps its
