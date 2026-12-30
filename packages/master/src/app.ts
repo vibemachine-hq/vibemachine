@@ -428,7 +428,12 @@ import {
   scheduledPruneParams,
   type NodeChannelInfo,
 } from './nodes/index.js';
-import { registerDeviceRoutes, registerNodeHistoryRoute, registerNodeRoutes } from './api/nodes.js';
+import {
+  registerDeviceRoutes,
+  registerTestDeviceRoutes,
+  registerNodeHistoryRoute,
+  registerNodeRoutes,
+} from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
 import { WeeklyReport } from './inbox/weekly-report.js';
 import { heldToolUpdates, UpdateDigest } from './updates/digest.js';
@@ -460,6 +465,7 @@ import {
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
 import { DeviceService } from './nodes/devices.js';
+import { TEST_DEVICE_CHECK_MS, TestDeviceService } from './nodes/test-devices.js';
 import { MachineJobs } from './nodes/machine-jobs.js';
 import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
@@ -2509,6 +2515,20 @@ export async function buildApp({
       },
       () => db.repos.pipelines.list().flatMap(pipelineExternalRefs),
     );
+    // Test devices (VM-3120).
+    inlineSecrets.addSource(
+      function* () {
+        for (const d of db.repos.testDevices.list()) {
+          if (!d.credential) continue;
+          yield { secret: d.credential, kind: 'test_device', id: d.id, label: `test device ${d.name}` };
+        }
+      },
+      (from, to) => {
+        for (const d of db.repos.testDevices.list()) {
+          if (d.credential === from) db.repos.testDevices.update(d.id, { credential: to });
+        }
+      },
+    );
     // Node env vars (VM-1221, VM-2445); their external refs follow a rename of their integration (VM-2322).
     inlineSecrets.addSource(
       function* () {
@@ -2540,16 +2560,40 @@ export async function buildApp({
   let terminalService: TerminalService | undefined;
   /** Salvage of lost runs by restarted nodes (task VM-155); built once the run dispatcher exists. */
   let runSalvage: RunSalvage | undefined;
-  // Devices discovered on nodes (task 518).
+  // Test devices (task VM-3120), and the devices discovered on nodes (task 518).
+  const holdsDevices = (runId: string) => {
+    const run = db?.repos.runs.get(runId);
+    return !!run && !ENDED_RUN_STATUSES.has(run.status);
+  };
+  const testDevices = db
+    ? new TestDeviceService({
+        repos: db.repos,
+        now,
+        ...(bus ? { events: bus } : {}),
+        runActive: holdsDevices,
+        ...(secretVault ? { vault: secretVault } : {}),
+        ...(inlineSecrets ? { inline: inlineSecrets } : {}),
+        log: (msg, data) => app.log.warn(data, msg),
+      })
+    : undefined;
+  if (testDevices) {
+    const round = () =>
+      void testDevices.tick().catch((err: unknown) => app.log.warn({ err }, 'checking the test devices failed'));
+    let timer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      round();
+      timer = setInterval(round, TEST_DEVICE_CHECK_MS);
+      timer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(timer));
+  }
   const deviceService = db
     ? new DeviceService({
         repos: db.repos,
         now,
         ...(bus ? { events: bus } : {}),
-        runActive: (runId) => {
-          const run = db.repos.runs.get(runId);
-          return !!run && !ENDED_RUN_STATUSES.has(run.status);
-        },
+        ...(testDevices ? { testDevices } : {}),
+        runActive: holdsDevices,
       })
     : undefined;
   // Limits refresh probes (task 541); built once the node service exists, read lazily by its secrets hook.
@@ -2654,8 +2698,11 @@ export async function buildApp({
                     }),
                     ...(bus ? { events: bus } : {}),
                     allowInsecure: env.nodeSecretsInsecure === true,
+                    // Test devices (VM-3120): their credentials go to the run holding the device only.
+                    ...(testDevices ? { withheld: () => testDevices.credentialNames() } : {}),
                     // Vault secrets referenced by the run's MCP servers (`{{secret:NAME}}`, task 136).
                     sources: [
+                      (run: { id: string }): Record<string, string> => testDevices?.sessionEnv(run.id) ?? {},
                       // Node env vars backed by vault secrets (task VM-135): only secrets scoped to the run's project.
                       (run: { id: string; project_id: string; node_id: string }): Record<string, string> => {
                         const r = db.repos.runs.get(run.id);
@@ -3028,6 +3075,7 @@ export async function buildApp({
         db,
         repos: db.repos,
         now,
+        ...(testDevices ? { testDevices } : {}),
         ...(runLog ? { runLog } : {}),
         // Idle controller/chat sessions hold only a small baseline in placement (VM-973).
         ...(transcriptService
@@ -6264,6 +6312,7 @@ export async function buildApp({
           return { jobs: queued };
         });
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
+        if (testDevices) registerTestDeviceRoutes(api, { repos: db.repos }, testDevices);
         if (nodeHistory) registerNodeHistoryRoute(api, { repos: db.repos }, nodeService, nodeHistory);
         if (gitProxyLimiter)
           registerRoute(api, routes.getGitProxyStats, { repos: db.repos }, () => gitProxyLimiter.stats());

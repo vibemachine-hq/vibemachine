@@ -25,6 +25,7 @@ import { milestoneRepository } from './repositories/milestones.js';
 import { laneRepository } from './repositories/lanes.js';
 import {
   deviceRepository,
+  testDeviceRepository,
   nodeLogRepository,
   nodePurgeRepository,
   nodeRepository,
@@ -127,6 +128,7 @@ export function createRepositories(base: RepoContext) {
     diagnoses: diagnosisRepository(ctx),
     nodes: nodeRepository(ctx),
     devices: deviceRepository(ctx),
+    testDevices: testDeviceRepository(ctx),
     nodePurges: nodePurgeRepository(ctx),
     nodeLogs: nodeLogRepository(ctx),
     nodeSamples: nodeSampleRepository(ctx),

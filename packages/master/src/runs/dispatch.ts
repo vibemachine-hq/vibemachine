@@ -168,7 +168,8 @@ export interface NodeRunDispatcherOptions {
   /** Pins the SSH host keys of the run's SSH remotes before the node connects (task 323). */
   knownHosts?: { ensure(remotes: readonly string[]): Promise<void> };
   /** Host devices of the run's tasks (task 519): locked and passed into the container. */
-  devices?: Pick<DeviceService, 'acquire' | 'release'> & Partial<Pick<DeviceService, 'acquireGpus'>>;
+  devices?: Pick<DeviceService, 'acquire' | 'release'> &
+    Partial<Pick<DeviceService, 'acquireGpus' | 'testDeviceHosts' | 'testDeviceNote'>>;
   /** Skills of the run's mode (task 145): delivered by the node to the provider CLI. */
   skills?: Pick<SkillService, 'forRun'>;
   /** "MCP for agents" (VM-821): integration MCP servers a project's runs of a mode get, through the master's proxy. */
@@ -349,6 +350,9 @@ export class NodeRunDispatcher implements RunDispatcher {
       payload.prompt = `${payload.prompt.trimEnd()}\n\n${taskFilesNote(task.key, files)}\n`;
       if (files.files.length) payload.attachments = taskFileAttachments(task.key, files.files);
     }
+    // Its test devices (VM-3120): the address and what the owner says must not be touched.
+    const deviceNote = this.opts.devices?.testDeviceNote?.(this.deviceLabels(run));
+    if (deviceNote) payload.prompt = `${payload.prompt.trimEnd()}\n\n${deviceNote}\n`;
     // An interactive session's first user message follows the assembled context (task 360).
     if (opts.message) payload.prompt = `${payload.prompt.trimEnd()}\n\n${opts.message}\n`;
     // Its attachments (task 537) are saved into the workspace by the node; images go to the CLI as image input.
@@ -494,6 +498,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     try {
       const devices = this.lockDevices(run);
       if (devices.length) payload.devices = devices;
+      // The run's test devices (VM-3120) are reachable under an allow list too.
+      const hosts = this.opts.devices?.testDeviceHosts?.(run.id) ?? [];
+      if (hosts.length && payload.network.policy === 'allowlist') {
+        payload.network.allow = [...new Set([...payload.network.allow, ...hosts])];
+      }
     } catch (err) {
       // The devices were locked and the GPU was taken: nothing starts, so nothing stays locked (VM-2446).
       this.opts.devices?.release(run.id);
@@ -501,10 +510,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
   }
 
+  private deviceLabels(run: Run): string[] {
+    return (run.task_ids ?? []).flatMap((id) => this.opts.repos.tasks.get(id)?.requirements?.devices ?? []);
+  }
+
   private lockDevices(run: Run): RunDevice[] {
     if (!this.opts.devices || !run.node_id) return [];
-    const labels = (run.task_ids ?? []).flatMap((id) => this.opts.repos.tasks.get(id)?.requirements?.devices ?? []);
-    const devices = this.opts.devices.acquire(run.id, run.node_id, labels, run.project_id);
+    const devices = this.opts.devices.acquire(run.id, run.node_id, this.deviceLabels(run), run.project_id);
     // GPUs the run asked for (task VM-271): chosen and locked (exclusive) or counted (shared) on its node.
     const gpus = this.opts.devices.acquireGpus?.(run.id, run.node_id, run.resources?.gpu, run.project_id) ?? [];
     return [...devices, ...gpus];

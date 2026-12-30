@@ -287,6 +287,15 @@ import {
   ToolLatest,
 } from '../schemas/node.js';
 import { Device, DevicePatch } from '../schemas/device.js';
+import {
+  TestDeviceAccess,
+  TestDeviceAuthorize,
+  TestDeviceCreate,
+  TestDeviceFacts,
+  TestDevicePatch,
+  TestDeviceUse,
+  TestDeviceView,
+} from '../schemas/test-device.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate, NodeRemoveResult } from '../schemas/node-protocol.js';
 import {
   ContainerLogsQuery,
@@ -543,6 +552,9 @@ const SecretParams = z.object({ name: SecretName });
 const AccountParams = z.object({ id: described(NonEmptyString, 'Account ULID or name') });
 const SetupTokenParams = z.object({ login_id: Ulid });
 const NodeParams = z.object({ id: described(NonEmptyString, 'Node ULID or name') });
+const TestDeviceParams = z.object({
+  dev: described(z.string().min(1).max(100), 'Test device ULID or name (case-insensitive)'),
+});
 const NodeToolParams = NodeParams.extend({ name: described(NonEmptyString.max(64), 'Tool name (claude, codex)') });
 const ContainerParams = NodeParams.extend({
   container: described(NonEmptyString.max(256), 'Container id, unique id prefix or name'),
@@ -5305,6 +5317,106 @@ const nodeRoutes = defineRoutes({
     body: DevicePatch,
     ifMatch: true,
     response: Device,
+  },
+  getTestDevices: {
+    method: 'GET',
+    path: '/test-devices',
+    summary:
+      'Test devices with their state and who holds them; runs and project controllers see those of their project (SPEC §4.8)',
+    tags: ['nodes'],
+    scopes: [O, C, R],
+    response: z.object({ items: z.array(TestDeviceView) }),
+  },
+  createTestDevice: {
+    method: 'POST',
+    path: '/test-devices',
+    summary:
+      'Register a test device: connection (SSH, ADB, attached to a node), credential, labels, allowed projects, notes',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    body: TestDeviceCreate,
+    response: TestDeviceView,
+    status: 201,
+  },
+  updateTestDevice: {
+    method: 'PATCH',
+    path: '/test-devices/:dev',
+    summary: 'Change a test device',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: TestDeviceParams,
+    body: TestDevicePatch,
+    ifMatch: true,
+    response: TestDeviceView,
+  },
+  deleteTestDevice: {
+    method: 'DELETE',
+    path: '/test-devices/:dev',
+    summary: 'Remove a test device (409 while a run holds it)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    destructive: true,
+    params: TestDeviceParams,
+    response: OkResponse,
+  },
+  useTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/use',
+    summary: 'Mark a test device as in use by the owner (optionally until a time) or free it again',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: TestDeviceParams,
+    body: TestDeviceUse,
+    response: TestDeviceView,
+  },
+  takeTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/take',
+    summary: 'Take a test device for the calling run, exclusively until it ends or releases it (409 with why)',
+    tags: ['nodes'],
+    scopes: [R],
+    params: TestDeviceParams,
+    response: TestDeviceView,
+  },
+  releaseTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/release',
+    summary: 'Give back a test device the calling run holds',
+    tags: ['nodes'],
+    scopes: [R],
+    params: TestDeviceParams,
+    response: TestDeviceView,
+  },
+  getTestDeviceConnection: {
+    method: 'GET',
+    path: '/test-devices/:dev/connection',
+    summary:
+      'How to reach a test device (address, adb serial or device node) and its credential, only for the run holding it',
+    tags: ['nodes'],
+    scopes: [R],
+    params: TestDeviceParams,
+    response: TestDeviceAccess,
+  },
+  reportTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/facts',
+    summary: 'What the run holding a test device read from it: model, OS, architecture, screen, battery, free space',
+    tags: ['nodes'],
+    scopes: [R],
+    params: TestDeviceParams,
+    body: TestDeviceFacts,
+    response: TestDeviceView,
+  },
+  authorizeTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/authorize',
+    summary:
+      'Have an Android device over Wi-Fi accept the ADB key: with its pairing code, or by the question on its screen',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: TestDeviceParams,
+    body: TestDeviceAuthorize,
+    response: TestDeviceView,
   },
   patchNode: {
     method: 'PATCH',

@@ -43,6 +43,12 @@ export interface CliIO {
    * remote and no key). Absent when stdin or stderr is not a TTY (scripts, runs, controllers): never ask then.
    */
   prompt?(question: string): Promise<string>;
+  /** Runs a local program (adb, ssh; VM-3120) and returns its exit code and output; `code: null` = not installed. */
+  exec?(
+    cmd: string,
+    args: readonly string[],
+    opts: { env?: Readonly<Record<string, string>>; timeoutMs: number },
+  ): Promise<{ code: number | null; out: string }>;
 }
 
 /** Chunks of a stream body: an async iterable as is, a web stream through its reader. */
@@ -82,6 +88,20 @@ export async function processIO(): Promise<CliIO> {
       return Buffer.concat(chunks).toString('utf8');
     },
     readFile: (p) => fs.readFile(p, 'utf8'),
+    exec: async (cmd, args, opts) => {
+      // Loaded on use: child_process stays out of every other command's start-up.
+      const { execFile } = await import('node:child_process');
+      return new Promise((resolve) => {
+        const env = { ...process.env, ...opts.env };
+        const child = execFile(cmd, [...args], { env, timeout: opts.timeoutMs }, (err, stdout, stderr) => {
+          const out = `${stdout}\n${stderr}`.trim();
+          if (!err) return resolve({ code: 0, out });
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return resolve({ code: null, out });
+          resolve({ code: typeof err.code === 'number' ? err.code : 1, out });
+        });
+        child.stdin?.end();
+      });
+    },
     writeFile: async (p, content, mode) => {
       await fs.mkdir(path.dirname(p), { recursive: true, mode: 0o700 });
       await fs.writeFile(p, content, { mode: mode ?? 0o644 });

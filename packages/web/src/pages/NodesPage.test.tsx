@@ -13,7 +13,6 @@ import {
   cordonReasonText,
   NodesPage,
   deviceIdentity,
-  deviceProjectsText,
   gpuBlocker,
   gpuUsageOf,
   gpuUsageText,
@@ -29,6 +28,7 @@ import {
   removeBlocked,
   heldCordon,
 } from './NodesPage.js';
+import { deviceProjectsText } from './deviceForm.js';
 import {
   memoryCountedText,
   nodeRunsText,

@@ -1859,6 +1859,19 @@ device's host group as a supplementary group (`GroupAdd`; the node, which sees o
 minutes with a throwaway `stat` container of the run image: no network, no capabilities, 32 MB);
 `no-format` is best effort — the session's `VIBEM_DEVICES` (`label=path:protect` lines) tells the agent not to format
 or partition it. The host runtime gets no devices.
+*Test devices (task VM-3120, first part: SSH):* devices runs reach over the network are registered by the owner
+beside the node devices: `id, name, host, port, username, credential (vault secret name), notes, allowed_projects[],
+all_projects, online (null = not checked), last_seen_at, lock_run_id, owner_use {since, until, note}`. A task asks for one
+by its name in `requirements.devices`, like a node device's label (a name is one or the other, 409 otherwise); a running
+session takes one with `vibem test-device take`. Always exclusive: the run holds it from its creation until it ends, gives it
+back or sleeps on a usage limit; a lock of an ended run is stale. While it is held, offline, or marked "in use" by the
+owner (until freed or `until` passed) no new run gets it: starts answer 409 (`device_locked`, `device_unavailable`) and
+`GET /scheduler` names the reason of the waiting task; the present holder keeps it. The master opens a TCP connection to
+each device every minute (two misses in a row = offline). The credential is never a project secret in a session, also
+when the vault scopes it to the project: only the holder gets it, as `VIBEM_DEVICE_<NAME>_CREDENTIAL` next to
+`VIBEM_TEST_DEVICES` (`name=user@host:port` lines) at its start or through `GET /test-devices/:dev/credential`;
+the vault's redaction covers it. The prompt names the run's devices with the owner's notes; under an allow-list network
+policy their hosts are allowed.
 
 ### 4.9 Account
 Planned (§17.44, M14): accounts become integrations of kind `ai` (same ids), managed under Integrations › AI.

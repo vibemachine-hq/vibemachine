@@ -70,6 +70,8 @@ import {
   modelProvider,
   runProfileProvider,
   runProfileKey,
+  attachedElsewhere,
+  pickTestDevices,
 } from '@vibem/shared';
 import { isOomFailure, oomRetryRefusal, planOomRetry, type OomRetryPlan, type OomRetryRefusal } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf, isShortThrottle } from '@vibem/agent-adapters';
@@ -88,6 +90,7 @@ import { isVariant, isVariantRun, runVariant, variantName } from '../tasks/desig
 import { chatModel, chooseModel, variantModel, type ModelChoice, type ProfileInput } from './model-policy.js';
 import { explainPlacement, modeLimitRefusal, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
+import type { TestDeviceService } from '../nodes/test-devices.js';
 import { requiredMountRefusal } from '../nodes/mounts.js';
 import type { NodeScopeTarget } from '@vibem/shared';
 import type { RunLogService } from './run-log.js';
@@ -236,6 +239,7 @@ export interface RunServiceOptions {
         Repositories,
         | 'repos'
         | 'devices'
+        | 'testDevices'
         | 'events'
         | 'accounts'
         | 'controllerPending'
@@ -244,6 +248,8 @@ export interface RunServiceOptions {
         | 'apiTokens'
       >
     >;
+  /** Test devices (task VM-3120): a new run holds those of its task from its creation. */
+  testDevices?: Pick<TestDeviceService, 'acquire'>;
   accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose' | 'providerFor'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
@@ -1219,6 +1225,8 @@ export class RunService {
           ...(body.node ? { node_pinned: true } : {}),
         },
       }) as Run;
+      // Held from now on (VM-3120), not only from its dispatch: two starts at once cannot both count on the device.
+      if (!interactive) this.opts.testDevices?.acquire(created.id, requiredDevices(task), project.id);
       this.opts.events?.publish({
         type: 'run.queued',
         actor,
@@ -1975,6 +1983,7 @@ export class RunService {
         this.variantOf(run, config)?.accounts,
         failed,
         run.stamps?.account_pin,
+        run.id,
       );
     } catch (err) {
       const why = err instanceof HttpError ? err.message.replace(/^no node can take the run: /, '') : String(err);
@@ -4925,6 +4934,8 @@ export class RunService {
     avoid?: ReadonlySet<string>,
     /** A run profile's pinned account (VM-1911): only that account. */
     accountPin?: string,
+    /** The run being moved (VM-1813): the test devices it holds are free for it. */
+    forRun?: string,
   ): {
     node: Node;
     account: ReturnType<AccountService['select']>;
@@ -4995,19 +5006,31 @@ export class RunService {
       ...(accountPin !== undefined ? { pin: accountPin } : {}),
     });
     // Without the devices repository (tests without devices) a device requirement cannot be met anywhere.
+    const holds = (id: string) => {
+      const holder = repos.runs.get(id);
+      return !!holder && !ENDED_RUN_STATUSES.has(holder.status);
+    };
+    // Test devices (VM-3120): one that cannot be had now refuses every node, an attached one all but its own.
+    const wantedDevices = pickTestDevices(
+      repos.testDevices?.list() ?? [],
+      devices,
+      project.id,
+      forRun ?? null,
+      holds,
+      this.now(),
+    );
     const deviceRefusal = (node: Node): string | null => {
-      const res = pickDevices(repos.devices?.list(node.id) ?? [], devices, project.id, null, (id) => {
-        const holder = repos.runs.get(id);
-        return !!holder && !ENDED_RUN_STATUSES.has(holder.status);
-      });
+      const { short, picked, rest } = wantedDevices;
+      if (short) return `device "${short.label}": ${short.why}`;
+      const own = repos.devices?.list(node.id) ?? [];
+      const away = attachedElsewhere(picked, own);
+      if (away) return away;
+      const res = pickDevices(own, rest, project.id, null, holds);
       return 'short' in res ? `device "${res.short.label}": ${res.short.why}` : null;
     };
     const gpuRefusal = (node: Node): string | null => {
       if (!gpu) return null;
-      const res = pickGpus(repos.devices?.list(node.id) ?? [], gpu, project.id, null, (id) => {
-        const holder = repos.runs.get(id);
-        return !!holder && !ENDED_RUN_STATUSES.has(holder.status);
-      });
+      const res = pickGpus(repos.devices?.list(node.id) ?? [], gpu, project.id, null, holds);
       return 'short' in res ? `gpu: ${res.short}` : null;
     };
     const attempt = (overcommit: boolean) =>

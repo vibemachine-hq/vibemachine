@@ -7554,3 +7554,20 @@ decide this alone: it does not see the other nodes' runs.
   cached copy costs one transfer per node. Nodes fetch over HTTP with their node token, not in channel messages: `Range`
   gives resume, and base64 pieces of several GB would delay heartbeats. Runs only read by default; publishing is a
   permission the owner may give a run type. An external store (S3, NAS) can come later behind the same API.
+
+### 2026-12-30 — One registry of test devices, whatever connects them (VM-3120)
+
+Owner request: one registry for every kind of test device, with one reservation. Agent decisions:
+
+- A device is asked for by name in `requirements.devices`, like a node device's label, so names and labels may not
+  overlap. The hold starts when the run is created, not at its dispatch, so two starts at once cannot both count on the
+  device. The owner's "in use" mark does not take a device from the run that holds it. A device that does not answer is
+  given to no run.
+- An attached device (USB, serial) refers to the device its node discovered and gives it its name as label. The node
+  keeps doing what it did (discovery, passing it into the container); reservation is the registry's. Node devices that
+  nobody registers work as before.
+- A run cannot take an attached device after its start or give it back early: it is part of the run's container.
+- Each Android device has an ADB key of its own, made when it is added. A device has to accept a key once; a key per run
+  would ask on its screen every time, and one key for all would let a run into devices it does not hold.
+- The run that takes a device reads its facts, with one script for every connection. The master needs no way in for
+  that, and it also works for devices only a node reaches. The master itself uses adb only to pair a device.

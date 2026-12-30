@@ -4,6 +4,8 @@
  */
 import type { TaskRequirements } from './schemas/task.js';
 import type { Device, GpuRequest } from './schemas/device.js';
+import type { TestDevice } from './schemas/test-device.js';
+import { attachedDevice } from './test-devices.js';
 import type { Node } from './schemas/node.js';
 import { isTestNode } from './schemas/test-machines.js';
 
@@ -83,6 +85,71 @@ export function pickDevices(
     picked.push(free);
   }
   return { picked };
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Whether the owner has the device now ("in use by me"; over once `until` passed). */
+export function ownerUses(d: Pick<TestDevice, 'owner_use'>, now: number): boolean {
+  return !!d.owner_use && (d.owner_use.until === null || Date.parse(d.owner_use.until) > now);
+}
+
+/**
+ * The test devices among a run's required labels (task VM-3120) and the labels left for the node's devices.
+ * Names of test devices and labels of node devices never overlap (the master refuses it), so a label is one or the
+ * other. `short` = the first device the run cannot have now and why; the rules are those of {@link pickDevices}, except
+ * that a test device is always exclusive. A run keeps what it holds, also when the owner takes the device next.
+ */
+export function pickTestDevices<T extends TestDevice>(
+  all: readonly T[],
+  labels: readonly string[],
+  projectId: string,
+  runId: string | null,
+  runActive: (runId: string) => boolean,
+  now: number,
+): { picked: T[]; rest: string[]; short?: DeviceShortage } {
+  const picked: T[] = [];
+  const rest: string[] = [];
+  let short: DeviceShortage | undefined;
+  for (const label of labels) {
+    const d = all.find((x) => sameName(x.name, label));
+    if (!d) {
+      rest.push(label);
+      continue;
+    }
+    if (picked.includes(d)) continue;
+    picked.push(d);
+    if (short || (runId !== null && d.lock_run_id === runId)) continue;
+    const unavailable = (why: string): DeviceShortage => ({ label: d.name, reason: 'device_unavailable', why });
+    if (!d.all_projects && !d.allowed_projects.includes(projectId)) {
+      short = unavailable('it is not allowed for this project');
+    } else if (d.lock_run_id && runActive(d.lock_run_id)) {
+      const why = `it is in use by run ${d.lock_run_id}`;
+      short = { label: d.name, reason: 'device_locked', why, run_id: d.lock_run_id };
+    } else if (ownerUses(d, now)) {
+      short = unavailable(`the owner is using it${d.owner_use!.until ? ` until ${d.owner_use!.until}` : ''}`);
+    } else if (!d.online) {
+      short = unavailable(
+        d.online === null ? 'it was not reached yet' : `it is offline (last seen ${d.last_seen_at ?? 'never'})`,
+      );
+    }
+  }
+  return { picked, rest, ...(short ? { short } : {}) };
+}
+
+/**
+ * Why a node cannot serve the picked test devices: one of them is attached to another node. Null when it can; devices on
+ * the network are any node's.
+ */
+export function attachedElsewhere(
+  picked: readonly Pick<TestDevice, 'name' | 'connection'>[],
+  nodeDevices: readonly Pick<Device, 'id'>[],
+): string | null {
+  const away = picked.find((d) => {
+    const id = attachedDevice(d);
+    return id !== null && !nodeDevices.some((n) => n.id === id);
+  });
+  return away ? `device "${away.name}": it is attached to another node` : null;
 }
 
 /** `1 nvidia GPU with ≥ 8192 MB VRAM` — a GPU request in words. */
@@ -218,12 +285,18 @@ export function unmetRequirements(
   req: TaskRequirements | null | undefined,
   nodes: readonly Node[],
   projectId: string,
+  /** Test devices (VM-3120): a node counts only for those attached to it, a project only when it may use them. */
+  testDevices: readonly TestDevice[] = [],
 ): { node: string; why: string }[] | null {
   if (!req || !hasRequirements(req)) return null;
+  const wanted = pickTestDevices(testDevices, req.devices ?? [], projectId, null, () => false, 0);
+  const barred = wanted.picked.find((d) => !d.all_projects && !d.allowed_projects.includes(projectId));
+  if (barred) return [{ node: barred.name, why: 'this test device is not allowed for this project' }];
+  if (wanted.picked.length) req = { ...req, devices: wanted.rest };
   const out: { node: string; why: string }[] = [];
   for (const node of nodes) {
     if (isTestNode(node)) continue;
-    const why = requirementsShort(req, node, projectId);
+    const why = attachedElsewhere(wanted.picked, node.devices) ?? requirementsShort(req, node, projectId);
     if (why === null) return null;
     out.push({ node: node.name, why });
   }

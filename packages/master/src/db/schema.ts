@@ -72,6 +72,9 @@ import type {
   AccountState,
   DeviceKind,
   DeviceMatch,
+  DeviceOwnerUse,
+  TestDeviceConnection,
+  TestDeviceFacts,
   DeviceProtect,
   InboxAnswer,
   InboxMessage,
@@ -687,6 +690,28 @@ export const devices = sqliteTable(
   },
   (t) => [index('devices_node_idx').on(t.node_id)],
 );
+
+/** Test devices (SPEC §4.8, task VM-3120): whatever connects them, held by one run at a time. */
+export const testDevices = sqliteTable('test_devices', {
+  id: text('id').primaryKey(),
+  version: ver(),
+  name: text('name').notNull(),
+  connection: json<TestDeviceConnection>('connection').notNull(),
+  /** Vault secret name, never a value. */
+  credential: text('credential'),
+  labels: json<string[]>('labels').notNull().default([]),
+  notes: text('notes').notNull().default(''),
+  allowed_projects: json<string[]>('allowed_projects').notNull().default([]),
+  all_projects: bool('all_projects').notNull().default(false),
+  facts: json<TestDeviceFacts>('facts'),
+  facts_at: text('facts_at'),
+  /** null = not checked yet. */
+  online: bool('online'),
+  last_seen_at: text('last_seen_at'),
+  lock_run_id: text('lock_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  /** "In use by me" of the owner. */
+  owner_use: json<DeviceOwnerUse>('owner_use'),
+});
 
 /** SPEC §4.5. `project_id` null = global item. */
 export const inboxItems = sqliteTable(
