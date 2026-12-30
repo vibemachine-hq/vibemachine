@@ -3,6 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { fakeIO } from '../../test/io.js';
 import type { CliIO } from '../io.js';
+// Loaded with the file: on a busy machine the first command would else pay for it within its time limit.
+import './test-device.js';
 import { main } from '../index.js';
 
 const KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\nmadeup\n-----END OPENSSH PRIVATE KEY-----'; // secret-scan: allow (fake)
@@ -26,7 +28,6 @@ function session(busy: number, secret: string, access: object = {}, exec?: CliIO
   let takes = 0;
   const posted: unknown[] = [];
   const io = fakeIO({
-    sleep: () => Promise.resolve(),
     env: { VIBEM_API: 'http://m', VIBEM_TOKEN: 't', VIBEM_RUN_ID: 'R1' },
     fetch: ((url: string, init: { body?: string }) => {
       if (url.endsWith('/facts')) posted.push(JSON.parse(init.body!));

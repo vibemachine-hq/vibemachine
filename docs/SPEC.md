@@ -1859,19 +1859,42 @@ device's host group as a supplementary group (`GroupAdd`; the node, which sees o
 minutes with a throwaway `stat` container of the run image: no network, no capabilities, 32 MB);
 `no-format` is best effort — the session's `VIBEM_DEVICES` (`label=path:protect` lines) tells the agent not to format
 or partition it. The host runtime gets no devices.
-*Test devices (task VM-3120, first part: SSH):* devices runs reach over the network are registered by the owner
-beside the node devices: `id, name, host, port, username, credential (vault secret name), notes, allowed_projects[],
-all_projects, online (null = not checked), last_seen_at, lock_run_id, owner_use {since, until, note}`. A task asks for one
-by its name in `requirements.devices`, like a node device's label (a name is one or the other, 409 otherwise); a running
-session takes one with `vibem test-device take`. Always exclusive: the run holds it from its creation until it ends, gives it
-back or sleeps on a usage limit; a lock of an ended run is stale. While it is held, offline, or marked "in use" by the
-owner (until freed or `until` passed) no new run gets it: starts answer 409 (`device_locked`, `device_unavailable`) and
-`GET /scheduler` names the reason of the waiting task; the present holder keeps it. The master opens a TCP connection to
-each device every minute (two misses in a row = offline). The credential is never a project secret in a session, also
-when the vault scopes it to the project: only the holder gets it, as `VIBEM_DEVICE_<NAME>_CREDENTIAL` next to
-`VIBEM_TEST_DEVICES` (`name=user@host:port` lines) at its start or through `GET /test-devices/:dev/credential`;
-the vault's redaction covers it. The prompt names the run's devices with the owner's notes; under an allow-list network
-policy their hosts are allowed.
+*Test devices (task VM-3120):* one registry for every real device runs test on, whatever connects it: `id, name,
+connection, credential (vault secret name), labels[], notes, allowed_projects[], all_projects, facts, facts_at, online
+(null = not checked), last_seen_at, lock_run_id, owner_use {since, until, note}`. `connection` is one of
+
+| `type` | Fields | Online when | The run gets |
+|---|---|---|---|
+| `ssh` | `host, port (22), username` | the port answers | an ssh command |
+| `adb_wifi` | `host, port (5555)` | the port answers | an adb serial (`host:port`) |
+| `adb_usb` | `device_id` (a USB device with a serial number) | plugged in, its node ready | the device node in its container and the adb serial |
+| `node` | `device_id` (USB, serial, disk) | plugged in, its node ready | the device node in its container |
+
+What differs between types is an adapter (`packages/master/src/nodes/test-device-adapters.ts`), its texts
+(`CONNECTIONS` in `packages/shared/src/test-devices.ts`) and how the CLI connects; reservation, marks, credentials and
+the UI are the same. `device_id` is a device of a node (above; no GPU or KVM): registering it sets its label to the test
+device's name, exposes it and makes it exclusive, and its label, projects and exposure are then changed here only (409
+`test_device`). Runs that need it are placed on its node.
+*Reservation:* a task asks for a device by its name in `requirements.devices`, like a node device's label (a name is one
+or the other, 409 otherwise); a running session takes one on the network with `vibem test-device take` (an attached one
+only comes with the task: it is part of the container, so it is not given back early either, 409). Always exclusive: the
+run holds it from its creation until it ends, gives it back or sleeps on a usage limit; a lock of an ended run is stale.
+While it is held, offline, or marked "in use" by the owner (until freed or `until` passed) no new run gets it: starts
+answer 409 (`device_locked`, `device_unavailable`) and `GET /scheduler` names the reason of the waiting task; the present
+holder keeps it. The master checks each device every minute (on the network two misses in a row = offline; an attached
+one at once when its node reports it unplugged).
+*Credential:* never a project secret in a session, also when the vault scopes it to the project: only the holder gets it,
+as `VIBEM_DEVICE_<NAME>_CREDENTIAL` next to `VIBEM_TEST_DEVICES` (`name=<type> <address, adb serial or device node>`
+lines) at its start or through `GET /test-devices/:dev/connection`; the vault's redaction covers it. An Android device
+gets an ADB key of its own when it is added without one. It has to accept that key once: over Wi-Fi the owner pairs it
+(`POST /test-devices/:dev/authorize` with the port and code of Android 11+, or without them the question on its screen;
+the master runs `adb`, 409 `adb_missing` without it), over USB somebody taps "Always allow" when the first run connects.
+Android 11+ picks a new wireless debugging port when it is switched on again: the owner then changes the port.
+*In the run:* `vibem test-device take <name>` writes the credential to a private file (`/tmp/vibem-devices-<run>/`),
+connects (for adb with a server that knows the key; `ADB_VENDOR_KEYS` is set) and prints what to use. It also reads the
+*facts* with one read-only script (`FACTS_SCRIPT`) and reports them: model, OS and version, API level, architecture,
+screen, battery, free space; null where the device does not say. The prompt names the run's devices with facts, labels
+and the owner's notes; under an allow-list network policy their hosts are allowed.
 
 ### 4.9 Account
 Planned (§17.44, M14): accounts become integrations of kind `ai` (same ids), managed under Integrations › AI.

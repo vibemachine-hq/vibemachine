@@ -142,6 +142,42 @@ r.devices.create({
   dev_path: null,
   connected: false,
 });
+// Test devices (VM-3120): over SSH, Android over Wi-Fi with its facts, and one the owner uses.
+const noFacts = { model: null, os: null, os_version: null, api_level: null, arch: null, screen: null };
+for (const [d, state] of [
+  [
+    {
+      name: 'Lab Board',
+      connection: { type: 'ssh', host: '192.0.2.20', port: 22, username: 'root' },
+      labels: ['arm64'],
+      notes: 'Do not flash the firmware.',
+    },
+    { online: true },
+  ],
+  [
+    {
+      name: 'Living room TV',
+      connection: { type: 'adb_wifi', host: '192.0.2.30', port: 5555 },
+      labels: ['tv', 'android'],
+    },
+    {
+      online: true,
+      facts: {
+        ...{ ...noFacts, model: 'Acme Vision 55', os: 'android', os_version: '12', api_level: 31, arch: 'arm64' },
+        ...{ screen: '3840x2160', battery_percent: null, free_mb: 5300 },
+      },
+      facts_at: iso(60),
+      owner_use: { since: iso(10), until: null, note: 'film evening' },
+    },
+  ],
+  [
+    { name: 'Old phone', connection: { type: 'adb_wifi', host: '192.0.2.31', port: 5555 }, labels: [] },
+    { online: false },
+  ],
+]) {
+  const row = r.testDevices.create({ credential: null, notes: '', allowed_projects: [], all_projects: true, ...d });
+  r.testDevices.setState(row.id, state);
+}
 // The node agent's own log as the master kept it (task VM-470): every level, a long line, non-Latin text.
 r.nodeLogs.append(
   node.id,
