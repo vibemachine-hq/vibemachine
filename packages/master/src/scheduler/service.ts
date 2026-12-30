@@ -72,7 +72,7 @@ const ACTIVE_STATUSES = ['queued', 'starting', 'running'] as const;
 const TAKEN_OVER_REASON = 'the owner took over a run (release it to continue)';
 /** Events after which a pass may find new work or a free slot. */
 const TRIGGER =
-  /^(run\.ended|task\.|inbox\.(answered|resolved)|project\.(created|resumed|updated)|config\.changed|node\.|lane\.|device\.(connected|updated))/;
+  /^(run\.ended|task\.|inbox\.(answered|resolved)|project\.(created|resumed|updated)|config\.changed|node\.|lane\.|device\.(connected|updated)|network_device\.(online|released|free|created|updated))/;
 
 export interface SchedulerOptions {
   repos: Pick<Repositories, 'projects' | 'runs' | 'config'>;

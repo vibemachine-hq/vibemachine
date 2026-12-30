@@ -87,3 +87,10 @@ export function devicePatch(d: DeviceFields, form: DeviceForm): DevicePatch | nu
   } else if (form.exclusive !== d.exclusive) patch.exclusive = form.exclusive;
   return Object.keys(patch).length ? patch : null;
 }
+
+/** Who may use it (task 521): `all projects`, `no project yet`, `1 project`, `3 projects`. */
+export function deviceProjectsText(d: Pick<Device, 'all_projects' | 'allowed_projects'>): string {
+  if (d.all_projects) return 'all projects';
+  const n = d.allowed_projects.length;
+  return n === 0 ? 'no project yet' : `${n} project${n === 1 ? '' : 's'}`;
+}

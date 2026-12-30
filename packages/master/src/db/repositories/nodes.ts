@@ -4,6 +4,7 @@ import type {
   DeviceKind,
   DeviceMatch,
   DeviceProtect,
+  NetworkDevice,
   Node,
   NodeCapacity,
   NodeHeartbeat,
@@ -16,7 +17,7 @@ import type {
 import { effectiveNodeResources, effectiveNodeSettings } from '@vibem/shared';
 import { and, asc, desc, eq, gt, gte, inArray, lt, lte, or, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { devices, nodeLogLines, nodePurges, nodeSamples, nodes } from '../schema.js';
+import { devices, networkDevices, nodeLogLines, nodePurges, nodeSamples, nodes } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump, prepared } from './context.js';
 
 /** Conservative defaults for a new node (Pi-sized); the owner tunes them in node settings. */
@@ -236,6 +237,54 @@ export function deviceRepository({ db, newId }: RepoContext) {
 
     delete(id: string): boolean {
       return db.delete(devices).where(eq(devices.id, id)).run().changes > 0;
+    },
+  };
+}
+
+export type NetworkDeviceInput = Pick<
+  NetworkDevice,
+  'name' | 'host' | 'port' | 'username' | 'credential' | 'notes' | 'allowed_projects' | 'all_projects'
+>;
+export type NetworkDeviceState = Partial<Pick<NetworkDevice, 'online' | 'last_seen_at' | 'lock_run_id' | 'owner_use'>>;
+
+/** Network test devices (task VM-3120). */
+export function networkDeviceRepository({ db, newId }: RepoContext) {
+  const get = (id: string): NetworkDevice | undefined =>
+    db.select().from(networkDevices).where(eq(networkDevices.id, id)).get();
+  return {
+    get,
+
+    create(input: NetworkDeviceInput): NetworkDevice {
+      return db
+        .insert(networkDevices)
+        .values({ ...input, id: newId() })
+        .returning()
+        .get();
+    },
+
+    list(): NetworkDevice[] {
+      return db.select().from(networkDevices).orderBy(asc(networkDevices.name), asc(networkDevices.id)).all();
+    },
+
+    /** An edit of the owner. */
+    update(id: string, patch: Partial<NetworkDeviceInput>): NetworkDevice | undefined {
+      const values = defined(patch);
+      if (!hasKeys(values)) return get(id);
+      return db
+        .update(networkDevices)
+        .set({ ...values, ...bump() })
+        .where(eq(networkDevices.id, id))
+        .returning()
+        .get();
+    },
+
+    /** Checks, holds and "in use" marks: no edits, so `version` stays and an open form is not stale. */
+    setState(id: string, patch: NetworkDeviceState): NetworkDevice | undefined {
+      return db.update(networkDevices).set(patch).where(eq(networkDevices.id, id)).returning().get();
+    },
+
+    delete(id: string): boolean {
+      return db.delete(networkDevices).where(eq(networkDevices.id, id)).run().changes > 0;
     },
   };
 }
@@ -572,4 +621,5 @@ export interface NodeSampleRaw {
   disk_total_mb: number | null;
 }
 export type NodePurgeRepository = ReturnType<typeof nodePurgeRepository>;
+export type NetworkDeviceRepository = ReturnType<typeof networkDeviceRepository>;
 export type DeviceRepository = ReturnType<typeof deviceRepository>;

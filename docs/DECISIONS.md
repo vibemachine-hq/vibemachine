@@ -7554,3 +7554,11 @@ decide this alone: it does not see the other nodes' runs.
   cached copy costs one transfer per node. Nodes fetch over HTTP with their node token, not in channel messages: `Range`
   gives resume, and base64 pieces of several GB would delay heartbeats. Runs only read by default; publishing is a
   permission the owner may give a run type. An external store (S3, NAS) can come later behind the same API.
+
+## 2026-12-30 — Test devices on the network are held by one run (VM-3120)
+
+Owner request: one registry for every kind of test device, with one reservation. The first part covers SSH devices. Agent
+decisions: a device is asked for in `requirements.devices` like a node device, so names and labels may not overlap; the
+hold starts when the run is created, not at its dispatch, so two starts at once cannot both count on the device; the
+owner's "in use" mark does not take a device from the run that holds it; a device the master cannot reach is given to no
+run.

@@ -12,6 +12,7 @@ import type {
   DevicePatch,
   DiscoveredDevice,
   GpuRequest,
+  NetworkDevice,
   NodeRunStartMessage,
 } from '@vibem/shared';
 import { gpuName, pickDevices, pickGpus, sharedHolders } from '@vibem/shared';
@@ -24,13 +25,16 @@ export type RunDevice = NonNullable<NodeRunStartMessage['run']['devices']>[numbe
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { NetworkDeviceService } from './network-devices.js';
 
 export interface DeviceServiceOptions {
-  repos: Pick<Repositories, 'devices' | 'nodes'> & Partial<Pick<Repositories, 'projects'>>;
+  repos: Pick<Repositories, 'devices' | 'nodes'> & Partial<Pick<Repositories, 'projects' | 'networkDevices'>>;
   /** Whether a run still holds what it locked (an ended run's lock is stale; task 519). */
   runActive?: (runId: string) => boolean;
   events?: EventBus;
   now?: () => number;
+  /** Network test devices (task VM-3120): runs name them like node devices, they are taken and released together. */
+  network?: Pick<NetworkDeviceService, 'acquire' | 'release' | 'held' | 'promptNote'>;
 }
 
 /** The identity of a device on its node. */
@@ -167,7 +171,8 @@ export class DeviceService {
    * task 521). Exclusive devices are locked for the run (`lock_run_id`) until it ends; a lock of
    * an ended run is stale and taken over. 409 when a label has no usable device or it is locked by another run.
    */
-  acquire(runId: string, nodeId: string, labels: readonly string[], projectId: string): RunDevice[] {
+  acquire(runId: string, nodeId: string, required: readonly string[], projectId: string): RunDevice[] {
+    const labels = this.opts.network?.acquire(runId, required, projectId) ?? required;
     if (!labels.length) return [];
     const node = this.opts.repos.nodes.get(nodeId);
     const res = pickDevices(this.opts.repos.devices.list(nodeId), labels, projectId, runId, this.opts.runActive);
@@ -225,8 +230,19 @@ export class DeviceService {
     }));
   }
 
-  /** Releases the run's device locks and shared GPU places (its end). */
+  /** The network test devices the run holds. */
+  networkHeld(runId: string): NetworkDevice[] {
+    return this.opts.network?.held(runId) ?? [];
+  }
+
+  /** The prompt's paragraph about the network test devices among `labels`. */
+  networkNote(labels: readonly string[]): string {
+    return this.opts.network?.promptNote(labels) ?? '';
+  }
+
+  /** Releases the run's device locks, network devices and shared GPU places (its end). */
   release(runId: string): void {
+    this.opts.network?.release(runId);
     for (const node of this.opts.repos.nodes.list()) {
       for (const d of this.opts.repos.devices.list(node.id)) {
         if (d.lock_run_id === runId) this.opts.repos.devices.update(d.id, { lock_run_id: null });
@@ -262,6 +278,9 @@ export class DeviceService {
     const d = checkVersion(this.resolve(node.id, devId), ifMatch);
     const label = body.label?.trim();
     if (label !== undefined && label.length > 100) throw HttpError.badRequest('label: at most 100 characters');
+    if (label && this.opts.repos.networkDevices?.list().some((n) => n.name.toLowerCase() === label.toLowerCase())) {
+      throw HttpError.conflict(`the label "${label}" is the name of a network device`, { reason: 'exists' });
+    }
     if ((body.share !== undefined || body.max_shared_runs !== undefined) && d.kind !== 'gpu') {
       throw HttpError.badRequest('share and max_shared_runs apply to GPUs only');
     }
