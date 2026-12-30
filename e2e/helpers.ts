@@ -228,6 +228,8 @@ export const STATIC: [string, string][] = [
   ['project-milestones', '/projects/shop/milestones'],
   ['project-runs', '/projects/shop/runs'],
   ['project-gallery', '/projects/sync-music/gallery'],
+  ['project-builds', '/projects/sync-music/builds'],
+  ['project-builds-empty', '/projects/shop/builds'],
   ['gallery', '/gallery'],
   ['project-workbench', '/projects/shop/workbench'],
   ['project-containers-empty', '/projects/shop/containers'],

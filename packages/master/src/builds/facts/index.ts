@@ -9,7 +9,8 @@ import { createGunzip, gunzip, zstdDecompress } from 'node:zlib';
 import { Readable } from 'node:stream';
 import type { ArtifactStore, BuildFacts } from '@vibem/shared';
 import { archiveText, zipDirectory, zipEntries, zipSmallContent, type ZipEntry } from '@vibem/shared/archive';
-import { XzReadableStream } from 'xz-decompress';
+// CommonJS: plain Node finds no named exports in it (vitest does).
+import xz from 'xz-decompress';
 import { tarEntries, type TarEntry } from '../../archive/tar.js';
 import { isBinaryXml, readAndroidManifest } from './android-manifest.js';
 import { apkSigners } from './apk-signers.js';
@@ -159,7 +160,7 @@ async function control(name: string, data: Buffer): Promise<Buffer> {
   const parts: Uint8Array[] = [];
   let size = 0;
   const input = new Blob([new Uint8Array(data)]).stream();
-  for await (const part of new XzReadableStream(input) as unknown as AsyncIterable<Uint8Array>) {
+  for await (const part of new xz.XzReadableStream(input) as unknown as AsyncIterable<Uint8Array>) {
     size += part.byteLength;
     if (size > LIMITS.control) throw new Error('it unpacks to too much');
     // The decoder reuses its buffer.

@@ -235,6 +235,10 @@ export function activityLink(
   }
   if (!slug || internal) return null;
   const base = `/projects/${encodeURIComponent(slug)}`;
+  if (prefix === 'build') {
+    const id = ev.type === 'build.deleted' ? undefined : str(ev.data['build_id']);
+    return { href: `${base}/builds${id ? `?build=${encodeURIComponent(id)}` : ''}`, label: id ? 'build' : 'builds' };
+  }
   if (ev.run_id) {
     if (ev.gone?.includes('run')) return null;
     // Controller sessions and chats open where they are talked to (task 435); other runs on their run page.

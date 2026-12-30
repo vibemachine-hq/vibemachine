@@ -257,8 +257,18 @@ describe('ProjectPage frame (task 62)', () => {
     expect(html).toContain('Pause');
     // "now" is screen-reader only on phones (VM-1440: the phone header says Run).
     expect(html).toMatch(/Run<span class="max-md:sr-only"> now<\/span>/);
-    // Seven tabs, no More (VM-1440, design VM-1426); the moved ones are not tabs any more.
-    for (const path of ['controller', 'board', 'runs', 'gallery', 'workbench', 'memory', 'automation', 'settings']) {
+    // Nine tabs, no More (VM-1440, design VM-1426); the moved ones are not tabs any more.
+    for (const path of [
+      'controller',
+      'board',
+      'runs',
+      'gallery',
+      'builds',
+      'workbench',
+      'memory',
+      'automation',
+      'settings',
+    ]) {
       expect(html).toContain(`href="/projects/shop/${path}"`);
     }
     for (const path of ['milestones', 'lanes', 'inbox', 'chats', 'containers', 'repos', 'pipelines', 'runbooks']) {
@@ -270,6 +280,7 @@ describe('ProjectPage frame (task 62)', () => {
       'Board',
       'Runs',
       'Gallery',
+      'Builds',
       'Workbench',
       'Memory',
       'Automation',

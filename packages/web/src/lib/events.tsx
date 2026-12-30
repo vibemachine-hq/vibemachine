@@ -39,6 +39,7 @@ const ROOT: Record<string, string> = {
   // Pages that said "live" but waited for a reload (VM-2550).
   artifact: 'artifacts',
   automation: 'automations',
+  build: 'builds',
   // The Failures fold of the Runs page (VM-2828).
   diagnosis: 'diagnoses',
   backup: 'backups',

@@ -5195,7 +5195,7 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
 2. **Dashboard**: running runs (live), nodes (cpu/ram/temp), accounts & limits, inbox count, recent activity.
 3. **Inbox** (badge) and **Activity**.
 4. **Projects** list (status, current task, last run, today's usage) → **Project** (VM-1440, design VM-1426; the Board's one-row toolbar with a Filters popover, filter chips, a "Lanes: N open" chip and Done limited to the last 7 days: VM-1441; every lane setting in Board › Lanes, a LaneDrawer per lane (`?lane_settings=<key>`), no Lanes tab: VM-1442; one swimlane per open lane with a compact header (state, progress, order tag, Settings, ⋮ Run in this order / Close lane), the blocker line, columns folded to "+ N more", an ordered lane's list inline and the closed lanes folded to one line: VM-1458; Board › Milestones a grouped table — Current, Open with work left (plan order, drag to reorder), Nothing left with a Check… action that records the acceptance check, Done collapsed — rows expanding in place, sort `?msort=progress|due`, the dependency graph at `?graph=1`, no Milestones tab: VM-1443; the Automation tab one page of compact rows — Pipelines, Rules, Schedules, Runbooks, each row with its trigger, last run, a switch or Run and a ⋮ menu, a section switch `?section=` at 1280 and the execution log as one line: VM-1445; Settings › Repos & Git — repo rows that open in place above the commit identity, the former Repos tab and Git section in one (`?section=git` opens it): VM-1446; the Workbench views Files · Terminal · Browser · Containers, Containers the former tab: VM-1447; the Controller tab lists the manual chats beside the controller — the controller pinned first, then the chats with New, `?chat=<id>` opens one, a switcher with New on phones, no empty "Pick a chat" pane: VM-1444; a product
-   project has eight tabs, no More — Controller · Board · Runs · Gallery (VM-3126) · Workbench · Memory · Automation · Settings; the header
+   project has nine tabs, no More — Controller · Board · Runs · Gallery (VM-3126) · Builds (VM-3140; simple mode: once the project has one) · Workbench · Memory · Automation · Settings; the header
    carries **Needs you · N** (the project's open inbox items → `/inbox?project=<slug>`, hidden at 0), one status line
    with the most important fact that opens the rest (VM-2756; the name with rename and pin stands in the top bar)
    and on a phone a ⋮ menu (Rename, Pin, Copy slug). Moved: Lanes and Milestones → Board views (`board?view=lanes|
@@ -9981,4 +9981,7 @@ add|ls|show|recommend|installed|rm`.
   follow the artifact's retention (§17.5). Removing the artifact by hand always works.
 - **Rights**: those of artifacts (`artifacts.read`, `.create`, `.delete`): every run may record, recommend and note
   installations in its project, the owner and controllers remove records.
+- **Web** (VM-3140): the project's Builds tab, a card per package with its channels and builds (which one to use, version,
+  commit, day, changes by task, file or image, installations), Recommend and Record installation; `?build=<id>` opens
+  one. A task's attachment that is a build says its version, channel and whether it is recommended or superseded.
 - Project archives do not carry builds, as they carry no artifact contents. A backup does (they are database rows).

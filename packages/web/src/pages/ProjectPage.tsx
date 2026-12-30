@@ -30,6 +30,7 @@ import {
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import { BOARD_VIEW_LABELS, useBoardViews, BoardPage, type BoardTabView, useMilestones } from './board/BoardPage.js';
+import { useHasBuilds } from './builds/buildQueries.js';
 import { shortRun } from './runs/model.js';
 import { ClosedLanes, LaneDrawer, LanesTab } from './board/LanesTab.js';
 import { useLanes } from './board/Lanes.js';
@@ -73,6 +74,7 @@ import { lazyPage } from '../ui/lazyPage.js';
 const AutomationTab = lazyPage(() => import('./automations/AutomationTab.js').then((m) => m.AutomationTab));
 const ChatsPage = lazyPage(() => import('./chats/ChatsPage.js').then((m) => m.ChatsPage));
 const ControllerTab = lazyPage(() => import('./controller/ProjectControllerTab.js').then((m) => m.ControllerTab));
+const BuildsPage = lazyPage(() => import('./builds/BuildsPage.js').then((m) => m.BuildsPage));
 const GalleryPage = lazyPage(() => import('./gallery/GalleryPage.js').then((m) => m.GalleryPage));
 const MemoryPage = lazyPage(() => import('./memory/MemoryPage.js').then((m) => m.MemoryPage));
 const MilestonesPage = lazyPage(() => import('./milestones/MilestonesPage.js').then((m) => m.MilestonesPage));
@@ -91,6 +93,7 @@ export const PROJECT_TABS = [
   { path: 'lanes', label: 'Lanes', task: 1014, what: 'Parallel lanes with all their settings.' },
   { path: 'runs', label: 'Runs', task: 66, what: 'Runs of this project, live, with transcripts.' },
   { path: 'gallery', label: 'Gallery', task: 3126, what: 'Pictures, videos, audio and PDFs of tasks, runs and chats.' },
+  { path: 'builds', label: 'Builds', task: 3140, what: 'Versions of its packages, the one to use, where installed.' },
   { path: 'inbox', label: 'Inbox', task: 1027, what: 'What this project’s runs and controller asked of you.' },
   { path: 'chats', label: 'Chats', task: 80, what: 'Manual chats with Claude or Codex in the project.' },
   { path: 'workbench', label: 'Workbench', task: 168, what: 'Files, browser and terminals of the workspace.' },
@@ -119,7 +122,7 @@ export type ProjectTab = (typeof PROJECT_TABS)[number];
 const WORKSHOP_PRIMARY = ['chats', 'workbench', 'runbooks', 'memory', 'terminal', 'settings'] as const;
 // VM-1440: the project inbox is the header's Needs you, Repos a Settings section, Containers a Workbench view and
 // rules an Automation section, as for products.
-const WORKSHOP_MORE = ['controller', 'board', 'runs', 'gallery', 'automation'] as const;
+const WORKSHOP_MORE = ['controller', 'board', 'runs', 'gallery', 'builds', 'automation'] as const;
 const WORKSHOP_LABELS: Partial<Record<ProjectTab['path'], string>> = { chats: 'Chat', workbench: 'Files' };
 
 /** One entry of a project's tab bar: `key` is unique, `to` the path under the project, `more` = behind "More". */
@@ -134,7 +137,7 @@ export interface ProjectTabItem {
 const tabOf = (path: ProjectTab['path']) => PROJECT_TABS.find((t) => t.path === path)!;
 
 /**
- * Product projects (VM-1440, design VM-1426; supersedes the VM-1144 "More" row): eight tabs (Gallery since VM-3126), no "More". Lanes and
+ * Product projects (VM-1440, design VM-1426; supersedes the VM-1144 "More" row): nine tabs (Gallery since VM-3126, Builds since VM-3140), no "More". Lanes and
  * Milestones are Board views, Chats sit in the Controller tab, Containers in the Workbench, Repos in Settings,
  * pipelines, rules and runbooks in Automation, and the project inbox is the header's Needs you button; their old URLs
  * redirect ({@link movedTab}).
@@ -144,6 +147,7 @@ const PRODUCT_TABS = [
   'board',
   'runs',
   'gallery',
+  'builds',
   'workbench',
   'memory',
   'automation',
@@ -179,7 +183,7 @@ export function projectTabs(kind: Project['kind']): ProjectTabItem[] {
 
 /**
  * Product tabs simple mode hides (VM-1779): the Workbench (files, terminals, containers), Memory and Automation
- * (pipelines, rules, schedules). Controller, Board, Runs, Gallery and Settings stay. Workshops keep their tabs.
+ * (pipelines, rules, schedules). Controller, Board, Runs, Gallery and Settings stay, Builds once the project has one (VM-3140). Workshops keep their tabs.
  */
 export const EXPERT_TABS: ReadonlySet<string> = new Set(['workbench', 'memory', 'automation']);
 
@@ -189,9 +193,11 @@ export function visibleTabs(
   kind: Project['kind'],
   simple: boolean,
   currentKey?: string,
+  hasBuilds = false,
 ): ProjectTabItem[] {
   if (!simple || kind === 'workshop') return [...items];
-  return items.filter((t) => !EXPERT_TABS.has(t.key) || t.key === currentKey);
+  const hidden = (key: string) => EXPERT_TABS.has(key) || (key === 'builds' && !hasBuilds);
+  return items.filter((t) => !hidden(t.key) || t.key === currentKey);
 }
 
 /** The tab item a project path (`rest` after the slug) shows; the first tab for an empty or unknown path. */
@@ -394,6 +400,8 @@ function ProjectView({
             <MemoryPage key={project.id} project={project} />
           ) : tab.path === 'gallery' ? (
             <GalleryPage key={project.id} project={project} />
+          ) : tab.path === 'builds' ? (
+            <BuildsPage key={project.id} project={project} />
           ) : tab.path === 'workbench' ? (
             <WorkbenchPage project={project} sub={rest.split('/')[1]} />
           ) : tab.path === 'settings' ? (
@@ -570,7 +578,8 @@ function ProjectTabsNav({
 }) {
   const { id } = project;
   const simple = useSimple();
-  const items = visibleTabs(projectTabs(project.kind), project.kind, simple, current.key);
+  const hasBuilds = useHasBuilds(id, simple && project.kind !== 'workshop');
+  const items = visibleTabs(projectTabs(project.kind), project.kind, simple, current.key, hasBuilds);
   const primary = items.filter((t) => !t.more);
   const more = items.filter((t) => t.more);
   const [moreOpen, setMoreOpen] = useState(current.more);
