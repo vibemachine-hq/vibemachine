@@ -151,6 +151,7 @@ const TASK_STATE_FIELDS = new Set([
   'cycle_seq',
   'merged',
   'pre_gate',
+  'owner_check',
   'run_wait',
   'trust_approved_by',
 ]);

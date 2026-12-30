@@ -1,6 +1,7 @@
 /**
- * Owner checks the controller does (task VM-1761, SPEC §17.53): with `inbox.owner_checks: controller_first` (default)
- * every new owner check (`owner_task`, `vibem task wait-owner`) is classified from its text. One that needs something
+ * Owner checks the controller does (task VM-1761, SPEC §17.53). Since VM-3124 a check says itself which steps need a
+ * person; a card with such steps is the owner's. Only one made of steps a run could not do is classified here: with `inbox.owner_checks: controller_first` (default)
+ * it (`owner_task`, `vibem task wait-owner --run-cannot`) is classified from its text. One that needs something
  * only the owner has — their device, a browser login, their credentials, real hardware or their own eyes — stays with
  * the owner. The others are marked `handled_by` the controller when they are created (so they push nothing and are not
  * in "Needs you") and sent to the project's controller (the global controller for a project in the trash), which runs
@@ -69,7 +70,7 @@ export function ownerCheckText(item: Pick<InboxItem, 'title' | 'context'>): stri
   const sections = item.context.split(/^(?=## )/m);
   const kept: string[] = [item.title];
   for (const s of sections) {
-    if (/^## Steps for the owner/.test(s)) kept.push(s.replace(/^## Steps for the owner\s*/, ''));
+    if (/^## (Steps for the owner|Why a run could not do it)/.test(s)) kept.push(s.replace(/^## .*\s*/, ''));
     else if (/^## Evidence/.test(s)) {
       for (const line of s.split('\n')) {
         const m = /^- (Left for the owner|Why not): (.*)$/.exec(line);

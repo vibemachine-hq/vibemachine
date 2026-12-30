@@ -1,6 +1,7 @@
 import type {
   ControllerRequestCause,
   InboxItem,
+  InboxOwnerCheck,
   InboxOption,
   InboxSecretEntry,
   InboxStatus,
@@ -34,6 +35,8 @@ export interface InboxInput {
   recommended_option?: string | null;
   /** Run requests (task VM-888): why the run needed the controller. */
   cause?: ControllerRequestCause | null;
+  /** Split owner checks (task VM-3124). */
+  owner_check?: InboxOwnerCheck | null;
   auto_resolve_after?: number | null;
   auto_resolve_at?: string | null;
   /**
@@ -85,6 +88,7 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
           group_key: input.group_key ?? null,
           recommended_option: input.recommended_option ?? null,
           cause: input.cause ?? null,
+          owner_check: input.owner_check ?? null,
           has_owner_value: input.secret !== undefined,
           status: 'open',
           auto_resolve_after: input.auto_resolve_after ?? null,

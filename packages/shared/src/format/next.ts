@@ -5,6 +5,7 @@
  */
 import type { ApprovedDesign, TaskNext, TaskNote } from '../schemas/task.js';
 import { isOpenAssumption } from '../constants.js';
+import { runPartLines } from '../schemas/owner-check.js';
 import { untrustedTaskBlock } from './untrusted.js';
 
 const LIMITS = {
@@ -116,6 +117,8 @@ function formatTask(next: TaskNext, opts: { mode?: string }): string {
       lines.push(`- … ${t.acceptance.length - LIMITS.acceptanceItems} more`);
     }
   }
+  // The test run's part of a split owner check (VM-3124).
+  if (t.owner_check) lines.push('', ...runPartLines(t.key, t.owner_check));
   // Extra checks on top of the standard verification (VM-1746).
   if (t.verification?.trim()) {
     lines.push(
