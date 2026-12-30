@@ -25,6 +25,7 @@ import type {
   NodeHelloInfo,
   NodeDockerActionMessage,
   NodeInventory,
+  NodeProjectFilesCopy,
   NodeMcpInstallSpec,
   NodePackageProfileSpec,
   NodeRunExitMessage,
@@ -43,8 +44,12 @@ import type {
   NodeLogBatch,
   WatchdogEvent,
 } from '@vibem/shared';
+import { masterStream } from './join.js';
+import type { ProjectFilesCache } from './project-files.js';
 import {
   MasterToNodeMessage,
+  API_PREFIX,
+  PROJECT_FILES_PROTOCOL,
   COMMAND_LINE_MAX,
   REDACTED,
   NodeUpdateOffer,
@@ -202,6 +207,10 @@ export interface NodeAgentOptions {
    */
   mountCheck?: (source: string) => Promise<string | null | undefined>;
   connect?: WebSocketFactory;
+  /** The master's pinned internal CA, for HTTP requests to it (project files, VM-3075). */
+  ca?: string;
+  /** The node's copies of project files (protocol 51, VM-3075). */
+  projectFiles?: Pick<ProjectFilesCache, 'prune' | 'reportAll'>;
   /** First reconnect delay (default 1 s), doubled per failed attempt up to `maxBackoffMs` (default 30 s). */
   initialBackoffMs?: number;
   maxBackoffMs?: number;
@@ -1058,6 +1067,17 @@ export class NodeAgent {
       void this.command(ws, msg.request_id, purge && (() => purge(input)), 'this node cannot purge projects');
       return;
     }
+    if (msg.type === 'project_files.prune') {
+      const files = this.opts.projectFiles;
+      const { project_id, rev } = msg;
+      void this.command(
+        ws,
+        msg.request_id,
+        files && (() => files.prune(project_id, rev)),
+        'this node keeps no project files',
+      );
+      return;
+    }
     if (msg.type === 'host.inspect') {
       const inspect = this.opts.inspectHost;
       const input = { command: msg.command, timeout_s: msg.timeout_s };
@@ -1229,6 +1249,10 @@ export class NodeAgent {
     this.sent.clear();
     void this.replay();
     if (this.opts.watchdog && this.proto >= WATCHDOG_PROTOCOL) void this.reportWatchdog(ws);
+    // The master answers with what the copies should drop: changes made while this node was away.
+    void this.opts.projectFiles
+      ?.reportAll()
+      .catch((err: Error) => this.opts.log?.(`listing the project files failed: ${err.message}`));
     if (msg.registry_ca_host && this.opts.trustRegistry) {
       const host = msg.registry_ca_host;
       void this.opts
@@ -1867,6 +1891,21 @@ export class NodeAgent {
       this.reconnectTimer = undefined;
       if (this._state !== 'stopped') this.connect();
     }, delay);
+  }
+
+  /** A `GET` below the master's API with the node token, over the address and CA of the node channel (VM-3075). */
+  masterGet(path: string, opts: { from?: number; signal?: AbortSignal }): ReturnType<typeof masterStream> {
+    return masterStream(`${this.opts.master.replace(/\/+$/, '')}${API_PREFIX}${path}`, {
+      token: this.opts.token,
+      ...(this.opts.ca ? { ca: this.opts.ca } : {}),
+      ...opts,
+    });
+  }
+
+  /** What this node holds of project files; what is not sent now comes with the full report after the next welcome. */
+  reportProjectFiles(copies: NodeProjectFilesCopy[], full: boolean): void {
+    if (this.ws?.readyState !== OPEN || this._state !== 'connected' || this.proto < PROJECT_FILES_PROTOCOL) return;
+    this.send({ type: 'project_files.copies', full, copies: copies.slice(0, 1000) });
   }
 
   /**

@@ -153,6 +153,13 @@ export {
   type ProjectDiskState,
 } from './disk.js';
 export {
+  checkManifest,
+  ProjectFilesCache,
+  ProjectFilesNoSpace,
+  type MasterGet,
+  type ProjectFilesOptions,
+} from './project-files.js';
+export {
   PROC_SCRIPT,
   RunMonitor,
   parseProcSnapshot,

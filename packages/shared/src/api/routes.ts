@@ -6,6 +6,20 @@ import {
   AttachmentUploadQuery,
   TaskAttachmentsRequest,
 } from '../schemas/attachment.js';
+import {
+  ProjectFileContentParams,
+  ProjectFileContentQuery,
+  ProjectFiles,
+  ProjectFilesAdd,
+  ProjectFilesAdded,
+  ProjectFilesManifest,
+  ProjectFilesQuery,
+  ProjectFilesRemoved,
+  ProjectFilesRemoveQuery,
+  ProjectFileUploadParams,
+  ProjectFileUploadQuery,
+  ProjectFileUploadResult,
+} from '../schemas/project-files.js';
 import { MasterUpdateList } from '../schemas/master-update.js';
 import { MasterUpdateStatus } from '../schemas/master-release.js';
 import { DbQueriesReset, DbStats, DbStatsQuery } from '../schemas/db-stats.js';
@@ -6170,11 +6184,99 @@ const nodeRoutes = defineRoutes({
   },
 });
 
-for (const id of Object.keys(nodeRoutes)) {
+/** Apart from the others: the compiler writes out each table's type, which has a size limit. */
+const projectFileRoutes = defineRoutes({
+  // ── Project files (SPEC §17.46, VM-3075) ───────────────────────────────────
+  getProjectFiles: {
+    method: 'GET',
+    path: '/projects/:id/project-files',
+    summary:
+      "The project's files (large files outside git, read-only at /vibem/files in every run): totals, limits, one " +
+      'folder (`?dir=`), the copies on the nodes and unfinished uploads',
+    tags: ['project-files'],
+    scopes: [O, C, R],
+    params: IdParams,
+    query: ProjectFilesQuery,
+    response: ProjectFiles,
+  },
+  getProjectFilesManifest: {
+    method: 'GET',
+    path: '/projects/:id/project-files/manifest',
+    summary: "Every entry of the project's files with its sha256 (nodes: projects with a run or a copy on the node)",
+    tags: ['project-files'],
+    scopes: [O, C, R, N],
+    params: IdParams,
+    response: ProjectFilesManifest,
+  },
+  getProjectFileContent: {
+    method: 'GET',
+    path: '/projects/:id/project-files/content/:sha256',
+    summary:
+      "Download one of the project's files by its sha256; `Range: bytes=<from>-` continues a download (nodes: projects " +
+      'with a run or a copy on the node)',
+    tags: ['project-files'],
+    scopes: [O, C, R, N],
+    params: ProjectFileContentParams,
+    query: ProjectFileContentQuery,
+    response: z.string().describe('binary content'),
+  },
+  addProjectFiles: {
+    method: 'POST',
+    path: '/projects/:id/project-files',
+    summary:
+      'Add files, folders and links (an existing file of the same path is replaced). Answers per entry `done`, or ' +
+      '`upload` with where to send the content; announcing the same file again continues its upload. Refused with 413 ' +
+      'when it passes `project_files.max_gb` or would not fit on the disk',
+    tags: ['project-files'],
+    scopes: [O, C],
+    params: IdParams,
+    body: ProjectFilesAdd,
+    response: ProjectFilesAdded,
+  },
+  uploadProjectFile: {
+    method: 'PUT',
+    path: '/projects/:id/project-files/uploads/:upload',
+    summary:
+      'Send content of an announced file: the raw body goes to `offset` (409 `offset_mismatch` names the right one). ' +
+      'What arrived before a broken connection is kept; the last byte completes and checks the file',
+    tags: ['project-files'],
+    scopes: [O, C],
+    params: ProjectFileUploadParams,
+    query: ProjectFileUploadQuery,
+    response: ProjectFileUploadResult,
+  },
+  cancelProjectFileUpload: {
+    method: 'DELETE',
+    path: '/projects/:id/project-files/uploads/:upload',
+    summary: 'Give up an unfinished upload and free its space',
+    tags: ['project-files'],
+    scopes: [O, C],
+    params: ProjectFileUploadParams,
+    response: OkResponse,
+  },
+  removeProjectFiles: {
+    method: 'DELETE',
+    path: '/projects/:id/project-files',
+    summary:
+      "Remove a file, link or folder of the project's files (`?path=`): frees the space on the master and all nodes",
+    tags: ['project-files'],
+    scopes: [O, C],
+    destructive: true,
+    params: IdParams,
+    query: ProjectFilesRemoveQuery,
+    response: ProjectFilesRemoved,
+  },
+});
+
+for (const id of [...Object.keys(nodeRoutes), ...Object.keys(projectFileRoutes)]) {
   if (Object.hasOwn(coreRoutes, id)) throw new Error(`duplicate route operation id: ${id}`);
 }
 
-export const routes: typeof coreRoutes & typeof nodeRoutes = { ...coreRoutes, ...nodeRoutes };
+export const routes: typeof coreRoutes & typeof nodeRoutes & typeof projectFileRoutes = {
+  ...coreRoutes,
+  ...nodeRoutes,
+  ...projectFileRoutes,
+};
 
 export type Routes = typeof routes;
 export type OperationId = keyof Routes;

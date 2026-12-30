@@ -39,6 +39,7 @@ import { RunSkill } from './skill.js';
 import { TerminalKind } from './terminal.js';
 import { ATTACHMENT_MAX_FILES, NodeAttachment } from './attachment.js';
 import { ProbeCommand } from './probe.js';
+import { NodeProjectFilesCopiesMessage, NodeProjectFilesPruneMessage, RunProjectFiles } from './project-files.js';
 import { NodeLogBatch } from './node-log.js';
 
 /** Heartbeat interval the master asks for (SPEC §3.3: every 10 s). */
@@ -1443,6 +1444,11 @@ export const NodeRunStartMessage = z.object({
      * master sends none to them).
      */
     attachments: z.array(NodeAttachment).max(ATTACHMENT_MAX_FILES).optional(),
+    /**
+     * The project has files (protocol 51, SPEC §17.46): the node fetches what it lacks over HTTP with its node token and
+     * mounts them read-only at `/vibem/files` before the session starts. Absent = none.
+     */
+    project_files: RunProjectFiles.optional(),
     branch: z.string().min(1).max(255),
     /** Wall-clock limit; null = none (controller and chat sessions never time out, task VM-87). */
     max_run_minutes: z
@@ -2312,6 +2318,7 @@ export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeWatchdogEventsMessage,
   NodeAttachmentFetchMessage,
   NodeAttachmentAckMessage,
+  NodeProjectFilesCopiesMessage,
   TunnelResponseMessage,
   TunnelDataMessage,
   TunnelEndMessage,
@@ -2426,6 +2433,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   TerminalAttachMessage,
   NodeAttachmentChunkMessage,
   NodeAttachmentEndMessage,
+  NodeProjectFilesPruneMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,

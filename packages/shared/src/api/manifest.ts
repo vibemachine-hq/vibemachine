@@ -525,4 +525,11 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   testSmtp: { operationId: 'testSmtp', method: 'POST', path: '/notifications/smtp/test', body: false },
   testWebhook: { operationId: 'testWebhook', method: 'POST', path: '/notifications/webhook/test', body: false },
   answerByLink: { operationId: 'answerByLink', method: 'POST', path: '/notifications/answer/:token', body: false },
+  getProjectFiles: { operationId: 'getProjectFiles', method: 'GET', path: '/projects/:id/project-files', body: false },
+  getProjectFilesManifest: { operationId: 'getProjectFilesManifest', method: 'GET', path: '/projects/:id/project-files/manifest', body: false },
+  getProjectFileContent: { operationId: 'getProjectFileContent', method: 'GET', path: '/projects/:id/project-files/content/:sha256', body: false },
+  addProjectFiles: { operationId: 'addProjectFiles', method: 'POST', path: '/projects/:id/project-files', body: true },
+  uploadProjectFile: { operationId: 'uploadProjectFile', method: 'PUT', path: '/projects/:id/project-files/uploads/:upload', body: false },
+  cancelProjectFileUpload: { operationId: 'cancelProjectFileUpload', method: 'DELETE', path: '/projects/:id/project-files/uploads/:upload', body: false },
+  removeProjectFiles: { operationId: 'removeProjectFiles', method: 'DELETE', path: '/projects/:id/project-files', body: false },
 };

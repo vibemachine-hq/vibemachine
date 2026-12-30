@@ -1576,6 +1576,75 @@ export const runbooks = sqliteTable(
   (t) => [uniqueIndex('runbooks_project_name_idx').on(t.project_id, t.name)],
 );
 
+/**
+ * Project files (SPEC §17.46, task VM-3075): the entries every run of the project sees at `/vibem/files`. Content lies
+ * in `<data>/project_files/<project>/blobs` by its sha256; parent folders need no row of their own.
+ */
+export const projectFiles = sqliteTable(
+  'project_files',
+  {
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    type: text('type').$type<'file' | 'dir' | 'symlink'>().notNull(),
+    size: integer('size').notNull().default(0),
+    sha256: text('sha256'),
+    executable: integer('executable', { mode: 'boolean' }).notNull().default(false),
+    target: text('target'),
+    added_at: text('added_at').notNull(),
+    added_by: text('added_by').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.project_id, t.path] }),
+    index('project_files_content_idx').on(t.project_id, t.sha256),
+  ],
+);
+
+/** Announced files whose content is not complete yet; the bytes lie in `<data>/project_files/<project>/uploads/<id>`. */
+export const projectFileUploads = sqliteTable(
+  'project_file_uploads',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    size: integer('size').notNull(),
+    /** What the client says the content is (checked); null = not known to it. */
+    sha256: text('sha256'),
+    /** null = told from the content. */
+    executable: integer('executable', { mode: 'boolean' }),
+    source: text('source'),
+    /** Bytes at the end of the last piece (the file on disk is the truth). */
+    received: integer('received').notNull().default(0),
+    created_by: text('created_by').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('project_file_uploads_path_idx').on(t.project_id, t.path)],
+);
+
+/** The nodes' copies of a project's files, as they reported them. */
+export const projectFileCopies = sqliteTable(
+  'project_file_copies',
+  {
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    node_id: text('node_id')
+      .notNull()
+      .references(() => nodes.id, { onDelete: 'cascade' }),
+    state: text('state').$type<'fetching' | 'ready' | 'partial' | 'failed'>().notNull(),
+    rev: text('rev'),
+    bytes: integer('bytes').notNull().default(0),
+    bytes_done: integer('bytes_done').notNull().default(0),
+    bytes_total: integer('bytes_total').notNull().default(0),
+    error: text('error'),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.project_id, t.node_id] }), index('project_file_copies_node_idx').on(t.node_id)],
+);
+
 /** SPEC §17.11 automation rules (task 159): `when` events `if` conditions `then` one action; null project = global. */
 export const automations = sqliteTable(
   'automations',

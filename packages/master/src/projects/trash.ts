@@ -6,7 +6,7 @@
  * idempotently (a failed attempt is retried and skips what is gone):
  *   1. repos VibeMachine created on its git provider (unless kept) — external remotes are never deleted, only unlinked;
  *   2. node data on every node (workspaces, mirrors, caches, browser profiles, Nix profile, containers/images/volumes);
- *   3. master files: artifacts, transcripts, the mirror cache;
+ *   3. master files: artifacts, transcripts, project files, the mirror cache;
  *   4. secrets used only by this project (and its deploy key); shared ones lose the project;
  *   5. database rows (the project row cascades to repos, tasks, milestones, runs, inbox, memory, prompts, schedules,
  *      automations, artifacts, skills; project-only MCP entries and entity history are removed); tasks of other
@@ -44,6 +44,7 @@ const LIVE_RUN_STATUSES = ['queued', 'starting', 'running'] as const;
 export const NODE_DATA = [
   'workspaces and repo mirrors',
   'caches',
+  'project files',
   'browser profiles',
   'Nix project profile',
   'containers, images and volumes',
@@ -83,6 +84,8 @@ export interface ProjectTrashOptions {
   artifacts?: { delete(id: string, actor: string): Promise<void> };
   /** Transcript files of runs. */
   transcripts?: { remove(runId: string): void };
+  /** Project files on the master (VM-3075). */
+  projectFiles?: { purge(projectId: string): Promise<void> };
   nodePurge?: NodePurge;
   /** Settles what tasks of other projects lose with the project's tasks (TaskService.projectPurged, VM-2360). */
   tasksPurged?: (project: Pick<Project, 'id' | 'name'>) => void;
@@ -388,6 +391,7 @@ export class ProjectTrash {
       if (this.opts.artifacts) await this.opts.artifacts.delete(a.id, 'system');
       artifacts++;
     }
+    await this.opts.projectFiles?.purge(project.id);
     const runs = this.repos.runs.list({ project_id: project.id });
     for (const run of runs) this.opts.transcripts?.remove(run.id);
     if (this.opts.dataDir) {

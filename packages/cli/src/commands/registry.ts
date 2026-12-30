@@ -79,6 +79,7 @@ export const COMMAND_MODULES: readonly CommandModule[] = [
   { words: ['pipeline'], load: async () => (await import('./pipelines.js')).pipelineCommands },
   { words: ['lane'], load: async () => (await import('./lanes.js')).laneCommands },
   { words: ['diagnosis'], load: async () => (await import('./diagnoses.js')).diagnosisCommands },
+  { words: ['files'], load: async () => (await import('./project-files.js')).projectFileCommands },
   { words: ['runbook'], load: async () => (await import('./runbooks.js')).runbookCommands },
   { words: ['skill'], load: async () => (await import('./skills.js')).skillCommands },
   { words: ['browser'], load: async () => (await import('./browsers.js')).browserCommands },

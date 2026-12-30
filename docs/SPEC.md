@@ -9808,10 +9808,11 @@ Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
   twice, and a cache would only add state to keep consistent. A batch (`--and`) gives the saving the cache was meant
   for: several held branches pay for one run of the commands.
 
-### 17.46 Project files (task VM-3075, owner 2026-12-27; planned)
+### 17.46 Project files (task VM-3075, owner 2026-12-27; the web page is planned)
 Large files outside git (game builds, datasets, firmware images, media): added to a project once, seen by every run of
 it read-only at `/vibem/files` (env `VIBEM_FILES`) on any node, without placement rules. Schemas and path rules:
-`packages/shared/src/schemas/project-files*.ts`. The rest of this section is the design, not built yet.
+`packages/shared/src/schemas/project-files*.ts`; master `src/project-files/`, node `src/project-files.ts`, CLI
+`vibem files add|ls|status|rm`. Not built yet: the page in the web UI.
 - **Master store**: `<data>/project_files/<project id>/blobs/<aa>/<sha256>`, content-addressed per project (never shared
   between projects), unfinished uploads beside it. The database keeps the entries (path, type `file`/`dir`/`symlink`,
   size, sha256, executable, link target), the open uploads and the nodes' copies. A version (`rev`) is the sha256 of

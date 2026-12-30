@@ -61,6 +61,8 @@ export const NODE_DATA_SUBDIRS = [
   'cli',
   'nix',
   'browser-profiles',
+  /** Copies of the projects' files (VM-3075), mounted read-only into their runs. */
+  'files',
   /** Host runtime state (task 467): staged files, secrets, unit labels. */
   'runtime',
   /** Open workspace terminals' bookkeeping and ended ones not reported yet (task 498); live runs' in `runs/` (VM-155). */

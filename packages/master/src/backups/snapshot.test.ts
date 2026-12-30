@@ -260,9 +260,9 @@ describe('backup parts (VM-1530)', () => {
     const fresh = join(tmp, 'fresh');
     const r = await restoreBackup({ from: path, dataDir: fresh, dbPath: join(fresh, 'vibemachine.db') });
     expect(r.restored).toEqual(['vibemachine.db']);
-    expect(r.missing).toEqual(['vault_key', 'tls', 'git', 'artifacts', 'transcripts', 'registry', 'node']);
+    expect(r.missing).toEqual(['vault_key', 'tls', 'git', 'artifacts', 'transcripts', 'registry', 'node', 'project_files']);
     expect(r.warnings.join('\n')).toMatch(/holds no vault key/);
-    expect(r.warnings.join('\n')).toMatch(/kept as they are: tls, git, artifacts, transcripts, registry, node/);
+    expect(r.warnings.join('\n')).toMatch(/kept as they are: tls, git, artifacts, transcripts, registry, node, project_files/);
     expect(existsSync(join(fresh, 'master.key'))).toBe(false);
   });
 

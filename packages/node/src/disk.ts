@@ -8,7 +8,7 @@
  *   1. dangling `vibem-` images (project images that lost their tag)
  *   2. old run images (project images other than the newest of their project; VibeMachine's own images of earlier
  *      releases, except the one before the current, VM-2483)
- *   3. caches of inactive projects (no run in the master's activity window, archived or unknown projects)
+ *   3. caches and project file copies of inactive projects (no run in the master's activity window, archived or unknown projects)
  *   4. VibeMachine's own images of the release before the current one (kept for going back while there is another way)
  *   5. workspaces of archived projects (and of projects the master no longer knows)
  *
@@ -67,6 +67,8 @@ export interface DiskDocker {
 export interface DiskLayout {
   /** `<data dir>/cache`: per-project caches `cache/<project id>/` (and `cache/shared/`). */
   cache: string;
+  /** `<data dir>/files`: copies of project files (VM-3075), `files/<project id>/`; counted and freed like caches. */
+  files?: string;
   /** Workspace root of the {@link WorkspaceManager}: `<slug>/sessions/<run id>`, `<slug>/browse`. */
   workspaces: string;
   /** `<data dir>/nix`: the Nix store of packages (task 297); counted in the total. */
@@ -83,6 +85,8 @@ export interface DiskReport {
   images_mb: number;
   caches_mb: number;
   workspaces_mb: number;
+  /** Copies of project files (VM-3075; absent when the layout has none). */
+  project_files_mb?: number;
   /** The Nix store (absent when the layout has none). */
   nix_mb?: number;
   /** All of Docker, also what is not VibeMachine's (VM-3077); absent when it did not answer yet. */
@@ -176,12 +180,13 @@ export async function measureDisk(
   docker: DiskDocker,
   now: () => Date = () => new Date(),
 ): Promise<DiskReport> {
-  const [images, containers, caches, workspaces, nix] = await Promise.all([
+  const [images, containers, caches, workspaces, nix, files] = await Promise.all([
     unlessNoDocker(docker.images()),
     unlessNoDocker(docker.containers()),
     fs.du(layout.cache),
     fs.du(layout.workspaces),
     layout.nix ? fs.du(layout.nix) : Promise.resolve(0),
+    layout.files ? fs.du(layout.files) : Promise.resolve(0),
   ]);
   const imageBytes = images.filter(isVibemImage).reduce((s, i) => s + i.size, 0);
   const runs: Record<string, number> = {};
@@ -201,8 +206,9 @@ export async function measureDisk(
     images_mb: toMb(imageBytes),
     caches_mb: toMb(caches),
     workspaces_mb: toMb(workspaces),
+    ...(layout.files ? { project_files_mb: toMb(files) } : {}),
     ...(layout.nix ? { nix_mb: toMb(nix) } : {}),
-    total_mb: toMb(imageBytes + caches + workspaces + nix + layers),
+    total_mb: toMb(imageBytes + caches + workspaces + nix + files + layers),
     runs: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, toMb(v)])),
   };
 }
@@ -314,6 +320,13 @@ async function candidates(layout: DiskLayout, fs: DiskFs, docker: DiskDocker, in
     return id !== 'shared' && project?.state !== 'active' && !(project && inUse.has(project.slug));
   });
   await dirs('inactive_cache', layout.cache, caches, (id) => byId.get(id)?.slug ?? id);
+  // Copies of project files come back from the master with the project's next run; one a run mounts stays.
+  const copies: string[] = [];
+  for (const id of layout.files ? await fs.list(layout.files) : [])
+    if (byId.get(id)?.state !== 'active' && (await fs.list(join(layout.files!, id, 'uses'))).length === 0)
+      copies.push(id);
+  if (layout.files)
+    await dirs('inactive_cache', layout.files, copies, (id) => `${byId.get(id)?.slug ?? id} (project files)`);
   // After the caches, but before workspaces: an image can be pulled again, unpushed work in a workspace is lost.
   for (const i of releases.previous) {
     const c = image('old_run_image', i);

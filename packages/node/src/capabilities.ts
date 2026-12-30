@@ -72,6 +72,7 @@ import {
   type ToolRegistry,
 } from './tools.js';
 import { stat } from 'node:fs/promises';
+import { ProjectFilesCache } from './project-files.js';
 import { enginePurgeDocker, hostPurgeFs, purgeProject } from './purge.js';
 import { pruneProviderSessions } from './provider-sessions.js';
 import { RunStatsCollector, type RunStat } from './run-stats.js';
@@ -119,6 +120,8 @@ export type NodeCapabilityOptions = Required<
     | 'testMachines'
   >
 > & {
+  /** Copies of project files (protocol 51, VM-3075). */
+  projectFiles: ProjectFilesCache;
   /** Tool updates (protocol 8, task 211). */
   tools: ToolManager | ToolSets;
   /** Run sessions (task 268); call `runs.attach(agent)` once the agent exists. */
@@ -145,6 +148,7 @@ export const NODE_CAPABILITIES = [
   'dockerLeftovers',
   'registryTest',
   'purgeProject',
+  'projectFiles',
   'pruneSessions',
   'mcpCheck',
   'mcpSidecars',
@@ -332,7 +336,17 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   const log = input.log ? { log: input.log } : {};
   // Project run images from `.vibemachine/Dockerfile` (task VM-302); real Docker only (the docker CLI, BuildKit).
   const projectImages = input.runtime === undefined ? new ProjectImages(new DockerCli()) : undefined;
-  const runs = new RunExecutor({
+  const projectFiles = new ProjectFilesCache({
+    ...log,
+    root: input.dataDir.path('files'),
+    get: async (path, opts) => {
+      if (!runs.link?.masterGet) throw new Error('the node is not connected to the master');
+      return runs.link.masterGet(path, opts);
+    },
+    report: (copies, full) => runs.link?.reportProjectFiles?.(copies, full),
+  });
+  const runs: RunExecutor = new RunExecutor({
+    projectFiles,
     // Run-session lines (kept, salvaged, removed, failed pushes) belong in the node log (VM-2232).
     ...log,
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000), ...log }),
@@ -578,6 +592,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           workspaces: input.dataDir.path('workspaces'),
           cache: input.dataDir.path('cache'),
           browserProfiles: input.dataDir.path('browser-profiles'),
+          files: input.dataDir.path('files'),
           nix: input.dataDir.path('nix'),
         },
         hostPurgeFs(),
@@ -610,7 +625,10 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         input.diskFs ?? hostDiskFs(GC_DU_TIMEOUT_MS),
         input.diskDocker ?? engineDiskDocker(engine(120_000)),
         gc,
-      ),
+      ).finally(() => {
+        if (!gc.dry_run) void projectFiles.reportAll().catch(() => undefined);
+      }),
+    projectFiles,
     dockerLeftovers: (msg) => (input.leftovers ?? nodeDockerLeftovers()).run(msg),
     mcpCheck:
       input.mcpCheck ??
@@ -739,6 +757,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
 export function nodeDiskLayout(dataDir: NodeDataDir, nix?: Pick<NixManager, 'gc'>): DiskLayout {
   return {
     cache: dataDir.path('cache'),
+    files: dataDir.path('files'),
     workspaces: dataDir.path('workspaces'),
     nix: dataDir.path('nix'),
     ...(nix ? { nixGc: () => nix.gc() } : {}),

@@ -47,6 +47,8 @@ export const ProjectFileItem = named(
     sha256: Sha256.nullable(),
     executable: z.boolean(),
     target: z.string().nullable(),
+    /** Content that is not on the master any more (restored without this backup part): add the file again. */
+    missing: z.boolean(),
     added_at: Timestamp.nullable(),
     added_by: z.string().nullable(),
   }),
@@ -99,6 +101,8 @@ export const ProjectFiles = named(
     files: z.int().min(0),
     /** Size of the files as runs see them. */
     bytes: z.int().min(0),
+    /** Files whose content is not on the master any more; runs go without them. */
+    missing: z.int().min(0),
     /** What they take on the master (equal files once), with unfinished uploads. */
     stored_bytes: z.int().min(0),
     /** Config `project_files.max_gb`. */
@@ -218,6 +222,8 @@ export const RunProjectFiles = z.object({
   rev: Sha256,
   files: z.int().min(0),
   bytes: z.int().min(0),
+  /** Free space the transfer leaves on the node's disk (config `project_files.min_free_gb`). */
+  min_free_bytes: z.int().min(0),
 });
 export type RunProjectFiles = z.infer<typeof RunProjectFiles>;
 
