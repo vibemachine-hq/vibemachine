@@ -43,6 +43,8 @@ export * from './artifact.js';
 export * from './attachment.js';
 export * from './packages.js';
 export * from './files.js';
+export * from './project-files-rules.js';
+export * from './project-files.js';
 export * from './automation.js';
 export * from './pause-point.js';
 export * from './deploy-target.js';

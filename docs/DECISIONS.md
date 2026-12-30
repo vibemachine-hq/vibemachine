@@ -7540,3 +7540,8 @@ A request in a chat waits 120 minutes instead of 30 (agent decision): long enoug
 that a root command is not approved against a machine that changed since. The setting `inbox.confirmation_minutes` is
 owner-only, also for the global controller. Requests of other callers keep 30 minutes. Outcomes from before the update
 are not told again: the migration links only open requests to their session.
+- 2026-12-30 (task VM-3075, agent decisions): **project files are copied before the run starts, not fetched on
+  demand.** On demand needs a FUSE mount on every node and makes a run fail in the middle when the master is away; a
+  cached copy costs one transfer per node. Nodes fetch over HTTP with their node token, not in channel messages: `Range`
+  gives resume, and base64 pieces of several GB would delay heartbeats. Runs only read by default; publishing is a
+  permission the owner may give a run type. An external store (S3, NAS) can come later behind the same API.
