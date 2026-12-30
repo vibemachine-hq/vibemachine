@@ -1,6 +1,7 @@
 /**
  * Test devices on the Nodes page (task VM-3120): every real device runs test on, whatever connects it. Who holds each
- * one, whether it answers, and "in use by me" for the owner; add, edit and pair in dialogs.
+ * one, whether it answers, and "in use by me" for the owner; add, edit and pair in dialogs. Below them what nodes found
+ * and nobody added yet (task VM-3128).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -12,6 +13,7 @@ import {
   type SecretInput,
   type TestDeviceConnection,
   type TestDeviceConnectionType,
+  type TestDeviceProposal,
   type TestDeviceView,
 } from '@vibem/shared';
 import { Plus } from 'lucide-react';
@@ -41,6 +43,73 @@ export function useTestDevices() {
   });
 }
 
+export const FOUND_DEVICES_KEY = [...TEST_DEVICES_KEY, 'found'] as const;
+
+function useFoundDevices() {
+  return useQuery({
+    queryKey: FOUND_DEVICES_KEY,
+    queryFn: async () => (await api.ops.getFoundTestDevices({})).items as TestDeviceProposal[],
+    refetchInterval: 30_000,
+  });
+}
+
+function FoundList({
+  items,
+  label,
+  onAdd,
+}: {
+  items: readonly TestDeviceProposal[];
+  label: string;
+  onAdd: (p: TestDeviceProposal) => void;
+}) {
+  return (
+    <ul className="divide-y divide-bd" aria-label={label}>
+      {items.map((p) => {
+        const { type } = p.connection;
+        const where = CONNECTIONS[type].attached
+          ? `node ${p.node.name}`
+          : `${connectionAddress(p.connection)} · found by ${p.node.name}`;
+        return (
+          <li key={JSON.stringify(p.connection)} className="flex items-center gap-3 px-4 py-2 text-[13px]">
+            <div className="min-w-0 flex-1">
+              <div className="font-[600] [overflow-wrap:anywhere]">{p.name}</div>
+              <div className="text-[12px] [overflow-wrap:anywhere] text-tx3">
+                {[CONNECTIONS[type].title, where, p.serial && `serial ${p.serial}`].filter(Boolean).join(' · ')}
+              </div>
+            </div>
+            <Button onClick={() => onAdd(p)} label={`Add ${p.name}`}>
+              Add…
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** What nodes found: Android devices openly, other machines with SSH folded, as a network may have many. */
+function FoundDevices({ onAdd }: { onAdd: (p: TestDeviceProposal) => void }) {
+  const q = useFoundDevices();
+  const android = (q.data ?? []).filter((p) => CONNECTIONS[p.connection.type].adb);
+  const others = (q.data ?? []).filter((p) => !CONNECTIONS[p.connection.type].adb);
+  if (errorWithoutData(q)) return <QueryLoadError what="the devices nodes found" q={q} />;
+  if (!android.length && !others.length) return null;
+  return (
+    <div className="border-t border-bd">
+      <p className="px-4 pt-2.5 pb-1 text-[12px] text-tx2">Found, not added. No run gets one before you add it.</p>
+      {android.length ? <FoundList items={android} label="Found Android devices" onAdd={onAdd} /> : null}
+      {others.length ? (
+        <details className={android.length ? 'border-t border-bd' : undefined}>
+          <summary className="cursor-pointer px-4 py-2 text-[13px] text-tx2">
+            {others.length === 1 ? '1 other machine with SSH' : `${others.length} other machines with SSH`}
+          </summary>
+          <FoundList items={others} label="Found machines with SSH" onAdd={onAdd} />
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 function StatePills({ d, now }: { d: TestDeviceView; now: number }) {
   return (
     <>
@@ -67,6 +136,7 @@ export function TestDevicesCard() {
   const q = useTestDevices();
   const now = useNow(30_000);
   const [editing, setEditing] = useState<TestDeviceView | 'new' | null>(null);
+  const [adding, setAdding] = useState<TestDeviceProposal | null>(null);
   const [using, setUsing] = useState<TestDeviceView | null>(null);
   const [pairing, setPairing] = useState<TestDeviceView | null>(null);
   const free = useMutation({
@@ -160,6 +230,8 @@ export function TestDevicesCard() {
           ))}
         </ul>
       ) : null}
+      <FoundDevices onAdd={setAdding} />
+      {adding ? <EditDialog device={null} found={adding} onClose={() => setAdding(null)} /> : null}
       {editing ? <EditDialog device={editing === 'new' ? null : editing} onClose={() => setEditing(null)} /> : null}
       {pairing ? <PairDialog device={pairing} onClose={() => setPairing(null)} /> : null}
       {using ? <UseDialog device={using} onClose={() => setUsing(null)} /> : null}
@@ -389,13 +461,22 @@ export function attachable(
   );
 }
 
-function EditDialog({ device: d, onClose }: { device: TestDeviceView | null; onClose: () => void }) {
+function EditDialog({
+  device: d,
+  found,
+  onClose,
+}: {
+  device: TestDeviceView | null;
+  /** A new device starts with what a node found. */
+  found?: TestDeviceProposal;
+  onClose: () => void;
+}) {
   const id = useId();
   const qc = useQueryClient();
   const errorText = useErrorText();
-  const was = d?.connection;
+  const was = d?.connection ?? found?.connection;
   const [form, setForm] = useState({
-    name: d?.name ?? '',
+    name: d?.name ?? found?.name ?? '',
     type: was?.type ?? ('ssh' as TestDeviceConnectionType),
     host: was && 'host' in was ? was.host : '',
     port: was && 'port' in was ? String(was.port) : '',

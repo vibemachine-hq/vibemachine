@@ -1909,7 +1909,21 @@ lines) at its start or through `GET /test-devices/:dev/connection`; the vault's 
 gets an ADB key of its own when it is added without one. It has to accept that key once: over Wi-Fi the owner pairs it
 (`POST /test-devices/:dev/authorize` with the port and code of Android 11+, or without them the question on its screen;
 the master runs `adb`, 409 `adb_missing` without it), over USB somebody taps "Always allow" when the first run connects.
-Android 11+ picks a new wireless debugging port when it is switched on again: the owner then changes the port.
+Android 11+ picks a new wireless debugging port when it is switched on again: the master follows it (below), or the
+owner changes the port.
+*Discovery (task VM-3128):* nodes propose devices, the owner adds them; nothing reaches a run before. A node reports
+USB devices with an ADB interface (class `ff/42/01` in sysfs, so USB debugging is on; a serial number is needed) in
+`devices[].adb`, and once a minute asks its network by mDNS for `_adb-tls-connect._tcp`, `_adb._tcp` and `_ssh._tcp`
+(`network[]` of the heartbeat: `service, host, port, instance, name`). mDNS only: no address is probed. IPv4, on the
+node's real interfaces; a node in a container with a network of its own sees no multicast of the LAN and finds only USB
+devices. `VIBEM_NODE_MDNS=0` in a node's environment turns it off. A finding is kept for 3 minutes of missed answers.
+The master holds findings in memory and answers `GET /test-devices/found` with those that are not registered: not the
+same node device, address or Android serial number (one phone by cable and over Wi-Fi is one device). The Nodes page
+lists Android devices under the test devices and other machines with SSH folded; **Add…** opens the form filled in.
+*New port:* when a registered `adb_wifi` device does not answer and exactly one ADB service is announced at its address,
+under another port that answers, the device gets that port, also while a run holds it (`vibem test-device take` again
+connects). Not when another device was announced there before. The address is never followed: announcements are not
+authenticated, and a run would send its commands to whoever claims to be the device.
 *In the run:* `vibem test-device take <name>` writes the credential to a private file (`/tmp/vibem-devices-<run>/`),
 connects (for adb with a server that knows the key; `ADB_VENDOR_KEYS` is set) and prints what to use. It also reads the
 *facts* with one read-only script (`FACTS_SCRIPT`) and reports them: model, OS and version, API level, architecture,
