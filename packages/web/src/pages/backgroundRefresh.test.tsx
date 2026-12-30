@@ -111,6 +111,7 @@ const pipeline = {
   rules: {},
   vars: {},
   secrets: [],
+  builds: [],
   steps: [{ name: 'build', target: { node: { node: 'pi5' } }, run: 'make' }],
   rollback_steps: [],
   runs_may_run: false,

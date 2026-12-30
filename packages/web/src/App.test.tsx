@@ -165,13 +165,13 @@ describe('shell (task 60)', () => {
       /<a aria-current="page"[^>]*href="\/controller"[^>]*>[\s\S]*?lucide-bot[\s\S]*?Controller<\/a>/,
     );
     expect(chat.match(/aria-current="page"/g)).toHaveLength(1);
-    // Nodes left the bar for More (its first row now); More is active on it, like on the other screens it lists.
+    // Nodes left the bar for More; More is active on it, like on the other screens it lists.
     const more = render('/more');
     const rows = [
       ...more.slice(more.indexOf('<main'), more.indexOf('</main>')).matchAll(/<a [^>]*href="(\/[^"?]*)"/g),
     ].map((m) => m[1]);
-    // The Inbox left the bar for 'Needs me' (VM-1752): it heads More, Nodes next.
-    expect(rows.slice(0, 2)).toEqual(['/inbox', '/nodes']);
+    // The Inbox left the bar for 'Needs me' (VM-1752): it heads More; the Gallery (VM-3126) and Nodes follow.
+    expect(rows.slice(0, 3)).toEqual(['/inbox', '/gallery', '/nodes']);
     expect(rows).not.toContain('/controller');
     expect(tabBar(render('/nodes'))).toMatch(/<a [^>]*aria-current="page"[^>]*href="\/more"/);
   });
