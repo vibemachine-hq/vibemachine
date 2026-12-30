@@ -118,6 +118,15 @@ describe('ProjectFilesSection', () => {
     expect(html).toContain('12 MB of 40 MB');
   });
 
+  it('lists the files and says to add them again when all of them lost their content (VM-3150)', () => {
+    const lost = { ...item, name: 'a.zip', path: 'a.zip', type: 'file' as const, size: MB, files: 1, missing: true };
+    const html = render({ ...none, missing: 1, items: [{ ...lost, sha256: 'a'.repeat(64) }] });
+    expect(html).not.toContain('No files yet');
+    expect(html).toContain('1 file lost the content');
+    expect(html).toContain('content missing');
+    expect(html).toContain('aria-label="Remove a.zip"');
+  });
+
   it('names the state of a copy', () => {
     expect(copyState(copy({})).word).toBe('complete');
     expect(copyState(copy({ current: false })).word).toBe('incomplete');
