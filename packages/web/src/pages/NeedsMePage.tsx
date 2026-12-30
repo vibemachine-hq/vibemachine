@@ -14,6 +14,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ChatRequestCard } from '../transcript/ChatRequestCard.js';
+import { InboxConfirmationBatch } from '../transcript/ConfirmationBatch.js';
 import { RequestFrameless } from '../transcript/chatRequestParts.js';
 import { Markdown } from '../transcript/markdown.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
@@ -41,7 +42,9 @@ import {
   itemHref,
   NEEDS_ME_GROUP_LABELS,
   NEEDS_ME_GROUPS,
+  isBatched,
   needsMeKey,
+  needsMeRows,
   parseGroup,
   type NeedsMeRow,
 } from './needs-me/model.js';
@@ -77,6 +80,7 @@ export function NeedsMePage() {
     setParams(next, { replace: true });
   };
   const plan = acceptPlan(shown);
+  const batches = new Map(needsMeRows(shown).map((row) => [row[0], row]));
   const phone = useMediaQuery(PHONE_QUERY);
   const [sheetOpen, setSheetOpen] = useState(false);
   const projectSelect =
@@ -273,13 +277,29 @@ export function NeedsMePage() {
               <NeedsMeCard item={item} acceptAll={plan.ids.length > 0} onDone={refresh} />
             </li>
           );
-          return row.kind === 'item' ? (
-            card(row.item)
-          ) : (
-            <li key={row.key} className="min-w-0">
-              <CheckSession row={row}>{row.items.map(card)}</CheckSession>
+          if (row.kind === 'session')
+            return (
+              <li key={row.key} className="min-w-0">
+                <CheckSession row={row}>{row.items.map(card)}</CheckSession>
+              </li>
+            );
+          const { item } = row;
+          if (!item.inbox || !isBatched(item)) return card(item);
+          // The batch's card stands at its first item; the others are inside it.
+          const batch = batches.get(item);
+          return batch ? (
+            <li key={`${item.source}:${item.id}`} className="min-w-0">
+              <InboxConfirmationBatch
+                group={item.inbox.group_key!}
+                items={batch.flatMap((i) => i.inbox ?? [])}
+                head={
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{`${item.project?.name ?? 'Global'} · `}</span>
+                }
+                corner={<OpenLink item={item} />}
+                onAnswered={refresh}
+              />
             </li>
-          );
+          ) : null;
         })}
       </ul>
     </div>

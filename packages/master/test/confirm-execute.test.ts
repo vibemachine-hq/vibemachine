@@ -22,7 +22,7 @@ import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
-import type { ConfirmationService } from '../src/confirmations/service.js';
+import { batchable, type ConfirmationService } from '../src/confirmations/service.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { memoryDb } from './db.js';
@@ -535,5 +535,83 @@ describe('a confirmation in the chat of the session that asked (task VM-3111)', 
     await new Promise((r) => setTimeout(r, 20));
     await confirmations().tellDue();
     expect(told).toHaveLength(1);
+  });
+
+  describe('calls of one kind share a card (task VM-3125)', () => {
+    const mcp = async (name: string, token = ctl): Promise<string> => {
+      const res = await api('POST', '/mcp', { name, transport: 'stdio', command: `${name}-mcp` }, token);
+      expect([res.status, res.body.error?.code]).toEqual([409, 'confirmation_required']);
+      return res.body.error!.details!.inbox_item_id as string;
+    };
+    const groups = (ids: string[]) => ids.map((id) => item(id).group_key ?? null);
+    const age = (id: string, min: number) =>
+      mdb.sqlite
+        .prepare(
+          `UPDATE confirmations SET request = json_set(request, '$.ttl_minutes', request ->> '$.ttl_minutes' + ?)
+           WHERE inbox_item_id = ?`,
+        )
+        .run(min, id);
+    const names = async () => (await api<{ items: { name: string }[] }>('GET', '/mcp')).body.items.map((m) => m.name);
+
+    it('four additions are one batch; one is declined, the others run once each', async () => {
+      const first = await mcp('radare2');
+      expect(groups([first])).toEqual([null]);
+      const ids = [first, await mcp('ghidra'), await mcp('reva'), await mcp('jadx')];
+      expect(new Set(ids).size).toBe(4);
+      expect(groups(ids)).toEqual(ids.map(() => `confirm-${first}`));
+      expect((await cards()).map((c) => c.group)).toEqual(groups(ids));
+      // Asked again while open: the same item, nothing new.
+      expect(await mcp('ghidra')).toBe(ids[1]);
+      expect(await mcp('radare2')).toBe(first);
+      expect(mdb.repos.inbox.list({ group_key: `confirm-${first}` })).toHaveLength(4);
+
+      await api('POST', `/inbox/${ids[2]}/answer`, { option: 'reject', text: 'not this one' });
+      for (const id of [ids[0]!, ids[1]!]) await api('POST', `/inbox/${id}/answer`, { option: 'approve' });
+      await until(
+        async () => (await view(ids[0]!, owner)).state === 'done' && (await view(ids[1]!, owner)).state === 'done',
+      );
+      // The unanswered call of the batch did not run with the others.
+      expect((await view(ids[3]!, owner)).state).toBe('pending');
+      expect((await view(ids[2]!, owner)).state).toBe('rejected');
+      expect(await names()).toEqual(expect.arrayContaining(['radare2', 'ghidra']));
+      expect(await names()).not.toContain('reva');
+      expect(await names()).not.toContain('jadx');
+      await api('POST', `/inbox/${ids[3]}/answer`, { option: 'approve' });
+      await until(async () => (await view(ids[3]!, owner)).state === 'done');
+      expect((await names()).filter((n) => ['radare2', 'ghidra', 'jadx'].includes(n))).toHaveLength(3);
+    });
+
+    it('another operation, another session, a late call and an answered one start a card of their own', async () => {
+      const a = await mcp('one');
+      const other = await api('DELETE', '/mcp/one', undefined, ctl);
+      expect(groups([a, other.body.error!.details!.inbox_item_id as string])).toEqual([null, null]);
+      const elsewhere = await mcp('two', tokenOf(newSession()));
+      expect(groups([a, elsewhere])).toEqual([null, null]);
+      age(a, 11);
+      const late = await mcp('three');
+      expect(groups([a, late])).toEqual([null, null]);
+      age(late, 9);
+      expect(groups([await mcp('near'), late])).toEqual([`confirm-${late}`, `confirm-${late}`]);
+      await api(
+        'POST',
+        `/inbox/${mdb.repos.inbox.list({ group_key: `confirm-${late}` }).find((i) => i.id !== late)!.id}/answer`,
+        {
+          option: 'reject',
+        },
+      );
+      await api('POST', `/inbox/${late}/answer`, { option: 'reject' });
+      expect(groups([await mcp('four')])).toEqual([null]);
+    });
+
+    it('commands on a machine are never batched', async () => {
+      await connectNode('pi', () => Promise.resolve(done()));
+      const ids = [await askFor('reboot'), await askFor('df -h'), await askFor('id')];
+      expect(groups(ids)).toEqual([null, null, null]);
+      expect(
+        ['/nodes/:id/prune', '/diagnostics/fix', '/provisions/:id/exec', '/runs/:id/test-machines/:tm/exec'].map(
+          (path) => batchable({ path }),
+        ),
+      ).toEqual([false, false, false, false]);
+    });
   });
 });

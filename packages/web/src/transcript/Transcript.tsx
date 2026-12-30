@@ -36,6 +36,7 @@ import { CodeLine, langOf } from './highlight.js';
 import { TranscriptLoader, type FetchPage, type TranscriptSnapshot } from './loader.js';
 import { CodeBlock, Markdown } from './markdown.js';
 import { ChatRequestCard } from './ChatRequestCard.js';
+import { ConfirmationBatch } from './ConfirmationBatch.js';
 import { ConfirmationCard } from './ConfirmationCard.js';
 import { Pictures, RASTER_IMAGE } from '../ui/Pictures.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
@@ -1114,7 +1115,13 @@ function BlockRow({
     case 'chat_request':
       return <ChatRequestCard request={block.request} />;
     case 'confirmation':
-      return <ConfirmationCard card={block.card} />;
+      return block.calls.length > 1 ? (
+        <div className="max-w-[72ch] min-w-0">
+          <ConfirmationBatch group={block.calls[0].group ?? block.calls[0].id} calls={block.calls} />
+        </div>
+      ) : (
+        <ConfirmationCard card={block.calls[0]} />
+      );
     case 'wakeup':
       return (
         <p className="flex min-w-0 items-start gap-1.5 px-1 text-[12px] text-tx2" title={fullTime(block.at)}>

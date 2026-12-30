@@ -254,6 +254,9 @@ export class ProjectFileService {
       const open = uploads.get(e.path);
       if (e.type !== 'file') return { e, open, resume: false, done: true };
       const here = e.sha256 !== undefined && contents.get(e.sha256) === e.size && this.store.has(projectId, e.sha256);
+      const same = e.sha256 === undefined && this.sameAsBefore(projectId, e) ? this.repo.get(projectId, e.path)! : null;
+      if (same)
+        return { e: { ...e, sha256: same.sha256!, executable: same.executable }, open, resume: false, done: true };
       const resume = !here && open !== undefined && sameSource(open, e);
       return { e, open, resume, done: here };
     });
@@ -275,6 +278,7 @@ export class ProjectFileService {
             sha256: e.type === 'file' ? e.sha256! : null,
             executable: e.type === 'file' && (e.executable ?? (old?.sha256 === e.sha256 && old!.executable)),
             target: e.type === 'symlink' ? e.target! : null,
+            source: e.type === 'file' ? (e.source ?? null) : null,
             added_by: actor,
           };
           if (!old || !sameEntry(old, row)) {
@@ -306,6 +310,15 @@ export class ProjectFileService {
     if (changed > 0) this.changed(projectId, actor, { added: changed });
     void this.collect(projectId, before);
     return { results };
+  }
+
+  /** The client cannot hash (a browser), but names the file the entry already came from, unchanged since. */
+  private sameAsBefore(projectId: string, e: AddEntry): boolean {
+    if (e.type !== 'file' || e.source === undefined) return false;
+    const old = this.repo.get(projectId, e.path);
+    return (
+      old?.type === 'file' && old.source === e.source && old.size === e.size && this.store.has(projectId, old.sha256!)
+    );
   }
 
   /** Refuses an entry below a file or link, and a file or link in the place of a folder with content. */
@@ -474,6 +487,7 @@ export class ProjectFileService {
         sha256,
         executable: current.executable ?? executable,
         target: null,
+        source: current.source,
         added_by: actor,
       });
     });
@@ -647,7 +661,7 @@ function sameSource(open: ProjectFileUploadRow, e: AddEntry): boolean {
   return open.source !== null && open.source === e.source;
 }
 
-function sameEntry(a: ProjectFileRow, b: Omit<ProjectFileRow, 'added_at' | 'added_by'>): boolean {
+function sameEntry(a: ProjectFileRow, b: Omit<ProjectFileRow, 'added_at' | 'added_by' | 'source'>): boolean {
   return (
     a.type === b.type &&
     a.size === b.size &&

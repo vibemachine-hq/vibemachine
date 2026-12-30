@@ -24,6 +24,11 @@
  * `inbox.confirmation_minutes`. Its outcome (result, rejection, expiry) that no waiting call took is sent to the
  * session as a message, which wakes it; an owner's message that comes first carries it as context
  * ({@link ConfirmationService.takeNotes}).
+ *
+ * Batches (task VM-3125): calls of one session to the same operation, made close together, share the `group_key` of
+ * their items and are shown as one card. Only the display is shared: every call keeps its own item, hash, expiry,
+ * answer and result, so an approval never covers a call that joined later. Commands on a machine never join one
+ * ({@link batchable}).
  */
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -70,6 +75,12 @@ const TELL_GRACE_MS = 3000;
 /** How long an outcome that could not be sent (the node away) is tried again. */
 const TELL_RETRY_MS = 24 * 60 * 60 * 1000;
 const SESSION_MODES: ReadonlySet<string> = new Set(['controller', 'chat']);
+/** A call joins the open calls of its kind made at most this long before it (a waiting CLI call takes up to 2 min). */
+const BATCH_GAP_MS = 10 * 60_000;
+/** Most calls of one batch; the next one starts another. */
+const BATCH_MAX = 20;
+/** Routes that change a machine or run something as root there: always a card of their own (VM-3125). */
+const SINGLE_ROUTES = /^\/(nodes|diagnostics|admin|probes|provisions)(\/|$)|\/exec$/;
 /** Longest call an Ask again message repeats; a message to a running session holds 8000 characters (`run.steer`). */
 const CALL_TEXT_MAX = 6500;
 const CALL_TEXT_CUT = 1000;
@@ -153,6 +164,9 @@ function shown(value: unknown): string {
   const text = JSON.stringify(value, null, 2) ?? 'null';
   return text.length > SHOWN_JSON_MAX ? `${text.slice(0, SHOWN_JSON_MAX - 1)}…` : text;
 }
+
+/** Whether calls of this route may share a card with others of the same operation. */
+export const batchable = (route: Pick<RouteDef, 'path'>): boolean => !SINGLE_ROUTES.test(route.path);
 
 export class ConfirmationService {
   private readonly now: () => number;
@@ -397,11 +411,14 @@ export class ConfirmationService {
           ttl_minutes: Math.round(ttlMs / 60_000),
         }
       : null;
+    const itemProject = projectId && repos.projects.get(projectId) ? projectId : null;
+    const batch =
+      reuse || !request || !batchable(route) ? null : this.batchFor(actor, route.operationId, itemProject, request);
     const item =
       reuse ??
       this.opts.inbox.raiseConfirmation(
         {
-          projectId: projectId && repos.projects.get(projectId) ? projectId : null,
+          projectId: itemProject,
           title: `${ask ? 'Allow once' : 'Confirm'}: ${route.summary.split(/[.;(]/)[0]!.trim()}${confirmationSubject(repos, route.path, raw, projectId)}`,
           context: this.context(
             route,
@@ -412,15 +429,19 @@ export class ConfirmationService {
             request ? { request, hash: fingerprint.slice(0, 12), expiresAt } : undefined,
           ),
           actor,
+          ...(batch ? { group: batch.key } : {}),
         },
-        (created) =>
+        (created) => {
           repos.confirmations.create({
             inbox_item_id: created.id,
             actor,
             operation_id: route.operationId,
             fingerprint,
             request,
-          }),
+          });
+          // The first call of a batch was a card of its own until now.
+          if (batch?.first) repos.inbox.update(batch.first, { group_key: batch.key });
+        },
       );
     const approved = item.status === 'answered';
     const stored = repos.confirmations.get(item.id);
@@ -446,6 +467,32 @@ export class ConfirmationService {
       ...(chat ? { in_chat: true } : {}),
       ...(ask ? { reason: 'permission_ask', capability: ask.capability, role: ask.role } : {}),
     });
+  }
+
+  /**
+   * The batch a new call joins (VM-3125): the newest open call of the same caller, session, operation and project, when
+   * it was made at most {@link BATCH_GAP_MS} ago. `first`: that call has no batch yet and gets the key too.
+   */
+  private batchFor(
+    actor: string,
+    operationId: string,
+    projectId: string | null,
+    request: ConfirmationRequest,
+  ): { key: string; first: string | null } | null {
+    const repos = this.opts.repos;
+    const now = this.now();
+    const newest = repos.confirmations
+      .pendingRequests()
+      .filter((r) => r.actor === actor && r.operation_id === operationId)
+      .filter((r) => (r.run_id ?? null) === (request.run_id ?? null))
+      .filter((r) => now - madeAt(r.request!) <= BATCH_GAP_MS && now <= Date.parse(r.request!.expires_at))
+      .map((r) => repos.inbox.get(r.inbox_item_id))
+      .filter((i): i is InboxItem => i?.status === 'open' && i.project_id === projectId)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))[0];
+    if (!newest) return null;
+    if (!newest.group_key) return { key: `confirm-${newest.id}`, first: newest.id };
+    const size = repos.inbox.list({ project_id: projectId, group_key: newest.group_key }).length;
+    return size < BATCH_MAX ? { key: newest.group_key, first: null } : null;
   }
 
   private context(
@@ -903,6 +950,7 @@ export class ConfirmationService {
         ? { option: item.answer.option ?? null, text: item.answer.text ?? null, at: item.answer.at }
         : null,
       asked_again_at: row.asked_again_at,
+      group: item.group_key ?? null,
     };
   }
 
@@ -1154,6 +1202,10 @@ function errorOf(body: unknown): string {
   const e = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error;
   return e ? `${String(e.code ?? 'error')}: ${String(e.message ?? '')}`.slice(0, 500) : '';
 }
+
+/** When the request was made, by the master's clock (as `expires_at` is). */
+const madeAt = (r: ConfirmationRequest): number =>
+  Date.parse(r.expires_at) - (r.ttl_minutes ?? CONFIRMATION_TTL_MS / 60_000) * 60_000;
 
 const isVersionConflict = (body: unknown): boolean =>
   (body as { error?: { code?: unknown } } | null)?.error?.code === 'version_conflict';

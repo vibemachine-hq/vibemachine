@@ -74,6 +74,7 @@ import { hasTested, OwnerCheckAnswer, OwnerChecklist, ownerCheckParts, TestedBox
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
 import { UiShots } from './board/UiShots.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
+import { InboxConfirmationBatch } from '../transcript/ConfirmationBatch.js';
 import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 import { FyiBundle, isLone, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
 import {
@@ -1020,6 +1021,24 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
       if (row.kind === 'item') return pickable(row.item, lone);
       // Related questions of one run (task VM-927): one head, each question its own card.
       const first = row.items[0] as InboxItem;
+      // Confirmations of one kind (VM-3125): one card for all; in selection mode each is a row of its own.
+      if (first.gate === 'confirm') {
+        return selection.selecting ? (
+          <div key={row.key} className="flex min-w-0 flex-col gap-2">
+            {row.items.map((i) => pickable(i, lone))}
+          </div>
+        ) : (
+          <InboxConfirmationBatch
+            key={row.key}
+            group={row.group}
+            items={row.items}
+            opened={selectedId}
+            head={
+              <span className="min-w-0 [overflow-wrap:anywhere]">{`${projectName(first.project_id, first.project)} · `}</span>
+            }
+          />
+        );
+      }
       return (
         <QuestionGroup
           key={row.key}

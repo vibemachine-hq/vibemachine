@@ -3898,6 +3898,13 @@ event's `data.placement`.
   slug, node or repo name, task key) also when the call used its id; the id is in the details (VM-3114); the panel's row
   shows the target on a line of its own, never cut (VM-3115). An open card of an ended controller session
   is listed above the chat's current one and moves there when that session makes the same call.
+  **Calls of one kind are one card** (task VM-3125): calls of the same session to the same operation (and project), each
+  made at most 10 min after the one before while that still waits, share a card (at most 20) in the chat, the Inbox and
+  Needs me. It lists every call with its exact request; the owner approves or rejects the ticked ones and each shows
+  its own result. Each call stays an inbox item with its own hash, expiry and answer, so an approval covers exactly the
+  ticked calls; one that joins after the card was shown starts unticked. Repeating an open request returns its item.
+  Calls that act on a machine (routes under `/nodes`, `/diagnostics`, `/admin`, `/probes`, `/provisions`, and every
+  `…/exec`) always have a card of their own.
   **The outcome wakes the session**: a result (of a started job when it ended), a rejection, an expiry that no waiting
   call took goes to the session as a message (a controller's to its chat's current session; the main chat when that
   chat is closed, VM-2362), tried again for 24 h while its node is away; an owner's message that comes first carries it
@@ -9889,11 +9896,11 @@ Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
   twice, and a cache would only add state to keep consistent. A batch (`--and`) gives the saving the cache was meant
   for: several held branches pay for one run of the commands.
 
-### 17.46 Project files (task VM-3075, owner 2026-12-27; the web page is planned)
+### 17.46 Project files (task VM-3075, owner 2026-12-27)
 Large files outside git (game builds, datasets, firmware images, media): added to a project once, seen by every run of
 it read-only at `/vibem/files` (env `VIBEM_FILES`) on any node, without placement rules. Schemas and path rules:
 `packages/shared/src/schemas/project-files*.ts`; master `src/project-files/`, node `src/project-files.ts`, CLI
-`vibem files add|ls|status|rm`. Not built yet: the page in the web UI.
+`vibem files add|ls|status|rm`, web project Settings › Files (`pages/settings/ProjectFiles.tsx`, `projectFilesUpload.ts`).
 - **Master store**: `<data>/project_files/<project id>/blobs/<aa>/<sha256>`, content-addressed per project (never shared
   between projects), unfinished uploads beside it. The database keeps the entries (path, type `file`/`dir`/`symlink`,
   size, sha256, executable, link target), the open uploads and the nodes' copies. A version (`rev`) is the sha256 of
@@ -9901,7 +9908,9 @@ it read-only at `/vibem/files` (env `VIBEM_FILES`) on any node, without placemen
 - **Upload**: entries are announced first, so size limits refuse before a byte is sent; content goes up in pieces at an
   offset. What arrived before a broken connection stays, and announcing the same file again continues it. The CLI sends the
   sha256 (checked; known content is not sent again), links and executable bits. A browser folder pick cannot tell
-  either: the master recognises programs by their first bytes, and links arrive as copies.
+  either: the master recognises programs by their first bytes, and links arrive as copies. It cannot hash them, so it
+  names each file by size, time stamp and name (`source`): the same file again continues, or is not sent when complete.
+  The page's upload goes on while other pages are open and waits out a lost connection.
 - **Transfer to a node**: before the session starts, over HTTP(S) to the same master address with the node token and
   the pinned CA, `Range` continuing a partial file; each file is checked by its sha256. A node may read a project's
   files only while it has a run or a recorded copy of it. The node caches files by hash and builds a tree of hard

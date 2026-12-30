@@ -277,6 +277,17 @@ describe('backup parts (VM-1530)', () => {
     expect(existsSync(join(fresh, 'master.key'))).toBe(false);
   });
 
+  it('project files are in only when asked for, without unfinished uploads (VM-3075)', async () => {
+    put('project_files/P1/blobs/ab/abcd', 'content');
+    put('project_files/P1/uploads/U1', 'half of a');
+    expect((await createBackup(base())).manifest.parts).not.toContain('project_files');
+    const { path } = await createBackup(base({ parts: ['database', 'project_files'] }));
+    const fresh = join(tmp, 'fresh');
+    await restoreBackup({ from: path, dataDir: fresh, dbPath: join(fresh, 'vibemachine.db') });
+    expect(readFileSync(join(fresh, 'project_files/P1/blobs/ab/abcd'), 'utf8')).toBe('content');
+    expect(existsSync(join(fresh, 'project_files/P1/uploads'))).toBe(false);
+  });
+
   it('estimates each part and lists the built-in repos', async () => {
     put('master.key', 'key');
     put('git/repos/a.git/HEAD', 'abc');
