@@ -83,7 +83,7 @@ function builds(push: () => Promise<RunPushResult>) {
 const context = () => mdb.repos.inbox.get(item.id)!.context;
 
 describe('owner-check builds (VM-276)', () => {
-  it('pushes once and writes the branch, commit and worktree commands before the answer hint', async () => {
+  it('pushes once and writes the branch and commit, no git commands, before the answer hint', async () => {
     const { b, steered, pushes } = builds(() => Promise.resolve(pushed()));
     await b.afterWaitOwner(task, item.id, run.id);
     expect(pushes()).toBe(1);
@@ -93,10 +93,7 @@ describe('owner-check builds (VM-276)', () => {
       `${BUILD_HEADING}\nNot merged yet: the work is on the run branch, pushed 2026-12-01 18:20 UTC.`,
     );
     expect(c).toContain(`- \`workspace\`: branch \`vibem/run-${run.id}\` at \`0123456789ab\` (3 commits)`);
-    expect(c).toContain(
-      `git fetch origin vibem/run-${run.id} && git worktree add --detach /tmp/${task.key.toLowerCase()}-workspace FETCH_HEAD`,
-    );
-    expect(c).toContain(`git worktree remove /tmp/${task.key.toLowerCase()}-workspace`);
+    expect(c).not.toMatch(/git (fetch|worktree)/);
     expect(c.trimEnd().endsWith('with what you saw.')).toBe(true);
     expect(steered).toEqual([]);
   });
@@ -181,7 +178,7 @@ describe('owner-check builds of a run with two repos (VM-2462)', () => {
       .split('\n')
       .filter((l) => l.startsWith('- `'));
 
-  it('the merge of one repo changes its line; the other keeps its branch and commands', async () => {
+  it('the merge of one repo changes its line; the other keeps its branch', async () => {
     const { b } = await start(web(), api());
     expect(lines()).toEqual([
       `- \`web\`: branch \`${branch()}\` at \`aaaaaaaaaaaa\` (2 commits)`,
@@ -196,9 +193,7 @@ describe('owner-check builds of a run with two repos (VM-2462)', () => {
     expect(c).toContain(
       'Partly merged: a plain `main` is not the whole build yet, the rest is on the run branch, pushed 2026-12-01 18:20 UTC.',
     );
-    const dir = `/tmp/${task.key.toLowerCase()}`;
-    expect(c).toContain(`git worktree add --detach ${dir}-api FETCH_HEAD`);
-    expect(c).not.toContain(`${dir}-web`);
+    expect(c).not.toContain('git worktree');
     expect(c.trimEnd().endsWith('with what you saw.')).toBe(true);
 
     b.onMerged(event('api', { status: 'fast_forward', sha: 'd'.repeat(40) }));

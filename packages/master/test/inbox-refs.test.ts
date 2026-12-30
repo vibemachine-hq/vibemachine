@@ -182,7 +182,7 @@ describe('inbox items naming other inbox items (task VM-1074)', () => {
     const stale = await call(
       'POST',
       `/tasks/${parent.key}/wait-owner`,
-      { steps: `Please answer ${done.id}.`, ...EV },
+      { owner_steps: [{ do: `Please answer ${done.id}.`, look_for: 'it shows', minutes: 1 }], place: 'Pi', ...EV },
       test,
     );
     expect(stale.status).toBe(409);
@@ -190,7 +190,7 @@ describe('inbox items naming other inbox items (task VM-1074)', () => {
     const res = await call<Task>(
       'POST',
       `/tasks/${parent.key}/wait-owner`,
-      { steps: 'Open the page on the Pi.', ...EV },
+      { owner_steps: [{ do: 'Open the page on the Pi.', look_for: 'it shows', minutes: 1 }], place: 'Pi', ...EV },
       test,
     );
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -242,7 +242,7 @@ describe('inbox items naming other inbox items (task VM-1074)', () => {
     const check = await call(
       'POST',
       `/tasks/${task.key}/wait-owner`,
-      { steps: `Please answer ${plan.id}.`, ...EV },
+      { owner_steps: [{ do: `Please answer ${plan.id}.`, look_for: 'it shows', minutes: 1 }], place: 'Pi', ...EV },
       runToken('test'),
     );
     expect(text(check)).not.toContain('small one');

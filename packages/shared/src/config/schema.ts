@@ -143,10 +143,11 @@ export const RUN_RUNTIMES = ['docker', 'host'] as const;
 /** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
 export const GPU_ENFORCE_VRAM = ['warn', 'stop'] as const;
 /**
- * Who does a new owner check (task VM-1761): `inbox.owner_checks`. `controller_first` (default) = each check is
- * classified from its text; one that needs nothing only the owner has goes to the controller, which answers it with
- * evidence (the owner gets a notice). `owner` = every check is the owner's, and the controller takes none. `off` = no
- * routing (every check is the owner's; "Take this check" in danger mode still hands one over).
+ * Who does a new owner check (tasks VM-1761, VM-3124): `inbox.owner_checks`. `controller_first` (default) = a test run
+ * does the steps a run can do and the owner gets those that need a person; steps no run can do are classified from
+ * their text and go to the controller when they need nothing only the owner has (it answers with evidence, the owner
+ * gets a notice). `owner` = every step is the owner's, and the controller takes none. `off` = no split and no routing
+ * (every step is the owner's; "Take this check" in danger mode still hands one over).
  */
 export const OWNER_CHECK_ROUTES = ['controller_first', 'owner', 'off'] as const;
 export type OwnerCheckRoute = (typeof OWNER_CHECK_ROUTES)[number];

@@ -15,6 +15,7 @@ import {
   formatApprovedDesigns,
   isOpenAssumption,
   requiredChecks,
+  runPartLines,
   untrustedTaskBlock,
   untrustedTitle,
   type ApprovedDesign,
@@ -163,6 +164,7 @@ function taskBlock(task: Task, designs: NonNullable<ContextInput['designs']> = [
   if (task.acceptance.length) lines.push('', 'Acceptance:', ...task.acceptance.map((a) => `- ${a}`));
   // Extra checks on top of the standard verification (VM-1746): each one is reported in the handoff.
   if (task.verification?.trim()) lines.push('', VERIFICATION_HEADING, task.verification.trim());
+  if (task.owner_check) lines.push('', ...runPartLines(task.key, task.owner_check));
   if (designs.length) lines.push('', formatApprovedDesigns(designs));
   if (task.handoff?.trim()) lines.push('', 'Handoff from the previous run:', task.handoff.trim());
   const open = task.assumptions.filter(isOpenAssumption);
@@ -266,6 +268,7 @@ function queueLine(t: Task, answers: readonly InboxItem[] = []): string {
         .map((l) => `    ${l}`),
     );
   }
+  if (t.owner_check) lines.push(...runPartLines(t.key, t.owner_check).map((l) => `  ${clip(l, QUEUE_HANDOFF_CHARS)}`));
   const handoff = t.handoff?.trim();
   if (handoff) {
     lines.push(

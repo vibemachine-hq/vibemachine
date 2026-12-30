@@ -4,6 +4,7 @@
  * Inbox makes the head a button that expands the card, Needs me adds what the item blocks and a link to the Inbox.
  */
 import type { InboxItem, InboxType, Urgency } from '@vibem/shared';
+import { aboutMinutes } from '@vibem/shared/light';
 import { BellOff, CalendarRange, Check, CircleArrowUp, HeartPulse, Newspaper } from 'lucide-react';
 import type { ComponentProps, HTMLAttributes, ReactNode } from 'react';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../../ui/EntityLink.js';
@@ -216,6 +217,22 @@ export function Pills({
   );
 }
 
+/** An owner check in short (task VM-3124): where, how long, and why a run could not do it. */
+function CheckLine({ check }: { check: NonNullable<InboxItem['owner_check']> }) {
+  const where = [check.place, check.minutes ? aboutMinutes(check.minutes) : null].filter(Boolean).join(' · ');
+  if (!where && !check.cannot) return null;
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5 text-[12px] text-tx2 [overflow-wrap:anywhere]">
+      {where ? <span data-testid="check-where">{where}</span> : null}
+      {check.cannot ? (
+        <span className="line-clamp-3">
+          <span className="text-tx3">A run could not do it:</span> {check.cannot}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 /** The card's frame: the left edge in the item's tone. */
 export function CardFrame({
   tone,
@@ -279,12 +296,14 @@ export function ItemCard({
         >
           {pills}
           <span className={title}>{itemTitle(item)}</span>
+          {item.owner_check ? <CheckLine check={item.owner_check} /> : null}
           {children}
         </RowButton>
       ) : (
         <div className={`${head} ${cornerRoom}`}>
           {pills}
           <h3 className={title}>{itemTitle(item)}</h3>
+          {item.owner_check ? <CheckLine check={item.owner_check} /> : null}
           {children}
         </div>
       )}
