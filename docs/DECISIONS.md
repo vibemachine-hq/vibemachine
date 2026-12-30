@@ -7673,3 +7673,10 @@ A run that ended with work is finished whether or not its git server was up at t
 the run branch the ordinary run-end merge takes it, with the same scan and holds. This replaces the merge task of
 VM-2283 for that case. It does not ask whether an outage was recorded: a cut too short for one leaves the same finished
 branch. Merge tasks stay for work somebody has to look at: lost runs, WIP commits, rewritten branches.
+
+### 2026-12-30 — Builds as pipeline input and record (VM-3142)
+
+Agent decisions: the input build is fixed when the run is created, not when its first step starts, so the owner approves
+the build that is then deployed. A record that fails does not fail its step, because `on_failure: rollback` would undo a
+working deploy for it. The file is mounted outside the checkout, so it changes no `git status` and no build context. A
+file a step builds itself cannot be recorded yet: node steps have no way to store an artifact.

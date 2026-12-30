@@ -9904,6 +9904,28 @@ the model's input price. API-key accounts and windows never reported are not bou
 fails (`token cap reached`); a run that ended past it (the last turn's usage arrives with the end) fails it too. The
 dry-run lists `token cap` and `headroom` checks (`warn` when the step would be skipped).
 
+#### 17.45.11 Builds in pipelines (VM-3142)
+`src/pipelines/builds.ts`; builds: §17.47. Project pipelines only.
+- **Input**: `builds: [{name, package, channel}]` (at most 10) on the pipeline names the recommended build of a package's
+  channel. It is resolved when the run is **created** and kept on the run (`pipeline_run.builds`): the approval card
+  names it, a build recommended later changes nothing, and a rerun takes the old run's. A channel without a
+  recommended build, or a build whose file was removed while a node or docker step needs it, fails the run before its
+  first step. The dry-run shows each build, with a `warn` for an image recorded without a digest (its tag may move).
+- **What steps get**: `VIBEM_BUILD_<NAME>_<FIELD>` with the fields `ID`, `PACKAGE`, `CHANNEL`, `NUMBER`, `VERSION`,
+  `COMMIT`, `REPO`, `FILE_NAME`, `SHA256`, `IMAGE` (the reference with its digest) and `DIGEST`, empty when the build has
+  none; where placeholders are allowed also `{{builds.<name>.<field>}}` (lower case). Commands of `node` and `docker`
+  steps also get `VIBEM_BUILD_<NAME>_FILE`, the path of the file: the node streams it from the master
+  (`script.run.files`, protocol 52, `attachment.fetch` with the script's id), checks size and sha256 and mounts it
+  read-only outside the checkout; steps that share a checkout fetch it once. An `ssh` command runs on another host and
+  gets no file. Older nodes do not take such steps.
+- **Recording**: a step that succeeded records the build it made, `record_build {package, channel?, image + digest? |
+  artifact (id), version?, commit? (default: what the run checked out), repo?, tests?, recommended?, notes?}`, and where
+  it installed one, `record_installs [{build (an input's name) | package (recorded in this run), kind, target, note?}]`.
+  Text fields take placeholders, the step's own outputs too. Builds and installations carry `pipeline_run_id`. What
+  cannot be recorded is said in the step's `error` and log, and the step stays succeeded: a rollback for a missing
+  record would undo a deploy that works. Put `record_installs` on the step after which the deploy counts, such as the
+  health check: a rollback does not take a record back.
+
 #### 17.45.8 Removal of environments and deploy (VM-991, done)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
 - §17.12 environments and deployments: tables `environments`, `deployments` (and their history), `/environments*`

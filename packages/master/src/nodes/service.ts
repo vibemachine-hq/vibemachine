@@ -334,7 +334,11 @@ function attachmentsProtocol(list: readonly NodeAttachment[] | undefined, base: 
 
 /** The node saves a message's attachments before it answers: time for streaming the large ones. */
 function attachmentsTimeout(list: readonly NodeAttachment[] | undefined): number {
-  return RUN_START_TIMEOUT_MS + Math.ceil((streamedBytes(list) / ATTACHMENT_MIN_RATE) * 1000);
+  return RUN_START_TIMEOUT_MS + streamMs(streamedBytes(list));
+}
+/** Time the slowest link gets for `bytes` streamed to a node. */
+function streamMs(bytes: number): number {
+  return Math.ceil((bytes / ATTACHMENT_MIN_RATE) * 1000);
 }
 /** How long the master waits for a `docker.result` (stop/restart wait up to 10 s for the container). */
 export const DOCKER_ACTION_TIMEOUT_MS = 60_000;
@@ -1607,7 +1611,8 @@ export class NodeService {
       nodeId,
       SCRIPT_PROTOCOL,
       'automation scripts',
-      script.timeout_s * 1000 + SCRIPT_SLACK_MS,
+      // The files come before the script's own time starts (VM-3142).
+      script.timeout_s * 1000 + SCRIPT_SLACK_MS + streamMs((script.files ?? []).reduce((n, f) => n + f.size, 0)),
       (request_id) => ({ type: 'script.run', request_id, script }),
     );
     if (!res.ok) throw new Error(res.error?.message ?? 'the node could not run the script');

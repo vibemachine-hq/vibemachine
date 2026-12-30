@@ -286,6 +286,7 @@ import {
 } from './automations/index.js';
 import { registerScheduleRoutes } from './api/schedules.js';
 import { registerPipelineHooks, registerPipelineRoutes } from './api/pipelines.js';
+import { PipelineBuilds } from './pipelines/builds.js';
 import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './pipelines/executor.js';
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
@@ -2576,6 +2577,9 @@ export async function buildApp({
   // Automation scripts (task 356): built once the node service exists; the session secrets and the automation service
   // reach them lazily.
   let nodeScripts: NodeScripts | undefined;
+  const buildService = db
+    ? new BuildService({ db, store: artifactStore, log: logger, ...(bus ? { events: bus } : {}) })
+    : undefined;
   // Workspace terminals (task 481) fetch git credentials like scripts; the service is built with the routes.
   let terminalService: TerminalService | undefined;
   /** Salvage of lost runs by restarted nodes (task VM-155); built once the run dispatcher exists. */
@@ -2642,6 +2646,12 @@ export async function buildApp({
           ...(artifactService && db
             ? {
                 attachmentContent: async (nodeId: string, runId: string, artifactId: string) => {
+                  // A pipeline step's input builds (VM-3142): the script's id takes the run's place.
+                  if (nodeScripts?.mayFetch(nodeId, runId, artifactId)) {
+                    const file = db.repos.artifacts.get(artifactId);
+                    if (!file) throw HttpError.notFound('the file of the build was removed');
+                    return artifactService.content(file);
+                  }
                   const run = db.repos.runs.get(runId);
                   if (!run || run.node_id !== nodeId) throw HttpError.notFound('run not found on this node');
                   const a = db.repos.artifacts.get(artifactId);
@@ -5540,8 +5550,10 @@ export async function buildApp({
         // Step targets (VM-848): node (script.run on a node), ssh and http from the master; tests pass fakes.
         let stepTargets: PipelineTargets = {};
         const pipelineVault = secretVault && renamedSecret ? vaultByFormerNames(secretVault, renamedSecret) : undefined;
+        const pipelineBuilds = new PipelineBuilds({ service: buildService!, repos: db.repos });
         const pipelines = new PipelineService({
           repos: db.repos,
+          builds: pipelineBuilds,
           targets: () => stepTargets,
           runs: () => pipelineRunRef.current,
           now,
@@ -5700,6 +5712,7 @@ export async function buildApp({
               pipelines,
               jobs: pipelineJobs,
               targets: stepTargets,
+              builds: pipelineBuilds,
               ...(pipelineVault ? { secrets: pipelineVault } : {}),
               ...(integrationService
                 ? {
@@ -6932,11 +6945,7 @@ export async function buildApp({
         );
       }
       if (db) {
-        registerBuildRoutes(
-          api,
-          { repos: db.repos },
-          new BuildService({ db, store: artifactStore, log: logger, ...(bus ? { events: bus } : {}) }),
-        );
+        registerBuildRoutes(api, { repos: db.repos }, buildService!);
       }
       if (db && projectFiles) await registerProjectFileRoutes(api, { repos: db.repos }, projectFiles);
       if (db && logins && bus)

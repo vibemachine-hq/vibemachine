@@ -11,12 +11,14 @@
 import {
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
+  SCRIPT_FILES_PROTOCOL,
   SCRIPT_SHARED_PROTOCOL,
   SCRIPT_TOOLS_PROTOCOL,
   type Node,
   type Project,
   type RegistryAccess,
   type ScriptCheckout,
+  type ScriptFile,
   type ScriptRunResult,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -88,6 +90,8 @@ interface ActiveScript {
   env: Record<string, string>;
   /** A pipeline step (VM-848): the container gets only `env` (its step env), none of the project's vault secrets. */
   isolated?: boolean;
+  /** Artifacts its node may stream (`files`). */
+  files?: ReadonlySet<string>;
 }
 
 /** What {@link NodeScripts.dispatch} sends (a pipeline step, task VM-848). */
@@ -117,6 +121,8 @@ export interface ScriptDispatch {
    * dropped for an older node (the script gets its own checkout: {@link dispatch}'s `shared` says which).
    */
   workspace_key?: string;
+  /** Stored files the script gets (VM-3142, protocol 52). */
+  files?: ScriptFile[];
 }
 
 export class NodeScripts {
@@ -141,6 +147,12 @@ export class NodeScripts {
           ...(s.isolated ? { isolated: true } : {}),
         }
       : null;
+  }
+
+  /** Whether the node may stream this artifact: it runs the script `id` now, which was sent with that file (VM-3142). */
+  mayFetch(nodeId: string, id: string, artifactId: string): boolean {
+    const s = this.active.get(id);
+    return s?.node_id === nodeId && s.files?.has(artifactId) === true;
   }
 
   /** Git credentials of an active script (node-side clone; the read token also reaches the container). */
@@ -281,7 +293,7 @@ export class NodeScripts {
       ctx,
       what,
       params.deploy_target,
-      params.tools ? SCRIPT_TOOLS_PROTOCOL : params.checkout ? 32 : 17,
+      params.files?.length ? SCRIPT_FILES_PROTOCOL : params.tools ? SCRIPT_TOOLS_PROTOCOL : params.checkout ? 32 : 17,
       params.node,
     );
     const id = params.id;
@@ -314,6 +326,7 @@ export class NodeScripts {
       node_id: node.id,
       env: { ...params.session_env, ...env, ...proxyEnv },
       ...(params.isolated ? { isolated: true } : {}),
+      ...(params.files?.length ? { files: new Set(params.files.map((f) => f.artifact_id)) } : {}),
     });
     let res: ScriptRunResult;
     let running: Promise<ScriptRunResult> | undefined;
@@ -331,6 +344,7 @@ export class NodeScripts {
         ...(params.checkout ? { checkout: params.checkout } : {}),
         ...(params.tools ? { tools: true } : {}),
         ...(shared ? { workspace_key: params.workspace_key } : {}),
+        ...(params.files?.length ? { files: params.files } : {}),
       });
       res = await abortable(running, ctx.signal);
     } catch (err) {

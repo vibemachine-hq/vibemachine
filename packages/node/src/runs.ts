@@ -16,6 +16,7 @@ import {
 import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { ProjectFilesNoSpace, type MasterGet, type ProjectFilesCache } from './project-files.js';
 import { checkNodeMounts, skippedMountsText, type NodeMountCheckOptions } from './node-mounts.js';
+import { fetchScriptFiles } from './script-files.js';
 import { prepareStdinDir } from './stdin-relay.js';
 import type { SheddableRun } from './shedding.js';
 import {
@@ -2297,6 +2298,10 @@ export class RunExecutor {
         deploy.mounts = session.mounts;
         deploy.env = { ...session.env };
       }
+      const files = spec.files?.length
+        ? await fetchScriptFiles(join(dirname(ws.dir), 'files'), spec.files, this.attachmentFetch(spec.id))
+        : { env: {}, mounts: [] };
+      if (stop.stopped) throw new Error(`script ${spec.id} was stopped before it started`);
       const startSpec = {
         runId: spec.id,
         image: this.opts.image,
@@ -2305,12 +2310,13 @@ export class RunExecutor {
         ...splitSecretEnv(ws.env, containerSecrets(secrets), {
           ...deploy.env,
           VIBEM_SCRIPT_ID: spec.id,
+          ...files.env,
           ...registryContainerEnv(secrets),
         }),
         cwd: ws.dir,
         // The master's CA and the proxy's host entry when its repos fetch through the git proxy (VM-971).
         ...checkout.container,
-        mounts: [...ws.mounts, ...deploy.mounts],
+        mounts: [...ws.mounts, ...deploy.mounts, ...files.mounts],
         limits: { memoryMb: spec.resources.mem_limit_mb, cpus: spec.resources.cpus, pids: spec.resources.pids },
         labels: managedLabels({
           kind: 'job',
