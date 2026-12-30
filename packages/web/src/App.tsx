@@ -10,6 +10,7 @@ import { ApiError } from './lib/api.js';
 import { useNow } from './lib/pageClock.js';
 import { MorePage, NotFoundPage } from './pages/Pages.js';
 import { ProjectPage } from './pages/ProjectPage.js';
+import { PictureViewerHost } from './ui/pictureViewer.js';
 import { Shell } from './shell/Shell.js';
 import { ModelCatalogProvider } from './ui/ModelCatalogProvider.js';
 import { ErrorBoundary } from './ui/ErrorBoundary.js';
@@ -120,6 +121,7 @@ export function App({ client = makeQueryClient() }: { client?: QueryClient }) {
               <ModelCatalogProvider enabled={!signedOut}>
                 <BrowserRouter>
                   <AppRoutes />
+                  <PictureViewerHost />
                 </BrowserRouter>
               </ModelCatalogProvider>
             </EventsProvider>

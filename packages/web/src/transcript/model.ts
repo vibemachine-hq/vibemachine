@@ -814,6 +814,9 @@ export function resultSummary(r: ToolResult): string {
   return parts.join(' · ');
 }
 
+/** Rough height of a message's pictures: the fixed preview height, with a carousel's caption and arrows. */
+const PICTURES_HEIGHT = 340;
+
 /** Rough height of a block before it was measured (px), for the virtual list. */
 export function estimateHeight(b: Block, width = 720): number {
   const perLine = Math.max(30, Math.floor(width / 7.4));
@@ -827,7 +830,9 @@ export function estimateHeight(b: Block, width = 720): number {
       return b.summary ? 44 + Math.min(lines(b.summary), 200) * 19 : 36;
     case 'owner':
       if (b.parts?.length) return 40 + b.parts.reduce((n, p) => n + 12 + Math.min(lines(p.text), 40) * 19, 0);
-      return 64 + (b.attachments?.some((a) => a.kind === 'image') ? 330 : 0) + (b.attachments?.length ? 28 : 0);
+      return (
+        64 + (b.attachments?.some((a) => a.kind === 'image') ? PICTURES_HEIGHT : 0) + (b.attachments?.length ? 28 : 0)
+      );
     case 'limit':
     case 'error':
       return 64;

@@ -19,6 +19,8 @@ import {
 import { Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { contentUrl } from './runs/contentUrl.js';
+import { RASTER_IMAGE } from '../ui/Pictures.js';
+import { openPictures } from '../ui/pictureViewer.js';
 
 export interface OwnerCheckParts {
   steps: string[];
@@ -223,9 +225,22 @@ function ArtifactLink({ id }: { id: string }) {
     retry: false,
   });
   if (!q.data) return <>{id}</>;
+  const { name, size, mime } = q.data;
+  if (RASTER_IMAGE.test(mime)) {
+    return (
+      <button
+        type="button"
+        onClick={(e) => openPictures([{ src: contentUrl(id), name, size }], 0, e.currentTarget)}
+        className="text-start text-blue hover:underline"
+        title={id}
+      >
+        {name}
+      </button>
+    );
+  }
   return (
     <a href={contentUrl(id)} target="_blank" rel="noreferrer" className="text-blue hover:underline" title={id}>
-      {q.data.name}
+      {name}
     </a>
   );
 }

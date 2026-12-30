@@ -61,7 +61,7 @@ export function DesignScreens({ taskId }: { taskId: string }) {
       </ul>
       {viewing !== null ? (
         <Lightbox
-          images={shots.map((a) => ({ src: contentUrl(a.id), name: a.name }))}
+          images={shots.map((a) => ({ src: contentUrl(a.id), name: a.name, size: a.size }))}
           index={viewing}
           onIndex={setViewing}
           onClose={() => setViewing(null)}

@@ -1,10 +1,11 @@
 // Files for the owner (task VM-1414): a `files` card a controller or chat session posted with `vibem chat file` — per
-// file the name, size and type, Download, and a preview: images inline, text and JSON (pretty-printed) as the first
+// file the name, size and type, Download, and a preview: images inline (several as a carousel, VM-3121), text and JSON (pretty-printed) as the first
 // lines in a collapsible block, loaded when opened. The files are artifacts of the session.
 import { useQuery } from '@tanstack/react-query';
 import type { ChatRequest, ChatRequestFilesSpec } from '@vibem/shared';
 import { ChevronRight, Download, FileText, Files } from 'lucide-react';
 import { useState } from 'react';
+import { Pictures, RASTER_IMAGE } from '../ui/Pictures.js';
 import { RequestShell } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
 
@@ -12,7 +13,6 @@ import { Markdown } from './markdown.js';
 export const PREVIEW_MAX_BYTES = 256 * 1024;
 export const PREVIEW_LINES = 40;
 
-const RASTER = /^image\/(png|jpeg|gif|webp)$/;
 const TEXT = /^(text\/|application\/(json|xml|yaml|x-yaml|toml|javascript|x-sh|x-ndjson|sql|csv)\b)|\+(json|xml)$/;
 
 export const fileUrl = (id: string) => `/api/v1/artifacts/${encodeURIComponent(id)}/content`;
@@ -35,7 +35,7 @@ export function fileType(name: string, mime: string): string {
 
 /** How a file previews: an image, text (JSON pretty-printed), or none (binary, too large). */
 export function previewKind(f: { mime: string; size: number }): 'image' | 'text' | null {
-  if (RASTER.test(f.mime)) return 'image';
+  if (RASTER_IMAGE.test(f.mime)) return 'image';
   if (TEXT.test(f.mime) && f.size <= PREVIEW_MAX_BYTES) return 'text';
   return null;
 }
@@ -56,6 +56,8 @@ export function previewText(text: string, mime: string): { text: string; more: n
 
 type FileItem = Required<ChatRequestFilesSpec['files'][number]>;
 
+const pictureOf = (f: FileItem) => ({ src: fileUrl(f.artifact_id), name: f.name, size: f.size });
+
 export function FilesRequestCard({ request }: { request: ChatRequest }) {
   const spec = request.spec as ChatRequestFilesSpec;
   const files = spec.files.map((f) => ({
@@ -64,6 +66,10 @@ export function FilesRequestCard({ request }: { request: ChatRequest }) {
     mime: f.mime ?? 'application/octet-stream',
     size: f.size ?? 0,
   }));
+  // Several pictures are one carousel (VM-3121); a single one stays in its file's row, like every other file.
+  const pictures = files.filter((f) => previewKind(f) === 'image');
+  const several = pictures.length > 1;
+  const rows = several ? files.filter((f) => !pictures.includes(f)) : files;
   const title = spec.title ?? (files.length === 1 ? files[0]!.name : `${files.length} files`);
   return (
     <RequestShell
@@ -74,11 +80,18 @@ export function FilesRequestCard({ request }: { request: ChatRequest }) {
       icon={<Files size={13} className="shrink-0" aria-hidden="true" />}
     >
       {spec.text ? <Markdown text={spec.text} className="mt-1 text-[13px]" /> : null}
-      <ul className="mt-2 flex flex-col gap-2" data-testid="chat-files">
-        {files.map((f) => (
-          <FileRow key={f.artifact_id} file={f} />
-        ))}
-      </ul>
+      {several ? (
+        <div className="mt-2">
+          <Pictures images={pictures.map(pictureOf)} />
+        </div>
+      ) : null}
+      {rows.length ? (
+        <ul className="mt-2 flex flex-col gap-2" data-testid="chat-files">
+          {rows.map((f) => (
+            <FileRow key={f.artifact_id} file={f} />
+          ))}
+        </ul>
+      ) : null}
     </RequestShell>
   );
 }
@@ -118,14 +131,9 @@ function FileRow({ file }: { file: FileItem }) {
         </a>
       </div>
       {kind === 'image' ? (
-        <a href={fileUrl(file.artifact_id)} target="_blank" rel="noreferrer" className="block px-2.5 pb-2.5">
-          <img
-            src={fileUrl(file.artifact_id)}
-            alt={file.name}
-            loading="lazy"
-            className="max-h-[320px] max-w-full rounded-md border border-bd object-contain"
-          />
-        </a>
+        <div className="px-2.5 pb-2.5">
+          <Pictures images={[pictureOf(file)]} />
+        </div>
       ) : null}
       {kind === 'text' && open ? <TextPreview file={file} /> : null}
     </li>
