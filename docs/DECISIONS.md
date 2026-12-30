@@ -7679,4 +7679,11 @@ branch. Merge tasks stay for work somebody has to look at: lost runs, WIP commit
 Agent decisions: the input build is fixed when the run is created, not when its first step starts, so the owner approves
 the build that is then deployed. A record that fails does not fail its step, because `on_failure: rollback` would undo a
 working deploy for it. The file is mounted outside the checkout, so it changes no `git status` and no build context. A
-file a step builds itself cannot be recorded yet: node steps have no way to store an artifact.
+file a step builds itself cannot be recorded yet: node steps have no way to store an artifact (added by VM-3148, below).
+
+### 2026-12-30 — A pipeline step stores the file it built (VM-3148)
+
+Agent decisions: the file is named in `record_build.file` instead of by an upload command in the step, so scripts still
+get no token and no way to write to the master. The node uploads it after the command succeeded, over the existing
+artifact endpoint and with the script's id, and the master takes one file per script. An upload that fails does not fail
+the step, like any record that fails. The path takes `*` but no placeholders: the node does not know the step's outputs.

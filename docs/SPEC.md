@@ -9920,12 +9920,20 @@ dry-run lists `token cap` and `headroom` checks (`warn` when the step would be s
   read-only outside the checkout; steps that share a checkout fetch it once. An `ssh` command runs on another host and
   gets no file. Older nodes do not take such steps.
 - **Recording**: a step that succeeded records the build it made, `record_build {package, channel?, image + digest? |
-  artifact (id), version?, commit? (default: what the run checked out), repo?, tests?, recommended?, notes?}`, and where
-  it installed one, `record_installs [{build (an input's name) | package (recorded in this run), kind, target, note?}]`.
+  artifact (id) | file, version?, commit? (default: what the run checked out), repo?, tests?, recommended?, notes?}`, and
+  where it installed one, `record_installs [{build (an input's name) | package (recorded in this run), kind, target, note?}]`.
   Text fields take placeholders, the step's own outputs too. Builds and installations carry `pipeline_run_id`. What
   cannot be recorded is said in the step's `error` and log, and the step stays succeeded: a rollback for a missing
   record would undo a deploy that works. Put `record_installs` on the step after which the deploy counts, such as the
   health check: a rollback does not take a record back.
+- **A file the step built** (VM-3148; `node` and `docker` steps): `record_build.file` is a path inside the checkout, `*` in
+  the file name matches any text and exactly one file must match (`dist/app-*.apk`); no placeholders. Once the command
+  exited with 0 the node uploads the file (`script.run.collect`, protocol 52: `POST /runs/<script id>/artifacts` with the
+  node token, accepted once and only from the node that runs the script), within the step's timeout. It reads regular
+  files only and follows no link out of the checkout. The file becomes a `build` artifact of the project without a run,
+  with the retention and limits of run artifacts: 100 MiB per file, 1 GiB for the files of the builds a pipeline run
+  recorded. A file that is missing or refused is a record that failed; if only the record fails, the error names the
+  stored artifact.
 
 #### 17.45.8 Removal of environments and deploy (VM-991, done)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
