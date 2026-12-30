@@ -21,7 +21,7 @@ const PUSH_TOKEN_NAME = 'vibem-owner-push';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
-import type { ProjectGit } from '../git/providers.js';
+import { repoGit, type ProjectGit, type RepoHostRef } from '../git/providers.js';
 import { resolveProviderRef, type RefProvider } from '../git/provider-ref.js';
 import type { RemoteInfo } from '../git/poll.js';
 import { dropLinks, sameRepository } from '../git/links.js';
@@ -29,7 +29,14 @@ import { GitProviderError } from '../git/provider.js';
 import { sshRemote } from '../git/ssh.js';
 import { trackerRepo } from '../integrations/tracker-scope.js';
 import type { TaskService } from '../tasks/service.js';
-import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
+import {
+  createProjectRemote,
+  protectRepoBranches,
+  remoteRepoName,
+  RESERVED_REPO_SUFFIX,
+  type GitProvider,
+} from '../git/index.js';
+import { maskUrlSecrets } from '../server-environment.js';
 import {
   checkMirrorCredentials,
   checkRepoCredential,
@@ -47,8 +54,13 @@ export interface RepoServiceOptions {
     repos: Pick<Repositories, 'projects' | 'repos'> & Partial<Pick<Repositories, 'gitLinks' | 'tasks' | 'inbox'>>;
   };
   git: GitProvider;
-  /** Providers per project (decision 59, task 411); without it every project uses `git`. */
+  /** Providers per project (decision 59, task 411) and repo (VM-3117); without it every project uses `git`. */
   gitFor?: ProjectGit;
+  /**
+   * The git integration a new repo asks for (VM-3117): its `repos.host` name and provider; throws when the project may
+   * not use it. Absent = this master has no integrations.
+   */
+  host?: (ref: string, projectId: string) => Promise<{ name: string; git: GitProvider }>;
   events?: EventBus;
   /** Background failures (branch protection after a branch change, task 287). */
   log?: (msg: string) => void;
@@ -72,6 +84,7 @@ export interface RepoServiceOptions {
     remote: string;
     credential: string | null;
     provider: boolean;
+    host?: string | null;
   }) => Promise<RemoteInfo | null>;
 }
 
@@ -132,10 +145,28 @@ export class RepoService {
     return this.opts.gitFor?.forProject(projectId) ?? this.opts.git;
   }
 
-  /** The project's provider as provider refs resolve against it (row name + instance, task VM-48). */
-  private refProvider(project: Project): RefProvider {
+  /** The provider hosting one repo (VM-3117). */
+  private gitOf(repo: RepoHostRef): GitProvider {
+    return this.opts.gitFor ? repoGit(this.opts.gitFor, repo) : this.opts.git;
+  }
+
+  /** A provider as provider refs resolve against it (row name + instance, task VM-48). */
+  private refProvider(project: Project, repo?: RepoHostRef): RefProvider {
+    if (repo?.host) return { name: repo.host, git: this.gitOf(repo) };
     const git = this.git(project.id);
     return { name: project.git_provider ?? git.name, git };
+  }
+
+  /** Where a new repo is hosted (VM-3117): `host` is null on the project's own provider. */
+  private async hostFor(project: Project, ref: string | undefined): Promise<{ host: string | null; git: GitProvider }> {
+    if (ref === undefined) return { host: null, git: this.git(project.id) };
+    if (!this.opts.host) throw HttpError.badRequest('this master has no git integrations', { field: 'host' });
+    const { name, git } = await this.opts.host(ref, project.id);
+    if (!git.capabilities.repos) {
+      throw HttpError.badRequest(`the git integration ${name} cannot host repos`, { field: 'host' });
+    }
+    const own = this.opts.gitFor?.nameFor(project.id) ?? project.git_provider;
+    return name === own ? { host: null, git } : { host: name, git };
   }
 
   private get repos() {
@@ -161,7 +192,9 @@ export class RepoService {
   }
 
   /** `trusted`: a controller under the `allow_all` preset adds it like the owner (task VM-290). */
-  async create(project: Project, input: RepoCreateInput, actor: string, trusted = false): Promise<Repo> {
+  async create(project: Project, given: RepoCreateInput, actor: string, trusted = false): Promise<Repo> {
+    const { host: hostRef, remote_name: remoteName, visibility, ...rest } = given;
+    let input: Omit<RepoCreateInput, 'host' | 'remote_name' | 'visibility'> = rest;
     const role = input.role ?? 'code';
     const existing = this.repos.list(project.id);
     if (role === 'workspace') {
@@ -175,15 +208,32 @@ export class RepoService {
     }
     checkRepoCredential(input.credential, input.remote, this.opts.secrets);
     checkMirrorCredentials(input.mirrors, this.opts.secrets);
-    const git = this.git(project.id);
+    if (input.remote && (remoteName !== undefined || visibility !== undefined)) {
+      const field = remoteName !== undefined ? 'remote_name' : 'visibility';
+      throw HttpError.badRequest(`${field} is for a repo created at the host: leave out remote`, { field });
+    }
+    const { host, git } = await this.hostFor(project, hostRef);
+    if (!input.remote && !git.capabilities.repos && (remoteName !== undefined || visibility !== undefined)) {
+      throw HttpError.badRequest(`the project's git provider ${git.name} creates no repos: choose a host`, {
+        field: 'host',
+      });
+    }
     checkIntegration(input, git, { tracker: this.opts.hasTracker?.(project.id) });
     await refuseProviderRemote(input.remote, actor, git, trusted);
     // Provider refs become the provider's clone URL before anything is saved (task VM-48).
-    const given = input.remote;
-    if (input.remote) input = { ...input, remote: await resolveProviderRef(input.remote, this.refProvider(project)) };
+    const givenRemote = input.remote;
+    if (input.remote) {
+      const provider = this.refProvider(project, { project_id: project.id, host });
+      input = { ...input, remote: await resolveProviderRef(input.remote, provider) };
+    }
+    if (host && input.remote && !(await providerHosts(git, input.remote))) {
+      throw HttpError.badRequest(`the git integration ${host} does not host ${maskUrlSecrets(input.remote)}`, {
+        field: 'remote',
+      });
+    }
     // An existing remote: its HEAD names the default branch when none was given (task VM-69).
     const info = input.remote
-      ? await this.inspect(project, input.remote, input.credential ?? null, input.remote !== given)
+      ? await this.inspect(project, input.remote, input.credential ?? null, input.remote !== givenRemote, host)
       : null;
     if (info?.head && input.default_branch === undefined) input = { ...input, default_branch: info.head };
     const provision = !input.remote && git.capabilities.repos;
@@ -194,6 +244,7 @@ export class RepoService {
     const repo = this.repos.create({
       ...stripUndefined({ ...input, role, path }),
       project_id: project.id,
+      host,
       provider_access: provision || bound,
       remote_trusted: provision || trustedRepoActor(actor, trusted),
       name_trusted: trustedRepoActor(actor, trusted),
@@ -201,10 +252,19 @@ export class RepoService {
     let remote = input.remote ?? '';
     if (provision) {
       try {
-        const created = await createProjectRemote(git, project.slug, repo.name, {
-          description: `${project.name} — ${role} repo (VibeMachine)`,
-          defaultBranch: repo.default_branch,
-        });
+        // A repo asked for at a host, by name or public is that one or none: never another name (VM-3117).
+        const chosen = hostRef !== undefined || remoteName !== undefined || visibility !== undefined;
+        const created = await createProjectRemote(
+          git,
+          project.slug,
+          repo.name,
+          {
+            description: `${project.name} — ${role} repo (VibeMachine)`,
+            defaultBranch: repo.default_branch,
+            private: visibility !== 'public',
+          },
+          chosen ? (remoteName ?? remoteRepoName(project.slug, repo.name)) : undefined,
+        );
         remote = created.cloneUrl;
         await protectRepoBranches(git, { ...repo, remote }, created.name).catch((err: unknown) =>
           this.opts.log?.(`branch protection of ${created.name} failed: ${(err as Error).message}`),
@@ -223,8 +283,8 @@ export class RepoService {
         type: 'repo.created',
         project_id: project.id,
         actor,
-        summary: `repo ${saved.name} (${saved.role}) added to ${project.name}${provision ? ' and created in the git provider' : ''}`,
-        data: { repo: saved, provisioned: provision },
+        summary: `repo ${saved.name} (${saved.role}) added to ${project.name}${provision ? ` and created ${visibility === 'public' ? 'as a public repo ' : ''}${host ? `on ${host}` : 'in the git provider'}` : ''}`,
+        data: { repo: saved, provisioned: provision, ...(provision ? { visibility: visibility ?? 'private' } : {}) },
       });
       const warnings = remoteWarnings(info, saved);
       return warnings.length ? { ...saved, warnings } : saved;
@@ -237,9 +297,10 @@ export class RepoService {
     remote: string,
     credential: string | null,
     provider: boolean,
+    host: string | null,
   ): Promise<RemoteInfo | null> {
     if (!this.opts.inspectRemote) return null;
-    return this.opts.inspectRemote({ projectId: project.id, remote, credential, provider }).catch(() => null);
+    return this.opts.inspectRemote({ projectId: project.id, remote, credential, provider, host }).catch(() => null);
   }
 
   async update(
@@ -253,7 +314,7 @@ export class RepoService {
     const values = stripUndefined(patch);
     // Provider refs become the provider's clone URL before anything is saved (task VM-48).
     const given = values.remote;
-    if (values.remote) values.remote = await resolveProviderRef(values.remote, this.refProvider(project));
+    if (values.remote) values.remote = await resolveProviderRef(values.remote, this.refProvider(project, repo));
     if (values.name !== undefined && values.name !== repo.name) this.checkName(values.name, others);
     if (values.path !== undefined && values.path !== repo.path) {
       if (repo.role === 'workspace') {
@@ -287,7 +348,7 @@ export class RepoService {
         credential: values.credential === undefined ? repo.credential : values.credential,
         remote: values.remote ?? repo.remote,
       },
-      this.git(project.id),
+      this.gitOf(repo),
       {
         changed: values.integration !== undefined || values.issue_sync !== undefined,
         issueSyncSet: values.issue_sync === true,
@@ -325,7 +386,7 @@ export class RepoService {
           provider_access:
             Boolean(values.remote) &&
             trustedRepoActor(actor, trusted) &&
-            (await providerHosts(this.git(project.id), values.remote!)),
+            (await providerHosts(this.gitOf(repo), values.remote!)),
           remote_trusted: Boolean(values.remote) && trustedRepoActor(actor, trusted),
         }
       : {};
@@ -369,7 +430,7 @@ export class RepoService {
     }
     // New branches (or a new hosted remote) get the protection too (task 287), in the background.
     if (result.provider_access && fields.some((f) => f === 'default_branch' || f === 'merge_to' || f === 'remote')) {
-      void protectRepoBranches(this.git(result.project_id), result).catch((err: unknown) =>
+      void protectRepoBranches(this.gitOf(result), result).catch((err: unknown) =>
         this.opts.log?.(`branch protection of ${result.name} failed: ${(err as Error).message}`),
       );
     }
@@ -380,6 +441,7 @@ export class RepoService {
         result.remote,
         result.credential,
         given !== undefined && values.remote !== given,
+        result.host ?? null,
       );
       notes.push(...remoteWarnings(info, result));
     }
@@ -394,7 +456,7 @@ export class RepoService {
   private async staleLinks(repo: Repo, remote: string, hosted: boolean): Promise<() => GitLink[]> {
     const { gitLinks } = this.opts.db.repos;
     if (!gitLinks?.list({ repo_id: repo.id }).length) return () => gitLinks?.list({ repo_id: repo.id }) ?? [];
-    const git = this.git(repo.project_id);
+    const git = this.gitOf(repo);
     try {
       const same = await sameRepository(hosted ? git : { getRepo: () => Promise.resolve(null) }, repo.remote, remote);
       if (same) return () => [];
@@ -444,7 +506,7 @@ export class RepoService {
       // not list): grant what runs get — every provider-hosted repo of the project on this origin (task 508).
       const access = new Map<string, 'read' | 'write'>([[name, 'write']]);
       for (const r of this.repos.list(project.id)) {
-        if (r.credential || !r.provider_access) continue;
+        if (r.credential || !r.provider_access || (r.host ?? null) !== (repo.host ?? null)) continue;
         const u = parseHttpUrl(r.remote);
         if (!u || u.origin !== url.origin) continue;
         const n = u.pathname
@@ -453,7 +515,7 @@ export class RepoService {
           .replace(/\.git$/, '');
         if (!access.has(n)) access.set(n, r.readonly || r.role === 'reference' ? 'read' : 'write');
       }
-      const t = await this.git(project.id).issueScopedToken({
+      const t = await this.gitOf(repo).issueScopedToken({
         principal: project.slug,
         repos: [...access].map(([n, a]) => ({ name: n, access: a })),
         tokenName: PUSH_TOKEN_NAME,
@@ -474,7 +536,7 @@ export class RepoService {
 
   /** Revokes the owner push token; with `merge`, first merges that pushed branch into `merge_to` and deletes it. */
   async revokePushToken(project: Project, repo: Repo, merge?: string): Promise<RepoPushTokenDelete> {
-    const git = this.git(project.id);
+    const git = this.gitOf(repo);
     try {
       let result: RepoPushTokenDelete['merge'] = null;
       if (merge) {

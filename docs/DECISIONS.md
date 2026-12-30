@@ -7563,3 +7563,23 @@ and the Archive work on it. `--risky` took any choice, so it now names what is a
 security, the owner's devices) and the CLI refuses anything else. The API still takes a bare `risky: true` from older
 run images: one card too many is better than a lost security guess. The digest cut each project at 8 decisions while a
 busy day had 51; it now lists up to 100 in one last section, each with a Change link.
+
+## 2026-12-30 — Test devices on the network are held by one run (VM-3120)
+
+Owner request: one registry for every kind of test device, with one reservation. The first part covers SSH devices. Agent
+decisions: a device is asked for in `requirements.devices` like a node device, so names and labels may not overlap; the
+hold starts when the run is created, not at its dispatch, so two starts at once cannot both count on the device; the
+owner's "in use" mark does not take a device from the run that holds it; a device the master cannot reach is given to no
+run.
+
+### 2026-12-30 — A repo may live on another git host than its project (agent decision, VM-3117)
+
+`repos.host` names the git integration, for every provider, also Forgejo and Bitbucket, which cannot host a whole
+project yet. A repo asked for by host, name or visibility gets exactly that name or a 409: the hashed second name is
+only for names VibeMachine chose. A controller's public repo waits for the owner; the owner's `allow_approvals` preset
+counts as that approval. New projects refuse the three fields, or a template could publish without a question. A host
+that is gone hosts nothing: the project's credential never goes to another host. Hosts that mint tokens give runs one
+for these repos only, held by the node; the built-in server's own credential would open every project.
+
+GitHub does not list a fine-grained token's permissions, so the test sends requests without their required fields:
+403 = permission missing, 422 = present, nothing created. Checked against the docs and scripted answers, not yet live.

@@ -16,8 +16,10 @@
  * authenticated answer, so the capabilities follow from `/user` alone (`repo` → repos, pushes, pull requests, merges,
  * rulesets and issues; `delete_repo`; `admin:repo_hook` or `repo` → webhooks; `read|write|delete:packages` → GHCR).
  * A fine-grained token has no such header and GitHub cannot list its permissions: reading repos is probed
- * (`/user/repos`), the other capabilities are reported as available with a detail saying GitHub checks them per repo
- * on use. GitHub mints no repo-scoped tokens from a personal token and has no machine accounts: `scoped_tokens` and
+ * (`/user/repos`), and the write permissions with requests GitHub must refuse (VM-3117: creating without a required
+ * field): 403 "not accessible" = the permission is missing, 422 = it is there and nothing was created. Creating repos is
+ * asked at the owner's account, the rest at one of its private repos (in a public one some need no permission). What
+ * cannot be asked is reported as available with a detail saying GitHub checks it per repo on use. GitHub mints no repo-scoped tokens from a personal token and has no machine accounts: `scoped_tokens` and
  * `machine_account` are never available (nodes clone and push with this token, runs fetch through the read proxy).
  */
 import { githubAppEvents, githubAppPermissions, tokenPermissionsNote } from './github-permissions.js';
@@ -43,6 +45,8 @@ const UA = 'VibeMachine';
 
 /** github.com as a preset (the web dialog offers it as "GitHub"; the URL may be left out). */
 export const GITHUB_PRESET: IntegrationPreset = { id: 'github.com', label: 'GitHub', url: 'https://github.com' };
+
+const UNLISTED = 'fine-grained token: GitHub does not list its permissions; they are checked per repo on use';
 
 type Answer =
   { status: number; message: string; body: unknown; scopes: string | null; rateLimited: boolean } | { error: string };
@@ -112,18 +116,25 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
     return this.opts.timeoutMs ?? TIMEOUT_MS;
   }
 
-  private async call(cfg: IntegrationConfig, path: string, opts: { auth?: boolean } = {}): Promise<Answer> {
+  private async call(
+    cfg: IntegrationConfig,
+    path: string,
+    /** `probe`: a POST with an empty body, for endpoints with required fields only (nothing is ever created). */
+    opts: { auth?: boolean; probe?: boolean } = {},
+  ): Promise<Answer> {
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
       'user-agent': UA,
     };
+    if (opts.probe) headers['content-type'] = 'application/json';
     if (opts.auth !== false && cfg.auth.secret) headers.authorization = `Bearer ${cfg.auth.secret}`;
     let res: Response;
     try {
       res = await (this.opts.fetch ?? fetch)(`${githubApiBase(cfg.url)}${path}`, {
-        method: 'GET',
+        method: opts.probe ? 'POST' : 'GET',
         headers,
+        ...(opts.probe ? { body: '{}' } : {}),
         signal: AbortSignal.timeout(this.timeoutMs),
         redirect: 'error',
       });
@@ -180,13 +191,16 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
   }
 
   async detect(cfg: IntegrationConfig): Promise<readonly IntegrationCapability[]> {
-    if (cfg.auth.method === 'app') return this.appCapabilities(cfg, (await this.runTokens.describe(cfg)).permissions);
+    if (cfg.auth.method === 'app') return this.appCapabilities(cfg, await this.runTokens.describe(cfg));
     const me = await this.whoami(cfg);
     if ('error' in me) throw new Error(me.error);
-    return this.capabilitiesOf(cfg, me.scopes);
+    return this.capabilitiesOf(cfg, me);
   }
 
-  private async capabilitiesOf(cfg: IntegrationConfig, scopes: string[] | null): Promise<IntegrationCapability[]> {
+  private async capabilitiesOf(
+    cfg: IntegrationConfig,
+    { login, scopes }: { login: string; scopes: string[] | null },
+  ): Promise<IntegrationCapability[]> {
     const ok = (name: string, detail: string | null = null): IntegrationCapability => ({
       name,
       ok: true,
@@ -207,13 +221,14 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
       // Fine-grained token (or an App token): permissions are per repository and not listed by GitHub.
       const repos = await this.call(cfg, '/user/repos?per_page=1');
       const readable = !('error' in repos) && repos.status === 200;
-      const unlisted = 'fine-grained token: GitHub does not list its permissions; they are checked per repo on use';
-      need = (name) =>
-        name === 'repos.read'
-          ? readable
-            ? ok(name)
-            : no(name, [], 'the token cannot list repositories (Metadata: read)')
-          : ok(name, unlisted);
+      const lacks = await this.fineGrainedGaps(cfg, login);
+      need = (name) => {
+        if (name === 'repos.read') {
+          return readable ? ok(name) : no(name, [], 'the token cannot list repositories (Metadata: read)');
+        }
+        const gap = lacks(name);
+        return gap === undefined ? ok(name, UNLISTED) : gap === null ? ok(name) : no(name, [gap]);
+      };
     } else {
       const has = new Set(scopes);
       // Write scopes include their read ones (write:packages → read:packages).
@@ -260,11 +275,70 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
   }
 
   /**
+   * What a fine-grained token lacks (VM-3117), by capability: the permission's name on GitHub's token page, null when
+   * the token has it, undefined when it could not be asked (no private repo of the owner, another answer).
+   */
+  private async fineGrainedGaps(
+    cfg: IntegrationConfig,
+    login: string,
+  ): Promise<(capability: string) => string | null | undefined> {
+    const owner = ownerOf(cfg) ?? login;
+    const own = owner.toLowerCase() === login.toLowerCase();
+    const list = await this.call(cfg, '/user/repos?visibility=private&per_page=100');
+    const rows = !('error' in list) && Array.isArray(list.body) ? (list.body as Record<string, unknown>[]) : [];
+    const repo = rows.find(
+      (r) =>
+        typeof r.name === 'string' &&
+        r.archived !== true &&
+        String((r.owner as { login?: unknown } | null)?.login).toLowerCase() === owner.toLowerCase(),
+    );
+    const at = repo ? `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(String(repo.name))}` : null;
+    const lacks = async (path: string | null, probe = true): Promise<boolean | undefined> => {
+      if (!path) return undefined;
+      const a = await this.call(cfg, path, { probe });
+      if ('error' in a) return undefined;
+      if (a.status === 403 && /not accessible by personal access token/i.test(a.message)) return true;
+      return a.status === (probe ? 422 : 200) ? false : undefined;
+    };
+    const [create, contents, pulls, issues, admin, hooks] = await Promise.all([
+      lacks(own ? '/user/repos' : `/orgs/${encodeURIComponent(owner)}/repos`),
+      lacks(at && `${at}/git/refs`),
+      lacks(at && `${at}/pulls`),
+      lacks(at && `${at}/issues`),
+      lacks(at && `${at}/rulesets`),
+      // Read only: a hook has no field GitHub documents as required, so an empty one is not asked for.
+      lacks(at && `${at}/hooks?per_page=1`, false),
+    ]);
+    const gap = (missing: boolean | undefined, permission: string) =>
+      missing === undefined ? undefined : missing ? permission : null;
+    const by: Record<string, string | null | undefined> = {
+      'repos.create': gap(create, 'Administration: write (or Repository creation: write)'),
+      'repos.delete': gap(admin, 'Administration: write'),
+      branch_protection: gap(admin, 'Administration: write'),
+      deploy_keys: gap(admin, 'Administration: write'),
+      push: gap(contents, 'Contents: write'),
+      merge: gap(contents, 'Contents: write'),
+      pull_requests: gap(pulls, 'Pull requests: write'),
+      'issues.write': gap(issues, 'Issues: write'),
+      comments: gap(issues, 'Issues: write'),
+      labels: gap(issues, 'Issues: write'),
+      // Reading hooks says nothing about writing them: only a refusal is certain.
+      webhooks: hooks ? 'Webhooks: write' : undefined,
+      push_events: hooks ? 'Webhooks: write' : undefined,
+    };
+    return (capability) => by[capability];
+  }
+
+  /**
    * Capabilities of an `app` integration from its installation's permissions (VM-1159): `contents` read/write → repos
    * and pushes, `administration: write` → creating/deleting repos, rulesets and deploy keys, `pull_requests: write`,
    * `repository_hooks: write` → webhooks, `issues`; GHCR does not take installation tokens.
    */
-  private appCapabilities(cfg: IntegrationConfig, perms: Readonly<Record<string, string>>): IntegrationCapability[] {
+  private appCapabilities(
+    cfg: IntegrationConfig,
+    inst: { permissions: Readonly<Record<string, string>>; personal: boolean },
+  ): IntegrationCapability[] {
+    const perms = inst.permissions;
     const at = (p: string, level: 'read' | 'write') =>
       perms[p] === 'write' || perms[p] === 'admin' || (level === 'read' && perms[p] === 'read');
     const cap = (name: string, p: string, level: 'read' | 'write'): IntegrationCapability =>
@@ -283,7 +357,9 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
         at('contents', 'read') || at('metadata', 'read')
           ? { name: 'repos.read', ok: true, missing_scopes: [], detail: null }
           : cap('repos.read', 'contents', 'read'),
-        cap('repos.create', 'administration', 'write'),
+        inst.personal
+          ? never('repos.create', 'a GitHub App creates repos only in an organisation: use a personal access token')
+          : cap('repos.create', 'administration', 'write'),
         cap('repos.delete', 'administration', 'write'),
         cap('push', 'contents', 'write'),
         never(
@@ -336,7 +412,7 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
           reachable: true,
           version,
           identity: `${inst.app ?? 'GitHub App'} (App installation ${inst.id}${inst.account ? ` on ${inst.account}` : ''})`,
-          capabilities: this.appCapabilities(cfg, inst.permissions),
+          capabilities: this.appCapabilities(cfg, inst),
           permissions: githubAppPermissions(inst.permissions, cfg.kinds),
           app_events: githubAppEvents(inst.events ?? []),
           error: null,
@@ -357,7 +433,7 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
       reachable: true,
       version,
       identity: me.scopes === null ? `${me.login} (fine-grained token)` : me.login,
-      capabilities: await this.capabilitiesOf(cfg, me.scopes),
+      capabilities: await this.capabilitiesOf(cfg, me),
       permissions_note: tokenPermissionsNote(me.scopes),
       error: null,
     };

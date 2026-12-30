@@ -61,9 +61,11 @@ export async function createProjectRemote(
   git: GitProvider,
   projectSlug: string,
   repoName: string,
-  input: { description: string; defaultBranch: string },
+  input: { description: string; defaultBranch: string; private?: boolean },
+  /** Exactly this name (VM-3117): a taken one is the provider's `exists` error, no other name is tried. */
+  exactName?: string,
 ): Promise<RemoteRepo> {
-  const candidates = remoteRepoNameCandidates(projectSlug, repoName);
+  const candidates = exactName ? [exactName] : remoteRepoNameCandidates(projectSlug, repoName);
   for (let i = 0; ; i++) {
     try {
       return await git.createRepo({ name: candidates[i]!, ...input });

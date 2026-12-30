@@ -44,6 +44,7 @@ import { CI_TAIL_DEFAULT, CI_TAIL_MAX, readCiLogs } from '../git/ci-logs.js';
 import { ciResultTrust, protectedRefs, type CiTrust } from '../git/ci-trust.js';
 import { normalizeRemote, providerRepoName } from '../git/protect.js';
 import { remoteName } from '../git/provider-sync.js';
+import { gitHostName } from './legacy-bridge.js';
 import type { IntegrationService } from './service.js';
 import { trackerRepo, unconfirmedName } from './tracker-scope.js';
 
@@ -579,7 +580,10 @@ export class IntegrationOpsService {
     const roles = this.deps.integrations.roles(projectId).roles;
     if (roles.some((r) => r.effective.some((e) => e.id === row.id))) return true;
     const git = this.deps.projectGitName?.(projectId);
-    return !!git && row.migrated_table === 'git_providers' && row.migrated_key === git;
+    if (!!git && row.migrated_table === 'git_providers' && row.migrated_key === git) return true;
+    // It hosts one of the project's repos (VM-3117).
+    const host = gitHostName(row);
+    return !!host && this.deps.repos.repos.list(projectId).some((r) => r.host === host);
   }
 
   /**
@@ -812,7 +816,7 @@ export class IntegrationOpsService {
 
   /**
    * The name at the provider of a project's repo that calls on the integration may act on, else null (VM-2270). Two
-   * things must hold. The owner stands behind the remote: `provider_access` on the project's own git provider,
+   * things must hold. The owner stands behind the remote: `provider_access` on the git provider that hosts it,
    * `remote_trusted` on any other integration. And the integration hosts exactly this remote: host, owner and name, not
    * just the last path segment, which the provider would look up under its own owner. `provider_access` says both; for
    * another integration its provider is asked. A provider that cannot answer throws (502).
@@ -820,7 +824,8 @@ export class IntegrationOpsService {
   async hostedName(row: IntegrationRow, projectId: string, repo: Repo): Promise<string | null> {
     const name = remoteName(repo);
     if (!name) return null;
-    if (row.migrated_table === 'git_providers' && row.migrated_key === this.deps.projectGitName?.(projectId)) {
+    const host = gitHostName(row);
+    if (repo.host ? repo.host === host : hostsProject(row, this.deps.projectGitName?.(projectId))) {
       return repo.provider_access ? name : null;
     }
     if (!repo.remote_trusted) return null;
@@ -1180,3 +1185,7 @@ function safe<T>(fn: () => T): T | undefined {
     return undefined;
   }
 }
+
+/** Whether the integration mirrors the project's git provider `git`. */
+const hostsProject = (row: IntegrationRow, git: string | undefined): boolean =>
+  row.migrated_table === 'git_providers' && row.migrated_key === git;

@@ -72,6 +72,7 @@ import type {
   AccountState,
   DeviceKind,
   DeviceMatch,
+  DeviceOwnerUse,
   DeviceProtect,
   InboxAnswer,
   InboxMessage,
@@ -687,6 +688,27 @@ export const devices = sqliteTable(
   },
   (t) => [index('devices_node_idx').on(t.node_id)],
 );
+
+/** Network test devices (SPEC §4.8, task VM-3120): reached over SSH, held by one run at a time. */
+export const networkDevices = sqliteTable('network_devices', {
+  id: text('id').primaryKey(),
+  version: ver(),
+  name: text('name').notNull(),
+  host: text('host').notNull(),
+  port: integer('port').notNull(),
+  username: text('username').notNull().default(''),
+  /** Vault secret name, never a value. */
+  credential: text('credential'),
+  notes: text('notes').notNull().default(''),
+  allowed_projects: json<string[]>('allowed_projects').notNull().default([]),
+  all_projects: bool('all_projects').notNull().default(false),
+  /** null = not checked yet. */
+  online: bool('online'),
+  last_seen_at: text('last_seen_at'),
+  lock_run_id: text('lock_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  /** "In use by me" of the owner. */
+  owner_use: json<DeviceOwnerUse>('owner_use'),
+});
 
 /** SPEC §4.5. `project_id` null = global item. */
 export const inboxItems = sqliteTable(

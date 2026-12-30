@@ -40,6 +40,7 @@ import {
   workCycle,
   effectiveRunProfile,
   runProfileKey,
+  pickNetworkDevices,
 } from '@vibem/shared';
 import { cycleMoved } from './cycles.js';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
@@ -139,6 +140,7 @@ type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | '
       | 'pausePoints'
       | 'config'
       | 'devices'
+      | 'networkDevices'
       | 'nodes'
       | 'artifacts'
       | 'taskNotes'
@@ -569,16 +571,28 @@ export class TaskService {
   /** Whether a ready node has every device of `labels` usable and free for the project's runs (VM-2). */
   private devicesAvailable(projectId: string, labels: readonly string[]): boolean {
     const { devices, nodes } = this.repos;
+    const network = this.networkDevices(projectId, labels);
+    if (network.short) return false;
+    if (!network.rest.length) return true;
     if (!devices || !nodes) return false;
-    const active = (runId: string) => {
-      const run = this.repos.runs.get(runId);
-      return !!run && (ACTIVE_RUN as readonly string[]).includes(run.status);
-    };
     return nodes
       .list()
       .some(
-        (n) => n.status === 'ready' && 'picked' in pickDevices(devices.list(n.id), labels, projectId, null, active),
+        (n) =>
+          n.status === 'ready' &&
+          'picked' in pickDevices(devices.list(n.id), network.rest, projectId, null, (id) => this.runActive(id)),
       );
+  }
+
+  private runActive(runId: string): boolean {
+    const run = this.repos.runs.get(runId);
+    return !!run && (ACTIVE_RUN as readonly string[]).includes(run.status);
+  }
+
+  /** The network test devices among `labels` (VM-3120), and why the first of them is not to be had now. */
+  private networkDevices(projectId: string, labels: readonly string[]) {
+    const all = this.repos.networkDevices?.list() ?? [];
+    return pickNetworkDevices(all, labels, projectId, null, (id) => this.runActive(id), this.now());
   }
 
   /** Whether a ready node has the GPUs of `req` usable and free for the project's runs (task VM-435). */
@@ -850,8 +864,11 @@ export class TaskService {
       if (subs.length) {
         return `${t.key} has open subtasks ${subs.map((c) => `${c.key} (${c.status}${outside(c)})`).join(', ')}`;
       }
-      if (!devicesReady(t))
+      if (!devicesReady(t)) {
+        const { short } = this.networkDevices(t.project_id, requiredDevices(t));
+        if (short) return `${t.key} waits for device ${short.label}: ${short.why}`;
         return `${t.key} needs devices ${requiredDevices(t).join(', ')} (none free on a ready node)`;
+      }
       if (!gpusReady(t)) return `${t.key} needs GPUs no ready node can give now`;
       if (!placeable(t, context)) return `${t.key}: no node meets its requirements`;
       return parallel?.(t) ?? null;
