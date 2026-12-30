@@ -1243,10 +1243,29 @@ test(
         await expect(zoom).toHaveText('150%');
         await check(page, w, info, 'chat-pictures-viewer');
         await page.keyboard.press('ArrowRight');
-        await expect(page.getByRole('dialog', { name: 'Image phone.png' })).toBeVisible();
+        const last = page.getByRole('dialog', { name: 'Image phone.png' });
+        await expect(last).toBeVisible();
+        const lastSrc = (await last.getByRole('img', { name: 'phone.png' }).getAttribute('src'))!;
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog')).toHaveCount(0);
         await expect(opener).toBeFocused();
+        if (info.project.name !== 'phone') return;
+        // A picture that fails to load is swiped away like any other, also from its message (VM-3137).
+        const gone = (url: URL) => url.href === new URL(lastSrc, base()).href;
+        await page.route(gone, (r) => r.fulfill({ status: 404 }));
+        await page.reload();
+        await settle(page);
+        await carousel.getByRole('button', { name: 'View home.png' }).click();
+        await page.keyboard.press('ArrowRight');
+        const box = (await last.getByRole('alert').getByRole('link', { name: 'Download file' }).boundingBox())!;
+        const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+        for (const dx of [40, 80, 120])
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x - dx, y: at.y }] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await expect(page.getByRole('dialog', { name: 'Image menu.png' })).toBeVisible();
+        await page.unroute(gone);
       },
     );
     await part(
