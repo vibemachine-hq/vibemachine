@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "17db0f21-cfc4-427f-a017-05345e850fc2",
+  "id": "be6f0b10-f2d4-4a46-b35b-3a2977dd086f",
   "prevId": "083fc5c5-e689-4a24-b022-01cd591a7659",
   "tables": {
     "account_samples": {
@@ -3254,13 +3254,6 @@
         },
         "handled_at": {
           "name": "handled_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "owner_check": {
-          "name": "owner_check",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -6858,6 +6851,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "added_at": {
           "name": "added_at",
           "type": "text",
@@ -9426,13 +9426,6 @@
         "test_verification": {
           "name": "test_verification",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "owner_check": {
-          "name": "owner_check",
-          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

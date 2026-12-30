@@ -1,0 +1,1 @@
+ALTER TABLE `project_files` ADD `source` text;

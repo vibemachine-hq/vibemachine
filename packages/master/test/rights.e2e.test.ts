@@ -477,6 +477,24 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
     ]);
   });
 
+  it('project files: every role reads them, only controllers change them (VM-3075)', async () => {
+    const files = (f: Fixture) => `/projects/${f.project.id}/project-files`;
+    await check([
+      { row: 'project_files.read: list', expect: ALL_OK, call: (f) => ['GET', files(f)] },
+      {
+        row: 'project_files.write: add',
+        expect: CTL_ONLY,
+        call: (f, r) => ['POST', files(f), { entries: [{ path: `rights-${r}`, type: 'dir' }] }],
+      },
+      {
+        row: 'project_files.write: remove',
+        // Destructive: a controller's call waits for the owner's approval.
+        expect: '403 403 403 403 403 403 403 409 409',
+        call: (f, r) => ['DELETE', `${files(f)}?path=rights-${r}`],
+      },
+    ]);
+  });
+
   it('tasks: filing and reverting (rows read the earlier tasks rows’ writes)', async () => {
     await check([
       {

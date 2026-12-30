@@ -37,6 +37,7 @@ const card = (over: Partial<Card> = {}): Card => ({
   exec: { command: 'journalctl --vacuum-size=200M', node: 'pi', as: 'host' },
   answer: null,
   asked_again_at: null,
+  group: null,
   ...over,
 });
 

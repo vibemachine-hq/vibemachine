@@ -739,7 +739,7 @@ export class InboxService {
    * Created by the master itself, so it skips the configured-gates check; `extra` runs in the same transaction.
    */
   raiseConfirmation(
-    input: { projectId: string | null; title: string; context: string; actor: string },
+    input: { projectId: string | null; title: string; context: string; actor: string; group?: string },
     extra?: (item: InboxItem) => void,
   ): InboxItem {
     return this.raiseInternalApproval(
@@ -770,12 +770,15 @@ export class InboxService {
       urgency?: InboxItem['urgency'];
       /** Tasks the item is about (a held merge's hold task and the run's tasks, VM-856). */
       taskIds?: string[];
+      /** Confirmations shown as one card (VM-3125). */
+      group?: string;
     },
     extra?: (item: InboxItem) => void,
   ): InboxItem {
     return this.atomic(() => {
       const item = this.repos.inbox.create({
         project_id: input.projectId,
+        group_key: input.group ?? null,
         type: 'approval',
         title: input.title.slice(0, 200),
         context: input.context.slice(0, TEXT_MAX),

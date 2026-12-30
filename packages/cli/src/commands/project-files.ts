@@ -150,7 +150,7 @@ export const projectFileCommands: Command[] = [
       const to = (ctx.str('to') ?? '').replace(/^\/+|\/+$/g, '');
       const skipped: string[] = [];
       const entries: LocalEntry[] = [];
-      for (const p of ctx.strs('path')) {
+      for (const p of ctx.args.path as string[]) {
         const name = basename(resolve(p));
         const found = await localEntries(p, to ? `${to}/${name}` : name, skipped).catch((err: Error) => {
           throw new UsageError(`cannot read ${p}: ${err.message}`, ctx.command);

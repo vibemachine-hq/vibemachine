@@ -231,6 +231,23 @@ it('a changed version reuses what stayed, and a node that was away drops the res
   expect(ready).toMatchObject({ files: 2, fetched: 7000 });
 });
 
+it('a file named by its source goes on where it stopped, and is not sent again when it is there', async () => {
+  const data = randomBytes(1 << 20);
+  const e = { path: 'web/a.bin', size: data.length, source: '1:2:a.bin' };
+  const id = (await announce([e])).body.results[0]!.upload_id!;
+  await piece(id, 0, data.subarray(0, 1000));
+  expect((await announce([e])).body.results[0]).toMatchObject({ state: 'upload', upload_id: id, offset: 1000 });
+  expect((await piece(id, 1000, data.subarray(1000))).body).toMatchObject({ done: true });
+  const { rev } = await view();
+  expect((await announce([e])).body.results[0]).toMatchObject({ state: 'done' });
+  expect((await view()).rev).toBe(rev);
+  // Changed since (another time stamp): sent anew.
+  expect((await announce([{ ...e, source: '1:3:a.bin' }])).body.results[0]).toMatchObject({
+    state: 'upload',
+    offset: 0,
+  });
+});
+
 it('only the project, and nodes with a run or a copy of it, read the files; runs do not change them', async () => {
   const data = randomBytes(2000);
   await add('a', data, { sha256: sha(data) });

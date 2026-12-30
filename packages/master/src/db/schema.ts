@@ -1623,6 +1623,8 @@ export const projectFiles = sqliteTable(
     sha256: text('sha256'),
     executable: integer('executable', { mode: 'boolean' }).notNull().default(false),
     target: text('target'),
+    /** Names the file it came from (`source` of the upload), so a browser that adds it again sends nothing. */
+    source: text('source'),
     added_at: text('added_at').notNull(),
     added_by: text('added_by').notNull(),
   },
