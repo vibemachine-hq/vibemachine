@@ -967,6 +967,86 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
   );
 
   it.skipIf(!userToken)(
+    "one project on two hosts (VM-3117): each repo is created, cloned, pushed and merged with its own host's account",
+    async () => {
+      const t = await addedProviderRun(token!, owner, 'It Two Hosts');
+      const user = giteaViaAdapter({ url: baseUrl, token: () => userToken });
+      const gitFor = {
+        forProject: (id: string) => t.providers.forProject(id),
+        forRepo: (r: { project_id: string; host?: string | null }) =>
+          r.host === 'personal' ? user : t.providers.forProject(r.project_id),
+        nameFor: (id: string) => t.providers.nameFor(id),
+      };
+      const repos = new RepoService({
+        db: t.db,
+        git: new NoGitProvider(),
+        gitFor: gitFor as never,
+        host: (name) => Promise.resolve({ name, git: user }),
+      });
+      const remoteName = `it-two-hosts-${Date.now()}`;
+      try {
+        const add = (name: string) =>
+          repos.create(t.p, { name, host: 'personal', remote_name: remoteName, default_branch: 'main' }, 'owner');
+        const port = await add('port');
+        expect(port).toMatchObject({ host: 'personal', provider_access: true });
+        expect(port.remote).toContain(`/vibem-user/${remoteName}.git`);
+        expect(await user.getRepo(remoteName)).toMatchObject({ name: remoteName });
+        expect(await api(`/repos/vibem-user/${remoteName}`, '')).toBe(404); // private
+        await expect(add('again')).rejects.toMatchObject({ statusCode: 409 });
+        expect(
+          t.db.repos.repos
+            .list(t.p.id)
+            .map((r) => r.name)
+            .sort(),
+        ).toEqual(['port', 'workspace']);
+        await user.seedFiles({ repo: remoteName, message: 'seed', files: [{ path: 'README.md', content: 'x\n' }] });
+
+        const dispatcher = new NodeRunDispatcher({
+          repos: t.db.repos,
+          nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+          runs: { end: () => undefined } as never,
+          tokens: new TokenService({ repos: t.db.repos }),
+          git: new NoGitProvider(),
+          gitFor: gitFor as never,
+        });
+        const first = t.db.repos.runs.get(t.runId)!;
+        const r = t.db.repos.runs.create({
+          project_id: t.p.id,
+          mode: 'dev',
+          provider: 'claude',
+          model: 'm',
+          effort: 'low',
+          node_id: first.node_id,
+        } as never) as Run;
+        await dispatcher.start(r);
+        const env = dispatcher.sessionEnv({ id: r.id, project_id: t.p.id, node_id: first.node_id! });
+        const branch = `vibem/run-${r.id}`;
+        await nodeCloneAndPush(t.ws.remote, env, branch);
+        const cred = remoteCredentials(env).port!;
+        expect(cred.username).toBe('vibem-user');
+        // The node picks the credential by repo; its own path for `port`.
+        const portEnv = {
+          [REMOTE_CREDS_ENV]: JSON.stringify([
+            { repo: 'workspace', remote: port.remote, username: cred.username, password: cred.token },
+          ]),
+        };
+        await nodeCloneAndPush(port.remote, portEnv, branch);
+        for (const row of t.db.repos.repos.list(t.p.id)) {
+          const host = gitFor.forRepo(row);
+          const name = row.host ? remoteName : `${t.p.slug}-workspace`;
+          const merged = await host.mergeBranch!({ repo: name, base: 'main', head: branch, title: 'merge' });
+          expect(merged.status).toBe('fast_forward');
+        }
+      } finally {
+        await user.deleteRepo(remoteName).catch(() => false);
+        await git.deleteRepo(`${t.p.slug}-workspace`).catch(() => false);
+        t.db.close();
+      }
+    },
+    120_000,
+  );
+
+  it.skipIf(!userToken)(
     'a non-admin user end to end (VM-238): the run clones its repo through the read proxy, cannot push or reach other repos, loses access at run end',
     async () => {
       const readProxy = new GitReadProxy();
@@ -978,7 +1058,7 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
         registerGitReadProxy(
           app,
           readProxy,
-          projectReadProxyUpstream(t.db.repos, (id) => t.providers.forProject(id)),
+          projectReadProxyUpstream(t.db.repos, (repo) => t.providers.forRepo(repo)),
         );
         const port = await freeTestPort();
         await app.listen({ host: '127.0.0.1', port });

@@ -134,6 +134,60 @@ describe('discoverDevices (task 518)', () => {
     ]);
   });
 
+  it('tells an Android device with USB debugging on by its ADB interface (VM-3128)', async () => {
+    const iface = (n: number, ids: [string, string, string]) =>
+      Object.fromEntries(
+        ['bInterfaceClass', 'bInterfaceSubClass', 'bInterfaceProtocol'].map((f, i) => [
+          `${STICK}/1-1:1.${n}/${f}`,
+          ids[i]!,
+        ]),
+      );
+    const adbOf = async (extra: Record<string, string>) =>
+      (await discoverDevices(fakeFs({ ...files, ...extra }, links))).filter((d) => d.adb).map((d) => d.dev_path);
+    expect(await adbOf({ ...iface(0, ['06', '01', '01']), ...iface(1, ['ff', '42', '01']) })).toEqual([
+      '/dev/bus/usb/001/004',
+    ]);
+    // Fastboot is ff/42/03, file transfer alone 06/01/01.
+    expect(await adbOf({ ...iface(0, ['06', '01', '01']), ...iface(1, ['ff', '42', '03']) })).toEqual([]);
+  });
+
+  it('lists a Linux USB gadget (vendor 1d6b) behind a hub, but no root hub and no hub (VM-3108)', async () => {
+    const usb = (dir: string, f: Record<string, string>) =>
+      Object.fromEntries(Object.entries(f).map(([k, v]) => [`${dir}/${k}`, v]));
+    const GADGET = `${HUB}/1-3.2`;
+    const found = await discoverDevices(
+      fakeFs(
+        {
+          ...usb(USB, { idVendor: '1d6b', idProduct: '0002', bDeviceClass: '09', busnum: '1', devnum: '1' }),
+          ...usb(HUB, { idVendor: '1d6b', idProduct: '0104', bDeviceClass: '09', busnum: '1', devnum: '2' }),
+          ...usb(GADGET, {
+            idVendor: '1d6b',
+            idProduct: '0104',
+            bDeviceClass: '00',
+            serial: '0123456789',
+            manufacturer: 'KNULLI CFW',
+            product: 'GameKiddy_GKD_Pixel2',
+            busnum: '1',
+            devnum: '7',
+          }),
+        },
+        {
+          '/sys/bus/usb/devices/usb1': USB,
+          '/sys/bus/usb/devices/1-3': HUB,
+          '/sys/bus/usb/devices/1-3.2': GADGET,
+        },
+      ),
+    );
+    expect(found).toEqual([
+      {
+        kind: 'usb',
+        match: { vendor: '1d6b', product: '0104', serial: '0123456789' },
+        name: 'KNULLI CFW GameKiddy_GKD_Pixel2',
+        dev_path: '/dev/bus/usb/001/007',
+      },
+    ]);
+  });
+
   it('an empty or unreadable /sys finds nothing', async () => {
     expect(await discoverDevices(fakeFs({}, {}))).toEqual([]);
   });
@@ -141,7 +195,8 @@ describe('discoverDevices (task 518)', () => {
   it('runs on this machine without throwing', async () => {
     const found = await discoverDevices();
     expect(Array.isArray(found)).toBe(true);
-    for (const d of found) expect(d.match.vendor === '1d6b').toBe(false);
+    // Root hubs are 1d6b:0001-0003; other 1d6b devices are gadgets and may be plugged in here.
+    for (const d of found) expect(`${d.match.vendor}:${d.match.product}`).not.toMatch(/^1d6b:000[123]$/);
   });
 });
 

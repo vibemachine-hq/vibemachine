@@ -50,7 +50,8 @@ it may be killed at any moment.
   finish, hand over and write the run summary.
 - Ask the owner only when you cannot continue without them: one question per \`vibem ask\`, its own options, a
   default and \`--recommend\`; related ones share \`--group <KEY>-<topic>\`. Otherwise pick the most reasonable
-  option, record it with \`vibem assume\` and go on. Before asking about an item or task, read its state now
+  option, record it with \`vibem assume\` (\`--risky <kind>\` only if data, money, security, publishing or the owner's
+  devices are at stake) and go on. Before asking about an item or task, read its state now
   (\`vibem inbox show <id>\`, \`vibem task show <KEY>\`): never ask for an answer that exists.
 - Notes on any task: \`vibem task note <KEY> "<text>"\`; edit only tasks you work on or filed. Heads-ups:
   \`vibem notice "<text>" [--lane <L>] [--task <KEY>]\`. Do X once Y merged, is in the master or answered:
@@ -311,7 +312,7 @@ ${step3}
 4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the
    task. Exit 3 (\`behind_merge_to\`) lists files changed on both sides: resolve any conflicts, re-run their tests,
    commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
-${OWNER_CHECK}
+${ownerCheck('dev')}
 5. New work found on the way becomes a new task (\`--paths <globs>\` it will change); do not widen the current one.
    Work you do yourself: \`vibem task add … --start\`; one filed without it is for other runs.
    Split a task that is clearly bigger than one session into subtasks (\`vibem task add … --parent <KEY>\`); the
@@ -326,14 +327,23 @@ ${step6}`;
 }
 
 /**
- * When an acceptance criterion cannot be checked in the run (task VM-113): try what the run has first, then hand the
- * check to the owner through an inbox item the task waits on — never leave it in review with a handoff only.
+ * When an acceptance criterion cannot be checked in the run (tasks VM-113, VM-3124): try what the run has first, then
+ * split the check into the test run's steps and a person's — never leave it in review with a handoff only.
  */
-const OWNER_CHECK = `   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
-   run has (Docker, QEMU, \`vibem test-machine create\`, fixtures) and keep an artifact or run-log reference. For what
-   is left (real hardware, devices, owner-only credentials): commit, then \`vibem task wait-owner <KEY> -m "<steps on
-   this build, not main>" --verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left "<e.g. real Pi>"\`
-   (none: \`--reason "<why>"\`) — the item gets your pushed branch and how to test it; the answer verifies or rejects.
+const ownerCheck = (
+  mode: 'dev' | 'test',
+) => `   Cannot check an acceptance criterion in this run? Check it first with what the run has (Docker, QEMU,
+   \`vibem test-machine create\`, \`vibem test-device ls\`, fixtures) and keep an artifact or run-log reference. Then
+   split what is left; a person gets only what needs one (sound, feel, a button, their login), no commands or builds:
+   \`vibem task wait-owner <KEY> --owner-step "<do> :: <look for> :: <minutes>" --place "<device or site>"
+   --verified-in docker|test_machine|fixtures|none --evidence "<ref>"\` (none: \`--reason "<why>"\`).
+${
+  mode === 'dev'
+    ? `   Installing, configuring, reading logs: \`--run-step "<step>"\`, then \`vibem task review\` as usual; the test run does
+   them before the owner gets the rest. Without run steps commit first: the task waits for the owner at once.`
+    : `   A task with an "Owner check": do its run steps and verify with each step and its result in \`-m\`; that files the
+   owner's card. Tried and impossible: \`vibem task wait-owner <KEY> --run-cannot "<why>"\`.`
+}
    Never leave a task in review with only "needs the owner/host" in the handoff.`;
 
 /** What a test run's gate step runs (VM-1437: the gate's default e2e selection, not a forced whole e2e suite). */
@@ -390,7 +400,7 @@ ${step1}
 ${step2}
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
-${OWNER_CHECK}
+${ownerCheck('test')}
 4. Every new problem is a bug task with steps, expected, actual and evidence: \`--priority 1\` for data loss, security
    holes, crashes or a broken main flow; 2 for wrong behaviour with a workaround; 3 for cosmetics.
    ${RED_TEST_LINE}

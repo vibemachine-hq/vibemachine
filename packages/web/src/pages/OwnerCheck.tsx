@@ -19,6 +19,8 @@ import {
 import { Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { contentUrl } from './runs/contentUrl.js';
+import { RASTER_IMAGE } from '../ui/Pictures.js';
+import { openPictures } from '../ui/pictureViewer.js';
 
 export interface OwnerCheckParts {
   steps: string[];
@@ -33,6 +35,8 @@ export interface OwnerCheckParts {
    * why nothing could) and what is left for the owner. Null on items made before it.
    */
   evidence: OwnerCheckEvidence | null;
+  /** `## Why a run could not do it` (task VM-3124); null = the steps need a person. */
+  cannot: string | null;
   /** Anything else in the context (the answer hint is dropped). */
   rest: string;
 }
@@ -63,7 +67,7 @@ export function evidenceOf(body: string): OwnerCheckEvidence | null {
 
 /** Whether the item says anything about earlier tests (the box above the steps). */
 export function hasTested(parts: OwnerCheckParts): boolean {
-  return parts.evidence !== null || parts.verified !== null;
+  return parts.evidence !== null || parts.verified !== null || parts.cannot !== null;
 }
 
 const ULID = /\b[0-9A-HJKMNP-TV-Z]{26}\b/;
@@ -108,18 +112,20 @@ export function ownerCheckParts(context: string): OwnerCheckParts {
   let verified: OwnerCheckParts['verified'] = null;
   let build: OwnerCheckParts['build'] = null;
   let evidence: OwnerCheckParts['evidence'] = null;
+  let cannot: string | null = null;
   const rest: string[] = [];
   for (const s of sections) {
     const head = /^## (.+)\n?/.exec(s);
     const body = (head ? s.slice(head[0].length) : s).replace(HINT, '').trim();
     if (head && /^Steps for the owner/i.test(head[1]!)) steps = stepsOf(body);
     else if (head && /^How to get this build/i.test(head[1]!)) build = buildOf(body);
+    else if (head && /^Why a run could not do it/i.test(head[1]!)) cannot = body || null;
     else if (head && /^Evidence$/i.test(head[1]!.trim()) && evidenceOf(body)) evidence = evidenceOf(body);
     else if (head && /^Already verified by /i.test(head[1]!)) {
       verified = { by: head[1]!.replace(/^Already verified by /i, '').trim(), text: body };
     } else if (body) rest.push(head ? `${head[0].trim()}\n${body}` : body);
   }
-  return { steps, verified, build, evidence, rest: rest.join('\n\n') };
+  return { steps, verified, build, evidence, cannot, rest: rest.join('\n\n') };
 }
 
 /** The build section's text and its fenced commands (the first ``` block), if any. */
@@ -223,9 +229,22 @@ function ArtifactLink({ id }: { id: string }) {
     retry: false,
   });
   if (!q.data) return <>{id}</>;
+  const { name, size, mime } = q.data;
+  if (RASTER_IMAGE.test(mime)) {
+    return (
+      <button
+        type="button"
+        onClick={(e) => openPictures([{ src: contentUrl(id), name, size }], 0, e.currentTarget)}
+        className="text-start text-blue hover:underline"
+        title={id}
+      >
+        {name}
+      </button>
+    );
+  }
   return (
     <a href={contentUrl(id)} target="_blank" rel="noreferrer" className="text-blue hover:underline" title={id}>
-      {q.data.name}
+      {name}
     </a>
   );
 }
@@ -263,6 +282,11 @@ export function TestedBox({ parts }: { parts: OwnerCheckParts }) {
           {where}
           {where && verified ? '. ' : null}
           {verified ? <BuildText text={verified.text} /> : null}
+        </TestedLine>
+      ) : null}
+      {parts.cannot ? (
+        <TestedLine label="Why a run could not do it:">
+          <BuildText text={parts.cannot} />
         </TestedLine>
       ) : null}
       {evidence?.left ? (

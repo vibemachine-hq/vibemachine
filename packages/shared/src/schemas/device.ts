@@ -146,6 +146,25 @@ export const DiscoveredDevice = named(
     dev_path: z.string().max(200).nullable(),
     size_mb: z.number().optional(),
     gpu: GpuInfo.optional(),
+    /** An Android device with USB debugging on: one of its USB interfaces speaks ADB (task VM-3128). */
+    adb: z.boolean().optional(),
   }),
 );
 export type DiscoveredDevice = z.infer<typeof DiscoveredDevice>;
+
+/**
+ * What announced itself on a node's network by mDNS (task VM-3128, SPEC §4.8): `adb_tls` = wireless debugging of Android
+ * 11+, `adb` = ADB over TCP of older ones, `ssh` = an SSH server. Said by the device, not checked.
+ */
+export const NetworkFinding = named(
+  'NetworkFinding',
+  z.object({
+    service: z.enum(['adb_tls', 'adb', 'ssh']),
+    host: z.ipv4(),
+    port: z.int().min(1).max(65535),
+    /** Its name in the announcement; for Android `adb-<serial number>[-<random>]`. */
+    instance: z.string().max(100),
+    name: z.string().max(100),
+  }),
+);
+export type NetworkFinding = z.infer<typeof NetworkFinding>;

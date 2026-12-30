@@ -255,3 +255,44 @@ it('0164 dates superseded memories by the younger of the two entries (VM-2387)',
     sqlite.close();
   }
 });
+
+it('devices registered before the common registry stay, as SSH devices with their credential (VM-3120)', () => {
+  const migrations = join(dir, 'drizzle');
+  cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+  const full = JSON.parse(readFileSync(join(migrations, 'meta', '_journal.json'), 'utf8')) as {
+    entries: { tag: string }[];
+  };
+  const { sqlite } = openDatabase({ path: join(dir, 'devices.db'), migrate: false });
+  try {
+    journalUpTo(migrations, '0177_network_devices', full);
+    runMigrations(sqlite, migrations);
+    sqlite
+      .prepare(
+        "INSERT INTO network_devices (id, name, host, port, username, credential, all_projects) VALUES ('d1', 'Board', '192.0.2.20', 2222, 'root', 'DEVICE_BOARD', 1)",
+      )
+      .run();
+    const columns = (sqlite.pragma('table_info(secrets)') as { name: string; notnull: number; dflt_value: unknown }[])
+      .filter((c) => c.notnull && c.dflt_value === null && !['name', 'created_for'].includes(c.name))
+      .map((c) => c.name);
+    sqlite
+      .prepare(
+        `INSERT INTO secrets (name, created_for${columns.map((c) => `, ${c}`).join('')}) VALUES ('DEVICE_BOARD', 'network_device:d1'${", ''".repeat(columns.length)})`,
+      )
+      .run();
+    journalUpTo(migrations, '0178_test_devices', full);
+    expect(runMigrations(sqlite, migrations).applied).toEqual(['0178_test_devices']);
+    const row = sqlite.prepare('SELECT name, connection, credential, labels, all_projects FROM test_devices').get() as {
+      connection: string;
+    };
+    expect({ ...row, connection: JSON.parse(row.connection) as unknown }).toEqual({
+      name: 'Board',
+      connection: { type: 'ssh', host: '192.0.2.20', port: 2222, username: 'root' },
+      credential: 'DEVICE_BOARD',
+      labels: '[]',
+      all_projects: 1,
+    });
+    expect(sqlite.prepare('SELECT created_for FROM secrets').get()).toEqual({ created_for: 'test_device:d1' });
+  } finally {
+    sqlite.close();
+  }
+});

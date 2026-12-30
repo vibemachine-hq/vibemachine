@@ -6,7 +6,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Artifact, Project, Run } from '@vibem/shared';
-import { Columns2, ExternalLink, X } from 'lucide-react';
+import { Columns2, ExternalLink, Maximize2, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
@@ -28,6 +28,8 @@ import { parseJunit, testTime, type JunitReport } from './junit.js';
 import { LIVE_STATUSES, shortRun } from './model.js';
 import { BAR_INPUT } from '../../ui/fields.js';
 import { contentUrl } from './contentUrl.js';
+import { Lightbox } from '../../ui/Lightbox.js';
+import { openPictures } from '../../ui/pictureViewer.js';
 
 export const runArtifactsKey = (runId: string) => ['artifacts', 'run', runId] as const;
 export const projectScreenshotsKey = (projectId: string) => ['artifacts', 'screenshots', projectId] as const;
@@ -48,10 +50,13 @@ export function isJunit(a: Artifact): boolean {
 
 const isImage = (a: Artifact) => /^image\//i.test(a.mime) || /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(a.name);
 
+/** Pictures the viewer opens; an SVG opens as a file. */
+const isPicture = (a: Artifact) => isImage(a) && !/svg/i.test(a.mime);
+
 /** Screenshots of the gallery: kind `screenshot` (images only — an SVG or a PDF stays in the table). */
 export function screenshotsOf(items: readonly Artifact[]): Artifact[] {
   return items
-    .filter((a) => a.kind === 'screenshot' && isImage(a) && !/svg/i.test(a.mime))
+    .filter((a) => a.kind === 'screenshot' && isPicture(a))
     .sort((x, y) => x.name.localeCompare(y.name, 'en', { numeric: true }));
 }
 
@@ -275,18 +280,25 @@ function ArtifactsTable({ items: all }: { items: readonly Artifact[] }) {
   );
   const sortProps = { sort: table.sort, onSort: table.toggle };
   const items = table.sorted(all);
-  const open = (a: Artifact) => (
-    <a
-      href={contentUrl(a.id)}
-      target="_blank"
-      rel="noreferrer"
-      aria-label={`Open ${a.name}`}
-      className="inline-flex items-center gap-1 text-[12px] text-blue hover:underline max-md:min-h-11"
-    >
-      <ExternalLink size={12} aria-hidden="true" />
-      open
-    </a>
-  );
+  const pictures = items.filter(isPicture);
+  const link = 'inline-flex items-center gap-1 text-[12px] text-blue hover:underline max-md:min-h-11';
+  const open = (a: Artifact) =>
+    isPicture(a) ? (
+      <button
+        type="button"
+        aria-label={`Open ${a.name}`}
+        onClick={(e) => openPictures(pictures.map(pictureOf), pictures.indexOf(a), e.currentTarget)}
+        className={link}
+      >
+        <Maximize2 size={12} aria-hidden="true" />
+        open
+      </button>
+    ) : (
+      <a href={contentUrl(a.id)} target="_blank" rel="noreferrer" aria-label={`Open ${a.name}`} className={link}>
+        <ExternalLink size={12} aria-hidden="true" />
+        open
+      </a>
+    );
   return (
     <Card>
       <CardHeader title="Artifacts" right={<span className="font-mono">{items.length}</span>} />
@@ -348,9 +360,12 @@ function ArtifactsTable({ items: all }: { items: readonly Artifact[] }) {
   );
 }
 
+const pictureOf = (a: Artifact) => ({ src: contentUrl(a.id), name: a.name, size: a.size });
+
 function ScreenshotGallery({ run, project, shots }: { run: Run; project: Project; shots: Artifact[] }) {
   const [selected, setSelected] = useState(shots[0]!.id);
   const [against, setAgainst] = useState<string | null>(null);
+  const [viewing, setViewing] = useState(false);
   const earlier = useQuery({
     queryKey: projectScreenshotsKey(project.id),
     queryFn: async () =>
@@ -374,6 +389,11 @@ function ScreenshotGallery({ run, project, shots }: { run: Run; project: Project
           .filter((a) => a.run_id === against && a.name === current.name)
           .sort((x, y) => (x.created_at < y.created_at ? 1 : -1))[0]
       : undefined;
+  // While two runs are compared, full screen flips between the pair; else through the gallery.
+  const [comparedAt, setComparedAt] = useState(0);
+  const compared = twin
+    ? [current, twin].map((a) => ({ ...pictureOf(a), label: `${a.name} · ${shortRun(a.run_id ?? run.id)}` }))
+    : null;
   return (
     <Card>
       <CardHeader
@@ -382,6 +402,7 @@ function ScreenshotGallery({ run, project, shots }: { run: Run; project: Project
       />
       <div className="flex flex-col gap-3 py-1">
         <ImageCompare
+          onFullScreen={() => setViewing(true)}
           main={{
             src: contentUrl(current.id),
             label: `${current.name} · ${shortRun(run.id)}`,
@@ -458,6 +479,17 @@ function ScreenshotGallery({ run, project, shots }: { run: Run; project: Project
             : 'Pick a screenshot to view it.'}
         </p>
       </div>
+      {viewing ? (
+        <Lightbox
+          images={compared ?? shots.map(pictureOf)}
+          index={compared ? comparedAt : shots.indexOf(current)}
+          onIndex={(i) => (compared ? setComparedAt(i) : setSelected(shots[i]!.id))}
+          onClose={() => {
+            setViewing(false);
+            setComparedAt(0);
+          }}
+        />
+      ) : null}
     </Card>
   );
 }

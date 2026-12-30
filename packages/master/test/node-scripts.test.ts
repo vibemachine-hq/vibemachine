@@ -2,7 +2,7 @@
 // token of the script principal and a read-proxy token, the node may fetch only that script's env while it runs, and
 // both tokens are revoked at its end.
 import { randomBytes } from 'node:crypto';
-import type { Node, NodeScriptRunMessage, ScriptRunResult } from '@vibem/shared';
+import type { Artifact, Node, NodeScriptRunMessage, ScriptRunResult } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GitReadProxy } from '../src/git/read-proxy.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -40,6 +40,7 @@ function harness(opts: { nodes?: Node[]; proto?: number; readProxy?: GitReadProx
   });
   const sent: { nodeId: string; script: NodeScriptRunMessage['script'] }[] = [];
   const gitCalls: string[] = [];
+  let hook = () => {};
   let during: ReturnType<NodeScripts['sessionTarget']> = null;
   let envDuring: Record<string, string> = {};
   const scripts: NodeScripts = new NodeScripts({
@@ -59,6 +60,7 @@ function harness(opts: { nodes?: Node[]; proto?: number; readProxy?: GitReadProx
       protocolOf: () => opts.proto ?? 17,
       runScript: (nodeId, script) => {
         sent.push({ nodeId, script });
+        hook();
         during = scripts.sessionTarget(script.id);
         envDuring = scripts.sessionEnv(script.id);
         return Promise.resolve(ok);
@@ -70,7 +72,18 @@ function harness(opts: { nodes?: Node[]; proto?: number; readProxy?: GitReadProx
   const ctx = { signal: new AbortController().signal, progress: () => undefined, log: (l: string) => logs.push(l) };
   const run = () =>
     scripts.dispatch(ctx, { id: ID, project_id: project.id, command: 'make deploy', timeout_s: 60, memory_mb: 512 });
-  return { project, sent, logs, scripts, gitCalls, run, during: () => during, envDuring: () => envDuring };
+  const whileRunning = (fn: () => void) => void (hook = fn);
+  return {
+    whileRunning,
+    project,
+    sent,
+    logs,
+    scripts,
+    gitCalls,
+    run,
+    during: () => during,
+    envDuring: () => envDuring,
+  };
 }
 
 describe('NodeScripts.dispatch (task 356, VM-991)', () => {
@@ -109,6 +122,44 @@ describe('NodeScripts.dispatch (task 356, VM-991)', () => {
     const token = h.envDuring().VIBEM_GIT_READ_TOKEN!;
     expect(token).toMatch(/^vgr_/);
     expect(readProxy.access(token)).toBeUndefined();
+  });
+
+  it('lets only its own node stream the files it was sent with, only while it runs (VM-3142)', async () => {
+    const FILE = '01MB2J8Q13XYY2R5WF8PT0ECMZ';
+    const h = harness({ proto: 52 });
+    const seen: boolean[] = [];
+    const may = (node: string, artifact: string) => h.scripts.mayFetch(node, ID, artifact);
+    const log = () => undefined;
+    const progress = () => undefined;
+    const files = [{ env: 'VIBEM_BUILD_APP_FILE', name: 'a.apk', artifact_id: FILE, size: 1, sha256: 'b'.repeat(64) }];
+    h.whileRunning(() => seen.push(may('N1', FILE), may('N2', FILE), may('N1', ID)));
+    const params = { id: ID, project_id: h.project.id, command: 'x', timeout_s: 60, memory_mb: 512, files };
+    await h.scripts.dispatch({ signal: new AbortController().signal, log, progress }, params);
+    expect(seen).toEqual([true, false, false]);
+    expect(may('N1', FILE)).toBe(false);
+    expect(h.sent[0]!.script.files).toEqual(files);
+  });
+
+  it('takes one file from its own node, only while it runs and only when it leaves one (VM-3148)', async () => {
+    const collect = { path: 'dist/*.zip', pipeline_run_id: 'P1', actor: 'pipeline:X' };
+    const stored = { id: 'A1' } as Artifact;
+    const params = { id: ID, command: 'x', timeout_s: 60, memory_mb: 512 };
+    const ctx = { signal: new AbortController().signal, log: () => undefined, progress: () => undefined };
+    const h = harness({ proto: 52 });
+    const send = (nodeId: string, store = () => Promise.resolve(stored)) => h.scripts.collect(nodeId, ID, store);
+    const run = (with_: object) => h.scripts.dispatch(ctx, { ...params, project_id: h.project.id, ...with_ });
+    const taken: boolean[] = [];
+    h.whileRunning(() => taken.push(...['N2', 'N1', 'N1'].map((n) => send(n) !== null)));
+    expect((await run({ collect })).collected).toEqual({ artifact_id: 'A1' });
+    expect(h.sent[0]!.script.collect).toEqual({ path: collect.path });
+    expect((await run({})).collected).toBeUndefined();
+    expect(taken).toEqual([false, true, false, false, false, false]);
+    expect(send('N1')).toBeNull();
+
+    h.whileRunning(() => void send('N1', () => Promise.reject(new Error('full')))?.catch(() => undefined));
+    expect((await run({ collect })).collected).toEqual({ error: 'full' });
+    h.whileRunning(() => undefined);
+    expect((await run({ collect })).collected).toEqual({ error: 'node pi sent no file' });
   });
 
   it('needs a ready node of protocol 17', async () => {

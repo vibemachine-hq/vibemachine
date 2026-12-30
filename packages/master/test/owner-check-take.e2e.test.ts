@@ -30,7 +30,8 @@ async function ownerCheck(w: World, title: string, steps: string): Promise<{ tas
   const task = await w.addTask(title, { acceptance: ['works on the host'] });
   w.db.repos.tasks.update(task.id, { status: 'review' });
   const res = await w.api<Task>('POST', `/tasks/${task.key}/wait-owner`, {
-    steps,
+    run_steps: [steps],
+    run_cannot: 'a run has no systemd',
     verified: 'Unit tests pass; the run has no systemd.',
     verified_in: 'fixtures',
     evidence: 'packages/master/test/owner-check.test.ts',

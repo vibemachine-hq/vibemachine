@@ -135,8 +135,9 @@ export const MCP_INSTRUCTIONS = [
     '(e.g. "create task", "inbox answer", "memory", "wait"). The list holds only what this session may call ' +
     '(its token and the mode allowlist vibem_mcp.tools.<mode>).',
   'Arguments: path params at the top level, plus `query` and `body` objects as in the API. A destructive call by a ' +
-    'controller answers 409 confirmation_required with an inbox item; when the owner approves, the master runs exactly ' +
-    'that call once as you — do not repeat it; get_confirmation (`wait`) returns its result.',
+    'controller answers 409 confirmation_required: the owner gets a card in your chat (the same inbox item) with the call and your ' +
+    '`why`; on approval the master runs exactly that call once as you — do not repeat it; get_confirmation (`wait`) ' +
+    'returns its result, and a later outcome reaches a session as a message.',
   'An owner-only write of a controller or chat session (403) becomes a card in its chat with the exact call and ' +
     'your `why`; when the owner applies it, the master makes it once and the result arrives as a message.',
 ].join('\n');

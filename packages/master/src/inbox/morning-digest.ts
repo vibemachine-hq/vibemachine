@@ -10,6 +10,8 @@
  *   conflicts and failures, failed or limited runs, finished milestones — then what waits for the owner (open items by
  *   type, blocked tasks), system changes (account limits and invalid logins, nodes offline and back, new health items)
  *   and the provider spend of the period. Nothing happened = no item (open items alone are not news).
+ * - Agent decisions (tasks VM-1621, VM-3122): the last section lists every `vibem assume` of the period by project, cards
+ *   or not, each with a Change link.
  * - Run requests (task VM-888): per project, the run → controller requests of the last 7 days by cause (missing
  *   right, platform, decision, config, other) next to the 7 days before, so the trend of VM-803 is visible. Shown while
  *   there were any in those 14 days; never news on its own.
@@ -37,6 +39,7 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { CONFIRM_GATE } from './service.js';
 
 export const DIGEST_OPTION = 'read';
 /** A digest resolves itself after this long. */
@@ -50,6 +53,8 @@ export const REQUEST_WEEK_MS = 7 * 24 * 60 * 60_000;
 export const RUN_REQUEST_TITLE = 'Run request: ';
 /** Lines listed per kind before "… and N more". */
 const LIST_MAX = 8;
+/** Agent decisions listed in one digest: all of a busy day, since this is the only place that shows them (VM-3122). */
+const DECISIONS_MAX = 100;
 
 type Repos = Pick<Repositories, 'inbox' | 'tasks' | 'projects' | 'events' | 'usage' | 'config'> &
   Partial<Pick<Repositories, 'owner'>>;
@@ -65,6 +70,8 @@ export interface MorningDigestDeps {
 export interface DigestLine {
   text: string;
   url: string | null;
+  /** Opens an agent decision with Change picked (task VM-3122); absent once the owner answered it. */
+  change?: string;
 }
 
 /** One project's part of the digest. */
@@ -76,18 +83,16 @@ export interface ProjectFacts {
   conflicts: DigestLine[];
   failed_runs: DigestLine[];
   milestones: DigestLine[];
-  /** Agent decisions of the period (`vibem assume`, task VM-1621): most have no inbox card, this is where they show. */
+  /**
+   * Agent decisions of the period (`vibem assume`, task VM-1621): most have no inbox card, this is where they show, in
+   * one section for all projects (task VM-3122).
+   */
   assumptions?: DigestLine[];
 }
 
-/** Lines of a project's section. */
+/** Lines of a project's section (its agent decisions have their own section). */
 const projectLines = (p: ProjectFacts) =>
-  p.done.length +
-  p.merged.length +
-  p.conflicts.length +
-  p.failed_runs.length +
-  p.milestones.length +
-  (p.assumptions?.length ?? 0);
+  p.done.length + p.merged.length + p.conflicts.length + p.failed_runs.length + p.milestones.length;
 
 /** A cause, or `unknown` for requests filed before causes were stored (task VM-888). */
 export type RequestCauseKey = ControllerRequestCause | 'unknown';
@@ -156,12 +161,34 @@ function list(lines: readonly DigestLine[]): string[] {
   return out;
 }
 
+/** The digest's last section: every project's agent decisions, each with Change (task VM-3122). */
+function decisionLines(projects: readonly ProjectFacts[]): string[] {
+  const out: string[] = [];
+  let left = DECISIONS_MAX;
+  for (const p of projects) {
+    const all = p.assumptions ?? [];
+    if (!all.length) continue;
+    const shown = all.slice(0, left);
+    left -= shown.length;
+    out.push(
+      '',
+      `**${linkText(p.name)}** (${all.length})`,
+      ...shown.map((l) => `- ${md(l)}${l.change ? ` · [Change](${l.change})` : ''}`),
+    );
+    if (all.length > shown.length) {
+      const archive = `/inbox?status=archive&type=assumption&project=${encodeURIComponent(p.slug)}`;
+      out.push(`- [${all.length - shown.length} more in the Archive](${archive})`);
+    }
+  }
+  return out.length ? ['', '### Agent decisions (confirmed unless you change them)', ...out] : [];
+}
+
 const usd = (n: number) => `$${n < 10 ? n.toFixed(2) : n.toFixed(0)}`;
 
 /** Whether anything happened in the period (open items alone are not news). */
 export function digestHasNews(f: DigestFacts): boolean {
   return (
-    f.projects.some((p) => projectLines(p) > 0) ||
+    f.projects.some((p) => projectLines(p) > 0 || !!p.assumptions?.length) ||
     f.accounts.length > 0 ||
     f.nodes.length > 0 ||
     f.health.length > 0 ||
@@ -221,7 +248,6 @@ export function renderMorningDigest(
     group('Merge conflicts and failures', p.conflicts);
     group('Failed or limited runs', p.failed_runs);
     group('Milestones done', p.milestones);
-    group('Agent decisions (confirmed unless you change them)', p.assumptions ?? []);
   }
 
   if (f.accounts.length || f.nodes.length || f.health.length) {
@@ -263,6 +289,7 @@ export function renderMorningDigest(
       } · [Usage](/usage)`,
     );
   }
+  lines.push(...decisionLines(f.projects));
   const summary = head.length ? head.join(', ') : 'quiet night';
   return { title, context: lines.join('\n').slice(0, 65_536), summary };
 }
@@ -425,7 +452,7 @@ export class MorningDigest {
 
     const waiting: Record<string, number> = {};
     const waitingItems: DigestLine[] = [];
-    const groups = new Map<string, { line: DigestLine; count: number }>();
+    const groups = new Map<string, { line: DigestLine; count: number; first: string }>();
     let newItems = 0;
     const health: DigestLine[] = [];
     for (const item of repos.inbox.list({})) {
@@ -437,7 +464,11 @@ export class MorningDigest {
         if (item.type === 'health') health.push(line);
         // Agent decisions have their own lines per project (task VM-1621); most never were an inbox card.
         else if (item.type === 'assumption')
-          of(item.project_id)?.assumptions?.push({ text: item.title, url: line.url });
+          of(item.project_id)?.assumptions?.push({
+            text: item.title,
+            url: line.url,
+            ...(item.status === 'open' || item.status === 'expired' ? { change: `${line.url}&answer=change` } : {}),
+          });
         else if (item.type !== 'update') newItems++;
       }
       if (item.status === 'open' && WAITING_TYPES.has(item.type)) {
@@ -447,10 +478,14 @@ export class MorningDigest {
         const seen = key ? groups.get(key) : undefined;
         if (seen) {
           seen.count++;
-          seen.line.text = `${slug ? `${slug} · ` : ''}${item.group_key}: ${plural(seen.count, 'question')}`;
+          // Confirmations of one kind (VM-3125) have no name of their own: the newest one's title stands for them.
+          seen.line.text =
+            item.gate === CONFIRM_GATE
+              ? `${seen.first} and ${seen.count - 1} more like it`
+              : `${slug ? `${slug} · ` : ''}${item.group_key}: ${plural(seen.count, 'question')}`;
           seen.line.url = `/inbox?group=${encodeURIComponent(item.group_key ?? '')}`;
         } else {
-          const entry = { line: { ...line }, count: 1 };
+          const entry = { line: { ...line }, count: 1, first: line.text };
           if (key) groups.set(key, entry);
           waitingItems.push(entry.line);
         }

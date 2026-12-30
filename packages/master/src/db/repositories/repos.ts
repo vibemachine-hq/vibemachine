@@ -14,6 +14,8 @@ export interface RepoInput {
   name: string;
   role?: RepoRole;
   remote?: string;
+  /** Git provider hosting it, when not the project's (VM-3117). */
+  host?: string | null;
   /** Default: "." for the workspace repo, the repo name otherwise. */
   path?: string;
   default_branch?: string;
@@ -71,6 +73,7 @@ export function repoRepository({ db, newId }: RepoContext) {
           name: input.name,
           role,
           remote: input.remote ?? '',
+          host: input.host ?? null,
           path: input.path ?? (role === 'workspace' ? '.' : input.name),
           default_branch: defaultBranch,
           readonly: input.readonly ?? role === 'reference',
@@ -128,6 +131,16 @@ export function repoRepository({ db, newId }: RepoContext) {
         .where(eq(repos.id, id))
         .returning()
         .get();
+    },
+
+    /** Repos on the git host `name` although their project is on another one (VM-3117). */
+    onHost(name: string): Repo[] {
+      return db.select().from(repos).where(eq(repos.host, name)).orderBy(asc(repos.project_id), asc(repos.name)).all();
+    },
+
+    /** The git host was renamed. */
+    renameHost(from: string, to: string): void {
+      db.update(repos).set({ host: to }).where(eq(repos.host, from)).run();
     },
 
     delete(id: string): boolean {

@@ -135,9 +135,11 @@ export const realDeviceFs: DeviceFs = {
     ),
 };
 
-/** USB device directories in /sys/bus/usb/devices: `1-1`, `1-1.4.2` (not roots `usb1` or interfaces `1-1:1.0`). */
+/**
+ * USB device directories in /sys/bus/usb/devices: `1-1`, `1-1.4.2` (not roots `usb1` or interfaces `1-1:1.0`).
+ * Root hubs are told apart by this name only: their vendor 1d6b is also the default of Linux USB gadgets (VM-3108).
+ */
 const USB_DEVICE = /^\d+-\d+(\.\d+)*$/;
-const ROOT_HUB_VENDOR = '1d6b';
 const HUB_CLASS = '09';
 const GPU_VENDORS: Record<string, string> = { '0x10de': 'NVIDIA', '0x1002': 'AMD', '0x8086': 'Intel' };
 /** Render nodes of SoC GPUs that are not offered as compute GPUs (Pi VideoCore). */
@@ -174,6 +176,18 @@ async function usbInfo(fs: DeviceFs, dir: string): Promise<UsbInfo | null> {
     busnum: busnum ?? null,
     devnum: devnum ?? null,
   };
+}
+
+/** Whether one of the device's interfaces is ADB's: vendor specific (ff), subclass 42, protocol 1. */
+async function speaksAdb(fs: DeviceFs, dir: string, port: string): Promise<boolean> {
+  for (const entry of await fs.list(dir)) {
+    if (!entry.startsWith(`${port}:`)) continue;
+    const ids = ['bInterfaceClass', 'bInterfaceSubClass', 'bInterfaceProtocol'].map((f) =>
+      fs.read(join(dir, entry, f)),
+    );
+    if ((await Promise.all(ids)).join('/') === 'ff/42/01') return true;
+  }
+  return false;
 }
 
 /** The USB device a sysfs device path hangs off (walking up to the directory with `idVendor`). */
@@ -237,14 +251,16 @@ export async function discoverDevices(
   for (const entry of (await fs.list(usbRoot)).filter((e) => USB_DEVICE.test(e)).sort()) {
     const dir = (await fs.real(join(usbRoot, entry))) ?? join(usbRoot, entry);
     const u = await usbInfo(fs, dir);
-    if (!u || u.vendor === ROOT_HUB_VENDOR) continue;
+    if (!u) continue;
     if ((await fs.read(join(dir, 'bDeviceClass'))) === HUB_CLASS) continue;
     const pad = (n: string | null) => (n ?? '').padStart(3, '0');
+    const adb = await speaksAdb(fs, dir, u.port);
     out.push({
       kind: 'usb',
       match: usbMatch(u),
       name: u.name,
       dev_path: u.busnum && u.devnum ? `/dev/bus/usb/${pad(u.busnum)}/${pad(u.devnum)}` : null,
+      ...(adb ? { adb } : {}),
     });
   }
 

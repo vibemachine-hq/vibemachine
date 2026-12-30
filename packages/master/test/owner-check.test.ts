@@ -15,6 +15,11 @@ import { memoryDb } from './db.js';
 
 /** Run evidence every owner check carries (task VM-1662). */
 const EV = { verified_in: 'docker', evidence: 'run log: Tests 3 passed', left_for_owner: 'real Pi' } as const;
+/** A check only a person can do (task VM-3124). */
+const person = (what: string) => ({
+  owner_steps: [{ do: what, look_for: 'it works', minutes: 2 }],
+  place: 'Test board',
+});
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -75,7 +80,8 @@ describe('owner checks (task VM-113)', () => {
       'POST',
       `/tasks/${t.key}/wait-owner`,
       {
-        steps: 'Run `scripts/gitea-it.sh` on the host; it must end with "1 passed".',
+        run_steps: ['Run `scripts/gitea-it.sh` on the host; it must end with "1 passed".'],
+        run_cannot: 'the run has no access to the host',
         verified: 'Unit tests pass; docker is not available in the run (`docker ps`: command not found).',
         verified_in: 'test_machine',
         evidence: 'artifact 01M9TESTARTIFACT (the IT log of the test machine)',
@@ -124,7 +130,7 @@ describe('owner checks (task VM-113)', () => {
       await call<Task>(
         'POST',
         `/tasks/${t.key}/wait-owner`,
-        { steps: 'Flash it and watch the LED', ...EV },
+        { ...person('Flash it and watch the LED'), ...EV },
         runToken('dev'),
       )
     ).body;
@@ -134,9 +140,9 @@ describe('owner checks (task VM-113)', () => {
     expect(back.handoff).toContain('Owner check failed: LED stays dark');
 
     const ready = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'not started' })).body;
-    const refused = await call('POST', `/tasks/${ready.key}/wait-owner`, { steps: 'x', ...EV });
+    const refused = await call('POST', `/tasks/${ready.key}/wait-owner`, { ...person('x'), ...EV });
     expect([refused.status, refused.body.error?.code]).toEqual([409, 'invalid_transition']);
-    expect((await call('POST', `/tasks/${t.key}/wait-owner`, { steps: '  ', ...EV })).status).toBe(400);
+    expect((await call('POST', `/tasks/${t.key}/wait-owner`, { ...person('  '), ...EV })).status).toBe(400);
   });
 });
 
@@ -162,7 +168,12 @@ describe('owner checks need run evidence (task VM-1662)', () => {
     const ok = await call<Task>(
       'POST',
       `/tasks/${t.key}/wait-owner`,
-      { steps: 'Plug in the Pi', verified_in: 'none', reason: 'needs the USB camera', left_for_owner: 'the camera' },
+      {
+        ...person('Plug in the Pi'),
+        verified_in: 'none',
+        reason: 'needs the USB camera',
+        left_for_owner: 'the camera',
+      },
       dev,
     );
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
@@ -176,7 +187,7 @@ describe('owner checks answered by controllers (task VM-460)', () => {
   it('a controller answers an owner check only with evidence; the owner may answer without', async () => {
     const t = await inReview('host check');
     const waiting = (
-      await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { steps: 'Run it', ...EV }, runToken('dev'))
+      await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { ...person('Run it'), ...EV }, runToken('dev'))
     ).body;
     const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
     const bare = await call('POST', `/inbox/${waiting.waiting_on}/answer`, { option: 'done' }, ctl);
@@ -197,14 +208,14 @@ describe('owner checks answered by controllers (task VM-460)', () => {
 
     // The owner's own answer needs no text (unchanged).
     const t2 = await inReview('second');
-    const w2 = (await call<Task>('POST', `/tasks/${t2.key}/wait-owner`, { steps: 'Look', ...EV }, runToken('dev')))
+    const w2 = (await call<Task>('POST', `/tasks/${t2.key}/wait-owner`, { ...person('Look'), ...EV }, runToken('dev')))
       .body;
     expect((await call('POST', `/inbox/${w2.waiting_on}/answer`, { option: 'done' })).status).toBe(200);
   });
 
   it('take: only in danger mode, only owner checks, owner scope', async () => {
     const t = await inReview('take me');
-    const w = (await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { steps: 'Run it', ...EV }, runToken('dev')))
+    const w = (await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { ...person('Run it'), ...EV }, runToken('dev')))
       .body;
     const off = await call('POST', `/inbox/${w.waiting_on}/take`);
     expect(off.status).toBe(409);

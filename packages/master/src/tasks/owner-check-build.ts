@@ -1,8 +1,8 @@
 /**
  * The build an owner check is about (task VM-276): when a running run sends a task to `wait-owner`, the master asks
  * the run's node to push the run branch now (push on demand, VM-154; one retry after the rate limit) and writes a
- * "How to get this build" section into the owner-check item — per repo the branch and commit, and commands that test
- * it in a throwaway worktree without touching the owner's checkout. A failed push or a branch without commits says so
+ * "How to get this build" section into the owner-check item — per repo the branch and commit. Git commands are a run's
+ * or the controller's work (VM-3124), and a card with only a person's steps gets no section. A failed push or a branch without commits says so
  * and the run is told to commit. When the run's branch is merged later, the section says "now in <base> at <sha>": repos
  * merge one by one, so it keeps one line per repo (VM-2462) and is read back from the item to change one of them.
  */
@@ -52,7 +52,6 @@ export interface Build {
 }
 
 const short = (sha: string | null) => (sha ? sha.slice(0, 12) : '?');
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
 const oneLine = (error: string) => error.replace(/\s+/g, ' ').trim().slice(0, 300);
 const pending = (r: BuildRepo) => !r.merged && !r.error && r.commits > 0 && !!r.sha;
 const basesOf = (repos: readonly BuildRepo[]) => [...new Set(repos.map((r) => r.base))].join('`, `') || 'main';
@@ -64,8 +63,8 @@ function repoLine(r: BuildRepo): string {
   return `- \`${r.repo}\`: branch \`${r.branch}\` at \`${short(r.sha)}\` (${r.commits} commit${r.commits === 1 ? '' : 's'})`;
 }
 
-/** The section: one line per repo with work (on its branch, not pushed, merged) and the commands for the branches. */
-export function buildBlock(taskKey: string, build: Build): string {
+/** The section: one line per repo with work: on its branch, not pushed or merged. No commands (VM-3124). */
+export function buildBlock(build: Build): string {
   const branches = build.repos.filter(pending);
   const merged = build.repos.filter((r) => r.merged);
   const failed = build.repos.filter((r) => !r.merged && r.error);
@@ -89,23 +88,7 @@ export function buildBlock(taskKey: string, build: Build): string {
     lines.push(`The run's work could not be pushed. ${UNTIL_PUSHED}`);
   }
   lines.push(...shown.map(repoLine));
-  if (failed.length && branches.length) lines.push('', 'What is not pushed is missing in the branches below.');
-  if (branches.length) {
-    lines.push(
-      '',
-      'Test it without touching your checkout — in your clone of each repo:',
-      '```sh',
-      ...branches.flatMap((r) => {
-        const dir = `/tmp/${slug(taskKey)}-${slug(r.repo)}`;
-        return [
-          `git fetch origin ${r.branch} && git worktree add --detach ${dir} FETCH_HEAD`,
-          `cd ${dir}   # install, then the steps above; afterwards:`,
-          `git worktree remove ${dir}`,
-        ];
-      }),
-      '```',
-    );
-  }
+  if (failed.length && branches.length) lines.push('', 'What is not pushed is missing in the branches above.');
   return lines.join('\n');
 }
 
@@ -194,7 +177,7 @@ export class OwnerCheckBuilds {
     try {
       const result = await this.pushOnce(run);
       const repos = result.repos.map((r) => this.buildRepo(run, r));
-      block = buildBlock(task.key, { repos, at: result.at.slice(0, 16).replace('T', ' ') });
+      block = buildBlock({ repos, at: result.at.slice(0, 16).replace('T', ' ') });
       const failed = repos.filter((r) => r.error);
       if (!repos.some(pending)) missing = nothing;
       else if (failed.length) {
@@ -204,7 +187,10 @@ export class OwnerCheckBuilds {
       block = failedBlock(err instanceof Error ? err.message : String(err));
       missing = nothing;
     }
-    const item = this.update(itemId, block);
+    // A person's steps start where the runs left the place: they need no build.
+    const current = this.opts.repos.inbox.get(itemId) ?? null;
+    const forPerson = !!current?.owner_check && !current.owner_check.cannot;
+    const item = forPerson ? current : this.update(itemId, block);
     if (missing && this.opts.steer) {
       await this.opts
         .steer(run, `[VibeMachine] ${missing}: commit your work and run \`vibem run push\` so the owner can test it.`)
@@ -250,8 +236,7 @@ export class OwnerCheckBuilds {
         merged: true,
       };
       const repos = known ? build.repos.with(at, merged) : [...build.repos, merged];
-      const key = this.opts.repos.tasks.get(item.task_ids[0] ?? '')?.key ?? item.id;
-      this.update(item.id, buildBlock(key, { ...build, repos }));
+      this.update(item.id, buildBlock({ ...build, repos }));
     }
   }
 

@@ -7,7 +7,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { FILES_DOWNLOAD_MAX_BYTES, type FilesRead } from '@vibem/shared';
-import { Columns2, Copy, Download, Minus, Plus, X } from 'lucide-react';
+import { Columns2, Copy, Download, Maximize2, Minus, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { CodeLine, langOf } from '../../transcript/highlight.js';
@@ -435,10 +435,13 @@ export function ImageCompare({
   main,
   other = null,
   controls = null,
+  onFullScreen,
 }: {
   main: ImagePaneSource;
   other?: ImagePaneSource | null;
   controls?: ReactNode;
+  /** Adds a Full screen button. */
+  onFullScreen?: () => void;
 }) {
   const [zoom, setZoom] = useState<Zoom>('fit');
   const pane = (p: ImagePaneSource) => (
@@ -494,6 +497,11 @@ export function ImageCompare({
         <Button onClick={() => setZoom(1)} disabled={zoom === 1}>
           100%
         </Button>
+        {onFullScreen ? (
+          <Button label="Full screen" onClick={onFullScreen}>
+            <Maximize2 size={14} aria-hidden="true" />
+          </Button>
+        ) : null}
         {controls ? (
           <>
             <span className="flex-1" />

@@ -2,6 +2,7 @@ import type { PipelineStep, Run, RunPipelineStep } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { stepContext } from '../../../test/pipeline-step-context.js';
 import type { AccountHeadroom } from '../../accounts/strategy.js';
+import { HttpError } from '../../errors.js';
 import { AgentTarget, agentInputs } from './agent.js';
 
 const step = (agent: Record<string, unknown>): PipelineStep =>
@@ -56,6 +57,32 @@ describe('agent target (VM-1190)', () => {
     const ctx = stepContext(step({}), { outputs: { build: { image: 'shop:2' } }, run: { vars: { URL: 'https://b' } } });
     expect(agentInputs(['build.image', 'URL'], ctx)).toEqual({ 'build.image': 'shop:2', URL: 'https://b' });
     expect(() => agentInputs(['build.tag'], ctx)).toThrow('input build.tag has no value');
+  });
+
+  it('waits while an outside service does not answer (VM-3123); a cancel ends the wait', async () => {
+    const f = fakeRuns();
+    const opts = (f.target as unknown as { opts: { preview: () => Promise<unknown> } }).opts;
+    const preview = opts.preview;
+    let refusals = 0;
+    const refuse = () => {
+      refusals++;
+      return Promise.reject(new HttpError(409, 'service_unavailable', 'Gitea home does not answer'));
+    };
+    opts.preview = () => (refusals < 3 ? refuse() : preview());
+    const ctx = stepContext(step({}));
+    const result = f.target.run(ctx);
+    await expect.poll(() => f.started.length).toBe(1);
+    expect(ctx.logged().match(/waiting: Gitea home does not answer/g)).toHaveLength(1);
+    ctx.abort('cancel');
+    await expect(result).rejects.toThrow('run run1 stopped');
+
+    opts.preview = refuse;
+    const ctx2 = stepContext(step({}));
+    const second = f.target.run(ctx2);
+    await expect.poll(() => refusals).toBeGreaterThan(4);
+    ctx2.abort('timeout');
+    await expect(second).rejects.toThrow('Gitea home does not answer (timeout)');
+    expect(f.started).toHaveLength(1);
   });
 
   it('a cancel stops the run and fails the step', async () => {

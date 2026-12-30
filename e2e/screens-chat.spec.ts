@@ -1198,6 +1198,78 @@ test(
     );
     await part(
       page,
+      'chat pictures: several of one message are a carousel; the viewer opens at the clicked one, zooms and steps (VM-3121)',
+      async () => {
+        const w = watch(page);
+        await page.goto(`${base()}/projects/shop/controller`);
+        await settle(page);
+        const session = await api<{ id: string }>(page, '/projects/shop/controller');
+        const attachments = await page.evaluate(() =>
+          (
+            [
+              ['menu.png', 640, 480],
+              ['home.png', 1280, 800],
+              ['phone.png', 390, 844],
+            ] as const
+          ).map(([name, width, height], i) => {
+            const c = document.createElement('canvas');
+            c.width = width;
+            c.height = height;
+            const g = c.getContext('2d')!;
+            g.fillStyle = `hsl(${i * 90} 50% 45%)`;
+            g.fillRect(0, 0, width, height);
+            return { name, mime: 'image/png', data: c.toDataURL('image/png').split(',')[1]! };
+          }),
+        );
+        const sent = await page.request.post(`${base()}/api/v1/runs/${session.id}/chat-files`, {
+          data: { title: 'Screens of the new menu', attachments },
+          headers: { origin: base() },
+        });
+        expect(sent.ok(), await sent.text()).toBe(true);
+        await page.reload();
+        await settle(page);
+        const carousel = page.getByRole('group', { name: '3 pictures' }).last();
+        await carousel.getByRole('button', { name: 'Next picture' }).click();
+        await expect(carousel.getByText('2 / 3')).toBeVisible();
+        await check(page, w, info, 'chat-pictures-carousel');
+        const opener = carousel.getByRole('button', { name: 'View home.png' });
+        await opener.click();
+        const viewer = page.getByRole('dialog', { name: 'Image home.png' });
+        await expect(viewer.getByTestId('picture-facts')).toContainText('1280 × 800');
+        const zoom = viewer.getByTestId('picture-zoom');
+        await viewer.getByRole('button', { name: '100%' }).click();
+        await expect(zoom).toHaveText('100%');
+        await viewer.getByRole('button', { name: 'Zoom in' }).click();
+        await expect(zoom).toHaveText('150%');
+        await check(page, w, info, 'chat-pictures-viewer');
+        await page.keyboard.press('ArrowRight');
+        const last = page.getByRole('dialog', { name: 'Image phone.png' });
+        await expect(last).toBeVisible();
+        const lastSrc = (await last.getByRole('img', { name: 'phone.png' }).getAttribute('src'))!;
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(opener).toBeFocused();
+        if (info.project.name !== 'phone') return;
+        // A picture that fails to load is swiped away like any other, also from its message (VM-3137).
+        const gone = (url: URL) => url.href === new URL(lastSrc, base()).href;
+        await page.route(gone, (r) => r.fulfill({ status: 404 }));
+        await page.reload();
+        await settle(page);
+        await carousel.getByRole('button', { name: 'View home.png' }).click();
+        await page.keyboard.press('ArrowRight');
+        const box = (await last.getByRole('alert').getByRole('link', { name: 'Download file' }).boundingBox())!;
+        const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+        for (const dx of [40, 80, 120])
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x - dx, y: at.y }] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await expect(page.getByRole('dialog', { name: 'Image menu.png' })).toBeVisible();
+        await page.unroute(gone);
+      },
+    );
+    await part(
+      page,
       'chat attachments: annotate a pasted screenshot (rectangle, arrow, text, blur) and send it; the blur is burned in (VM-1004)',
       async () => {
         // paste is a desktop gesture; the editor itself is the same on phones

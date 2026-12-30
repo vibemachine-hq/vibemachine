@@ -140,7 +140,7 @@ export const RESTORED: Record<HistoryEntity, readonly string[]> = {
   // Never the name: a rename moves the project's automations and schedules along (VM-103), a revert would not.
   // Never the name nor approval/runs_may_run: those move only through PATCH and its owner-only rules
   // (§17.45.6), so a revert cannot switch an approval off.
-  pipeline: ['description', 'enabled', 'triggers', 'rules', 'vars', 'secrets', 'steps', 'rollback_steps'],
+  pipeline: ['description', 'enabled', 'triggers', 'rules', 'vars', 'secrets', 'builds', 'steps', 'rollback_steps'],
 };
 const BOOKKEEPING = new Set(['version', 'updated_at']);
 /** What the system writes next to a task's status; an undo preview does not name them as left as they are (VM-2826). */
@@ -151,6 +151,7 @@ const TASK_STATE_FIELDS = new Set([
   'cycle_seq',
   'merged',
   'pre_gate',
+  'owner_check',
   'run_wait',
   'trust_approved_by',
 ]);

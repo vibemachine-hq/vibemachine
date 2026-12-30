@@ -168,6 +168,32 @@ describe('project-only servers and the project run image (VM-3083)', () => {
     expect(t.item()).toBeUndefined();
   });
 
+  it('tells the node when the latest work run, on any node, used an image of the project (VM-3107)', async () => {
+    const t = withRadare();
+    const ran = (mode: 'dev' | 'controller', image: string | null) =>
+      db.repos.runs.create({
+        project_id: t.project.id,
+        mode,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        stamps: { image },
+      });
+    const own = async () => {
+      await t.check();
+      return t.sent.at(-1)!.project!.own_image;
+    };
+    expect(await own()).toBeUndefined();
+    ran('dev', 'vibem-project-demo:0123456789abcdef');
+    // Neither a controller on the plain image nor a run that has not started yet changes it.
+    ran('controller', 'vibemachine-run:latest');
+    ran('dev', null);
+    expect(await own()).toBe(true);
+    // The Dockerfile went away: the plain image is the project's.
+    ran('dev', 'vibemachine-run:latest');
+    expect(await own()).toBeUndefined();
+  });
+
   it('a failure of a global server or an installed one stays a failure', async () => {
     const t = withRadare();
     t.failing.add('context7').add('pinned');

@@ -22,6 +22,9 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  BuildFacts,
+  BuildTargetKind,
+  BuildTestState,
   RunProfile,
   TaskMerge,
   TaskRunWait,
@@ -43,7 +46,9 @@ import type {
   ConfirmationState,
   AutomationAction,
   PausePointTrigger,
+  PipelineBuildInput,
   PipelineRules,
+  PipelineRunBuild,
   PipelineRunStatus,
   PipelineRunStep,
   PipelineRunTrigger,
@@ -70,8 +75,13 @@ import type {
   ArtifactKind,
   McpInstall,
   AccountState,
+  InboxOwnerCheck,
+  TaskOwnerCheck,
   DeviceKind,
   DeviceMatch,
+  DeviceOwnerUse,
+  TestDeviceConnection,
+  TestDeviceFacts,
   DeviceProtect,
   InboxAnswer,
   InboxMessage,
@@ -189,6 +199,8 @@ export const repos = sqliteTable(
     name: text('name').notNull(),
     role: text('role').$type<RepoRole>().notNull(),
     remote: text('remote').notNull().default(''),
+    /** Name of the git provider hosting this repo when it is not the project's (VM-3117); null = the project's. */
+    host: text('host'),
     path: text('path').notNull(),
     default_branch: text('default_branch').notNull(),
     readonly: bool('readonly').notNull().default(false),
@@ -391,6 +403,8 @@ export const tasks = sqliteTable(
     verification: text('verification'),
     /** A test run for document-only work (VM-2736): false = none, true = always; null = by the task's type. */
     test_verification: bool('test_verification'),
+    /** The split owner check a test run works on first (task VM-3124); null = none. */
+    owner_check: json<TaskOwnerCheck>('owner_check'),
     /** The work cycle the task belongs to (task VM-1607): `cycles.seq` of its project; null = in none. */
     cycle_seq: integer('cycle_seq'),
     /** Repo-relative globs the task will change (VM-1643, its footprint for automatic parallelism); [] = not given. */
@@ -686,6 +700,28 @@ export const devices = sqliteTable(
   (t) => [index('devices_node_idx').on(t.node_id)],
 );
 
+/** Test devices (SPEC §4.8, task VM-3120): whatever connects them, held by one run at a time. */
+export const testDevices = sqliteTable('test_devices', {
+  id: text('id').primaryKey(),
+  version: ver(),
+  name: text('name').notNull(),
+  connection: json<TestDeviceConnection>('connection').notNull(),
+  /** Vault secret name, never a value. */
+  credential: text('credential'),
+  labels: json<string[]>('labels').notNull().default([]),
+  notes: text('notes').notNull().default(''),
+  allowed_projects: json<string[]>('allowed_projects').notNull().default([]),
+  all_projects: bool('all_projects').notNull().default(false),
+  facts: json<TestDeviceFacts>('facts'),
+  facts_at: text('facts_at'),
+  /** null = not checked yet. */
+  online: bool('online'),
+  last_seen_at: text('last_seen_at'),
+  lock_run_id: text('lock_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  /** "In use by me" of the owner. */
+  owner_use: json<DeviceOwnerUse>('owner_use'),
+});
+
 /** SPEC §4.5. `project_id` null = global item. */
 export const inboxItems = sqliteTable(
   'inbox_items',
@@ -745,6 +781,8 @@ export const inboxItems = sqliteTable(
     handled_by: text('handled_by'),
     /** When `handled_by` was set (the hand-back deadline counts from it). */
     handled_at: text('handled_at'),
+    /** Split owner checks (task VM-3124): place, session, minutes, why a run could not do it; null = other items. */
+    owner_check: json<InboxOwnerCheck>('owner_check'),
     /** The item has an owner-only value in `inbox_secrets` (task VM-437). */
     has_owner_value: bool('has_owner_value').notNull().default(false),
     status: text('status').$type<InboxStatus>().notNull().default('open'),
@@ -1341,8 +1379,16 @@ export const confirmations = sqliteTable(
     finished_at: text('finished_at'),
     /** The caller saw the outcome (its waiting CLI call, or context with the next owner message). */
     delivered_at: text('delivered_at'),
+    /** The session that made the call (task VM-3111): its chat shows the card and it is told the outcome. */
+    run_id: text('run_id'),
+    /** The owner had the session asked for an expired call again (once per card). */
+    asked_again_at: text('asked_again_at'),
   },
-  (t) => [index('confirmations_actor_idx').on(t.actor, t.fingerprint), index('confirmations_job_idx').on(t.job_id)],
+  (t) => [
+    index('confirmations_actor_idx').on(t.actor, t.fingerprint),
+    index('confirmations_job_idx').on(t.job_id),
+    index('confirmations_run_idx').on(t.run_id),
+  ],
 );
 
 /**
@@ -1566,6 +1612,77 @@ export const runbooks = sqliteTable(
   (t) => [uniqueIndex('runbooks_project_name_idx').on(t.project_id, t.name)],
 );
 
+/**
+ * Project files (SPEC §17.46, task VM-3075): the entries every run of the project sees at `/vibem/files`. Content lies
+ * in `<data>/project_files/<project>/blobs` by its sha256; parent folders need no row of their own.
+ */
+export const projectFiles = sqliteTable(
+  'project_files',
+  {
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    type: text('type').$type<'file' | 'dir' | 'symlink'>().notNull(),
+    size: integer('size').notNull().default(0),
+    sha256: text('sha256'),
+    executable: integer('executable', { mode: 'boolean' }).notNull().default(false),
+    target: text('target'),
+    /** Names the file it came from (`source` of the upload), so a browser that adds it again sends nothing. */
+    source: text('source'),
+    added_at: text('added_at').notNull(),
+    added_by: text('added_by').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.project_id, t.path] }),
+    index('project_files_content_idx').on(t.project_id, t.sha256),
+  ],
+);
+
+/** Announced files whose content is not complete yet; the bytes lie in `<data>/project_files/<project>/uploads/<id>`. */
+export const projectFileUploads = sqliteTable(
+  'project_file_uploads',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    size: integer('size').notNull(),
+    /** What the client says the content is (checked); null = not known to it. */
+    sha256: text('sha256'),
+    /** null = told from the content. */
+    executable: integer('executable', { mode: 'boolean' }),
+    source: text('source'),
+    /** Bytes at the end of the last piece (the file on disk is the truth). */
+    received: integer('received').notNull().default(0),
+    created_by: text('created_by').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('project_file_uploads_path_idx').on(t.project_id, t.path)],
+);
+
+/** The nodes' copies of a project's files, as they reported them. */
+export const projectFileCopies = sqliteTable(
+  'project_file_copies',
+  {
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    node_id: text('node_id')
+      .notNull()
+      .references(() => nodes.id, { onDelete: 'cascade' }),
+    state: text('state').$type<'fetching' | 'ready' | 'partial' | 'failed'>().notNull(),
+    rev: text('rev'),
+    bytes: integer('bytes').notNull().default(0),
+    bytes_done: integer('bytes_done').notNull().default(0),
+    bytes_total: integer('bytes_total').notNull().default(0),
+    error: text('error'),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.project_id, t.node_id] }), index('project_file_copies_node_idx').on(t.node_id)],
+);
+
 /** SPEC §17.11 automation rules (task 159): `when` events `if` conditions `then` one action; null project = global. */
 export const automations = sqliteTable(
   'automations',
@@ -1621,6 +1738,8 @@ export const pipelines = sqliteTable(
     rules: json<PipelineRules>('rules').notNull(),
     vars: json<Record<string, string>>('vars').notNull(),
     secrets: json<{ env: string; secret: string }[]>('secrets').notNull(),
+    /** Recommended builds the runs take as input (VM-3142). */
+    builds: json<PipelineBuildInput[]>('builds').notNull().default([]),
     steps: json<PipelineStep[]>('steps').notNull(),
     rollback_steps: json<PipelineStep[]>('rollback_steps').notNull(),
     approval: bool('approval').notNull().default(false),
@@ -1650,6 +1769,8 @@ export const pipelineRuns = sqliteTable(
     vars: json<Record<string, string>>('vars').notNull(),
     /** Commits by repo the node steps check out (VM-2476); null in runs from before it. */
     commits: json<Record<string, string>>('commits'),
+    /** The input builds, fixed when the run was created (VM-3142); null in runs from before it. */
+    builds: json<PipelineRunBuild[]>('builds'),
     status: text('status').$type<PipelineRunStatus>().notNull(),
     steps: json<PipelineRunStep[]>('steps').notNull(),
     rerun_of: text('rerun_of'),
@@ -1885,6 +2006,67 @@ export const artifacts = sqliteTable(
     index('artifacts_run_idx').on(t.run_id),
     index('artifacts_expires_idx').on(t.expires_at),
   ],
+);
+
+/** Builds of a project's packages (SPEC §17.47, task VM-3139): a file artifact or a registry image. */
+export const builds = sqliteTable(
+  'builds',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    package: text('package').notNull(),
+    /** Counts up per project and package. */
+    number: integer('number').notNull(),
+    build_version: text('build_version'),
+    repo: text('repo'),
+    /** As the recorder said it, not checked against the repo. */
+    commit: text('commit'),
+    run_id: text('run_id'),
+    /** The pipeline run that recorded it (VM-3142). */
+    pipeline_run_id: text('pipeline_run_id'),
+    artifact_id: text('artifact_id').references(() => artifacts.id, { onDelete: 'set null' }),
+    /** Stays when the artifact is removed. */
+    file: json<{ name: string; size: number; sha256: string }>('file'),
+    image: json<{ ref: string; digest: string | null }>('image'),
+    /** What the file says about itself (VM-3141). */
+    facts: json<BuildFacts>('facts'),
+    task_ids: json<string[]>('task_ids').notNull(),
+    tests: text('tests').$type<BuildTestState>().notNull().default('unknown'),
+    channel: text('channel').notNull(),
+    recommended: bool('recommended').notNull().default(false),
+    notes: text('notes').notNull().default(''),
+    created_at: text('created_at').notNull(),
+    created_by: text('created_by').notNull(),
+  },
+  (t) => [
+    uniqueIndex('builds_number_ux').on(t.project_id, t.package, t.number),
+    uniqueIndex('builds_recommended_ux')
+      .on(t.project_id, t.package, t.channel)
+      .where(sql`recommended = 1`),
+    index('builds_artifact_idx').on(t.artifact_id),
+  ],
+);
+
+/** Where builds were installed; the newest row of a target says what it holds now. */
+export const buildInstalls = sqliteTable(
+  'build_installs',
+  {
+    id: text('id').primaryKey(),
+    build_id: text('build_id')
+      .notNull()
+      .references(() => builds.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<BuildTargetKind>().notNull(),
+    target: text('target').notNull(),
+    note: text('note').notNull().default(''),
+    at: text('at').notNull(),
+    by: text('by').notNull(),
+    /** The pipeline run that recorded it (VM-3142). */
+    pipeline_run_id: text('pipeline_run_id'),
+  },
+  (t) => [index('build_installs_build_idx').on(t.build_id)],
 );
 
 /** Latest MCP check per server and node (task 137, SPEC §13 "Check"). */

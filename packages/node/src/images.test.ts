@@ -162,6 +162,17 @@ describe("the image of a project's last run (VM-3083)", () => {
     expect(await images.current(project)).toBeNull();
   });
 
+  it('a session on the base says nothing about a project known to have its own image (VM-3107)', async () => {
+    await ensure();
+    expect(await images.current(project)).toBeNull();
+    expect(await images.current({ ...project, own_image: true })).toBeUndefined();
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\nRUN true\n');
+    await ensure();
+    await rm(join(ws, '.vibemachine'), { recursive: true });
+    await ensure();
+    expect(await images.current({ ...project, own_image: true })).toBe('vibem-project-sync-music:latest');
+  });
+
   it('a cache hit moves :latest back to the image the run uses', async () => {
     const tagged: string[] = [];
     Object.assign(docker, {

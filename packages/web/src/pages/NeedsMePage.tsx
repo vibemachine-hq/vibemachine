@@ -7,13 +7,14 @@
  * and the chats stay; each card opens its item there.
  */
 import { needsMeKindLabel, type ChatRequest, type InboxItem, type NeedsMeItem } from '@vibem/shared';
-import { hideMarkers } from '@vibem/shared/light';
+import { aboutMinutes, hideMarkers } from '@vibem/shared/light';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, SlidersHorizontal, Sparkles } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ChatRequestCard } from '../transcript/ChatRequestCard.js';
+import { InboxConfirmationBatch } from '../transcript/ConfirmationBatch.js';
 import { RequestFrameless } from '../transcript/chatRequestParts.js';
 import { Markdown } from '../transcript/markdown.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
@@ -32,6 +33,7 @@ import { CardFrame, ItemCard, Pills } from './inbox/ItemCard.js';
 import {
   acceptPlan,
   blockHref,
+  checkSessions,
   filterProjects,
   GLOBAL_PROJECT,
   groupCounts,
@@ -40,8 +42,11 @@ import {
   itemHref,
   NEEDS_ME_GROUP_LABELS,
   NEEDS_ME_GROUPS,
+  isBatched,
   needsMeKey,
+  needsMeRows,
   parseGroup,
+  type NeedsMeRow,
 } from './needs-me/model.js';
 import { useNeedsMe } from './needs-me/query.js';
 import { latestError } from '../lib/latestError.js';
@@ -61,6 +66,7 @@ export function NeedsMePage() {
   const projectName = projects.find((p) => p.slug === project)?.name ?? null;
   const ofProject = all.filter((i) => inProject(i, project));
   const shown = ofProject.filter((i) => inGroup(i, group));
+  const batches = new Map(needsMeRows(shown).map((row) => [row[0], row]));
   const counts = groupCounts(ofProject);
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
@@ -265,13 +271,58 @@ export function NeedsMePage() {
       ) : null}
 
       <ul className="flex min-w-0 flex-col gap-2" aria-label="Owner actions">
-        {shown.map((item) => (
-          <li key={`${item.source}:${item.id}`}>
-            <NeedsMeCard item={item} acceptAll={plan.ids.length > 0} onDone={refresh} />
-          </li>
-        ))}
+        {checkSessions([...batches.keys()]).map((row) => {
+          const card = (item: NeedsMeItem) => (
+            <li key={`${item.source}:${item.id}`} className="min-w-0">
+              {item.inbox && isBatched(item) ? (
+                <InboxConfirmationBatch
+                  group={item.inbox.group_key!}
+                  items={batches.get(item)!.flatMap((i) => i.inbox ?? [])}
+                  head={
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{`${item.project?.name ?? 'Global'} · `}</span>
+                  }
+                  corner={<OpenLink item={item} />}
+                  onAnswered={refresh}
+                />
+              ) : (
+                <NeedsMeCard item={item} acceptAll={plan.ids.length > 0} onDone={refresh} />
+              )}
+            </li>
+          );
+          return row.kind === 'item' ? (
+            card(row.item)
+          ) : (
+            <li key={row.key} className="min-w-0">
+              <CheckSession row={row}>{row.items.map(card)}</CheckSession>
+            </li>
+          );
+        })}
       </ul>
     </div>
+  );
+}
+
+/** The open owner checks of one device, site or place, to do in one go (task VM-3124); each card is answered by itself. */
+function CheckSession({ row, children }: { row: Extract<NeedsMeRow, { kind: 'session' }>; children: ReactNode }) {
+  const titleId = useId();
+  return (
+    <section
+      aria-labelledby={titleId}
+      data-testid="check-session"
+      className="min-w-0 rounded-lg border border-bd bg-s2 p-2 max-md:rounded-xl"
+    >
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 px-1 pt-0.5 pb-2">
+        <h2 id={titleId} className="min-w-0 text-[13px] font-semibold [overflow-wrap:anywhere] max-md:text-[14px]">
+          {row.place}
+        </h2>
+        <span className="text-[12px] text-tx2">
+          {plural(row.items.length, 'check')} in one session{row.minutes ? ` · ${aboutMinutes(row.minutes)}` : ''}
+        </span>
+      </div>
+      <ul className="flex min-w-0 flex-col gap-2" aria-label={`Checks: ${row.place}`}>
+        {children}
+      </ul>
+    </section>
   );
 }
 
@@ -481,7 +532,7 @@ function InboxItemCard({
         <>
           {details && context ? (
             <div id={detailsId} className="px-3 pb-2.5">
-              <Markdown text={context} className="text-[13px]" />
+              <Markdown text={context} breaks={inbox.type === 'owner_task'} className="text-[13px]" />
             </div>
           ) : null}
           {error ? <ErrorLine className="px-3 pb-2.5 text-[12px]">{errorMessage(error)}</ErrorLine> : null}

@@ -3,7 +3,8 @@
  * item with it — the coloured left edge, the pills, the title and the answer controls. What differs is passed in: the
  * Inbox makes the head a button that expands the card, Needs me adds what the item blocks and a link to the Inbox.
  */
-import type { InboxItem, InboxType, Urgency } from '@vibem/shared';
+import { recordedWithoutCard, type InboxItem, type InboxType, type Urgency } from '@vibem/shared';
+import { aboutMinutes } from '@vibem/shared/light';
 import { BellOff, CalendarRange, Check, CircleArrowUp, HeartPulse, Newspaper } from 'lucide-react';
 import type { ComponentProps, HTMLAttributes, ReactNode } from 'react';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../../ui/EntityLink.js';
@@ -165,6 +166,13 @@ export function Pills({
           <BellOff size={12} aria-hidden="true" />
           {`muted until ${untilText(outcome.until)}`}
         </Pill>
+      ) : recordedWithoutCard(item) ? (
+        <Pill
+          tone="gray"
+          title="Never an inbox card: a wrong guess is easy to change, so it was only listed in the digest"
+        >
+          recorded
+        </Pill>
       ) : item.status !== 'open' ? (
         <Pill tone="tx2">{item.status}</Pill>
       ) : null}
@@ -213,6 +221,22 @@ export function Pills({
         </time>
       </span>
     </div>
+  );
+}
+
+/** An owner check in short (task VM-3124): where, how long, and why a run could not do it. */
+function CheckLine({ check }: { check: NonNullable<InboxItem['owner_check']> }) {
+  const where = [check.place, check.minutes ? aboutMinutes(check.minutes) : null].filter(Boolean).join(' · ');
+  if (!where && !check.cannot) return null;
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5 text-[12px] text-tx2 [overflow-wrap:anywhere]">
+      {where ? <span data-testid="check-where">{where}</span> : null}
+      {check.cannot ? (
+        <span className="line-clamp-3">
+          <span className="text-tx3">A run could not do it:</span> {check.cannot}
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -279,12 +303,14 @@ export function ItemCard({
         >
           {pills}
           <span className={title}>{itemTitle(item)}</span>
+          {item.owner_check ? <CheckLine check={item.owner_check} /> : null}
           {children}
         </RowButton>
       ) : (
         <div className={`${head} ${cornerRoom}`}>
           {pills}
           <h3 className={title}>{itemTitle(item)}</h3>
+          {item.owner_check ? <CheckLine check={item.owner_check} /> : null}
           {children}
         </div>
       )}

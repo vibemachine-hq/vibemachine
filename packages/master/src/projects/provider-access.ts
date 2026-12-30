@@ -14,7 +14,7 @@ import { providerHosts } from './service.js';
 
 export interface ProviderAccessRepairOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'projects' | 'repos' | 'inbox'> };
-  gitFor: (projectId: string) => Pick<GitProvider, 'capabilities' | 'getRepo'>;
+  gitFor: (repo: Repo) => Pick<GitProvider, 'capabilities' | 'getRepo'>;
   events?: EventBus;
   log?: (msg: string) => void;
   now?: () => number;
@@ -34,11 +34,11 @@ export async function repairProviderAccess(opts: ProviderAccessRepairOptions): P
   const { repos: r } = opts.db;
   const out: ProviderAccessRepair = { cleared: [], unknown: [] };
   for (const project of r.projects.list().filter((p) => p.status !== 'archived')) {
-    const git = opts.gitFor(project.id);
-    // A provider without repos cannot say what it hosts (and hands out nothing).
-    if (!git.capabilities.repos) continue;
     const cleared: Repo[] = [];
     for (const repo of r.repos.list(project.id).filter((x) => x.provider_access && x.remote)) {
+      const git = opts.gitFor(repo);
+      // A provider without repos cannot say what it hosts (and hands out nothing).
+      if (!git.capabilities.repos) continue;
       let hosted: boolean;
       try {
         hosted = await providerHosts(git, repo.remote);

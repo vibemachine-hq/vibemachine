@@ -3201,7 +3201,6 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   projects whose **own** role names it (the global default falls back per project). `vibem integration use` adds to list
   roles (from the role's current value there) and sets single roles; `--remove` takes a name out.
 
-
 - **2026-12-06 — SSH remotes through the git proxy: a per-request SSH bridge on the master (task VM-960, from VM-954
   option a).** Runs clone fresh through the master's proxy (VM-805), which only spoke http(s) upstream, so sessions
   with SSH remotes stayed on the node's mirror path and nodes held the deploy key. The proxy now keeps its smart HTTP
@@ -5965,7 +5964,6 @@ node streams them from the artifact store over node protocol 49 into the workspa
 artifact store's largest object), `total_max_mb` ≤ 1024, `image_max_mb` ≤ 24 (images still travel inline as provider
 image input). A protocol-48 node is refused a large message attachment (409) and gets no large task files.
 
-
 ### 2026-12-17 — Parallel chats with the global controller (VM-2116, VM-2120)
 
 Owner decision 2026-12-17: up to 5 chats with the global controller at once, each its own provider session; memory,
@@ -6090,7 +6088,6 @@ longer dies with the node's pipes; a re-adopting node reads on from saved byte o
 reader no longer holds the command (VM-1972): output waits on disk instead of in memory, and the files go with the
 unit. The relay needs the pipe on the same kernel, so it is on for Docker on Linux only (`VIBEM_STDIN_RELAY=0` turns
 it off) and never in a shared session container. Browser sessions still live in the node process and are drained.
-
 
 ### 2026-12-21 — A push the remote refuses fails the run and holds the project like a setup failure (VM-2182)
 
@@ -7523,3 +7520,170 @@ triggers, so triggers on `transcript_index`, written after the rows in the same 
 after a failed update would index rows the map does not know, and removing such a transcript would leave its text in the
 search. The transcript index is mapped in place, not filled anew: it is the largest search table and FTS5 keeps its
 rowids through a VACUUM. With 180,000 entries of 3000 runs, removing one run's transcript went from about 110 to 10 ms.
+
+### 2026-12-29 — A session's confirmation is a card in its chat, and its outcome wakes the session (owner request, VM-3111)
+
+A root command the global controller asked for expired unseen: the 409 made an inbox item, and the bar at the top of the
+chat was scrolled away. The owner wants the request where they talk about it. It is not a chat request of a new kind:
+a second record would need its own state, and two places to answer could disagree. The card is a view of the inbox item
+(`GET /runs/:id/confirmations`) and Approve is the Inbox's own answer route, so rights, request hash and the single
+execution stay as they are. `execNode` stays refused as an `owner_action`.
+
+This replaces "approval never wakes or messages the session" (2026-12-07, VM-1035): an outcome no waiting CLI call took
+goes to the session as a message. An expiry is sent too, with the instruction not to ask again by itself, or a session
+nobody watches would ask, expire and be woken in a circle; **Ask again** is the owner's.
+
+A request in a chat waits 120 minutes instead of 30 (agent decision): long enough for a meeting or a meal, short enough
+that a root command is not approved against a machine that changed since. The setting `inbox.confirmation_minutes` is
+owner-only, also for the global controller. Requests of other callers keep 30 minutes. Outcomes from before the update
+are not told again: the migration links only open requests to their session.
+
+### 2026-12-30 — The project's work runs say whether it has an image of its own (agent decision, VM-3107)
+
+A node decided from its own last session whether a project runs on the plain image. A chat or controller on a checkout
+without the Dockerfile was enough, and the check of a server from the project's image then failed there and reached the
+inbox. The master knows the image of the latest work run on any node and now sends that with the check. A project
+without an image of its own is still judged on the plain one, so its broken servers are reported. The node could not
+decide this alone: it does not see the other nodes' runs.
+
+- 2026-12-30 (task VM-3075, agent decisions): **project files are copied before the run starts, not fetched on
+  demand.** On demand needs a FUSE mount on every node and makes a run fail in the middle when the master is away; a
+  cached copy costs one transfer per node. Nodes fetch over HTTP with their node token, not in channel messages: `Range`
+  gives resume, and base64 pieces of several GB would delay heartbeats. Runs only read by default; publishing is a
+  permission the owner may give a run type. An external store (S3, NAS) can come later behind the same API.
+- 2026-12-30 (task VM-3123, agent decisions): **the master probes git servers; registries and package sources are judged
+  only when a run runs into one.** Clones and pushes go through the master, so its view of a git server is the runs'
+  view. A registry is often not needed (the image is on the node) and a master may have no internet, so probing it up
+  front would hold projects for nothing. A run caught by an outage ends `stopped` rather than waiting `queued`: its task
+  is free, and `stopped` already costs no attempt, stall or setup hold. The owner can start anyway with `force`.
+
+### 2026-12-30 — A card for an agent decision needs a kind of risk; the digest lists them all (agent decision, VM-3122)
+
+101 assumption "cards" of one week, all expired, were not cards: a decision without a card is stored as `expired` with
+OK by `auto`, the state of a card nobody answered. Lists now call it `recorded`. The stored state stays, because Change
+and the Archive work on it. `--risky` took any choice, so it now names what is at stake (data loss, publishing, money,
+security, the owner's devices) and the CLI refuses anything else. The API still takes a bare `risky: true` from older
+run images: one card too many is better than a lost security guess. The digest cut each project at 8 decisions while a
+busy day had 51; it now lists up to 100 in one last section, each with a Change link.
+
+## 2026-12-30 — Test devices on the network are held by one run (VM-3120)
+
+### 2026-12-30 — One registry of test devices, whatever connects them (VM-3120)
+
+Owner request: one registry for every kind of test device, with one reservation. Agent decisions:
+
+- A device is asked for by name in `requirements.devices`, like a node device's label, so names and labels may not
+  overlap. The hold starts when the run is created, not at its dispatch, so two starts at once cannot both count on the
+  device. The owner's "in use" mark does not take a device from the run that holds it. A device that does not answer is
+  given to no run.
+- An attached device (USB, serial) refers to the device its node discovered and gives it its name as label. The node
+  keeps doing what it did (discovery, passing it into the container); reservation is the registry's. Node devices that
+  nobody registers work as before.
+- A run cannot take an attached device after its start or give it back early: it is part of the run's container.
+- Each Android device has an ADB key of its own, made when it is added. A device has to accept a key once; a key per run
+  would ask on its screen every time, and one key for all would let a run into devices it does not hold.
+- The run that takes a device reads its facts, with one script for every connection. The master needs no way in for
+  that, and it also works for devices only a node reaches. The master itself uses adb only to pair a device.
+
+### 2026-12-30 — Nodes propose test devices, by USB and mDNS only (agent decision, VM-3128)
+
+- No port scans: a network belongs to more people than the owner of the node, and what wants to be found announces
+  itself. The queries are one-shot from an ordinary port, so the host's own mDNS daemon is not disturbed.
+- Findings are not stored and cannot be dismissed: they come with every heartbeat and vanish with the device. Machines
+  with SSH, of which a network may have many, are folded instead.
+- Only the port of a known Android device follows an announcement, never its address: anybody can announce anything,
+  and ADB does not prove to the client which device it reached.
+- Nodes in a container do not see the LAN's multicast. Host networking for them would cost more isolation than the
+  convenience is worth; the owner types the address there.
+
+### 2026-12-30 — A repo may live on another git host than its project (agent decision, VM-3117)
+
+`repos.host` names the git integration, for every provider, also Forgejo and Bitbucket, which cannot host a whole
+project yet. A repo asked for by host, name or visibility gets exactly that name or a 409: the hashed second name is
+only for names VibeMachine chose. A controller's public repo waits for the owner; the owner's `allow_approvals` preset
+counts as that approval. New projects refuse the three fields, or a template could publish without a question. A host
+that is gone hosts nothing: the project's credential never goes to another host. Hosts that mint tokens give runs one
+for these repos only, held by the node; the built-in server's own credential would open every project.
+
+GitHub does not list a fine-grained token's permissions, so the test sends requests without their required fields:
+403 = permission missing, 422 = present, nothing created. Checked against the docs and scripted answers, not yet live.
+
+Two accounts of one provider may hold repos of the same name: a webhook delivery goes to the repo whose full path it
+names. An import takes an archived host only from an integration open to every project; it never widens one.
+
+- **2026-12-30 — Owner checks are split into a run's part and a person's part (task VM-3124, owner request).** The run
+  that files the check names both parts (`run_steps`, `owner_steps`); free text from runs is refused, because a word
+  list cannot tell who can do a step. The run's part goes first and stays on the task in review, so the existing test
+  run, device reservation and reject paths carry it, and a failure there never reaches the owner. Git commands and
+  builds are refused in the owner's part, and the card's build section lost its git commands (it had them since
+  VM-276). A session is a registered test device across projects, else a place name within one project: the same words
+  in two projects may mean two places. `inbox.owner_checks: owner|off` keeps every step with the owner.
+
+### 2026-12-30 — A run merge waits for a git server that does not answer (agent decision, VM-3135)
+
+The run-end merge uses the mark and the queue of a merge that waits for its node (VM-2265), but without a time limit: the
+outage has a card and holds the project's runs already, so there is nothing to fail early for. The whole merge of the run
+waits, also for its repos on servers that answer: the pre-merge gate judges all paths of a run together, and a secret scan
+that cannot fetch would raise a card about the outage. After the wait the holds are judged again. The server is asked
+directly instead of guessing from the error text; the text only decides whether a short cut is tried once more. A merge on
+review does not wait, since the agent would sit idle: the run-end merge takes the work.
+
+### 2026-12-30 — Confirmations of one kind share a card, not an approval (owner request, VM-3125)
+
+Four MCP servers added in a row were four cards. They are now one, but only in how they are shown: every call keeps its
+item, hash, expiry, answer and result, and the card answers the ticked items one after another. A batch approval of its
+own was rejected: it would need a rule for calls that join while the owner reads. Now such a call starts unticked.
+Agent decisions: 10 minutes from the newest open call (a waiting CLI call takes up to 2 minutes, so four in a row
+are already several minutes apart), at most 20 calls, the same session, operation and project. Calls that act on a
+machine never join a card, so a root command is always approved by itself.
+
+### 2026-12-30 — The gallery reads the artifacts (agent decision, VM-3126)
+
+Files of tasks, runs and chats are artifacts already, so the gallery is a filtered, paged view of them, not a store of
+its own: rights, retention and deletion stay one thing. Thumbnails are the files themselves, loaded when they come near
+the window; the master makes no small copies (no image library). Every project gets a Gallery tab in both interface
+modes; the page of all projects is an expert entry, as simple mode's sidebar is the owner's list. Workshops have the
+tab behind More.
+
+### 2026-12-30 — Builds have a project tab (agent decision, VM-3140)
+
+A ninth tab beside the Gallery instead of a section of Runs: a build outlives its run, and the question is which version
+to use, not which run made it. Simple mode shows the tab once the project has a build, as most projects make none. The
+page has no filters besides the channel: packages are few, and old builds fold behind Show all.
+
+### 2026-12-30 — Builds are records of their own (owner request VM-3127, VM-3139)
+
+Agent decisions: a build is a row that points to an artifact or an image, not a flag on an artifact, because an image has
+no artifact and the record must outlive the file. "Superseded" and "current on a target" are computed, so they cannot
+disagree with the mark or the installation history. Builds use the rights of artifacts instead of a group of their own:
+whoever may store a file for the project may say what it is. Commit and repo are recorded as given; checking them would
+need a clone for every record.
+
+### 2026-12-30 — Facts of builds are parsed in the master, without tools (VM-3141)
+
+Agent decisions: small parsers of our own instead of `aapt`, `apksigner` or `dpkg-deb`, which the master image does not
+have and which would run on untrusted files. The tar reader of the folder import moved to `src/archive/tar.ts` and
+serves both. One new dependency, `xz-decompress` (MIT, WebAssembly, no dependencies of its own): Debian packs its
+control files with xz, which Node cannot unpack. Signatures are not checked: that would vouch for a file, and nothing
+here decides on it.
+
+### 2026-12-30 — A push that came late is merged as at the run's end (agent decision, VM-3143)
+
+A run that ended with work is finished whether or not its git server was up at that minute, so once the node has pushed
+the run branch the ordinary run-end merge takes it, with the same scan and holds. This replaces the merge task of
+VM-2283 for that case. It does not ask whether an outage was recorded: a cut too short for one leaves the same finished
+branch. Merge tasks stay for work somebody has to look at: lost runs, WIP commits, rewritten branches.
+
+### 2026-12-30 — Builds as pipeline input and record (VM-3142)
+
+Agent decisions: the input build is fixed when the run is created, not when its first step starts, so the owner approves
+the build that is then deployed. A record that fails does not fail its step, because `on_failure: rollback` would undo a
+working deploy for it. The file is mounted outside the checkout, so it changes no `git status` and no build context. A
+file a step builds itself cannot be recorded yet: node steps have no way to store an artifact (added by VM-3148, below).
+
+### 2026-12-30 — A pipeline step stores the file it built (VM-3148)
+
+Agent decisions: the file is named in `record_build.file` instead of by an upload command in the step, so scripts still
+get no token and no way to write to the master. The node uploads it after the command succeeded, over the existing
+artifact endpoint and with the script's id, and the master takes one file per script. An upload that fails does not fail
+the step, like any record that fails. The path takes `*` but no placeholders: the node does not know the step's outputs.

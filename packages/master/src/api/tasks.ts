@@ -23,7 +23,7 @@ import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkFinishRequest, checkRunDeadline } from '../tasks/deadline.js';
 import { kindOfType, projectConfigOf, runSideRules, sideKindRules, sideRoutes } from '../runs/side-modes.js';
-import { checkVerificationReported } from '../tasks/verification-gate.js';
+import { checkRunStepsReported, checkVerificationReported } from '../tasks/verification-gate.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
 import { checkContextGuard, checkReviewGate } from '../tasks/review-gate.js';
 import { reviewChecks, shellCommands, type TranscriptReader } from '../tasks/path-checks.js';
@@ -353,6 +353,7 @@ export function registerTaskRoutes(
       }
       // Extra checks of the task (VM-1746): each one reported in the handoff or the note before it is verified.
       checkVerificationReported(deps.repos.runs.get(grant.run) ?? undefined, task, note);
+      checkRunStepsReported(deps.repos.runs.get(grant.run) ?? undefined, task, note);
       if (noBrowser && note) note = `${NO_BROWSER_PREFIX}${note.trim()}`;
     } else if (name === 'verify' && (body as { no_browser?: boolean }).no_browser) {
       // The owner and controllers pass no browser gate, but the history says why nobody looked (VM-2826).
@@ -519,12 +520,15 @@ export function registerTaskRoutes(
   registerRoute(api, routes.getTaskNotes, deps, ({ params }) => ({
     items: service.notes(service.load(params.id)).items,
   }));
-  // Every assumption also becomes an `assumption` inbox item (task VM-97) when the inbox is wired: a card when risky or
+  // Every assumption also becomes an `assumption` inbox item (task VM-97) when the inbox is wired: a card with a risk or
   // per `inbox.assumption_cards`, else recorded as confirmed (task VM-1621).
   registerRoute(api, routes.addAssumption, deps, ({ params, body, principal, expectVersion }) => {
     const task = expectVersion(service.load(params.id));
     return inbox
-      ? inbox.recordAssumption(task, body.text, who(principal), { risky: body.risky === true }).task
+      ? inbox.recordAssumption(task, body.text, who(principal), {
+          risky: body.risky === true,
+          ...(body.risk ? { risk: body.risk } : {}),
+        }).task
       : service.addAssumption(task, body.text, who(principal));
   });
   registerRoute(api, routes.bulkTasks, deps, ({ body, principal }) =>

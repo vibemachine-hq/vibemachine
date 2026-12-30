@@ -16,10 +16,19 @@
  * the caller). When the owner approves, the master itself replays it as the caller with the confirmation attached —
  * once (a state transition pending → running decides), only within {@link CONFIRMATION_TTL_MS} of the call and only
  * while the stored request still matches its fingerprint. The result (HTTP status and body; exit code and output tail
- * of a job it started) goes on the card. Nobody is woken: a caller still blocked in `GET /confirmations/:id?wait=`
- * (the CLI's wait) gets it as that call's answer, otherwise the controller sees it as context with the owner's next
- * message ({@link ConfirmationService.takeNotes}). A repeat with `X-Vibem-Confirm` answers the stored result instead
- * of running the call again.
+ * of a job it started) goes on the card. A caller still blocked in `GET /confirmations/:id?wait=` (the CLI's wait) gets
+ * it as that call's answer. A repeat with `X-Vibem-Confirm` answers the stored result instead of running the call again.
+ *
+ * In the chat (task VM-3111): a call of a controller or chat session is also a card in that session's chat
+ * ({@link ConfirmationService.cards}) — the same inbox item, answered through the inbox. It waits
+ * `inbox.confirmation_minutes`. Its outcome (result, rejection, expiry) that no waiting call took is sent to the
+ * session as a message, which wakes it; an owner's message that comes first carries it as context
+ * ({@link ConfirmationService.takeNotes}).
+ *
+ * Batches (task VM-3125): calls of one session to the same operation, made close together, share the `group_key` of
+ * their items and are shown as one card. Only the display is shared: every call keeps its own item, hash, expiry,
+ * answer and result, so an approval never covers a call that joined later. Commands on a machine never join one
+ * ({@link batchable}).
  */
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -29,21 +38,26 @@ import {
   CONFIRMATION_TTL_MS,
   isDestructive,
   isNegativeOption,
+  NODE_EXEC_DEFAULT_S,
+  NODE_EXEC_MEMORY_DEFAULT_MB,
   ROLE_LABELS,
   type ApiToken,
   type Confirmation,
+  type ConfirmationCard,
   type ConfirmationRequest,
   type ConfirmationResult,
   type InboxItem,
   type Job,
   type PermissionEntry,
   type RouteDef,
+  type Run,
 } from '@vibem/shared';
 import type { Principal } from '../auth/routes.js';
 import { TERMINAL_RUN_STATUSES, type Grant } from '../auth/tokens.js';
 import type { ConfirmationRow, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { CONFIRM_GATE, type InboxService } from '../inbox/service.js';
+import { confirmationSubject, type SubjectRepos } from './subject.js';
 
 /** How long an approval of a call from before VM-1035 (no stored request) can be used after the owner answered it. */
 export const CONFIRM_TTL_MS = 24 * 60 * 60 * 1000;
@@ -56,11 +70,29 @@ const TAIL_CHARS = 3000;
 /** Header of the master's own replay of an approved call (one-time nonce, never accepted from outside). */
 export const REPLAY_HEADER = 'x-vibem-replay';
 const REPLAY_TTL_MS = 60_000;
+/** How long a waiting call (between two polls of the CLI) may take an outcome before the session is sent it. */
+const TELL_GRACE_MS = 3000;
+/** How long an outcome that could not be sent (the node away) is tried again. */
+const TELL_RETRY_MS = 24 * 60 * 60 * 1000;
+const SESSION_MODES: ReadonlySet<string> = new Set(['controller', 'chat']);
+/** A call joins the open calls of its kind made at most this long before it (a waiting CLI call takes up to 2 min). */
+const BATCH_GAP_MS = 10 * 60_000;
+/** Most calls of one batch; the next one starts another. */
+const BATCH_MAX = 20;
+/** Routes that change a machine or run something as root there: always a card of their own (VM-3125). */
+const SINGLE_ROUTES = /^\/(nodes|diagnostics|admin|probes|provisions)(\/|$)|\/exec$/;
+/** Longest call an Ask again message repeats; a message to a running session holds 8000 characters (`run.steer`). */
+const CALL_TEXT_MAX = 6500;
+const CALL_TEXT_CUT = 1000;
 const RESULT_MARK = '\n\n---\n**Result**';
 const FINAL_JOB = new Set(['succeeded', 'failed', 'cancelled']);
 
 type Repos = Pick<Repositories, 'confirmations' | 'inbox' | 'projects'> &
-  Partial<Pick<Repositories, 'runs' | 'apiTokens' | 'jobs' | 'controllerChats'>>;
+  Partial<Pick<Repositories, 'runs' | 'apiTokens' | 'jobs' | 'controllerChats' | 'nodes'>> &
+  SubjectRepos;
+
+/** Sends a session (its chat's current one when it ended) a message, waking it; rejects when none can take it. */
+export type ConfirmationTeller = (run: Run, text: string) => Promise<unknown>;
 
 /** The master's replay of a stored request as `principal` (`app.inject` with {@link REPLAY_HEADER}). */
 export type ConfirmationExecutor = (
@@ -133,6 +165,9 @@ function shown(value: unknown): string {
   return text.length > SHOWN_JSON_MAX ? `${text.slice(0, SHOWN_JSON_MAX - 1)}…` : text;
 }
 
+/** Whether calls of this route may share a card with others of the same operation. */
+export const batchable = (route: Pick<RouteDef, 'path'>): boolean => !SINGLE_ROUTES.test(route.path);
+
 export class ConfirmationService {
   private readonly now: () => number;
   private readonly ttlMs: number;
@@ -148,6 +183,12 @@ export class ConfirmationService {
   private closing = false;
   /** Set late by the app (it needs the Fastify instance): replays a stored request. */
   executor: ConfirmationExecutor | null = null;
+  /** Set late by the app: sends outcomes to the session that asked (VM-3111). */
+  tell: ConfirmationTeller | null = null;
+  /** Outcomes about to be sent, by item id. */
+  private readonly tellTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Items whose message is on its way to the session. */
+  private readonly telling = new Set<string>();
 
   constructor(
     private readonly opts: {
@@ -157,6 +198,10 @@ export class ConfirmationService {
       now?: () => number;
       /** How long a pending request waits for the approval (default {@link CONFIRMATION_TTL_MS}). */
       ttlMs?: number;
+      /** The same for a call of a controller or chat session (`inbox.confirmation_minutes`, VM-3111). */
+      sessionTtlMs?: (run: Run) => number;
+      /** Wait before an outcome is sent to the session (tests; default {@link TELL_GRACE_MS}). */
+      tellGraceMs?: number;
       /**
        * Extra lines for an operation's confirmation item (task VM-461: a SQL write's dry run and row count); null or
        * undefined adds nothing.
@@ -314,6 +359,8 @@ export class ConfirmationService {
             finished_at: this.iso(),
           });
           if (updated) this.cardResult(updated);
+          // The caller made this repeat itself: it has the answer.
+          repos.confirmations.markDelivered(id);
           this.wake(id);
         }
         const current = repos.inbox.get(id);
@@ -341,7 +388,14 @@ export class ConfirmationService {
       .filter((r) => r.state === 'running' || !r.request || !this.expire(r))
       .map((r) => repos.inbox.get(r.inbox_item_id))
       .find((i) => i && (i.status === 'open' || (i.status === 'answered' && i.answer?.option === 'approve')));
-    const expiresAt = new Date(this.now() + this.ttlMs).toISOString();
+    const session = this.sessionOf(facts?.runId);
+    // Asked again by a later session of the chat: the open card moves there with it.
+    const before = reuse && session ? repos.confirmations.get(reuse.id)?.run_id : undefined;
+    if (reuse && session && before !== session.id && !this.sessionLive(before)) {
+      repos.confirmations.moveToRun(reuse.id, session.id);
+    }
+    const ttlMs = session && this.opts.sessionTtlMs ? this.opts.sessionTtlMs(session) : this.ttlMs;
+    const expiresAt = new Date(this.now() + ttlMs).toISOString();
     const request: ConfirmationRequest | null = facts
       ? {
           method: facts.method,
@@ -354,14 +408,18 @@ export class ConfirmationService {
           token_id: facts.tokenId,
           ...(facts.runId ? { run_id: facts.runId } : {}),
           expires_at: expiresAt,
+          ttl_minutes: Math.round(ttlMs / 60_000),
         }
       : null;
+    const itemProject = projectId && repos.projects.get(projectId) ? projectId : null;
+    const batch =
+      reuse || !request || !batchable(route) ? null : this.batchFor(actor, route.operationId, itemProject, request);
     const item =
       reuse ??
       this.opts.inbox.raiseConfirmation(
         {
-          projectId: projectId && repos.projects.get(projectId) ? projectId : null,
-          title: `${ask ? 'Allow once' : 'Confirm'}: ${route.summary.split(/[.;(]/)[0]!.trim()}${this.subject(raw)}`,
+          projectId: itemProject,
+          title: `${ask ? 'Allow once' : 'Confirm'}: ${route.summary.split(/[.;(]/)[0]!.trim()}${confirmationSubject(repos, route.path, raw, projectId)}`,
           context: this.context(
             route,
             raw,
@@ -371,22 +429,32 @@ export class ConfirmationService {
             request ? { request, hash: fingerprint.slice(0, 12), expiresAt } : undefined,
           ),
           actor,
+          ...(batch ? { group: batch.key } : {}),
         },
-        (created) =>
+        (created) => {
           repos.confirmations.create({
             inbox_item_id: created.id,
             actor,
             operation_id: route.operationId,
             fingerprint,
             request,
-          }),
+          });
+          // The first call of a batch was a card of its own until now.
+          if (batch?.first) repos.inbox.update(batch.first, { group_key: batch.key });
+        },
       );
     const approved = item.status === 'answered';
-    const executes = !!repos.confirmations.get(item.id)?.request;
+    const stored = repos.confirmations.get(item.id);
+    const executes = !!stored?.request;
+    const chat = this.sessionOf(stored?.run_id);
+    const where = chat ? 'the owner sees it as a card in this chat and in the Inbox' : 'the owner sees it in the Inbox';
+    const later = chat
+      ? `the outcome comes to you as a message (also: vibem inbox show ${item.id})`
+      : `read it later with vibem inbox show ${item.id} (GET /confirmations/${item.id})`;
     const message = executes
       ? approved
         ? `the owner already approved this call: the master executes it (inbox item ${item.id}); its result: GET /confirmations/${item.id} (vibem inbox show ${item.id})`
-        : `this call needs the owner's confirmation: inbox item ${item.id} asks for it. When the owner approves, the master executes exactly this call once as you — do not repeat it. Tell the owner what and why; the CLI waits for the answer and prints the result (--approval-wait), else read it later with vibem inbox show ${item.id} (GET /confirmations/${item.id}); you also see it with the owner's next message`
+        : `this call needs the owner's confirmation: inbox item ${item.id} asks for it; ${where}. When the owner approves, the master executes exactly this call once as you — do not repeat it. The CLI waits for the answer and prints the result (--approval-wait); after that ${later}`
       : approved
         ? `the owner already approved this call: repeat it with confirm ${item.id}`
         : `this call needs the owner's confirmation: inbox item ${item.id} asks for it — tell the owner, wait for the approval, then repeat exactly this call with confirm ${item.id} (MCP argument \`confirm\`, CLI --confirm, header X-Vibem-Confirm)`;
@@ -396,16 +464,35 @@ export class ConfirmationService {
       status: item.status,
       actor,
       ...(executes ? { executes_on_approval: true } : {}),
+      ...(chat ? { in_chat: true } : {}),
       ...(ask ? { reason: 'permission_ask', capability: ask.capability, role: ask.role } : {}),
     });
   }
 
-  /** Path params (`shop / lib`), else the body's `name` (`probe` of a new MCP server). */
-  private subject(raw: { params: unknown; body: unknown }): string {
-    const params = raw.params && typeof raw.params === 'object' ? Object.values(raw.params) : [];
-    const name = (raw.body as { name?: unknown } | null | undefined)?.name;
-    const vals = (params.length ? params : [name]).filter((v): v is string => typeof v === 'string');
-    return vals.length ? ` (${vals.join(' / ').slice(0, 80)})` : '';
+  /**
+   * The batch a new call joins (VM-3125): the newest open call of the same caller, session, operation and project, when
+   * it was made at most {@link BATCH_GAP_MS} ago. `first`: that call has no batch yet and gets the key too.
+   */
+  private batchFor(
+    actor: string,
+    operationId: string,
+    projectId: string | null,
+    request: ConfirmationRequest,
+  ): { key: string; first: string | null } | null {
+    const repos = this.opts.repos;
+    const now = this.now();
+    const newest = repos.confirmations
+      .pendingRequests()
+      .filter((r) => r.actor === actor && r.operation_id === operationId)
+      .filter((r) => (r.run_id ?? null) === (request.run_id ?? null))
+      .filter((r) => now - madeAt(r.request!) <= BATCH_GAP_MS && now <= Date.parse(r.request!.expires_at))
+      .map((r) => repos.inbox.get(r.inbox_item_id))
+      .filter((i): i is InboxItem => i?.status === 'open' && i.project_id === projectId)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))[0];
+    if (!newest) return null;
+    if (!newest.group_key) return { key: `confirm-${newest.id}`, first: newest.id };
+    const size = repos.inbox.list({ project_id: projectId, group_key: newest.group_key }).length;
+    return size < BATCH_MAX ? { key: newest.group_key, first: null } : null;
   }
 
   private context(
@@ -521,6 +608,19 @@ export class ConfirmationService {
   }
 
   /**
+   * Sends again what a session could not take before (its node away) or a master stop cut off (VM-3111), for
+   * {@link TELL_RETRY_MS} after the outcome.
+   */
+  async tellDue(): Promise<void> {
+    if (!this.tell) return;
+    const at = (ms: number) => new Date(this.now() - ms).toISOString();
+    const grace = this.opts.tellGraceMs ?? TELL_GRACE_MS;
+    for (const row of this.opts.repos.confirmations.untold(at(TELL_RETRY_MS), at(grace))) {
+      await this.tellOutcome(row.inbox_item_id);
+    }
+  }
+
+  /**
    * At the master's start (VM-2297): an execution the last stop or crash interrupted never comes back. It ends `failed`
    * and its approval is used up — the call may have run partly, so the owner is asked again before it runs once more.
    * Returns how many were interrupted.
@@ -562,6 +662,8 @@ export class ConfirmationService {
   async close(drainMs: number): Promise<void> {
     await this.drain(drainMs);
     this.closing = true;
+    for (const t of this.tellTimers.values()) clearTimeout(t);
+    this.tellTimers.clear();
     for (const id of [...this.waiters.keys()]) this.wake(id);
   }
 
@@ -660,7 +762,7 @@ export class ConfirmationService {
     this.notRun(
       row,
       'expired',
-      `the request expired ${Math.round(this.ttlMs / 60_000)} min after it was made, before it was approved; it was not executed — the caller must ask again`,
+      `the request expired ${row.request.ttl_minutes ?? Math.round(this.ttlMs / 60_000)} min after it was made, before it was approved; it was not executed — the caller must ask again`,
     );
     return true;
   }
@@ -705,13 +807,14 @@ export class ConfirmationService {
     }
     if (!grant) return null;
     this.replayGrants.add(grant);
+    const sessionId = row.run_id ?? row.request?.run_id;
     const tokenId = row.request?.token_id ?? null;
     const known = tokenId ? repos.apiTokens?.list().find((t) => t.id === tokenId) : undefined;
     const token: ApiToken = known ?? {
       id: tokenId ?? row.inbox_item_id,
       version: 1,
       // Named like the session's own token, so the call still knows the session that made it (`sessionRunId`, VM-2890).
-      name: row.request?.run_id ? `run ${row.request.run_id}` : `confirmed call ${row.inbox_item_id}`,
+      name: sessionId ? `run ${sessionId}` : `confirmed call ${row.inbox_item_id}`,
       scope: row.actor,
       expires_at: null,
       created_at: row.created_at,
@@ -744,8 +847,17 @@ export class ConfirmationService {
 
   // ---- Reading the outcome ----
 
-  /** `GET /confirmations/:id`: owners see every one, controllers and runs their own. `reader`: the caller's session. */
-  async view(id: string, grant: Grant | null | undefined, waitS = 0, reader?: string): Promise<Confirmation> {
+  /**
+   * `GET /confirmations/:id`: owners see every one, controllers and runs their own. `reader`: the caller's session.
+   * `gone`: whether the caller hung up during the wait (a killed CLI), so it did not get the answer.
+   */
+  async view(
+    id: string,
+    grant: Grant | null | undefined,
+    waitS = 0,
+    reader?: string,
+    gone: () => boolean = () => false,
+  ): Promise<Confirmation> {
     const subject = subjectOf(grant);
     const load = () => {
       const row = this.opts.repos.confirmations.get(id);
@@ -761,7 +873,7 @@ export class ConfirmationService {
     };
     let row = fresh();
     const deadline = Date.now() + waitS * 1000;
-    while (!this.closing && !CONFIRMATION_FINAL.has(row.state) && Date.now() < deadline) {
+    while (!this.closing && !gone() && !CONFIRMATION_FINAL.has(row.state) && Date.now() < deadline) {
       const expiresIn = row.request ? Date.parse(row.request.expires_at) - this.now() + 1 : Infinity;
       await this.waitFor(id, Math.max(0, Math.min(deadline - Date.now(), expiresIn)));
       row = fresh();
@@ -769,7 +881,7 @@ export class ConfirmationService {
     // A final outcome the caller read itself is delivered: it is not repeated with the owner's next message. Another
     // chat of the global controller reading it does not count (VM-2362).
     const own = subject && row.actor === subject.actor && (!reader || this.chatOf(reader) === this.chatOfCall(row));
-    if (own && CONFIRMATION_FINAL.has(row.state) && row.request) {
+    if (own && !gone() && CONFIRMATION_FINAL.has(row.state) && row.request) {
       this.opts.repos.confirmations.markDelivered(id);
     }
     return this.shape(row);
@@ -793,15 +905,180 @@ export class ConfirmationService {
     };
   }
 
+  // ---- The card in the session's chat (VM-3111) ----
+
   /**
-   * Outcomes the controller has not seen yet, as context for the owner's next message (VM-1035: approval never
-   * wakes or messages the session); marked delivered. Null when there are none. `chat` (VM-2362): the global
+   * `GET /runs/:id/confirmations` (owner): the session's calls as cards, oldest first. A controller session also gets
+   * the open ones of its chat's ended sessions (their outcome comes to it) and, in the main chat, those of callers
+   * without a session.
+   */
+  cards(runId: string): ConfirmationCard[] {
+    const repos = this.opts.repos;
+    const run = repos.runs?.get(runId) as Run | undefined;
+    if (!run) throw HttpError.notFound('run not found');
+    const own = repos.confirmations.byRun(run.id);
+    const chat = this.chatOf(run.id);
+    const actor = repos.projects.get(run.project_id)?.internal ? 'controller:global' : `controller:${run.project_id}`;
+    const inherited =
+      run.mode !== 'controller'
+        ? []
+        : repos.confirmations
+            .pendingRequests()
+            .filter((r) => r.actor === actor && r.run_id !== run.id)
+            .filter((r) => !this.sessionLive(r.run_id) && this.chatOfCall(r) === chat);
+    return [...inherited, ...own]
+      .map((r) => (this.expire(r) ? (repos.confirmations.get(r.inbox_item_id) ?? r) : r))
+      .flatMap((r) => this.card(r) ?? [])
+      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  }
+
+  private card(row: ConfirmationRow): ConfirmationCard | null {
+    const item = this.opts.repos.inbox.get(row.inbox_item_id);
+    if (!item) return null;
+    const base = this.shape(row);
+    return {
+      ...base,
+      // The answer's body is in the inbox card; a list of cards carries errors only.
+      result: base.result && { ...base.result, body: row.state === 'failed' ? base.result.body : null },
+      run_id: row.run_id,
+      title: item.title,
+      context: item.context,
+      item_status: item.status,
+      why: whyOf(row),
+      exec: this.execOf(row),
+      answer: item.answer
+        ? { option: item.answer.option ?? null, text: item.answer.text ?? null, at: item.answer.at }
+        : null,
+      asked_again_at: row.asked_again_at,
+      group: item.group_key ?? null,
+    };
+  }
+
+  private execOf(row: ConfirmationRow): ConfirmationCard['exec'] {
+    if (row.operation_id !== 'execNode' || !row.request) return null;
+    const body = (row.request.body ?? {}) as { command?: unknown; as?: unknown };
+    if (typeof body.command !== 'string') return null;
+    const ref = String((row.request.params as { id?: unknown } | null)?.id ?? '?');
+    return {
+      command: body.command,
+      node: this.opts.repos.nodes?.get(ref)?.name ?? ref,
+      as: body.as === 'host' ? 'host' : 'node',
+    };
+  }
+
+  /**
+   * `POST /confirmations/:id/ask-again` (owner): tells the session to make its expired call again. Nothing runs here:
+   * the session's new call raises a new card. Once per card.
+   */
+  async askAgain(id: string): Promise<ConfirmationCard> {
+    const repos = this.opts.repos;
+    const load = () => {
+      const row = repos.confirmations.get(id);
+      const card = row && this.card(row);
+      if (!row || !card) throw HttpError.notFound('confirmation not found');
+      return { row, card };
+    };
+    const first = load();
+    if (!this.expire(first.row)) {
+      throw HttpError.conflict(`confirmation ${id} is ${first.row.state}, not expired`, { reason: 'not_expired' });
+    }
+    const { row, card } = load();
+    if (row.asked_again_at || this.telling.has(id)) {
+      throw HttpError.conflict(`the session was asked to make call ${id} again already`, { reason: 'asked_again' });
+    }
+    const run = this.sessionOf(row.run_id);
+    if (!run || !this.tell) {
+      throw HttpError.conflict('no session made this call; ask for it in the chat', { reason: 'session_ended' });
+    }
+    this.telling.add(id);
+    try {
+      await this.tell(
+        run,
+        `[VibeMachine] The owner asks you to make this call again; its confirmation (inbox ${id}) expired unanswered ` +
+          `and it was not executed: ${callText(row, card)}\nIf it is still right, make the call again now: it raises ` +
+          `a new card that the owner answers. If something changed, say so instead.`,
+      );
+      repos.confirmations.markAskedAgain(id);
+      repos.confirmations.markDelivered(id);
+    } finally {
+      this.telling.delete(id);
+    }
+    return load().card;
+  }
+
+  /** The controller or chat session with this id (a dev run's call has no chat to show a card in). */
+  private sessionOf(runId: string | null | undefined): Run | undefined {
+    const run = runId ? (this.opts.repos.runs?.get(runId) as Run | undefined) : undefined;
+    return run && SESSION_MODES.has(run.mode) ? run : undefined;
+  }
+
+  private sessionLive(runId: string | null | undefined): boolean {
+    const run = this.sessionOf(runId);
+    return !!run && !TERMINAL_RUN_STATUSES.has(run.status);
+  }
+
+  /** An outcome the session does not have yet; a started job counts once it ended. */
+  private untoldRow(id: string): ConfirmationRow | undefined {
+    const row = this.opts.repos.confirmations.get(id);
+    if (!row?.request || row.delivered_at || !CONFIRMATION_FINAL.has(row.state)) return undefined;
+    return row.result?.job_id && !row.result.job_status ? undefined : row;
+  }
+
+  private tellLater(id: string): void {
+    if (this.closing || !this.tell || this.tellTimers.has(id)) return;
+    const row = this.untoldRow(id);
+    if (!row || !this.sessionOf(row.run_id)) return;
+    const timer = setTimeout(() => {
+      this.tellTimers.delete(id);
+      void this.tellOutcome(id);
+    }, this.opts.tellGraceMs ?? TELL_GRACE_MS);
+    timer.unref?.();
+    this.tellTimers.set(id, timer);
+  }
+
+  /** Sends the outcome to the session that asked; a failure leaves it for {@link tellDue}. */
+  private async tellOutcome(id: string): Promise<void> {
+    const row = this.untoldRow(id);
+    const run = this.sessionOf(row?.run_id);
+    if (!row || !run || !this.tell || this.closing || this.telling.has(id)) return;
+    // Nobody is left to tell; a controller's outcome goes to its chat's next session.
+    if (run.mode === 'chat' && TERMINAL_RUN_STATUSES.has(run.status)) return;
+    this.telling.add(id);
+    try {
+      const next =
+        row.state === 'expired'
+          ? 'Do not ask again on your own: the owner can have you do it from the card. Go on with what does not need it.'
+          : row.state === 'rejected'
+            ? 'Do not make this call again unless the owner asks for it. Go on accordingly.'
+            : 'The master already did this: do not repeat the call. Go on with your work.';
+      const command = this.execOf(row)?.command;
+      await this.tell(
+        run,
+        `[VibeMachine] Outcome of your call that needed the owner's confirmation:\n- ${noteLine(row)}` +
+          `${command ? `\n- Command: ${cut(command, 500)}` : ''}\n${next}`,
+      );
+      this.opts.repos.confirmations.markDelivered(id);
+    } catch {
+      // Tried again by the sweep.
+    } finally {
+      this.telling.delete(id);
+    }
+  }
+
+  /**
+   * Outcomes the controller has not seen yet, as context for the owner's next message, when it comes before the
+   * outcome's own message; marked delivered, except a job still running (its end is told). Null when there are none. `chat` (VM-2362): the global
    * controller's chat the owner writes in (null = the main chat); it gets the outcomes of its own calls only.
    */
   takeNotes(actor: string, chat: string | null = null): string | null {
-    const rows = this.opts.repos.confirmations.undelivered(actor).filter((r) => this.chatOfCall(r) === chat);
+    const rows = this.opts.repos.confirmations
+      .undelivered(actor)
+      .filter((r) => !this.telling.has(r.inbox_item_id) && this.chatOfCall(r) === chat);
     if (!rows.length) return null;
-    for (const r of rows) this.opts.repos.confirmations.markDelivered(r.inbox_item_id);
+    for (const r of rows) {
+      if (this.tell && r.run_id && r.result?.job_id && !r.result.job_status) continue;
+      this.opts.repos.confirmations.markDelivered(r.inbox_item_id);
+    }
     return [
       "[VibeMachine context] Outcomes of your calls that needed the owner's confirmation (already done by the master, do not repeat them):",
       ...rows.map((r) => `- ${noteLine(r)}`),
@@ -810,7 +1087,7 @@ export class ConfirmationService {
 
   /** The global controller chat whose session made the call; null = the main chat, also for calls of a closed one. */
   private chatOfCall(row: ConfirmationRow): string | null {
-    return this.chatOf(row.request?.run_id);
+    return this.chatOf(row.run_id ?? row.request?.run_id);
   }
 
   private chatOf(runId: string | undefined): string | null {
@@ -836,11 +1113,62 @@ export class ConfirmationService {
 
   private wake(id: string): void {
     for (const w of [...(this.waiters.get(id) ?? [])]) w();
+    this.tellLater(id);
   }
 
   private iso(): string {
     return new Date(this.now()).toISOString();
   }
+}
+
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+const whyOf = (row: ConfirmationRow): string | null =>
+  decodeCallContext(row.request?.call_context).why?.trim().slice(0, 2000) || null;
+
+/** One word of a POSIX shell line, whatever it contains. */
+const shellWord = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
+const plainWord = (text: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(text) ? text : shellWord(text));
+
+/** A fenced block no line of `text` can close. */
+function fenced(text: string, lang: string): string {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = '`'.repeat(longest + 1);
+  return `${fence}${lang}\n${text}\n${fence}`;
+}
+
+/**
+ * The call in a form the session can repeat exactly (VM-3112): a node command as the `vibem` line with the command as
+ * one quoted argument, so that no part of it runs in the session's own shell; another call as its request. A call too
+ * long for a message is shown cut and says so.
+ */
+function callText(row: ConfirmationRow, card: Pick<ConfirmationCard, 'exec' | 'why'>): string {
+  const why = card.why ? `\nWhy, as you said: ${cut(card.why, 500)}` : '';
+  const body = row.request?.body;
+  const text = card.exec
+    ? execLine(card.exec, body)
+    : `${row.request?.method ?? ''} ${row.request?.url ?? row.operation_id}` +
+      (isEmpty(body) ? '' : `\n${JSON.stringify(body, null, 2)}`);
+  if (text.length <= CALL_TEXT_MAX) return `\n${fenced(text, card.exec ? 'sh' : 'text')}${why}`;
+  return (
+    `\n${fenced(cut(text, CALL_TEXT_CUT), 'text')}\n` +
+    `This is only the start of the call (${text.length} characters, too long for this message): do not run it as ` +
+    `shown. Take the whole call from where you made it; if you no longer have it, say so.${why}`
+  );
+}
+
+/** The CLI line of a node command, with the options that differ from their defaults. */
+function execLine(exec: NonNullable<ConfirmationCard['exec']>, body: unknown): string {
+  const b = (body ?? {}) as { timeout_s?: unknown; memory_mb?: unknown; cwd?: unknown };
+  const options = [
+    `--as ${exec.as}`,
+    ...(typeof b.timeout_s === 'number' && b.timeout_s !== NODE_EXEC_DEFAULT_S ? [`--timeout ${b.timeout_s}`] : []),
+    ...(typeof b.memory_mb === 'number' && b.memory_mb !== NODE_EXEC_MEMORY_DEFAULT_MB
+      ? [`--memory ${b.memory_mb}`]
+      : []),
+    ...(typeof b.cwd === 'string' ? [`--cwd ${plainWord(b.cwd)}`] : []),
+  ];
+  return `vibem node exec ${plainWord(exec.node)} ${options.join(' ')} -- ${shellWord(exec.command)}`;
 }
 
 /** A node exec's command and where it runs, for the card. */
@@ -874,6 +1202,10 @@ function errorOf(body: unknown): string {
   const e = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error;
   return e ? `${String(e.code ?? 'error')}: ${String(e.message ?? '')}`.slice(0, 500) : '';
 }
+
+/** When the request was made, by the master's clock (as `expires_at` is). */
+const madeAt = (r: ConfirmationRequest): number =>
+  Date.parse(r.expires_at) - (r.ttl_minutes ?? CONFIRMATION_TTL_MS / 60_000) * 60_000;
 
 const isVersionConflict = (body: unknown): boolean =>
   (body as { error?: { code?: unknown } } | null)?.error?.code === 'version_conflict';

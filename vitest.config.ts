@@ -13,8 +13,10 @@ const TEST_FILE = /\.test\.(ts|tsx|mjs)$/;
  * for state a test cannot reset, and say why.
  * - server.test.ts: process.emit('SIGTERM') reaches the shutdown handlers of every master the worker started before
  *   (exit 1 instead of the graceful 0).
+ * - attachment-large.test.ts: forces full GCs to measure live memory; each one also walks the heap that earlier files
+ *   of a reused worker left behind, which took the test from 2 s to over 120 s (VM-3116).
  */
-export const ISOLATED = ['packages/master/src/server.test.ts'];
+export const ISOLATED = ['packages/master/src/server.test.ts', 'packages/master/test/attachment-large.test.ts'];
 
 /** The suite's files, as `include` below would find them: packages/*\/src|test/**, scripts/**\/*.test.mjs. */
 function testFiles(): string[] {
@@ -75,6 +77,6 @@ export default defineConfig({
     // VM-3038); a failed hook fails every test of its file.
     hookTimeout: 30_000,
     // Nodes started by tests never remove run containers of real VibeMachine instances on this host (task 269).
-    env: { VIBEM_NODE_REAP_ORPHANS: '0' },
+    env: { VIBEM_NODE_REAP_ORPHANS: '0', VIBEM_NODE_MDNS: '0' },
   },
 });

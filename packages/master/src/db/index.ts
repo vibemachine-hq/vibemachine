@@ -25,6 +25,7 @@ import { milestoneRepository } from './repositories/milestones.js';
 import { laneRepository } from './repositories/lanes.js';
 import {
   deviceRepository,
+  testDeviceRepository,
   nodeLogRepository,
   nodePurgeRepository,
   nodeRepository,
@@ -36,6 +37,7 @@ import { dbSampleRepository } from './repositories/db-samples.js';
 import { QueryTiming } from './timing.js';
 import { masterUpdateRepository } from './repositories/master-updates.js';
 import { runbookRepository } from './repositories/runbooks.js';
+import { projectFileRepository } from './repositories/project-files.js';
 import { projectRepository } from './repositories/projects.js';
 import { promptRepository } from './repositories/prompts.js';
 import { ownerRepository, sessionRepository } from './repositories/auth.js';
@@ -54,6 +56,7 @@ import { usageRepository } from './repositories/usage.js';
 import { usageInsightsRepository } from './repositories/usage-insights.js';
 import { cycleStatsRepository } from './repositories/cycle-stats.js';
 import { artifactRepository } from './repositories/artifacts.js';
+import { buildRepository } from './repositories/builds.js';
 import {
   apiTokenRepository,
   configRepository,
@@ -127,6 +130,7 @@ export function createRepositories(base: RepoContext) {
     diagnoses: diagnosisRepository(ctx),
     nodes: nodeRepository(ctx),
     devices: deviceRepository(ctx),
+    testDevices: testDeviceRepository(ctx),
     nodePurges: nodePurgeRepository(ctx),
     nodeLogs: nodeLogRepository(ctx),
     nodeSamples: nodeSampleRepository(ctx),
@@ -179,7 +183,9 @@ export function createRepositories(base: RepoContext) {
     usageInsights: usageInsightsRepository(ctx),
     cycleStats: cycleStatsRepository(ctx),
     artifacts: artifactRepository(ctx),
+    builds: buildRepository(ctx),
     runbooks: runbookRepository(ctx),
+    projectFiles: projectFileRepository(ctx),
   };
 }
 

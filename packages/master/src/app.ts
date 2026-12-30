@@ -120,6 +120,10 @@ import { NodeExecs } from './nodes/exec.js';
 import { TestMachines } from './runs/test-machines.js';
 import { registerTestMachineRoutes } from './api/test-machines.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
+import { registerBuildRoutes } from './api/builds.js';
+import { registerProjectFileRoutes } from './api/project-files.js';
+import { ProjectFileService } from './project-files/service.js';
+import { ProjectFileStore } from './project-files/store.js';
 import { registerNativeBundleRoutes } from './api/native-bundles.js';
 import { readArtifact, taskFilesLoader } from './runs/task-files.js';
 import { UploadStore } from './runs/uploads.js';
@@ -132,6 +136,7 @@ import {
 } from './api/preview.js';
 import { detectMasterIp, PreviewHost, type DnsResolver } from './preview/host.js';
 import { ArtifactService, LocalArtifactStore } from './artifacts/index.js';
+import { BuildService } from './builds/service.js';
 import { registerRepoRoutes } from './api/repos.js';
 import { registerGitAccountRoutes } from './api/git-account.js';
 import { registerGitRoutes } from './api/git.js';
@@ -222,7 +227,7 @@ import { ChatFiles } from './runs/chat-files.js';
 import { ChatProgress } from './runs/chat-progress.js';
 import { ChatData } from './runs/chat-data.js';
 import { ChatFollowUps } from './runs/chat-follow-ups.js';
-import { ChatRequests, sessionOpen } from './runs/chat-requests.js';
+import { ChatRequests, sessionOpen, type ChatRequestDeps } from './runs/chat-requests.js';
 import { ChatForms } from './runs/chat-forms.js';
 import { ChatLogins } from './runs/chat-logins.js';
 import { ChatOwnerActions } from './runs/chat-owner-actions.js';
@@ -281,6 +286,7 @@ import {
 } from './automations/index.js';
 import { registerScheduleRoutes } from './api/schedules.js';
 import { registerPipelineHooks, registerPipelineRoutes } from './api/pipelines.js';
+import { PipelineBuilds } from './pipelines/builds.js';
 import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './pipelines/executor.js';
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
@@ -319,7 +325,7 @@ import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
 import { NODE_RETURN_MS, NodeScripts } from './pipelines/node-scripts.js';
 import { registerSkillRoutes } from './api/skills.js';
 import { SkillService } from './skills/service.js';
-import { fixedProjectGit, GitProviderService, type ProjectGit } from './git/providers.js';
+import { fixedProjectGit, GitProviderService, repoGit, type ProjectGit } from './git/providers.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, LiveLogins, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase, Repositories } from './db/index.js';
@@ -392,6 +398,7 @@ import { projectRestriction } from './auth/authorize.js';
 import { PermissionService } from './auth/permissions.js';
 import { HistoryService } from './history/index.js';
 import { GitAccountService, ProjectService, RepoService } from './projects/index.js';
+import { remoteOrigin } from './projects/repos.js';
 import {
   correlationFromHeaders,
   createMasterMetrics,
@@ -428,7 +435,12 @@ import {
   scheduledPruneParams,
   type NodeChannelInfo,
 } from './nodes/index.js';
-import { registerDeviceRoutes, registerNodeHistoryRoute, registerNodeRoutes } from './api/nodes.js';
+import {
+  registerDeviceRoutes,
+  registerTestDeviceRoutes,
+  registerNodeHistoryRoute,
+  registerNodeRoutes,
+} from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
 import { WeeklyReport } from './inbox/weekly-report.js';
 import { heldToolUpdates, UpdateDigest } from './updates/digest.js';
@@ -460,6 +472,7 @@ import {
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
 import { DeviceService } from './nodes/devices.js';
+import { TEST_DEVICE_CHECK_MS, TestDeviceService } from './nodes/test-devices.js';
 import { MachineJobs } from './nodes/machine-jobs.js';
 import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
@@ -520,6 +533,8 @@ import { HealthWatch } from './doctor/watch.js';
 import { HealthEvents } from './inbox/health-events.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
+import type { ServiceProbe } from './outages/probe.js';
+import { isServiceRecovered, ServiceOutages } from './outages/service-outages.js';
 import { queueVulnScans, VULN_SCAN_JOB, vulnScanRunner } from './security/vuln-scan.js';
 import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } from './git/merge-scan.js';
 import { MasterDownItems, watchdogChannel, watchdogConfig, watchdogTargets } from './inbox/master-down.js';
@@ -599,6 +614,11 @@ export interface AppDeps {
    * `server.ts` turns it on (off for test masters unless `VIBEM_ACCOUNT_LOGIN_CHECK=1`); omitted (tests) = off.
    */
   accountLoginCheck?: boolean;
+  /**
+   * Asks outside services whether they answer (task VM-3123): with it, runs wait while a git server, registry or package
+   * source they need is down. `server.ts` passes the real one (off for test masters); omitted (tests) = not watched.
+   */
+  serviceProbe?: ServiceProbe;
   /**
    * The daily read of Anthropic's model list with an API-key account (VM-2218). `server.ts` turns it on (off for test
    * masters unless `VIBEM_MODEL_LIST_CHECK=1`); omitted (tests) = off.
@@ -747,6 +767,7 @@ export async function buildApp({
   releaseSource,
   releaseStateFile,
   accountLoginCheck = false,
+  serviceProbe,
   modelListCheck = false,
   modelListFile,
   registryCatalog,
@@ -1104,6 +1125,7 @@ export async function buildApp({
   // VIBEM_GIT_PROVIDER must name a registered provider (unknown name → startup error), with or without a registry.
   const envGit = git ?? selectGitProvider(registry, env);
   // A git provider record's integration row (VM-1159: a GitHub App row's auth reaches its provider); set below.
+  let integrationHosts: ((name: string) => GitProvider | undefined) | undefined;
   let integrationRowConfig: ((providerName: string) => IntegrationConfig | undefined) | undefined;
   const gitProviders =
     !git && db
@@ -1115,6 +1137,7 @@ export async function buildApp({
           // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
           probeGitea: ({ token, ...cfg }) =>
             giteaFactory({ reveal: () => token }, registry)({ ...cfg, tokenSecret: 'probe' }),
+          integrationGit: (name) => integrationHosts?.(name),
           createHosted: hostedFactory(secretVault, registry, (name) => integrationRowConfig?.(name)),
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
@@ -1122,6 +1145,8 @@ export async function buildApp({
         })
       : undefined;
   gitProviders?.seed();
+  // Created with the run services below; the integrations' own failure items ask it (task VM-3123).
+  let serviceOutages: ServiceOutages | undefined;
   // Integrations (SPEC §17.44, task VM-817): adapters come from the extension registry (kind `adapter`).
   const integrationService = db
     ? new IntegrationService({
@@ -1148,6 +1173,7 @@ export async function buildApp({
           }
         },
         registerSecret: (value) => redactor.addSecret(value),
+        outageReported: (row) => serviceOutages?.covers(row) ?? false,
         now,
         log: (msg, data) => app.log.warn(data ?? {}, msg),
         // A notify integration routed by name (VM-1352): its name follows a rename and leaves the routes on removal.
@@ -1163,6 +1189,7 @@ export async function buildApp({
       })
     : undefined;
   if (integrationService && db) {
+    integrationHosts = (name) => integrationService.integrationGit(name);
     integrationRowConfig = (name) => {
       const row = db.repos.integrations
         .list()
@@ -1507,7 +1534,7 @@ export async function buildApp({
       gitReadProxy,
       projectReadProxyUpstream(
         db.repos,
-        (id) => projectGit.forProject(id),
+        (repo) => repoGit(projectGit, repo),
         secretVault,
         // SSH remotes over the master's SSH bridge (VM-960): the deploy key and pinned host keys stay here.
         secretVault
@@ -2509,6 +2536,20 @@ export async function buildApp({
       },
       () => db.repos.pipelines.list().flatMap(pipelineExternalRefs),
     );
+    // Test devices (VM-3120).
+    inlineSecrets.addSource(
+      function* () {
+        for (const d of db.repos.testDevices.list()) {
+          if (!d.credential) continue;
+          yield { secret: d.credential, kind: 'test_device', id: d.id, label: `test device ${d.name}` };
+        }
+      },
+      (from, to) => {
+        for (const d of db.repos.testDevices.list()) {
+          if (d.credential === from) db.repos.testDevices.update(d.id, { credential: to });
+        }
+      },
+    );
     // Node env vars (VM-1221, VM-2445); their external refs follow a rename of their integration (VM-2322).
     inlineSecrets.addSource(
       function* () {
@@ -2536,20 +2577,47 @@ export async function buildApp({
   // Automation scripts (task 356): built once the node service exists; the session secrets and the automation service
   // reach them lazily.
   let nodeScripts: NodeScripts | undefined;
+  const buildService = db
+    ? new BuildService({ db, store: artifactStore, log: logger, ...(bus ? { events: bus } : {}) })
+    : undefined;
   // Workspace terminals (task 481) fetch git credentials like scripts; the service is built with the routes.
   let terminalService: TerminalService | undefined;
   /** Salvage of lost runs by restarted nodes (task VM-155); built once the run dispatcher exists. */
   let runSalvage: RunSalvage | undefined;
-  // Devices discovered on nodes (task 518).
+  // Test devices (task VM-3120), and the devices discovered on nodes (task 518).
+  const holdsDevices = (runId: string) => {
+    const run = db?.repos.runs.get(runId);
+    return !!run && !ENDED_RUN_STATUSES.has(run.status);
+  };
+  const testDevices = db
+    ? new TestDeviceService({
+        repos: db.repos,
+        now,
+        ...(bus ? { events: bus } : {}),
+        runActive: holdsDevices,
+        ...(secretVault ? { vault: secretVault } : {}),
+        ...(inlineSecrets ? { inline: inlineSecrets } : {}),
+        log: (msg, data) => app.log.warn(data, msg),
+      })
+    : undefined;
+  if (testDevices) {
+    const round = () =>
+      void testDevices.tick().catch((err: unknown) => app.log.warn({ err }, 'checking the test devices failed'));
+    let timer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      round();
+      timer = setInterval(round, TEST_DEVICE_CHECK_MS);
+      timer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(timer));
+  }
   const deviceService = db
     ? new DeviceService({
         repos: db.repos,
         now,
         ...(bus ? { events: bus } : {}),
-        runActive: (runId) => {
-          const run = db.repos.runs.get(runId);
-          return !!run && !ENDED_RUN_STATUSES.has(run.status);
-        },
+        ...(testDevices ? { testDevices } : {}),
+        runActive: holdsDevices,
       })
     : undefined;
   // Limits refresh probes (task 541); built once the node service exists, read lazily by its secrets hook.
@@ -2578,6 +2646,12 @@ export async function buildApp({
           ...(artifactService && db
             ? {
                 attachmentContent: async (nodeId: string, runId: string, artifactId: string) => {
+                  // A pipeline step's input builds (VM-3142): the script's id takes the run's place.
+                  if (nodeScripts?.mayFetch(nodeId, runId, artifactId)) {
+                    const file = db.repos.artifacts.get(artifactId);
+                    if (!file) throw HttpError.notFound('the file of the build was removed');
+                    return artifactService.content(file);
+                  }
                   const run = db.repos.runs.get(runId);
                   if (!run || run.node_id !== nodeId) throw HttpError.notFound('run not found on this node');
                   const a = db.repos.artifacts.get(artifactId);
@@ -2607,7 +2681,9 @@ export async function buildApp({
                     // through the proxy too, which reads the credential per request.
                     let viaProxy: string[];
                     try {
-                      viaProxy = nodeProxyRepos(db.repos.repos.list(project.id), projectGit.forProject(project.id));
+                      viaProxy = db.repos.repos
+                        .list(project.id)
+                        .flatMap((r) => nodeProxyRepos([r], repoGit(projectGit, r)));
                     } catch {
                       viaProxy = [];
                     }
@@ -2652,8 +2728,11 @@ export async function buildApp({
                     }),
                     ...(bus ? { events: bus } : {}),
                     allowInsecure: env.nodeSecretsInsecure === true,
+                    // Test devices (VM-3120): their credentials go to the run holding the device only.
+                    ...(testDevices ? { withheld: () => testDevices.credentialNames() } : {}),
                     // Vault secrets referenced by the run's MCP servers (`{{secret:NAME}}`, task 136).
                     sources: [
+                      (run: { id: string }): Record<string, string> => testDevices?.sessionEnv(run.id) ?? {},
                       // Node env vars backed by vault secrets (task VM-135): only secrets scoped to the run's project.
                       (run: { id: string; project_id: string; node_id: string }): Record<string, string> => {
                         const r = db.repos.runs.get(run.id);
@@ -2983,6 +3062,20 @@ export async function buildApp({
     const off = bus.subscribe((event) => retrospectives.onEvent(event));
     app.addHook('onClose', async () => void off());
   }
+  // Runs wait while an outside service they need does not answer (task VM-3123).
+  if (db && bus && serviceProbe) {
+    const outages = new ServiceOutages({
+      repos: db.repos,
+      events: bus,
+      probe: serviceProbe,
+      ownOrigin: remoteOrigin(env.gitBaseUrl),
+      now,
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+    serviceOutages = outages;
+    app.addHook('onReady', async () => outages.start());
+    app.addHook('onClose', async () => outages.stop());
+  }
   // Missing secrets or git provider hold a project's runs (task VM-1517) with one inbox item, until they exist.
   const secretNeeds =
     db && secretVault
@@ -3020,12 +3113,47 @@ export async function buildApp({
         },
       })
     : undefined;
+  // Project files (VM-3075): kept on the master, fetched by the nodes, pruned there when they change.
+  const projectFiles = db
+    ? new ProjectFileService({
+        db,
+        store: new ProjectFileStore(join(env.dataDir, 'project_files')),
+        config: (projectId) =>
+          resolveConfig({
+            global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+            project: (db.repos.projects.get(projectId)?.config_overrides ?? {}) as ConfigOverrides,
+          }).config,
+        ...(bus ? { events: bus } : {}),
+        now,
+        onChanged: (projectId, rev, nodeIds) => {
+          for (const id of nodeIds)
+            void nodeService?.pruneProjectFiles(id, projectId, rev).catch((err: unknown) => {
+              app.log.warn({ err, node_id: id, project_id: projectId }, 'pruning project files on a node failed');
+            });
+        },
+      })
+    : undefined;
+  if (projectFiles) {
+    if (nodeService) nodeService.projectFileCopies = (nodeId, msg) => projectFiles.copies(nodeId, msg);
+    const sweep = () =>
+      void projectFiles.sweep().catch((err: unknown) => app.log.warn({ err }, 'project files sweep failed'));
+    let timer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      timer = setInterval(sweep, WORKSHOP_SWEEP_MS);
+      timer.unref();
+    });
+    app.addHook('onClose', async () => {
+      clearInterval(timer);
+      projectFiles.close();
+    });
+  }
   // Manual runs (task 267); the node dispatcher arrives with task 268.
   const runService = db
     ? new RunService({
         db,
         repos: db.repos,
         now,
+        ...(testDevices ? { testDevices } : {}),
         ...(runLog ? { runLog } : {}),
         // Idle controller/chat sessions hold only a small baseline in placement (VM-973).
         ...(transcriptService
@@ -3042,6 +3170,8 @@ export async function buildApp({
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
         ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
+        ...(nodeService ? { nodeProtocol: (nodeId: string) => nodeService.protocolOf(nodeId) } : {}),
+        ...(projectFiles ? { hasProjectFiles: (id: string) => projectFiles.forRun(id) !== null } : {}),
         // Run stamps name builds, not bare versions (task VM-533): `0.4.0+3ecb144f`.
         buildStamps: (node: Node) => {
           const live = nodeService?.liveBuild(node.id);
@@ -3138,6 +3268,7 @@ export async function buildApp({
           : {}),
         ...(budgetMonitor ? { budgetHold: (project: Project) => budgetMonitor.holdMessage(project) } : {}),
         ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
+        ...(serviceOutages ? { outages: serviceOutages } : {}),
       })
     : undefined;
   // A run guard's trip is a soft stop (VM-1656): 2 minutes to commit and hand off, then the node stops it.
@@ -3315,6 +3446,11 @@ export async function buildApp({
     app.addHook('onClose', async () => void offScan());
   }
   if (bus) {
+    // Run merges that waited for a git server that did not answer (VM-3135).
+    const offRecovered = bus.subscribe((event) => {
+      if (isServiceRecovered(event)) runMerges?.serviceRecovered();
+    });
+    app.addHook('onClose', async () => void offRecovered());
     // The owner's answer on a held merge (VM-856): merge the held branches or send the run's tasks back.
     const offHold = bus.subscribe((event) => {
       if (event.type !== 'inbox.answered') return;
@@ -3360,6 +3496,7 @@ export async function buildApp({
           ...(skillService ? { skills: skillService } : {}),
           // "MCP for agents" (VM-821): integration servers through the master's proxy.
           ...(integrationMcp ? { integrationMcp } : {}),
+          ...(projectFiles ? { projectFiles } : {}),
           // The task's files into the run's workspace and prompt (task VM-150).
           ...(artifactService
             ? {
@@ -3449,6 +3586,8 @@ export async function buildApp({
                 }
               : {}),
             ...(bus ? { events: bus } : {}),
+            // A git server that does not answer (VM-3123): the merge waits for it (VM-3135).
+            serviceDown: async (repo: Repo) => (await serviceOutages?.gitDown(repo)) ?? null,
             // SSH remotes merge on the master (VM-963); generic remotes with a vault credential on the run's node.
             nodeMerge: (run, repo, input) =>
               sshRemote(repo.remote)
@@ -3482,6 +3621,11 @@ export async function buildApp({
       },
       // A salvaged branch becomes a merge task (VM-528).
       tasks: new TaskService({ db: db!, ...(bus ? { events: bus } : {}) }),
+      // Work whose push only came late is merged as at the run's end (VM-3143).
+      merge: (run, repos) =>
+        void runMerges?.afterLatePush(run, repos).catch((err: unknown) => {
+          app.log.warn({ err, run_id: run.id }, 'run merge after a late push failed');
+        }),
       ...(bus ? { events: bus } : {}),
       now,
       log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -3589,6 +3733,7 @@ export async function buildApp({
       },
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
       ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
+      serviceHold: (project: Project) => serviceOutages?.hold(project) ?? null,
       ...(accountService ? { pacing: (project: Project) => accountService.pacing(project.id)?.reason ?? null } : {}),
       pauseState: (project: Project) => pauseState(db.repos, project, (id) => runMerges?.busy(id) ?? false, now()),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
@@ -4222,6 +4367,7 @@ export async function buildApp({
         dataDir: env.dataDir,
         ...(artifactService ? { artifacts: artifactService } : {}),
         ...(transcripts ? { transcripts } : {}),
+        ...(projectFiles ? { projectFiles } : {}),
         ...(nodeService ? { nodePurge: (project) => nodeService.purgeProject(project) } : {}),
         tasksPurged: (project) => new TaskService({ db, ...(bus ? { events: bus } : {}) }).projectPurged(project),
         now,
@@ -4432,7 +4578,7 @@ export async function buildApp({
       // Provider access only where the provider hosts the remote (VM-1369, rows bound before VM-1364).
       void repairProviderAccess({
         db,
-        gitFor: (id) => projectGit.forProject(id),
+        gitFor: (repo) => repoGit(projectGit, repo),
         ...(bus ? { events: bus } : {}),
         log: (msg) => app.log.warn(msg),
       }).then(
@@ -4444,11 +4590,12 @@ export async function buildApp({
       // Per provider: the repos of the projects it hosts (task 411).
       const byProvider = new Map<GitProvider, Repo[]>();
       for (const p of db.repos.projects.list().filter((p) => p.status !== 'archived')) {
-        const provider = projectGit.forProject(p.id);
-        if (!provider.capabilities.branchProtection) continue;
-        // Only repos the project may reach on the provider (task 414).
-        const rows = db.repos.repos.list(p.id).filter((r) => r.provider_access);
-        byProvider.set(provider, [...(byProvider.get(provider) ?? []), ...rows]);
+        // Only repos the project may reach on their provider (task 414).
+        for (const row of db.repos.repos.list(p.id).filter((r) => r.provider_access)) {
+          const provider = repoGit(projectGit, row);
+          if (!provider.capabilities.branchProtection) continue;
+          byProvider.set(provider, [...(byProvider.get(provider) ?? []), row]);
+        }
       }
       for (const [provider, rows] of byProvider) {
         void reconcileBranchProtection(provider, rows, (msg) => app.log.warn(msg)).then(
@@ -4550,6 +4697,18 @@ export async function buildApp({
           }),
         );
       }
+      // The git integration a repo is created on or imported with (VM-3117).
+      const repoHost =
+        integrationService && gitProviders
+          ? {
+              host: async (ref: string, projectId: string) => {
+                const name = await integrationService.gitHost(ref, projectId);
+                const git = gitProviders.hostNamed(name);
+                if (!git) throw HttpError.badRequest(`the git integration ${name} is not available`, { field: 'host' });
+                return { name, git };
+              },
+            }
+          : {};
       if (db && projectService) {
         // Project export / import (SPEC §17.16, task VM-23); repo history as git bundles (task VM-774).
         await registerFolderImportRoute(
@@ -4585,6 +4744,7 @@ export async function buildApp({
             newId,
             gitFor: projectGit,
             ...(integrationService ? { tracker: integrationService } : {}),
+            ...repoHost,
             // The global controller's workspace goes into the internal project (VM-1542).
             ...(globalController
               ? { internal: { current: () => globalController.project(), ensure: () => globalController.ensure() } }
@@ -4628,19 +4788,20 @@ export async function buildApp({
             : {}),
           git: gitProvider,
           gitFor: projectGit,
+          ...repoHost,
           identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           log: (msg) => app.log.warn(msg),
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { secrets: secretVault } : {}),
           // Default branch and warnings from the remote (task VM-69): http(s) only, the repo's own credential, or the
           // provider's for remotes given as a provider ref.
-          inspectRemote: async ({ projectId, remote, credential, provider }) => {
+          inspectRemote: async ({ projectId, remote, credential, provider, host }) => {
             if (!/^https?:\/\//i.test(remote)) return null;
             const cred =
               credential && secretVault?.get(credential)
                 ? parseCredential(secretVault.reveal(credential))
                 : provider
-                  ? ((await projectGit.forProject(projectId).gitCredential?.()) ?? null)
+                  ? ((await repoGit(projectGit, { project_id: projectId, host }).gitCredential?.()) ?? null)
                   : null;
             return (remoteInfo ?? gitRemoteInfo)(remote, cred ?? { username: '', password: '' });
           },
@@ -4649,7 +4810,7 @@ export async function buildApp({
         const accessCredential = async (repo: Repo) => {
           const cred = await repoCredential(repo, {
             reveal: (name) => (secretVault?.get(name) ? secretVault.reveal(name) : null),
-            provider: () => projectGit.forProject(repo.project_id).gitCredential?.(),
+            provider: () => repoGit(projectGit, repo).gitCredential?.(),
           });
           return cred ?? { username: '', password: '' };
         };
@@ -4699,7 +4860,7 @@ export async function buildApp({
               branchAccess: async (repo: Repo, branch: string) => {
                 const name = repo.provider_access ? remoteName(repo) : null;
                 if (!name) return null;
-                const git = projectGit.forProject(repo.project_id);
+                const git = repoGit(projectGit, repo);
                 if (!git.branchPushAccess) return null;
                 return { provider: git.name, access: await git.branchPushAccess(name, branch) };
               },
@@ -4999,6 +5160,19 @@ export async function buildApp({
           repos: db.repos,
           inbox,
           now,
+          // A session's card stands in its chat (VM-3111): how long is the owner's setting, per project.
+          sessionTtlMs: (run) => {
+            try {
+              return (
+                resolveConfig({
+                  global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+                  project: (db.repos.projects.get(run.project_id)?.config_overrides ?? {}) as ConfigOverrides,
+                }).config.inbox.confirmation_minutes * 60_000
+              );
+            } catch {
+              return DEFAULT_CONFIG.inbox.confirmation_minutes * 60_000; // invalid config: the default
+            }
+          },
           // A SQL write's confirmation shows its dry run (task VM-461).
           preview: (op, raw) =>
             op === 'runDbSql' && typeof (raw.body as { statement?: unknown } | null)?.statement === 'string'
@@ -5058,6 +5232,7 @@ export async function buildApp({
             expiry = setInterval(() => {
               try {
                 confirmations.expireDue();
+                void confirmations.tellDue().catch((err: unknown) => app.log.warn({ err }, 'outcomes not sent'));
               } catch (err) {
                 app.log.warn({ err }, 'confirmation expiry sweep failed');
               }
@@ -5070,7 +5245,7 @@ export async function buildApp({
             off();
           });
         }
-        // Outcomes of approved calls reach a controller only as context of the owner's next message (VM-1035).
+        // An owner's message that comes before the outcome's own (VM-3111) carries it as context (VM-1035).
         runService?.setControllerNotes((actor, chat) => confirmations.takeNotes(actor, chat));
         // The 'Needs me' queue (VM-1752): open owner actions of every project, chat requests included.
         registerNeedsMeRoutes(api, { repos: db.repos }, () =>
@@ -5375,8 +5550,10 @@ export async function buildApp({
         // Step targets (VM-848): node (script.run on a node), ssh and http from the master; tests pass fakes.
         let stepTargets: PipelineTargets = {};
         const pipelineVault = secretVault && renamedSecret ? vaultByFormerNames(secretVault, renamedSecret) : undefined;
+        const pipelineBuilds = new PipelineBuilds({ service: buildService!, repos: db.repos });
         const pipelines = new PipelineService({
           repos: db.repos,
+          builds: pipelineBuilds,
           targets: () => stepTargets,
           runs: () => pipelineRunRef.current,
           now,
@@ -5535,6 +5712,7 @@ export async function buildApp({
               pipelines,
               jobs: pipelineJobs,
               targets: stepTargets,
+              builds: pipelineBuilds,
               ...(pipelineVault ? { secrets: pipelineVault } : {}),
               ...(integrationService
                 ? {
@@ -6247,6 +6425,7 @@ export async function buildApp({
           return { jobs: queued };
         });
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
+        if (testDevices) registerTestDeviceRoutes(api, { repos: db.repos }, testDevices);
         if (nodeHistory) registerNodeHistoryRoute(api, { repos: db.repos }, nodeService, nodeHistory);
         if (gitProxyLimiter)
           registerRoute(api, routes.getGitProxyStats, { repos: db.repos }, () => gitProxyLimiter.stats());
@@ -6520,6 +6699,39 @@ export async function buildApp({
       if (db && runService) {
         const runs = runService;
         const global = globalController;
+        /** A message to a session, or to its chat's current one when it ended; wakes it. */
+        const deliverToSession: ChatRequestDeps['deliver'] = async (
+          run,
+          project,
+          text,
+          actor,
+          attachments = [],
+          link,
+        ) => {
+          // The request the message answers rides on its `run.input` event (VM-1150).
+          const opts = link ? { meta: { ...link } } : {};
+          // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
+          // them now (starting, asleep on a node that is away, no node) gets them once a session runs; the owner's
+          // get the 409 and send again.
+          const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
+          if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, held);
+          if (run.mode === 'controller') {
+            // Back to the chat that made the request (VM-2120); a chat closed meanwhile: the main chat.
+            return project.internal && global
+              ? global.say(text, actor, attachments, { ...held, chat: run.chat_id ?? null, orMain: true })
+              : runs.controllerSay(project, text, actor, attachments, held);
+          }
+          throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
+            reason: 'session_ended',
+          });
+        };
+        // The session that asked for a confirmation is told the outcome (VM-3111).
+        if (app.confirmations) {
+          app.confirmations.tell = async (run, text) => {
+            const project = db.repos.projects.get(run.project_id);
+            if (project) await deliverToSession(run, project, text, 'system');
+          };
+        }
         const chatRequests = new ChatRequests({
           repos: db.repos,
           // Progress cards (VM-1001): a job or run of the session's project, answered when it ends.
@@ -6569,24 +6781,7 @@ export async function buildApp({
               }
             : {}),
           log: (msg, data) => app.log.warn(data, msg),
-          deliver: async (run, project, text, actor, attachments = [], link) => {
-            // The request the message answers rides on its `run.input` event (VM-1150).
-            const opts = link ? { meta: { ...link } } : {};
-            // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
-            // them now (starting, asleep on a node that is away, no node) gets them once a session runs; the owner's
-            // get the 409 and send again.
-            const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
-            if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, held);
-            if (run.mode === 'controller') {
-              // Back to the chat that made the request (VM-2120); a chat closed meanwhile: the main chat.
-              return project.internal && global
-                ? global.say(text, actor, attachments, { ...held, chat: run.chat_id ?? null, orMain: true })
-                : runs.controllerSay(project, text, actor, attachments, held);
-            }
-            throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
-              reason: 'session_ended',
-            });
-          },
+          deliver: deliverToSession,
         });
         registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
         chatRequestsRef = chatRequests;
@@ -6747,8 +6942,13 @@ export async function buildApp({
             sources: attachmentSources,
           },
           uploadStore ? { store: uploadStore, limits: attachmentLimits } : undefined,
+          () => nodeScripts,
         );
       }
+      if (db) {
+        registerBuildRoutes(api, { repos: db.repos }, buildService!);
+      }
+      if (db && projectFiles) await registerProjectFileRoutes(api, { repos: db.repos }, projectFiles);
       if (db && logins && bus)
         registerEventsWs(api, {
           bus,

@@ -156,7 +156,8 @@ describe('parking a task another run holds (VM-2009)', () => {
     const [e, f] = [startRun('dev'), startRun('dev')];
     expect((await act(t, 'start', e.token)).status).toBe(200);
     const wait = await act(fresh(t), 'wait-owner', f.token, {
-      steps: 'Open the checkout page on a phone and pay with a test card.',
+      owner_steps: [{ do: 'Pay with a test card on a phone', look_for: 'the receipt', minutes: 3 }],
+      place: 'Phone',
       verified_in: 'fixtures',
       evidence: 'unit tests of the checkout form',
       left_for_owner: 'a real phone',

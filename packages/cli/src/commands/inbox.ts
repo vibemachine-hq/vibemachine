@@ -1,7 +1,7 @@
 // Inbox, ask, propose and approve-request commands (task 196, API.md "Inbox, activity").
 import { loadProjectSlugs, taskKeys } from './slugs.js';
 import type { FollowupView, InboxBulkAction, InboxBulkResult, InboxCreate, InboxItem } from '@vibem/shared';
-import { ApiError, hideMarkers } from '@vibem/shared/light';
+import { aboutMinutes, ApiError, hideMarkers, recordedWithoutCard } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { outlast } from '../outlast.js';
@@ -26,6 +26,8 @@ const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
 
 /** Status as shown: an auto-resolved item says which default was applied. */
 function statusOf(i: InboxItem): string {
+  // Never a card (task VM-3122): not to be counted as one that expired unread.
+  if (recordedWithoutCard(i)) return 'recorded(no card)';
   if (i.status === 'expired' && i.answer?.by === 'auto') return `auto-resolved(${i.answer.option ?? '-'})`;
   return i.status;
 }
@@ -69,6 +71,8 @@ function inboxDetail(i: InboxItem, names: { project?: string; tasks?: string[] }
       ['tasks', names.tasks ?? i.task_ids],
       ['run', i.run_id],
       ['created', `${i.created_at} by ${i.created_by}`],
+      ['place', i.owner_check?.place],
+      ['takes', i.owner_check?.minutes && aboutMinutes(i.owner_check.minutes)],
       ['group', i.group_key],
       ['cause', i.cause],
       ['stale', i.stale_reason && `${i.stale_reason} (since ${i.stale_at ?? '?'})`],
@@ -376,7 +380,8 @@ function listInbox(ctx: Context, mine: boolean): Promise<InboxItem[]> {
 export const inboxCommands: Command[] = [
   {
     path: ['inbox', 'ls'],
-    summary: 'list inbox items, newest first (expired = auto-resolved with the default)',
+    summary:
+      'list inbox items, newest first (expired = auto-resolved with the default; agent decisions: recorded = never was a card)',
     list: true,
     options: listOptions,
     async run(ctx) {

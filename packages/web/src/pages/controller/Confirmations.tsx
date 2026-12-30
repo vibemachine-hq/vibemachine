@@ -4,6 +4,9 @@
  * makes the master execute exactly that call once as the controller (task VM-1035), Reject refuses it. An item the
  * owner approved here stays until dismissed and shows the outcome: running, done (exit code of a job), failed, or why
  * it was not executed, with the card's Result section. The same items are in the Inbox.
+ *
+ * A call of the session shown here is a card in its transcript (task VM-3111, ConfirmationCard); this bar has only the
+ * open ones without a card there: of the chat's ended sessions, and of callers without a session.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CONFIRMATION_FINAL, type Confirmation, type InboxItem } from '@vibem/shared';
@@ -12,6 +15,8 @@ import { ShieldAlert, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
+import { InboxConfirmationBatch } from '../../transcript/ConfirmationBatch.js';
+import { useRunConfirmations } from '../../transcript/ConfirmationCard.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { Button } from '../controls.js';
 import { ErrorLine } from '../../ui/kit.js';
@@ -82,8 +87,9 @@ function ApprovedRow({ id, title, onDismiss }: { id: string; title: string; onDi
   );
 }
 
-export function Confirmations({ actor }: { actor: string }) {
+export function Confirmations({ actor, runId = null }: { actor: string; runId?: string | null }) {
   const qc = useQueryClient();
+  const cards = useRunConfirmations(runId);
   const items = useQuery({
     queryKey: key(actor),
     queryFn: async () =>
@@ -103,8 +109,15 @@ export function Confirmations({ actor }: { actor: string }) {
       void qc.invalidateQueries({ queryKey: ['inbox'] });
     },
   });
-  const open = openConfirmations(items.data ?? [], actor);
-  if (!open.length && !approved.length) return null;
+  const inherited = new Set((cards.data ?? []).filter((c) => c.run_id !== runId).map((c) => c.id));
+  const open = openConfirmations(items.data ?? [], actor).filter((i) => runId === null || inherited.has(i.id));
+  // Calls of one kind are one card (VM-3125); once answered here it stays with its results until dismissed.
+  const [kept, setKept] = useState<string[]>([]);
+  const inBatch = new Map<string, InboxItem[]>(kept.map((g) => [g, []]));
+  for (const i of open) if (i.group_key) inBatch.set(i.group_key, [...(inBatch.get(i.group_key) ?? []), i]);
+  const batches = [...inBatch];
+  const singles = open.filter((i) => !i.group_key);
+  if (!open.length && !approved.length && !kept.length) return null;
   return (
     <section aria-label="Confirmations" className="border-b border-bd bg-yellow/5">
       <ul className="divide-y divide-bd">
@@ -116,7 +129,32 @@ export function Confirmations({ actor }: { actor: string }) {
             onDismiss={() => setApproved((list) => list.filter((x) => x.id !== a.id))}
           />
         ))}
-        {open.map((i) => (
+        {batches.map(([group, members]) => (
+          <li key={group} className="px-4 py-2.5">
+            <InboxConfirmationBatch
+              group={group}
+              items={members}
+              onAnswered={() => setKept((k) => [...k.filter((g) => g !== group), group])}
+              {...(members.length
+                ? {}
+                : {
+                    corner: (
+                      <span className="absolute top-1.5 right-1.5">
+                        <Button
+                          square
+                          onClick={() => setKept((k) => k.filter((g) => g !== group))}
+                          label="Dismiss the answered confirmations"
+                          title="Dismiss"
+                        >
+                          <X size={14} aria-hidden="true" />
+                        </Button>
+                      </span>
+                    ),
+                  })}
+            />
+          </li>
+        ))}
+        {singles.map((i) => (
           <li key={i.id} className="flex min-w-0 flex-col gap-1.5 px-4 py-2.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <ShieldAlert size={15} aria-hidden="true" className="shrink-0 text-yellow" />

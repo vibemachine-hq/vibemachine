@@ -72,7 +72,7 @@ import {
   type LfsCopy,
 } from './mirror-lfs.js';
 import { parseCredential, repoCredential } from './remote-creds.js';
-import type { ProjectGit } from './providers.js';
+import { repoGit, type ProjectGit } from './providers.js';
 import { reviewMoves } from './ref-events.js';
 import type { SshUpstream } from './ssh-bridge.js';
 import { withSshGit, type SshGitOptions } from './ssh-git.js';
@@ -205,7 +205,7 @@ export interface MirrorPushOptions {
   repos: Pick<Repositories, 'repos' | 'projects' | 'config'>;
   git: Pick<GitProvider, 'gitCredential'>;
   /** Providers per project (task 411); preferred over `git`. */
-  gitFor?: Pick<ProjectGit, 'forProject'>;
+  gitFor?: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   vault?: { reveal(name: string): string };
   /** Cache of fetched sources (`<data>/mirror-cache`). */
   cacheDir: string;
@@ -363,7 +363,7 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       ? null
       : await repoCredential(repo, {
           reveal,
-          provider: () => (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.(),
+          provider: () => (opts.gitFor ? repoGit(opts.gitFor, repo) : opts.git).gitCredential?.(),
         });
     const target: Creds = mirror.credential ? parseCredential(reveal(mirror.credential)) : null;
 

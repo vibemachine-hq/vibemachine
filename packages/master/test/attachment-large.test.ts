@@ -2,7 +2,7 @@
  * Task VM-2106 acceptance: a large chat attachment goes the whole way — uploaded raw (`UploadStore`), validated and
  * redacted on disk, stored as the run's artifact, streamed over the node channel (`attachment.fetch`, protocol 49)
  * and saved in the session's `attachments/` folder — while the master's and the node's memory stay flat (both sides
- * run in this process: heap + array buffers are sampled throughout). `VIBEM_ATTACHMENT_TEST_MB` sets the size
+ * run in this process: live heap + array buffers, after a forced GC, are sampled throughout). `VIBEM_ATTACHMENT_TEST_MB` sets the size
  * (default 64; the acceptance measurement used 100).
  */
 import { createHash } from 'node:crypto';
@@ -10,6 +10,8 @@ import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { DEFAULT_CONFIG, PROTOCOL_VERSION, Redactor } from '@vibem/shared';
 import { NodeAgent, saveAttachments, type WebSocketLike } from '@vibem/node';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -21,6 +23,9 @@ import { NodeService, type NodeSocket } from '../src/nodes/service.js';
 import { attachmentArtifacts, storeAttachments, validateAttachments } from '../src/runs/attachments.js';
 import { UploadStore } from '../src/runs/uploads.js';
 import { memoryDb } from './db.js';
+
+setFlagsFromString('--expose-gc');
+const gc = runInNewContext('gc') as () => void;
 
 const MB = 1024 * 1024;
 const SIZE_MB = Number(process.env.VIBEM_ATTACHMENT_TEST_MB ?? 64);
@@ -132,23 +137,24 @@ it(`a ${SIZE_MB} MB chat attachment reaches the session's attachments/ folder wi
     }),
   );
 
-  // Memory of both sides, sampled while the file travels.
+  // Live memory of both sides, sampled while the file travels. Garbage is collected before each sample: how much of it
+  // V8 leaves lying around depends on the load and the worker's heap (up to 52 MB seen, VM-3110), not on the code.
   const mem = () => {
+    gc();
     const m = process.memoryUsage();
     return m.heapUsed + m.arrayBuffers;
   };
-  (globalThis as { gc?: () => void }).gc?.();
   const base = mem();
   let peak = base;
-  // With --expose-gc (`NODE_OPTIONS=--expose-gc`) garbage is collected before each sample: what stays is live memory.
-  const gc = (globalThis as { gc?: () => void }).gc;
-  const sampler = setInterval(
-    () => {
-      gc?.();
-      peak = Math.max(peak, mem());
-    },
-    gc ? 250 : 5,
-  );
+  // The next sample waits for at least twice what this one took: a fixed interval shorter than a full GC (a big heap, a
+  // busy node) ran GCs back to back and starved the transfer until the test timed out (VM-3116).
+  let sampler: NodeJS.Timeout;
+  const sample = () => {
+    const at = performance.now();
+    peak = Math.max(peak, mem());
+    sampler = setTimeout(sample, Math.max(100, 2 * (performance.now() - at)));
+  };
+  sampler = setTimeout(sample, 100);
   const started = Date.now();
 
   const staged = await uploads.put({
@@ -174,7 +180,7 @@ it(`a ${SIZE_MB} MB chat attachment reaches the session's attachments/ folder wi
   const ws = join(dir, 'ws');
   await mkdir(ws);
   const saved = await saveAttachments(ws, prepared.node, (id) => agent.fetchAttachment(run.id, id));
-  clearInterval(sampler);
+  clearTimeout(sampler);
   peak = Math.max(peak, mem());
   const seconds = (Date.now() - started) / 1000;
 
@@ -191,10 +197,9 @@ it(`a ${SIZE_MB} MB chat attachment reaches the session's attachments/ folder wi
   const growthMb = (peak - base) / MB;
   console.log(
     `VM-2106: ${SIZE_MB} MB attachment: upload → validate/redact → artifact → node channel → workspace in ` +
-      `${seconds.toFixed(1)} s; heap + array buffers grew at most ${growthMb.toFixed(1)} MB${gc ? ' (live, after GC)' : ''}`,
+      `${seconds.toFixed(1)} s; live heap + array buffers grew at most ${growthMb.toFixed(1)} MB`,
   );
-  // Whole-file buffering would grow memory by at least the file and its base64 (over twice its size). Streaming keeps
-  // 10–35 MB live for 100 MB (measured with --expose-gc); without forced GC uncollected chunks count too.
-  expect(growthMb).toBeLessThan(gc ? Math.max(40, SIZE_MB * 0.4) : Math.max(48, SIZE_MB * 0.8));
+  // Whole-file buffering would grow memory by at least the file (its base64: more). Streaming keeps 10–35 MB live.
+  expect(growthMb).toBeLessThan(Math.max(40, SIZE_MB * 0.4));
   agent.stop();
 }, 120_000);

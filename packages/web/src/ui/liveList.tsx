@@ -17,14 +17,18 @@ export interface Admitted<T> {
 
 /**
  * Which items to show: the known ones, plus new ones unless `hold` and they would land above a known row. Pure: the
- * caller adds `admitted` to `known`.
+ * caller adds `admitted` to `known`, with their cards. `cardOf` names a card that shows several items and lists new ones
+ * by itself (VM-3146): an item held for a card on screen is not counted, and it comes in once it is all the card has
+ * left, so the card stays.
  */
 export function admitLive<T>(
   items: readonly T[],
   keyOf: (t: T) => string,
   known: ReadonlySet<string>,
   hold: boolean,
+  cardOf: (t: T) => string | null = () => null,
 ): Admitted<T> {
+  const onScreen = new Set(items.filter((t) => known.has(keyOf(t))).map(cardOf));
   let lastKnown = -1;
   items.forEach((t, i) => {
     if (known.has(keyOf(t))) lastKnown = i;
@@ -34,11 +38,13 @@ export function admitLive<T>(
   let held = 0;
   items.forEach((t, i) => {
     const k = keyOf(t);
+    const card = cardOf(t);
+    const cardKnown = card !== null && known.has(card);
     if (known.has(k)) shown.push(t);
-    else if (!hold || i > lastKnown) {
+    else if (!hold || i > lastKnown || (cardKnown && !onScreen.has(card))) {
       shown.push(t);
       admitted.push(k);
-    } else held++;
+    } else if (!cardKnown) held++;
   });
   return { shown, admitted, held };
 }
@@ -66,6 +72,7 @@ export function useLiveList<T>(
   items: readonly T[] | undefined,
   keyOf: (t: T) => string,
   resetKey: string,
+  cardOf: (t: T) => string | null = () => null,
 ): LiveList<T> {
   const [hovered, setHovered] = useState(false);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
@@ -91,11 +98,15 @@ export function useLiveList<T>(
     return { items: items ? [...items] : [], held: 0, release, fresh: () => false, hoverProps };
   }
   // The refs only ever grow by what this render shows, so a repeated render (StrictMode) gives the same result.
-  const res = admitLive(items, keyOf, known.current, hovered && !releasing.current);
+  const res = admitLive(items, keyOf, known.current, hovered && !releasing.current, cardOf);
   releasing.current = false;
   for (const k of res.admitted) {
     known.current.add(k);
     arrived.current.add(k);
+  }
+  for (const t of res.shown) {
+    const card = cardOf(t);
+    if (card !== null) known.current.add(card);
   }
   const fresh = (k: string) => arrived.current.has(k);
   return { items: res.shown, held: res.held, release, fresh, hoverProps };

@@ -6,7 +6,7 @@
  * idempotently (a failed attempt is retried and skips what is gone):
  *   1. repos VibeMachine created on its git provider (unless kept) — external remotes are never deleted, only unlinked;
  *   2. node data on every node (workspaces, mirrors, caches, browser profiles, Nix profile, containers/images/volumes);
- *   3. master files: artifacts, transcripts, the mirror cache;
+ *   3. master files: artifacts, transcripts, project files, the mirror cache;
  *   4. secrets used only by this project (and its deploy key); shared ones lose the project;
  *   5. database rows (the project row cascades to repos, tasks, milestones, runs, inbox, memory, prompts, schedules,
  *      automations, artifacts, skills; project-only MCP entries and entity history are removed); tasks of other
@@ -31,7 +31,7 @@ import type { ProjectDeletionRecord } from '../db/schema.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import { providerRepoName, type GitProvider } from '../git/index.js';
-import type { ProjectGit } from '../git/providers.js';
+import { repoGit, type ProjectGit, type RepoHostRef } from '../git/providers.js';
 import { deployKeySecret } from '../git/ssh.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import { isLimitKept } from '../runs/limit-resume.js';
@@ -44,6 +44,7 @@ const LIVE_RUN_STATUSES = ['queued', 'starting', 'running'] as const;
 export const NODE_DATA = [
   'workspaces and repo mirrors',
   'caches',
+  'project files',
   'browser profiles',
   'Nix project profile',
   'containers, images and volumes',
@@ -83,6 +84,8 @@ export interface ProjectTrashOptions {
   artifacts?: { delete(id: string, actor: string): Promise<void> };
   /** Transcript files of runs. */
   transcripts?: { remove(runId: string): void };
+  /** Project files on the master (VM-3075). */
+  projectFiles?: { purge(projectId: string): Promise<void> };
   nodePurge?: NodePurge;
   /** Settles what tasks of other projects lose with the project's tasks (TaskService.projectPurged, VM-2360). */
   tasksPurged?: (project: Pick<Project, 'id' | 'name'>) => void;
@@ -100,8 +103,8 @@ export class ProjectTrash {
     return this.opts.db.repos;
   }
 
-  private git(projectId: string): GitProvider {
-    return this.opts.gitFor?.forProject(projectId) ?? this.opts.git;
+  private git(repo: RepoHostRef): GitProvider {
+    return this.opts.gitFor ? repoGit(this.opts.gitFor, repo) : this.opts.git;
   }
 
   private atomic<T>(fn: () => T): T {
@@ -140,10 +143,10 @@ export class ProjectTrash {
   }
 
   private async repoPlan(project: Project, keep: ReadonlySet<string>): Promise<DeletionPlanRepo[]> {
-    const git = this.git(project.id);
     const made = this.provisioned(project.id);
     const out: DeletionPlanRepo[] = [];
     for (const repo of this.repos.repos.list(project.id)) {
+      const git = this.git(repo);
       let providerRepo: string | null = null;
       if (repo.remote && git.capabilities.repos) {
         try {
@@ -356,13 +359,13 @@ export class ProjectTrash {
     const result: Record<string, unknown> = {};
 
     progress(5, 'git provider repos');
-    const git = this.git(project.id);
     const repos = await this.repoPlan(project, keep);
     const deleted: string[] = [];
     for (const r of repos) {
       signal.throwIfAborted();
       if (r.action === 'delete' && r.provider_repo) {
-        await git.deleteRepo(r.provider_repo);
+        const row = this.repos.repos.get(r.id);
+        await this.git({ project_id: project.id, host: row?.host ?? null }).deleteRepo(r.provider_repo);
         deleted.push(r.provider_repo);
         log(`provider repo ${r.provider_repo} deleted`);
       } else {
@@ -388,6 +391,7 @@ export class ProjectTrash {
       if (this.opts.artifacts) await this.opts.artifacts.delete(a.id, 'system');
       artifacts++;
     }
+    await this.opts.projectFiles?.purge(project.id);
     const runs = this.repos.runs.list({ project_id: project.id });
     for (const run of runs) this.opts.transcripts?.remove(run.id);
     if (this.opts.dataDir) {

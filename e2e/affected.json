@@ -85,7 +85,8 @@
         "packages/web/src/pages/NodeUpdateCard.tsx",
         "packages/web/src/pages/NodeDeployTargetsCard.tsx",
         "packages/web/src/pages/NodePackagesCard.tsx",
-        "packages/web/src/pages/JoinTokensCard.tsx"
+        "packages/web/src/pages/JoinTokensCard.tsx",
+        "packages/web/src/pages/TestDevicesCard.tsx"
       ],
       "grep": "node"
     },
@@ -101,6 +102,8 @@
     { "paths": ["packages/web/src/ui/scheduler.tsx"], "grep": "research side mode|design side mode|scheduler" },
     { "paths": ["packages/web/src/pages/pause-points/"], "grep": "pause point|pause after cycle" },
     { "paths": ["packages/web/src/pages/runs/"], "grep": "run" },
+    { "paths": ["packages/web/src/pages/builds/"], "grep": "sweep: project|attachment" },
+    { "paths": ["packages/web/src/pages/gallery/"], "grep": "gallery|sweep: project" },
     {
       "paths": ["packages/web/src/pages/controller/", "packages/web/src/pages/chats/"],
       "grep": "chat|controller|slash|composer|compaction|context meter"

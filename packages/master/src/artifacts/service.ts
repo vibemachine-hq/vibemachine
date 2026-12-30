@@ -2,7 +2,7 @@
  * Artifacts (SPEC §17.5, task 155): upload of run outputs (streamed, capped per object and per run), metadata,
  * content and retention. An artifact belongs to its run's project and is linked to the run's tasks plus the tasks
  * named on upload; after its kind's retention (`ARTIFACT_RETENTION_DAYS`) the `gc` job removes it unless a linked task
- * is still open (not done/cancelled).
+ * is still open (not done/cancelled) or a build in use holds it (recommended or installed somewhere, VM-3139).
  */
 import {
   ARTIFACT_RETENTION_DAYS,
@@ -10,6 +10,7 @@ import {
   type Artifact,
   type ArtifactKind,
   type ArtifactStore,
+  type ByteRange,
 } from '@vibem/shared';
 import type { Grant } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
@@ -38,7 +39,7 @@ export interface ArtifactUpload {
 }
 
 export interface ArtifactServiceOptions {
-  repos: Pick<Repositories, 'artifacts' | 'runs' | 'tasks'> & Partial<Pick<Repositories, 'projects'>>;
+  repos: Pick<Repositories, 'artifacts' | 'runs' | 'tasks'> & Partial<Pick<Repositories, 'projects' | 'builds'>>;
   store: ArtifactStore;
   events?: EventBus;
   now?: () => number;
@@ -152,6 +153,63 @@ export class ArtifactService {
   }
 
   /**
+   * The file a pipeline step built (VM-3148): a `build` artifact of the project without a run, with the limits of a run's
+   * uploads; the files of the builds a pipeline run recorded count towards its total.
+   */
+  async storeStepFile(input: {
+    projectId: string;
+    pipelineRunId: string;
+    name: string;
+    mime: string | undefined;
+    data: AsyncIterable<Uint8Array>;
+    length?: number;
+    actor: string;
+  }): Promise<Artifact> {
+    const mime = (input.mime ?? 'application/octet-stream').trim();
+    if (!MIME.test(mime) || mime.length > 200) throw HttpError.badRequest('Content-Type must be a mime type');
+    const cap = this.opts.runMaxBytes ?? ARTIFACT_RUN_MAX_BYTES;
+    const used = (this.repos.builds?.list({ project_id: input.projectId }) ?? [])
+      .filter((b) => b.pipeline_run_id === input.pipelineRunId)
+      .reduce((n, b) => n + (b.file?.size ?? 0), 0);
+    if (used >= cap) throw tooLarge(`the files of the pipeline run's builds reached ${cap} bytes`);
+    const limit = Math.min(this.opts.store.capabilities.maxBytes, cap - used);
+    if (input.length !== undefined && input.length > limit) throw tooLarge(`artifact larger than ${limit} bytes`);
+    let stored;
+    try {
+      stored = await this.opts.store.put({
+        key: `pipeline-runs/${input.pipelineRunId}/${input.name}`,
+        mime,
+        data: input.data,
+        maxBytes: limit,
+      });
+    } catch (err) {
+      if (err instanceof ArtifactTooLargeError) throw tooLarge(`artifact larger than ${limit} bytes`);
+      throw err;
+    }
+    const record = this.repos.artifacts.create({
+      project_id: input.projectId,
+      run_id: null,
+      task_ids: [],
+      kind: 'build',
+      name: input.name,
+      mime,
+      size: stored.size,
+      sha256: stored.sha256,
+      store_ref: stored.storeRef,
+      created_by: input.actor,
+      expires_at: new Date(this.now() + ARTIFACT_RETENTION_DAYS.build * DAY_MS).toISOString(),
+    });
+    this.opts.events?.publish({
+      type: 'artifact.created',
+      actor: input.actor,
+      project_id: input.projectId,
+      summary: `artifact ${record.name} (${record.kind}, ${record.size} bytes)`,
+      data: { artifact_id: record.id, kind: record.kind, name: record.name, size: record.size },
+    });
+    return this.repos.artifacts.publicFields(record);
+  }
+
+  /**
    * Files attached to a task without a run (task VM-147): stored like run artifacts under `tasks/<task id>/`, linked to
    * the task, images as `screenshot` and other files as `attachment`; retention keeps them while the task is open.
    * The caller has validated them (count, types, sizes, redaction) against the project's config `attachments`.
@@ -218,10 +276,13 @@ export class ArtifactService {
     return a;
   }
 
-  async content(record: ArtifactRecord): Promise<AsyncIterable<Uint8Array>> {
-    const data = await this.opts.store.get(record.store_ref);
+  async content(record: ArtifactRecord, range?: ByteRange): Promise<AsyncIterable<Uint8Array>> {
+    const { store } = this.opts;
+    const data = await (range && store.capabilities.ranges
+      ? store.get(record.store_ref, range)
+      : store.get(record.store_ref));
     if (!data) throw HttpError.notFound('artifact content is missing from the store');
-    return data;
+    return range && !store.capabilities.ranges ? slice(data, range) : data;
   }
 
   async delete(id: string, actor: string, ownProject: string | null = null, ifMatch?: number[]): Promise<void> {
@@ -239,14 +300,20 @@ export class ArtifactService {
 
   /**
    * Retention (`gc` job): removes artifacts past `expires_at` whose linked tasks are all closed (or gone). Returns
-   * what it removed and how many were kept for open tasks.
+   * what it removed and how many were kept for open tasks and for builds in use.
    */
-  async gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number }> {
+  async gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number; kept_for_builds: number }> {
     const at = new Date(this.now()).toISOString();
     let removed = 0;
     let bytes = 0;
     let kept = 0;
+    let keptForBuilds = 0;
+    const inUse = this.repos.builds?.artifactsInUse() ?? new Set<string>();
     for (const a of this.repos.artifacts.expired(at, 10_000)) {
+      if (inUse.has(a.id)) {
+        keptForBuilds++;
+        continue;
+      }
       const open = a.task_ids.some((id) => {
         const t = this.repos.tasks.resolve(id);
         return t !== undefined && !CLOSED.has(t.status);
@@ -260,7 +327,18 @@ export class ArtifactService {
       removed++;
       bytes += a.size;
     }
-    return { removed, bytes, kept_for_open_tasks: kept };
+    return { removed, bytes, kept_for_open_tasks: kept, kept_for_builds: keptForBuilds };
+  }
+}
+
+/** The bytes of `range` out of a whole object (a store that cannot read a part of one). */
+async function* slice(data: AsyncIterable<Uint8Array>, { start, end }: ByteRange): AsyncIterable<Uint8Array> {
+  let at = 0;
+  for await (const chunk of data) {
+    const part = chunk.subarray(Math.max(0, start - at), Math.max(0, end + 1 - at));
+    if (part.byteLength) yield part;
+    at += chunk.byteLength;
+    if (at > end) return;
   }
 }
 

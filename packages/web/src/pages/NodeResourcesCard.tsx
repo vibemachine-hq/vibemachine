@@ -211,6 +211,7 @@ function DiskDetails({ node: n }: { node: Node }) {
       ['Images', u.images_mb],
       ['Caches', u.caches_mb],
       ['Workspaces', u.workspaces_mb],
+      ['Project files', u.project_files_mb],
       ['Nix store', u.nix_mb],
     ];
     for (const [label, v] of sizes) if (v !== undefined) parts.push([label, mb(v)]);

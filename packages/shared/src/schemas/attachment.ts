@@ -21,6 +21,7 @@ export {
   ATTACHMENT_BODY_LIMIT,
   ATTACHMENTS_DIR,
   attachmentMimeOf,
+  MEDIA_MIME,
   type AttachmentImageType,
 } from './attachment-limits.js';
 export { attachmentFileName, attachmentPathName } from './attachment-names.js';

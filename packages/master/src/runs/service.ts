@@ -70,6 +70,8 @@ import {
   modelProvider,
   runProfileProvider,
   runProfileKey,
+  attachedElsewhere,
+  pickTestDevices,
 } from '@vibem/shared';
 import { isOomFailure, oomRetryRefusal, planOomRetry, type OomRetryPlan, type OomRetryRefusal } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf, isShortThrottle } from '@vibem/agent-adapters';
@@ -88,7 +90,8 @@ import { isVariant, isVariantRun, runVariant, variantName } from '../tasks/desig
 import { chatModel, chooseModel, variantModel, type ModelChoice, type ProfileInput } from './model-policy.js';
 import { explainPlacement, modeLimitRefusal, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
-import { requiredMountRefusal } from '../nodes/mounts.js';
+import type { TestDeviceService } from '../nodes/test-devices.js';
+import { projectFilesRefusal, requiredMountRefusal } from '../nodes/mounts.js';
 import type { NodeScopeTarget } from '@vibem/shared';
 import type { RunLogService } from './run-log.js';
 import {
@@ -144,12 +147,15 @@ import {
   type ValidatedAttachment,
 } from './attachments.js';
 import { setupErrorKey } from './setup-hold.js';
+import type { ServiceOutages } from '../outages/service-outages.js';
 import {
   afterRetriesReason,
   isTransientSetupFailure,
+  outageReason,
   planSetupRetry,
   SETUP_RETRY_EVENT,
   SETUP_RETRY_MAX,
+  SETUP_RETRY_MODES,
   SETUP_RETRY_WINDOW_MS,
   setupRetryReason,
 } from './setup-retry.js';
@@ -229,6 +235,10 @@ export interface RunDispatcher {
 }
 
 export interface RunServiceOptions {
+  /** The project has files (VM-3075): only nodes that can fetch them take its runs. */
+  hasProjectFiles?: (projectId: string) => boolean;
+  /** The protocol a connected node speaks; null = not connected. */
+  nodeProtocol?: (nodeId: string) => number | null;
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
     Partial<
@@ -236,6 +246,7 @@ export interface RunServiceOptions {
         Repositories,
         | 'repos'
         | 'devices'
+        | 'testDevices'
         | 'events'
         | 'accounts'
         | 'controllerPending'
@@ -244,6 +255,8 @@ export interface RunServiceOptions {
         | 'apiTokens'
       >
     >;
+  /** Test devices (task VM-3120): a new run holds those of its task from its creation. */
+  testDevices?: Pick<TestDeviceService, 'acquire'>;
   accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose' | 'providerFor'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
@@ -271,6 +284,11 @@ export interface RunServiceOptions {
    * held. Refuses every start but interactive sessions (controller, chats), which help to fix it.
    */
   secretsHold?: (project: Project) => string | null;
+  /**
+   * Outside services that do not answer (task VM-3123): starts that need one are refused (409 `service_unavailable`),
+   * like {@link secretsHold} not for interactive sessions; a run that fails in setup because of one ends `stopped`.
+   */
+  outages?: Pick<ServiceOutages, 'hold' | 'verdict' | 'setupFailure'>;
   /** Share of the project's daily budget spent today, 0–100 (model policy input; null = no budget). */
   budgetPct?: (project: Project, config: Config) => number | null;
   /**
@@ -831,6 +849,9 @@ export class RunService {
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
     const needs = interactive ? null : (this.opts.secretsHold?.(project) ?? null);
     if (needs) throw new HttpError(409, 'needs_secrets', needs);
+    // The owner may start anyway (`force`): the master's view of the service may be the wrong one.
+    const outage = interactive || force ? null : (this.opts.outages?.hold(project) ?? null);
+    if (outage) throw new HttpError(409, 'service_unavailable', outage);
     const effective = resolveConfig({
       global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
@@ -1219,6 +1240,8 @@ export class RunService {
           ...(body.node ? { node_pinned: true } : {}),
         },
       }) as Run;
+      // Held from now on (VM-3120), not only from its dispatch: two starts at once cannot both count on the device.
+      if (!interactive) this.opts.testDevices?.acquire(created.id, requiredDevices(task), project.id);
       this.opts.events?.publish({
         type: 'run.queued',
         actor,
@@ -1823,6 +1846,22 @@ export class RunService {
   }
 
   /**
+   * A work run that failed before its agent started while a service it needs does not answer (task VM-3123): the
+   * reason to end it `stopped` with — no attempt, no stall, no setup hold; the tasks wait for the service. Null = its
+   * failure stands (a service only suspected is probed now, and {@link retrySetup} tries the run again).
+   */
+  outageStop(run: Run, reason: string): string | null {
+    if (run.started_at || !SETUP_RETRY_MODES.has(run.mode)) return null;
+    const verdict = this.opts.outages?.setupFailure({ id: run.project_id }, reason);
+    return verdict?.state === 'down' ? outageReason(verdict.message, reason) : null;
+  }
+
+  /** Whether a service the run's project needs does not answer now (VM-3123): a refused push then says nothing. */
+  serviceDown(run: Pick<Run, 'project_id'>): boolean {
+    return this.opts.outages?.verdict({ id: run.project_id })?.state === 'down';
+  }
+
+  /**
    * A task run that failed in setup (VM-1744, SPEC §6.4): with a transient cause and retries left it goes back to
    * `queued` and {@link dispatchSetupRetries} sends it again after the backoff; its tasks stay with it (no attempt
    * counted, no setup hold, no stall). Returns whether it was re-queued; false = end it as before.
@@ -1841,7 +1880,9 @@ export class RunService {
     )
       .filter((e) => (e.data as { key?: unknown } | null)?.key === key)
       .map((e) => e.ts);
-    const plan = planSetupRetry(run, reason, recent, now);
+    const suspected =
+      !run.started_at && this.opts.outages?.setupFailure({ id: run.project_id }, reason)?.state === 'checking';
+    const plan = planSetupRetry(run, reason, recent, now, suspected);
     if (!plan.retry) {
       if (plan.attempts > 0 || isTransientSetupFailure(reason)) {
         this.opts.runLog?.record(run.id, {
@@ -1898,7 +1939,16 @@ export class RunService {
     const out: Run[] = [];
     for (const run of this.opts.repos.runs.list({ status: 'queued' }) as Run[]) {
       const retry = run.stamps?.setup_retry;
-      if (!retry?.next_at || Date.parse(retry.next_at) > now) continue;
+      if (!retry?.next_at) continue;
+      // The service it needs turned out to be down (VM-3123): it ends now and its tasks wait, not the run. One that
+      // is still being checked keeps the run waiting.
+      const outage = this.opts.outages?.verdict({ id: run.project_id });
+      if (outage?.state === 'down') {
+        const last = retry.attempts.at(-1)?.reason ?? '';
+        out.push(this.end(run, 'stopped', outageReason(outage.message, last), 'system'));
+        continue;
+      }
+      if (outage || Date.parse(retry.next_at) > now) continue;
       // Claimed by clearing `next_at` while still queued: a stop meanwhile, or a second tick, wins or skips.
       const claimed = this.opts.repos.runs.updateIfStatus(run.id, ['queued'], {
         reason: null,
@@ -1922,7 +1972,9 @@ export class RunService {
         this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'failed', output: why });
         const current = this.opts.repos.runs.get(run.id) as Run | undefined;
         if (!current || ENDED_RUN_STATUSES.has(current.status)) continue;
-        if (!this.retrySetup(current, why, 'system')) {
+        const down = this.outageStop(current, why);
+        if (down) out.push(this.end(current, 'stopped', down, 'system'));
+        else if (!this.retrySetup(current, why, 'system')) {
           out.push(this.end(current, 'failed', afterRetriesReason(why, n), 'system'));
         }
       }
@@ -1975,6 +2027,7 @@ export class RunService {
         this.variantOf(run, config)?.accounts,
         failed,
         run.stamps?.account_pin,
+        run.id,
       );
     } catch (err) {
       const why = err instanceof HttpError ? err.message.replace(/^no node can take the run: /, '') : String(err);
@@ -4925,6 +4978,8 @@ export class RunService {
     avoid?: ReadonlySet<string>,
     /** A run profile's pinned account (VM-1911): only that account. */
     accountPin?: string,
+    /** The run being moved (VM-1813): the test devices it holds are free for it. */
+    forRun?: string,
   ): {
     node: Node;
     account: ReturnType<AccountService['select']>;
@@ -4995,19 +5050,32 @@ export class RunService {
       ...(accountPin !== undefined ? { pin: accountPin } : {}),
     });
     // Without the devices repository (tests without devices) a device requirement cannot be met anywhere.
+    const holds = (id: string) => {
+      const holder = repos.runs.get(id);
+      return !!holder && !ENDED_RUN_STATUSES.has(holder.status);
+    };
+    // Test devices (VM-3120): one that cannot be had now refuses every node, an attached one all but its own.
+    const wantedDevices = pickTestDevices(
+      repos.testDevices?.list() ?? [],
+      devices,
+      project.id,
+      forRun ?? null,
+      holds,
+      this.now(),
+    );
+    const hasFiles = this.opts.hasProjectFiles?.(project.id) ?? false;
     const deviceRefusal = (node: Node): string | null => {
-      const res = pickDevices(repos.devices?.list(node.id) ?? [], devices, project.id, null, (id) => {
-        const holder = repos.runs.get(id);
-        return !!holder && !ENDED_RUN_STATUSES.has(holder.status);
-      });
+      const { short, picked, rest } = wantedDevices;
+      if (short) return `device "${short.label}": ${short.why}`;
+      const own = repos.devices?.list(node.id) ?? [];
+      const away = attachedElsewhere(picked, own);
+      if (away) return away;
+      const res = pickDevices(own, rest, project.id, null, holds);
       return 'short' in res ? `device "${res.short.label}": ${res.short.why}` : null;
     };
     const gpuRefusal = (node: Node): string | null => {
       if (!gpu) return null;
-      const res = pickGpus(repos.devices?.list(node.id) ?? [], gpu, project.id, null, (id) => {
-        const holder = repos.runs.get(id);
-        return !!holder && !ENDED_RUN_STATUSES.has(holder.status);
-      });
+      const res = pickGpus(repos.devices?.list(node.id) ?? [], gpu, project.id, null, holds);
       return 'short' in res ? `gpu: ${res.short}` : null;
     };
     const attempt = (overcommit: boolean) =>
@@ -5047,7 +5115,7 @@ export class RunService {
             projectId: project.id,
             projectSlug: project.slug,
             mode: configModeOf(runMode ?? 'dev') as NodeScopeTarget['mode'],
-          }),
+          }) ?? projectFilesRefusal(hasFiles, this.opts.nodeProtocol?.(node.id) ?? null),
       });
     const result = attempt(force);
     const explain = explainPlacement(result);

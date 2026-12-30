@@ -15,13 +15,24 @@
  * - **Env**: the step's env reaches the container like a run's secrets (the node fetches it with `secrets.request`;
  *   never in the container config, a message or a log), and **only** it: no other project vault secret. The command
  *   itself travels the same way (`VIBEM_STEP_COMMAND`, unset before it runs) inside the `$VIBEM_OUTPUT` wrapper.
+ * - **Input builds** (VM-3142): the file of each is streamed to the node and mounted read-only outside the checkout;
+ *   `VIBEM_BUILD_<NAME>_FILE` holds its path (nodes of protocol 52).
+ * - **A file the step built** (`record_build.file`, VM-3148): the node stores it as an artifact of the project once the
+ *   command succeeded; the upload counts towards the step's timeout.
  * - **Timeout**: the step's, enforced by the node (at most 2 h). An abort (cancel, shutdown) stops waiting and sends
  *   `script.stop` (VM-1152): the node stops the container; an older node ends it at that timeout.
  */
-import type { PipelineStep, ScriptCheckout } from '@vibem/shared';
+import {
+  attachmentFileName,
+  attachmentPathName,
+  type PipelineStep,
+  type ScriptCheckout,
+  type ScriptFile,
+} from '@vibem/shared';
 import { createHash } from 'node:crypto';
 import { ulid } from 'ulid';
 import type { NodeScripts } from '../../pipelines/node-scripts.js';
+import { buildEnvName } from '../build-fields.js';
 import type {
   PipelineStepContext,
   PipelineStepResult,
@@ -88,6 +99,23 @@ export function stepCheckout(
 export function sharedWorkspaceKey(runId: string, repos: readonly string[] | undefined): string {
   const set = repos?.length ? [...new Set(repos)].sort().join('\n') : '*';
   return `pipe-${runId.toLowerCase()}-${createHash('sha256').update(set).digest('hex').slice(0, 10)}`;
+}
+
+/** The files of the run's input builds for a step's container (VM-3142). */
+export function buildFiles(run: PipelineStepContext['run']): ScriptFile[] {
+  return (run.builds ?? []).flatMap(({ name, build }) => {
+    if (!build?.file) return [];
+    if (!build.artifact_id) throw new Error(`the file ${build.file.name} of build ${name} was removed`);
+    return [
+      {
+        env: buildEnvName(name, 'file'),
+        name: attachmentPathName(attachmentFileName(build.file.name)),
+        artifact_id: build.artifact_id,
+        size: build.file.size,
+        sha256: build.file.sha256,
+      },
+    ];
+  });
 }
 
 export class NodeTarget implements PipelineTargetRunner {
@@ -160,6 +188,9 @@ export class NodeTarget implements PipelineTargetRunner {
     const minutes = ctx.step.timeout_minutes ?? DEFAULT_TIMEOUT_MIN;
     const timeoutS = Math.min(minutes * 60, MAX_TIMEOUT_S);
     if (minutes * 60 > MAX_TIMEOUT_S) ctx.log(`vibem: the node stops a step after ${MAX_TIMEOUT_S / 3600} h\n`);
+    // Commands of the pipeline's own (node and docker steps) get the input builds' files.
+    const files = extra.scratch || extra.command ? [] : buildFiles(ctx.run);
+    const file = extra.scratch || extra.command ? undefined : ctx.step.record_build?.file;
     const marker = outputMarker();
     const command = wrapCommand(
       [
@@ -174,7 +205,7 @@ export class NodeTarget implements PipelineTargetRunner {
     const noted = (line: string) => ctx.log(`vibem: ${line}\n`);
     // A step with its own ref gets its own checkout; the others share one per repo set and node.
     const key = t.ref || extra.scratch ? undefined : sharedWorkspaceKey(ctx.run.id, t.repos);
-    const { res, node, shared } = await this.opts.scripts.dispatch(
+    const { res, node, shared, collected } = await this.opts.scripts.dispatch(
       { log: noted, progress: () => undefined, signal: ctx.signal, ...(ctx.untimed ? { untimed: ctx.untimed } : {}) },
       {
         id: (this.opts.newId ?? ulid)(),
@@ -189,6 +220,10 @@ export class NodeTarget implements PipelineTargetRunner {
         ...(t.node ? { node: t.node } : {}),
         ...(extra.tools ? { tools: true } : {}),
         ...(key ? { workspace_key: key } : {}),
+        ...(files.length ? { files } : {}),
+        ...(file
+          ? { collect: { path: file, pipeline_run_id: ctx.run.id, actor: `pipeline:${ctx.run.pipeline_id}` } }
+          : {}),
         session_env: { ...ctx.env, ...extra.env, [STEP_COMMAND_ENV]: extra.command?.script ?? ctx.step.run ?? 'true' },
         isolated: true,
       },
@@ -225,7 +260,11 @@ export class NodeTarget implements PipelineTargetRunner {
     if (ctx.signal.aborted) throw new Error(`stopped on node ${node.name}`);
     if (res.timed_out) throw new Error(`timed out on node ${node.name} after ${timeoutS} s`);
     if (res.oom) throw new Error(`killed on node ${node.name}: out of memory (${t.memory_mb ?? DEFAULT_MEMORY_MB} MB)`);
-    return { exit_code: res.exit_code ?? 1, ...(output ? { output } : {}) };
+    return {
+      exit_code: res.exit_code ?? 1,
+      ...(output ? { output } : {}),
+      ...(collected ? { file: collected } : {}),
+    };
   }
 
   /** Releases the run's shared workspaces on their nodes (best effort, never throws). */

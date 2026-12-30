@@ -3,6 +3,7 @@
  * triggers, targets and runs, and which steps of a run may be rerun. Pure functions, unit-tested in `model.test.ts`.
  */
 import type {
+  Build,
   Pipeline,
   PipelineRun,
   PipelineRunStep,
@@ -75,6 +76,8 @@ export interface Draft {
   rules: Pipeline['rules'];
   vars: Record<string, string>;
   secrets: { env: string; secret: string }[];
+  /** Recommended builds the runs take (VM-3142). */
+  builds: Pipeline['builds'];
   steps: PipelineStep[];
   rollback_steps: PipelineStep[];
   approval: boolean;
@@ -149,6 +152,7 @@ export function blankDraft(global: boolean): Draft {
     rules: {},
     vars: {},
     secrets: [],
+    builds: [],
     steps: [{ ...newStep([], global), name: global ? 'deploy' : 'build' }],
     rollback_steps: [],
     approval: false,
@@ -165,6 +169,7 @@ export function draftOf(p: Pipeline): Draft {
     rules: p.rules,
     vars: p.vars,
     secrets: p.secrets,
+    builds: p.builds,
     steps: p.steps,
     rollback_steps: p.rollback_steps,
     approval: p.approval,
@@ -193,6 +198,7 @@ export function draftFromDoc(doc: unknown, global: boolean): Draft {
     rules: pick('rules', {}),
     vars: pick('vars', {}),
     secrets: pick('secrets', []),
+    builds: pick('builds', []),
     steps: pick('steps', []),
     rollback_steps: pick('rollback_steps', []),
     approval: pick('approval', false),
@@ -256,6 +262,7 @@ export function saveBody(d: Draft) {
     rules: clean(d.rules ?? {}),
     vars: d.vars,
     secrets: d.secrets.filter((s) => s.env || s.secret),
+    builds: d.builds.filter((b) => b.name || b.package),
     steps: d.steps.map(cleanStep),
     rollback_steps: d.rollback_steps.map(cleanStep),
     approval: d.approval,
@@ -275,6 +282,7 @@ export function yamlDoc(d: Draft): Record<string, unknown> {
   if (b.runs_may_run) doc.runs_may_run = true;
   if (Object.keys(b.vars).length) doc.vars = b.vars;
   if (b.secrets.length) doc.secrets = b.secrets;
+  if (b.builds.length) doc.builds = b.builds;
   doc.steps = b.steps;
   if (b.rollback_steps.length) doc.rollback_steps = b.rollback_steps;
   return doc;
@@ -307,6 +315,7 @@ export const FIELD_LABELS: Record<keyof Draft, string> = {
   rollback_steps: 'Rollback steps',
   vars: 'Variables',
   secrets: 'Secrets',
+  builds: 'Input builds',
   rules: 'Rules',
 };
 export const FIELDS = Object.keys(FIELD_LABELS) as (keyof Draft)[];
@@ -391,6 +400,17 @@ export function varsText(d: Pick<Draft, 'vars' | 'secrets'>): string {
     ...(secrets ? [`${secrets} secret${secrets === 1 ? '' : 's'}`] : []),
   ];
   return parts.join(', ') || 'none';
+}
+
+/** The input builds in one line: `app, server`, or `none`. */
+export function buildsText(builds: Draft['builds']): string {
+  return builds.map((b) => b.name || b.package || 'unnamed').join(', ') || 'none';
+}
+
+/** The variables steps use most of an input build; of file and image only the one `build` has, both while unknown. */
+export function buildVars(name: string, build?: Pick<Build, 'file' | 'image'>): string[] {
+  const content = build?.image ? ['IMAGE'] : build?.file ? ['FILE'] : ['FILE', 'IMAGE'];
+  return ['VERSION', 'COMMIT', ...content].map((f) => `$VIBEM_BUILD_${name.toUpperCase().replaceAll('-', '_')}_${f}`);
 }
 
 /** Moves `steps[from]` to index `to` (clamped); the same list when nothing moves. */

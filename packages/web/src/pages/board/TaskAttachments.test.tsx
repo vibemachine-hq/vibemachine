@@ -93,6 +93,7 @@ describe('task attachments (task VM-148)', () => {
       <QueryClientProvider client={c}>
         <TaskAttachments
           task={{ id: 'T1', key: 'VM-1' }}
+          project="shop"
           section={(title, right, body) => (
             <section>
               <h3>
@@ -131,6 +132,7 @@ describe('task attachments (task VM-148)', () => {
         <QueryClientProvider client={c}>
           <TaskAttachments
             task={{ id: key, key: 'VM-1' }}
+            project="shop"
             section={(title, right, body) => (
               <section>
                 <h3>

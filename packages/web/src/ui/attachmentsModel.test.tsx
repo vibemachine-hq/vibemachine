@@ -88,8 +88,10 @@ describe('composer attachments (task 537)', () => {
     ]);
     const html = renderToString(<TranscriptView blocks={[block!]} live={false} />);
     expect(html).toContain('src="/api/v1/artifacts/A1/content"');
-    expect(html).toContain('max-h-[320px]');
-    expect(html).toContain('href="/api/v1/artifacts/A1/content"');
+    // The height is reserved before the picture loads, and a click opens the viewer (VM-3121).
+    expect(html).toContain('h-[320px]');
+    expect(html).toMatch(/<button[^>]+aria-label="View [^"]*shot\.png"/);
+    expect(html).not.toContain('picture-carousel');
     expect(html).toContain('href="/api/v1/artifacts/A2/content"');
     expect(html).toContain('153012-build.log');
     expect(html).toContain('4 KB');

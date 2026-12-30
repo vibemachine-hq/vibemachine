@@ -40,6 +40,8 @@ import { matchesWorkflow, WORKFLOW_RUN_EVENT } from '../git/ci-workflow-runs.js'
 import { lineFingerprint } from '../git/ssh.js';
 import { integrationByName } from '../integrations/by-name.js';
 import { looksSecret } from '../mcp/service.js';
+import type { PipelineBuilds } from './builds.js';
+import { BUILD_FIELDS, buildEnvName, describeBuild } from './build-fields.js';
 import { nextWindowStart } from './rules.js';
 import type { PipelineTargets } from './targets.js';
 import { dockerEndpoint, dockerHostOf } from './targets/docker.js';
@@ -72,6 +74,8 @@ export interface PipelineServiceDeps {
   events?: EventBus;
   /** Connected nodes with their deploy targets (the node service); absent = nodes are only checked by name. */
   nodes?: () => readonly PipelineNodeView[];
+  /** Input builds and records (VM-3142); absent = they are not checked. */
+  builds?: Pick<PipelineBuilds, 'resolve' | 'targetProblem'>;
   /** The step targets (VM-848): their own checks at save and in the dry-run; late-bound (they use the service). */
   targets?: () => PipelineTargets;
   /** The owner's timezone and the clock, for the dry-run's window check (VM-989). */
@@ -111,6 +115,7 @@ const DEFINITION_KEYS = new Set([
   'rules',
   'vars',
   'secrets',
+  'builds',
   'steps',
   'rollback_steps',
   'approval',
@@ -189,6 +194,7 @@ export class PipelineService {
       rules: def.rules ?? {},
       vars: def.vars ?? {},
       secrets: def.secrets ?? [],
+      builds: def.builds ?? [],
       steps: def.steps,
       rollback_steps: def.rollback_steps ?? [],
       approval: def.approval ?? false,
@@ -233,6 +239,7 @@ export class PipelineService {
       rules: def.rules ?? row.rules,
       vars: def.vars ?? row.vars,
       secrets: def.secrets ?? row.secrets,
+      builds: def.builds ?? row.builds,
       steps: def.steps ?? row.steps,
       rollback_steps: def.rollback_steps ?? row.rollback_steps,
       approval: def.approval ?? row.approval,
@@ -436,6 +443,14 @@ export class PipelineService {
       envNames.add(s.env);
     });
 
+    // Input builds (VM-3142).
+    const buildNames = (p.builds ?? []).map((b) => b.name);
+    if (buildNames.length && !p.project_id)
+      out.push('builds: a global pipeline has no project whose builds it could take');
+    buildNames.forEach((name, i) => {
+      if (buildNames.indexOf(name) !== i) out.push(`builds[${i}]: the name ${name} is used twice`);
+    });
+
     // Triggers.
     p.triggers.forEach((t, i) => {
       const where = `triggers[${i}]`;
@@ -462,6 +477,7 @@ export class PipelineService {
       out.push(
         ...this.stepProblems(s, where, p, projectRepos, visible, { checkSecret, checkIntegration, checkNode, literal }),
       );
+      out.push(...this.recordProblems(s, where, p, projectRepos, new Set([...visible, s.name])));
       const kind = pipelineTargetKind(s.target);
       const target = this.deps.targets?.()[kind];
       for (const problem of target?.validate?.(s, { id: null, project_id: p.project_id, name: p.name }) ?? []) {
@@ -642,6 +658,51 @@ export class PipelineService {
     return out;
   }
 
+  /** What a step records (VM-3142); its placeholders may name its own outputs. */
+  private recordProblems(
+    s: PipelineStep,
+    where: string,
+    p: PipelineInput,
+    projectRepos: readonly string[],
+    visible: ReadonlySet<string>,
+  ): string[] {
+    const out: string[] = [];
+    const { record_build: made, record_installs: installs = [] } = s;
+    if ((made || installs.length) && !p.project_id) {
+      return [`${where}: a global pipeline has no project to record builds in`];
+    }
+    const texts = (at: string, record: object) => {
+      for (const [field, v] of Object.entries(record)) {
+        if (typeof v === 'string') out.push(...this.placeholderProblems(v, `${at}.${field}`, p, visible));
+      }
+    };
+    if (made) {
+      texts(`${where}.record_build`, made);
+      if (made.file && !s.target.node && !s.target.docker) {
+        out.push(`${where}.record_build.file: only node and docker steps have a checkout to take a file from`);
+      }
+      if (made.repo && !projectRepos.includes(made.repo)) {
+        out.push(`${where}.record_build.repo: the project has no repo ${made.repo}`);
+      }
+    }
+    const recorded = [...p.steps, ...p.rollback_steps]
+      .filter((x) => visible.has(x.name))
+      .flatMap((x) => (x.record_build ? [x.record_build.package] : []));
+    installs.forEach((r, i) => {
+      const at = `${where}.record_installs[${i}]`;
+      texts(at, r);
+      if (r.build && !p.builds?.some((b) => b.name === r.build)) {
+        out.push(`${at}.build: ${r.build} is none of the pipeline's builds`);
+      }
+      if (r.package && !recorded.includes(r.package)) {
+        out.push(`${at}.package: neither this step nor an earlier one records a build of ${r.package}`);
+      }
+      const problem = r.target.includes('{{') ? null : this.deps.builds?.targetProblem(p.project_id!, r.kind, r.target);
+      if (problem) out.push(`${at}.target: ${problem}`);
+    });
+    return out;
+  }
+
   private placeholderProblems(text: string, where: string, p: PipelineInput, visible: ReadonlySet<string>): string[] {
     const out: string[] = [];
     for (const m of text.matchAll(PLACEHOLDER)) {
@@ -651,12 +712,18 @@ export class PipelineService {
         if (path.length !== 2 || !(path[1]! in p.vars)) out.push(`${where}: {{${m[1]}}} names no var`);
       } else if (root === 'trigger') {
         if (path.length !== 2 || !/^[a-z_]+$/.test(path[1]!)) out.push(`${where}: {{${m[1]}}} is not trigger.<field>`);
+      } else if (root === 'builds') {
+        if (path.length !== 3 || !(BUILD_FIELDS as readonly string[]).includes(path[2]!)) {
+          out.push(`${where}: {{${m[1]}}} is not builds.<name>.<${BUILD_FIELDS.join('|')}>`);
+        } else if (!p.builds?.some((b) => b.name === path[1])) {
+          out.push(`${where}: {{${m[1]}}} names none of the pipeline's builds`);
+        }
       } else if (root === 'steps') {
         if (path.length !== 4 || path[2] !== 'outputs')
           out.push(`${where}: {{${m[1]}}} is not steps.<step>.outputs.<key>`);
         else if (!visible.has(path[1]!)) out.push(`${where}: {{${m[1]}}} names no earlier step`);
       } else {
-        out.push(`${where}: {{${m[1]}}} is not a placeholder (vars.*, trigger.*, steps.<step>.outputs.*)`);
+        out.push(`${where}: {{${m[1]}}} is not a placeholder (vars.*, trigger.*, builds.*, steps.<step>.outputs.*)`);
       }
     }
     return out;
@@ -697,6 +764,17 @@ export class PipelineService {
                   : `outside its windows now (${tz}): a run would wait until ${next === null ? 'a window opens' : new Date(next).toISOString()}`,
             },
       );
+    }
+    for (const b of this.deps.builds?.resolve(row.project_id, row.builds) ?? []) {
+      const loose = b.build?.image && !b.build.image.digest;
+      checks.push({
+        check: `build ${b.name}`,
+        status: !b.build || (b.build.file && !b.build.artifact_id) ? 'error' : loose ? 'warn' : 'ok',
+        detail:
+          describeBuild(b) +
+          (b.build?.file && !b.build.artifact_id ? ': its file was removed' : '') +
+          (loose ? ': recorded without a digest, its tag may move' : ''),
+      });
     }
     if (body.vars) {
       for (const k of Object.keys(body.vars)) {
@@ -762,6 +840,7 @@ export class PipelineService {
     return [
       ...Object.keys(row.vars),
       ...row.secrets.map((x) => x.env),
+      ...row.builds.flatMap((b) => BUILD_FIELDS.map((f) => buildEnvName(b.name, f))),
       ...Object.keys(s.env ?? {}),
       'VIBEM_PIPELINE',
       'VIBEM_PIPELINE_RUN',

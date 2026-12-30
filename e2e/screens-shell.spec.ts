@@ -324,7 +324,17 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
         const [r, a] = await Promise.all([row.boundingBox(), active.boundingBox()]);
         return !!r && !!a && a.x >= r.x - 2 && a.x + a.width <= r.x + r.width + 2;
       };
-      const tabs = ['controller', 'board', 'runs', 'workbench', 'memory', 'automation', 'settings'] as const;
+      const tabs = [
+        'controller',
+        'board',
+        'runs',
+        'gallery',
+        'builds',
+        'workbench',
+        'memory',
+        'automation',
+        'settings',
+      ] as const;
       if (phone) {
         // Design VM-1598: one 48 px bar (back · name + section ▾ · Needs you · ⋮), no tab row, no app bar above it.
         const bar = page.getByTestId('phone-bar');
@@ -348,13 +358,13 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
           await expect(title).toContainText('Shop');
           await expect(title).toContainText(tab[0]!.toUpperCase() + tab.slice(1));
         }
-        // The Section sheet: the seven sections with counts, the current one marked; it switches sections…
+        // The Section sheet: every section with counts, the current one marked; it switches sections…
         await page.goto(`${base()}/projects/shop/board`);
         await settle(page);
         await title.click();
         const sheet = page.getByRole('dialog', { name: 'Sections' });
         const sections = sheet.getByRole('navigation', { name: 'Project sections' });
-        await expect(sections.getByRole('link')).toHaveCount(7);
+        await expect(sections.getByRole('link')).toHaveCount(tabs.length);
         await expect(sections.getByRole('link', { name: /^Board/ })).toHaveAttribute('aria-current', 'page');
         await expect(sections.getByRole('link', { name: /^Runs/ })).toContainText('live');
         await check(page, w, info, 'vm1625-section-sheet');
@@ -404,7 +414,7 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
         ).toHaveAttribute('aria-current', 'page');
         await page.keyboard.press('Escape');
       } else {
-        // Seven tabs, no More row (VM-1440): the old tabs redirect into them.
+        // Every tab in one row, no More row (VM-1440): the old tabs redirect into them.
         for (const tab of tabs) {
           await page.goto(`${base()}/projects/shop/${tab}`);
           await settle(page);

@@ -12,6 +12,8 @@ import {
   Bot,
   ChevronDown,
   FileText,
+  Images,
+  Package,
   Inbox,
   MessageSquare,
   Link2,
@@ -38,6 +40,7 @@ import { resetMainScroll, riseIn } from '../ui/motion.js';
 import { useProjects } from '../ui/projects.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../ui/Sheet.js';
 import { START_RUN_LABEL, type StartMode } from './board/StartRun.js';
+import { useHasBuilds } from './builds/buildQueries.js';
 import { projectTabs, visibleTabs, type ProjectTabItem } from './ProjectPage.js';
 import { useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
@@ -92,6 +95,8 @@ const ICONS: Record<string, LucideIcon> = {
   controller: Bot,
   board: SquareKanban,
   runs: Play,
+  gallery: Images,
+  builds: Package,
   workbench: SquareTerminal,
   memory: Brain,
   automation: Workflow,
@@ -257,6 +262,7 @@ function SectionSheet({
   })();
   const kindOf = new Map(list.map((p) => [p.id, p.kind]));
   const simple = useSimple();
+  const hasBuilds = useHasBuilds(project.id, simple && project.kind !== 'workshop');
   return (
     <Sheet
       title={project.name}
@@ -276,7 +282,7 @@ function SectionSheet({
         </nav>
       ) : null}
       <nav aria-label="Project sections">
-        {visibleTabs(projectTabs(project.kind), project.kind, simple, current.key).map((t) => {
+        {visibleTabs(projectTabs(project.kind), project.kind, simple, current.key, hasBuilds).map((t) => {
           const Icon = t.key === 'workbench' && project.kind === 'workshop' ? FileText : (ICONS[t.key] ?? SquareKanban);
           const on = t.key === current.key;
           const c = sectionCount(t.key, counts);

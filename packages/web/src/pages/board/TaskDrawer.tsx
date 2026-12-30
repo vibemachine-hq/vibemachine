@@ -54,7 +54,7 @@ import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { CostMark, TaskCostView, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
-import { ago, fullTime } from '../../ui/format.js';
+import { ago, fullTime, plural } from '../../ui/format.js';
 import { typeLabel } from '../inbox/ItemCard.js';
 import {
   EmptyState,
@@ -919,6 +919,28 @@ export function DrawerBody({
             <p className="text-[13px] text-tx3">{extras.noAcceptance}</p>
           )}
         </Section>
+        {task.owner_check ? (
+          // A split owner check (VM-3124): the test run does its steps, then the owner gets theirs.
+          <Section title="Owner check">
+            <div className="flex flex-col gap-1 text-[13px] leading-6 break-words" data-testid="task-owner-check">
+              <p className="text-tx2">
+                The test run does first{task.owner_check.place ? ` (${task.owner_check.place})` : ''}:
+              </p>
+              <ul className="list-disc pl-5">
+                {task.owner_check.run_steps.map((s, i) => (
+                  <li key={i}>
+                    <TaskKeyText text={s} />
+                  </li>
+                ))}
+              </ul>
+              <p className="text-tx2">
+                {task.owner_check.owner_steps.length
+                  ? `Then ${plural(task.owner_check.owner_steps.length, 'step')} for you, as a card in Needs me.`
+                  : 'Nothing is left for you after them.'}
+              </p>
+            </div>
+          </Section>
+        ) : null}
         {task.verification?.trim() ? (
           // Extra checks on top of the standard verification (VM-1746): runs report each one in the handoff.
           <Section title={extras.verificationTitle}>
@@ -935,6 +957,7 @@ export function DrawerBody({
         <UiShots taskId={task.id} section={(title, body) => <Section title={title}>{body}</Section>} />
         <TaskAttachments
           task={task}
+          project={project.slug}
           section={(title, right, body) => (
             <Section title={title} right={right} fold>
               {body}

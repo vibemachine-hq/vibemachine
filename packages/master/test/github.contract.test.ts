@@ -123,6 +123,31 @@ describe('github adapter on fixtures (VM-830)', () => {
   });
 });
 
+it('names the permissions a fine-grained token lacks, without creating anything (VM-3117)', async () => {
+  const denied = { message: 'Resource not accessible by personal access token' };
+  const posts: string[] = [];
+  const fetch: FetchLike = (url, init) => {
+    const path = String(url).replace(REPLAY_API, '');
+    const answer = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }));
+    if (init?.method === 'POST') {
+      posts.push(`${path} ${String(init.body)}`);
+      return path === '/user/repos' || path.endsWith('/pulls') ? answer(403, denied) : answer(422, { message: 'x' });
+    }
+    if (path === '/user') return answer(200, { login: 'me' });
+    if (path.startsWith('/user/repos')) return answer(200, [{ name: 'app', owner: { login: 'me' } }]);
+    return path.includes('/hooks') ? answer(403, denied) : answer(200, {});
+  };
+  const r = await new GitHubIntegrationAdapter({ fetch }).test(config(REPLAY_URL, REPLAY_TOKENS.fine_grained, null));
+  const missing = Object.fromEntries(r.capabilities.filter((c) => !c.ok).map((c) => [c.name, c.missing_scopes]));
+  expect(missing).toMatchObject({
+    'repos.create': ['Administration: write (or Repository creation: write)'],
+    pull_requests: ['Pull requests: write'],
+    webhooks: ['Webhooks: write'],
+  });
+  expect(r.capabilities.find((c) => c.name === 'push')).toMatchObject({ ok: true, detail: null });
+  expect(posts.every((p) => p.endsWith(' {}'))).toBe(true);
+});
+
 describe('github adapter: Enterprise Server and owners (VM-830)', () => {
   const scripted = (answers: Record<string, [number, unknown]>) => {
     const urls: string[] = [];

@@ -149,6 +149,11 @@ export const Repo = named(
     role: RepoRole,
     /** Git provider ref or URL. */
     remote: z.string(),
+    /**
+     * The git integration that hosts this repo when it is not the project's (VM-3117); null = the project's
+     * `git_provider`. Set when the repo is added. Absent from an older master.
+     */
+    host: z.string().nullable().optional(),
     /** Relative mount path in the workspace; the workspace repo is ".". */
     path: z.string(),
     default_branch: z.string(),
@@ -210,8 +215,17 @@ export const Repo = named(
 );
 export type Repo = z.infer<typeof Repo>;
 
-export const RepoCreate = named(
-  'RepoCreate',
+/** Name of a repo at its git host: what every supported host takes. */
+const RemoteRepoName = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/, 'expected letters, digits, ".", "_" or "-" (at most 100 characters)')
+  .refine((s) => !/\.(git|wiki|rss|atom)$/i.test(s), 'must not end in .git, .wiki, .rss or .atom');
+
+export const REPO_VISIBILITIES = ['private', 'public'] as const;
+
+/** A repo of a new project (`ProjectCreate.repos`): created on the project's own git provider, always private. */
+export const ProjectRepoCreate = named(
+  'ProjectRepoCreate',
   z.object({
     name: RepoName,
     role: RepoRole.default('code'),
@@ -228,6 +242,29 @@ export const RepoCreate = named(
     mirrors: RepoMirrors.optional(),
     integration: RepoIntegration.optional(),
     issue_sync: z.boolean().optional(),
+    /** Only when a repo is added to a project that exists (VM-3117). */
+    host: z.never({ error: 'add the repo after the project exists to choose its git host' }).optional(),
+    remote_name: z.never({ error: 'add the repo after the project exists to choose its remote name' }).optional(),
+    visibility: z.never({ error: 'add the repo after the project exists to choose its visibility' }).optional(),
+  }),
+);
+export type ProjectRepoCreate = z.input<typeof ProjectRepoCreate>;
+
+export const RepoCreate = named(
+  'RepoCreate',
+  ProjectRepoCreate.extend({
+    /**
+     * The git integration (name or id) that hosts the repo (VM-3117); default the project's git provider. Without
+     * `remote` the repo is created there, with it the integration must host that repo.
+     */
+    host: NonEmptyString.max(100).optional(),
+    /**
+     * Its name at the host when it is created there; default `<project>-<repo>`. With `host`, `remote_name` or
+     * `visibility` given exactly this name is used: a taken one is a 409 and nothing changes.
+     */
+    remote_name: RemoteRepoName.optional(),
+    /** Visibility of a repo created at the host; default `private`. A controller's `public` waits for the owner. */
+    visibility: z.enum(REPO_VISIBILITIES).optional(),
   }),
 );
 export type RepoCreate = z.input<typeof RepoCreate>;

@@ -23,7 +23,7 @@ export interface McpCheckTarget {
   /** Node install of the server (task 257): checked against that installed version. */
   install?: { kind: string; package?: string | undefined; version?: string | undefined } | null | undefined;
   /** The project of a project-only server: checked in that project's run image (VM-3083). */
-  project?: { id: string; slug: string } | undefined;
+  project?: { id: string; slug: string; own_image?: true | undefined } | undefined;
 }
 
 export interface McpCheckResult {
@@ -49,7 +49,7 @@ export interface McpCheckOptions {
    * The run image this node has for a project (`ProjectImages.current`): null = the project's runs use the plain
    * one, undefined = unknown here (the check runs in the plain image and says so).
    */
-  projectImage?: (project: { id: string; slug: string }) => Promise<string | null | undefined>;
+  projectImage?: (project: NonNullable<McpCheckTarget['project']>) => Promise<string | null | undefined>;
   /** Container network (`none` proves an installed server needs no download; default bridge). */
   network?: string;
   fetch?: typeof fetch;

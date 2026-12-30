@@ -23,6 +23,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, statfsSync } from 'node:fs';
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import type { RepoHostRef } from './providers.js';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
@@ -1534,12 +1535,13 @@ export function projectReadProxyUpstream(
         remote: string;
         credential: string | null;
         provider_access: boolean;
+        host?: string | null | undefined;
         readonly?: boolean;
         role?: string;
       }[];
     };
   },
-  gitFor: (projectId: string) => {
+  gitFor: (repo: RepoHostRef) => {
     gitCredential?(): Promise<{ username: string; password: string } | null | undefined>;
   },
   vault?: { reveal(name: string): string },
@@ -1571,7 +1573,7 @@ export function projectReadProxyUpstream(
       if (repo.credential && !vault) return undefined;
       const cred = await repoCredential(repo, {
         reveal: (name) => vault!.reveal(name),
-        provider: () => gitFor(project.id).gitCredential?.(),
+        provider: () => gitFor({ project_id: project.id, host: repo.host ?? null }).gitCredential?.(),
       });
       return { url: repo.remote, project: project.slug, ...(cred ? { authorization: basic(cred) } : {}) };
     },

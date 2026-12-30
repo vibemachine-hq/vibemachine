@@ -175,7 +175,8 @@ export const RunStamps = named(
      * Run merges queued and not finished yet (VM-2012): written before the merge is queued, removed when it ran; a
      * restarted master queues them again. `repos`/`allow`/`approved`: a held merge the owner approved or a secret-scan
      * allowance (absent = the run-end merge of every repo). A merge whose node was away keeps its rest here
-     * (VM-2265): `settled` = the repos merged or failed before, `run_end` = it is the merge at the run's end.
+     * (VM-2265), as does one whose git server does not answer (VM-3135): `settled` = the repos merged or failed before,
+     * `run_end` = it is the merge at the run's end.
      */
     merge_pending: z
       .array(
@@ -1504,6 +1505,8 @@ export const RUN_LOG_STEPS = [
   'dispatch',
   'secrets',
   'workspace',
+  /** The project's files fetched to the node (VM-3075). */
+  'files',
   'tools',
   'image',
   'container',

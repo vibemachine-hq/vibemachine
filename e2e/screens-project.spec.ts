@@ -1003,6 +1003,37 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
   );
 });
 
+test('gallery: filter, open and compare pictures', { tag: '@both' }, async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/sync-music/gallery`);
+  const tiles = page.getByRole('list', { name: 'Gallery' }).getByRole('listitem');
+  await expect(tiles.first()).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Name', exact: true }).fill('LIBRARY-1280');
+  await expect(tiles).toHaveCount(2);
+  await tiles
+    .first()
+    .getByRole('button', { name: /^View / })
+    .click();
+  await expect(page.getByRole('dialog', { name: 'Image library-1280.png' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  for (const i of [0, 1])
+    await tiles
+      .nth(i)
+      .getByRole('button', { name: /^Compare / })
+      .click();
+  await page.getByRole('region', { name: 'Compare' }).getByRole('button', { name: 'Compare', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Compare pictures' });
+  await expect(dialog.getByRole('img')).toHaveCount(2);
+  await dialog.getByRole('radio', { name: 'Slider' }).click();
+  await dialog.getByRole('slider').press('Home');
+  await expect(dialog.getByRole('slider')).toHaveAttribute('aria-valuenow', '0');
+  await check(page, w, info, 'gallery-compare');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await tiles.first().getByRole('link', { name: /run/ }).click();
+  await expect(page).toHaveURL(/\/runs\/\w+\?tab=artifacts/);
+});
+
 test('workshop: automations and schedules', async ({ page }, info) => {
   test.setTimeout(180_000);
   await step(page, 'automations: a webhook signing secret is pasted into the vault, never echoed (VM-82)', async () => {

@@ -52,6 +52,7 @@ describe('owner checks (task VM-139)', () => {
       verified: null,
       build: null,
       evidence: null,
+      cannot: null,
       rest: 'Please look at the dashboard.',
     });
   });

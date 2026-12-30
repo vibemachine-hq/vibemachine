@@ -31,6 +31,23 @@ export const ATTACHMENT_UPLOAD_TTL_MS = 6 * 60 * 60 * 1000;
 /** Workspace directory attachments are saved in (`attachments/<YYYY-MM-DD>/<name>`); git-excluded in sessions. */
 export const ATTACHMENTS_DIR = 'attachments';
 
+/** Video and sound by file extension, as browsers play them (task VM-3126). */
+export const MEDIA_MIME: Readonly<Record<string, string>> = {
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+};
+
 /** Mime types by file extension for clients that attach files from disk (CLI `--attach`, vibem-mcp `{path}`). */
 const MIME_BY_EXT: Readonly<Record<string, string>> = {
   png: 'image/png',
@@ -39,6 +56,7 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   gif: 'image/gif',
   webp: 'image/webp',
   svg: 'image/svg+xml',
+  ...MEDIA_MIME,
   pdf: 'application/pdf',
   json: 'application/json',
   xml: 'application/xml',

@@ -108,10 +108,11 @@ const SECURITY_PATCH: Record<(typeof SECURITY_CONFIG_PATHS)[number], object> = {
   docker_in_run: { docker_in_run: { enabled: true } },
   notifications: { notifications: { ui_url: 'https://attacker.example.com' } },
   'terminal.network': { terminal: { network: 'project' } },
+  'inbox.confirmation_minutes': { inbox: { confirmation_minutes: 1440 } },
 };
 
 /** Security keys the global controller still cannot change on the global layer without a switch (VM-346). */
-const GLOBAL_KEPT = ['gates', 'gate_hooks', 'notifications'] as const;
+const GLOBAL_KEPT = ['gates', 'gate_hooks', 'notifications', 'inbox.confirmation_minutes'] as const;
 
 describe('danger switches (task 319)', () => {
   it('off by default: controllers get 403 for approvals and every security key', async () => {

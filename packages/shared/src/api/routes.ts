@@ -6,6 +6,20 @@ import {
   AttachmentUploadQuery,
   TaskAttachmentsRequest,
 } from '../schemas/attachment.js';
+import {
+  ProjectFileContentParams,
+  ProjectFileContentQuery,
+  ProjectFiles,
+  ProjectFilesAdd,
+  ProjectFilesAdded,
+  ProjectFilesManifest,
+  ProjectFilesQuery,
+  ProjectFilesRemoved,
+  ProjectFilesRemoveQuery,
+  ProjectFileUploadParams,
+  ProjectFileUploadQuery,
+  ProjectFileUploadResult,
+} from '../schemas/project-files.js';
 import { MasterUpdateList } from '../schemas/master-update.js';
 import { MasterUpdateStatus } from '../schemas/master-release.js';
 import { DbQueriesReset, DbStats, DbStatsQuery } from '../schemas/db-stats.js';
@@ -71,7 +85,7 @@ import {
   FollowUpListQuery,
 } from '../schemas/chat-request.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
-import { Confirmation, ConfirmationQuery } from '../schemas/confirmation.js';
+import { Confirmation, ConfirmationCard, ConfirmationQuery } from '../schemas/confirmation.js';
 import {
   PROJECT_ARCHIVE_MAX_BYTES,
   ProjectArchive,
@@ -107,7 +121,15 @@ import {
   TestMachineParams,
   TestMachineRemoved,
 } from '../schemas/test-machines.js';
-import { Artifact, ArtifactListQuery, ArtifactUploadQuery, TaskAttachmentListQuery } from '../schemas/artifact.js';
+import {
+  Artifact,
+  ArtifactListQuery,
+  ArtifactUploadQuery,
+  GalleryItem,
+  GalleryQuery,
+  TaskAttachmentListQuery,
+} from '../schemas/artifact.js';
+import { Build, BuildCreate, BuildInstallCreate, BuildListQuery, BuildPatch } from '../schemas/build.js';
 import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
 import { described } from '../schemas/registry.js';
 import { PermissionsQuery, PermissionsView } from '../permissions.js';
@@ -287,6 +309,16 @@ import {
   ToolLatest,
 } from '../schemas/node.js';
 import { Device, DevicePatch } from '../schemas/device.js';
+import {
+  TestDeviceAccess,
+  TestDeviceAuthorize,
+  TestDeviceCreate,
+  TestDeviceFacts,
+  TestDevicePatch,
+  TestDeviceProposal,
+  TestDeviceUse,
+  TestDeviceView,
+} from '../schemas/test-device.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate, NodeRemoveResult } from '../schemas/node-protocol.js';
 import {
   ContainerLogsQuery,
@@ -543,6 +575,9 @@ const SecretParams = z.object({ name: SecretName });
 const AccountParams = z.object({ id: described(NonEmptyString, 'Account ULID or name') });
 const SetupTokenParams = z.object({ login_id: Ulid });
 const NodeParams = z.object({ id: described(NonEmptyString, 'Node ULID or name') });
+const TestDeviceParams = z.object({
+  dev: described(z.string().min(1).max(100), 'Test device ULID or name (case-insensitive)'),
+});
 const NodeToolParams = NodeParams.extend({ name: described(NonEmptyString.max(64), 'Tool name (claude, codex)') });
 const ContainerParams = NodeParams.extend({
   container: described(NonEmptyString.max(256), 'Container id, unique id prefix or name'),
@@ -1052,6 +1087,8 @@ const coreRoutes = defineRoutes({
     tags: ['repos'],
     scopes: [O, C],
     params: ProjectParams,
+    // Publishing is the owner's decision (VM-3117); a private repo needs `repos.edit` only.
+    destructive: ({ body }) => (body as { visibility?: string } | undefined)?.visibility === 'public',
     body: RepoCreate,
     response: Repo,
     status: 201,
@@ -1546,7 +1583,10 @@ const coreRoutes = defineRoutes({
     params: ProjectParams,
     response: ProjectIntegrations,
   },
+});
 
+/** Tasks, pause points, milestones and lanes: their answers repeat the whole task. */
+const taskRoutes = defineRoutes({
   // ── Tasks ─────────────────────────────────────────────────────────────────
   listTasks: {
     method: 'GET',
@@ -1790,7 +1830,8 @@ const coreRoutes = defineRoutes({
   waitOwner: {
     method: 'POST',
     path: '/tasks/:id/wait-owner',
-    summary: 'Hand a check to the owner (owner_task item; the task waits on it)',
+    summary:
+      'Split an owner check: a test run does its run steps, the owner gets those that need a person (owner_task item)',
     tags: ['tasks'],
     scopes: [O, R, C],
     params: TaskParams,
@@ -1851,7 +1892,7 @@ const coreRoutes = defineRoutes({
   addAssumption: {
     method: 'POST',
     path: '/tasks/:id/assumptions',
-    summary: 'Record an assumption (an inbox card when risky or per inbox.assumption_cards)',
+    summary: 'Record an assumption (an inbox card with a risk, or per inbox.assumption_cards)',
     tags: ['tasks'],
     scopes: [R],
     params: TaskParams,
@@ -2041,7 +2082,9 @@ const coreRoutes = defineRoutes({
     ifMatch: true,
     response: LaneView,
   },
+});
 
+const restRoutes = defineRoutes({
   // ── Inbox and activity ────────────────────────────────────────────────────
   listInbox: {
     method: 'GET',
@@ -2191,6 +2234,17 @@ const coreRoutes = defineRoutes({
     params: IdParams,
     query: ConfirmationQuery,
     response: Confirmation,
+  },
+  askConfirmationAgain: {
+    method: 'POST',
+    path: '/confirmations/:id/ask-again',
+    summary:
+      'Ask the session whose call expired unanswered to make it again (once per card): the session gets a message, ' +
+      'nothing runs. 409 not_expired, asked_again, session_ended',
+    tags: ['inbox'],
+    scopes: [O],
+    params: IdParams,
+    response: ConfirmationCard,
   },
   getInboxSecret: {
     method: 'GET',
@@ -3343,6 +3397,17 @@ const coreRoutes = defineRoutes({
     query: ChatRequestListQuery,
     response: z.object({ items: z.array(ChatRequest) }),
   },
+  getRunConfirmations: {
+    method: 'GET',
+    path: '/runs/:id/confirmations',
+    summary:
+      "The calls of a session that needed the owner's confirmation, as the cards of its chat, oldest first: the call, " +
+      "its state and result. A controller session's list also has the open ones of its chat's ended sessions",
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
+    response: z.object({ items: z.array(ConfirmationCard) }),
+  },
   getRunFollowUps: {
     method: 'GET',
     path: '/runs/:id/follow-ups',
@@ -3692,6 +3757,17 @@ const coreRoutes = defineRoutes({
     query: ArtifactListQuery,
     response: listOf(Artifact),
   },
+  listGallery: {
+    method: 'GET',
+    path: '/gallery',
+    summary:
+      'Pictures, videos, sounds and PDFs of tasks, runs and chats with their source, newest first ' +
+      '(filter by project, media, source, task, run, name and time)',
+    tags: ['artifacts'],
+    scopes: [O, C, R],
+    query: GalleryQuery,
+    response: listOf(GalleryItem),
+  },
   getArtifact: {
     method: 'GET',
     path: '/artifacts/:id',
@@ -3704,7 +3780,8 @@ const coreRoutes = defineRoutes({
   getArtifactContent: {
     method: 'GET',
     path: '/artifacts/:id/content',
-    summary: 'Artifact content (its mime type; HTML/SVG are sent as attachments, sandboxed)',
+    summary:
+      'Artifact content (its mime type; HTML/SVG are sent as attachments, sandboxed); one byte `Range` answers 206',
     tags: ['artifacts'],
     scopes: [O, C, R],
     params: IdParams,
@@ -4714,8 +4791,8 @@ const coreRoutes = defineRoutes({
   },
 });
 
-// The registry is split in two `defineRoutes` calls: as one object literal its inferred type grew past what the
-// compiler serializes into declarations (TS7056). Keep new sections in either half.
+// The registry is split into several `defineRoutes` calls: as one object literal its inferred type grew past what the
+// compiler serializes into declarations (TS7056). Keep new sections in any part.
 const nodeRoutes = defineRoutes({
   // ── Nodes and accounts (read) ─────────────────────────────────────────────
   listNodes: {
@@ -5283,6 +5360,115 @@ const nodeRoutes = defineRoutes({
     body: DevicePatch,
     ifMatch: true,
     response: Device,
+  },
+  getTestDevices: {
+    method: 'GET',
+    path: '/test-devices',
+    summary:
+      'Test devices with their state and who holds them; runs and project controllers see those of their project (SPEC §4.8)',
+    tags: ['nodes'],
+    scopes: [O, C, R],
+    response: z.object({ items: z.array(TestDeviceView) }),
+  },
+  getFoundTestDevices: {
+    method: 'GET',
+    path: '/test-devices/found',
+    summary:
+      'Devices nodes found over USB and on their network that are not registered yet; each is ready to be added (SPEC §4.8)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    response: z.object({ items: z.array(TestDeviceProposal) }),
+  },
+  createTestDevice: {
+    method: 'POST',
+    path: '/test-devices',
+    summary:
+      'Register a test device: connection (SSH, ADB, attached to a node), credential, labels, allowed projects, notes',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    body: TestDeviceCreate,
+    response: TestDeviceView,
+    status: 201,
+  },
+  updateTestDevice: {
+    method: 'PATCH',
+    path: '/test-devices/:dev',
+    summary: 'Change a test device',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: TestDeviceParams,
+    body: TestDevicePatch,
+    ifMatch: true,
+    response: TestDeviceView,
+  },
+  deleteTestDevice: {
+    method: 'DELETE',
+    path: '/test-devices/:dev',
+    summary: 'Remove a test device (409 while a run holds it)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    destructive: true,
+    params: TestDeviceParams,
+    response: OkResponse,
+  },
+  useTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/use',
+    summary: 'Mark a test device as in use by the owner (optionally until a time) or free it again',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: TestDeviceParams,
+    body: TestDeviceUse,
+    response: TestDeviceView,
+  },
+  takeTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/take',
+    summary: 'Take a test device for the calling run, exclusively until it ends or releases it (409 with why)',
+    tags: ['nodes'],
+    scopes: [R],
+    params: TestDeviceParams,
+    response: TestDeviceView,
+  },
+  releaseTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/release',
+    summary: 'Give back a test device the calling run holds',
+    tags: ['nodes'],
+    scopes: [R],
+    params: TestDeviceParams,
+    response: TestDeviceView,
+  },
+  getTestDeviceConnection: {
+    method: 'GET',
+    path: '/test-devices/:dev/connection',
+    summary:
+      'How to reach a test device (address, adb serial or device node) and its credential, only for the run holding it',
+    tags: ['nodes'],
+    scopes: [R],
+    params: TestDeviceParams,
+    response: TestDeviceAccess,
+  },
+  reportTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/facts',
+    summary: 'What the run holding a test device read from it: model, OS, architecture, screen, battery, free space',
+    tags: ['nodes'],
+    scopes: [R],
+    params: TestDeviceParams,
+    body: TestDeviceFacts,
+    response: TestDeviceView,
+  },
+  authorizeTestDevice: {
+    method: 'POST',
+    path: '/test-devices/:dev/authorize',
+    summary:
+      'Have an Android device over Wi-Fi accept the ADB key: with its pairing code, or by the question on its screen',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: TestDeviceParams,
+    body: TestDeviceAuthorize,
+    response: TestDeviceView,
   },
   patchNode: {
     method: 'PATCH',
@@ -6148,11 +6334,177 @@ const nodeRoutes = defineRoutes({
   },
 });
 
-for (const id of Object.keys(nodeRoutes)) {
-  if (Object.hasOwn(coreRoutes, id)) throw new Error(`duplicate route operation id: ${id}`);
+/** Apart from the others: the compiler writes out each table's type, which has a size limit. */
+const projectFileRoutes = defineRoutes({
+  // ── Project files (SPEC §17.46, VM-3075) ───────────────────────────────────
+  getProjectFiles: {
+    method: 'GET',
+    path: '/projects/:id/project-files',
+    summary:
+      "The project's files (large files outside git, read-only at /vibem/files in every run): totals, limits, one " +
+      'folder (`?dir=`), the copies on the nodes and unfinished uploads',
+    tags: ['project-files'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: ProjectFilesQuery,
+    response: ProjectFiles,
+  },
+  getProjectFilesManifest: {
+    method: 'GET',
+    path: '/projects/:id/project-files/manifest',
+    summary: "Every entry of the project's files with its sha256 (nodes: projects with a run or a copy on the node)",
+    tags: ['project-files'],
+    scopes: [O, C, R, N],
+    params: ProjectParams,
+    response: ProjectFilesManifest,
+  },
+  getProjectFileContent: {
+    method: 'GET',
+    path: '/projects/:id/project-files/content/:sha256',
+    summary:
+      "Download one of the project's files by its sha256; `Range: bytes=<from>-` continues a download (nodes: projects " +
+      'with a run or a copy on the node)',
+    tags: ['project-files'],
+    scopes: [O, C, R, N],
+    params: ProjectFileContentParams,
+    query: ProjectFileContentQuery,
+    response: z.string().describe('binary content'),
+  },
+  addProjectFiles: {
+    method: 'POST',
+    path: '/projects/:id/project-files',
+    summary:
+      'Add files, folders and links (an existing file of the same path is replaced). Answers per entry `done`, or ' +
+      '`upload` with where to send the content; announcing the same file again continues its upload. Refused with 413 ' +
+      'when it passes `project_files.max_gb` or would not fit on the disk',
+    tags: ['project-files'],
+    scopes: [O, C],
+    params: ProjectParams,
+    body: ProjectFilesAdd,
+    response: ProjectFilesAdded,
+  },
+  uploadProjectFile: {
+    method: 'PUT',
+    path: '/projects/:id/project-files/uploads/:upload',
+    summary:
+      'Send content of an announced file: the raw body goes to `offset` (409 `offset_mismatch` names the right one). ' +
+      'What arrived before a broken connection is kept; the last byte completes and checks the file',
+    tags: ['project-files'],
+    scopes: [O, C],
+    params: ProjectFileUploadParams,
+    query: ProjectFileUploadQuery,
+    response: ProjectFileUploadResult,
+  },
+  cancelProjectFileUpload: {
+    method: 'DELETE',
+    path: '/projects/:id/project-files/uploads/:upload',
+    summary: 'Give up an unfinished upload and free its space',
+    tags: ['project-files'],
+    scopes: [O, C],
+    params: ProjectFileUploadParams,
+    response: OkResponse,
+  },
+  removeProjectFiles: {
+    method: 'DELETE',
+    path: '/projects/:id/project-files',
+    summary:
+      "Remove a file, link or folder of the project's files (`?path=`): frees the space on the master and all nodes",
+    tags: ['project-files'],
+    scopes: [O, C],
+    destructive: true,
+    params: ProjectParams,
+    query: ProjectFilesRemoveQuery,
+    response: ProjectFilesRemoved,
+  },
+});
+
+/** Builds (SPEC §17.47, task VM-3139). */
+const buildRoutes = defineRoutes({
+  listBuilds: {
+    method: 'GET',
+    path: '/builds',
+    summary: 'Builds, newest first (filter by project, package, channel; `artifact`: the builds of these files)',
+    tags: ['builds'],
+    scopes: [O, C, R],
+    query: BuildListQuery,
+    response: listOf(Build),
+  },
+  createBuild: {
+    method: 'POST',
+    path: '/builds',
+    summary:
+      'Record a file artifact or a registry image as a build of a named package; without `tasks` it lists the ' +
+      "project's tasks merged since the package's previous build",
+    tags: ['builds'],
+    scopes: [O, C, R],
+    body: BuildCreate,
+    response: Build,
+    status: 201,
+  },
+  getBuild: {
+    method: 'GET',
+    path: '/builds/:id',
+    summary: 'A build with its tasks and installations',
+    tags: ['builds'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: Build,
+  },
+  updateBuild: {
+    method: 'PATCH',
+    path: '/builds/:id',
+    summary:
+      "Change a build's test state, channel or notes, or recommend it (takes the mark from its channel's previous one)",
+    tags: ['builds'],
+    scopes: [O, C, R],
+    params: IdParams,
+    ifMatch: true,
+    body: BuildPatch,
+    response: Build,
+  },
+  addBuildInstall: {
+    method: 'POST',
+    path: '/builds/:id/installs',
+    summary: 'Record that a build was installed on a test device, node, server, deploy target or anything else',
+    tags: ['builds'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: BuildInstallCreate,
+    response: Build,
+    status: 201,
+  },
+  deleteBuild: {
+    method: 'DELETE',
+    path: '/builds/:id',
+    summary: "Remove a build's record (its file stays an artifact)",
+    tags: ['builds'],
+    scopes: [O, C],
+    params: IdParams,
+    ifMatch: true,
+    response: OkResponse,
+  },
+});
+
+const operationIds = [coreRoutes, taskRoutes, restRoutes, nodeRoutes, projectFileRoutes, buildRoutes].flatMap((part) =>
+  Object.keys(part),
+);
+for (const [i, id] of operationIds.entries()) {
+  if (operationIds.indexOf(id) !== i) throw new Error(`duplicate route operation id: ${id}`);
 }
 
-export const routes: typeof coreRoutes & typeof nodeRoutes = { ...coreRoutes, ...nodeRoutes };
+export const routes: typeof coreRoutes &
+  typeof taskRoutes &
+  typeof restRoutes &
+  typeof nodeRoutes &
+  typeof projectFileRoutes &
+  typeof buildRoutes = {
+  ...coreRoutes,
+  ...taskRoutes,
+  ...restRoutes,
+  ...nodeRoutes,
+  ...projectFileRoutes,
+  ...buildRoutes,
+};
 
 export type Routes = typeof routes;
 export type OperationId = keyof Routes;

@@ -175,7 +175,7 @@ export function UiShots({
       })}
       {viewing ? (
         <Lightbox
-          images={viewing.list.map((a) => ({ src: contentUrl(a.id), name: a.name }))}
+          images={viewing.list.map((a) => ({ src: contentUrl(a.id), name: a.name, size: a.size }))}
           index={viewing.index}
           onIndex={(index) => setViewing({ ...viewing, index })}
           onClose={() => setViewing(null)}

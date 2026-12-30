@@ -549,7 +549,13 @@ one project.
   second branch) is pushed to `<branch>-salvaged-<first 8 of its commit>`, never merged by itself, and named in
   `git_errors` with its commits (in a salvage: in `pushed`, without a merge task). Commits the run branch has under
   another id (cherry-picked, rebased) are left out. A failed push of them keeps the session dir as above.
-  Such a branch gets a merge task only where a normal end would merge: not for failed runs, not for research and design
+  **When only the push came late (VM-3143)**, for example because the git server was down at the run's end, the master
+  puts the branch and commits on the run and queues its ordinary run-end merge (§6.5: secret scan, holds, pre-merge gate,
+  a merge task only on a conflict) for these repos: no handoff note, no inbox item, no salvage merge task. That holds for
+  a run that ended `succeeded`, `stopped` or `limited`, and for its run branch without a `WIP from lost run` commit.
+  Everything else is salvaged as described below: a lost run, `<branch>-salvaged`, uncommitted work, a branch that has
+  its merge task already.
+  A salvaged branch gets a merge task only where a normal end would merge: not for failed runs, not for research and design
   work. The merge task of any salvaged run that worked on untrusted input is untrusted and waits in the backlog.
   An interactive session that was mid-turn is not lost (**VM-2220**): the master keeps it
   `idle` and refuses with `run <id> is idle`, or already resumes it and answers with the run's whole env; the node then
@@ -1264,13 +1270,29 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   them is the approved plan of `POST /nodes/:id/update` (§17.36). The job result (`PackagesUpdateResult`) is the node
   page's summary card; what changed joins the day's `updates-applied` item, failures stay `health` items, event
   `node.packages_updated` (node activity).
-- **Owner checks** (task VM-113): an acceptance criterion a run cannot check (host, hardware, the owner's eyes) — after
-  trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" --verified-in <place> (--evidence "<ref>"
-  | --reason "<why>") --left "<what is left>" [--verified "<what was checked>"]` (`POST /tasks/:id/wait-owner`, from
-  in_progress or review): an `owner_task` item "Owner check needed: <key> <title>" with the steps, options
-  `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
-  (test runs skip it: it is not in review). Answering **done** finishes the task, anything else rejects it (back to
-  `ready`, attempts + 1, the owner's note in the handoff); the item resolves. Dev and test prompts carry the rule.
+- **Owner checks** (tasks VM-113, VM-3124): an acceptance criterion a run cannot check, after trying what the run has.
+  The check is **split** when it is filed (`vibem task wait-owner <KEY>`, `POST /tasks/:id/wait-owner`, from in_progress
+  or review): `--run-step "<step>"` = what a run can do (install, configure, read logs over any connection it has),
+  `--owner-step "<do> :: <look for> :: <minutes>"` = what needs a person (sound, feel, a button, their login), `--place`
+  = the device, site or place.
+  - *With run steps* the check stays on the task (`owner_check`) and the task goes on to review as usual. Its test run
+    sees the steps in its task block, does them and repeats each with its result in the verify note (else 409
+    `verification_unreported`). The verify then files the owner's card with only the owner steps and the task waits on
+    it; without owner steps the verify finishes the task and the owner sees nothing. A rejected task keeps its check. When
+    `place` names a registered test device the project may use and that answers, it is added to
+    `requirements.devices`, so the test run gets it.
+  - *What the test run cannot do*: `--run-cannot "<why>"` alone; the rest comes from the task's check. The card then
+    lists those steps too, with "Why a run could not do it". A dev run may say it at once with its `--run-step`s.
+  - *Without run steps* the card is filed now.
+  - Refused (400): git commands, builds and shell commands in an owner step; git and builds a run "cannot" do; run steps
+    from a test run without `run_cannot`; run steps where `require_test_verification` is off; free text (`-m`) from
+    anyone but the owner.
+  The card is an `owner_task` item "Owner check needed: <key> <title>", options `done`/`failed`, each step with what to
+  look for and its time; the task is `waiting` with `waiting_on` = the item (test runs skip it). Answering **done**
+  finishes the task, anything else rejects it (back to `ready`, attempts + 1, the owner's note in the handoff).
+  *Sessions*: the item's `owner_check {place, session, minutes, cannot}`. Open checks with one `session` (the registered
+  device in every project, else the place's name within the project, compared without case, spaces and punctuation) stand
+  together in Needs me under the place with their number and total time; each is answered by itself.
   An owner check is for what Docker (incl. foreign architectures under QEMU) cannot verify: physical devices/GPU, the owner's
   devices/browser/push, a real separate machine over the real network, owner-only credentials, host-only scripts.
   *Run evidence first* (task VM-1662): the check carries where the run verified it before asking — `verified_in`
@@ -1282,8 +1304,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   "Left for you: real Pi" and the evidence, an artifact id as a link with the artifact's name.
   Measure: owner checks answered `failed` per window, by place (cycle stats `owner_checks`, "Cycle measures";
   the Runs tab's work cycle card, `vibem cycle stats`), the target under 5 %.
-  *Controller first* (task VM-1761, `inbox.owner_checks`, per project): `controller_first` (default) classifies each
-  owner check a run raises from its title, steps and "left for the owner" line (not from what the run already
+  *Controller first* (task VM-1761, `inbox.owner_checks`, per project): with `controller_first` (default) a card with
+  owner steps is the owner's; one made only of steps no run could do is classified from its title, steps and "left for the owner" line (not from what the run already
   verified): words for the owner's device (phone, tablet, PWA, push to their phone), a browser login (OAuth, 2FA,
   signing in to their account), their credentials (their/production tokens, passwords, keys), real hardware (Pi, USB,
   GPU, physical), their own eyes or their mail/chat keep it with the owner (thread note "Kept for the owner: needs
@@ -1298,22 +1320,20 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   says `vibem inbox say <id> "needs the owner: <why>"`, when no controller session can take it (one that is queued,
   starting or waking can: the check is held and goes in once it runs, like run requests, design reviews and guard
   holds, VM-2355), and when nobody answered within 24 h (the inbox sweep). Checks the owner or a controller raise themselves are not classified.
-  `owner` = always the owner: nothing is classified and **Take this check** is refused (409) for the project's checks;
-  `off` = nothing is classified (every check is the owner's; Take this check in danger mode still works).
+  `owner` = always the owner: nothing is split or classified (the card lists the run steps too and says why) and **Take this check** is refused (409) for the project's checks;
+  `off` = nothing is split or classified (every check is the owner's; Take this check in danger mode still works).
   Tests: `packages/master/test/owner-check-route.test.ts`, `packages/master/src/inbox/owner-check-router.test.ts`.
   In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
   run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
   Discuss opens the controller. These items get no one-tap quick options in the list.
   *The build* (task VM-276): `wait-owner` from a running run makes the master push the run branch at once (push on
   demand, VM-154; one retry after its rate limit) and write a `## How to get this build` section into the item before
-  the answer hint — per repo the branch, commit and commit count, and commands that test it in a throwaway worktree
-  (`git fetch origin <branch> && git worktree add --detach /tmp/<key>-<repo> FETCH_HEAD`, …, `git worktree remove`)
-  without touching the owner's checkout; no commits on the branch → "test `<merge_to>` as it is"; a failed push says
+  the answer hint — per repo the branch, commit and commit count, no git commands (VM-3124); a card with only owner
+  steps gets no section; no commits on the branch → "test `<merge_to>` as it is"; a failed push says
   so (the item is still created) and the run is steered to commit and `vibem run push`. When the run's branch is
   merged (`run.merged`), the section becomes "Now in `<base>` at `<sha>`" (event `inbox.updated`). With several repos
-  each keeps its own line — on its branch, not pushed (with the reason), or now in `<base>` — and only the branches not
-  merged yet keep their commands (VM-2462). The inbox shows it
-  as its own block with a **Copy** button for the commands. Run prompts: commit before `wait-owner`; steps refer to
+  each keeps its own line — on its branch, not pushed (with the reason), or now in `<base>` — (VM-2462). The inbox shows it
+  as its own block. Run prompts: commit before `wait-owner`; steps refer to
   that build, not to "a main that includes …".
 - **Live answers** (task VM-141): when the owner answers an item, running work runs (dev, test, merge) that hold a
   linked task, asked the item themselves, or — test runs — have a linked task in their review queue are steered with
@@ -1346,14 +1366,20 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   blocking and cannot be created through `POST /inbox`. The inbox has an "Agent decisions" filter; the task drawer
   shows each assumption's item state (open / OK / changed / auto). Assumptions recorded before VM-97 got no item (no
   backfill: the owner had already accepted the three open ones, VM-44/47/67, on 2026-11-29).
-  **Cards only for risky ones** (task VM-1621, VM-1594: 153 cards on prod, nearly all auto-confirmed unread): setting
-  `inbox.assumption_cards` (`risky_only` default, `all`, `off`; per project). With `risky_only` only an assumption
-  the run marks `vibem assume … --risky` (`{risky: true}`: risky or hard to undo) is an open card as above; `all`
-  makes one for each, `off` for none. The others get the same item recorded already confirmed — status `expired`,
-  OK by `auto`, no auto-resolve time, a thread line saying why, no `inbox.created` (nobody is notified) — so they sit
-  in the Archive where Change still works; the task's assumption reads `Answered: <text> (inbox <id>; recorded
-  without a card)`. The morning digest lists the period's agent decisions per project (cards or not, "Agent decisions
-  (confirmed unless you change them)"), and they are news on their own.
+  **Cards only for costly guesses** (tasks VM-1621, VM-3122): setting `inbox.assumption_cards` (`risky_only` default,
+  `all`, `off`; per project). With `risky_only` only an assumption whose wrong guess risks data loss, publishing, money,
+  security or the owner's devices is an open card as above: the run names the kind, `vibem assume … --risky
+  <data_loss|publishing|money|security|owner_device>` (`{risk}`), and the card says what is at stake. The CLI refuses
+  `--risky` without one of these kinds, so a design or naming choice cannot be a card; `{risky: true}` without a kind,
+  as CLIs from before VM-3122 send it, still makes one. `all` makes one for each, `off` for none. The others get the
+  same item recorded already confirmed — status `expired`, OK by `auto`, no auto-resolve time, a thread line saying
+  why, no `inbox.created` (nobody is notified) — so they sit in the Archive where Change still works; the task's
+  assumption reads `Answered: <text> (inbox <id>; recorded without a card)`. Because a card nobody answered ends in the
+  same state, the UI and `vibem inbox ls` show the recorded ones as `recorded` (`recordedWithoutCard`), not expired.
+  The morning digest's last section, "Agent decisions (confirmed unless you change them)", lists the period's decisions
+  of every project, cards or not, up to 100 (the rest: a link to the Archive), each with **Change**, which opens the
+  decision with Change picked (`/inbox?item=<id>&answer=change`; a link only picks an option that needs a text, it never
+  answers). They are news on their own.
 - **Blocking**: linked tasks → `blocked`; answering moves them back to `ready` and the answer is injected into the
   next run's context.
 - "Discuss" opens the project controller with the item in context; the controller may answer on the owner's behalf
@@ -1859,6 +1885,56 @@ device's host group as a supplementary group (`GroupAdd`; the node, which sees o
 minutes with a throwaway `stat` container of the run image: no network, no capabilities, 32 MB);
 `no-format` is best effort — the session's `VIBEM_DEVICES` (`label=path:protect` lines) tells the agent not to format
 or partition it. The host runtime gets no devices.
+*Test devices (task VM-3120):* one registry for every real device runs test on, whatever connects it: `id, name,
+connection, credential (vault secret name), labels[], notes, allowed_projects[], all_projects, facts, facts_at, online
+(null = not checked), last_seen_at, lock_run_id, owner_use {since, until, note}`. `connection` is one of
+
+| `type` | Fields | Online when | The run gets |
+|---|---|---|---|
+| `ssh` | `host, port (22), username` | the port answers | an ssh command |
+| `adb_wifi` | `host, port (5555)` | the port answers | an adb serial (`host:port`) |
+| `adb_usb` | `device_id` (a USB device with a serial number) | plugged in, its node ready | the device node in its container and the adb serial |
+| `node` | `device_id` (USB, serial, disk) | plugged in, its node ready | the device node in its container |
+
+What differs between types is an adapter (`packages/master/src/nodes/test-device-adapters.ts`), its texts
+(`CONNECTIONS` in `packages/shared/src/test-devices.ts`) and how the CLI connects; reservation, marks, credentials and
+the UI are the same. `device_id` is a device of a node (above; no GPU or KVM): registering it sets its label to the test
+device's name, exposes it and makes it exclusive, and its label, projects and exposure are then changed here only (409
+`test_device`). Runs that need it are placed on its node.
+*Reservation:* a task asks for a device by its name in `requirements.devices`, like a node device's label (a name is one
+or the other, 409 otherwise); a running session takes one on the network with `vibem test-device take` (an attached one
+only comes with the task: it is part of the container, so it is not given back early either, 409). Always exclusive: the
+run holds it from its creation until it ends, gives it back or sleeps on a usage limit; a lock of an ended run is stale.
+While it is held, offline, or marked "in use" by the owner (until freed or `until` passed) no new run gets it: starts
+answer 409 (`device_locked`, `device_unavailable`) and `GET /scheduler` names the reason of the waiting task; the present
+holder keeps it. The master checks each device every minute (on the network two misses in a row = offline; an attached
+one at once when its node reports it unplugged).
+*Credential:* never a project secret in a session, also when the vault scopes it to the project: only the holder gets it,
+as `VIBEM_DEVICE_<NAME>_CREDENTIAL` next to `VIBEM_TEST_DEVICES` (`name=<type> <address, adb serial or device node>`
+lines) at its start or through `GET /test-devices/:dev/connection`; the vault's redaction covers it. An Android device
+gets an ADB key of its own when it is added without one. It has to accept that key once: over Wi-Fi the owner pairs it
+(`POST /test-devices/:dev/authorize` with the port and code of Android 11+, or without them the question on its screen;
+the master runs `adb`, 409 `adb_missing` without it), over USB somebody taps "Always allow" when the first run connects.
+Android 11+ picks a new wireless debugging port when it is switched on again: the master follows it (below), or the
+owner changes the port.
+*Discovery (task VM-3128):* nodes propose devices, the owner adds them; nothing reaches a run before. A node reports
+USB devices with an ADB interface (class `ff/42/01` in sysfs, so USB debugging is on; a serial number is needed) in
+`devices[].adb`, and once a minute asks its network by mDNS for `_adb-tls-connect._tcp`, `_adb._tcp` and `_ssh._tcp`
+(`network[]` of the heartbeat: `service, host, port, instance, name`). mDNS only: no address is probed. IPv4, on the
+node's real interfaces; a node in a container with a network of its own sees no multicast of the LAN and finds only USB
+devices. `VIBEM_NODE_MDNS=0` in a node's environment turns it off. A finding is kept for 3 minutes of missed answers.
+The master holds findings in memory and answers `GET /test-devices/found` with those that are not registered: not the
+same node device, address or Android serial number (one phone by cable and over Wi-Fi is one device). The Nodes page
+lists Android devices under the test devices and other machines with SSH folded; **Add…** opens the form filled in.
+*New port:* when a registered `adb_wifi` device does not answer and exactly one ADB service is announced at its address,
+under another port that answers, the device gets that port, also while a run holds it (`vibem test-device take` again
+connects). Not when another device was announced there before. The address is never followed: announcements are not
+authenticated, and a run would send its commands to whoever claims to be the device.
+*In the run:* `vibem test-device take <name>` writes the credential to a private file (`/tmp/vibem-devices-<run>/`),
+connects (for adb with a server that knows the key; `ADB_VENDOR_KEYS` is set) and prints what to use. It also reads the
+*facts* with one read-only script (`FACTS_SCRIPT`) and reports them: model, OS and version, API level, architecture,
+screen, battery, free space; null where the device does not say. The prompt names the run's devices with facts, labels
+and the owner's notes; under an allow-list network policy their hosts are allowed.
 
 ### 4.9 Account
 Planned (§17.44, M14): accounts become integrations of kind `ai` (same ids), managed under Integrations › AI.
@@ -2990,6 +3066,36 @@ dev|test|merge] [--global]`.
   when one fits (system log `setup retry moves from <a> to node <b>`); else, or when the start named the node (by hand,
   a danger session: `stamps.node_pinned`), it stays on its node (`no other node fits the setup
   retry, it stays on <a>: <why per node>`).
+- Outside services that do not answer (task VM-3123, `packages/master/src/outages/`): git servers of any provider,
+  container registries and package sources. The master asks each git server that repos of active projects live on (every
+  clone and push goes through its proxy) once a minute for the first request of a clone, without a credential (ssh: the
+  banner), and gives it 15 s. Any answer means it is up, a 401 too; no connection, no answer in time and HTTP
+  502/503/504 mean it is not. The first failure holds starts, an immediate second one makes it an outage (then probed
+  every 30 s); one good probe ends it. Registries and package sources are asked only when a run's setup error names one
+  this master knows (registry integrations, the usual public hosts; never an address taken from an error text), and hold
+  the projects that ran into it: an image already on the node needs no registry. The built-in git server is not probed.
+  While a service is down:
+  - no run that needs it starts: the scheduler shows the project as `waiting` with `<service> does not answer: runs wait
+    until it is back`, a start by hand answers 409 `service_unavailable` (the owner may `force` it), a pipeline's agent
+    step waits within its timeout; controller and chat sessions still start; projects on other servers are not affected;
+  - the projects' ready tasks carry the reason in `run_wait` (task drawer, `vibem task show`), cleared on recovery;
+  - a run that fails in setup because of it ends `stopped` with the service named: no attempt, no setup hold, no stall.
+    When the outage was not known yet, the run gets a setup retry (once also for git's "could not read Username", which
+    is how a proxy without an upstream answer reads) while the service is asked, and then stops or goes on;
+  - a push cut by it is not taken for a refused credential (VM-2182); the node keeps the work, pushes it when the server
+    is back, and the run's ordinary merge follows (VM-3143, §3.3);
+  - a run-end merge waits (VM-3135): the master asks the git servers of the run's repos before it scans, gates or merges
+    anything, and again when a merge or a pull request fails. While one does not answer, `stamps.merge_pending` stays on
+    the run with the repos left, the run log says what it waits for, tests of the project wait as for a running merge,
+    and the merge runs on `service.recovered`, without a time limit and over master restarts: no `run.merge_failed`, no
+    merge task. A connection cut while the server answers is tried once more. A merge the server refuses fails as before.
+    A merge on review answers `skipped` with the service named; the work merges when the run ends. A workspace terminal's
+    merge does not wait;
+  - one `health` item per service (key `service-outage:<integration id or origin>`) names the service, the error and the
+    waiting projects, replaces the integration's own "is failing" item, and resolves itself on recovery; the scheduler
+    goes on at once. Events `service.outage` / `service.recovered`; the last one of a service carries an outage over a
+    master restart.
+  Off on test masters (`VIBEM_TESTING=1`) unless `VIBEM_SERVICE_CHECK=1`; `VIBEM_SERVICE_CHECK=0` turns it off.
 - Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).
@@ -3804,13 +3910,36 @@ event's `data.placement`.
   events; destructive changes (delete project/repo, remove node, secrets) ask the owner for confirmation in chat.
   They work through the **built-in MCP** (§13.1) and **built-in skills** (§13.2).
   Implemented (task 147): registry routes carry a `destructive` flag; a controller's destructive call is refused with
-  409 `confirmation_required` plus an owner-only `approval` inbox item (gate `confirm`) shown as Approve/Reject cards
-  above the controller chat and in the Inbox; the same call repeated with `X-Vibem-Confirm: <item id>` (MCP `confirm`,
+  409 `confirmation_required` plus an owner-only `approval` inbox item (gate `confirm`) shown as a card in the chat of
+  the session that asked and in the Inbox; the same call repeated with `X-Vibem-Confirm: <item id>` (MCP `confirm`,
   CLI `--confirm`) runs once (API.md "Owner confirmation"). Since task VM-1035 the owner's Approve executes the stored
-  call at once (the master replays it as the caller, once, unchanged, within 30 min) and puts the result on the card;
-  the controller is not woken: its waiting CLI call (`--approval-wait`, default 120 s) prints the result, otherwise it
-  gets the outcome as context with the owner's next message (`GET /confirmations/:id`), in the global controller chat
-  whose session made the call (the main chat when that one is closed, VM-2362). Destructive: archive project, remove repo/volume, applied
+  call at once (the master replays it as the caller, once, unchanged, before it expires) and puts the result on the
+  card; a waiting CLI call (`--approval-wait`, default 120 s) prints the result.
+  **Card in the chat** (task VM-3111, owner 2026-12-29): a call of a controller or chat session is a card in that
+  session's transcript from the moment it is made — the same inbox item, answered through `POST /inbox/:id/answer` in
+  either place, so rights and checks are the Inbox's and it runs once. It shows what runs, for a node command the node,
+  the user (root on the host marked red) and the full command, the session's reason (`--why`), the time left, Approve
+  and Reject (with an optional reason); then running, the result with exit code, last output and a link to the job,
+  rejected with the reason, or expired. It waits `inbox.confirmation_minutes` (default 120, 5–1440, owner-only; other
+  callers' requests 30). The header's requests panel counts and leads to it; each row there shows the start of
+  the command, else the session's reason (VM-3113). The title names the call's target as the owner knows it (project
+  slug, node or repo name, task key) also when the call used its id; the id is in the details (VM-3114); the panel's row
+  shows the target on a line of its own, never cut (VM-3115). An open card of an ended controller session
+  is listed above the chat's current one and moves there when that session makes the same call.
+  **Calls of one kind are one card** (task VM-3125): calls of the same session to the same operation (and project), each
+  made at most 10 min after the one before while that still waits, share a card (at most 20) in the chat, the Inbox and
+  Needs me. It lists every call with its exact request; the owner approves or rejects the ticked ones and each shows
+  its own result. Each call stays an inbox item with its own hash, expiry and answer, so an approval covers exactly the
+  ticked calls; one that joins after the card was shown starts unticked. Repeating an open request returns its item.
+  Calls that act on a machine (routes under `/nodes`, `/diagnostics`, `/admin`, `/probes`, `/provisions`, and every
+  `…/exec`) always have a card of their own.
+  **The outcome wakes the session**: a result (of a started job when it ended), a rejection, an expiry that no waiting
+  call took goes to the session as a message (a controller's to its chat's current session; the main chat when that
+  chat is closed, VM-2362), tried again for 24 h while its node is away; an owner's message that comes first carries it
+  as context instead. After an expiry the session does not ask again by itself: **Ask again** on the card sends it a
+  message to make the call anew, once per card, and runs nothing. The message repeats the call exactly: a node command as
+  the `vibem node exec` line with its options and the command as one quoted argument, another call as its request; one
+  too long for a message is shown cut and marked as not to be run (VM-3112). Destructive: archive project, remove repo/volume, applied
   prune/disk GC, MCP catalog changes. The global controller also manages the MCP catalog and node tools, prune and
   disk GC. Owner-only by decision (no controller tool): secrets, tokens, logins, danger switches, accounts (task 427),
   automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58)
@@ -4928,7 +5057,9 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   builds the image. Where the node has none (no run of the project there yet, or an older node), the server is tried in
   the plain run image: an answer counts as passed, a failure is stored as **not checkable** (`ok: false`,
   `checkable: false`). That is no failure: runs still get the server and no inbox item is raised. A failure in the
-  project's image is one, as is any failure of a global server or of one with a node install.
+  project's image is one, as is any failure of a global server or of one with a node install. A project whose last
+  session on the node ran on the plain image is judged there, unless its latest work run on any node used an image of
+  its own (`server.project.own_image`, VM-3107): then the node has no image of it.
 - Implemented (task VM-1666): the default `mcp.dev` / `mcp.test` lists name `gitea`, which only fits a Gitea repo
   host. While a mode's list is the default one, `gitea` follows the project's repo host: kept for a Gitea host, left
   out for GitHub, GitLab, the built-in git or no host (GitHub/GitLab servers come from their integration's "MCP for
@@ -5071,7 +5202,7 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
 2. **Dashboard**: running runs (live), nodes (cpu/ram/temp), accounts & limits, inbox count, recent activity.
 3. **Inbox** (badge) and **Activity**.
 4. **Projects** list (status, current task, last run, today's usage) → **Project** (VM-1440, design VM-1426; the Board's one-row toolbar with a Filters popover, filter chips, a "Lanes: N open" chip and Done limited to the last 7 days: VM-1441; every lane setting in Board › Lanes, a LaneDrawer per lane (`?lane_settings=<key>`), no Lanes tab: VM-1442; one swimlane per open lane with a compact header (state, progress, order tag, Settings, ⋮ Run in this order / Close lane), the blocker line, columns folded to "+ N more", an ordered lane's list inline and the closed lanes folded to one line: VM-1458; Board › Milestones a grouped table — Current, Open with work left (plan order, drag to reorder), Nothing left with a Check… action that records the acceptance check, Done collapsed — rows expanding in place, sort `?msort=progress|due`, the dependency graph at `?graph=1`, no Milestones tab: VM-1443; the Automation tab one page of compact rows — Pipelines, Rules, Schedules, Runbooks, each row with its trigger, last run, a switch or Run and a ⋮ menu, a section switch `?section=` at 1280 and the execution log as one line: VM-1445; Settings › Repos & Git — repo rows that open in place above the commit identity, the former Repos tab and Git section in one (`?section=git` opens it): VM-1446; the Workbench views Files · Terminal · Browser · Containers, Containers the former tab: VM-1447; the Controller tab lists the manual chats beside the controller — the controller pinned first, then the chats with New, `?chat=<id>` opens one, a switcher with New on phones, no empty "Pick a chat" pane: VM-1444; a product
-   project has seven tabs, no More — Controller · Board · Runs · Workbench · Memory · Automation · Settings; the header
+   project has nine tabs, no More — Controller · Board · Runs · Gallery (VM-3126) · Builds (VM-3140; simple mode: once the project has one) · Workbench · Memory · Automation · Settings; the header
    carries **Needs you · N** (the project's open inbox items → `/inbox?project=<slug>`, hidden at 0), one status line
    with the most important fact that opens the rest (VM-2756; the name with rename and pin stands in the top bar)
    and on a phone a ⋮ menu (Rename, Pin, Copy slug). Moved: Lanes and Milestones → Board views (`board?view=lanes|
@@ -5587,6 +5718,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    job removes expired artifacts whose linked tasks are all done/cancelled. Content is served with `nosniff`, a
    sandbox CSP and active types (HTML, SVG, XML, JS, PDF) only as attachments. A store registered as `artifacts`
    extension replaces the local one.
+   Gallery (task VM-3126): `GET /gallery` lists the pictures, videos, sounds and PDFs among the artifacts with their
+   source (task, run or chat), newest first and paged in the database; the web shows them per project (Gallery tab) and
+   for all projects (`/gallery`) with filters in the address, the shared picture viewer, players in the tiles and a
+   comparison of two pictures (side by side or with a slider). Rights and retention are those of the artifacts. Content
+   answers byte ranges, which players need to seek; a store that cannot read a part (`capabilities.ranges`) is read whole
+   and cut by the master.
    Task attachments (task VM-74, API part VM-147): `POST /tasks/:id/attachments` takes files like a message
    (`MessageAttachment[]`, validated against the project's config `attachments`, text redacted) and stores them as
    artifacts **without a run** (`run_id` null, store key `tasks/<task id>/<name>`), linked to the task — images as
@@ -8940,8 +9077,14 @@ like `notifications.*`: a controller that could re-point a role could route code
   `wrong_kind`), the `registry` role only one with all a registry needs (address, namespace, login; else 400
   `incomplete` naming the setting, VM-2393); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
   providers today.
-- A repo may override `repo_host` with `repo.host` (mixed projects, §17.33; not implemented yet: one provider per
-  project); generic remotes keep `repo.credential`.
+- A repo may live on another host than its project (`repo.host`, VM-3117): the name of any enabled git integration the
+  project may use, chosen when the repo is added (`host`, `remote_name`, `visibility`, default private). The name is
+  used exactly; a taken one is a 409 and changes nothing. A controller's public repo waits for the owner's approval.
+  Git, merges, sync, webhooks and run credentials of the repo use its host; the project's other repos stay where they
+  are. An integration that hosts repos cannot be removed or narrowed away from their project.
+  An imported project keeps a repo's host when an integration of that name is here, open to every project, and hosts
+  the remote; else the repo is linked by its URL and a note says why. When the project's own provider fails at run start,
+  the credentials of the other hosts are still handed out.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).
@@ -9670,8 +9813,9 @@ tabs (`/projects/<slug>/pipelines[/<name>[/runs[/<run>]]]`, `_new` for a new one
 lists every pipeline and edits the global ones. The editor sends every definition field on save (so removing
 something removes it); its YAML view (the `yaml` package, loaded on demand) parses into the same draft, a key left out
 takes its default. Unsaved edits show the shared save bar (count, Discard, Save; VM-2783); the form's order is General,
-Triggers, Steps, Rollback steps, Variables and secrets, Rules, the last two folded to one line until opened (variables
-only while empty). Test and Run use the saved version (disabled while there are unsaved edits). Secrets are picked by
+Triggers, Steps, Rollback steps, Variables and secrets, Input builds (project pipelines, VM-3142: package, channel and
+name, with the build recommended now), Rules, the last three folded to one line until opened (variables and builds only
+while empty). `record_build` and `record_installs` are set in the YAML view. Test and Run use the saved version (disabled while there are unsaved edits). Secrets are picked by
 name from the vault (never a value); node and docker-target pickers come from the nodes, portainer/kubernetes from
 the integrations. Active runs refresh every 2 s (no per-step event); Rerun from here shows on the main steps of an
 ended run whose earlier steps succeeded or were skipped, as the master allows.
@@ -9761,6 +9905,36 @@ the model's input price. API-key accounts and windows never reported are not bou
 fails (`token cap reached`); a run that ended past it (the last turn's usage arrives with the end) fails it too. The
 dry-run lists `token cap` and `headroom` checks (`warn` when the step would be skipped).
 
+#### 17.45.11 Builds in pipelines (VM-3142)
+`src/pipelines/builds.ts`; builds: §17.47. Project pipelines only.
+- **Input**: `builds: [{name, package, channel}]` (at most 10) on the pipeline names the recommended build of a package's
+  channel. It is resolved when the run is **created** and kept on the run (`pipeline_run.builds`): the approval card
+  names it, a build recommended later changes nothing, and a rerun takes the old run's. A channel without a
+  recommended build, or a build whose file was removed while a node or docker step needs it, fails the run before its
+  first step. The dry-run shows each build, with a `warn` for an image recorded without a digest (its tag may move).
+- **What steps get**: `VIBEM_BUILD_<NAME>_<FIELD>` with the fields `ID`, `PACKAGE`, `CHANNEL`, `NUMBER`, `VERSION`,
+  `COMMIT`, `REPO`, `FILE_NAME`, `SHA256`, `IMAGE` (the reference with its digest) and `DIGEST`, empty when the build has
+  none; where placeholders are allowed also `{{builds.<name>.<field>}}` (lower case). Commands of `node` and `docker`
+  steps also get `VIBEM_BUILD_<NAME>_FILE`, the path of the file: the node streams it from the master
+  (`script.run.files`, protocol 52, `attachment.fetch` with the script's id), checks size and sha256 and mounts it
+  read-only outside the checkout; steps that share a checkout fetch it once. An `ssh` command runs on another host and
+  gets no file. Older nodes do not take such steps.
+- **Recording**: a step that succeeded records the build it made, `record_build {package, channel?, image + digest? |
+  artifact (id) | file, version?, commit? (default: what the run checked out), repo?, tests?, recommended?, notes?}`, and
+  where it installed one, `record_installs [{build (an input's name) | package (recorded in this run), kind, target, note?}]`.
+  Text fields take placeholders, the step's own outputs too. Builds and installations carry `pipeline_run_id`. What
+  cannot be recorded is said in the step's `error` and log, and the step stays succeeded: a rollback for a missing
+  record would undo a deploy that works. Put `record_installs` on the step after which the deploy counts, such as the
+  health check: a rollback does not take a record back.
+- **A file the step built** (VM-3148; `node` and `docker` steps): `record_build.file` is a path inside the checkout, `*` in
+  the file name matches any text and exactly one file must match (`dist/app-*.apk`); no placeholders. Once the command
+  exited with 0 the node uploads the file (`script.run.collect`, protocol 52: `POST /runs/<script id>/artifacts` with the
+  node token, accepted once and only from the node that runs the script), within the step's timeout. It reads regular
+  files only and follows no link out of the checkout. The file becomes a `build` artifact of the project without a run,
+  with the retention and limits of run artifacts: 100 MiB per file, 1 GiB for the files of the builds a pipeline run
+  recorded. A file that is missing or refused is a record that failed; if only the record fails, the error names the
+  stored artifact.
+
 #### 17.45.8 Removal of environments and deploy (VM-991, done)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
 - §17.12 environments and deployments: tables `environments`, `deployments` (and their history), `/environments*`
@@ -9789,3 +9963,63 @@ Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
   failure cancels it, and the next hold comes from a new run with new commits. So the same pair is never checked
   twice, and a cache would only add state to keep consistent. A batch (`--and`) gives the saving the cache was meant
   for: several held branches pay for one run of the commands.
+
+### 17.46 Project files (task VM-3075, owner 2026-12-27)
+Large files outside git (game builds, datasets, firmware images, media): added to a project once, seen by every run of
+it read-only at `/vibem/files` (env `VIBEM_FILES`) on any node, without placement rules. Schemas and path rules:
+`packages/shared/src/schemas/project-files*.ts`; master `src/project-files/`, node `src/project-files.ts`, CLI
+`vibem files add|ls|status|rm`, web project Settings › Files (`pages/settings/ProjectFiles.tsx`, `projectFilesUpload.ts`).
+- **Master store**: `<data>/project_files/<project id>/blobs/<aa>/<sha256>`, content-addressed per project (never shared
+  between projects), unfinished uploads beside it. The database keeps the entries (path, type `file`/`dir`/`symlink`,
+  size, sha256, executable, link target), the open uploads and the nodes' copies. A version (`rev`) is the sha256 of
+  the sorted entries. Links must stay inside the project's files.
+- **Upload**: entries are announced first, so size limits refuse before a byte is sent; content goes up in pieces at an
+  offset. What arrived before a broken connection stays, and announcing the same file again continues it. The CLI sends the
+  sha256 (checked; known content is not sent again), links and executable bits. A browser folder pick cannot tell
+  either: the master recognises programs by their first bytes, and links arrive as copies. It cannot hash them, so it
+  names each file by size, time stamp and name (`source`): the same file again continues, or is not sent when complete.
+  The page's upload goes on while other pages are open and waits out a lost connection.
+- **Transfer to a node**: before the session starts, over HTTP(S) to the same master address with the node token and
+  the pinned CA, `Range` continuing a partial file; each file is checked by its sha256. A node may read a project's
+  files only while it has a run or a recorded copy of it. The node caches files by hash and builds a tree of hard
+  links per version, mounted read-only; a tree in use by a run stays until that run ends.
+- **Removing** deletes unreferenced content on the master and sends connected nodes `project_files.prune`; the others
+  get it when they connect. Purging a project removes everything.
+- **Limits**: `project_files.max_gb` per project, `project_files.min_free_gb` left free on the master and on a node; a
+  transfer that does not fit is refused with the sizes in the message. Backups: `backups.project_files`, off.
+- **Rights**: `project_files.read` for all, `project_files.write` for the owner and controllers; run types may be
+  allowed to publish by the owner. Nodes below protocol 51 take no runs of a project with files.
+
+### 17.47 Builds (task VM-3139, owner 2026-12-30)
+A project's packages (app file, archive, installer, container image, library, firmware) and which build of each is the
+one to use. Schemas `packages/shared/src/schemas/build.ts`; master `src/builds/`; CLI `vibem build
+add|ls|show|recommend|installed|rm`.
+- **A build is a record of its own**, not a flag on an artifact: project, package, a number that counts up per package,
+  the package's own version, commit and repo, run, tasks, test state (`unknown`, `passed`, `failed`), channel, notes. It
+  points to a file artifact (one build per artifact) or to an image reference with its digest, and keeps the file's
+  name, size and sha256 when the artifact is gone (`artifact_id` null).
+- **Facts** (VM-3141, `src/builds/facts/`): when a file is recorded the master reads what it says about itself. An APK:
+  package, version name and code, minimum SDK, processors with native code, sha256 of each signer's certificate (as
+  `apksigner` prints it; scheme v3, v2, else v1). An npm tarball, a Python wheel or sdist, a Debian package: name,
+  version, and architecture or required runtime. The format is told by the content. A version that was not given is
+  taken from the facts. Only the needed parts are read (byte ranges of the store), each within a size limit on what
+  really comes out, at most 30 s in all; a damaged, oversized or unknown file is a build without facts. Facts are read,
+  not verified: a signer is named, its signature is not checked.
+- **Commit and repo are what the recorder said**, not checked against the repo.
+- **Recommended**: at most one build per package and channel (a unique index); recommending another takes the mark.
+  An older build of that channel is *superseded*: computed when read, never stored.
+- **Tasks since the previous build**: `vibem build add` reads the task keys from the messages of
+  `<previous commit>..<commit>` in the checkout, leaving out keys that are no task. Without a commit, when git does not know one of the two, or when
+  the commits name no task, the master takes the project's tasks merged after the previous build was recorded
+  (per-task merges, §4.3). A package's first build lists none unless they are given.
+- **Installations** (`build_installs`): a build on a target of kind `device` (a test device the project may use), `node`,
+  `server`, `deploy_target` or `other`. The first two are checked and stored by name. The newest installation of a
+  package on a target is `current`; earlier ones stay as history. Nothing is installed by recording it.
+- **Retention**: `gc` leaves the file of a recommended build and of a build that is current on a target; other files
+  follow the artifact's retention (§17.5). Removing the artifact by hand always works.
+- **Rights**: those of artifacts (`artifacts.read`, `.create`, `.delete`): every run may record, recommend and note
+  installations in its project, the owner and controllers remove records.
+- **Web** (VM-3140): the project's Builds tab, a card per package with its channels and builds (which one to use, version,
+  commit, day, changes by task, file or image, installations), Recommend and Record installation; `?build=<id>` opens
+  one. A task's attachment that is a build says its version, channel and whether it is recommended or superseded.
+- Project archives do not carry builds, as they carry no artifact contents. A backup does (they are database rows).

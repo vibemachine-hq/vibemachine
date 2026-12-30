@@ -61,6 +61,8 @@ export const OWNER_ACTION_REFUSED: ReadonlySet<string> = new Set([
   'retryChatRequest',
   // A login card's sign-in is the owner's own flow (VM-1835): the card is already in the chat.
   'startChatRequestLogin',
+  // The expired card is in the chat already (VM-3111).
+  'askConfirmationAgain',
 ]);
 
 interface Matcher {

@@ -37,6 +37,10 @@ import {
   TEST_RUN_MAX_TASKS,
   FINISHED_ON_REQUEST_REASON,
   pinsOfKind,
+  PROJECT_FILES_ENV,
+  PROJECT_FILES_PATH,
+  projectFilesSize,
+  type RunProjectFiles,
 } from '@vibem/shared';
 import type {
   GitProvider,
@@ -90,7 +94,7 @@ import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, repoHostMcp, usableWithGit } from '../mcp/service.js';
 import { entryRunInstalls } from '../tools/preinstall.js';
 import type { SkillService } from '../skills/service.js';
-import type { ProjectGit } from '../git/providers.js';
+import { repoGit, type ProjectGit } from '../git/providers.js';
 import { parseCredential, REMOTE_CREDS_ENV, type RemoteCredential } from '../git/remote-creds.js';
 import { RunGitCipher, type SecretVault } from '../secrets/vault.js';
 import { dangerRepoPlan, type DangerRepoPlan } from './danger-repos.js';
@@ -146,7 +150,9 @@ export interface NodeRunDispatcherOptions {
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
   runs: Pick<RunService, 'end'> &
-    Partial<Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup' | 'deliverPendingStop'>>;
+    Partial<
+      Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup' | 'outageStop' | 'serviceDown' | 'deliverPendingStop'>
+    >;
   /** Seconds a work run works before a usage limit keeps its session (VM-1677; default {@link LIMIT_KEEP_AFTER_S}). */
   limitKeepAfterS?: number;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
@@ -162,13 +168,14 @@ export interface NodeRunDispatcherOptions {
   git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'> &
     Partial<Pick<GitProvider, 'gitCredential'>> & { readonly name?: string };
   /** Providers per project (decision 59, task 411); preferred over `git`. */
-  gitFor?: Pick<ProjectGit, 'forProject'>;
+  gitFor?: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   /** The run's system log (task VM-54): node steps (`run.step`) and the session start. */
   runLog?: Pick<RunLogService, 'record'>;
   /** Pins the SSH host keys of the run's SSH remotes before the node connects (task 323). */
   knownHosts?: { ensure(remotes: readonly string[]): Promise<void> };
   /** Host devices of the run's tasks (task 519): locked and passed into the container. */
-  devices?: Pick<DeviceService, 'acquire' | 'release'> & Partial<Pick<DeviceService, 'acquireGpus'>>;
+  devices?: Pick<DeviceService, 'acquire' | 'release'> &
+    Partial<Pick<DeviceService, 'acquireGpus' | 'testDeviceHosts' | 'testDeviceNote'>>;
   /** Skills of the run's mode (task 145): delivered by the node to the provider CLI. */
   skills?: Pick<SkillService, 'forRun'>;
   /** "MCP for agents" (VM-821): integration MCP servers a project's runs of a mode get, through the master's proxy. */
@@ -178,6 +185,11 @@ export interface NodeRunDispatcherOptions {
    * under `attachments/task-<KEY>/` and named in the prompt; images also go to the CLI as image input.
    */
   taskFiles?: (task: Task) => Promise<TaskFiles>;
+  /** The project's files (SPEC §17.46): what the node must have, and the names at the top for the prompt. */
+  projectFiles?: {
+    forRun(projectId: string): RunProjectFiles | null;
+    top(projectId: string, limit: number): { name: string; dir: boolean; size: number }[];
+  };
   log?: (msg: string, data?: Record<string, unknown>) => void;
   /** The master's own run image (`VIBEM_RUN_IMAGE`, task VM-298): `run.start.master_image` of Docker runs. */
   masterRunImage?: string;
@@ -349,6 +361,16 @@ export class NodeRunDispatcher implements RunDispatcher {
       payload.prompt = `${payload.prompt.trimEnd()}\n\n${taskFilesNote(task.key, files)}\n`;
       if (files.files.length) payload.attachments = taskFileAttachments(task.key, files.files);
     }
+    // Its test devices (VM-3120): the address and what the owner says must not be touched.
+    const deviceNote = this.opts.devices?.testDeviceNote?.(this.deviceLabels(run));
+    if (deviceNote) payload.prompt = `${payload.prompt.trimEnd()}\n\n${deviceNote}\n`;
+    // The project's files (VM-3075) are at a fixed path in every run; the node fetches what it lacks first.
+    const shared = this.opts.projectFiles?.forRun(run.project_id);
+    if (shared) {
+      payload.project_files = shared;
+      const top = this.opts.projectFiles!.top(run.project_id, PROJECT_FILES_NAMED + 1);
+      payload.prompt = `${payload.prompt.trimEnd()}\n\n${projectFilesNote(shared, top)}\n`;
+    }
     // An interactive session's first user message follows the assembled context (task 360).
     if (opts.message) payload.prompt = `${payload.prompt.trimEnd()}\n\n${opts.message}\n`;
     // Its attachments (task 537) are saved into the workspace by the node; images go to the CLI as image input.
@@ -494,6 +516,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     try {
       const devices = this.lockDevices(run);
       if (devices.length) payload.devices = devices;
+      // The run's test devices (VM-3120) are reachable under an allow list too.
+      const hosts = this.opts.devices?.testDeviceHosts?.(run.id) ?? [];
+      if (hosts.length && payload.network.policy === 'allowlist') {
+        payload.network.allow = [...new Set([...payload.network.allow, ...hosts])];
+      }
     } catch (err) {
       // The devices were locked and the GPU was taken: nothing starts, so nothing stays locked (VM-2446).
       this.opts.devices?.release(run.id);
@@ -501,10 +528,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
   }
 
+  private deviceLabels(run: Run): string[] {
+    return (run.task_ids ?? []).flatMap((id) => this.opts.repos.tasks.get(id)?.requirements?.devices ?? []);
+  }
+
   private lockDevices(run: Run): RunDevice[] {
     if (!this.opts.devices || !run.node_id) return [];
-    const labels = (run.task_ids ?? []).flatMap((id) => this.opts.repos.tasks.get(id)?.requirements?.devices ?? []);
-    const devices = this.opts.devices.acquire(run.id, run.node_id, labels, run.project_id);
+    const devices = this.opts.devices.acquire(run.id, run.node_id, this.deviceLabels(run), run.project_id);
     // GPUs the run asked for (task VM-271): chosen and locked (exclusive) or counted (shared) on its node.
     const gpus = this.opts.devices.acquireGpus?.(run.id, run.node_id, run.resources?.gpu, run.project_id) ?? [];
     return [...devices, ...gpus];
@@ -575,6 +605,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.attachDevices(run, payload);
     this.nodeCeilings(run, payload);
     this.nodeMounts(run, payload);
+    const files = this.opts.projectFiles?.forRun(run.project_id);
+    if (files) payload.project_files = files;
     await this.startOnNode(run, run.node_id, payload);
   }
 
@@ -912,10 +944,21 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
     // The remote refused the post-run push for auth/permission (VM-2182): the repo's credential cannot write, so every
     // run would end the same way. Failed (nothing of it merges), with the remote's message; setup-hold counts it.
+    // Not while its server does not answer (VM-3123): the node keeps the work and pushes it later.
     const denied =
-      !interactive && (msg.outcome === 'succeeded' || msg.outcome === 'failed') ? pushDenials(msg.git_errors) : [];
+      !interactive && (msg.outcome === 'succeeded' || msg.outcome === 'failed') && !this.opts.runs.serviceDown?.(run)
+        ? pushDenials(msg.git_errors)
+        : [];
     if (denied.length) {
       this.opts.runs.end(run, 'failed', pushDeniedReason(denied), `node:${nodeId}`);
+      if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+      return;
+    }
+    // A service it needs does not answer (VM-3123): not the run's failure nor its tasks'; they wait for the service.
+    const outage =
+      msg.outcome === 'failed' && !requested ? (this.opts.runs.outageStop?.(run, why || 'failed') ?? null) : null;
+    if (outage) {
+      this.opts.runs.end(run, 'stopped', outage, `node:${nodeId}`);
       if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
       return;
     }
@@ -1450,8 +1493,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.retireSecrets(tokenName);
     const project = this.opts.repos.projects.getBySlug(slug);
     const git = project ? this.git(project.id) : this.opts.git;
-    if (!git) return Promise.resolve();
-    return this.gitCall(slug, () => git.revokeScopedTokens(slug, [tokenName, `${tokenName}-push`]));
+    return this.revokeTokens(git, project?.id, slug, [tokenName, `${tokenName}-push`]);
   }
 
   /** Revokes a script's token (best effort, queued behind the principal's other token calls). */
@@ -1459,8 +1501,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.retireSecrets(tokenName);
     const project = this.opts.repos.projects.getBySlug(slug);
     const git = project ? this.git(project.id) : this.opts.git;
-    if (!git) return Promise.resolve();
-    return this.gitCall(slug, () => git.revokeScopedTokens(slug, [tokenName]));
+    return this.revokeTokens(git, project?.id, slug, [tokenName]);
   }
 
   /**
@@ -1469,6 +1510,127 @@ export class NodeRunDispatcher implements RunDispatcher {
    * issue.
    */
   private async issueRepoTokens(
+    projectId: string,
+    principal: string,
+    repos: NodeRunStartMessage['run']['repos'],
+    names: { read: string; push?: string },
+  ): Promise<Record<string, string> | null> {
+    const rows = this.opts.repos.repos.list(projectId);
+    const elsewhere = new Set(rows.filter((r) => r.host).map((r) => r.name));
+    // The project's provider failing leaves the other hosts' credentials in place; without any the failure is the answer.
+    let failed: { err: unknown } | undefined;
+    const own = await this.issueProjectTokens(
+      projectId,
+      principal,
+      repos.filter((r) => !elsewhere.has(r.name)),
+      names,
+    ).catch((err: unknown) => {
+      failed = { err };
+      return null;
+    });
+    // Repos on a host of their own (VM-3117): a credential of that host, for the node only.
+    const extra: RemoteCredential[] = [];
+    const hosted = new Map<string, Repo[]>();
+    for (const row of rows.filter((r) => r.host && !r.credential && r.provider_access)) {
+      hosted.set(row.host!, [...(hosted.get(row.host!) ?? []), row]);
+    }
+    for (const [host, onHost] of hosted) {
+      if (!this.opts.gitFor) break;
+      const specs = onHost.flatMap((row) => {
+        const r = repos.find((x) => x.name === row.name);
+        const url = r && parseUrl(r.remote);
+        return r && url ? [{ r, url }] : [];
+      });
+      if (!specs.length) continue;
+      try {
+        extra.push(...(await this.hostCredentials(repoGit(this.opts.gitFor, onHost[0]!), principal, specs, names)));
+      } catch (err) {
+        this.opts.log?.('git credential of a repo host not available', {
+          project_id: projectId,
+          host,
+          repos: specs.map((x) => x.r.name).join(', '),
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    if (!extra.length) {
+      if (failed) throw failed.err;
+      return own;
+    }
+    if (failed) {
+      this.opts.log?.("git tokens of the project's provider not available", {
+        project_id: projectId,
+        error: failed.err instanceof Error ? failed.err.message : String(failed.err),
+      });
+    }
+    const earlier = JSON.parse(own?.[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[];
+    return { ...own, [REMOTE_CREDS_ENV]: JSON.stringify([...earlier, ...extra]) };
+  }
+
+  /**
+   * Node-only credentials for repos on a host other than the project's (VM-3117): a token for exactly these repos where
+   * the host mints them (revoked like the run's other tokens), else the host's own credential.
+   */
+  private async hostCredentials(
+    git: GitProvider,
+    principal: string,
+    specs: readonly OnProvider[],
+    names: { read: string; push?: string },
+  ): Promise<RemoteCredential[]> {
+    if (git.capabilities.scopedTokens) {
+      const access = specs.map(repoAccess);
+      const scope = names.push && access.some((r) => r.access === 'write') ? 'write' : 'read';
+      const tokenName = scope === 'write' ? names.push! : names.read;
+      try {
+        const token = await this.gitCall(principal, () =>
+          git.issueScopedToken({ principal, repos: access, tokenName, scope }),
+        );
+        this.addOwnSecret(names.read, token.token);
+        return specs.map((x) => ({
+          repo: x.r.name,
+          remote: x.r.remote,
+          username: token.username,
+          password: token.token,
+        }));
+      } catch (err) {
+        // Known only after the first call: this host mints none (a regular Gitea token).
+        if (git.capabilities.scopedTokens) throw err;
+      }
+    }
+    const creds: RemoteCredential[] = [];
+    for (const origin of new Set(specs.map((x) => x.url.origin))) {
+      const got = await this.providerNodeCredentials(git, specs, origin);
+      creds.push(...(JSON.parse(got?.[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[]));
+    }
+    return creds;
+  }
+
+  /** The other hosts of a project's repos that mint tokens: a principal's tokens are revoked there too (VM-3117). */
+  private tokenHosts(projectId: string): GitProvider[] {
+    const { gitFor } = this.opts;
+    if (!gitFor) return [];
+    const rows = this.opts.repos.repos.list(projectId).filter((r) => r.host);
+    const hosts = new Map(rows.map((r) => [r.host!, repoGit(gitFor, r)]));
+    return [...hosts.values()].filter((g) => g.capabilities.scopedTokens);
+  }
+
+  /** Revokes a principal's tokens on every host of the project's repos, one call after the other. */
+  private async revokeTokens(
+    own: Pick<GitProvider, 'capabilities' | 'revokeScopedTokens'> | undefined,
+    projectId: string | undefined,
+    principal: string,
+    names: readonly string[],
+  ): Promise<void> {
+    const hosts = [...(own ? [own] : []), ...(projectId ? this.tokenHosts(projectId) : [])];
+    const done = await Promise.allSettled(
+      hosts.map((g) => this.gitCall(principal, () => g.revokeScopedTokens(principal, names))),
+    );
+    const failed = done.find((d) => d.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+
+  /** {@link issueRepoTokens} for the repos on the project's own provider. */
+  private async issueProjectTokens(
     projectId: string,
     principal: string,
     repos: NodeRunStartMessage['run']['repos'],
@@ -1494,15 +1656,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     // A provider that mints no per-run tokens (a Gitea regular-mode token, task VM-178): the node clones, fetches and
     // pushes the repos with the provider's own credential, which never enters the container (like a repo credential).
     if (!git.capabilities.scopedTokens) return this.providerNodeCredentials(git, onProvider, origin);
-    const access = onProvider
-      .filter((x) => x.url.origin === origin)
-      .map((x) => ({
-        name: x.url.pathname
-          .split('/')
-          .pop()!
-          .replace(/\.git$/, ''),
-        access: (x.r.readonly || x.r.role === 'reference' ? 'read' : 'write') as 'read' | 'write',
-      }));
+    const access = onProvider.filter((x) => x.url.origin === origin).map(repoAccess);
     return this.gitCall(principal, async () => {
       let read: Awaited<ReturnType<typeof git.issueScopedToken>>;
       try {
@@ -1575,14 +1729,14 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
     this.dangerPrincipals.delete(runId);
     this.dangerPlans.delete(runId);
-    if (!principal || !git?.capabilities.scopedTokens) return;
+    if (!principal) return;
     const names = runGitTokenNames(runId);
-    void this.gitCall(principal, () => git.revokeScopedTokens(principal, [names.read, names.push])).catch(
-      (err: unknown) =>
-        this.opts.log?.('run git tokens could not be revoked', {
-          run_id: runId,
-          error: err instanceof Error ? err.message : String(err),
-        }),
+    const own = git?.capabilities.scopedTokens ? git : undefined;
+    void this.revokeTokens(own, run?.project_id, principal, [names.read, names.push]).catch((err: unknown) =>
+      this.opts.log?.('run git tokens could not be revoked', {
+        run_id: runId,
+        error: err instanceof Error ? err.message : String(err),
+      }),
     );
   }
 
@@ -2235,6 +2389,24 @@ export function taskFileAttachments(key: string, files: readonly TaskFile[]): No
   }));
 }
 
+/** Names of project files the prompt lists. */
+const PROJECT_FILES_NAMED = 20;
+
+/** What the prompt says about the project's files (VM-3075). */
+export function projectFilesNote(
+  files: RunProjectFiles,
+  top: readonly { name: string; dir: boolean; size: number }[],
+): string {
+  const shown = top.slice(0, PROJECT_FILES_NAMED);
+  return [
+    '## Project files',
+    `Large files of this project are at ${PROJECT_FILES_PATH} (env ${PROJECT_FILES_ENV}), read-only and not in git ` +
+      `(${files.files} files, ${projectFilesSize(files.bytes)}); copy what you must change. At the top:`,
+    ...shown.map((e) => `- ${e.name}${e.dir ? '/' : ''} (${projectFilesSize(e.size)})`),
+    ...(top.length > shown.length ? ['- …'] : []),
+  ].join('\n');
+}
+
 /** What the prompt says about the task's files (task VM-150). */
 export function taskFilesNote(key: string, { files, skipped }: TaskFiles): string {
   const dir = taskAttachmentDir(key);
@@ -2314,5 +2486,22 @@ export function laneNotices(
       lane: lane?.key ?? laneId,
       items: shown.map((i) => ({ id: i.id, by: i.created_by, at: i.created_at, text: i.context || i.title })),
     },
+  };
+}
+
+/** A repo of a run on a git provider, with its parsed remote. */
+interface OnProvider {
+  r: NodeRunStartMessage['run']['repos'][number];
+  url: URL;
+}
+
+/** What a run may do with a repo, by its name at the provider. */
+function repoAccess(x: OnProvider): { name: string; access: 'read' | 'write' } {
+  return {
+    name: x.url.pathname
+      .split('/')
+      .pop()!
+      .replace(/\.git$/, ''),
+    access: x.r.readonly || x.r.role === 'reference' ? 'read' : 'write',
   };
 }

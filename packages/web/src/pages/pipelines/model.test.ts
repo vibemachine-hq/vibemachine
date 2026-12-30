@@ -67,6 +67,7 @@ const pipeline: Pipeline = {
   triggers: [{ type: 'merge', repo: 'web' }],
   rules: { concurrency: 'replace' },
   vars: { APP_URL: 'https://app.example.com' },
+  builds: [{ name: 'app', package: 'com.example.app', channel: 'stable' }],
   secrets: [{ env: 'DEPLOY_KEY', secret: 'WEB_DEPLOY_KEY' }],
   steps: [
     { name: 'build', target: { node: { repos: ['web'] } }, run: 'scripts/build.sh' },
@@ -114,10 +115,12 @@ describe('pipelines page model (VM-990)', () => {
       { name: 'ship', target: { ssh: { host: '192.0.2.10', user: '', key_secret: '' } }, run: './up.sh', env: {} },
     ];
     d.secrets = [...d.secrets, { env: '', secret: '' }];
+    d.builds = [...d.builds, { name: '', package: '', channel: 'stable' }];
     const body = saveBody(d);
     expect(Object.keys(body).sort()).toEqual(
       [
         'approval',
+        'builds',
         'description',
         'enabled',
         'name',
@@ -132,6 +135,7 @@ describe('pipelines page model (VM-990)', () => {
     );
     expect(body.steps[2]).toEqual({ name: 'ship', target: { ssh: { host: '192.0.2.10' } }, run: './up.sh' });
     expect(body.secrets).toEqual([{ env: 'DEPLOY_KEY', secret: 'WEB_DEPLOY_KEY' }]);
+    expect(body.builds).toEqual([{ name: 'app', package: 'com.example.app', channel: 'stable' }]);
     // A node target with nothing set stays a node target; an http step never sends a command.
     expect(cleanStep({ name: 'a', target: { node: {} }, run: 'x' })).toEqual({
       name: 'a',

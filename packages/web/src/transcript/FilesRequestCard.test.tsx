@@ -66,6 +66,27 @@ describe('files card (VM-1414)', () => {
     expect(html.match(/>Preview</g)).toHaveLength(1);
   });
 
+  it('several pictures are one carousel; the other files keep their rows (VM-3121)', () => {
+    const picture = (n: number) => ({
+      artifact_id: `01M96Z00000000000000000AA${n}`,
+      name: `shot-${n}.png`,
+      mime: 'image/png',
+      size: 2048,
+    });
+    const log = { artifact_id: '01M96Z00000000000000000AA9', name: 'run.log', mime: 'text/plain', size: 10 };
+    const html = render(req({ files: [picture(1), log, picture(2), picture(3)] }));
+    expect(html.match(/data-testid="picture-carousel"/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="3 pictures"');
+    expect([...html.matchAll(/aria-label="View ([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'shot-1.png',
+      'shot-2.png',
+      'shot-3.png',
+    ]);
+    expect(html).toContain('aria-label="Download shot-2.png"');
+    expect([...html.matchAll(/data-chat-file="([^"]+)"/g)].map((m) => m[1])).toEqual(['run.log']);
+    expect(render(req({ files: [picture(1), log] }))).not.toContain('picture-carousel');
+  });
+
   it('a card without a title is named after its file(s)', () => {
     expect(render(req({ files: [{ artifact_id: '01M96Z00000000000000000AA1', name: 'a.sh', size: 9 }] }))).toContain(
       'a.sh',

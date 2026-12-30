@@ -39,6 +39,7 @@ import { RunSkill } from './skill.js';
 import { TerminalKind } from './terminal.js';
 import { ATTACHMENT_MAX_FILES, NodeAttachment } from './attachment.js';
 import { ProbeCommand } from './probe.js';
+import { NodeProjectFilesCopiesMessage, NodeProjectFilesPruneMessage, RunProjectFiles } from './project-files.js';
 import { NodeLogBatch } from './node-log.js';
 
 /** Heartbeat interval the master asks for (SPEC §3.3: every 10 s). */
@@ -1086,7 +1087,17 @@ export const NodeMcpCheckMessage = z.object({
      * The project of a project-only stdio server (VM-3083): it is checked in that project's run image. The result's
      * `project_image` says whether the node had it; older nodes ignore this field and report no `project_image`.
      */
-    project: z.object({ id: Ulid, slug: z.string().min(1).max(200) }).optional(),
+    project: z
+      .object({
+        id: Ulid,
+        slug: z.string().min(1).max(200),
+        /**
+         * The project's latest work run, on any node, used an image of the project's own (VM-3107): a session here that
+         * ran on the plain image (an older checkout) does not make that the project's image. Older nodes ignore it.
+         */
+        own_image: z.literal(true).optional(),
+      })
+      .optional(),
   }),
 });
 export type NodeMcpCheckMessage = z.infer<typeof NodeMcpCheckMessage>;
@@ -1433,6 +1444,11 @@ export const NodeRunStartMessage = z.object({
      * master sends none to them).
      */
     attachments: z.array(NodeAttachment).max(ATTACHMENT_MAX_FILES).optional(),
+    /**
+     * The project has files (protocol 51, SPEC §17.46): the node fetches what it lacks over HTTP with its node token and
+     * mounts them read-only at `/vibem/files` before the session starts. Absent = none.
+     */
+    project_files: RunProjectFiles.optional(),
     branch: z.string().min(1).max(255),
     /** Wall-clock limit; null = none (controller and chat sessions never time out, task VM-87). */
     max_run_minutes: z
@@ -1592,6 +1608,17 @@ export const ScriptCheckout = z.union([
 ]);
 export type ScriptCheckout = z.infer<typeof ScriptCheckout>;
 
+/** `script.run.files` (protocol 52, VM-3142). */
+export const ScriptFile = z.object({
+  env: z.string().regex(/^VIBEM_BUILD_[A-Z0-9_]{1,64}$/),
+  /** One path part: no directory, not `.` or `..`. */
+  name: z.string().regex(/^(?!\.{1,2}$)[A-Za-z0-9._][A-Za-z0-9 ._()+,=@-]{0,199}$/),
+  artifact_id: Ulid,
+  size: z.int().min(0),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type ScriptFile = z.infer<typeof ScriptFile>;
+
 /** Output a `script.run` result carries at most (the tail; task 356). */
 export const SCRIPT_OUTPUT_MAX_BYTES = 64 * 1024;
 
@@ -1645,9 +1672,23 @@ export const NodeScriptRunMessage = z.object({
       .string()
       .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
       .optional(),
+    /**
+     * Stored files the script gets (protocol 52, VM-3142: a pipeline's input builds): the node streams each with
+     * `attachment.fetch` (`run_id` = the script id), checks its sha256 and mounts it read-only outside the checkout;
+     * the variable `env` holds its path.
+     */
+    files: z.array(ScriptFile).max(10).optional(),
+    /**
+     * A file the script leaves in its checkout (protocol 52, VM-3148): once it exited with 0 the node uploads the one
+     * file that matches `path` (relative to the checkout, `*` in the file name) with `POST /runs/<script id>/artifacts`,
+     * before it answers. What goes wrong is `collect_error` of the result.
+     */
+    collect: z.object({ path: z.string().min(1).max(500) }).optional(),
   }),
 });
 
+/** First protocol whose `script.run` takes `files` (VM-3142) and `collect` (VM-3148). */
+export const SCRIPT_FILES_PROTOCOL = 52;
 /** First protocol whose `script.run` takes `tools` (VM-849). */
 export const SCRIPT_TOOLS_PROTOCOL = 40;
 /** First protocol with `script.run.workspace_key`, `script.release` and `script.stop` (VM-1152). */
@@ -1691,6 +1732,8 @@ export const ScriptRunResult = z.object({
   commits: z.record(z.string(), z.string()).optional(),
   /** Ended by `script.stop` (protocol 42, VM-1152). */
   stopped: z.boolean().optional(),
+  /** Why the file of `collect` was not stored (protocol 52, VM-3148). */
+  collect_error: z.string().optional(),
 });
 export type ScriptRunResult = z.infer<typeof ScriptRunResult>;
 
@@ -2302,6 +2345,7 @@ export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeWatchdogEventsMessage,
   NodeAttachmentFetchMessage,
   NodeAttachmentAckMessage,
+  NodeProjectFilesCopiesMessage,
   TunnelResponseMessage,
   TunnelDataMessage,
   TunnelEndMessage,
@@ -2416,6 +2460,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   TerminalAttachMessage,
   NodeAttachmentChunkMessage,
   NodeAttachmentEndMessage,
+  NodeProjectFilesPruneMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,

@@ -51,10 +51,12 @@ import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import type { JobContext, JobService } from '../jobs/index.js';
 import type { PipelineReplacedCipher } from '../secrets/vault.js';
+import type { PipelineBuilds } from './builds.js';
+import { buildEnv, describeBuild } from './build-fields.js';
 import { closedProject, inWindows } from './rules.js';
 import { summary, type PipelineCaller, type PipelineService } from './service.js';
 import { ReplacedVersions } from './replaced.js';
-import type { PipelineTargets } from './targets.js';
+import type { PipelineStepResult, PipelineTargets } from './targets.js';
 
 export const PIPELINE_RUN_JOB = 'pipeline_run';
 /** Dedup key prefix of a run's approval card: `pipeline-run:<run id>`. */
@@ -64,7 +66,9 @@ export const PIPELINE_APPROVAL_KEY = 'pipeline-run:';
 export type PipelineDefinition = Pick<
   Pipeline,
   'id' | 'version' | 'project_id' | 'name' | 'rules' | 'vars' | 'secrets' | 'steps' | 'rollback_steps'
->;
+> &
+  // Absent in versions from before VM-3142 (the history holds them as they were).
+  Partial<Pick<Pipeline, 'builds'>>;
 
 /** Runs that hold or wait for the pipeline's one slot. */
 const ACTIVE: readonly PipelineRunStatus[] = ['queued', 'waiting_window', 'waiting_approval', 'running'];
@@ -84,6 +88,8 @@ export interface PipelineRunServiceDeps {
   /** The pipelines' own job queue (`kinds.only: ['pipeline_run']`). */
   jobs: JobService;
   targets: PipelineTargets;
+  /** Input builds and what steps record (VM-3142); absent = pipelines with builds fail their run. */
+  builds?: PipelineBuilds;
   /** Secret metadata and values by name; absent = pipelines with secrets fail their run. */
   secrets?: {
     get(name: string): { name: string; project_ids: readonly string[] } | undefined;
@@ -471,6 +477,8 @@ export class PipelineRunService {
       rerun_of?: string;
       /** A rerun: the commits of the old run (null: it did not record them). */
       commits?: PipelineRun['commits'];
+      /** A rerun: the input builds of the old run. */
+      builds?: PipelineRun['builds'];
       /** The run waits for the owner's approval card first. */
       approval?: boolean;
     },
@@ -488,6 +496,7 @@ export class PipelineRunService {
       trigger: input.trigger,
       vars: input.vars,
       commits: input.commits === undefined ? {} : input.commits,
+      builds: this.inputBuilds(def, input.builds),
       steps,
       rerun_of: input.rerun_of ?? null,
       from_step: input.from > 0 ? def.steps[input.from]!.name : null,
@@ -522,6 +531,15 @@ export class PipelineRunService {
     }
     this.dispatch(def.id);
     return this.runs.get(run.id) ?? run;
+  }
+
+  /** The builds a new run takes (VM-3142), fixed here: what the owner approves is what runs. */
+  private inputBuilds(def: PipelineDefinition, kept: PipelineRun['builds'] = null): NonNullable<PipelineRun['builds']> {
+    const inputs = def.builds ?? [];
+    return (
+      this.deps.builds?.resolve(def.project_id, inputs, kept ?? []) ??
+      inputs.map((input) => ({ ...input, build: null }))
+    );
   }
 
   /** The rules of the pipeline as it is now: they hold for a rerun of an old version too. */
@@ -573,6 +591,7 @@ export class PipelineRunService {
       `Pipeline **${def.name}** v${def.version}, run ${run.id}, started by ${run.created_by}.`,
       `Trigger: ${t.type}${t.event_seq !== null ? ` (event ${t.event_seq})` : ''}${t.ref ? `, ref ${t.ref}` : ''}${t.sha ? ` at ${t.sha}` : ''}.`,
       ...(Object.keys(run.vars).length ? [`Vars for this run: ${Object.keys(run.vars).join(', ')}.`] : []),
+      ...(run.builds?.length ? ['', 'Builds:', ...run.builds.map((b) => `- ${describeBuild(b)}`)] : []),
       '',
       'Steps:',
       ...def.steps.map(
@@ -797,6 +816,7 @@ export class PipelineRunService {
       actor: caller.actor,
       rerun_of: old.id,
       commits: this.commitsFor(old),
+      builds: old.builds,
       approval: pipeline.approval && caller.kind !== 'owner',
     });
   }
@@ -1098,6 +1118,9 @@ export class PipelineRunService {
   private async prepare(run: PipelineRun, signal: AbortSignal): Promise<Execution> {
     const redactor = new RunRedactor(this.deps.redact);
     const def = this.definition(run.pipeline_id, run.pipeline_version);
+    const missing = this.deps.builds?.problem(run, def);
+    if (missing) throw new Error(missing);
+    if (run.builds?.length && !this.deps.builds) throw new Error('no builds on this master');
     const external = await this.readExternal(def, redactor);
     const secrets: Record<string, string> = {};
     for (const ref of def.secrets) secrets[ref.env] = this.reveal(def, ref.secret, redactor, external);
@@ -1106,6 +1129,7 @@ export class PipelineRunService {
       ...def.vars,
       ...run.vars,
       ...secrets,
+      ...buildEnv(run.builds ?? []),
       VIBEM_PIPELINE: def.name,
       VIBEM_PIPELINE_RUN: run.id,
       VIBEM_TRIGGER_TYPE: t.type,
@@ -1235,6 +1259,7 @@ export class PipelineRunService {
     for (const ref of ex.def.secrets) env[ref.env] = ex.env[ref.env]!;
 
     const maxAttempts = (step.retries ?? 0) + 1;
+    let file: PipelineStepResult['file'];
     const timeoutMs = (step.timeout_minutes ?? DEFAULT_TIMEOUT_MIN) * this.minuteMs;
     const started = this.now();
     rec.started_at = this.iso();
@@ -1305,6 +1330,7 @@ export class PipelineRunService {
               log.note(`${rec.name}: nothing more to do, the run ends here: ${res.end_run}`);
             }
             rec.exit_code = res.exit_code;
+            file = res.file;
             if (res.exit_code !== 0) error = res.error ?? `exit code ${res.exit_code}`;
             if (res.output) {
               const parsed = parseOutputs(res.output, (t) => ex.redactor.redact(t));
@@ -1363,6 +1389,19 @@ export class PipelineRunService {
         if (ex.signal.aborted) break;
       }
     }
+    // What the step made and installed (VM-3142); a record that fails is said, the step stays succeeded.
+    let unrecorded: string | null = null;
+    if (rec.error === null && (step.record_build || step.record_installs?.length)) {
+      const redact = (text: string) => ex.redactor.redact(text);
+      const ctx = { run: ex.run, step, env, outputs: { ...ex.outputs }, redact, ...(file ? { file } : {}) };
+      unrecorded = this.deps.builds
+        ? await this.deps.builds.record(ctx, (line) => log.note(`${rec.name}: ${line}`))
+        : 'no builds on this master';
+      if (unrecorded) {
+        unrecorded = redact(unrecorded);
+        log.note(`${rec.name}: ${unrecorded}`);
+      }
+    }
     rec.ended_at = this.iso();
     rec.duration_ms = this.now() - started;
     rec.status = rec.error === null ? 'succeeded' : ex.signal.aborted ? 'cancelled' : 'failed';
@@ -1370,6 +1409,7 @@ export class PipelineRunService {
       rec.outputs = {};
       delete ex.outputs[rec.name];
     }
+    if (unrecorded) rec.error = unrecorded;
     log.flush();
     save();
     return rec.status === 'succeeded';

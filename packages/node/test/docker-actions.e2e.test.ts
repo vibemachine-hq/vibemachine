@@ -396,12 +396,11 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 50 adds Docker leftovers (VM-3077): an N-1 node is never asked, as it would not know the message. A pinned
-    // merge (48, git.merge.sha, VM-1995) reaches it (this fake node answers 502).
-    expect(PROTOCOL_VERSION - 1).toBe(49);
+    // Docker leftovers (50, VM-3077) and a pinned merge (48, git.merge.sha, VM-1995) reach an N-1 node: this fake node
+    // has no clean-up (409) and answers the merge 502. No fixed number here: it broke with every protocol bump (VM-3152).
     await expect(
       t.app.nodes!.dockerLeftovers(t.nodeId, { dry_run: false, kinds: ['images'] }, 'owner'),
-    ).rejects.toMatchObject({ statusCode: 409, details: { reason: 'node_outdated' } });
+    ).rejects.toMatchObject({ statusCode: 409, details: { reason: 'node_unsupported' } });
     await expect(t.app.nodes!.gitMerge(t.nodeId, { ...mergeInput, sha: 'a'.repeat(40) })).rejects.toMatchObject({
       statusCode: 502,
     });

@@ -17,9 +17,10 @@ import {
   TASK_TYPES,
 } from './common.js';
 import { listQuery, type FilterSpec } from '../api/list.js';
+import { ASSUMPTION_RISKS } from '../constants.js';
 import { GpuRequest } from './device.js';
 import { InboxItem } from './inbox.js';
-import { OWNER_CHECK_VERIFIED_IN } from './owner-check.js';
+import { OWNER_CHECK_VERIFIED_IN, placeKey, type OwnerCheckVerifiedIn, type OwnerStep } from './owner-check.js';
 import { LaneGlob } from './lane.js';
 import { named } from './registry.js';
 import { RunProfile } from './run-profile.js';
@@ -57,11 +58,14 @@ export const TaskSource = named(
 );
 export type TaskSource = z.infer<typeof TaskSource>;
 
-/** What holds a task back from its dev run (VM-1911): its run profile's account or provider cannot take it. */
+/**
+ * What holds a ready task back from its run: its run profile's account or provider cannot take it (VM-1911), or an
+ * outside service its project's runs need does not answer (VM-3123).
+ */
 export const TaskRunWait = named(
   'TaskRunWait',
   z.object({ reason: z.string(), since: Timestamp }),
-  'Why the run profile keeps a task waiting',
+  'Why a ready task gets no run: its run profile, or an outside service that does not answer',
 );
 export type TaskRunWait = z.infer<typeof TaskRunWait>;
 
@@ -161,6 +165,53 @@ export const TaskPreGate = z.object({
 });
 export type TaskPreGate = z.infer<typeof TaskPreGate>;
 
+/** One line of a step: line breaks become spaces. */
+const StepLine = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .overwrite((t) => t.trim().replace(/\s+/g, ' '))
+    .refine((t) => t.length > 0, { message: 'Must not be empty' });
+const OwnerStepInput = z.strictObject({
+  do: StepLine(1000),
+  look_for: StepLine(500),
+  /** About how long the step takes. */
+  minutes: z.int().min(1).max(480),
+});
+const CheckPlace = StepLine(100).refine((t) => placeKey(t).length > 0, { message: 'needs a letter or digit' });
+const VERIFIED_IN_REQUIRED = 'verified_in is required: where the run checked it first';
+
+/**
+ * A split owner check waiting on its task for the test run that does `run_steps` (task VM-3124). Named types, not
+ * inferred ones: every task route repeats them, and the route registry's type is at the compiler's size limit.
+ */
+export interface TaskOwnerCheck {
+  run_steps: string[];
+  owner_steps: OwnerStep[];
+  place: string | null;
+  verified: string | null;
+  verified_in: OwnerCheckVerifiedIn;
+  evidence: string | null;
+  reason: string | null;
+  left_for_owner: string | null;
+  by: string;
+}
+export const TaskOwnerCheck: z.ZodType<TaskOwnerCheck> = named(
+  'TaskOwnerCheck',
+  z.object({
+    run_steps: z.array(z.string()),
+    owner_steps: z.array(z.object({ do: z.string(), look_for: z.string(), minutes: z.int().min(1) })),
+    place: z.string().nullable(),
+    verified: z.string().nullable(),
+    verified_in: z.enum(OWNER_CHECK_VERIFIED_IN),
+    evidence: z.string().nullable(),
+    reason: z.string().nullable(),
+    left_for_owner: z.string().nullable(),
+    /** Who filed it (`run:<id>`). */
+    by: z.string(),
+  }),
+);
+
 export const Task = named(
   'Task',
   z.object({
@@ -213,6 +264,7 @@ export const Task = named(
      * Why the task's run profile keeps it from starting (VM-1911): its pinned account or provider cannot take a run
      * and the profile allows no fallback. Set when a start for it is refused, cleared when a run starts for it, the
      * profile changes or the task leaves `ready` (another run took it, it was cancelled …; VM-2497); null (or absent) = nothing holds it.
+     * Also set on a project's ready tasks while an outside service its runs need does not answer (VM-3123).
      */
     run_wait: TaskRunWait.nullable().optional(),
     owner_review: z.boolean(),
@@ -247,6 +299,11 @@ export const Task = named(
      * always). A change outside `task_types.research.write_paths` gets a test run whatever it says.
      */
     test_verification: z.boolean().nullable().optional(),
+    /**
+     * The owner check a test run works on first (task VM-3124): it does `run_steps`; verifying the task then files the
+     * owner's card with the `owner_steps`. Null = none.
+     */
+    owner_check: TaskOwnerCheck.nullable().optional(),
     /** The work cycle the task belongs to (task VM-1607): set when a dev run starts it; null = in none. */
     cycle_seq: z.int().nullable().optional(),
     /**
@@ -578,56 +635,88 @@ export const TaskPreGateAnswer = named(
 );
 export type TaskPreGateAnswer = z.infer<typeof TaskPreGateAnswer>;
 
-/** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */
 /**
- * `POST /tasks/:id/wait-owner` (task VM-113): `steps` = exact steps/commands for the owner and what to look for;
- * `verified` = what the run checked already (and what it tried, with the error). Task VM-1662: the run evidence is
- * required — `verified_in` with an `evidence` reference (artifact id, run id with log lines, test file) or, for `none`,
- * a `reason`, and `left_for_owner` = what only the owner can check (real hardware, devices, credentials).
+ * `POST /tasks/:id/wait-owner` (tasks VM-113, VM-3124): a check split into what a run can do and what needs a person.
+ * `run_steps` go to a test run first; its verify files the owner's card with only the `owner_steps`. `run_cannot` = why
+ * no run can do the `run_steps`: they go on the card with that reason; a test run may send it alone for a check the
+ * task carries already, the rest is taken from there. `place` = the device, site or place: open checks of one place are
+ * one session. `steps` is the owner's own free text (runs and controllers split theirs). Task VM-1662: the run evidence
+ * is required — `verified_in` with an `evidence` reference (artifact id, run id with log lines, test file) or, for
+ * `none`, a `reason`.
  */
-export const WaitOwnerBody = named(
+export interface WaitOwnerBody {
+  steps?: string | undefined;
+  owner_steps?: OwnerStep[] | undefined;
+  run_steps?: string[] | undefined;
+  run_cannot?: string | undefined;
+  place?: string | undefined;
+  verified?: string | undefined;
+  verified_in?: OwnerCheckVerifiedIn | undefined;
+  evidence?: string | undefined;
+  reason?: string | undefined;
+  left_for_owner?: string | undefined;
+}
+export const WaitOwnerBody: z.ZodType<WaitOwnerBody, WaitOwnerBody> = named(
   'WaitOwnerBody',
   z
     .object({
-      steps: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }),
+      steps: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }).optional(),
+      owner_steps: z.array(OwnerStepInput).min(1).max(20).optional(),
+      run_steps: z.array(StepLine(2000)).min(1).max(20).optional(),
+      run_cannot: StepLine(1000).optional(),
+      place: CheckPlace.optional(),
       verified: BodyText.optional(),
-      verified_in: z.enum(OWNER_CHECK_VERIFIED_IN, {
-        error:
-          'verified_in is required: where the run checked it first — docker, test_machine, fixtures or none (with a reason)',
-      }),
+      verified_in: z
+        .enum(OWNER_CHECK_VERIFIED_IN, {
+          error: `${VERIFIED_IN_REQUIRED} — docker, test_machine, fixtures or none (with a reason)`,
+        })
+        .optional(),
       /** An artifact or run-log reference of that check; required unless `verified_in` is `none`. */
       evidence: z.string().max(1000).optional(),
       /** Why nothing the run has could check it; required with `verified_in: none`. */
       reason: z.string().max(1000).optional(),
-      /** What is left for the owner: real hardware, devices, credentials, the owner's eyes. */
+      /** What is left for the owner in one line; required with `steps`, else the owner steps say it. */
       left_for_owner: z
-        .string({
-          error: 'left_for_owner is required: what only the owner can check (real hardware, devices, credentials)',
-        })
+        .string()
         .max(1000)
         .refine((t) => t.trim().length > 0, {
           message:
             'left_for_owner must not be empty: what only the owner can check (real hardware, devices, credentials)',
-        }),
+        })
+        .optional(),
     })
     .superRefine((b, ctx) => {
-      if (b.verified_in === 'none' && !b.reason?.trim()) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['reason'],
-          message: 'verified_in none needs a reason: why Docker, a test machine and fixtures could not check it',
-        });
+      const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+      if (!b.steps && !b.owner_steps && !b.run_steps && !b.run_cannot) {
+        issue('owner_steps', 'owner_steps (what needs a person) or run_steps (what a test run does) are required');
       }
-      if (b.verified_in !== 'none' && !b.evidence?.trim()) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['evidence'],
-          message: `verified_in ${b.verified_in} needs evidence: an artifact or run-log reference of that check`,
-        });
+      if (b.steps && (b.owner_steps || b.run_steps || b.run_cannot)) {
+        issue('steps', 'give owner_steps and run_steps, or steps, not both');
+      }
+      // With `run_cannot` the rest may come from the check the task carries: the master checks it there.
+      if (b.owner_steps && !b.place && !b.run_cannot) {
+        issue('place', 'place is required with owner_steps: the device, site or place, named as other checks name it');
+      }
+      if (!b.verified_in && !b.run_cannot) {
+        issue('verified_in', `${VERIFIED_IN_REQUIRED} — docker, test_machine, fixtures or none (with a reason)`);
+      }
+      if (b.steps && b.left_for_owner === undefined) {
+        issue(
+          'left_for_owner',
+          'left_for_owner is required: what only the owner can check (real hardware, devices, credentials)',
+        );
+      }
+      if (b.verified_in === 'none' && !b.reason?.trim()) {
+        issue('reason', 'verified_in none needs a reason: why Docker, a test machine and fixtures could not check it');
+      }
+      if (b.verified_in && b.verified_in !== 'none' && !b.evidence?.trim()) {
+        issue(
+          'evidence',
+          `verified_in ${b.verified_in} needs evidence: an artifact or run-log reference of that check`,
+        );
       }
     }),
 );
-export type WaitOwnerBody = z.infer<typeof WaitOwnerBody>;
 
 export const TextBody = named(
   'TextBody',
@@ -636,14 +725,16 @@ export const TextBody = named(
 export type TextBody = z.input<typeof TextBody>;
 
 /**
- * `POST /tasks/:id/assumptions` (task VM-97): the decision; `risky` (task VM-1621) marks one that is risky or hard to
- * undo — with `inbox.assumption_cards: risky_only` (the default) only those become an inbox card.
+ * `POST /tasks/:id/assumptions` (task VM-97): the decision; `risk` (task VM-3122) says what a wrong guess would cost.
+ * With `inbox.assumption_cards: risky_only` (the default) only those become an inbox card. `risky` (task VM-1621) is
+ * the same mark without a kind, as CLIs from before `risk` send it: still a card, so no costly guess is lost.
  */
 export const AssumptionBody = named(
   'AssumptionBody',
   z.object({
     text: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }),
     risky: z.boolean().optional(),
+    risk: z.enum(ASSUMPTION_RISKS).optional(),
   }),
 );
 export type AssumptionBody = z.input<typeof AssumptionBody>;

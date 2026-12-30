@@ -36,6 +36,9 @@ import { CodeLine, langOf } from './highlight.js';
 import { TranscriptLoader, type FetchPage, type TranscriptSnapshot } from './loader.js';
 import { CodeBlock, Markdown } from './markdown.js';
 import { ChatRequestCard } from './ChatRequestCard.js';
+import { ConfirmationBatch } from './ConfirmationBatch.js';
+import { ConfirmationCard } from './ConfirmationCard.js';
+import { Pictures, RASTER_IMAGE } from '../ui/Pictures.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { mergeByTime, ownerBlocks, useOwnerInputs, useRunDelivery } from './owner.js';
 import {
@@ -198,6 +201,7 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
       b.type === 'compacting' ||
       b.type === 'wakeup' ||
       b.type === 'chat_request' ||
+      b.type === 'confirmation' ||
       b.type === 'stopped' ||
       b.type === 'superseded',
   },
@@ -1110,6 +1114,14 @@ function BlockRow({
       return <BackgroundDone block={block} />;
     case 'chat_request':
       return <ChatRequestCard request={block.request} />;
+    case 'confirmation':
+      return block.calls.length > 1 ? (
+        <div className="max-w-[72ch] min-w-0">
+          <ConfirmationBatch group={block.calls[0].group ?? block.calls[0].id} calls={block.calls} />
+        </div>
+      ) : (
+        <ConfirmationCard card={block.calls[0]} />
+      );
     case 'wakeup':
       return (
         <p className="flex min-w-0 items-start gap-1.5 px-1 text-[12px] text-tx2" title={fullTime(block.at)}>
@@ -1495,6 +1507,7 @@ function ResultView({ result }: { result: ToolResult }) {
   const [all, setAll] = useState(false);
   const diff = useMemo(() => (looksLikeDiff(result.text) ? parseUnified(result.text) : null), [result.text]);
   const long = result.text.length > RESULT_PREVIEW;
+  const shown = useMemo(() => result.images.flatMap((img) => imageSrc(img) ?? []), [result.images]);
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <p
@@ -1523,13 +1536,12 @@ function ResultView({ result }: { result: ToolResult }) {
           ) : null}
         </>
       ) : null}
-      {result.images.length ? (
-        <div className="flex flex-wrap gap-2">
-          {result.images.map((img, k) => (
-            <ResultImage key={k} image={img} />
-          ))}
-        </div>
-      ) : null}
+      <Pictures images={shown.map((src, k) => ({ src, name: `tool-result-${k + 1}.${srcType(src)}` }))} />
+      {result.images.map((img, k) =>
+        imageSrc(img) ? null : (
+          <span key={k} className="font-mono text-[11px] text-tx3">{`[${img.mediaType} not shown]`}</span>
+        ),
+      )}
     </div>
   );
 }
@@ -1538,36 +1550,18 @@ function ResultView({ result }: { result: ToolResult }) {
 const artifactUrl = (id: string) => `/api/v1/artifacts/${encodeURIComponent(id)}/content`;
 
 /**
- * Images and files the owner sent with a message (task 537): images inline up to 320 px like tool images (click opens
- * the full image), files as chips that open/download the artifact.
+ * Images and files the owner sent with a message (task 537): images inline, several as a carousel (`Pictures`), files as
+ * chips that open/download the artifact.
  */
 export function OwnerAttachments({ items }: { items: readonly OwnerAttachment[] }) {
-  const images = items.filter((a) => a.kind === 'image' && a.artifactId && RASTER.test(a.mime));
+  const images = items.filter((a) => a.kind === 'image' && a.artifactId && RASTER_IMAGE.test(a.mime));
   const files = items.filter((a) => !images.includes(a));
   return (
     <div className="mt-1.5 flex flex-col gap-1.5">
-      {images.length ? (
-        <div className="flex flex-wrap gap-2">
-          {images.map((a) => (
-            <a
-              key={a.path || a.name}
-              href={artifactUrl(a.artifactId!)}
-              target="_blank"
-              rel="noreferrer"
-              className="block max-w-full"
-              title={`${a.name} · ${a.path}`}
-            >
-              <img
-                src={artifactUrl(a.artifactId!)}
-                alt={a.name}
-                loading="lazy"
-                data-testid="owner-image"
-                className="max-h-[320px] max-w-full rounded-md border border-bd bg-[repeating-conic-gradient(var(--s3)_0_25%,transparent_0_50%)] bg-[length:16px_16px] object-contain"
-              />
-            </a>
-          ))}
-        </div>
-      ) : null}
+      <Pictures
+        testId="owner-image"
+        images={images.map((a) => ({ src: artifactUrl(a.artifactId!), name: a.name, size: a.size }))}
+      />
       {files.length ? (
         <ul className="flex flex-wrap gap-1.5">
           {files.map((a) => {
@@ -1598,8 +1592,6 @@ export function OwnerAttachments({ items }: { items: readonly OwnerAttachment[] 
   );
 }
 
-const RASTER = /^image\/(png|jpeg|gif|webp)$/;
-
 /** Raster images only; the payload must be base64 (no markup can get in through a data URL). */
 export function imageSrc(img: ToolImage): string | null {
   if (!/^image\/(png|jpeg|jpg|gif|webp)$/.test(img.mediaType)) return null;
@@ -1607,20 +1599,8 @@ export function imageSrc(img: ToolImage): string | null {
   return `data:${img.mediaType};base64,${img.data.replace(/\s/g, '')}`;
 }
 
-function ResultImage({ image }: { image: ToolImage }) {
-  const src = imageSrc(image);
-  if (!src) return <span className="font-mono text-[11px] text-tx3">{`[${image.mediaType} not shown]`}</span>;
-  return (
-    <a href={src} target="_blank" rel="noreferrer" className="block max-w-full">
-      <img
-        src={src}
-        alt="Tool result"
-        loading="lazy"
-        className="max-h-[320px] max-w-full rounded-md border border-bd bg-[repeating-conic-gradient(var(--s3)_0_25%,transparent_0_50%)] bg-[length:16px_16px] object-contain"
-      />
-    </a>
-  );
-}
+/** The file extension of an image `data:` URL. */
+const srcType = (src: string) => /^data:image\/([a-z]+)/.exec(src)?.[1] ?? 'png';
 
 /** Lines of one file shown before "Show all". */
 const DIFF_PREVIEW = 300;

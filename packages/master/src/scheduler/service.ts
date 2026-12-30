@@ -72,7 +72,7 @@ const ACTIVE_STATUSES = ['queued', 'starting', 'running'] as const;
 const TAKEN_OVER_REASON = 'the owner took over a run (release it to continue)';
 /** Events after which a pass may find new work or a free slot. */
 const TRIGGER =
-  /^(run\.ended|task\.|inbox\.(answered|resolved)|project\.(created|resumed|updated)|config\.changed|node\.|lane\.|device\.(connected|updated))/;
+  /^(run\.ended|task\.|inbox\.(answered|resolved)|project\.(created|resumed|updated)|config\.changed|service\.recovered|node\.|lane\.|device\.(connected|updated)|test_device\.(online|released|free|created|updated))/;
 
 export interface SchedulerOptions {
   repos: Pick<Repositories, 'projects' | 'runs' | 'config'>;
@@ -135,6 +135,8 @@ export interface SchedulerOptions {
   setupHold?: (project: Project) => string | null;
   /** Why a project's runs are held for missing secrets (task VM-1517), else null. */
   secretsHold?: (project: Project) => string | null;
+  /** Why a project's runs wait for an outside service that does not answer (task VM-3123), else null. */
+  serviceHold?: (project: Project) => string | null;
   /**
    * Limit pacing (VM-1809): why the project's dev runs are paced — every account they may use is forecast to run out
    * before its window resets (`AccountService.pacing`) — else null. With `limits.pacing` on, one dev run at a time.
@@ -417,6 +419,7 @@ export class Scheduler {
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
       if (this.opts.secretsHold?.(project)) continue;
+      if (this.opts.serviceHold?.(project)) continue;
       const tz = ownerTimeZone(config.schedule.timezone);
       if (!inWorkWindows(now, config.schedule.work_windows, tz)) continue;
       if (testsOnly) {
@@ -813,6 +816,7 @@ export class Scheduler {
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
       if (this.opts.secretsHold?.(project)) continue;
+      if (this.opts.serviceHold?.(project)) continue;
       if (!inWorkWindows(now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) continue;
       // A run per variant subtask, with the variant's profile, while slots allow — in parallel with enough
       // `concurrency`, else one after another.
@@ -1044,7 +1048,7 @@ export class Scheduler {
         entry('waiting', `cooling down until ${new Date(cooldown).toISOString()} (stalls or budget)`);
         continue;
       }
-      const needs = this.opts.secretsHold?.(project);
+      const needs = this.opts.secretsHold?.(project) ?? this.opts.serviceHold?.(project);
       if (needs) {
         entry('waiting', needs);
         continue;
@@ -1320,7 +1324,7 @@ export class Scheduler {
     }
     const held = this.opts.setupHold?.(project);
     if (held) return `waiting after setup failure: ${held.slice(0, 300)}`;
-    const needs = this.opts.secretsHold?.(project);
+    const needs = this.opts.secretsHold?.(project) ?? this.opts.serviceHold?.(project);
     if (needs) return needs;
     if (!inWorkWindows(this.now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) {
       return 'outside its work windows';

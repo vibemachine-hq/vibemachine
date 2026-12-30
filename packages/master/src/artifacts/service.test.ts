@@ -86,3 +86,44 @@ it('overlapping uploads without a length are re-checked after the store and the 
   expect(mdb.repos.artifacts.runBytes(run.id)).toBe(800);
   expect(deleted).toHaveLength(2);
 });
+
+it("a pipeline step's file belongs to the project, within the pipeline run's total (VM-3148)", async () => {
+  const { run } = setup();
+  const service = new ArtifactService({ repos: mdb.repos, store: slowStore().store as never, runMaxBytes: 1000 });
+  const pipelineRunId = '01MB2J8Q13XYY2R5WF8PT0ECMZ';
+  const store = (size: number) =>
+    service.storeStepFile({
+      projectId: run.project_id,
+      pipelineRunId,
+      name: 'app.zip',
+      mime: undefined,
+      data: (async function* () {
+        yield new Uint8Array(size);
+      })(),
+      length: size,
+      actor: 'pipeline:X',
+    });
+  const a = await store(800);
+  expect(a).toMatchObject({ project_id: run.project_id, run_id: null, kind: 'build', size: 800 });
+  mdb.repos.builds.create({
+    project_id: run.project_id,
+    package: 'app',
+    build_version: null,
+    repo: null,
+    commit: null,
+    run_id: null,
+    pipeline_run_id: pipelineRunId,
+    artifact_id: a.id,
+    file: { name: a.name, size: a.size, sha256: a.sha256 },
+    image: null,
+    facts: null,
+    task_ids: [],
+    tests: 'unknown',
+    channel: 'dev',
+    recommended: false,
+    notes: '',
+    created_by: 'pipeline:X',
+  });
+  await expect(store(201)).rejects.toMatchObject({ statusCode: 413 });
+  expect((await store(200)).size).toBe(200);
+});

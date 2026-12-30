@@ -1,6 +1,6 @@
 /**
  * Project · Settings (task 70, DESIGN §5; task 550): `SettingsSubNav` (General, MCP, Skills, Prompts, Tools (VM-875; `?section=packages` redirects there),
- * Registry (task VM-206), Secrets, Permissions (VM-901), Danger zone) beside the section. General shows the project facts and
+ * Registry (task VM-206), Files (VM-3075), Secrets, Permissions (VM-901), Danger zone) beside the section. General shows the project facts and
  * the form for description, priority and definition of done (VM-2819), then the project's effective config
  * (`GET /projects/:id/config?effective=1&explain=1`) in the platform's intent groups with Basic/Advanced
  * (`SettingsGroups`): each key has a "this project" badge (Reset) or a "platform" one (with a link to the
@@ -37,6 +37,7 @@ import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { inTrash } from '../ProjectTrash.js';
 import { DeleteProjectCard } from './DeleteProject.js';
 import { FinishProjectCard } from './FinishProject.js';
+import { ProjectFilesSection } from './ProjectFiles.js';
 import { ProjectDetailsForm } from './ProjectDetails.js';
 import { FullAccessCard } from './FullAccessCard.js';
 import { TestMachinesCard } from './TestMachinesCard.js';
@@ -80,6 +81,7 @@ type SectionKey =
   | 'tools'
   | 'registry'
   | 'repos'
+  | 'files'
   | 'secrets'
   | 'permissions'
   | 'danger';
@@ -106,13 +108,14 @@ export const NAV: { key: SectionKey; label: string }[] = [
   { key: 'tools', label: 'Tools' },
   { key: 'registry', label: 'Registry' },
   { key: 'repos', label: 'Repos & Git' },
+  { key: 'files', label: 'Files' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'permissions', label: 'Permissions' },
   { key: 'danger', label: 'Danger zone' },
 ];
 
 /** The project sections simple mode lists (VM-1779); the others still open by link and in expert mode. */
-const SIMPLE_SECTIONS: readonly SectionKey[] = ['general', 'repos', 'secrets', 'danger'];
+const SIMPLE_SECTIONS: readonly SectionKey[] = ['general', 'repos', 'files', 'secrets', 'danger'];
 
 export function ProjectSettings({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
@@ -161,6 +164,7 @@ export function ProjectSettings({ project }: { project: Project }) {
     next.delete('setting');
     next.delete('advanced');
     next.delete('role');
+    next.delete('dir');
     if (k === 'general') next.delete('section');
     else next.set('section', k);
     setParams(next); // pushed, so Back returns to the previous section (task 430)
@@ -286,6 +290,8 @@ export function ProjectSettings({ project }: { project: Project }) {
                   />
                 )}
               </>
+            ) : section === 'files' ? (
+              <ProjectFilesSection project={project} />
             ) : section === 'secrets' ? (
               <Secrets project={project} />
             ) : section === 'permissions' ? (

@@ -35,6 +35,8 @@ export interface SessionSecretsOptions {
   /** Owner opt-in: deliver over plain ws:// to non-loopback nodes (trusted LAN/VPN). */
   allowInsecure?: boolean;
   sources?: SessionSecretSource[];
+  /** Vault secrets no session gets as a project secret (VM-3120: credentials of test devices; the holder's source adds its own). */
+  withheld?: () => ReadonlySet<string>;
   /**
    * Node scripts (pipeline steps, task 356) and workspace terminals (task 481): an id the node may ask for while it prepares. Its env is built
    * like a run's (project vault secrets + sources); sources tell scripts from runs by the missing run row.
@@ -93,7 +95,10 @@ export class SessionSecrets {
     const { values, unreadable } = isolated
       ? { values: {}, unreadable: [] as string[] }
       : this.opts.vault.valuesForProject(run.project_id);
-    const env: Record<string, string> = { ...values };
+    const withheld = this.opts.withheld?.();
+    const env: Record<string, string> = Object.fromEntries(
+      Object.entries(values).filter(([name]) => !withheld?.has(name)),
+    );
     for (const source of this.opts.sources ?? []) {
       const add = source({
         id: run.id,

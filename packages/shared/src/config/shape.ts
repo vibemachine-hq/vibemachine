@@ -431,6 +431,10 @@ export const CONFIG_SHAPE: ConfigShape = {
     "total_max_mb": true,
     "file_types": true
   },
+  "project_files": {
+    "max_gb": true,
+    "min_free_gb": true
+  },
   "schedule": {
     "timezone": true,
     "work_windows": true,
@@ -462,6 +466,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     },
     "assumption_cards": true,
     "owner_checks": true,
+    "confirmation_minutes": true,
     "pause_in_quiet_hours": true,
     "stale": true,
     "stale_resolve_minutes": true
@@ -588,6 +593,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     "path": true,
     "transcripts": true,
     "registry": true,
+    "project_files": true,
     "parts": true
   },
   "whats_new": {

@@ -28,11 +28,24 @@ const PERMANENT =
 const TRANSIENT =
   /stalled|no progress for|timed out|timeout|etimedout|econnreset|econnrefused|eai_again|epipe|socket hang up|rpc failed|http 5\d\d|returned error: 5\d\d|\b50[234]\b|early eof|unexpected disconnect|remote end hung up|connection (?:reset|refused|closed|timed out)|tls handshake|temporary failure|network is unreachable|i\/o timeout|too many requests|toomanyrequests|\b429\b|exited with 1(?:37|43)\b|stopped from outside the clone step|not connected|disconnected|unreachable/i;
 
+/** Failed connections in git's, curl's and Docker's words, and git's own reading of a proxy without an upstream answer. */
+const NO_ANSWER =
+  /could not read (?:username|password)|(?:could not|couldn't|failed to|unable to) connect|could not resolve host|no such host|empty reply|context deadline exceeded/i;
+
 /** Whether a setup failure's reason is worth another try. */
 export function isTransientSetupFailure(reason: string | null | undefined): boolean {
   const text = reason ?? '';
   if (!text.trim() || PERMANENT.test(text)) return false;
   return TRANSIENT.test(text);
+}
+
+/**
+ * Whether a setup error may come from an outside service that does not answer (task VM-3123): a transient cause, or
+ * what git says when the master's proxy got no answer to pass on ("could not read Username"), whatever else the text
+ * names. {@link ServiceOutages} asks the service itself.
+ */
+export function looksLikeOutage(reason: string | null | undefined): boolean {
+  return TRANSIENT.test(reason ?? '') || NO_ANSWER.test(reason ?? '');
 }
 
 /** One retry of a run, kept on `Run.stamps.setup_retry.attempts`. */
@@ -58,10 +71,13 @@ export function planSetupRetry(
   reason: string,
   recentRetries: readonly string[],
   now: number,
+  /** A service the error points at is being checked (VM-3123): one retry, also for what reads like a refused login. */
+  outageSuspected = false,
 ): SetupRetryPlan {
   const attempts = run.stamps?.setup_retry?.attempts.length ?? 0;
   if (!SETUP_RETRY_MODES.has(run.mode) || run.started_at) return { retry: false, why: 'not a setup failure', attempts };
-  if (!isTransientSetupFailure(reason)) return { retry: false, why: 'the cause is not transient', attempts };
+  if (!isTransientSetupFailure(reason) && !(outageSuspected && attempts === 0))
+    return { retry: false, why: 'the cause is not transient', attempts };
   if (attempts >= SETUP_RETRY_MAX) return { retry: false, why: `${attempts} automatic retries used`, attempts };
   const inWindow = recentRetries.filter((at) => now - Date.parse(at) < SETUP_RETRY_WINDOW_MS).length;
   if (inWindow >= SETUP_RETRY_MAX) {
@@ -79,6 +95,11 @@ export function planSetupRetry(
 /** `setup failed, retry 2 of 3 at 14:05 UTC: <reason>` — the queued run's reason while it waits. */
 export function setupRetryReason(attempt: number, retryAt: string, reason: string): string {
   return `setup failed, retry ${attempt} of ${SETUP_RETRY_MAX} at ${retryAt.slice(11, 16)} UTC: ${reason}`;
+}
+
+/** The reason of a run stopped because a service it needs does not answer (VM-3123): the service first, the error last. */
+export function outageReason(message: string, error: string): string {
+  return `${message}. The run stopped before its agent started${error ? ` (${error.slice(0, 300)})` : ''}`;
 }
 
 /** The reason of a run that fails after its retries: the error, and how many retries it had. */

@@ -12,8 +12,10 @@ import { HttpError } from '../errors.js';
 import { attachmentData, validateAttachments, type AttachmentSources } from '../runs/attachments.js';
 import { mbLabel, UPLOAD_MB, type UploadStore } from '../runs/uploads.js';
 import { actorOf } from './actor.js';
+import type { NodeScripts } from '../pipelines/node-scripts.js';
 import { attachmentHeader } from './files.js';
-import { pageList } from './list.js';
+import { decodeCursor, defaultLimit, encodeCursor, pageList } from './list.js';
+import { byteRange } from './project-files.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 /** Mime types a browser would execute or render actively: never inline. */
@@ -41,6 +43,8 @@ export async function registerArtifactRoutes(
   artifacts: ArtifactService,
   attach?: TaskAttachmentDeps,
   uploads?: UploadDeps,
+  /** The files pipeline steps build (VM-3148). */
+  scripts?: () => Pick<NodeScripts, 'collect'> | undefined,
 ): Promise<void> {
   await api.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -48,15 +52,29 @@ export async function registerArtifactRoutes(
     registerRoute(scope, routes.uploadArtifact, deps, async ({ params, query, request, principal }) => {
       if (!principal) throw new HttpError(401, 'unauthorized', 'authentication required');
       const length = Number(request.headers['content-length']);
-      const body = request.body as AsyncIterable<Uint8Array> | undefined;
-      return artifacts.upload({
-        runId: params.id,
+      const file = {
         name: query.name,
-        kind: query.kind,
         mime: request.headers['content-type'],
-        tasks: query.task === undefined ? [] : Array.isArray(query.task) ? query.task : [query.task],
-        data: body ?? emptyBody(),
+        data: (request.body as AsyncIterable<Uint8Array> | undefined) ?? emptyBody(),
         ...(Number.isFinite(length) && request.headers['content-length'] !== undefined ? { length } : {}),
+      };
+      if (principal.grant.kind === 'node') {
+        // The script's id takes the run's place, as for the files a step gets.
+        const stored = scripts?.()?.collect(principal.grant.node!, params.id, (of) =>
+          artifacts.storeStepFile({
+            ...file,
+            projectId: of.project_id,
+            pipelineRunId: of.pipeline_run_id,
+            actor: of.actor,
+          }),
+        );
+        if (stored) return stored;
+      }
+      return artifacts.upload({
+        ...file,
+        runId: params.id,
+        kind: query.kind,
+        tasks: query.task === undefined ? [] : Array.isArray(query.task) ? query.task : [query.task],
         grant: principal.grant,
         actor: actorOf(principal),
       });
@@ -122,6 +140,45 @@ export async function registerArtifactRoutes(
       order: 'desc',
     });
   });
+  // The gallery (task VM-3126) pages in the database: a project may have thousands of pictures.
+  registerRoute(api, routes.listGallery, deps, ({ query, principal }) => {
+    let projectId = principal ? projectRestriction(principal.grant) : null;
+    if (projectId === null && query.project) {
+      const project = deps.repos.projects.resolve(query.project);
+      if (!project) throw HttpError.notFound('project not found');
+      projectId = project.id;
+    }
+    const task = query.task ? deps.repos.tasks.resolve(query.task) : undefined;
+    if (query.task && !task) return { items: [], next_cursor: null };
+    const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor, 2).map(String);
+    const limit = query.limit ?? defaultLimit(principal);
+    const rows = deps.repos.artifacts!.gallery({
+      project_id: projectId ?? undefined,
+      media: query.media,
+      source: query.source,
+      task_id: task?.id,
+      run: query.run,
+      name: query.name,
+      since: query.since && new Date(query.since).toISOString(),
+      until: query.until && new Date(query.until).toISOString(),
+      after: after && [after[0]!, after[1]!],
+      limit: limit + 1,
+    });
+    const page = rows.slice(0, limit);
+    const known = new Map<string, { id: string; key: string; title: string } | null>();
+    const taskRef = (id: string) => {
+      if (!known.has(id)) {
+        const t = deps.repos.tasks.resolve(id);
+        known.set(id, t ? { id: t.id, key: t.key, title: t.title } : null);
+      }
+      return known.get(id) ?? [];
+    };
+    const last = page.at(-1);
+    return {
+      items: page.map((a) => ({ ...a, tasks: a.task_ids.flatMap(taskRef) })),
+      next_cursor: rows.length > limit && last ? encodeCursor([last.created_at, last.id]) : null,
+    };
+  });
   // Task attachments (task VM-147). Controllers are confined to their project by the guard; run tokens to their tasks
   // and the tasks they filed.
   const taskOf = (ref: string, grant: { kind: string; run?: string } | undefined) => {
@@ -171,18 +228,24 @@ export async function registerArtifactRoutes(
   registerRoute(api, routes.getArtifact, deps, ({ params, principal }) =>
     deps.repos.artifacts!.publicFields(artifacts.load(params.id, own(principal?.grant))),
   );
-  registerRoute(api, routes.getArtifactContent, deps, async ({ params, principal, reply }) => {
+  registerRoute(api, routes.getArtifactContent, deps, async ({ params, principal, request, reply }) => {
     const a = artifacts.load(params.id, own(principal?.grant));
-    const data = await artifacts.content(a);
+    // Players seek with byte ranges, Safari plays nothing without them (VM-3126). `If-Range` of another content: whole.
+    const ifRange = request.headers['if-range'];
+    const range =
+      ifRange === undefined || ifRange === `"${a.sha256}"` ? byteRange(request.headers.range, a.size) : null;
+    const data = await artifacts.content(a, range ?? undefined);
     const active = ACTIVE.test(a.mime);
     reply
       .type(a.mime)
-      .header('content-length', a.size)
+      .header('content-length', range ? range.end - range.start + 1 : a.size)
+      .header('accept-ranges', 'bytes')
       .header('x-content-type-options', 'nosniff')
       .header('content-security-policy', "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
       .header('cache-control', 'private, max-age=3600')
       .header('etag', `"${a.sha256}"`)
       .header('content-disposition', dispositionOf(a.name, active ? 'attachment' : 'inline'));
+    if (range) reply.code(206).header('content-range', `bytes ${range.start}-${range.end}/${a.size}`);
     return reply.send(data) as never;
   });
   registerRoute(api, routes.deleteArtifact, deps, async ({ params, ifMatch, principal }) => {

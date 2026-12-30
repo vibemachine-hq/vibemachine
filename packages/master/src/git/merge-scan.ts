@@ -42,7 +42,7 @@ import {
   type ScanFinding,
 } from './mirror-scan.js';
 import { credentialArgs, cutMiddle, hostGitExec, type Creds, type GitExec } from './mirrors.js';
-import type { ProjectGit } from './providers.js';
+import { repoGit, type ProjectGit } from './providers.js';
 import { repoCredential } from './remote-creds.js';
 import type { SshUpstream } from './ssh-bridge.js';
 import { withSshGit, type SshGitOptions } from './ssh-git.js';
@@ -93,7 +93,7 @@ export type MergeScanVerdict = { merge: true; note?: string } | { merge: false; 
 export interface MergeSecretScanOptions {
   repos: Pick<Repositories, 'projects' | 'config' | 'inbox'> & Partial<Pick<Repositories, 'events'>>;
   git: Pick<GitProvider, 'gitCredential'>;
-  gitFor?: Pick<ProjectGit, 'forProject'>;
+  gitFor?: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   vault?: { reveal(name: string): string };
   /** `<data>/merge-scan-cache`. */
   cacheDir: string;
@@ -316,7 +316,7 @@ export class MergeSecretScan {
   private async credentials(repo: Repo): Promise<Creds> {
     return repoCredential(repo, {
       reveal: (name) => this.reveal(name),
-      provider: () => (this.opts.gitFor?.forProject(repo.project_id) ?? this.opts.git).gitCredential?.(),
+      provider: () => (this.opts.gitFor ? repoGit(this.opts.gitFor, repo) : this.opts.git).gitCredential?.(),
     });
   }
 

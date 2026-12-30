@@ -77,11 +77,14 @@ import {
   NodeResourceSettings,
   NodeToMasterMessage,
   DOCKER_LEFTOVERS_PROTOCOL,
+  PROJECT_FILES_PROTOCOL,
+  type NodeProjectFilesCopiesMessage,
   PROTOCOL_VERSION,
   LEGACY_MAX_RUN_MINUTES,
   NO_TIME_LIMIT_PROTOCOL,
   TASK_ATTACHMENTS_PROTOCOL,
   ATTACHMENT_CHUNK_BYTES,
+  ARTIFACT_MAX_BYTES,
   ATTACHMENT_STREAM_PROTOCOL,
   ATTACHMENT_STREAM_WINDOW,
   WATCHDOG_PROTOCOL,
@@ -332,7 +335,11 @@ function attachmentsProtocol(list: readonly NodeAttachment[] | undefined, base: 
 
 /** The node saves a message's attachments before it answers: time for streaming the large ones. */
 function attachmentsTimeout(list: readonly NodeAttachment[] | undefined): number {
-  return RUN_START_TIMEOUT_MS + Math.ceil((streamedBytes(list) / ATTACHMENT_MIN_RATE) * 1000);
+  return RUN_START_TIMEOUT_MS + streamMs(streamedBytes(list));
+}
+/** Time the slowest link gets for `bytes` streamed to a node. */
+function streamMs(bytes: number): number {
+  return Math.ceil((bytes / ATTACHMENT_MIN_RATE) * 1000);
 }
 /** How long the master waits for a `docker.result` (stop/restart wait up to 10 s for the container). */
 export const DOCKER_ACTION_TIMEOUT_MS = 60_000;
@@ -1098,6 +1105,27 @@ export class NodeService {
     return result;
   }
 
+  /** What nodes report about their copies of project files (VM-3075); set by the app. */
+  projectFileCopies?: (nodeId: string, msg: NodeProjectFilesCopiesMessage) => void;
+
+  /**
+   * Has the node drop what version `rev` of a project's files does not need (null: everything). A node that is away
+   * hears it when it next reports its copies, right after its hello.
+   */
+  async pruneProjectFiles(nodeId: string, projectId: string, rev: string | null): Promise<boolean> {
+    const proto = this.protocolOf(nodeId);
+    if (proto === null || proto < PROJECT_FILES_PROTOCOL) return false;
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      PROJECT_FILES_PROTOCOL,
+      'project files',
+      DISK_GC_TIMEOUT_MS,
+      (request_id) => ({ type: 'project_files.prune', request_id, project_id: projectId, rev }),
+    );
+    if (!res.ok) throw new Error(res.error?.message ?? 'failed');
+    return true;
+  }
+
   /** Completion of device logins on nodes (task 281); set by the app to the account registry. */
   loginReports?: (nodeId: string, msg: NodeAccountLoginDoneMessage) => void;
   /**
@@ -1584,7 +1612,10 @@ export class NodeService {
       nodeId,
       SCRIPT_PROTOCOL,
       'automation scripts',
-      script.timeout_s * 1000 + SCRIPT_SLACK_MS,
+      // The files come before the script's own time starts (VM-3142), the one it built goes up after it (VM-3148).
+      script.timeout_s * 1000 +
+        SCRIPT_SLACK_MS +
+        streamMs((script.files ?? []).reduce((n, f) => n + f.size, script.collect ? ARTIFACT_MAX_BYTES : 0)),
       (request_id) => ({ type: 'script.run', request_id, script }),
     );
     if (!res.ok) throw new Error(res.error?.message ?? 'the node could not run the script');
@@ -2982,6 +3013,10 @@ export class NodeService {
       void this.onAttachmentFetch(nodeId, conn, msg.request_id, msg.run_id, msg.artifact_id);
       return;
     }
+    if (msg.type === 'project_files.copies') {
+      this.projectFileCopies?.(nodeId, msg);
+      return;
+    }
     if (msg.type === 'attachment.ack') {
       const key = `${nodeId}:${msg.request_id}`;
       this.attachmentAcks.get(key)?.get(msg.seq)?.();
@@ -3277,7 +3312,7 @@ export class NodeService {
     const node = this.repos.nodes.get(nodeId);
     if (!node) return;
     // Devices live in their own table (task 518), not in the stored heartbeat.
-    const { devices, ...rest } = heartbeat;
+    const { devices, network, ...rest } = heartbeat;
     // The node's own clock in `at` gives the clock skew for the self-test (task VM-121); `at` becomes receipt time.
     const received = this.now();
     const sent = typeof rest.at === 'string' ? Date.parse(rest.at) : NaN;
@@ -3300,7 +3335,7 @@ export class NodeService {
     }
     if (Array.isArray(devices)) {
       try {
-        this.opts.devices?.sync(nodeId, devices);
+        this.opts.devices?.sync(nodeId, devices, network);
       } catch {
         // a bad device list must not break the heartbeat
       }

@@ -11,12 +11,15 @@
 import {
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
+  SCRIPT_FILES_PROTOCOL,
   SCRIPT_SHARED_PROTOCOL,
   SCRIPT_TOOLS_PROTOCOL,
+  type Artifact,
   type Node,
   type Project,
   type RegistryAccess,
   type ScriptCheckout,
+  type ScriptFile,
   type ScriptRunResult,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -88,7 +91,22 @@ interface ActiveScript {
   env: Record<string, string>;
   /** A pipeline step (VM-848): the container gets only `env` (its step env), none of the project's vault secrets. */
   isolated?: boolean;
+  /** Artifacts its node may stream (`files`). */
+  files?: ReadonlySet<string>;
+  /** The file it may store, until its node sent one (`collect`). */
+  collect?: ScriptCollect & { sent?: boolean; result?: CollectedFile };
 }
+
+/** A file a pipeline step built (VM-3148): its path in the checkout and whose it is. */
+export interface ScriptCollect {
+  path: string;
+  pipeline_run_id: string;
+  /** Who the artifact is created by. */
+  actor: string;
+}
+
+/** The stored file, or why there is none. */
+export type CollectedFile = { artifact_id: string } | { error: string };
 
 /** What {@link NodeScripts.dispatch} sends (a pipeline step, task VM-848). */
 export interface ScriptDispatch {
@@ -117,6 +135,10 @@ export interface ScriptDispatch {
    * dropped for an older node (the script gets its own checkout: {@link dispatch}'s `shared` says which).
    */
   workspace_key?: string;
+  /** Stored files the script gets (VM-3142, protocol 52). */
+  files?: ScriptFile[];
+  /** The file it leaves for the master (VM-3148, protocol 52). */
+  collect?: ScriptCollect;
 }
 
 export class NodeScripts {
@@ -141,6 +163,37 @@ export class NodeScripts {
           ...(s.isolated ? { isolated: true } : {}),
         }
       : null;
+  }
+
+  /** Whether the node may stream this artifact: it runs the script `id` now, which was sent with that file (VM-3142). */
+  mayFetch(nodeId: string, id: string, artifactId: string): boolean {
+    const s = this.active.get(id);
+    return s?.node_id === nodeId && s.files?.has(artifactId) === true;
+  }
+
+  /**
+   * The file the node sends for the script `id` it runs now (VM-3148): `store` keeps it for the script's project. Null
+   * when that script leaves none, runs elsewhere or has sent its file already.
+   */
+  collect(
+    nodeId: string,
+    id: string,
+    store: (of: ScriptCollect & { project_id: string }) => Promise<Artifact>,
+  ): Promise<Artifact> | null {
+    const s = this.active.get(id);
+    if (s?.node_id !== nodeId || !s.collect || s.collect.sent) return null;
+    const { collect } = s;
+    collect.sent = true;
+    return store({ ...collect, project_id: s.project_id }).then(
+      (artifact) => {
+        collect.result = { artifact_id: artifact.id };
+        return artifact;
+      },
+      (err: unknown) => {
+        collect.result = { error: err instanceof Error ? err.message : String(err) };
+        throw err;
+      },
+    );
   }
 
   /** Git credentials of an active script (node-side clone; the read token also reaches the container). */
@@ -262,14 +315,15 @@ export class NodeScripts {
    * script, VM-1152; an older one ends it at its timeout). With `opts.stopWaitMs` an abort other than the master's
    * shutdown waits that long for the stopped script's result and resolves with it (VM-2259: its output, `ctx.signal`
    * stays aborted). `shared`: the script ran in the shared workspace
-   * `params.workspace_key` (the node speaks protocol 42).
+   * `params.workspace_key` (the node speaks protocol 42). `collected`: the file of `params.collect`, when the script
+   * succeeded.
    */
   async dispatch(
     ctx: ScriptContext,
     params: ScriptDispatch,
     what = 'scripts',
     opts: ScriptExecuteOptions = {},
-  ): Promise<{ res: ScriptRunResult; node: Node; shared: boolean }> {
+  ): Promise<{ res: ScriptRunResult; node: Node; shared: boolean; collected?: CollectedFile }> {
     const project = this.deps.repos.projects.get(params.project_id);
     if (!project) throw new Error(`project ${params.project_id} no longer exists`);
     const all = this.deps.repos.repos.list(project.id);
@@ -281,7 +335,13 @@ export class NodeScripts {
       ctx,
       what,
       params.deploy_target,
-      params.tools ? SCRIPT_TOOLS_PROTOCOL : params.checkout ? 32 : 17,
+      params.files?.length || params.collect
+        ? SCRIPT_FILES_PROTOCOL
+        : params.tools
+          ? SCRIPT_TOOLS_PROTOCOL
+          : params.checkout
+            ? 32
+            : 17,
       params.node,
     );
     const id = params.id;
@@ -308,12 +368,15 @@ export class NodeScripts {
     if (opts.registry) Object.assign(env, this.registryEnv(ctx, project, node));
     // A read-only proxy token (VM-971), revoked below; kept apart from `env`, whose keys decide the git token revoke.
     const proxyEnv = this.deps.readProxy ? sessionReadProxyEnv(this.deps.readProxy, id, project.id) : {};
+    const collect: ActiveScript['collect'] = params.collect && { ...params.collect };
     this.active.set(id, {
       id,
       project_id: project.id,
       node_id: node.id,
       env: { ...params.session_env, ...env, ...proxyEnv },
       ...(params.isolated ? { isolated: true } : {}),
+      ...(params.files?.length ? { files: new Set(params.files.map((f) => f.artifact_id)) } : {}),
+      ...(collect ? { collect } : {}),
     });
     let res: ScriptRunResult;
     let running: Promise<ScriptRunResult> | undefined;
@@ -331,6 +394,8 @@ export class NodeScripts {
         ...(params.checkout ? { checkout: params.checkout } : {}),
         ...(params.tools ? { tools: true } : {}),
         ...(shared ? { workspace_key: params.workspace_key } : {}),
+        ...(params.files?.length ? { files: params.files } : {}),
+        ...(collect ? { collect: { path: collect.path } } : {}),
       });
       res = await abortable(running, ctx.signal);
     } catch (err) {
@@ -361,7 +426,10 @@ export class NodeScripts {
         );
       }
     }
-    return { res, node, shared };
+    if (!collect || res.exit_code !== 0) return { res, node, shared };
+    // What the master stored itself counts, not what the node says about it.
+    const collected = collect.result ?? { error: res.collect_error ?? `node ${node.name} sent no file` };
+    return { res, node, shared, collected };
   }
 }
 

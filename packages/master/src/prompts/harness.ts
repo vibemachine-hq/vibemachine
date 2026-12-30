@@ -57,8 +57,8 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Usage, costs, node memory, run stats: \`vibem chat chart|table --dataset <name>\` shows them inline.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
-  \`409 confirmation_required\` with an inbox item: tell the owner what and why. On approval the master runs exactly
-  that call once — never repeat it; the CLI waits and prints the result (later: \`vibem inbox show <id>\`).
+  \`409 confirmation_required\`: the owner gets a card in this chat with your \`--why "<text>"\`. On approval the
+  master runs exactly that call once — never repeat it; the CLI waits for the result, a later one wakes you.
 - Files the owner sends you are in your workspace under \`attachments/<date>/\`. When they show what a task is about,
   attach them (\`vibem task attach <KEY> <path>…\`, \`task add … --attach <path>\`, or MCP \`add_task_attachments\`
   with \`{path}\` items) so the run on the task gets them.
@@ -169,6 +169,9 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'b9d900475f2bbf2cdc7927c96884b4ff7786383102487b68c2b93ad01e7dabc2', // VM-1954 (deployed:<KEY> = the running master contains it)
     'bceb108fa3bd7729bc3a6bfc482a562dcc26b86c383b345aa7eebe37549b4b29', // VM-2126 (review_queue_full ends the run like cycle_full)
     'f4044839279adc6b138883665dad68092d902618420b5c745a62acac4b8f6d6f', // VM-3090 (never end the turn before a needed command ended)
+    '24ba0f3ecada102a5c1dc660e6e67913d22101cc124c78c6fd14936eea9b4d9c', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
+    '70122223779028b4e6a89e31760c00be21214e83c61a0c666a8cf14b8d461784', // VM-3124 (owner checks split: --run-step, --owner-step, --run-cannot)
+    '54a0776c7831c2e9876b63f1db8146ecc62fb9a2878ffd4a4ba343d4e1b569a4', // merge VM-3124 (owner checks split + --risky)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -211,6 +214,9 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '58d13b7b8fcab43072af9445e501404c1f028d757ecfef530c959a0c511a31cc', // VM-1898 (a red test: search first, a fix in review is no new bug)
     'dcd1672877c32cd3eb15d4067de7f2ff00cebd931814c0c309d28055cdf859fe', // VM-1954 (deployed:<KEY> = the running master contains it)
     '55717413b9c2f8408a4e59f27d72c924e3daf755cda25807563d62ac61d30a1a', // VM-3090 (never end the turn before a needed command ended)
+    '92d6502c81668b7d7296204a2973f4db36bc9a498f0d8544d9cbf7a6fec284a8', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
+    '67d10d8e8d32a126b0d152edd8342c7981c010b798f68cd8950c18ea71ca745d', // VM-3124 (owner checks split: --run-step, --owner-step, --run-cannot)
+    'a9b84e556c668b82912a3eef7a6e477f64fdccec785d7c2fcb567e6930028ea4', // merge VM-3124 (owner checks split + --risky)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -243,6 +249,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'c0c0a9a3e616c64b330f986e45668cd0b55825d97365219f4031b701cdbf3962', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
     '464cdbb8281cfcac092e46c38fe8b4575c2c43e2cf1c9841fa3b53819bf6c50b', // VM-1954 (deployed:<KEY> = the running master contains it)
     '28a496ffeaeb269419b586d134fb932a9f39cc544f5134aaa27b062c5c95b39a', // VM-3090 (never end the turn before a needed command ended)
+    'bbc276cab22548decfdb8aa88bcb19109753c34c8b9b31a6de487321e56da1f7', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
@@ -270,6 +277,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'a0dc35b367c85f88ddaa403494c2027993a516d4654f8e331d1b1f44a462dcd6', // VM-1954 (deployed:<KEY> = the running master contains it)
     '560201ef98dc95bc5377a099af155dcd22cb2c0375e81b9ec51ff9fcd3aad9cb', // VM-2994 (no backlog task numbers)
     '7f871f637cf14eee3e63dc83c11aa2bdc2883390bc429bd5ccc9c9c9a481f57f', // VM-3090 (never end the turn before a needed command ended)
+    '0c72ac63c4d1a18a799ddfd5111fba83602341e71095d07486e8ab3a0e8d0839', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -298,6 +306,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '935036d27f80664652b0996654ecc81a2165daa326f51e370af31558af475bb9', // VM-1954 (deployed:<KEY> = the running master contains it)
     '44c6c415c8c0d82994b3b27c66b3588a0a4bcf5eb597f3fe4784f89d8b7bec43', // VM-2994 (no backlog task numbers)
     '436f1e0df31ec2f557360e0e00ea39b6f7d0112d050ea01bcaa317565bad31fb', // VM-3090 (never end the turn before a needed command ended)
+    'f7e088d315ddca682f3fd4508c3a8187abd34192491405339f4856598506d170', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',
@@ -329,6 +338,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'ee7d1ed68711101926bc28152ae1c0879087f94a2455339dcda722d201cc23bf', // task VM-1767 (owner-only refusals become cards)
     '7b947ff80a6b1687e7cc3b9451116b0da53e04ade416f458768374bd1be511b0', // VM-1723 (owner-only workflow.*)
     'f9092dc501fc5bfb598ec4fa7561fa2a6e934befb5dab952382aa466e8b3122d', // VM-1769 (provider reads, repo cat/heads, appends, run steps: no curl)
+    'c7782b0a38b3f65dc72853655b50d2f4fa7deb190d789b3f06b2e1b18538d0c7', // task VM-3111 (confirmations as cards in the chat)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

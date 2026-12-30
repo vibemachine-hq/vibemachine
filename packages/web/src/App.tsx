@@ -10,6 +10,7 @@ import { ApiError } from './lib/api.js';
 import { useNow } from './lib/pageClock.js';
 import { MorePage, NotFoundPage } from './pages/Pages.js';
 import { ProjectPage } from './pages/ProjectPage.js';
+import { PictureViewerHost } from './ui/pictureViewer.js';
 import { Shell } from './shell/Shell.js';
 import { ModelCatalogProvider } from './ui/ModelCatalogProvider.js';
 import { ErrorBoundary } from './ui/ErrorBoundary.js';
@@ -19,6 +20,7 @@ import { lazyPage, usePagePreload } from './ui/lazyPage.js';
 const ActivityHub = lazyPage(() => import('./pages/ActivityHub.js').then((m) => m.ActivityHub));
 const ActivityRedirect = lazyPage(() => import('./pages/ActivityHub.js').then((m) => m.ActivityRedirect));
 const ControllerPage = lazyPage(() => import('./pages/ControllerPage.js').then((m) => m.ControllerPage));
+const GalleryPage = lazyPage(() => import('./pages/gallery/GalleryPage.js').then((m) => m.GalleryPage));
 const GlobalPipelines = lazyPage(() => import('./pages/pipelines/PipelinesPage.js').then((m) => m.GlobalPipelines));
 const GlossaryPage = lazyPage(() => import('./ui/Glossary.js').then((m) => m.GlossaryPage));
 const DashboardPage = lazyPage(() => import('./pages/DashboardPage.js').then((m) => m.DashboardPage));
@@ -82,6 +84,7 @@ export function AppRoutes() {
         <Route path="/history" element={<ActivityRedirect tab="history" />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/:slug/*" element={<ProjectPage />} />
+        <Route path="/gallery" element={<GalleryPage />} />
         <Route path="/controller" element={<ControllerPage />} />
         <Route path="/nodes/*" element={<NodesPage />} />
         <Route path="/pipelines/*" element={<GlobalPipelines />} />
@@ -120,6 +123,7 @@ export function App({ client = makeQueryClient() }: { client?: QueryClient }) {
               <ModelCatalogProvider enabled={!signedOut}>
                 <BrowserRouter>
                   <AppRoutes />
+                  <PictureViewerHost />
                 </BrowserRouter>
               </ModelCatalogProvider>
             </EventsProvider>

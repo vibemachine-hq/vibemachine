@@ -40,9 +40,18 @@ export function registerInboxRoutes(
   );
   // The pending call of a confirmation item and its result once executed on approval (task VM-1035).
   if (confirmations) {
-    registerRoute(api, routes.getConfirmation, deps, ({ params, query, principal }) =>
-      confirmations.view(params.id, grantOf(principal), query.wait ?? 0, sessionRunId(principal)),
+    registerRoute(api, routes.getConfirmation, deps, ({ params, query, principal, request }) =>
+      confirmations.view(
+        params.id,
+        grantOf(principal),
+        query.wait ?? 0,
+        sessionRunId(principal),
+        () => request.raw.socket?.destroyed === true,
+      ),
     );
+    // The same items as cards in the chat of the session that asked (task VM-3111); answered through the inbox.
+    registerRoute(api, routes.getRunConfirmations, deps, ({ params }) => ({ items: confirmations.cards(params.id) }));
+    registerRoute(api, routes.askConfirmationAgain, deps, ({ params }) => confirmations.askAgain(params.id));
   }
   // Owner only by its scope and never opened by allow_all (task VM-437).
   registerRoute(api, routes.getInboxSecret, deps, ({ params }) => inbox.secret(params.id));

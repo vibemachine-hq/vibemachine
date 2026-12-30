@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { listQuery } from '../api/list.js';
-import { Timestamp, Ulid, Version } from './common.js';
+import { RUN_MODES, Timestamp, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 
 export const ARTIFACT_KINDS = [
@@ -114,3 +114,64 @@ export const TaskAttachmentListQuery = listQuery({
   size: 'number',
 });
 export type TaskAttachmentListQuery = z.input<typeof TaskAttachmentListQuery>;
+
+/** What the gallery shows (task VM-3126): files to look at or listen to, by mime type (else by file extension). */
+export const MEDIA_TYPES = ['image', 'video', 'audio', 'pdf'] as const;
+export type MediaType = (typeof MEDIA_TYPES)[number];
+/** Extensions that name the type of a file uploaded without one (`application/octet-stream`). */
+export const MEDIA_EXTENSIONS: Readonly<Record<MediaType, readonly string[]>> = {
+  image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg'],
+  video: ['mp4', 'm4v', 'webm', 'mov', 'mkv'],
+  audio: ['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wav', 'flac'],
+  pdf: ['pdf'],
+};
+/** Where a gallery item came from: a file attached to a task, a run's output, or a chat or controller session. */
+export const GALLERY_SOURCES = ['task', 'run', 'chat'] as const;
+export type GallerySource = (typeof GALLERY_SOURCES)[number];
+
+export const GalleryItem = named(
+  'GalleryItem',
+  Artifact.extend({
+    media: z.enum(MEDIA_TYPES),
+    source: z.enum(GALLERY_SOURCES),
+    project: z.object({ slug: z.string(), name: z.string(), internal: z.boolean() }),
+    /** The run or session that uploaded it; null for a task's own file and when the run is gone. */
+    run: z.object({ id: Ulid, mode: z.enum(RUN_MODES), chat_id: z.string().nullable() }).nullable(),
+    /** The linked tasks that still exist. */
+    tasks: z.array(z.object({ id: Ulid, key: z.string(), title: z.string() })),
+  }),
+  'A picture, video, sound or PDF of a project with its source',
+);
+export type GalleryItem = z.infer<typeof GalleryItem>;
+
+/** One or more of `values`, comma-separated. */
+const anyOf = <T extends string>(values: readonly T[]) =>
+  z
+    .string()
+    .max(200)
+    .transform((s) => s.split(',').map((v) => v.trim()))
+    .pipe(z.array(z.enum(values as readonly [T, ...T[]])).min(1));
+
+/** `GET /gallery` */
+export const GalleryQuery = listQuery(
+  {},
+  {
+    /** Project slug or id; without it every project (confined tokens: their own). */
+    project: z.string().optional(),
+    media: anyOf(MEDIA_TYPES).optional(),
+    source: anyOf(GALLERY_SOURCES).optional(),
+    /** Task key or id. */
+    task: z.string().max(100).optional(),
+    /** Run id, or its last characters as the UI shows them. */
+    run: z
+      .string()
+      .regex(/^[0-9A-Za-z]{4,26}$/, 'a run id or at least its last 4 characters')
+      .optional(),
+    /** Part of the file name, in any case. */
+    name: z.string().max(200).optional(),
+    /** Created at or after / before this time. */
+    since: Timestamp.optional(),
+    until: Timestamp.optional(),
+  },
+);
+export type GalleryQuery = z.input<typeof GalleryQuery>;

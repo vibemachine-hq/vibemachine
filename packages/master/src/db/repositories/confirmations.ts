@@ -1,5 +1,5 @@
 import type { ConfirmationRequest, ConfirmationResult, ConfirmationState } from '@vibem/shared';
-import { and, eq, isNotNull, isNull, ne } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, isNull, lt, ne } from 'drizzle-orm';
 import { confirmations } from '../schema.js';
 import type { RepoContext } from './context.js';
 
@@ -18,6 +18,9 @@ export interface ConfirmationRow {
   job_id: string | null;
   finished_at: string | null;
   delivered_at: string | null;
+  /** The session that made the call (task VM-3111); null for a caller without one. */
+  run_id: string | null;
+  asked_again_at: string | null;
 }
 
 type Outcome = Partial<Pick<ConfirmationRow, 'state' | 'result' | 'reason' | 'job_id' | 'finished_at'>>;
@@ -45,6 +48,38 @@ export function confirmationRepository({ db, now }: RepoContext) {
         .select()
         .from(confirmations)
         .where(and(eq(confirmations.state, 'running'), isNotNull(confirmations.request)))
+        .all() as ConfirmationRow[];
+    },
+
+    /** The calls of a session, oldest first (the cards of its chat, task VM-3111). */
+    byRun(runId: string): ConfirmationRow[] {
+      return (db.select().from(confirmations).where(eq(confirmations.run_id, runId)).all() as ConfirmationRow[]).sort(
+        (a, b) => a.created_at.localeCompare(b.created_at) || a.inbox_item_id.localeCompare(b.inbox_item_id),
+      );
+    },
+
+    /** Moves an open call to the session that made it again after its own ended. */
+    moveToRun(inboxItemId: string, runId: string): void {
+      db.update(confirmations).set({ run_id: runId }).where(eq(confirmations.inbox_item_id, inboxItemId)).run();
+    },
+
+    markAskedAgain(inboxItemId: string): void {
+      db.update(confirmations).set({ asked_again_at: now() }).where(eq(confirmations.inbox_item_id, inboxItemId)).run();
+    },
+
+    /** Outcomes of session calls that ended in [from, to) and the session was not told (a retry after a failure). */
+    untold(from: string, to: string): ConfirmationRow[] {
+      return db
+        .select()
+        .from(confirmations)
+        .where(
+          and(
+            isNotNull(confirmations.run_id),
+            isNull(confirmations.delivered_at),
+            gte(confirmations.finished_at, from),
+            lt(confirmations.finished_at, to),
+          ),
+        )
         .all() as ConfirmationRow[];
     },
 
@@ -77,6 +112,8 @@ export function confirmationRepository({ db, now }: RepoContext) {
         | 'job_id'
         | 'finished_at'
         | 'delivered_at'
+        | 'run_id'
+        | 'asked_again_at'
       > & { request?: ConfirmationRequest | null },
     ): ConfirmationRow {
       const full: ConfirmationRow = {
@@ -90,6 +127,8 @@ export function confirmationRepository({ db, now }: RepoContext) {
         job_id: null,
         finished_at: null,
         delivered_at: null,
+        run_id: row.request?.run_id ?? null,
+        asked_again_at: null,
       };
       db.insert(confirmations).values(full).run();
       return full;

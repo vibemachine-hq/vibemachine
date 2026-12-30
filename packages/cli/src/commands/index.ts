@@ -3,12 +3,14 @@ import { accountCommands } from './accounts.js';
 import { adminCommands } from './admin.js';
 import { dbMaintenanceCommands } from './dbmaint.js';
 import { artifactCommands } from './artifacts.js';
+import { buildCommands } from './builds.js';
 import { automationCommands } from './automations.js';
 import { scheduleCommands } from './schedules.js';
 import { pipelineCommands } from './pipelines.js';
 import { laneCommands } from './lanes.js';
 import { diagnosisCommands } from './diagnoses.js';
 import { permissionCommands } from './permissions.js';
+import { projectFileCommands } from './project-files.js';
 import { runbookCommands } from './runbooks.js';
 import { skillCommands } from './skills.js';
 import { browserCommands } from './browsers.js';
@@ -21,6 +23,7 @@ import { knowledgeCommands } from './knowledge.js';
 import { integrationCommands } from './integrations.js';
 import { forgeCommands } from './forge.js';
 import { mcpCommands } from './mcp.js';
+import { testDeviceCommands } from './test-device.js';
 import { deviceCommands, nodeCommands } from './nodes.js';
 import { provisionCommands } from './provisions.js';
 import { opsCommands } from './ops.js';
@@ -58,6 +61,7 @@ export const COMMANDS: readonly Command[] = [
   ...opsCommands,
   ...nodeCommands,
   ...deviceCommands,
+  ...testDeviceCommands,
   ...provisionCommands,
   ...containerCommands,
   ...containerActionCommands,
@@ -71,11 +75,13 @@ export const COMMANDS: readonly Command[] = [
   ...integrationCommands,
   ...forgeCommands,
   ...artifactCommands,
+  ...buildCommands,
   ...automationCommands,
   ...scheduleCommands,
   ...pipelineCommands,
   ...laneCommands,
   ...diagnosisCommands,
+  ...projectFileCommands,
   ...runbookCommands,
   ...skillCommands,
   ...browserCommands,

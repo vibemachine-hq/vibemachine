@@ -279,6 +279,9 @@ importers:
       ws:
         specifier: ^8.23.0
         version: 8.23.0
+      xz-decompress:
+        specifier: 0.2.3
+        version: 0.2.3
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -2355,6 +2358,10 @@ packages:
       utf-8-validate:
         optional: true
 
+  xz-decompress@0.2.3:
+    resolution: {integrity: sha512-O8v6HG8T0PrKBcpyWA13GkSYWFvncwzuzcLx5A7++l3HsE3atmoetXjIxrZ/JV/nbvSZ7WS4+3XvREZuVn+rEA==}
+    engines: {node: '>=16'}
+
   yaml@2.9.1:
     resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
     engines: {node: '>= 14.6'}
@@ -3898,6 +3905,8 @@ snapshots:
   wrappy@1.0.2: {}
 
   ws@8.23.0: {}
+
+  xz-decompress@0.2.3: {}
 
   yaml@2.9.1: {}
 

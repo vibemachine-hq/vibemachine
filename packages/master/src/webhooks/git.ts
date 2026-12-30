@@ -32,7 +32,7 @@ import { ownMergeShas } from '../git/poll.js';
 import { latestPush, runBranchMatcher } from '../git/ref-events.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
 import type { CiWorkflowRuns } from '../git/ci-workflow-runs.js';
-import type { ProjectGit } from '../git/providers.js';
+import { repoGit, type ProjectGit } from '../git/providers.js';
 import { VIBEM_MARK } from '../runs/merge.js';
 import type { TaskService } from '../tasks/service.js';
 
@@ -144,7 +144,7 @@ export interface GitWebhookOptions {
   vault: Pick<WebhookVault, 'get' | 'reveal'>;
   sync?: Pick<ProviderSync, 'soon'>;
   /** Branch heads for commit statuses without a branch (Gitea). */
-  gitFor?: Pick<ProjectGit, 'forProject'>;
+  gitFor?: Pick<ProjectGit, 'forProject' | 'forRepo'>;
   /** Records completed GitHub workflow runs (`ci:` follow-ups, VM-1421). */
   ciRuns?: Pick<CiWorkflowRuns, 'fromWebhook'>;
   tasks: Pick<TaskService, 'create' | 'handoff'>;
@@ -351,6 +351,15 @@ export function payloadRepoName(kind: WebhookKind, payload: Record<string, unkno
   return typeof name === 'string' ? name : null;
 }
 
+/** The repo's full path at its host (`owner/name`) in a delivery, or null. */
+export function payloadRepoPath(kind: WebhookKind, payload: Record<string, unknown>): string | null {
+  const path =
+    kind === 'gitlab'
+      ? (payload.project as { path_with_namespace?: unknown } | undefined)?.path_with_namespace
+      : (payload.repository as { full_name?: unknown } | undefined)?.full_name;
+  return typeof path === 'string' && path.includes('/') ? path : null;
+}
+
 /** The text of the comment a delivery is about, or null. */
 function commentOf(kind: WebhookKind, payload: Record<string, unknown>): string | null {
   const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
@@ -485,12 +494,25 @@ export class GitWebhooks {
       return { status: 400, body: { error: { code: 'validation_failed', message: 'body is not a JSON object' } } };
     }
     const repoName = payloadRepoName(kind, payload);
-    const repo =
-      repoName !== null
-        ? this.opts.repos.repos
-            .list(project.id)
-            .find((r) => r.provider_access && remoteName(r)?.toLowerCase() === repoName.toLowerCase())
-        : undefined;
+    const rows = this.opts.repos.repos.list(project.id);
+    const named = rows.filter(
+      (r) => repoName !== null && r.provider_access && remoteName(r)?.toLowerCase() === repoName.toLowerCase(),
+    );
+    // Two hosts may each have a repo of this name (VM-3117): the delivery is about the one of its own kind, and of two
+    // accounts of one kind the one with its full path.
+    const gitFor = this.opts.gitFor;
+    let repo = named[0];
+    if (gitFor && rows.some((r) => r.host)) {
+      const sameKind = named.filter((r) => repoGit(gitFor, r).name === kind);
+      const path = `/${payloadRepoPath(kind, payload) ?? ''}`.toLowerCase();
+      const exact = sameKind.find((r) =>
+        r.remote
+          .toLowerCase()
+          .replace(/(\.git)?\/*$/, '')
+          .endsWith(path),
+      );
+      repo = exact ?? (sameKind.length === 1 ? sameKind[0] : undefined);
+    }
     if (!repo) return { status: 202, body: { accepted: false, reason: 'repo is not part of the project' } };
     this.opts.delivered?.(project.id, repo.id);
     // A redelivery publishes nothing again: tag and merge pipelines would deploy twice (VM-1273).
@@ -590,7 +612,7 @@ export class GitWebhooks {
    * VibeMachine opened in the repo, then `merge_to` and the default branch. Null when none matches.
    */
   private async branchOf(project: Project, repo: Repo, sha: string): Promise<string | null> {
-    const git = this.opts.gitFor?.forProject(project.id);
+    const git = this.opts.gitFor && repoGit(this.opts.gitFor, repo);
     const remote = remoteName(repo);
     if (!sha || !git?.branchHead || !remote) return null;
     const candidates = [
@@ -619,7 +641,7 @@ export class GitWebhooks {
     event: string,
     payload: Record<string, unknown>,
   ): Promise<string | null> {
-    const git = this.opts.gitFor?.forProject(project.id);
+    const git = this.opts.gitFor && repoGit(this.opts.gitFor, repo);
     const remote = remoteName(repo);
     const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
     const str = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');

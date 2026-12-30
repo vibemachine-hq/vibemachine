@@ -23,9 +23,9 @@ description: Do "Owner check needed" items yourself - ones sent to you (they nee
 
 An owner check (\`owner_task\` item) is an acceptance step a run could not do: the host, host-only scripts, a fresh
 machine, a deploy, CI. Two ways reach you:
-- **Owner check for you** (\`inbox.owner_checks: controller_first\`): the master read the check and found
-  nothing only the owner has in it (their device, a browser login, their credentials, real hardware), so it is yours
-  and the owner does not see it. Do it with what you have - fixtures, Docker, a test machine through a run, CI logs,
+- **Owner check for you** (\`inbox.owner_checks: controller_first\`): a run could not do these steps ("Why a run
+  could not do it"), and the master found nothing only the owner has in them (their device, a browser login, their
+  credentials, real hardware), so it is yours and the owner does not see it. Do it with what you have - fixtures, Docker, a test machine through a run, CI logs,
   the API - and answer it with evidence; the owner gets a notice. What you cannot do (it needs the owner after all,
   or the host and danger mode is off): \`vibem inbox say <id> "needs the owner: <why; what you checked>"\` hands it back
   to the owner at once. Unanswered after 24 h it goes back by itself.
@@ -72,6 +72,9 @@ machine, a deploy, CI. Two ways reach you:
   \`Tested <repo>@<sha>. Ran: <cmd> -> <key line>; ... Not checked: <step> - <why>.\`
 - Partly runnable: check what you can, then leave the item open with
   \`vibem inbox say <id> "needs the owner: <step> - <why>; checked: <summary>"\` and tell the owner in the chat.
+- Filing a check yourself: split it. \`vibem task wait-owner <KEY> --run-step "<step>" --owner-step "<do> :: <look for>
+  :: <minutes>" --place "<device or site>" --verified-in fixtures --evidence "<ref>"\`: a test run does the run steps, the owner gets a card with
+  only what needs a person. Never a command, a git step or a build in an owner step.
 - A flaky step (passes on a rerun): say so in the evidence and file a flaky-test task.
 
 ## 4. Clean up - every time, also after a failure
@@ -117,8 +120,10 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
   owner gets a notice with Reopen).
 
 ## Decisions and questions
-- Small product choice: decide, then \`vibem assume <KEY> "<what you chose and why>"\` and continue. Add \`--risky\`
-  when it is risky or hard to undo: only those reach the owner as an inbox card; the rest go to the daily digest.
+- Small product choice: decide, then \`vibem assume <KEY> "<what you chose and why>"\` and continue. It goes to
+  the owner's daily digest; name the choices that matter in the handoff too.
+- A guess that is costly or hard to undo when wrong: add \`--risky <kind>\` (data_loss, publishing, money, security,
+  owner_device); only those are an inbox card. Design, naming, layout and implementation choices never are.
 - The owner must decide: \`vibem ask "<question>" --opt a=<label> --opt b=<label> --default a --recommend b\`
   (non-blocking; the default applies if nobody answers).
 - One question per card: options that answer that one question, a default, your recommendation and a link to the
@@ -143,6 +148,9 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
 ## Knowledge and output
 - \`vibem memory search <words>\` before guessing; \`vibem memory add "<title>" --kind decision\` for lasting facts.
 - \`vibem artifact add <file> --task <KEY>\` for screenshots, reports and logs worth keeping.
+- A package others install or deploy (app file, archive, image): \`vibem build add <file> --package <name>
+  --build-version <v>\` (or \`--image <ref> --digest <sha256:…>\`) records it with commit and tasks;
+  \`vibem build installed <build> --on device:<name>\` says where it runs, \`vibem build recommend <build>\` which one to use.
 - \`vibem tool add <name|attr>\` asks for a tool or system package (catalog name or nixpkgs attribute) instead of
   installing it yourself; it waits until it is on PATH.
 - End of run: \`vibem summary "<what moved, what is open, what comes next>"\`.
@@ -559,6 +567,13 @@ rollback_steps:
 - Values reach commands as env: \`vars\`, \`secrets\` (names only, never literals), \`$VIBEM_TRIGGER_REF\`/\`_SHA\`,
   earlier outputs (\`key=value\` lines into \`$VIBEM_OUTPUT\` become \`$VIBEM_STEP_<STEP>_<KEY>\`). Never paste trigger
   text into a command.
+- To deploy a build that exists already, take it as input: \`builds: [{name: app, package: <package>, channel: stable}]\`
+  (\`vibem build ls -p <slug>\`). The run takes the recommended build; steps get \`$VIBEM_BUILD_APP_VERSION\`,
+  \`_COMMIT\`, \`_IMAGE\` and, on \`node\` and \`docker\` targets, \`_FILE\` (the path of the file).
+- Keep the record: \`record_build: {package: web, image: "{{steps.build.outputs.image}}"}\` on the step that pushed an
+  image (the reference with its digest), \`record_build: {package: app, file: "dist/app-*.apk"}\` on the \`node\` or
+  \`docker\` step that built a file (a path in the checkout, one match), \`record_installs: [{build: app, kind: server, target: web-1}]\` on the step after which the deploy counts
+  (the health check).
 - Add a health \`check\` step after a deploy and \`rollback_steps\` when it can be undone.
 - An unknown SSH host key: leave \`host_key\` out; the dry-run pins it - show the owner the fingerprint to compare.
 

@@ -369,11 +369,21 @@ export class Context {
    * this call's own — or throws its error, the rejection or `confirmation_pending` after the wait.
    */
   private async awaitApproval(err: ApiError): Promise<unknown> {
-    const d = (err.details ?? {}) as { inbox_item_id?: unknown; executes_on_approval?: unknown; actor?: unknown };
+    const d = (err.details ?? {}) as {
+      inbox_item_id?: unknown;
+      executes_on_approval?: unknown;
+      actor?: unknown;
+      in_chat?: unknown;
+    };
+    // A session's call (VM-3111): the owner has it as a card in the chat, a late outcome comes as a message.
+    const inChat = d.in_chat === true;
     const id = typeof d.inbox_item_id === 'string' ? d.inbox_item_id : undefined;
     const waitS = id && d.executes_on_approval === true ? this.approvalWait(String(d.actor ?? '')) : 0;
     if (!id || waitS <= 0) throw err;
-    this.err(`vibem: waiting up to ${waitS}s for the owner's approval of inbox item ${id} (the master runs the call)`);
+    this.err(
+      `vibem: waiting up to ${waitS}s for the owner's approval of inbox item ${id}` +
+        `${inChat ? ', a card in this chat and in the Inbox' : ''} (the master runs the call)`,
+    );
     // The server does the waiting (`?wait=`, it answers early once the call ran): the budget counts what was asked.
     // The clock counts too: a master that is away (VM-2381) uses the budget up without having waited.
     const now = this.io.now ?? Date.now;
@@ -418,7 +428,7 @@ export class Context {
         throw new ApiError(
           409,
           'confirmation_pending',
-          `pending approval ${id}: the owner has not answered yet; the master runs the call when they approve — do not repeat it (result: vibem inbox show ${id})`,
+          `pending approval ${id}: the owner has not answered yet; the master runs the call when they approve — do not repeat it (${inChat ? 'the outcome comes to you as a message; also' : 'result'}: vibem inbox show ${id})`,
           { inbox_item_id: id },
         );
       }

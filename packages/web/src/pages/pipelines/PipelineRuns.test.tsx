@@ -133,6 +133,30 @@ describe('pipeline runs link their entities (VM-2162)', () => {
     expect(out).not.toContain('>Project</dt>');
   });
 
+  it('the run page names its input builds and a channel without one (VM-3142)', () => {
+    const c = new QueryClient();
+    c.setQueryData(PROJECTS_KEY, [project]);
+    const builds = [
+      {
+        name: 'app',
+        package: 'com.example.app',
+        channel: 'stable',
+        build: { id: 'B1', number: 3, build_version: '1.4.2' },
+      },
+      { name: 'web', package: 'web', channel: 'test', build: null },
+    ];
+    c.setQueryData(runKey(run.id), { ...run, builds });
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location={base}>
+          <PipelineRunView base={base} name="deploy" runId={run.id} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toMatch(/href="\/projects\/shop\/builds\?build=B1"[^>]*>1\.4\.2</);
+    expect(html).toContain('no recommended build');
+  });
+
   it('a run that waits for approval says so and links its card (VM-2727)', () => {
     const page = (extra: object) => {
       const c = new QueryClient();
@@ -156,7 +180,16 @@ describe('pipeline runs link their entities (VM-2162)', () => {
   it('a disabled pipeline starts no run: Run and Rerun are off and say why (VM-2583)', () => {
     const page = (enabled: boolean, sub: string) => {
       const c = new QueryClient();
-      const p = { ...draftOf(pipeline), ...pipeline, enabled, triggers: [], rules: {}, vars: {}, secrets: [] };
+      const p = {
+        ...draftOf(pipeline),
+        ...pipeline,
+        enabled,
+        triggers: [],
+        rules: {},
+        vars: {},
+        secrets: [],
+        builds: [],
+      };
       c.setQueryData(PROJECTS_KEY, [project]);
       c.setQueryData(['pipelines', 'one', P, 'deploy'], p);
       c.setQueryData(runKey(run.id), { ...run, status: 'failed', steps: [{ ...run.steps[0], status: 'failed' }] });
@@ -189,6 +222,7 @@ describe('pipeline runs link their entities (VM-2162)', () => {
         rules: {},
         vars: {},
         secrets: [{ env: 'KEY', secret: 'DEPLOY' }],
+        builds: [],
       };
       const own = { ...project, status };
       c.setQueryData(PROJECTS_KEY, [own]);

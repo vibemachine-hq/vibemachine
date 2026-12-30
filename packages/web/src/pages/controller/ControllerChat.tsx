@@ -78,6 +78,7 @@ import { useModelCatalog } from '../../ui/modelCatalog.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
 import { ActivityButton, useRunActivity } from '../../ui/activity.js';
 import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
+import { confirmationBlocks, useRunConfirmations } from '../../transcript/ConfirmationCard.js';
 import { RequestsButton } from '../../transcript/RequestsButton.js';
 import { REVEAL_ROW } from '../../transcript/VirtualList.js';
 import { useBackCloses } from '../../ui/backClose.js';
@@ -960,7 +961,7 @@ export function ControllerChat({
               {doRefresh.error ? <ErrorLine className="mt-2">{errorMessage(doRefresh.error)}</ErrorLine> : null}
             </Dialog>
           ) : null}
-          {confirmActor ? <Confirmations actor={confirmActor} /> : null}
+          {confirmActor ? <Confirmations actor={confirmActor} runId={run?.id ?? null} /> : null}
           {session.error ? (
             <QueryLoadError what="the chat" q={session} />
           ) : session.isPending ? (
@@ -1355,6 +1356,8 @@ function ChatTranscript({
         .items as ActivityEvent[],
   });
   const requests = useChatRequests(run.id);
+  // Its calls that need the owner's confirmation: the inbox items as cards where they were asked (VM-3111).
+  const confirmations = useRunConfirmations(run.id);
   // Replies the owner stopped (task VM-1415): a divider where each ended.
   const stops = useQuery({
     queryKey: stopsKey(run.id),
@@ -1376,9 +1379,21 @@ function ChatTranscript({
       ...stoppedBlocks(stops.data ?? []),
       // Follow-ups of an earlier controller session are listed in the header's requests panel only (VM-1363).
       ...chatRequestBlocks((requests.data ?? []).filter((r) => r.run_id === run.id)),
+      ...confirmationBlocks((confirmations.data ?? []).filter((c) => c.run_id === run.id)),
     ].sort((a, b) => a.at.localeCompare(b.at));
     return withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), owner), live);
-  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, stops.data, live, ended, run.id]);
+  }, [
+    snap,
+    inputs.data,
+    delivery.data,
+    fetched.data,
+    requests.data,
+    confirmations.data,
+    stops.data,
+    live,
+    ended,
+    run.id,
+  ]);
   useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
   // Compactions for the status bar's meter and live state (task VM-77).
   const compaction = useMemo(() => compactionsOf(blocks), [blocks]);

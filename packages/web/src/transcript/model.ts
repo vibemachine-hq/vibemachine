@@ -4,7 +4,7 @@
  * images, so the optional raw provider lines (`format=raw`) are reduced to `RawFacts` — tool call ids per seq,
  * tool results by id (text, error flag, images), Codex todo lists — and joined in by seq. Pure functions only.
  */
-import type { AgentUsage, ChatRequest, ChatRequestKind, ChatRequestMessageVerb } from '@vibem/shared';
+import type { AgentUsage, ChatRequest, ChatRequestKind, ChatRequestMessageVerb, ConfirmationCard } from '@vibem/shared';
 import { diffsOfTool, type DiffFile } from './diff.js';
 
 /** One stored transcript entry in the normalised format. */
@@ -209,7 +209,18 @@ export type Block =
   /** The session scheduled its own wake-up (`delaySeconds`) or cancelled it (null) (task VM-242). */
   | { type: 'wakeup'; key: string; seq: number; at: string; delaySeconds: number | null; reason: string }
   /** A request the session sent into its chat (task VM-994): an inline window the owner answers. */
-  | { type: 'chat_request'; key: string; seq: number; at: string; request: ChatRequest };
+  | { type: 'chat_request'; key: string; seq: number; at: string; request: ChatRequest }
+  /**
+   * A call of the session that needs the owner's confirmation (task VM-3111): the inbox item as a card; several of one
+   * kind are one card (VM-3125).
+   */
+  | {
+      type: 'confirmation';
+      key: string;
+      seq: number;
+      at: string;
+      calls: [ConfirmationCard, ...ConfirmationCard[]];
+    };
 
 /**
  * A chat request's answer as the session got it (VM-1150): the request (by the input's data, else the message's
@@ -812,6 +823,9 @@ export function resultSummary(r: ToolResult): string {
   return parts.join(' · ');
 }
 
+/** Rough height of a message's pictures: the fixed preview height, with a carousel's caption and arrows. */
+const PICTURES_HEIGHT = 340;
+
 /** Rough height of a block before it was measured (px), for the virtual list. */
 export function estimateHeight(b: Block, width = 720): number {
   const perLine = Math.max(30, Math.floor(width / 7.4));
@@ -825,7 +839,9 @@ export function estimateHeight(b: Block, width = 720): number {
       return b.summary ? 44 + Math.min(lines(b.summary), 200) * 19 : 36;
     case 'owner':
       if (b.parts?.length) return 40 + b.parts.reduce((n, p) => n + 12 + Math.min(lines(p.text), 40) * 19, 0);
-      return 64 + (b.attachments?.some((a) => a.kind === 'image') ? 330 : 0) + (b.attachments?.length ? 28 : 0);
+      return (
+        64 + (b.attachments?.some((a) => a.kind === 'image') ? PICTURES_HEIGHT : 0) + (b.attachments?.length ? 28 : 0)
+      );
     case 'limit':
     case 'error':
       return 64;

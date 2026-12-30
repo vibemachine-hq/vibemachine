@@ -24,6 +24,7 @@ import {
   CONTROLLER_REQUEST_CAUSE_LABELS,
   CONTROLLER_REQUEST_CAUSES,
   hideMarkers,
+  recordedWithoutCard,
   type ControllerRequestCause,
 } from '@vibem/shared/light';
 import {
@@ -73,7 +74,8 @@ import { hasTested, OwnerCheckAnswer, OwnerChecklist, ownerCheckParts, TestedBox
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
 import { UiShots } from './board/UiShots.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
-import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
+import { InboxConfirmationBatch } from '../transcript/ConfirmationBatch.js';
+import { confirmCardOf, groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 import { FyiBundle, isLone, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
 import {
   cardControls,
@@ -338,6 +340,14 @@ export function needsText(item: Pick<InboxItem, 'type' | 'gate'>, option: string
  */
 export function optionClick(item: Pick<InboxItem, 'type' | 'gate'>, key: string): 'answer' | 'pick' {
   return needsText(item, key) ? 'pick' : 'answer';
+}
+
+/**
+ * The option a link picks (`?item=<id>&answer=change`, the digest's Change; task VM-3122). Only one that needs a text
+ * first: a link never answers by itself.
+ */
+export function linkedOption(item: Pick<InboxItem, 'type' | 'gate' | 'options'>, answer: string | null): string | null {
+  return answer !== null && needsText(item, answer) && item.options.some((o) => o.key === answer) ? answer : null;
 }
 
 /**
@@ -715,6 +725,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         const t = parseType(next.get('type'));
         if (key === 'view' && t && !typeMatchesShow(t, parseShow(value))) next.delete('type');
         if (key !== 'item') next.delete('item');
+        next.delete('answer');
         return next;
       },
       { replace: key !== 'item' },
@@ -808,6 +819,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     list.data ? loaded.filter((i) => passes(i, f)) : undefined,
     (i) => i.id,
     `${listAt}|${show}|${type ?? ''}|${focus ?? ''}|${group ?? ''}|${cause ?? ''}`,
+    confirmCardOf,
   );
   // A deep link (`?item=`, notifications, digests) to a card the filters hide: shown anyway, with a note.
   const linked = useQuery({
@@ -1010,6 +1022,24 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
       if (row.kind === 'item') return pickable(row.item, lone);
       // Related questions of one run (task VM-927): one head, each question its own card.
       const first = row.items[0] as InboxItem;
+      // Confirmations of one kind (VM-3125): one card for all; in selection mode each is a row of its own.
+      if (first.gate === 'confirm') {
+        return selection.selecting ? (
+          <div key={row.key} className="flex min-w-0 flex-col gap-2">
+            {row.items.map((i) => pickable(i, lone))}
+          </div>
+        ) : (
+          <InboxConfirmationBatch
+            key={row.key}
+            group={row.group}
+            items={row.items}
+            opened={selectedId}
+            head={
+              <span className="min-w-0 [overflow-wrap:anywhere]">{`${projectName(first.project_id, first.project)} · `}</span>
+            }
+          />
+        );
+      }
       return (
         <QuestionGroup
           key={row.key}
@@ -2486,7 +2516,8 @@ function DetailCard({
     queryFn: () => api.ops.getDangerSwitches(),
     staleTime: 30_000,
   });
-  const [option, setOption] = useState<string | null>(null);
+  const [params] = useLiveSearchParams();
+  const [option, setOption] = useState<string | null>(() => linkedOption(item, params.get('answer')));
   const [text, setText] = useState('');
   const [reply, setReply] = useState('');
   // An auto-resolved (`expired`) item stays reviewable (SPEC §17.24): the owner can still answer it.
@@ -2506,6 +2537,8 @@ function DetailCard({
   // Owner checks (task VM-139): the steps as a checklist, Done / Failed with a note.
   const ownerCheck = item.type === 'owner_task' ? ownerCheckParts(context) : null;
   const checkTask = ownerCheckTask(item);
+  // The digest lists its agent decisions itself, up to 100 (VM-3122): no second list of them as chips.
+  const refs = (item.refs ?? []).filter((r) => item.type !== 'digest' || r.type !== 'assumption');
 
   const submit = (key: string | null) => {
     const t = text.trim();
@@ -2741,7 +2774,11 @@ function DetailCard({
       ) : item.type === 'digest' ? (
         // The morning digest (task VM-200) is markdown built by code: sections, lists and links into the app.
         <Section label="Summary">
-          <div className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] max-md:text-[14px]" data-testid="digest-body">
+          {/* Rows with a Change link are 44 px high on phones: closer rows cover each other's tap areas (VM-3122). */}
+          <div
+            className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] max-md:text-[14px] max-md:[&_li:has([href*=answer])]:py-3"
+            data-testid="digest-body"
+          >
             <Markdown text={context} breaks />
           </div>
         </Section>
@@ -2755,9 +2792,9 @@ function DetailCard({
         </Section>
       ) : null}
 
-      {item.refs?.length ? (
+      {refs.length ? (
         <Section label="Mentioned items">
-          <RefChips refs={item.refs} />
+          <RefChips refs={refs} />
         </Section>
       ) : null}
 
@@ -2873,9 +2910,11 @@ function DetailCard({
         <Section label={answerHeading}>
           {reviewing ? (
             <p className="text-[12px] text-tx3">
-              {item.type === 'assumption'
-                ? 'Nobody answered in time, so it counts as confirmed. You can still change it.'
-                : 'The default applied on its own. Answer differently to create a "Revisit assumption" task.'}
+              {recordedWithoutCard(item)
+                ? 'Recorded without asking you, so it counts as confirmed. You can still change it.'
+                : item.type === 'assumption'
+                  ? 'Nobody answered in time, so it counts as confirmed. You can still change it.'
+                  : 'The default applied on its own. Answer differently to create a "Revisit assumption" task.'}
             </p>
           ) : null}
           {item.options.length ? (

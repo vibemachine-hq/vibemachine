@@ -106,7 +106,7 @@ describe('requests panel model (VM-1363)', () => {
     expect(p.open.map((r) => r.kind)).toEqual(['plan', 'secret']);
     expect(p.count).toBe(2);
     expect(p.recent.map((r) => r.state)).toEqual(['answered', 'cancelled']);
-    expect(requestsPanel([], NOW)).toEqual({ followUps: [], open: [], recent: [], count: 0 });
+    expect(requestsPanel([], NOW)).toEqual({ confirmations: [], followUps: [], open: [], recent: [], count: 0 });
   });
 
   it('says when a follow-up stops waiting and what became of a recent one', () => {

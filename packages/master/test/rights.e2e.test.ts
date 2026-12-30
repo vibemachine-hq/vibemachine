@@ -461,7 +461,8 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
           'POST',
           `/tasks/${f.heldWait.id}/wait-owner`,
           {
-            steps: 'Open the page on a phone and check it',
+            owner_steps: [{ do: 'Open the page on a phone', look_for: 'no sideways scrolling', minutes: 2 }],
+            place: 'Phone',
             verified_in: 'fixtures',
             evidence: 'unit tests of the page',
             left_for_owner: 'a real phone',
@@ -473,6 +474,51 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         expect: CTL_ONLY,
         call: (f) => ['POST', `/tasks/${f.original.id}/reopen`, {}],
       },
+    ]);
+  });
+
+  it('project files: every role reads them, only controllers change them (VM-3075)', async () => {
+    const files = (f: Fixture) => `/projects/${f.project.id}/project-files`;
+    await check([
+      { row: 'project_files.read: list', expect: ALL_OK, call: (f) => ['GET', files(f)] },
+      {
+        row: 'project_files.write: add',
+        expect: CTL_ONLY,
+        call: (f, r) => ['POST', files(f), { entries: [{ path: `rights-${r}`, type: 'dir' }] }],
+      },
+      {
+        row: 'project_files.write: remove',
+        // Destructive: a controller's call waits for the owner's approval.
+        expect: '403 403 403 403 403 403 403 409 409',
+        call: (f, r) => ['DELETE', `${files(f)}?path=rights-${r}`],
+      },
+    ]);
+  });
+
+  it('builds: every role records them, only controllers remove one (VM-3139)', async () => {
+    const image = { ref: 'registry.example.com/app:1' };
+    const made: Partial<Record<Role, string>> = {};
+    await check([
+      {
+        row: 'artifacts.create: record a build',
+        expect: ALL_OK,
+        call: (f, r) => ['POST', '/builds', { project: f.project.id, package: `app-${r}`, image }],
+      },
+      { row: 'artifacts.read: list builds', expect: ALL_OK, call: (f) => ['GET', `/builds?project=${f.project.id}`] },
+      {
+        row: 'artifacts.create: recommend a build',
+        expect: ALL_OK,
+        call: (f, r) => {
+          made[r] = db.repos.builds.list({ project_id: f.project.id, package: `app-${r}` })[0]!.id;
+          return ['PATCH', `/builds/${made[r]}`, { recommended: true }];
+        },
+      },
+      {
+        row: 'artifacts.create: record an installation',
+        expect: ALL_OK,
+        call: (_f, r) => ['POST', `/builds/${made[r]}/installs`, { kind: 'server', target: 'web-1' }],
+      },
+      { row: 'artifacts.delete: remove a build', expect: CTL_ONLY, call: (_f, r) => ['DELETE', `/builds/${made[r]}`] },
     ]);
   });
 
@@ -663,6 +709,7 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         expect: '403 403 403 403 403 403 403 ok 409',
         call: (f, r) => ['POST', `/inbox/${foreignInbox[pid(f)]}/answer`, { text: `answered by ${r}` }],
       },
+      { row: 'artifacts.read: gallery', expect: ALL_OK, call: (f) => ['GET', `/gallery?project=${pid(f)}`] },
       { row: 'artifacts.read: list', expect: ALL_OK, call: (f) => ['GET', `/artifacts?project=${pid(f)}`] },
       {
         // VM-883: every role searches its project and reads its activity; other projects stay refused.

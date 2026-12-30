@@ -143,10 +143,11 @@ export const RUN_RUNTIMES = ['docker', 'host'] as const;
 /** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
 export const GPU_ENFORCE_VRAM = ['warn', 'stop'] as const;
 /**
- * Who does a new owner check (task VM-1761): `inbox.owner_checks`. `controller_first` (default) = each check is
- * classified from its text; one that needs nothing only the owner has goes to the controller, which answers it with
- * evidence (the owner gets a notice). `owner` = every check is the owner's, and the controller takes none. `off` = no
- * routing (every check is the owner's; "Take this check" in danger mode still hands one over).
+ * Who does a new owner check (tasks VM-1761, VM-3124): `inbox.owner_checks`. `controller_first` (default) = a test run
+ * does the steps a run can do and the owner gets those that need a person; steps no run can do are classified from
+ * their text and go to the controller when they need nothing only the owner has (it answers with evidence, the owner
+ * gets a notice). `owner` = every step is the owner's, and the controller takes none. `off` = no split and no routing
+ * (every step is the owner's; "Take this check" in danger mode still hands one over).
  */
 export const OWNER_CHECK_ROUTES = ['controller_first', 'owner', 'off'] as const;
 export type OwnerCheckRoute = (typeof OWNER_CHECK_ROUTES)[number];
@@ -884,6 +885,13 @@ function build() {
       /** Mime patterns of accepted files (`text/*`, `application/pdf`; `*\/*` = any). */
       file_types: z.array(z.string().min(1).max(200)),
     }),
+    /** Project files (SPEC §17.46, task VM-3075): large files outside git that every run of the project sees. */
+    project_files: obj({
+      /** Most one project may store on the master (equal files count once). */
+      max_gb: z.number().positive().max(100_000),
+      /** Free space a transfer leaves on the disk of the master and of a node. */
+      min_free_gb: z.number().min(0).max(10_000),
+    }),
     schedule: obj({
       /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = UTC (SPEC §17.24, VM-1736). */
       timezone: z.string().refine(isValidTimeZone, 'expected an IANA timezone such as Europe/Lisbon').nullable(),
@@ -909,7 +917,7 @@ function build() {
       }),
       /**
        * Which agent decisions (`vibem assume`) become an inbox card (task VM-1621): `risky_only` = only those the run
-       * marks `--risky` (risky or hard to undo), `all` = every one, `off` = none. The others are recorded confirmed
+       * marks `--risky <kind>` (`ASSUMPTION_RISKS`, task VM-3122), `all` = every one, `off` = none. The others are recorded confirmed
        * (Archive, reviewable), on the task and in the daily digest.
        */
       assumption_cards: z.enum(['off', 'risky_only', 'all']),
@@ -919,6 +927,11 @@ function build() {
        * with the owner (the controller takes none), `off` routes nothing.
        */
       owner_checks: z.enum(OWNER_CHECK_ROUTES),
+      /**
+       * Minutes a call of a controller or chat session waits for the owner's confirmation before it expires unexecuted
+       * (task VM-3111; its card stands in the session's chat). Other callers' requests wait 30 minutes. Owner-only.
+       */
+      confirmation_minutes: z.number().int().min(5).max(1440),
       /** Quiet hours pause the countdown. */
       pause_in_quiet_hours: z.boolean(),
       /**
@@ -1215,9 +1228,11 @@ function build() {
       transcripts: z.boolean(),
       /** Include the built-in container registry's images (large; they can be rebuilt). */
       registry: z.boolean(),
+      /** Include the projects' files (large; SPEC §17.46). */
+      project_files: z.boolean(),
       /**
-       * Parts of scheduled backups and of `POST /backup` without `parts` (VM-1530); null = every part, transcripts and
-       * the registry by the two switches above.
+       * Parts of scheduled backups and of `POST /backup` without `parts` (VM-1530); null = every part, transcripts,
+       * the registry and project files by the switches above.
        */
       parts: z
         .array(z.enum(BACKUP_PARTS))
@@ -1716,6 +1731,7 @@ export const DEFAULT_CONFIG: Config = {
     total_max_mb: 20,
     file_types: ['*/*'],
   },
+  project_files: { max_gb: 20, min_free_gb: 5 },
   schedule: {
     timezone: null,
     work_windows: [],
@@ -1731,6 +1747,7 @@ export const DEFAULT_CONFIG: Config = {
     },
     assumption_cards: 'risky_only',
     owner_checks: 'controller_first',
+    confirmation_minutes: 120,
     pause_in_quiet_hours: false,
     stale: 'auto',
     stale_resolve_minutes: 60,
@@ -1812,7 +1829,15 @@ export const DEFAULT_CONFIG: Config = {
   memory: { fact_review_days: 30, controller_summaries: 10, retired_delete_days: 90 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
-  backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },
+  backups: {
+    interval_hours: 24,
+    keep: 7,
+    path: null,
+    transcripts: true,
+    registry: false,
+    project_files: false,
+    parts: null,
+  },
   whats_new: { smoke_check: false },
   updates: { check: true, channel: 'stable', interval_hours: 6, command: null, skipped_version: null },
   db_health: { growth_mb_per_day: 200, wal_mb: 512, write_p95_ms: 100, lock_failures: 0, samples: 5 },

@@ -6,6 +6,7 @@
  */
 import type { PipelineCheck, PipelineRun, PipelineStep, PipelineTargetKind } from '@vibem/shared';
 import type { PipelineDefinition } from './executor.js';
+import type { CollectedFile } from './node-scripts.js';
 
 export interface PipelineStepContext {
   run: PipelineRun;
@@ -68,6 +69,8 @@ export interface PipelineStepResult {
   exit_code: number;
   /** What the step wrote to `$VIBEM_OUTPUT` (`key=value` lines); parsed and capped by the executor. */
   output?: string;
+  /** The file of the step's `record_build.file` (VM-3148): stored, or why not; the step succeeded either way. */
+  file?: CollectedFile;
   /**
    * Why a non-zero `exit_code` failed, when the target knows it better than a process exit code (VM-1252: an http step
    * says `HTTP 200, expected 418`); else the step's error is `exit code N`.
