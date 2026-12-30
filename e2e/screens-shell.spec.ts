@@ -358,13 +358,13 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
           await expect(title).toContainText('Shop');
           await expect(title).toContainText(tab[0]!.toUpperCase() + tab.slice(1));
         }
-        // The Section sheet: the seven sections with counts, the current one marked; it switches sections…
+        // The Section sheet: the nine sections of this project (with Gallery and Builds) with counts, the current one marked; it switches sections…
         await page.goto(`${base()}/projects/shop/board`);
         await settle(page);
         await title.click();
         const sheet = page.getByRole('dialog', { name: 'Sections' });
         const sections = sheet.getByRole('navigation', { name: 'Project sections' });
-        await expect(sections.getByRole('link')).toHaveCount(7);
+        await expect(sections.getByRole('link')).toHaveCount(tabs.length);
         await expect(sections.getByRole('link', { name: /^Board/ })).toHaveAttribute('aria-current', 'page');
         await expect(sections.getByRole('link', { name: /^Runs/ })).toContainText('live');
         await check(page, w, info, 'vm1625-section-sheet');
@@ -414,7 +414,7 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
         ).toHaveAttribute('aria-current', 'page');
         await page.keyboard.press('Escape');
       } else {
-        // Seven tabs, no More row (VM-1440): the old tabs redirect into them.
+        // Nine tabs, no More row (VM-1440): the old tabs redirect into them.
         for (const tab of tabs) {
           await page.goto(`${base()}/projects/shop/${tab}`);
           await settle(page);
