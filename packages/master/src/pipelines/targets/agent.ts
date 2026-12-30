@@ -184,7 +184,8 @@ export class AgentTarget implements PipelineTargetRunner {
         return await attempt();
       } catch (err) {
         if (!(err instanceof HttpError) || err.code !== 'service_unavailable') throw err;
-        if (ctx.signal.aborted) throw new Error(`${err.message} (${String(ctx.signal.reason ?? 'cancel')})`);
+        if (ctx.signal.aborted)
+          throw new Error(`${err.message} (${String(ctx.signal.reason ?? 'cancel')})`, { cause: err });
         if (err.message !== said) ctx.log(`waiting: ${err.message}\n`);
         said = err.message;
         await sleep(Math.max(this.opts.pollMs ?? 2000, 1), ctx.signal);

@@ -349,7 +349,7 @@ export class ServiceOutages {
     const add = (base: string, kind: ServiceKind) => {
       const origin = remoteOrigin(base);
       if (!origin || origin.startsWith('ssh:') || origin === this.deps.ownOrigin || out.has(origin)) return;
-      out.set(origin, { origin, kind, url: `${origin}${kind === 'registry' ? '/v2/' : '/'}` });
+      out.set(origin, { origin, kind, url: new URL(kind === 'registry' ? '/v2/' : '/', origin).toString() });
     };
     for (const row of this.deps.repos.integrations.list()) {
       const base = row.url ?? DEFAULT_URL[row.provider];
@@ -460,7 +460,9 @@ export class ServiceOutages {
         key,
         title: `${name} does not answer`,
         context: [
-          ...group.map((s) => `${name} at ${s.origin}: ${s.error ?? 'no answer'}.`),
+          ...group.map(
+            (s) => `${name} at ${new URL(s.origin).protocol}//${shownHost(s.origin)}: ${s.error ?? 'no answer'}.`,
+          ),
           '',
           `No run that needs it is started. Runs that were being set up stopped; their tasks lost no attempt.`,
           `Projects waiting: ${projects.join(', ') || 'none'}.`,

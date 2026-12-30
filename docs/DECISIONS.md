@@ -7554,3 +7554,8 @@ decide this alone: it does not see the other nodes' runs.
   cached copy costs one transfer per node. Nodes fetch over HTTP with their node token, not in channel messages: `Range`
   gives resume, and base64 pieces of several GB would delay heartbeats. Runs only read by default; publishing is a
   permission the owner may give a run type. An external store (S3, NAS) can come later behind the same API.
+- 2026-12-30 (task VM-3123, agent decisions): **the master probes git servers; registries and package sources are judged
+  only when a run runs into one.** Clones and pushes go through the master, so its view of a git server is the runs'
+  view. A registry is often not needed (the image is on the node) and a master may have no internet, so probing it up
+  front would hold projects for nothing. A run caught by an outage ends `stopped` rather than waiting `queued`: its task
+  is free, and `stopped` already costs no attempt, stall or setup hold. The owner can start anyway with `force`.
