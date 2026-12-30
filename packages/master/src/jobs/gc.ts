@@ -17,7 +17,9 @@ export function gcRunner(
   repos: Pick<Repositories, 'idempotency' | 'history' | 'config' | 'events'>,
   now: () => number = Date.now,
   /** Artifact retention (task 155). */
-  artifacts?: { gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number }> },
+  artifacts?: {
+    gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number; kept_for_builds?: number }>;
+  },
   /** Transcript retention (task VM-7); a getter, as the transcript service is built after the job registry. */
   transcripts?: () => { gc(keep: number | null): Promise<TranscriptRetentionResult> } | undefined,
   /** Node resource history retention (task VM-310): 1m buckets 24 h, 15m buckets 30 days. */
@@ -78,12 +80,13 @@ export function gcRunner(
       }
       log(`activity log entries older than ${eventDays} days removed: ${eventsPurged}`);
     }
-    let artifactsResult: { removed: number; bytes: number; kept_for_open_tasks: number } | undefined;
+    let artifactsResult:
+      { removed: number; bytes: number; kept_for_open_tasks: number; kept_for_builds?: number } | undefined;
     if (artifacts) {
       progress(75, 'artifacts');
       artifactsResult = await artifacts.gc();
       log(
-        `expired artifacts removed: ${artifactsResult.removed} (${artifactsResult.bytes} bytes), kept for open tasks: ${artifactsResult.kept_for_open_tasks}`,
+        `expired artifacts removed: ${artifactsResult.removed} (${artifactsResult.bytes} bytes), kept for open tasks: ${artifactsResult.kept_for_open_tasks}, for builds in use: ${artifactsResult.kept_for_builds ?? 0}`,
       );
     }
     let transcriptsResult: TranscriptRetentionResult | undefined;

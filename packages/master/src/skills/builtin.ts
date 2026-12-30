@@ -148,6 +148,9 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
 ## Knowledge and output
 - \`vibem memory search <words>\` before guessing; \`vibem memory add "<title>" --kind decision\` for lasting facts.
 - \`vibem artifact add <file> --task <KEY>\` for screenshots, reports and logs worth keeping.
+- A package others install or deploy (app file, archive, image): \`vibem build add <file> --package <name>
+  --build-version <v>\` (or \`--image <ref> --digest <sha256:…>\`) records it with commit and tasks;
+  \`vibem build installed <build> --on device:<name>\` says where it runs, \`vibem build recommend <build>\` which one to use.
 - \`vibem tool add <name|attr>\` asks for a tool or system package (catalog name or nixpkgs attribute) instead of
   installing it yourself; it waits until it is on PATH.
 - End of run: \`vibem summary "<what moved, what is open, what comes next>"\`.

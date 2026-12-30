@@ -26,6 +26,7 @@ export * from './node-exec.js';
 export * from './test-machines.js';
 export * from './device.js';
 export * from './test-device.js';
+export * from './build.js';
 export * from './account.js';
 export * from './memory.js';
 export * from './prompt.js';

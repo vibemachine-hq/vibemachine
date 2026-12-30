@@ -7627,3 +7627,11 @@ own was rejected: it would need a rule for calls that join while the owner reads
 Agent decisions: 10 minutes from the newest open call (a waiting CLI call takes up to 2 minutes, so four in a row
 are already several minutes apart), at most 20 calls, the same session, operation and project. Calls that act on a
 machine never join a card, so a root command is always approved by itself.
+
+### 2026-12-30 — Builds are records of their own (owner request VM-3127, VM-3139)
+
+Agent decisions: a build is a row that points to an artifact or an image, not a flag on an artifact, because an image has
+no artifact and the record must outlive the file. "Superseded" and "current on a target" are computed, so they cannot
+disagree with the mark or the installation history. Builds use the rights of artifacts instead of a group of their own:
+whoever may store a file for the project may say what it is. Commit and repo are recorded as given; checking them would
+need a clone for every record.
