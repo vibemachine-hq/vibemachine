@@ -7585,3 +7585,6 @@ for these repos only, held by the node; the built-in server's own credential wou
 
 GitHub does not list a fine-grained token's permissions, so the test sends requests without their required fields:
 403 = permission missing, 422 = present, nothing created. Checked against the docs and scripted answers, not yet live.
+
+Two accounts of one provider may hold repos of the same name: a webhook delivery goes to the repo whose full path it
+names. An import takes an archived host only from an integration open to every project; it never widens one.

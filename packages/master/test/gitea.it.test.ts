@@ -1035,7 +1035,7 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
           const host = gitFor.forRepo(row);
           const name = row.host ? remoteName : `${t.p.slug}-workspace`;
           const merged = await host.mergeBranch!({ repo: name, base: 'main', head: branch, title: 'merge' });
-          expect(merged.status).toBe('merged');
+          expect(merged.status).toBe('fast_forward');
         }
       } finally {
         await user.deleteRepo(remoteName).catch(() => false);

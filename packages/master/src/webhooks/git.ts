@@ -351,6 +351,15 @@ export function payloadRepoName(kind: WebhookKind, payload: Record<string, unkno
   return typeof name === 'string' ? name : null;
 }
 
+/** The repo's full path at its host (`owner/name`) in a delivery, or null. */
+export function payloadRepoPath(kind: WebhookKind, payload: Record<string, unknown>): string | null {
+  const path =
+    kind === 'gitlab'
+      ? (payload.project as { path_with_namespace?: unknown } | undefined)?.path_with_namespace
+      : (payload.repository as { full_name?: unknown } | undefined)?.full_name;
+  return typeof path === 'string' && path.includes('/') ? path : null;
+}
+
 /** The text of the comment a delivery is about, or null. */
 function commentOf(kind: WebhookKind, payload: Record<string, unknown>): string | null {
   const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
@@ -489,9 +498,21 @@ export class GitWebhooks {
     const named = rows.filter(
       (r) => repoName !== null && r.provider_access && remoteName(r)?.toLowerCase() === repoName.toLowerCase(),
     );
-    // Two hosts may each have a repo of this name (VM-3117): the delivery is about the one of its own kind.
+    // Two hosts may each have a repo of this name (VM-3117): the delivery is about the one of its own kind, and of two
+    // accounts of one kind the one with its full path.
     const gitFor = this.opts.gitFor;
-    const repo = rows.some((r) => r.host) && gitFor ? named.find((r) => repoGit(gitFor, r).name === kind) : named[0];
+    let repo = named[0];
+    if (gitFor && rows.some((r) => r.host)) {
+      const sameKind = named.filter((r) => repoGit(gitFor, r).name === kind);
+      const path = `/${payloadRepoPath(kind, payload) ?? ''}`.toLowerCase();
+      const exact = sameKind.find((r) =>
+        r.remote
+          .toLowerCase()
+          .replace(/(\.git)?\/*$/, '')
+          .endsWith(path),
+      );
+      repo = exact ?? (sameKind.length === 1 ? sameKind[0] : undefined);
+    }
     if (!repo) return { status: 202, body: { accepted: false, reason: 'repo is not part of the project' } };
     this.opts.delivered?.(project.id, repo.id);
     // A redelivery publishes nothing again: tag and merge pipelines would deploy twice (VM-1273).
