@@ -1659,6 +1659,36 @@ describe('NodeRunDispatcher git (task 269)', () => {
     await vi.waitFor(() => expect(revoke).toHaveBeenCalled());
   });
 
+  it("a failing project provider does not take the other host's credentials (VM-3117)", async () => {
+    const own = new FakeGitProvider();
+    await own.createRepo({ name: 'alpha-workspace' } as never);
+    const ws = mdb.repos.repos.list(project.id)[0]!;
+    mdb.repos.repos.update(ws.id, { remote: own.repos.get('alpha-workspace')!.cloneUrl, provider_access: true });
+    vi.spyOn(own, 'issueScopedToken').mockRejectedValue(new Error('home is down'));
+    const other = new FakeGitProvider();
+    await other.createRepo({ name: 'port' });
+    const remote = other.repos.get('port')!.cloneUrl;
+    mdb.repos.repos.create({ project_id: project.id, name: 'port', remote, host: 'personal', provider_access: true });
+    const logged: string[] = [];
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git: own,
+      gitFor: { forProject: () => own, forRepo: (r) => (r.host ? other : own) },
+      log: (msg, data) => logged.push(`${msg} ${JSON.stringify(data)}`),
+    });
+    const run = mkRun();
+    await d.start(run);
+    const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
+    expect(JSON.parse(env.VIBEM_GIT_REMOTE_CREDS!)).toEqual([expect.objectContaining({ repo: 'port', remote })]);
+    expect(env.VIBEM_GIT_TOKEN).toBeUndefined();
+    expect(logged.join()).toContain('home is down');
+  });
+
   it('regular mode with the read proxy: a proxy read token for the provider repos only, revoked at run end (VM-237)', async () => {
     const git = new FakeGitProvider();
     git.capabilities.scopedTokens = false;

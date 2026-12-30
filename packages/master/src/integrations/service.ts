@@ -1506,7 +1506,6 @@ export class IntegrationService {
     return out;
   }
 
-  /** Narrowing kinds or allowed projects under a role that uses it → 409 with the users (§17.44.5). */
   /** 409 while the integration hosts repos of projects that would lose it (VM-3117). */
   private checkHosting(row: IntegrationRow, loses: (projectId: string) => boolean): void {
     const host = gitHostName(row);
@@ -1519,6 +1518,7 @@ export class IntegrationService {
     );
   }
 
+  /** Narrowing kinds or allowed projects under a role that uses it → 409 with the users (§17.44.5). */
   private checkNarrowing(
     row: IntegrationRow,
     kinds: IntegrationKind[] | undefined,

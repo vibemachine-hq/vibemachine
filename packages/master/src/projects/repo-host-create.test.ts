@@ -50,7 +50,7 @@ it('a taken name is a 409 that changes nothing; remote_name does not go with a r
   await t.personal.createRepo({ name: 'taken' });
   await expect(
     t.repos.create(t.project, { name: 'x', host: 'personal', remote_name: 'taken' }, 'owner'),
-  ).rejects.toMatchObject({ statusCode: 409 });
+  ).rejects.toMatchObject({ statusCode: 409, details: { field: 'remote_name' } });
   expect(db.repos.repos.getByName(t.project.id, 'x')).toBeUndefined();
   expect([...t.personal.repos.keys()]).toEqual(['taken']);
   await expect(

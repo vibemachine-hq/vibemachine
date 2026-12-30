@@ -20,6 +20,7 @@ import {
   formatTaskNext,
   formatTaskNote,
   OWNER_CHECK_VERIFIED_IN,
+  runPartLines,
   type OwnerCheckVerifiedIn,
   parseUiShot,
   preGateLine,
@@ -230,6 +231,7 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['done', t.done_at],
     ['description', t.untrusted && t.description.trim() ? quoteUntrusted(t.description, 'description') : t.description],
     ['acceptance', t.acceptance?.length ? t.acceptance.map((a) => `- ${a}`).join('\n') : undefined],
+    ['owner check', t.owner_check ? runPartLines(t.key, t.owner_check).join('\n') : undefined],
     ['handoff', t.handoff],
     ['assumptions', t.assumptions?.length ? t.assumptions.map((a) => `- ${a}`).join('\n') : undefined],
   ]);
@@ -1156,14 +1158,38 @@ export const taskCommands: Command[] = [
   {
     path: ['task', 'wait-owner'],
     summary:
-      "an acceptance check only the owner can do: an 'Owner check needed' inbox item with the steps; the task waits on it (Done → done, Failed → ready)",
+      "an acceptance check this run cannot do, split: --run-step for the task's test run, --owner-step for what needs a person (their card comes when the test run did its part; Done → done, Failed → ready)",
     args: [{ name: 'key', required: true }],
     options: {
+      'owner-step': {
+        type: 'string',
+        multiple: true,
+        value: '<do :: look for :: minutes>',
+        description:
+          'a step only a person can do (sound, feel, a button, their login), e.g. "Press the power button :: the LED turns green :: 1" (repeatable; no commands)',
+      },
+      'run-step': {
+        type: 'string',
+        multiple: true,
+        value: '<step>',
+        description: 'a step a test run can do: install, configure, start, read logs (repeatable)',
+      },
+      place: {
+        type: 'string',
+        value: '<device, site or place>',
+        description: 'where the owner steps happen, named as other checks name it: open checks there are one session',
+      },
+      'run-cannot': {
+        type: 'string',
+        value: '<why>',
+        description:
+          'no run can do the --run-step ones, and why (what you tried): the card says it. Alone on a task whose check waits for your test run',
+      },
       message: {
         type: 'string',
         short: 'm',
         value: '<steps>',
-        description: 'exact steps/commands for the owner and what to look for (text, - for stdin or @file)',
+        description: "the owner's own check as free text (text, - for stdin or @file); runs split theirs",
       },
       verified: {
         type: 'string',
@@ -1188,49 +1214,79 @@ export const taskCommands: Command[] = [
       left: {
         type: 'string',
         value: '<text>',
-        description: 'required: what is left for the owner (real hardware, devices, credentials), e.g. "real Pi"',
+        description: 'what is left for the owner in one line (required with -m)',
       },
     },
     write: true,
     async run(ctx) {
-      const steps = await textArg(ctx, ctx.str('message'));
-      if (!steps?.trim()) throw new UsageError('-m "<steps for the owner>" is required', ctx.command);
-      const where = ctx.str('verified-in');
-      if (!where || !(OWNER_CHECK_VERIFIED_IN as readonly string[]).includes(where)) {
+      const steps = (await textArg(ctx, ctx.str('message')))?.trim();
+      const ownerSteps = ctx.strs('owner-step').map((v) => {
+        const [what, look, minutes, ...more] = v.split(/\s*::\s*/);
+        if (!what?.trim() || !look?.trim() || !/^\d+$/.test(minutes?.trim() ?? '') || more.length) {
+          throw new UsageError(
+            `--owner-step is "<what to do> :: <what to look for> :: <minutes>", got ${JSON.stringify(v)}`,
+            ctx.command,
+          );
+        }
+        return { do: what.trim(), look_for: look.trim(), minutes: Number(minutes) };
+      });
+      const runSteps = ctx.strs('run-step');
+      const cannot = ctx.str('run-cannot')?.trim();
+      const left = ctx.str('left')?.trim();
+      if (!steps && !ownerSteps.length && !runSteps.length && !cannot) {
         throw new UsageError(
-          `--verified-in ${OWNER_CHECK_VERIFIED_IN.join('|')} is required: check it in the run first (Docker, a test machine, fixtures)`,
+          '--owner-step "<do> :: <look for> :: <minutes>" (needs a person) or --run-step "<step>" (a test run does it) is required',
           ctx.command,
         );
       }
+      if (steps && !left) throw new UsageError('--left "<what only the owner can check>" is required', ctx.command);
+      const where = ctx.str('verified-in');
       const evidence = ctx.str('evidence')?.trim();
       const reason = ctx.str('reason')?.trim();
-      if (where === 'none' && !reason) {
-        throw new UsageError(
-          '--verified-in none needs --reason "<why nothing in the run could check it>"',
-          ctx.command,
-        );
+      if (where !== undefined || !cannot) {
+        if (!where || !(OWNER_CHECK_VERIFIED_IN as readonly string[]).includes(where)) {
+          throw new UsageError(
+            `--verified-in ${OWNER_CHECK_VERIFIED_IN.join('|')} is required: check it in the run first (Docker, a test machine, fixtures)`,
+            ctx.command,
+          );
+        }
+        if (where === 'none' && !reason) {
+          throw new UsageError(
+            '--verified-in none needs --reason "<why nothing in the run could check it>"',
+            ctx.command,
+          );
+        }
+        if (where !== 'none' && !evidence) {
+          throw new UsageError(
+            `--verified-in ${where} needs --evidence "<artifact id or run-log reference>"`,
+            ctx.command,
+          );
+        }
       }
-      if (where !== 'none' && !evidence) {
-        throw new UsageError(
-          `--verified-in ${where} needs --evidence "<artifact id or run-log reference>"`,
-          ctx.command,
-        );
-      }
-      const left = ctx.str('left')?.trim();
-      if (!left) throw new UsageError('--left "<what only the owner can check>" is required', ctx.command);
+      const place = ctx.str('place')?.trim();
       const verified = await textArg(ctx, ctx.str('verified'));
       const t = await ctx.call('waitOwner', {
         params: { id: ctx.arg('key') as string },
         body: {
-          steps,
+          ...(steps ? { steps } : {}),
+          ...(ownerSteps.length ? { owner_steps: ownerSteps } : {}),
+          ...(runSteps.length ? { run_steps: runSteps } : {}),
+          ...(cannot ? { run_cannot: cannot } : {}),
+          ...(place ? { place } : {}),
           ...(verified?.trim() ? { verified } : {}),
-          verified_in: where as OwnerCheckVerifiedIn,
+          ...(where ? { verified_in: where as OwnerCheckVerifiedIn } : {}),
           ...(evidence ? { evidence } : {}),
           ...(reason ? { reason } : {}),
-          left_for_owner: left,
+          ...(left ? { left_for_owner: left } : {}),
         },
       });
-      ctx.print(t, () => [`waiting for the owner's check (inbox ${t.waiting_on})  ${taskLine(t)}`]);
+      ctx.print(t, () => [
+        t.owner_check
+          ? `the task's test run does the run steps first, then the owner gets the rest` +
+            (t.status === 'review' ? '' : `; hand the task over now: vibem task review ${t.key}`) +
+            `  ${taskLine(t)}`
+          : `waiting for the owner's check (inbox ${t.waiting_on})  ${taskLine(t)}`,
+      ]);
     },
   },
   {

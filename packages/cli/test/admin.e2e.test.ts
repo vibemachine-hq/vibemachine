@@ -114,6 +114,21 @@ describe('vibem repo', () => {
     expect((await vibem(['repo', 'rm', 'lib', '-p', 'repo-proj'])).out).toEqual(['removed lib']);
   });
 
+  it('add --remote-name --visibility names the repo at the host; a taken name and an unknown host change nothing (VM-3117)', async () => {
+    await vibem(['project', 'new', 'Host Proj']);
+    const p = ['-p', 'host-proj'];
+    const add = await vibem(['repo', 'add', 'port', ...p, '--remote-name', 'my-port', '--visibility', 'private']);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    expect(add.out[0]).toContain('/my-port.git');
+    const taken = await vibem(['repo', 'add', 'port2', ...p, '--remote-name', 'my-port']);
+    expect(taken.code).toBe(1);
+    expect(taken.err[0]).toContain('already exists');
+    const nowhere = await vibem(['repo', 'add', 'port3', ...p, '--host', 'nowhere']);
+    expect(nowhere.code).toBe(1);
+    const ls = await vibem(['repo', 'ls', ...p]);
+    expect(ls.out.map((l) => l.split('  ')[0])).toEqual(['workspace', 'port']);
+  });
+
   it('ssh remotes ask for a key on a terminal; --generate-key prints the public key (VM-2176)', async () => {
     await vibem(['project', 'new', 'Ssh Keys']);
     const p = ['-p', 'ssh-keys'];

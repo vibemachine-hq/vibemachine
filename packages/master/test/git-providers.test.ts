@@ -364,6 +364,36 @@ describe('GitProviderService (task 411)', () => {
     expect(access(db.repos.repos.get(lib.id))).toBe(true);
   });
 
+  it('a move leaves repos on a host of their own there, links included; one on the new provider joins it (VM-3117)', async () => {
+    setup();
+    const projects = new ProjectService({ db, git: builtin, gitFor: providers });
+    const p = await projects.create({ name: 'Mover', repos: [{ name: 'workspace', role: 'workspace' }] }, 'owner');
+    for (const name of ['gh', 'other']) {
+      providers.create({ name, kind: 'gitea', url: `https://${name}.example.com`, token_secret: 'T' }, 'owner');
+    }
+    const gh = providers.get('gh') as NamedFake;
+    const ws = db.repos.repos.list(p.id)[0]!;
+    db.repos.repos.update(ws.id, { remote: (await gh.createRepo({ name: 'mover' })).cloneUrl });
+    const add = (name: string, host: string, remote: string) =>
+      db.repos.repos.create({ project_id: p.id, name, host, remote, provider_access: true, remote_trusted: true });
+    const port = add('port', 'other', 'https://other.example.com/me/port.git');
+    const lib = add('lib', 'gh', (await gh.createRepo({ name: 'lib' })).cloneUrl);
+    db.repos.gitLinks.create({
+      project_id: p.id,
+      repo_id: port.id,
+      kind: 'issue',
+      number: 1,
+      url: 'https://other.example.com/me/port/issues/1',
+      title: 'stays',
+      task_ids: [],
+    });
+    const moved = await projects.moveGitProvider(p, 'gh', { actor: 'owner' });
+    expect(moved.links_removed).toBe(0);
+    expect(db.repos.repos.get(port.id)).toMatchObject({ host: 'other', provider_access: true });
+    expect(db.repos.repos.get(lib.id)).toMatchObject({ host: null, provider_access: true });
+    expect(db.repos.gitLinks.list({ project_id: p.id })).toHaveLength(1);
+  });
+
   it('an imported project names a provider not here yet: held until it exists, move-git onto it connects (VM-1544)', async () => {
     setup();
     const projects = new ProjectService({ db, git: builtin, gitFor: providers });

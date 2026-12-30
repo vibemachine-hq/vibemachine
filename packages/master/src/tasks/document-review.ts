@@ -60,11 +60,12 @@ export function recordDocChange(
 
 /** Why the task may close without a test run when its runs changed only documents; null = it always gets one. */
 export function documentReviewReason(
-  task: Pick<Task, 'type' | 'test_verification' | 'verification'>,
+  task: Pick<Task, 'type' | 'test_verification' | 'verification' | 'owner_check'>,
   config: Pick<Config, 'task_types'>,
 ): string | null {
-  // Merge work and designs have reviews of their own; extra checks (VM-1746) are a test run's.
-  if (task.type === 'merge' || task.type === 'design' || task.verification?.trim()) return null;
+  // Merge work and designs have reviews of their own; extra checks (VM-1746) and a run's part of an owner check
+  // (VM-3124) are a test run's.
+  if (task.type === 'merge' || task.type === 'design' || task.verification?.trim() || task.owner_check) return null;
   if (task.test_verification === false) return 'the task asks for none when only documents changed';
   if (task.test_verification === true || task.type !== 'research') return null;
   return config.task_types.research.test_verification
