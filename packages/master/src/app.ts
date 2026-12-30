@@ -3611,6 +3611,11 @@ export async function buildApp({
       },
       // A salvaged branch becomes a merge task (VM-528).
       tasks: new TaskService({ db: db!, ...(bus ? { events: bus } : {}) }),
+      // Work whose push only came late is merged as at the run's end (VM-3143).
+      merge: (run, repos) =>
+        void runMerges?.afterLatePush(run, repos).catch((err: unknown) => {
+          app.log.warn({ err, run_id: run.id }, 'run merge after a late push failed');
+        }),
       ...(bus ? { events: bus } : {}),
       now,
       log: (msg, data) => app.log.warn(data ?? {}, msg),

@@ -549,7 +549,13 @@ one project.
   second branch) is pushed to `<branch>-salvaged-<first 8 of its commit>`, never merged by itself, and named in
   `git_errors` with its commits (in a salvage: in `pushed`, without a merge task). Commits the run branch has under
   another id (cherry-picked, rebased) are left out. A failed push of them keeps the session dir as above.
-  Such a branch gets a merge task only where a normal end would merge: not for failed runs, not for research and design
+  **When only the push came late (VM-3143)**, for example because the git server was down at the run's end, the master
+  puts the branch and commits on the run and queues its ordinary run-end merge (§6.5: secret scan, holds, pre-merge gate,
+  a merge task only on a conflict) for these repos: no handoff note, no inbox item, no salvage merge task. That holds for
+  a run that ended `succeeded`, `stopped` or `limited`, and for its run branch without a `WIP from lost run` commit.
+  Everything else is salvaged as described below: a lost run, `<branch>-salvaged`, uncommitted work, a branch that has
+  its merge task already.
+  A salvaged branch gets a merge task only where a normal end would merge: not for failed runs, not for research and design
   work. The merge task of any salvaged run that worked on untrusted input is untrusted and waits in the backlog.
   An interactive session that was mid-turn is not lost (**VM-2220**): the master keeps it
   `idle` and refuses with `run <id> is idle`, or already resumes it and answers with the run's whole env; the node then
@@ -3076,7 +3082,8 @@ dev|test|merge] [--global]`.
   - a run that fails in setup because of it ends `stopped` with the service named: no attempt, no setup hold, no stall.
     When the outage was not known yet, the run gets a setup retry (once also for git's "could not read Username", which
     is how a proxy without an upstream answer reads) while the service is asked, and then stops or goes on;
-  - a push cut by it is not taken for a refused credential (VM-2182); the node keeps the work;
+  - a push cut by it is not taken for a refused credential (VM-2182); the node keeps the work, pushes it when the server
+    is back, and the run's ordinary merge follows (VM-3143, §3.3);
   - a run-end merge waits (VM-3135): the master asks the git servers of the run's repos before it scans, gates or merges
     anything, and again when a merge or a pull request fails. While one does not answer, `stamps.merge_pending` stays on
     the run with the repos left, the run log says what it waits for, tests of the project wait as for a running merge,

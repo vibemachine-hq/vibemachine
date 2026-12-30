@@ -8,7 +8,8 @@
  * run's open tasks' handoffs (the branch to continue from) and raises one inbox item listing the saved work — all by
  * code, no LLM. When the uncommitted work could not be committed (`kept`, VM-2256) the node keeps the dir and tries
  * again; the item says so, also when nothing was pushed. A run that ended otherwise is saved the same way when its node
- * said it keeps work it could not push (`stamps.work_kept`, VM-2283).
+ * said it keeps work it could not push (`stamps.work_kept`, VM-2283); when only the push came late, its branch is merged
+ * as at the run's end, without a note, an item or a merge task (VM-3143).
  */
 import { createHash } from 'node:crypto';
 import { activeHolders, claimIds, superseded } from '../tasks/claims.js';
@@ -24,6 +25,7 @@ import type { EventBus } from '../events/index.js';
 import { reopenedNote } from '../tasks/release.js';
 import type { TaskService } from '../tasks/service.js';
 import { runGitTokenNames, runStartRepo } from './dispatch.js';
+import { pushedAfterExit } from './git-status.js';
 import { MERGED_OUTCOMES, mergeTaskTitle, untrustedSources } from './merge.js';
 import { ENDED_RUN_STATUSES, runLabel } from './service.js';
 import { runSideRules } from './side-modes.js';
@@ -54,6 +56,8 @@ export interface RunSalvageOptions {
    * the handoff notes.
    */
   tasks?: Pick<TaskService, 'create'>;
+  /** Queues the run-end merge of these repos of an ended run whose push came late (VM-3143); without it: a merge task. */
+  merge?: (run: Run, repos: readonly string[]) => void;
   events?: Pick<EventBus, 'publish'>;
   now?: () => number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -147,7 +151,8 @@ export class RunSalvage {
    * the inbox item. Reports for other nodes' runs or runs without unsaved work are ignored, and so is a report that repeats
    * an earlier one (a `kept` one on every start until the work is saved, VM-2256; an unconfirmed one, VM-2286).
    */
-  onSalvaged(nodeId: string, msg: NodeRunSalvagedMessage): void {
+  onSalvaged(nodeId: string, report: NodeRunSalvagedMessage): void {
+    let msg = report;
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
     const pending = this.pending.get(msg.run_id);
     this.pending.delete(msg.run_id);
@@ -166,16 +171,22 @@ export class RunSalvage {
     if (!run || run.node_id !== nodeId || !hasUnsavedWork(run)) return;
     if (!msg.kept && run.stamps?.work_kept) this.opts.repos.runs.update(run.id, { unstamp: ['work_kept'] });
     if (msg.pushed.length === 0 && !msg.kept) return;
+    const late = this.latePushes(run, msg);
+    if (late.length) {
+      this.mergeLate(run, late);
+      msg = { ...msg, pushed: msg.pushed.filter((p) => !late.includes(p)) };
+      if (msg.pushed.length === 0) {
+        this.publishSalvaged(run, nodeId, report, { merging: late.map((p) => p.repo) });
+        return;
+      }
+    }
     const key = reportKey(msg);
     if (this.opts.repos.inbox.list({ project_id: run.project_id }).some((i) => i.dedup_key === key)) return;
-    const project = this.opts.repos.projects.get(run.project_id);
-    const saved = msg.pushed.map(
-      (p) => `${p.repo} → ${p.branch} (${p.commits.length} commit${p.commits.length === 1 ? '' : 's'})`,
-    );
+    const saved = msg.pushed.map(savedText);
     const at = new Date(this.now()).toISOString();
     const lost = run.status === 'lost';
     const name = lost ? `lost run ${run.id}` : `run ${run.id} (${run.status})`;
-    const wip = msg.pushed.some((p) => p.commits.some((c) => c.message.startsWith('WIP from lost run')));
+    const wip = msg.pushed.some((p) => p.commits.some(isWip));
     const keptNote = 'Its uncommitted changes could not be committed: they are still on the node, which tries again.';
     const note = saved.length
       ? `Salvaged from ${name} at ${at}: its committed work ` +
@@ -216,6 +227,9 @@ export class RunSalvage {
         ? `Tasks: ${tasks.map((t) => `${t.key} ${t.title} (${t.status})`).join('; ')}. Open ones got a handoff note${saved.length ? ' pointing at the branch; the next run continues from it' : ''}.`
         : 'The run had no tasks.',
       ...(saved.length ? [this.mergeLine(run, msg, merges)] : []),
+      ...(late.length
+        ? [`Also pushed, and merged as at the run's end: ${late.map((p) => `${p.repo} → ${p.branch}`).join(', ')}.`]
+        : []),
       ...(msg.errors.length ? ['Not saved:', ...msg.errors.map((e) => `- ${e}`)] : []),
       ...(msg.kept
         ? [
@@ -245,6 +259,16 @@ export class RunSalvage {
       summary: title,
       data: item as unknown as JsonObject,
     } as never);
+    this.publishSalvaged(run, nodeId, report, {
+      inbox_id: item.id,
+      ...(merges.length ? { merge_tasks: merges.map((m) => m.key) } : {}),
+      ...(late.length ? { merging: late.map((p) => p.repo) } : {}),
+    });
+  }
+
+  private publishSalvaged(run: Run, nodeId: string, msg: NodeRunSalvagedMessage, extra: JsonObject): void {
+    const project = this.opts.repos.projects.get(run.project_id);
+    const saved = msg.pushed.map(savedText);
     this.opts.events?.publish({
       type: 'run.salvaged',
       actor: `node:${nodeId}`,
@@ -256,10 +280,54 @@ export class RunSalvage {
         pushed: msg.pushed,
         errors: msg.errors,
         ...(msg.kept ? { kept: true } : {}),
-        inbox_id: item.id,
-        ...(merges.length ? { merge_tasks: merges.map((m) => m.key) } : {}),
+        ...extra,
       } as unknown as JsonObject,
     });
+  }
+
+  /**
+   * The pushes that only came late (VM-3143): the run branch, as the run committed it, of a run whose end merges its work.
+   * Not a branch the agent rewrote, nor one with a WIP commit or uncommitted work left behind (half-done), nor research
+   * and design work (nobody checked its paths), nor a branch that already has its merge task.
+   */
+  private latePushes(run: Run, msg: NodeRunSalvagedMessage): NodeRunSalvagedMessage['pushed'] {
+    const { repos } = this.opts;
+    if (!this.opts.merge || msg.kept || !MERGED_OUTCOMES.has(run.status) || runSideRules(repos, run)) return [];
+    const writable = new Map(
+      repos.repos
+        .list(run.project_id)
+        .filter((r) => !r.readonly && r.role !== 'reference')
+        .map((r) => [r.name, r]),
+    );
+    const titles = new Set(
+      repos.tasks
+        .list(run.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked'] })
+        .filter((t) => t.type === 'merge')
+        .map((t) => t.title),
+    );
+    return msg.pushed.filter((p) => {
+      const repo = writable.get(p.repo);
+      return (
+        !!repo &&
+        p.commits.length > 0 &&
+        !SAVED_ASIDE.test(p.branch) &&
+        !p.commits.some(isWip) &&
+        !titles.has(mergeTaskTitle(p.branch, repo.merge_to, repo.name))
+      );
+    });
+  }
+
+  /** Puts the branches and commits on the run, as its exit does for a push that worked, and queues their merge. */
+  private mergeLate(run: Run, late: NodeRunSalvagedMessage['pushed']): void {
+    const names = late.map((p) => p.repo);
+    const branches = Object.fromEntries(late.map((p) => [p.repo, p.branch]));
+    const commits = late.flatMap((p) => p.commits.map((c) => ({ repo: p.repo, ...c })));
+    const updated = this.opts.repos.runs.update(run.id, {
+      branches: { ...run.branches, ...branches },
+      commits: [...(run.commits ?? []).filter((c) => !names.includes(c.repo)), ...commits],
+      pushed: pushedAfterExit(run.pushed, branches, commits, new Date(this.now()).toISOString()),
+    }) as Run;
+    this.opts.merge!(updated, names);
   }
 
   /** The inbox item's line about how the salvaged branches get merged. */
@@ -433,6 +501,15 @@ export class RunSalvage {
     return out;
   }
 }
+
+/** The node's commit of what a session left uncommitted. */
+const isWip = (c: { message: string }) => c.message.startsWith('WIP from lost run');
+
+/** A branch the node saved beside the run branch: rewritten after a push (`salvageBranch`) or stray (`strayBranch`). */
+const SAVED_ASIDE = /-salvaged(-[0-9a-f]{8})?$/;
+
+const savedText = (p: NodeRunSalvagedMessage['pushed'][number]) =>
+  `${p.repo} → ${p.branch} (${p.commits.length} commit${p.commits.length === 1 ? '' : 's'})`;
 
 /** Whether the run's node may still hold work of it that is nowhere else: lost, or it said so at the end (VM-2283). */
 const hasUnsavedWork = (run: Run) =>

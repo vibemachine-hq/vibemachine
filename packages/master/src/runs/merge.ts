@@ -404,6 +404,22 @@ export class MergeService {
   }
 
   /**
+   * The run-end merge of repos whose push came after the end of the run (VM-3143: its git server was away): only these,
+   * as the end merged the others already. The caller has put their branch and commits on the run.
+   */
+  afterLatePush(run: Run, repos: readonly string[]): Promise<RepoMerge[]> {
+    // A merge of the run that waits for its node or a server reads the run again when it goes on: it takes them.
+    const waiting = [...this.waiting.values()].filter((w) => w.run.id === run.id).flatMap((w) => w.again.repos);
+    const late = repos.filter((r) => !waiting.includes(r));
+    if (!late.length) return Promise.resolve([]);
+    // What the reviews merged is announced once: with this merge, unless one at the end did it or will.
+    const announced =
+      !!(this.opts.repos.runs.get(run.id) as Run | undefined)?.stamps?.merge_pending?.length ||
+      !!this.opts.repos.events?.list({ run_id: run.id, type: 'run.integrated', limit: 1 }).length;
+    return this.queueMerge(run, { repos: late, allow: [], approved: false, settled: [], runEnd: !announced });
+  }
+
+  /**
    * Queues a run merge with its intent written on the run first (`stamps.merge_pending`, VM-2012), removed when the
    * merge ran: a master restart in between queues it again ({@link recoverPending}).
    */
@@ -543,6 +559,7 @@ export class MergeService {
       id,
       at: new Date(this.opts.now?.() ?? Date.now()).toISOString(),
       ...(again ? { repos: [...again.repos], allow: [...again.allow], approved: again.approved } : {}),
+      ...(again?.settled ? { settled: [...again.settled], run_end: again.runEnd === true } : {}),
     };
     this.opts.repos.runs.update(run.id, {
       stamps: { merge_pending: [...(stored.stamps?.merge_pending ?? []), entry].slice(-50) },

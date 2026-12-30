@@ -13,6 +13,7 @@ import { createLogger } from '../logger.js';
 import { Redactor } from '../redact.js';
 import { TaskService } from '../tasks/service.js';
 import { MergeService, type MergeServiceOptions } from './merge.js';
+import { RunSalvage } from './salvage.js';
 
 const REFUSED = 'connect ECONNREFUSED 192.0.2.10:443';
 
@@ -276,6 +277,132 @@ it('a merge on review is left to the run end, which waits', async () => {
   await service.afterRun(ended);
   await recover();
   expect(seen()).toEqual(['run.merged', 'run.integrated']);
+});
+
+describe('a run whose push the outage cut (VM-3143)', () => {
+  type Pushed = { repo: string; branch: string; commits: { sha: string; message: string }[] };
+  const own = (repo = 'workspace', message = 'feat: work'): Pushed => ({
+    repo,
+    branch: `vibem/run-${run.id}`,
+    commits: [{ sha: 'c1', message }],
+  });
+  /** What its exit left on the run: commits, no branch (of `failed` repos), the work on the node. */
+  const cut = (patch: Record<string, unknown> = {}) => {
+    const node = mdb.repos.nodes.create({ name: 'n', url: 'http://n', arch: 'amd64' } as never);
+    run = mdb.repos.runs.update(run.id, {
+      node_id: node.id,
+      branches: {},
+      ended_at: new Date(clock).toISOString(),
+      stamps: { work_kept: { at: new Date(clock).toISOString() } },
+      ...patch,
+    } as never) as Run;
+  };
+  const report = async (pushed: Pushed[], extra = {}) => {
+    const salvage = new RunSalvage({
+      repos: mdb.repos,
+      tasks,
+      events,
+      now: () => clock,
+      merge: (r, repos) => void service.afterLatePush(r, repos),
+    });
+    const msg = { type: 'run.salvaged' as const, run_id: run.id, at: new Date(clock).toISOString(), errors: [] };
+    salvage.onSalvaged(run.node_id!, { ...msg, pushed, ...extra });
+    // Marked at once: no test run is offered the task between the report and the merge.
+    const marked = marks();
+    await service.settled();
+    return marked;
+  };
+  const items = () => mdb.repos.inbox.list({ project_id: project.id });
+
+  it('is merged as at its end once the node pushed it: no merge task, item or handoff note', async () => {
+    cut();
+    expect(await report([own()])).toMatchObject([{ repos: ['workspace'], approved: false, run_end: true }]);
+    expect(seen()).toEqual(['run.merged', 'run.integrated']);
+    expect(scans).toBe(1);
+    expect({ tasks: mergeTasks(), items: items(), marks: marks() }).toEqual({ tasks: [], items: [], marks: [] });
+    const after = mdb.repos.runs.get(run.id) as Run;
+    expect(after.stamps.work_kept).toBeUndefined();
+    expect(after).toMatchObject({ branches: { workspace: own().branch }, pushed: { workspace: { sha: 'c1' } } });
+    expect(mdb.repos.tasks.get(task.id)).toMatchObject({ status: 'review', depends_on: [], handoff: task.handoff });
+    expect(mdb.repos.events.list({ run_id: run.id, type: 'run.salvaged' })[0]!.data).toMatchObject({
+      merging: ['workspace'],
+    });
+    // The node repeats a report it got no answer to.
+    await report([own()]);
+    expect(calls).toBe(1);
+  });
+
+  it('merges only the late repo, and announces only it', async () => {
+    await git.createRepo({ name: 'p-lib' });
+    addRepo('lib', git.repos.get('p-lib')!.cloneUrl);
+    const commits = ['workspace', 'lib'].map((repo) => ({ repo, sha: 'c1', message: 'a' }));
+    cut({ branches: { workspace: own().branch }, commits });
+    await service.afterRun(run);
+    expect(seen()).toEqual(['run.merged', 'run.integrated']);
+    await report([own('lib')]);
+    expect(seen()).toEqual(['run.merged', 'run.integrated', 'run.merged', 'run.integrated']);
+    const [last] = mdb.repos.events.list({ run_id: run.id, type: 'run.integrated' });
+    expect(last!.data).toMatchObject({ repos: [{ repo: 'lib' }] });
+    expect((last!.data as { repos: unknown[] }).repos).toHaveLength(1);
+  });
+
+  it('is held for the owner when it worked on untrusted input', async () => {
+    mdb.repos.tasks.update(task.id, { untrusted: true } as never);
+    cut();
+    await report([own()]);
+    expect(seen()).toEqual(['run.merge_held']);
+    expect(git.merges).toEqual([]);
+  });
+
+  it('waits when the server went away again, also over a master restart', async () => {
+    cut();
+    up = false;
+    await report([own()]);
+    expect(marks()).toMatchObject([{ repos: ['workspace'], run_end: true }]);
+    service.close();
+    service = make();
+    service.recoverPending();
+    await recover();
+    expect(seen()).toEqual(['run.merged', 'run.integrated']);
+  });
+
+  it('is left to a merge of the run that still waits for that repo', async () => {
+    cut({ branches: { workspace: own().branch } });
+    up = false;
+    await service.afterRun(run);
+    expect(await report([own()])).toHaveLength(1);
+    await recover();
+    expect(seen()).toEqual(['run.merged', 'run.integrated']);
+  });
+
+  it.each<[string, () => Pushed, Record<string, unknown>, Record<string, unknown>]>([
+    ['a lost run', () => own(), { status: 'lost' }, {}],
+    ['a WIP commit', () => own('workspace', 'WIP from lost run x'), {}, {}],
+    ['uncommitted work left on the node', () => own(), {}, { kept: true, errors: ['WIP commit: no'] }],
+    ['a rewritten branch', () => ({ ...own(), branch: `${own().branch}-salvaged` }), {}, {}],
+  ])('%s still gets a merge task and an item', async (_, pushed, patch, extra) => {
+    cut(patch);
+    await report([pushed()], extra);
+    expect(calls).toBe(0);
+    expect(mergeTasks()).toHaveLength(1);
+    expect(items()).toHaveLength(1);
+  });
+
+  it('commits outside the run branch are named in an item beside the merge', async () => {
+    cut();
+    await report([own(), { ...own(), branch: `${own().branch}-salvaged-dddddddd` }]);
+    expect(seen()).toEqual(['run.merged', 'run.integrated']);
+    expect(mergeTasks()).toEqual([]);
+    expect(items()).toHaveLength(1);
+    expect(items()[0]!.context).toContain("merged as at the run's end: workspace");
+  });
+
+  it('a failed run is not merged', async () => {
+    cut({ status: 'failed' });
+    await report([own()]);
+    expect(calls).toBe(0);
+    expect(mergeTasks()).toEqual([]);
+  });
 });
 
 it('the app wires it: the merge waits for the probed server and runs when a probe finds it back', async () => {

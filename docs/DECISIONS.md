@@ -7666,3 +7666,10 @@ have and which would run on untrusted files. The tar reader of the folder import
 serves both. One new dependency, `xz-decompress` (MIT, WebAssembly, no dependencies of its own): Debian packs its
 control files with xz, which Node cannot unpack. Signatures are not checked: that would vouch for a file, and nothing
 here decides on it.
+
+### 2026-12-30 — A push that came late is merged as at the run's end (agent decision, VM-3143)
+
+A run that ended with work is finished whether or not its git server was up at that minute, so once the node has pushed
+the run branch the ordinary run-end merge takes it, with the same scan and holds. This replaces the merge task of
+VM-2283 for that case. It does not ask whether an outage was recorded: a cut too short for one leaves the same finished
+branch. Merge tasks stay for work somebody has to look at: lost runs, WIP commits, rewritten branches.
