@@ -271,6 +271,9 @@ export class RepoService {
         );
       } catch (err) {
         this.repos.delete(repo.id);
+        if (err instanceof GitProviderError && err.code === 'exists') {
+          throw HttpError.conflict((providerHttpError(err) as Error).message, { field: 'remote_name' });
+        }
         throw providerHttpError(err);
       }
     }

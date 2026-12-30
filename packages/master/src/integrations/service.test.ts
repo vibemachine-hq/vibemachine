@@ -348,6 +348,34 @@ describe('integration health (VM-817)', () => {
     expect(service.forStep('nope', shop.id)).toBeUndefined();
   });
 
+  it('a git integration without a git_providers row hosts repos: renamed with it, kept while used (VM-3117)', async () => {
+    const hub = add();
+    const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop', key_prefix: 'SH' });
+    const other = mdb.repos.projects.create({ slug: 'blog', name: 'Blog', key_prefix: 'BL' });
+    expect(await service.gitHost('hub', project.id)).toBe('hub');
+    const repo = mdb.repos.repos.create({ project_id: project.id, name: 'port', host: 'hub' });
+    service.patch('hub', { name: 'forge' }, undefined, 'owner');
+    expect(mdb.repos.repos.get(repo.id)?.host).toBe('forge');
+    const inUse = { statusCode: 409, details: { reason: 'in_use', repos: ['shop/port'] } };
+    const refusal = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (err) {
+        return err;
+      }
+      return null;
+    };
+    expect(refusal(() => service.patch('forge', { allowed_projects: ['blog'] }, undefined, 'owner'))).toMatchObject(
+      inUse,
+    );
+    expect(refusal(() => service.delete('forge', 'owner'))).toMatchObject(inUse);
+    service.patch('forge', { allowed_projects: ['shop'] }, undefined, 'owner');
+    await expect(service.gitHost(hub.id, other.id)).rejects.toMatchObject({ statusCode: 404 });
+    service.patch('forge', { enabled: false }, undefined, 'owner');
+    await expect(service.gitHost('forge', project.id)).rejects.toMatchObject({ statusCode: 400 });
+    expect(service.integrationGit('forge')).toBeUndefined();
+  });
+
   it('nextHealth keeps `since` while the state holds', () => {
     const start = { state: 'unknown' as const, error: null, checked_at: null, since: null, failures: 0 };
     const ok = nextHealth(start, { ok: true }, 't1');

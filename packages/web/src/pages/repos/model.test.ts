@@ -1,4 +1,4 @@
-import type { Repo } from '@vibem/shared';
+import type { Integration, Repo } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
   webhookPingText,
@@ -16,6 +16,7 @@ import {
   repoBody,
   repoForm,
   repoHosting,
+  gitHosts,
   syncReportText,
   type MirrorPushResult,
   withRemote,
@@ -119,11 +120,71 @@ describe('repo form (task 339)', () => {
     expect(remoteHint(repoForm(local), local, true)).toContain('runs cannot start');
     const fresh = repoForm(null);
     expect(remoteProblem(fresh, null)).toBeNull();
-    expect(remoteHint(fresh, null, true)).toContain('hosted by the git provider');
+    expect(remoteHint(fresh, null, true)).toContain('created on the git provider');
     expect(remoteHint(fresh, null, false)).toContain('Empty = no remote');
     const reference = { ...fresh, role: 'reference' as const };
     expect(remoteProblem(reference, null)).toContain('needs a remote');
     expect(remoteHint(reference, null, true)).toContain('Required');
+  });
+});
+
+describe('git host of a new repo (VM-3117)', () => {
+  it('sends host, name and visibility only where the master takes them', () => {
+    const f = { ...repoForm(null), name: 'port', host: 'personal', remote_name: ' my-port ' };
+    expect(repoBody(f, null)).toEqual({ name: 'port', role: 'code', host: 'personal', remote_name: 'my-port' });
+    expect(repoBody({ ...f, visibility: 'public' }, null)).toMatchObject({ visibility: 'public' });
+    const remote = 'https://git.example.com/me/port.git';
+    expect(repoBody({ ...f, remote, visibility: 'public' }, null)).toEqual({
+      name: 'port',
+      role: 'code',
+      host: 'personal',
+      remote,
+    });
+    expect(repoBody({ ...f, remote, role: 'reference' }, null)).toEqual({ name: 'port', role: 'reference', remote });
+    expect(repoBody({ ...repoForm(null), name: 'app' }, null)).toEqual({ name: 'app', role: 'code' });
+    expect(remoteHint(f, null, true)).toContain('created on personal');
+  });
+
+  it("offers enabled git integrations the project may use, not the project's own", () => {
+    const row = (name: string, more: object = {}) =>
+      ({
+        name,
+        kinds: ['git'],
+        enabled: true,
+        allowed_projects: [],
+        migrated_from: null,
+        ...more,
+      }) as unknown as Integration;
+    const rows = [
+      row('home', { migrated_from: { table: 'git_providers', key: 'home' } }),
+      row('built in', { migrated_from: { table: 'builtin', key: 'builtin' } }),
+      row('forge'),
+      row('off', { enabled: false }),
+      row('chat', { kinds: ['notify'] }),
+      row('mine', { allowed_projects: ['P1'] }),
+      row('theirs', { allowed_projects: ['P2'] }),
+    ];
+    expect(gitHosts(rows, 'P1', 'home').map((h) => h.host)).toEqual(['builtin', 'forge', 'mine']);
+  });
+
+  it('a repo on its own host is no generic remote; pull requests follow that host', () => {
+    const r = {
+      remote: 'https://git.example.com/me/a.git',
+      credential: null,
+      host: 'forge',
+      role: 'code',
+      readonly: false,
+    } as const;
+    const forge = {
+      kind: 'forgejo',
+      url: 'https://git.example.com',
+      poll_minutes: 5,
+      capabilities: { pull_requests: true },
+    };
+    expect(repoHosting(r, forge)).toMatchObject({ label: 'forge', generic: false });
+    expect(integrationBlock(r, forge)).toBeNull();
+    expect(integrationBlock(r, null)).toContain('forge is not available');
+    expect(repoHosting(r, null).features).toContain('not available');
   });
 });
 

@@ -35,9 +35,12 @@ import type { TranscriptStore } from '../transcripts/store.js';
 import { searchRows } from '../transcripts/service.js';
 import { BUILTIN_KIND, provisionedOnImport, type RepoHistory } from './history.js';
 import { checkIntegration } from './repos.js';
-import type { ProjectService, SecretLookup } from './service.js';
+import { providerHosts, type ProjectService, type SecretLookup } from './service.js';
 
 type Row = Record<string, unknown>;
+
+/** Stands for the project that does not exist yet: only integrations open to every project match it. */
+const NEW_PROJECT = '(new project)';
 
 export interface ProjectImportInput {
   archive: ProjectArchive;
@@ -58,6 +61,8 @@ export interface ProjectImporterOptions {
   /** Writes the imported settings as a version of the project (VM-2248); default: one over `db` and `events`. */
   config?: Pick<ConfigService, 'checkImported' | 'importProject'>;
   secrets?: SecretLookup;
+  /** The git integration a repo is hosted with (`repos.host`, VM-3117), as `RepoServiceOptions.host`. */
+  host?: (ref: string, projectId: string) => Promise<{ name: string; git: GitProvider }>;
   transcripts?: TranscriptStore;
   events?: EventBus;
   newId: () => string;
@@ -247,6 +252,7 @@ export class ProjectImporter {
     const name = input.name ?? str(source.name);
     if (!name) throw invalid('the archived project has no name');
     const repos = this.planRepos(archive, input.remotes ?? {}, notes);
+    const hosts = await this.planHosts(repos, notes);
     const { projects } = this.opts.db.repos;
     const prefixFree = (p: string) => !projects.list().some((x) => x.key_prefix === p);
     if (input.key_prefix && !prefixFree(input.key_prefix)) {
@@ -280,7 +286,11 @@ export class ProjectImporter {
     if (input.dry_run) {
       const git = pendingProvider ? undefined : this.newProjectGit(gitProvider);
       const tracker = this.opts.tracker?.hasTrackerWith(layerOf(source));
-      for (const r of repos) notes.push(...repoModes(r, git, pendingProvider !== undefined, { tracker }).notes);
+      for (const r of repos) {
+        const host = hosts.get(r.input.name);
+        const waiting = !host && pendingProvider !== undefined;
+        notes.push(...repoModes(r, host?.git ?? git, waiting, { tracker }).notes);
+      }
       return { dry_run: true, project: null, counts, repos: repoReport, ...missing, notes, ...partsOf(archive) };
     }
 
@@ -319,9 +329,15 @@ export class ProjectImporter {
     const git = this.opts.gitFor?.forProject(created.id);
     const tracker = this.opts.tracker?.hasTracker(created.id);
     for (const r of repos) {
-      const row = this.opts.db.repos.repos.getByName(created.id, r.input.name);
+      let row = this.opts.db.repos.repos.getByName(created.id, r.input.name);
       if (!row) continue;
-      const modes = repoModes(r, git, pendingProvider !== undefined, { access: row.provider_access, tracker });
+      const host = hosts.get(row.name);
+      if (host && host.git !== git) {
+        const own = { host: host.name, provider_access: true, remote_trusted: true };
+        row = this.opts.db.repos.repos.update(row.id, own) ?? row;
+      }
+      const waiting = !host && pendingProvider !== undefined;
+      const modes = repoModes(r, host?.git ?? git, waiting, { access: row.provider_access, tracker });
       notes.push(...modes.notes);
       const later = { ...r.pending, ...modes.set };
       if (Object.keys(later).length) this.opts.db.repos.repos.update(row.id, later);
@@ -704,6 +720,37 @@ export class ProjectImporter {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * The git integrations here for archived repos on a host of their own (VM-3117), by repo name: the one of the same
+   * name when a new project may use it and it hosts the remote. Else the repo keeps its URL only, and a note says why.
+   */
+  private async planHosts(
+    repos: readonly PlannedRepo[],
+    notes: string[],
+  ): Promise<Map<string, { name: string; git: GitProvider }>> {
+    const out = new Map<string, { name: string; git: GitProvider }>();
+    for (const { row, input, action } of repos) {
+      const name = str(row.host);
+      if (!name || action !== 'kept' || !input.remote || row.provider_access !== true) continue;
+      let why = 'this master has no git integrations';
+      try {
+        const host = await this.opts.host?.(name, NEW_PROJECT);
+        if (host && (await providerHosts(host.git, input.remote))) {
+          out.set(input.name, host);
+          continue;
+        }
+        if (host) why = 'it does not host the remote here';
+      } catch (err) {
+        why = (err as Error).message;
+      }
+      notes.push(
+        `repo ${input.name}: its git integration ${name} cannot be used (${why}); the repo is linked by its URL only, ` +
+          'add a credential or remove it and add it again with a host',
+      );
+    }
+    return out;
   }
 
   /** Re-links the archived repos (see the file comment). */

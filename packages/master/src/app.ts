@@ -4632,6 +4632,18 @@ export async function buildApp({
           }),
         );
       }
+      // The git integration a repo is created on or imported with (VM-3117).
+      const repoHost =
+        integrationService && gitProviders
+          ? {
+              host: async (ref: string, projectId: string) => {
+                const name = await integrationService.gitHost(ref, projectId);
+                const git = gitProviders.hostNamed(name);
+                if (!git) throw HttpError.badRequest(`the git integration ${name} is not available`, { field: 'host' });
+                return { name, git };
+              },
+            }
+          : {};
       if (db && projectService) {
         // Project export / import (SPEC §17.16, task VM-23); repo history as git bundles (task VM-774).
         await registerFolderImportRoute(
@@ -4667,6 +4679,7 @@ export async function buildApp({
             newId,
             gitFor: projectGit,
             ...(integrationService ? { tracker: integrationService } : {}),
+            ...repoHost,
             // The global controller's workspace goes into the internal project (VM-1542).
             ...(globalController
               ? { internal: { current: () => globalController.project(), ensure: () => globalController.ensure() } }
@@ -4710,17 +4723,7 @@ export async function buildApp({
             : {}),
           git: gitProvider,
           gitFor: projectGit,
-          ...(integrationService && gitProviders
-            ? {
-                host: async (ref: string, projectId: string) => {
-                  const name = await integrationService.gitHost(ref, projectId);
-                  const git = gitProviders.hostNamed(name);
-                  if (!git)
-                    throw HttpError.badRequest(`the git integration ${name} is not available`, { field: 'host' });
-                  return { name, git };
-                },
-              }
-            : {}),
+          ...repoHost,
           identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           log: (msg) => app.log.warn(msg),
           ...(bus ? { events: bus } : {}),
