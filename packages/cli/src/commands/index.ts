@@ -21,6 +21,7 @@ import { knowledgeCommands } from './knowledge.js';
 import { integrationCommands } from './integrations.js';
 import { forgeCommands } from './forge.js';
 import { mcpCommands } from './mcp.js';
+import { netdevCommands } from './netdev.js';
 import { deviceCommands, nodeCommands } from './nodes.js';
 import { provisionCommands } from './provisions.js';
 import { opsCommands } from './ops.js';
@@ -58,6 +59,7 @@ export const COMMANDS: readonly Command[] = [
   ...opsCommands,
   ...nodeCommands,
   ...deviceCommands,
+  ...netdevCommands,
   ...provisionCommands,
   ...containerCommands,
   ...containerActionCommands,

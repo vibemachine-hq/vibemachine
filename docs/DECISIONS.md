@@ -7540,3 +7540,11 @@ A request in a chat waits 120 minutes instead of 30 (agent decision): long enoug
 that a root command is not approved against a machine that changed since. The setting `inbox.confirmation_minutes` is
 owner-only, also for the global controller. Requests of other callers keep 30 minutes. Outcomes from before the update
 are not told again: the migration links only open requests to their session.
+
+## 2026-12-30 — Test devices on the network are held by one run (VM-3120)
+
+Owner request: one registry for every kind of test device, with one reservation. The first part covers SSH devices. Agent
+decisions: a device is asked for in `requirements.devices` like a node device, so names and labels may not overlap; the
+hold starts when the run is created, not at its dispatch, so two starts at once cannot both count on the device; the
+owner's "in use" mark does not take a device from the run that holds it; a device the master cannot reach is given to no
+run.

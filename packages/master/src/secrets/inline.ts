@@ -321,6 +321,8 @@ export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = 
   '/api/v1/projects': ['repos.*.credential', 'repos.*.mirrors.*.credential'],
   '/api/v1/projects/:id/repos': ['credential', 'mirrors.*.credential'],
   '/api/v1/projects/:id/repos/:repo': ['credential', 'mirrors.*.credential'],
+  '/api/v1/network-devices': ['credential'],
+  '/api/v1/network-devices/:dev': ['credential'],
   '/api/v1/mcp': ['env.*', 'headers.*'],
   '/api/v1/mcp/:name': ['env.*', 'headers.*'],
   '/api/v1/automations': ['then.secret'],

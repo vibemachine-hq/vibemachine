@@ -4,6 +4,7 @@
  */
 import type { TaskRequirements } from './schemas/task.js';
 import type { Device, GpuRequest } from './schemas/device.js';
+import type { NetworkDevice } from './schemas/network-device.js';
 import type { Node } from './schemas/node.js';
 import { isTestNode } from './schemas/test-machines.js';
 
@@ -83,6 +84,56 @@ export function pickDevices(
     picked.push(free);
   }
   return { picked };
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Whether the owner has the device now ("in use by me"; over once `until` passed). */
+export function ownerUses(d: Pick<NetworkDevice, 'owner_use'>, now: number): boolean {
+  return !!d.owner_use && (d.owner_use.until === null || Date.parse(d.owner_use.until) > now);
+}
+
+/**
+ * The network test devices among a run's required labels (task VM-3120) and the labels left for the node's devices.
+ * Names of network devices and labels of node devices never overlap (the master refuses it), so a label is one or the
+ * other. `short` = the first device the run cannot have now and why; the rules are those of {@link pickDevices}, except
+ * that a network device is always exclusive. A run keeps what it holds, also when the owner takes the device next.
+ */
+export function pickNetworkDevices<T extends NetworkDevice>(
+  all: readonly T[],
+  labels: readonly string[],
+  projectId: string,
+  runId: string | null,
+  runActive: (runId: string) => boolean,
+  now: number,
+): { picked: T[]; rest: string[]; short?: DeviceShortage } {
+  const picked: T[] = [];
+  const rest: string[] = [];
+  let short: DeviceShortage | undefined;
+  for (const label of labels) {
+    const d = all.find((x) => sameName(x.name, label));
+    if (!d) {
+      rest.push(label);
+      continue;
+    }
+    if (picked.includes(d)) continue;
+    picked.push(d);
+    if (short || (runId !== null && d.lock_run_id === runId)) continue;
+    const unavailable = (why: string): DeviceShortage => ({ label: d.name, reason: 'device_unavailable', why });
+    if (!d.all_projects && !d.allowed_projects.includes(projectId)) {
+      short = unavailable('it is not allowed for this project');
+    } else if (d.lock_run_id && runActive(d.lock_run_id)) {
+      const why = `it is in use by run ${d.lock_run_id}`;
+      short = { label: d.name, reason: 'device_locked', why, run_id: d.lock_run_id };
+    } else if (ownerUses(d, now)) {
+      short = unavailable(`the owner is using it${d.owner_use!.until ? ` until ${d.owner_use!.until}` : ''}`);
+    } else if (!d.online) {
+      short = unavailable(
+        d.online === null ? 'it was not reached yet' : `it is offline (last seen ${d.last_seen_at ?? 'never'})`,
+      );
+    }
+  }
+  return { picked, rest, ...(short ? { short } : {}) };
 }
 
 /** `1 nvidia GPU with ≥ 8192 MB VRAM` — a GPU request in words. */
@@ -218,8 +269,14 @@ export function unmetRequirements(
   req: TaskRequirements | null | undefined,
   nodes: readonly Node[],
   projectId: string,
+  /** Network test devices (VM-3120): no node has to have them, only the project's permission counts here. */
+  network: readonly NetworkDevice[] = [],
 ): { node: string; why: string }[] | null {
   if (!req || !hasRequirements(req)) return null;
+  const wanted = pickNetworkDevices(network, req.devices ?? [], projectId, null, () => false, 0);
+  const barred = wanted.picked.find((d) => !d.all_projects && !d.allowed_projects.includes(projectId));
+  if (barred) return [{ node: barred.name, why: 'this network test device is not allowed for this project' }];
+  if (wanted.picked.length) req = { ...req, devices: wanted.rest };
   const out: { node: string; why: string }[] = [];
   for (const node of nodes) {
     if (isTestNode(node)) continue;
