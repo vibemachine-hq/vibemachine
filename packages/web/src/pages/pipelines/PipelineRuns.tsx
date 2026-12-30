@@ -17,6 +17,7 @@ import { LoadOlder, nextCursor, pageItems, refreshOf, type ListPage } from '../.
 import { useProjectMap, useTrash } from '../../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
+import { buildName } from '../builds/buildModel.js';
 import { inTrash } from '../ProjectTrash.js';
 import { usePickers } from './PipelineEditor.js';
 import {
@@ -354,6 +355,30 @@ export function PipelineRunView({
               {Object.entries(run.vars)
                 .map(([k, v]) => `${k}=${v}`)
                 .join(' ')}
+            </dd>
+          </>
+        ) : null}
+        {run.builds?.length ? (
+          <>
+            <dt className="text-tx3">Input builds</dt>
+            <dd className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere] text-tx2">
+              {run.builds.map((b) => (
+                <span key={b.name}>
+                  <span className="font-mono">{b.name}</span>
+                  {': '}
+                  {b.build ? (
+                    <EntityLink
+                      to={owner ? { kind: 'build', project: owner.slug, id: b.build.id } : null}
+                      className={ENTITY_HIT}
+                    >
+                      {buildName(b.build)}
+                    </EntityLink>
+                  ) : (
+                    <span className="text-red">no recommended build</span>
+                  )}
+                  {` of ${b.package} (${b.channel})`}
+                </span>
+              ))}
             </dd>
           </>
         ) : null}

@@ -9813,8 +9813,9 @@ tabs (`/projects/<slug>/pipelines[/<name>[/runs[/<run>]]]`, `_new` for a new one
 lists every pipeline and edits the global ones. The editor sends every definition field on save (so removing
 something removes it); its YAML view (the `yaml` package, loaded on demand) parses into the same draft, a key left out
 takes its default. Unsaved edits show the shared save bar (count, Discard, Save; VM-2783); the form's order is General,
-Triggers, Steps, Rollback steps, Variables and secrets, Rules, the last two folded to one line until opened (variables
-only while empty). Test and Run use the saved version (disabled while there are unsaved edits). Secrets are picked by
+Triggers, Steps, Rollback steps, Variables and secrets, Input builds (project pipelines, VM-3142: package, channel and
+name, with the build recommended now), Rules, the last three folded to one line until opened (variables and builds only
+while empty). `record_build` and `record_installs` are set in the YAML view. Test and Run use the saved version (disabled while there are unsaved edits). Secrets are picked by
 name from the vault (never a value); node and docker-target pickers come from the nodes, portainer/kubernetes from
 the integrations. Active runs refresh every 2 s (no per-step event); Rerun from here shows on the main steps of an
 ended run whose earlier steps succeeded or were skipped, as the master allows.

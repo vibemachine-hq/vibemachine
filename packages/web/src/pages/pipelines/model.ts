@@ -3,6 +3,7 @@
  * triggers, targets and runs, and which steps of a run may be rerun. Pure functions, unit-tested in `model.test.ts`.
  */
 import type {
+  Build,
   Pipeline,
   PipelineRun,
   PipelineRunStep,
@@ -261,7 +262,7 @@ export function saveBody(d: Draft) {
     rules: clean(d.rules ?? {}),
     vars: d.vars,
     secrets: d.secrets.filter((s) => s.env || s.secret),
-    builds: d.builds,
+    builds: d.builds.filter((b) => b.name || b.package),
     steps: d.steps.map(cleanStep),
     rollback_steps: d.rollback_steps.map(cleanStep),
     approval: d.approval,
@@ -314,7 +315,7 @@ export const FIELD_LABELS: Record<keyof Draft, string> = {
   rollback_steps: 'Rollback steps',
   vars: 'Variables',
   secrets: 'Secrets',
-  builds: 'Builds',
+  builds: 'Input builds',
   rules: 'Rules',
 };
 export const FIELDS = Object.keys(FIELD_LABELS) as (keyof Draft)[];
@@ -399,6 +400,17 @@ export function varsText(d: Pick<Draft, 'vars' | 'secrets'>): string {
     ...(secrets ? [`${secrets} secret${secrets === 1 ? '' : 's'}`] : []),
   ];
   return parts.join(', ') || 'none';
+}
+
+/** The input builds in one line: `app, server`, or `none`. */
+export function buildsText(builds: Draft['builds']): string {
+  return builds.map((b) => b.name || b.package || 'unnamed').join(', ') || 'none';
+}
+
+/** The variables steps use most of an input build; of file and image only the one `build` has, both while unknown. */
+export function buildVars(name: string, build?: Pick<Build, 'file' | 'image'>): string[] {
+  const content = build?.image ? ['IMAGE'] : build?.file ? ['FILE'] : ['FILE', 'IMAGE'];
+  return ['VERSION', 'COMMIT', ...content].map((f) => `$VIBEM_BUILD_${name.toUpperCase().replaceAll('-', '_')}_${f}`);
 }
 
 /** Moves `steps[from]` to index `to` (clamped); the same list when nothing moves. */

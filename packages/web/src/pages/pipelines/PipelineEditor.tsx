@@ -2,12 +2,13 @@
  * Pipeline editor (task VM-990, SPEC §17.45.7): general settings with the owner-only approval and runs_may_run
  * switches, triggers, the steps (drag or ↑/↓ to reorder; a target picker from nodes and integrations, a command
  * editor, env, timeout, retries, on failure) and rollback steps, variables and secrets (picked by name from the vault,
- * never a value) and rules (conditions, concurrency, windows, loop guard), the last two folded to one line (VM-2783);
+ * never a value), input builds (VM-3142) and rules (conditions, concurrency, windows, loop guard), the last two folded to one line (VM-2783);
  * or the whole definition as YAML. The draft is held by the caller; this component only edits it.
  */
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import {
   CI_CONCLUSIONS,
+  PIPELINE_BUILDS_MAX,
   type Integration,
   type Node,
   type PipelineStep,
@@ -34,7 +35,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { readSecrets } from '../../lib/secrets.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { CommandLine } from '../../ui/CommandLine.js';
-import { EntityLink } from '../../ui/EntityLink.js';
+import { ENTITY_HIT, EntityLink } from '../../ui/EntityLink.js';
 import { LoadError, Pill } from '../../ui/kit.js';
 import { AREA, Button, INPUT, Segmented, Toggle } from '../controls.js';
 import {
@@ -60,6 +61,8 @@ import {
   newStep,
   newTrigger,
   bodyHelp,
+  buildVars,
+  buildsText,
   bodyText,
   parseBody,
   parseConditions,
@@ -81,6 +84,9 @@ import {
 } from './model.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { describeCron } from '../../ui/cronText.js';
+import { useProjectMap } from '../../ui/projects.js';
+import { buildName } from '../builds/buildModel.js';
+import { useProjectBuilds } from '../builds/buildQueries.js';
 
 const SELECT = `${INPUT} pr-7`;
 const MONO_AREA = `${AREA} font-mono text-[12px]`;
@@ -426,6 +432,16 @@ export function PipelineEditor({
                   />
                 </Row>
               </FoldSection>
+              {projectId ? (
+                <FoldSection
+                  title="Input builds"
+                  summary={buildsText(draft.builds)}
+                  startOpen={draft.builds.length > 0}
+                  force={named(paths, ['builds'])}
+                >
+                  <BuildInputs builds={draft.builds} onChange={(b) => set('builds', b)} projectId={projectId} />
+                </FoldSection>
+              ) : null}
               <RulesSection rules={draft.rules} onChange={(r) => set('rules', r)} />
             </>
           )}
@@ -661,6 +677,122 @@ function SecretRefs({
           retrying={read.isFetching}
           onRetry={() => void read.refetch()}
         />
+      ) : null}
+    </div>
+  );
+}
+
+/** The recommended builds a run takes (VM-3142): the package, its channel and the name the steps know it by. */
+function BuildInputs({
+  builds,
+  onChange,
+  projectId,
+}: {
+  builds: Draft['builds'];
+  onChange: (b: Draft['builds']) => void;
+  projectId: string;
+}) {
+  const bad = useInvalid();
+  const id = useId();
+  const q = useProjectBuilds(projectId);
+  const slug = useProjectMap().get(projectId)?.slug;
+  const recorded = q.data ?? [];
+  const packages = [...new Set(recorded.map((b) => b.package))].sort();
+  const edit = (i: number, part: Partial<Draft['builds'][number]>) =>
+    onChange(builds.map((b, j) => (j === i ? { ...b, ...part } : b)));
+  return (
+    <div className="flex min-w-0 flex-col gap-3 text-[13px]">
+      <p className="text-[12px] text-tx3">
+        The recommended build of a package, fixed when the run starts. Steps get its version, commit, file or image as
+        variables.
+      </p>
+      <datalist id={`${id}-packages`}>
+        {packages.map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
+      {builds.map((b, i) => {
+        const same = recorded.filter((r) => r.package === b.package);
+        const now = same.find((r) => r.recommended && r.channel === b.channel);
+        return (
+          <div key={i} className="flex min-w-0 flex-col gap-1">
+            <div className="flex min-w-0 items-center gap-2 max-md:flex-wrap">
+              <input
+                aria-label={`Build ${i + 1} package`}
+                aria-invalid={bad(`builds.${i}.package`)}
+                list={`${id}-packages`}
+                value={b.package}
+                placeholder="package"
+                onChange={(e) => edit(i, { package: e.target.value.trim() })}
+                className={`${INPUT} ${BAD} min-w-0 flex-1 font-mono max-md:basis-full`}
+              />
+              <input
+                aria-label={`Build ${i + 1} channel`}
+                aria-invalid={bad(`builds.${i}.channel`)}
+                list={`${id}-channels-${i}`}
+                value={b.channel}
+                placeholder="channel"
+                onChange={(e) => edit(i, { channel: e.target.value.trim() })}
+                className={`${NARROW} ${BAD} w-28 min-w-0 font-mono max-md:flex-1`}
+              />
+              <datalist id={`${id}-channels-${i}`}>
+                {[...new Set(same.map((r) => r.channel))].map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+              <span className="text-tx3">as</span>
+              <input
+                aria-label={`Build ${i + 1} name`}
+                aria-invalid={bad(`builds.${i}.name`)}
+                value={b.name}
+                placeholder="app"
+                onChange={(e) => edit(i, { name: e.target.value.trim() })}
+                className={`${NARROW} ${BAD} w-36 min-w-0 font-mono max-md:flex-1`}
+              />
+              <EditButton
+                square
+                label={`Remove build ${b.name || i + 1}`}
+                onClick={() => onChange(builds.filter((_, j) => j !== i))}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+              </EditButton>
+            </div>
+            {b.package && b.channel && q.data ? (
+              <p className="text-[12px] [overflow-wrap:anywhere] text-tx3">
+                {now ? (
+                  <>
+                    Recommended now:{' '}
+                    <EntityLink to={slug ? { kind: 'build', project: slug, id: now.id } : null} className={ENTITY_HIT}>
+                      {buildName(now)}
+                    </EntityLink>
+                  </>
+                ) : (
+                  <span className="text-yellow">
+                    No recommended build in this channel: a run fails until there is one.
+                  </span>
+                )}
+              </p>
+            ) : null}
+            {/^[a-z][a-z0-9-]*$/.test(b.name) ? (
+              <p className="font-mono text-[12px] [overflow-wrap:anywhere] text-tx3">
+                {buildVars(b.name, now).join(' ')}
+              </p>
+            ) : null}
+          </div>
+        );
+      })}
+      {builds.length < PIPELINE_BUILDS_MAX ? (
+        <div>
+          <EditButton
+            label="Add build"
+            onClick={() => onChange([...builds, { name: '', package: '', channel: 'stable' }])}
+          >
+            <Plus size={13} aria-hidden="true" /> Build
+          </EditButton>
+        </div>
+      ) : null}
+      {q.error && q.data === undefined ? (
+        <LoadError what="the builds" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
       ) : null}
     </div>
   );

@@ -5,6 +5,7 @@ import type { PipelineStep } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { projectBuildsKey } from '../builds/buildQueries.js';
 import { blankDraft, newStep, parseConditions, parseKv, type Draft } from './model.js';
 import { PipelineEditor } from './PipelineEditor.js';
 
@@ -250,6 +251,42 @@ describe('order and folds (VM-2783)', () => {
     expect(html).not.toContain('aria-label="Conditions"');
     expect(html).not.toContain('aria-label="Variables"');
     expect(render({ ...d, vars: { A: '1' } })).toContain('aria-label="Variables"');
+  });
+
+  it('input builds: one line when empty, the recommended build of each, a warning without one (VM-3142)', () => {
+    const d = blankDraft(false);
+    expect(text(render(d))).toContain('Input builds: none');
+    const html = render(
+      {
+        ...d,
+        builds: [
+          { name: 'my-app', package: 'com.example.app', channel: 'stable' },
+          { name: 'web', package: 'web', channel: 'stable' },
+        ],
+      },
+      null,
+      new Set(['builds.1.name']),
+      (c) => {
+        c.setQueryData(projectBuildsKey(P), [
+          {
+            id: 'B1',
+            package: 'com.example.app',
+            channel: 'stable',
+            number: 3,
+            build_version: '1.4.2',
+            file: { name: 'app.apk', size: 1, sha256: 'a'.repeat(64) },
+            recommended: true,
+          },
+          { id: 'B2', package: 'web', channel: 'test', number: 1, build_version: null, recommended: true },
+        ]);
+      },
+    );
+    expect(text(html)).toMatch(/Recommended now: *1\.4\.2/);
+    expect(html).toContain('$VIBEM_BUILD_MY_APP_FILE');
+    expect(html).not.toContain('$VIBEM_BUILD_MY_APP_IMAGE');
+    expect(html).toContain('$VIBEM_BUILD_WEB_IMAGE');
+    expect(text(html).match(/No recommended build in this channel/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-label="Build 2 name" aria-invalid="true"/);
   });
 
   it('a field a failed save named opens its fold', () => {

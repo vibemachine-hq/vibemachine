@@ -567,6 +567,12 @@ rollback_steps:
 - Values reach commands as env: \`vars\`, \`secrets\` (names only, never literals), \`$VIBEM_TRIGGER_REF\`/\`_SHA\`,
   earlier outputs (\`key=value\` lines into \`$VIBEM_OUTPUT\` become \`$VIBEM_STEP_<STEP>_<KEY>\`). Never paste trigger
   text into a command.
+- To deploy a build that exists already, take it as input: \`builds: [{name: app, package: <package>, channel: stable}]\`
+  (\`vibem build ls -p <slug>\`). The run takes the recommended build; steps get \`$VIBEM_BUILD_APP_VERSION\`,
+  \`_COMMIT\`, \`_IMAGE\` and, on \`node\` and \`docker\` targets, \`_FILE\` (the path of the file).
+- Keep the record: \`record_build: {package: web, image: "{{steps.build.outputs.image}}"}\` on the step that pushed an
+  image (the reference with its digest), \`record_installs: [{build: app, kind: server, target: web-1}]\` on the step after which the deploy counts
+  (the health check).
 - Add a health \`check\` step after a deploy and \`rollback_steps\` when it can be undone.
 - An unknown SSH host key: leave \`host_key\` out; the dry-run pins it - show the owner the fingerprint to compare.
 

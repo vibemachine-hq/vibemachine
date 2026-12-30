@@ -19,6 +19,7 @@ const build = (number: number, over: Partial<Build> = {}): Build => ({
   repo: null,
   commit: null,
   run_id: null,
+  pipeline_run_id: null,
   artifact_id: `A${number}`,
   file: { name: 'app-release.apk', size: 2048, sha256: 'a'.repeat(64) },
   image: null,
