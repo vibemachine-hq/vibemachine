@@ -105,6 +105,8 @@ export interface IntegrationServiceDeps {
   registerSecret?: (value: string) => void;
   /** `integrations.health_minutes` of the global config (0 = off). */
   healthMinutes?: () => number;
+  /** Whether an outage item already stands for the integration's server (task VM-3123): no second item then. */
+  outageReported?: (row: IntegrationRow) => boolean;
   now?: () => number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
   /**
@@ -1779,6 +1781,7 @@ export class IntegrationService {
     if (row.migrated_table === 'accounts') return next;
     this.noteScopeGaps(row, gaps);
     if (next.state === 'failing') {
+      if (this.deps.outageReported?.(row)) return next;
       this.health().raise({
         key,
         title: `Integration ${row.name} is failing`,

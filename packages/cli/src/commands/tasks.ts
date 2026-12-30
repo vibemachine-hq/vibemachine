@@ -213,6 +213,7 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['allows tasks', t.allow_tasks ? 'yes (ready follow-ups)' : ''],
     ['depends on', t.depends_on?.map(k)],
     ['waiting on', k(t.waiting_on)],
+    ['run waits', t.run_wait ? `${t.run_wait.reason} (since ${t.run_wait.since})` : undefined],
     // VM-1700: the pre-merge gate holding the task's work, or its result.
     ['pre-merge gate', t.pre_gate ? preGateTaskText(t.pre_gate) : undefined],
     ['owner review', t.owner_review ? 'yes' : ''],

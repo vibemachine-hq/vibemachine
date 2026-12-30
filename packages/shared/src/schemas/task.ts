@@ -57,11 +57,14 @@ export const TaskSource = named(
 );
 export type TaskSource = z.infer<typeof TaskSource>;
 
-/** What holds a task back from its dev run (VM-1911): its run profile's account or provider cannot take it. */
+/**
+ * What holds a ready task back from its run: its run profile's account or provider cannot take it (VM-1911), or an
+ * outside service its project's runs need does not answer (VM-3123).
+ */
 export const TaskRunWait = named(
   'TaskRunWait',
   z.object({ reason: z.string(), since: Timestamp }),
-  'Why the run profile keeps a task waiting',
+  'Why a ready task gets no run: its run profile, or an outside service that does not answer',
 );
 export type TaskRunWait = z.infer<typeof TaskRunWait>;
 
@@ -213,6 +216,7 @@ export const Task = named(
      * Why the task's run profile keeps it from starting (VM-1911): its pinned account or provider cannot take a run
      * and the profile allows no fallback. Set when a start for it is refused, cleared when a run starts for it, the
      * profile changes or the task leaves `ready` (another run took it, it was cancelled …; VM-2497); null (or absent) = nothing holds it.
+     * Also set on a project's ready tasks while an outside service its runs need does not answer (VM-3123).
      */
     run_wait: TaskRunWait.nullable().optional(),
     owner_review: z.boolean(),

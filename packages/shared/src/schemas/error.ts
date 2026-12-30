@@ -73,6 +73,11 @@ export const ERROR_CODES = [
    */
   'needs_secrets',
   /**
+   * A run start of a project that needs an outside service (git server, registry, package source) which does not answer
+   * (409, task VM-3123): the message names it. Runs start again by themselves once it is back; the owner may `force`.
+   */
+  'service_unavailable',
+  /**
    * A parent task with open subtasks was asked to start (runs), review, verify or complete (409, task VM-108):
    * `details {action, subtasks[{id, key, status}]}`; it completes on its own when its subtasks are finished.
    */

@@ -392,6 +392,7 @@ import { projectRestriction } from './auth/authorize.js';
 import { PermissionService } from './auth/permissions.js';
 import { HistoryService } from './history/index.js';
 import { GitAccountService, ProjectService, RepoService } from './projects/index.js';
+import { remoteOrigin } from './projects/repos.js';
 import {
   correlationFromHeaders,
   createMasterMetrics,
@@ -520,6 +521,8 @@ import { HealthWatch } from './doctor/watch.js';
 import { HealthEvents } from './inbox/health-events.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
+import type { ServiceProbe } from './outages/probe.js';
+import { ServiceOutages } from './outages/service-outages.js';
 import { queueVulnScans, VULN_SCAN_JOB, vulnScanRunner } from './security/vuln-scan.js';
 import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } from './git/merge-scan.js';
 import { MasterDownItems, watchdogChannel, watchdogConfig, watchdogTargets } from './inbox/master-down.js';
@@ -599,6 +602,11 @@ export interface AppDeps {
    * `server.ts` turns it on (off for test masters unless `VIBEM_ACCOUNT_LOGIN_CHECK=1`); omitted (tests) = off.
    */
   accountLoginCheck?: boolean;
+  /**
+   * Asks outside services whether they answer (task VM-3123): with it, runs wait while a git server, registry or package
+   * source they need is down. `server.ts` passes the real one (off for test masters); omitted (tests) = not watched.
+   */
+  serviceProbe?: ServiceProbe;
   /**
    * The daily read of Anthropic's model list with an API-key account (VM-2218). `server.ts` turns it on (off for test
    * masters unless `VIBEM_MODEL_LIST_CHECK=1`); omitted (tests) = off.
@@ -747,6 +755,7 @@ export async function buildApp({
   releaseSource,
   releaseStateFile,
   accountLoginCheck = false,
+  serviceProbe,
   modelListCheck = false,
   modelListFile,
   registryCatalog,
@@ -1123,6 +1132,8 @@ export async function buildApp({
       : undefined;
   gitProviders?.seed();
   // Integrations (SPEC §17.44, task VM-817): adapters come from the extension registry (kind `adapter`).
+  // Created with the run services below; the integrations' own failure items ask it (task VM-3123).
+  let serviceOutages: ServiceOutages | undefined;
   const integrationService = db
     ? new IntegrationService({
         repos: db.repos,
@@ -1148,6 +1159,7 @@ export async function buildApp({
           }
         },
         registerSecret: (value) => redactor.addSecret(value),
+        outageReported: (row) => serviceOutages?.covers(row) ?? false,
         now,
         log: (msg, data) => app.log.warn(data ?? {}, msg),
         // A notify integration routed by name (VM-1352): its name follows a rename and leaves the routes on removal.
@@ -2985,6 +2997,20 @@ export async function buildApp({
     const off = bus.subscribe((event) => retrospectives.onEvent(event));
     app.addHook('onClose', async () => void off());
   }
+  // Runs wait while an outside service they need does not answer (task VM-3123).
+  if (db && bus && serviceProbe) {
+    const outages = new ServiceOutages({
+      repos: db.repos,
+      events: bus,
+      probe: serviceProbe,
+      ownOrigin: remoteOrigin(env.gitBaseUrl),
+      now,
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+    serviceOutages = outages;
+    app.addHook('onReady', async () => outages.start());
+    app.addHook('onClose', async () => outages.stop());
+  }
   // Missing secrets or git provider hold a project's runs (task VM-1517) with one inbox item, until they exist.
   const secretNeeds =
     db && secretVault
@@ -3140,6 +3166,7 @@ export async function buildApp({
           : {}),
         ...(budgetMonitor ? { budgetHold: (project: Project) => budgetMonitor.holdMessage(project) } : {}),
         ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
+        ...(serviceOutages ? { outages: serviceOutages } : {}),
       })
     : undefined;
   // A run guard's trip is a soft stop (VM-1656): 2 minutes to commit and hand off, then the node stops it.
@@ -3591,6 +3618,7 @@ export async function buildApp({
       },
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
       ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
+      serviceHold: (project: Project) => serviceOutages?.hold(project) ?? null,
       ...(accountService ? { pacing: (project: Project) => accountService.pacing(project.id)?.reason ?? null } : {}),
       pauseState: (project: Project) => pauseState(db.repos, project, (id) => runMerges?.busy(id) ?? false, now()),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
