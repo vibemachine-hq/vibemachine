@@ -2,7 +2,7 @@
  * Artifacts (SPEC §17.5, task 155): upload of run outputs (streamed, capped per object and per run), metadata,
  * content and retention. An artifact belongs to its run's project and is linked to the run's tasks plus the tasks
  * named on upload; after its kind's retention (`ARTIFACT_RETENTION_DAYS`) the `gc` job removes it unless a linked task
- * is still open (not done/cancelled).
+ * is still open (not done/cancelled) or a build in use holds it (recommended or installed somewhere, VM-3139).
  */
 import {
   ARTIFACT_RETENTION_DAYS,
@@ -38,7 +38,7 @@ export interface ArtifactUpload {
 }
 
 export interface ArtifactServiceOptions {
-  repos: Pick<Repositories, 'artifacts' | 'runs' | 'tasks'> & Partial<Pick<Repositories, 'projects'>>;
+  repos: Pick<Repositories, 'artifacts' | 'runs' | 'tasks'> & Partial<Pick<Repositories, 'projects' | 'builds'>>;
   store: ArtifactStore;
   events?: EventBus;
   now?: () => number;
@@ -239,14 +239,20 @@ export class ArtifactService {
 
   /**
    * Retention (`gc` job): removes artifacts past `expires_at` whose linked tasks are all closed (or gone). Returns
-   * what it removed and how many were kept for open tasks.
+   * what it removed and how many were kept for open tasks and for builds in use.
    */
-  async gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number }> {
+  async gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number; kept_for_builds: number }> {
     const at = new Date(this.now()).toISOString();
     let removed = 0;
     let bytes = 0;
     let kept = 0;
+    let keptForBuilds = 0;
+    const inUse = this.repos.builds?.artifactsInUse() ?? new Set<string>();
     for (const a of this.repos.artifacts.expired(at, 10_000)) {
+      if (inUse.has(a.id)) {
+        keptForBuilds++;
+        continue;
+      }
       const open = a.task_ids.some((id) => {
         const t = this.repos.tasks.resolve(id);
         return t !== undefined && !CLOSED.has(t.status);
@@ -260,7 +266,7 @@ export class ArtifactService {
       removed++;
       bytes += a.size;
     }
-    return { removed, bytes, kept_for_open_tasks: kept };
+    return { removed, bytes, kept_for_open_tasks: kept, kept_for_builds: keptForBuilds };
   }
 }
 

@@ -155,6 +155,13 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   sendChatFiles: 'artifacts.create',
   addTaskAttachments: 'artifacts.create',
   deleteArtifact: 'artifacts.delete',
+  // Builds (VM-3139): records of artifacts and images.
+  listBuilds: 'artifacts.read',
+  getBuild: 'artifacts.read',
+  createBuild: 'artifacts.create',
+  updateBuild: 'artifacts.create',
+  addBuildInstall: 'artifacts.create',
+  deleteBuild: 'artifacts.delete',
   getProjectFiles: 'project_files.read',
   getProjectFilesManifest: 'project_files.read',
   getProjectFileContent: 'project_files.read',

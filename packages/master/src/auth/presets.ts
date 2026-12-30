@@ -80,6 +80,7 @@ const PROJECT_HEADS = new Set([
   'confirmations',
   'jobs',
   'artifacts',
+  'builds',
   'schedules',
   'pipelines',
   'pipeline-runs',

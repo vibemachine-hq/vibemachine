@@ -120,6 +120,7 @@ import { NodeExecs } from './nodes/exec.js';
 import { TestMachines } from './runs/test-machines.js';
 import { registerTestMachineRoutes } from './api/test-machines.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
+import { registerBuildRoutes } from './api/builds.js';
 import { registerProjectFileRoutes } from './api/project-files.js';
 import { ProjectFileService } from './project-files/service.js';
 import { ProjectFileStore } from './project-files/store.js';
@@ -135,6 +136,7 @@ import {
 } from './api/preview.js';
 import { detectMasterIp, PreviewHost, type DnsResolver } from './preview/host.js';
 import { ArtifactService, LocalArtifactStore } from './artifacts/index.js';
+import { BuildService } from './builds/service.js';
 import { registerRepoRoutes } from './api/repos.js';
 import { registerGitAccountRoutes } from './api/git-account.js';
 import { registerGitRoutes } from './api/git.js';
@@ -6913,6 +6915,9 @@ export async function buildApp({
           },
           uploadStore ? { store: uploadStore, limits: attachmentLimits } : undefined,
         );
+      }
+      if (db) {
+        registerBuildRoutes(api, { repos: db.repos }, new BuildService({ db, ...(bus ? { events: bus } : {}) }));
       }
       if (db && projectFiles) await registerProjectFileRoutes(api, { repos: db.repos }, projectFiles);
       if (db && logins && bus)

@@ -3,6 +3,7 @@ import { accountCommands } from './accounts.js';
 import { adminCommands } from './admin.js';
 import { dbMaintenanceCommands } from './dbmaint.js';
 import { artifactCommands } from './artifacts.js';
+import { buildCommands } from './builds.js';
 import { automationCommands } from './automations.js';
 import { scheduleCommands } from './schedules.js';
 import { pipelineCommands } from './pipelines.js';
@@ -74,6 +75,7 @@ export const COMMANDS: readonly Command[] = [
   ...integrationCommands,
   ...forgeCommands,
   ...artifactCommands,
+  ...buildCommands,
   ...automationCommands,
   ...scheduleCommands,
   ...pipelineCommands,

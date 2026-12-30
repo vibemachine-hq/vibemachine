@@ -256,9 +256,9 @@ describe('artifacts (task 155)', () => {
     const log = await up('run.log', 'log');
     const shot = await up('shot.png', 'screenshot');
     now += 15 * 24 * 3600 * 1000; // logs expire after 14 days, screenshots after 30
-    expect(await svc.gc()).toEqual({ removed: 0, bytes: 0, kept_for_open_tasks: 1 });
+    expect(await svc.gc()).toEqual({ removed: 0, bytes: 0, kept_for_open_tasks: 1, kept_for_builds: 0 });
     db.repos.tasks.update(t.task.id, { status: 'done' } as never);
-    expect(await svc.gc()).toEqual({ removed: 1, bytes: 7, kept_for_open_tasks: 0 });
+    expect(await svc.gc()).toEqual({ removed: 1, bytes: 7, kept_for_open_tasks: 0, kept_for_builds: 0 });
     expect(db.repos.artifacts.get(log.id)).toBeUndefined();
     expect(db.repos.artifacts.get(shot.id)).toBeDefined();
     now += 20 * 24 * 3600 * 1000;
@@ -415,7 +415,7 @@ describe('task attachments (task VM-147)', () => {
     });
     expect(a!.run_id).toBeNull();
     now += 400 * 24 * 3600 * 1000;
-    expect(await svc.gc()).toEqual({ removed: 0, bytes: 0, kept_for_open_tasks: 1 });
+    expect(await svc.gc()).toEqual({ removed: 0, bytes: 0, kept_for_open_tasks: 1, kept_for_builds: 0 });
     db.repos.tasks.update(t.task.id, { status: 'done' } as never);
     expect((await svc.gc()).removed).toBe(1);
   });
