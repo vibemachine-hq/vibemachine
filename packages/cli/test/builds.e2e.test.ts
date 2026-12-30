@@ -91,3 +91,26 @@ it('records, lists, recommends, installs and removes builds', async () => {
   expect((await vibem(['build', 'add', '--package', 'app'])).code).toBe(2);
   expect((await vibem(['build', 'show', 'app@9'])).code).toBe(2);
 });
+
+it('refuses a run of another project before it uploads the file', async () => {
+  const run = (slug: string) => {
+    const project = m.db.repos.projects.create({ slug, name: slug });
+    return m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never);
+  };
+  run('here');
+  const other = run('there');
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+  io.bytes.set('x.zip', new Uint8Array([1]));
+  expect(await main(['build', 'add', 'x.zip', '-p', 'here', '--package', 'p', '--run', other.id], io)).toBe(2);
+  const err = io.stderr.join('\n');
+  expect(err).toContain(`run ${other.id} belongs to another project, not to here`);
+  expect(err).not.toContain('--artifact');
+  expect(m.db.repos.artifacts.list({ project_id: other.project_id })).toEqual([]);
+});

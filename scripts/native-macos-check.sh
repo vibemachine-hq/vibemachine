@@ -31,7 +31,8 @@ mkdir -p "$tmp/stub" "$tmp/users"
 export STUB_DIR="$tmp"
 # launchctl keeps which labels are loaded, like launchd (VM-2173): a booted-out job still shuts down until the next
 # print sees it, and a bootstrap of a label that is still there fails with 5 as on a real Mac. With
-# $STUB_DIR/bootstrap-fail-once the next bootstrap fails once anyway.
+# $STUB_DIR/bootstrap-fail-once the next bootstrap fails once anyway. With $STUB_DIR/setup-code the started master logs
+# that setup code, as a real one does until the owner password is set.
 cat >"$tmp/stub/launchctl" <<'EOF'
 #!/bin/sh
 echo "launchctl $*" >>"$STUB_DIR/calls"
@@ -57,6 +58,8 @@ case "$1" in
       exit 5
     fi
     echo loaded >"$l"
+    log="$(sed -n 's/.*<string>\(.*vibemachine-master\.log\)<.*/\1/p' "$3" | head -n1)"
+    if [ -n "$log" ] && [ -e "$STUB_DIR/setup-code" ]; then echo "Setup code: $(cat "$STUB_DIR/setup-code")" >>"$log"; fi
     ;;
 esac
 exit 0
@@ -90,6 +93,12 @@ EOF
 cat >"$tmp/stub/chown" <<'EOF'
 #!/bin/sh
 echo "chown $*" >>"$STUB_DIR/calls"
+EOF
+# sleep returns at once (VM-3156): the stand-ins change with the calls, not with time, so waiting proves nothing; the
+# recorded calls show that the installer waits.
+cat >"$tmp/stub/sleep" <<'EOF'
+#!/bin/sh
+echo "sleep $*" >>"$STUB_DIR/calls"
 EOF
 printf '#!/bin/sh\nprintf "   route to: default\\n  interface: en0\\n"\n' >"$tmp/stub/route"
 # shellcheck disable=SC2016 # expands in the stand-in
@@ -131,6 +140,7 @@ if [ "$rc" != 0 ] && has "this bundle is for linux/arm64, this machine is darwin
 
 base="$HOME/Library/VibeMachine-native"
 agents="$HOME/Library/LaunchAgents"
+echo ABCD-1234 >"$tmp/setup-code"
 agent "$tmp/b1" --memory-max 2G
 if [ "$rc" = 0 ] && has "VibeMachine 1.0.0 (master+node) installed and running." &&
   [ "$(readlink "$base/app/current")" = releases/1.0.0 ] && [ -f "$base/etc/vibemachine.env" ] &&
@@ -153,6 +163,10 @@ else bad "bootstrapped in gui/501; --memory-max ignored with a note"; cat "$tmp/
 if ! grep -q '^HOME=' "$base/etc/vibemachine.env" && has "Open http://192.0.2.44:3100"; then
   ok "the user's HOME is kept; the Mac's LAN address is shown"
 else bad "the user's HOME is kept; the Mac's LAN address is shown"; fi
+if has "enter the setup code ABCD-1234" && ! grep -q '^sleep' "$tmp/calls"; then
+  ok "the setup code of the master log is shown without waiting"
+else bad "the setup code of the master log is shown without waiting"; fi
+rm -f "$tmp/setup-code"
 grep -qx 'VIBEM_INSTALL_OS=darwin' "$base/etc/install.conf" && ok "install.conf names darwin" || bad "install.conf names darwin"
 
 agent "$tmp/b1" --user somebody-else
@@ -165,13 +179,13 @@ if [ "$rc" = 0 ] && [ "$(readlink "$base/app/current")" = releases/1.0.1 ] &&
   grep -qx "launchctl bootstrap gui/501 $p" "$tmp/calls"; then
   ok "an upgrade switches current, keeps previous and restarts the job"
 else bad "an upgrade switches current, keeps previous and restarts the job"; cat "$tmp/out"; fi
-if grep -qx "launchctl print gui/501/com.vibemachine.master" "$tmp/calls"; then
+if grep -qx "launchctl print gui/501/com.vibemachine.master" "$tmp/calls" && grep -qx "sleep 1" "$tmp/calls"; then
   ok "an upgrade waits until launchd has let go of the old job before the bootstrap"
 else bad "an upgrade waits until launchd has let go of the old job before the bootstrap"; fi
 
 : >"$tmp/bootstrap-fail-once"
 agent "$tmp/b2"
-if [ "$rc" = 0 ] && has "failed; retrying in 2 s" &&
+if [ "$rc" = 0 ] && has "failed; retrying in 2 s" && grep -qx "sleep 2" "$tmp/calls" &&
   [ "$(grep -cx "launchctl bootstrap gui/501 $p" "$tmp/calls")" = 2 ]; then
   ok "a refused bootstrap is retried"
 else bad "a refused bootstrap is retried"; cat "$tmp/out"; fi
@@ -207,6 +221,10 @@ else
   bad "LaunchDaemon install: hidden user vibemachine, UserName, system domain"
   cat "$tmp/calls"
 fi
+if has "The one-time setup code is in the master log: grep 'Setup code:' $r/data/logs/vibemachine-master.log" &&
+  [ "$(grep -cx "sleep 1" "$tmp/calls")" = 10 ]; then
+  ok "without a setup code in the log it waits 10 s, then names the log"
+else bad "without a setup code in the log it waits 10 s, then names the log"; fi
 daemon "$tmp/b1" --role master --uninstall --purge
 if [ "$rc" = 0 ] && [ ! -e "$tmp/users/vibemachine" ] && has "removed system user vibemachine" && [ ! -e "$dp" ]; then
   ok "--purge removes the user it created"

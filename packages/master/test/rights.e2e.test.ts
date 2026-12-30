@@ -137,6 +137,10 @@ beforeAll(async () => {
   // The global controller is the controller of the internal project (task 77).
   internal = db.repos.projects.create({ slug: 'vibem-internal', name: 'Internal', internal: true } as never);
   app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens });
+  // Each role's token makes far more calls than the run rate allows in a burst (60, then 5/s): on a fast machine the last
+  // tests got 429 instead of the right's answer (VM-3157). The rate itself is tested in guards.test.ts.
+  const rate = { per_minute: 100_000, burst: 100_000 };
+  await ownerCall('PATCH', '/config', { guards: { rate: { run: rate, controller: rate, owner: rate } } });
   node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
   await ownerCall('PATCH', `/projects/${par.id}/config`, { workflow: { max_merge_test_runs: 2 } });
   // The old defaults (VM-1723 made lanes and 2 test sessions the default): one test session, lanes off.
