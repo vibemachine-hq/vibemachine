@@ -125,7 +125,7 @@ function Slider({ left, right }: { left: GalleryItem; right: GalleryItem }) {
             e.preventDefault();
             setAt(next);
           }}
-          className="group absolute inset-y-0 flex w-11 -translate-x-1/2 items-center justify-center outline-none"
+          className="group absolute inset-y-0 flex w-11 -translate-x-1/2 items-center justify-center outline-none!"
           style={{ left: `${at}%` }}
         >
           <span className="absolute inset-y-0 w-0.5 bg-ac" aria-hidden="true" />

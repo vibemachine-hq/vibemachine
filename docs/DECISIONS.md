@@ -7605,3 +7605,11 @@ own was rejected: it would need a rule for calls that join while the owner reads
 Agent decisions: 10 minutes from the newest open call (a waiting CLI call takes up to 2 minutes, so four in a row
 are already several minutes apart), at most 20 calls, the same session, operation and project. Calls that act on a
 machine never join a card, so a root command is always approved by itself.
+
+### 2026-12-30 — The gallery reads the artifacts (agent decision, VM-3126)
+
+Files of tasks, runs and chats are artifacts already, so the gallery is a filtered, paged view of them, not a store of
+its own: rights, retention and deletion stay one thing. Thumbnails are the files themselves, loaded when they come near
+the window; the master makes no small copies (no image library). Every project gets a Gallery tab in both interface
+modes; the page of all projects is an expert entry, as simple mode's sidebar is the owner's list. Workshops have the
+tab behind More.

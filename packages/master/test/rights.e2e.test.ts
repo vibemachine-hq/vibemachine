@@ -681,6 +681,7 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         expect: '403 403 403 403 403 403 403 ok 409',
         call: (f, r) => ['POST', `/inbox/${foreignInbox[pid(f)]}/answer`, { text: `answered by ${r}` }],
       },
+      { row: 'artifacts.read: gallery', expect: ALL_OK, call: (f) => ['GET', `/gallery?project=${pid(f)}`] },
       { row: 'artifacts.read: list', expect: ALL_OK, call: (f) => ['GET', `/artifacts?project=${pid(f)}`] },
       {
         // VM-883: every role searches its project and reads its activity; other projects stay refused.

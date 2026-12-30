@@ -104,7 +104,7 @@ export function GalleryPage({ project }: { project?: Pick<Project, 'id' | 'slug'
           placeholder="Search by name"
           value={filters.name}
           onChange={(name) => set({ name })}
-          className="w-52 max-md:w-auto max-md:flex-1"
+          className="w-44 max-md:w-auto max-md:flex-1"
         />
         {phone ? (
           <Button onClick={() => setSheet(true)} label={inSheet ? `Filters, ${inSheet} set` : 'Filters'}>
@@ -317,10 +317,10 @@ function FilterFields({
           {date('to', 'To')}
         </div>
       ) : (
-        <>
+        <span className="flex items-center gap-2">
           {date('from', 'From')}
           {date('to', 'To')}
-        </>
+        </span>
       )}
       <datalist id={`${lists}-tasks`}>
         {[...tasks].map(([key, title]) => (
@@ -427,7 +427,7 @@ export function Tile({
           </button>
         ) : null}
       </div>
-      <div className="flex min-w-0 flex-col gap-1 px-2.5 py-2 text-[12px] max-md:gap-2.5">
+      <div className="flex min-w-0 flex-col gap-1 px-2.5 py-2 text-[12px] max-md:gap-2.5 max-md:text-[13px]">
         <span className="truncate font-mono" title={`${a.name} · ${formatSize(a.size)}`}>
           {a.name}
         </span>
