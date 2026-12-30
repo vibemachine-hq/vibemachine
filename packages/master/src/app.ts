@@ -429,7 +429,12 @@ import {
   scheduledPruneParams,
   type NodeChannelInfo,
 } from './nodes/index.js';
-import { registerDeviceRoutes, registerNodeHistoryRoute, registerNodeRoutes } from './api/nodes.js';
+import {
+  registerDeviceRoutes,
+  registerNetworkDeviceRoutes,
+  registerNodeHistoryRoute,
+  registerNodeRoutes,
+} from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
 import { WeeklyReport } from './inbox/weekly-report.js';
 import { heldToolUpdates, UpdateDigest } from './updates/digest.js';
@@ -461,6 +466,7 @@ import {
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
 import { DeviceService } from './nodes/devices.js';
+import { NETWORK_DEVICE_CHECK_MS, NetworkDeviceService } from './nodes/network-devices.js';
 import { MachineJobs } from './nodes/machine-jobs.js';
 import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
@@ -1113,6 +1119,7 @@ export async function buildApp({
   // VIBEM_GIT_PROVIDER must name a registered provider (unknown name → startup error), with or without a registry.
   const envGit = git ?? selectGitProvider(registry, env);
   // A git provider record's integration row (VM-1159: a GitHub App row's auth reaches its provider); set below.
+  let integrationHosts: ((name: string) => GitProvider | undefined) | undefined;
   let integrationRowConfig: ((providerName: string) => IntegrationConfig | undefined) | undefined;
   const gitProviders =
     !git && db
@@ -1124,6 +1131,7 @@ export async function buildApp({
           // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
           probeGitea: ({ token, ...cfg }) =>
             giteaFactory({ reveal: () => token }, registry)({ ...cfg, tokenSecret: 'probe' }),
+          integrationGit: (name) => integrationHosts?.(name),
           createHosted: hostedFactory(secretVault, registry, (name) => integrationRowConfig?.(name)),
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
@@ -1175,6 +1183,7 @@ export async function buildApp({
       })
     : undefined;
   if (integrationService && db) {
+    integrationHosts = (name) => integrationService.integrationGit(name);
     integrationRowConfig = (name) => {
       const row = db.repos.integrations
         .list()
@@ -2521,6 +2530,20 @@ export async function buildApp({
       },
       () => db.repos.pipelines.list().flatMap(pipelineExternalRefs),
     );
+    // Network test devices (VM-3120).
+    inlineSecrets.addSource(
+      function* () {
+        for (const d of db.repos.networkDevices.list()) {
+          if (!d.credential) continue;
+          yield { secret: d.credential, kind: 'network_device', id: d.id, label: `network device ${d.name}` };
+        }
+      },
+      (from, to) => {
+        for (const d of db.repos.networkDevices.list()) {
+          if (d.credential === from) db.repos.networkDevices.update(d.id, { credential: to });
+        }
+      },
+    );
     // Node env vars (VM-1221, VM-2445); their external refs follow a rename of their integration (VM-2322).
     inlineSecrets.addSource(
       function* () {
@@ -2552,16 +2575,40 @@ export async function buildApp({
   let terminalService: TerminalService | undefined;
   /** Salvage of lost runs by restarted nodes (task VM-155); built once the run dispatcher exists. */
   let runSalvage: RunSalvage | undefined;
-  // Devices discovered on nodes (task 518).
+  // Network test devices (task VM-3120), and the devices discovered on nodes (task 518).
+  const holdsDevices = (runId: string) => {
+    const run = db?.repos.runs.get(runId);
+    return !!run && !ENDED_RUN_STATUSES.has(run.status);
+  };
+  const networkDevices = db
+    ? new NetworkDeviceService({
+        repos: db.repos,
+        now,
+        ...(bus ? { events: bus } : {}),
+        runActive: holdsDevices,
+        ...(secretVault ? { vault: secretVault } : {}),
+        ...(inlineSecrets ? { inline: inlineSecrets } : {}),
+        log: (msg, data) => app.log.warn(data, msg),
+      })
+    : undefined;
+  if (networkDevices) {
+    const round = () =>
+      void networkDevices.tick().catch((err: unknown) => app.log.warn({ err }, 'checking the network devices failed'));
+    let timer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      round();
+      timer = setInterval(round, NETWORK_DEVICE_CHECK_MS);
+      timer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(timer));
+  }
   const deviceService = db
     ? new DeviceService({
         repos: db.repos,
         now,
         ...(bus ? { events: bus } : {}),
-        runActive: (runId) => {
-          const run = db.repos.runs.get(runId);
-          return !!run && !ENDED_RUN_STATUSES.has(run.status);
-        },
+        ...(networkDevices ? { network: networkDevices } : {}),
+        runActive: holdsDevices,
       })
     : undefined;
   // Limits refresh probes (task 541); built once the node service exists, read lazily by its secrets hook.
@@ -2666,8 +2713,11 @@ export async function buildApp({
                     }),
                     ...(bus ? { events: bus } : {}),
                     allowInsecure: env.nodeSecretsInsecure === true,
+                    // Network test devices (VM-3120): their credentials go to the run holding the device only.
+                    ...(networkDevices ? { withheld: () => networkDevices.credentialNames() } : {}),
                     // Vault secrets referenced by the run's MCP servers (`{{secret:NAME}}`, task 136).
                     sources: [
+                      (run: { id: string }): Record<string, string> => networkDevices?.sessionEnv(run.id) ?? {},
                       // Node env vars backed by vault secrets (task VM-135): only secrets scoped to the run's project.
                       (run: { id: string; project_id: string; node_id: string }): Record<string, string> => {
                         const r = db.repos.runs.get(run.id);
@@ -3054,6 +3104,7 @@ export async function buildApp({
         db,
         repos: db.repos,
         now,
+        ...(networkDevices ? { networkDevices } : {}),
         ...(runLog ? { runLog } : {}),
         // Idle controller/chat sessions hold only a small baseline in placement (VM-973).
         ...(transcriptService
@@ -4659,19 +4710,30 @@ export async function buildApp({
             : {}),
           git: gitProvider,
           gitFor: projectGit,
+          ...(integrationService && gitProviders
+            ? {
+                host: async (ref: string, projectId: string) => {
+                  const name = await integrationService.gitHost(ref, projectId);
+                  const git = gitProviders.hostNamed(name);
+                  if (!git)
+                    throw HttpError.badRequest(`the git integration ${name} is not available`, { field: 'host' });
+                  return { name, git };
+                },
+              }
+            : {}),
           identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           log: (msg) => app.log.warn(msg),
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { secrets: secretVault } : {}),
           // Default branch and warnings from the remote (task VM-69): http(s) only, the repo's own credential, or the
           // provider's for remotes given as a provider ref.
-          inspectRemote: async ({ projectId, remote, credential, provider }) => {
+          inspectRemote: async ({ projectId, remote, credential, provider, host }) => {
             if (!/^https?:\/\//i.test(remote)) return null;
             const cred =
               credential && secretVault?.get(credential)
                 ? parseCredential(secretVault.reveal(credential))
                 : provider
-                  ? ((await projectGit.forProject(projectId).gitCredential?.()) ?? null)
+                  ? ((await repoGit(projectGit, { project_id: projectId, host }).gitCredential?.()) ?? null)
                   : null;
             return (remoteInfo ?? gitRemoteInfo)(remote, cred ?? { username: '', password: '' });
           },
@@ -6292,6 +6354,7 @@ export async function buildApp({
           return { jobs: queued };
         });
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
+        if (networkDevices) registerNetworkDeviceRoutes(api, { repos: db.repos }, networkDevices);
         if (nodeHistory) registerNodeHistoryRoute(api, { repos: db.repos }, nodeService, nodeHistory);
         if (gitProxyLimiter)
           registerRoute(api, routes.getGitProxyStats, { repos: db.repos }, () => gitProxyLimiter.stats());

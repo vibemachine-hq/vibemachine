@@ -66,6 +66,8 @@ export function githubAppKey(cfg: Pick<IntegrationConfig, 'auth'>): string | nul
 export interface GitHubInstallation {
   id: string;
   account: string | null;
+  /** The account is a user, not an organisation (VM-3117). */
+  personal: boolean;
   permissions: Record<string, string>;
   /** The events the App subscribes to (VM-1420; empty when GitHub does not say). */
   events?: string[];
@@ -196,13 +198,15 @@ export class GitHubAppTokens implements RunTokenMinter {
       throw new Error(`GitHub answered ${res.status} for the installation${res.message ? `: ${res.message}` : ''}`);
     }
     const body = res.body as
-      { account?: { login?: unknown }; permissions?: Record<string, unknown>; events?: unknown } | undefined;
+      | { account?: { login?: unknown; type?: unknown }; permissions?: Record<string, unknown>; events?: unknown }
+      | undefined;
     const permissions: Record<string, string> = {};
     for (const [k, v] of Object.entries(body?.permissions ?? {})) if (typeof v === 'string') permissions[k] = v;
     const slug = (app.body as { slug?: unknown } | undefined)?.slug;
     return {
       id,
       account: typeof body?.account?.login === 'string' ? body.account.login : null,
+      personal: body?.account?.type === 'User',
       permissions,
       events: Array.isArray(body?.events) ? body.events.filter((e): e is string => typeof e === 'string') : [],
       app: typeof slug === 'string' ? slug : null,

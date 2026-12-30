@@ -1859,6 +1859,19 @@ device's host group as a supplementary group (`GroupAdd`; the node, which sees o
 minutes with a throwaway `stat` container of the run image: no network, no capabilities, 32 MB);
 `no-format` is best effort — the session's `VIBEM_DEVICES` (`label=path:protect` lines) tells the agent not to format
 or partition it. The host runtime gets no devices.
+*Network test devices (task VM-3120, first part: SSH):* devices runs reach over the network are registered by the owner
+beside the node devices: `id, name, host, port, username, credential (vault secret name), notes, allowed_projects[],
+all_projects, online (null = not checked), last_seen_at, lock_run_id, owner_use {since, until, note}`. A task asks for one
+by its name in `requirements.devices`, like a node device's label (a name is one or the other, 409 otherwise); a running
+session takes one with `vibem netdev take`. Always exclusive: the run holds it from its creation until it ends, gives it
+back or sleeps on a usage limit; a lock of an ended run is stale. While it is held, offline, or marked "in use" by the
+owner (until freed or `until` passed) no new run gets it: starts answer 409 (`device_locked`, `device_unavailable`) and
+`GET /scheduler` names the reason of the waiting task; the present holder keeps it. The master opens a TCP connection to
+each device every minute (two misses in a row = offline). The credential is never a project secret in a session, also
+when the vault scopes it to the project: only the holder gets it, as `VIBEM_DEVICE_<NAME>_CREDENTIAL` next to
+`VIBEM_NETWORK_DEVICES` (`name=user@host:port` lines) at its start or through `GET /network-devices/:dev/credential`;
+the vault's redaction covers it. The prompt names the run's devices with the owner's notes; under an allow-list network
+policy their hosts are allowed.
 
 ### 4.9 Account
 Planned (§17.44, M14): accounts become integrations of kind `ai` (same ids), managed under Integrations › AI.
@@ -8980,8 +8993,11 @@ like `notifications.*`: a controller that could re-point a role could route code
   `wrong_kind`), the `registry` role only one with all a registry needs (address, namespace, login; else 400
   `incomplete` naming the setting, VM-2393); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
   providers today.
-- A repo may override `repo_host` with `repo.host` (mixed projects, §17.33; not implemented yet: one provider per
-  project); generic remotes keep `repo.credential`.
+- A repo may live on another host than its project (`repo.host`, VM-3117): the name of any enabled git integration the
+  project may use, chosen when the repo is added (`host`, `remote_name`, `visibility`, default private). The name is
+  used exactly; a taken one is a 409 and changes nothing. A controller's public repo waits for the owner's approval.
+  Git, merges, sync, webhooks and run credentials of the repo use its host; the project's other repos stay where they
+  are. An integration that hosts repos cannot be removed or narrowed away from their project.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).

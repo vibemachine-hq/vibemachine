@@ -68,13 +68,14 @@ import { pipelineIntegrationNames, renameStepIntegration } from '../pipelines/in
 import { renameInConfig } from '../config/rename-refs.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { GitProvider } from '../git/provider.js';
 import { HealthItems } from '../inbox/health.js';
 import { channelRow } from '../push/channel-rows.js';
 import { registryRowProblem } from '../registry/of-row.js';
 import { NOTIFY_SETTING_CHANNELS, type NotifySettingChannel } from './notify-channels-migration.js';
 import { looksSecret } from '../mcp/service.js';
 import { eventSettingProblems } from './git-poll.js';
-import { hostsNewProjects, LEGACY_CREATE_PROVIDERS, type LegacyBridge } from './legacy-bridge.js';
+import { gitHostName, hostsNewProjects, LEGACY_CREATE_PROVIDERS, type LegacyBridge } from './legacy-bridge.js';
 import {
   ExternalSecrets,
   secretInputName,
@@ -90,7 +91,7 @@ const MASK = '***';
 
 export interface IntegrationServiceDeps {
   repos: Pick<Repositories, 'integrations' | 'projects' | 'inbox'> &
-    Partial<Pick<Repositories, 'events' | 'config' | 'pipelines'>>;
+    Partial<Pick<Repositories, 'events' | 'config' | 'pipelines' | 'repos'>>;
   /** Adapters by provider (extension kind `adapter`). */
   registry: ExtensionRegistry;
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
@@ -458,6 +459,9 @@ export class IntegrationService {
   /** Webhooks or polling and the rate-limit budget of an integration (the poller, VM-859). */
   private eventsView: ((row: IntegrationRow) => IntegrationEvents | null) | undefined;
 
+  /** Providers of integrations that host repos without a legacy record, per row version and credential (VM-3117). */
+  private readonly gitHosts = new Map<string, { key: string; git: GitProvider }>();
+
   /** External secret refs through `secrets` integrations (HashiCorp Vault, VM-852). */
   readonly externalSecrets: ExternalSecrets;
 
@@ -588,6 +592,35 @@ export class IntegrationService {
       settings: { ...row.settings },
       enabled: row.enabled,
     };
+  }
+
+  /**
+   * The `repos.host` name of an integration for a project's repo (VM-3117), its credential read. 404 when the project
+   * may not use it, 400 when it is off or hosts no repos.
+   */
+  async gitHost(ref: string, projectId: string): Promise<string> {
+    const row = this.row(ref, { projectId });
+    const name = gitHostName(row);
+    const refuse = (why: string) => HttpError.badRequest(`integration ${row.name} ${why}`, { field: 'host' });
+    if (!name || !row.kinds.includes('git')) throw refuse('is not a git integration that hosts repos');
+    if (!row.enabled) throw refuse('is disabled');
+    await this.prepare(row);
+    return name;
+  }
+
+  /** The provider of a git integration without a legacy record, by its `repos.host` name; undefined = none, or off. */
+  integrationGit(name: string): GitProvider | undefined {
+    const row = this.repo.byName(name);
+    if (!row?.enabled || row.migrated_table || gitHostName(row) !== row.name) return undefined;
+    const facet = this.adapter(row.provider)?.facets?.git;
+    if (!facet) return undefined;
+    const cfg = this.adapterConfig(row);
+    const key = JSON.stringify([row.version, cfg.auth]);
+    const cached = this.gitHosts.get(row.id);
+    if (cached?.key === key) return cached.git;
+    const git = facet(cfg);
+    this.gitHosts.set(row.id, { key, git });
+    return git;
   }
 
   private row(ref: string, viewer?: IntegrationViewer): IntegrationRow {
@@ -1101,6 +1134,8 @@ export class IntegrationService {
         if (config) renameInConfig({ config, projects }, swapRoleNames(row.name, rename));
         // So do the pipeline steps that name it (VM-2953).
         if (pipelines) renameStepIntegration({ pipelines }, row.name, rename);
+        // And the repos it hosts (VM-3117); a mirrored one's follow its git provider.
+        if (gitHostName(row) === row.name) this.deps.repos.repos?.renameHost(row.name, rename);
         // The external refs that name it follow, like the references of a renamed vault secret (VM-2322).
         if (next.kinds.includes('secrets')) this.deps.inline?.renameIntegration(row.name, rename);
       }
@@ -1283,6 +1318,7 @@ export class IntegrationService {
         { reason: 'in_use', users },
       );
     }
+    this.checkHosting(row, () => true);
     if (this.legacy?.handles(row)) {
       const out = this.legacy.delete(row, actor, opts);
       this.publish('integration.deleted', row, actor, `integration ${row.name} removed`);
@@ -1471,11 +1507,25 @@ export class IntegrationService {
   }
 
   /** Narrowing kinds or allowed projects under a role that uses it → 409 with the users (§17.44.5). */
+  /** 409 while the integration hosts repos of projects that would lose it (VM-3117). */
+  private checkHosting(row: IntegrationRow, loses: (projectId: string) => boolean): void {
+    const host = gitHostName(row);
+    const hosted = host ? (this.deps.repos.repos?.onHost(host) ?? []).filter((r) => loses(r.project_id)) : [];
+    if (!hosted.length) return;
+    const names = hosted.map((r) => `${this.deps.repos.projects.get(r.project_id)?.slug ?? r.project_id}/${r.name}`);
+    throw HttpError.conflict(
+      `integration ${row.name} hosts ${names.join(', ')}: remove those repos from their projects first`,
+      { reason: 'in_use', repos: names },
+    );
+  }
+
   private checkNarrowing(
     row: IntegrationRow,
     kinds: IntegrationKind[] | undefined,
     allowed: string[] | undefined,
   ): void {
+    if (kinds && !kinds.includes('git')) this.checkHosting(row, () => true);
+    if (allowed?.length) this.checkHosting(row, (id) => !allowed.includes(id));
     const users: { project: string | null; role: IntegrationRole }[] = [];
     if (kinds) {
       for (const u of this.roleUsers(row)) if (!kinds.includes(INTEGRATION_ROLES[u.role].kind)) users.push(u);

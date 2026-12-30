@@ -26,6 +26,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { flushSync } from 'react-dom';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { useNodesQuery } from '../../ui/nodeDown.js';
+import { useNetworkDevices } from '../NetworkDevicesCard.js';
 import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { taskHref } from '../../ui/TaskRef.js';
 import { plainTerm } from '../../ui/simple.js';
@@ -187,7 +188,8 @@ export function RequirementsFields({
 }) {
   const nodes = useNodesQuery();
   const req = requirementsBody(value);
-  const unmet = unmetRequirements(req, nodes.data ?? [], projectId);
+  const network = useNetworkDevices();
+  const unmet = unmetRequirements(req, nodes.data ?? [], projectId, network.data);
   const set = (patch: Partial<RequirementsForm>) => onChange({ ...value, ...patch });
   const errorOf = (field: FormField) => (invalid?.field === field ? invalid.message : null);
   const text = (field: FormField, name: string) => ({
@@ -213,7 +215,11 @@ export function RequirementsFields({
             placeholder="arch=arm64, os=linux"
           />
         </Row>
-        <Row label="Devices" htmlFor={`${id}-req-devices`} hint="Device labels from the node's page, comma-separated.">
+        <Row
+          label="Devices"
+          htmlFor={`${id}-req-devices`}
+          hint="Labels of a node's devices or names of network test devices, comma-separated."
+        >
           <input
             id={`${id}-req-devices`}
             className={input}

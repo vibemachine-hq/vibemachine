@@ -87,6 +87,7 @@ const repoDetail = (r: Repo) =>
     ['id', r.id],
     ['path', r.path],
     ['remote', r.remote],
+    ['host', r.host ?? ''],
     ['default branch', r.default_branch],
     ['merge to', r.merge_to],
     ['integration', r.integration === 'pull_request' ? 'pull request' : 'direct merge'],
@@ -877,12 +878,27 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['repo', 'add'],
-    summary: 'add a repo (created in the git provider unless --remote is given)',
+    summary: "add a repo (created on the project's git host, or on --host, unless --remote is given)",
     args: [{ name: 'name', required: true }],
     options: {
       project: projectOpt,
       role: { type: 'string', value: '<code|reference>', description: 'role (default code)' },
       remote: { type: 'string', value: '<url>', description: 'existing remote (required for reference repos)' },
+      host: {
+        type: 'string',
+        value: '<integration>',
+        description: "git integration that hosts the repo (default the project's; vibem integration ls --kind git)",
+      },
+      'remote-name': {
+        type: 'string',
+        value: '<name>',
+        description: 'name of the created repo at the host (default <project>-<name>)',
+      },
+      visibility: {
+        type: 'string',
+        value: '<private|public>',
+        description: "visibility of the created repo (default private; a controller's public repo waits for the owner)",
+      },
       path: { type: 'string', value: '<dir>', description: 'path in the workspace (default the name)' },
       'default-branch': { type: 'string', value: '<branch>', description: 'default branch' },
       readonly: { type: 'boolean', description: 'agents may not push' },
@@ -907,6 +923,9 @@ export const adminCommands: Command[] = [
         ...pick(ctx, {
           role: 'string',
           remote: 'string',
+          host: 'string',
+          remote_name: 'string',
+          visibility: 'string',
           path: 'string',
           default_branch: 'string',
           readonly: 'bool',

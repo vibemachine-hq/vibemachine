@@ -113,7 +113,7 @@ export function githubAppEvents(subscribed: readonly string[]): IntegrationAppEv
 /** A personal token's permissions in words: classic scopes from `X-OAuth-Scopes`, or none for a fine-grained token. */
 export function tokenPermissionsNote(scopes: readonly string[] | null): string {
   return scopes === null
-    ? "fine-grained token: GitHub does not list a fine-grained token's permissions; missing ones show as failed calls"
+    ? "fine-grained token: GitHub does not list a fine-grained token's permissions; the integration test asks for the ones VibeMachine uses"
     : `classic token scopes: ${scopes.length ? scopes.join(', ') : 'none'}`;
 }
 

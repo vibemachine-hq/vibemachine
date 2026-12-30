@@ -29,6 +29,7 @@ import { ago, fullTime, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
 import { TestMachinesCard } from './TestMachinesList.js';
 import { JoinTokensCard } from './JoinTokensCard.js';
+import { NetworkDevicesCard } from './NetworkDevicesCard.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { ProvisionDetail, ProvisionsCard } from './provisions/ProvisionPages.js';
 import {
@@ -69,7 +70,7 @@ import { RowMenu } from './automations/AutomationRow.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeStatusDialog } from './settings/DatabaseMaintenanceCard.js';
 import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
-import { deviceForm, type DeviceForm, devicePatch, rebaseDeviceForm } from './deviceForm.js';
+import { deviceForm, type DeviceForm, devicePatch, deviceProjectsText, rebaseDeviceForm } from './deviceForm.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeConsoleCard } from './NodeConsoleCard.js';
@@ -422,6 +423,7 @@ function NodeList() {
           ))}
         </ul>
       </div>
+      <NetworkDevicesCard />
       <ProvisionsCard />
       <JoinTokensCard />
     </div>
@@ -1996,13 +1998,6 @@ export function deviceIdentity(d: Pick<Device, 'match'> & Partial<Pick<Device, '
   if (m.serial) return `${vp}:${m.serial}`;
   const id = vp ? `${vp}${m.path ? ` @${m.path}` : ''}` : (m.path ?? '');
   return id === d.dev_path ? '' : id;
-}
-
-/** Who may use it (task 521): `all projects`, `no project yet`, `1 project`, `3 projects`. */
-export function deviceProjectsText(d: Pick<Device, 'all_projects' | 'allowed_projects'>): string {
-  if (d.all_projects) return 'all projects';
-  const n = d.allowed_projects.length;
-  return n === 0 ? 'no project yet' : `${n} project${n === 1 ? '' : 's'}`;
 }
 
 const PROTECT_HELP: Record<Device['protect'], string> = {
