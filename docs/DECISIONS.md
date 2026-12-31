@@ -7727,3 +7727,6 @@ Run page keeps the answer rows: it shows no cards.
 - One event is one turn, so the work and the reply belong to exactly one card. The cost is more turns when many wait.
 - An item the controller handles is `handled_by` it from the start (before: owner checks only), so only what it hands
   over reaches the owner. A request it leaves open at the end of the turn counts as handed over.
+- Second part (web, digest, prompts): a card stands where the controller got the request, not where it was filed, so it
+  never splits an answer to the owner and handled ones stand together. The owner check and diagnosis notices in the
+  Inbox stay (they push nothing); the digest line sums up, it does not replace them.

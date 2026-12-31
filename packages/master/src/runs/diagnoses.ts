@@ -545,7 +545,7 @@ export function requestMessage(d: Diagnosis, project: Project): string {
     '- a platform-level cause (VibeMachine itself, the node, the runtime) → report it: the cause and the facts for the owner;',
     '- already handled or nothing to do → none.',
     'Repeats of the same cause within a day are grouped into this diagnosis: do not handle them twice.',
-    `Then report it, one line for the owner: \`vibem diagnosis done ${d.id} --outcome retry|reopen|fix|report|none ` +
+    `Then report it in one line: \`vibem diagnosis done ${d.id} --outcome retry|reopen|fix|report|none ` +
       '-m "<cause and what you did>" [--ref <task key>]`.',
   ].join('\n');
 }

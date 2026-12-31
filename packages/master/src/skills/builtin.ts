@@ -87,7 +87,8 @@ machine, a deploy, CI. Two ways reach you:
 - \`df -h /\` and the temperature after heavy work.
 
 ## 5. Report the batch here in the chat
-One block per batch: per item - key, Done / Failed (bug key) / needs the owner (what), the commit tested, one line of
+Only checks the owner asked you to do; one sent to you as a card (**Owner check for you**) ends with its answer and one
+line, no report. One block per batch: per item - key, Done / Failed (bug key) / needs the owner (what), the commit tested, one line of
 evidence; then what you cleaned up and any system change. Short; the details are in the answers.
 
 ## Guard rails

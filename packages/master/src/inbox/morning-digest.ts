@@ -7,7 +7,8 @@
  *   the quiet hours) when they end; neither a digest time nor quiet hours = no digest item. A master that was down at
  *   that minute catches up later the same day. One item per local day (`dedup_key` `digest:<YYYY-MM-DD>`).
  * - What: one global item with a section per project — tasks done, branches merged into their merge branch, merge
- *   conflicts and failures, failed or limited runs, finished milestones — then what waits for the owner (open items by
+ *   conflicts and failures, failed or limited runs, finished milestones, requests from runs the controller handled
+ *   (task VM-3159) — then what waits for the owner (open items by
  *   type, blocked tasks), system changes (account limits and invalid logins, nodes offline and back, new health items)
  *   and the provider spend of the period. Nothing happened = no item (open items alone are not news).
  * - Agent decisions (tasks VM-1621, VM-3122): the last section lists every `vibem assume` of the period by project, cards
@@ -57,7 +58,7 @@ const LIST_MAX = 8;
 const DECISIONS_MAX = 100;
 
 type Repos = Pick<Repositories, 'inbox' | 'tasks' | 'projects' | 'events' | 'usage' | 'config'> &
-  Partial<Pick<Repositories, 'owner'>>;
+  Partial<Pick<Repositories, 'owner' | 'controllerEvents'>>;
 
 export interface MorningDigestDeps {
   repos: Repos;
@@ -78,11 +79,15 @@ export interface DigestLine {
 export interface ProjectFacts {
   slug: string;
   name: string;
+  /** Its page, when it is not the project's: the global controller's requests. */
+  url?: string;
   done: DigestLine[];
   merged: DigestLine[];
   conflicts: DigestLine[];
   failed_runs: DigestLine[];
   milestones: DigestLine[];
+  /** Requests from runs its controller handled (task VM-3159); the chat shows them folded. */
+  handled?: DigestLine[];
   /**
    * Agent decisions of the period (`vibem assume`, task VM-1621): most have no inbox card, this is where they show, in
    * one section for all projects (task VM-3122).
@@ -92,7 +97,12 @@ export interface ProjectFacts {
 
 /** Lines of a project's section (its agent decisions have their own section). */
 const projectLines = (p: ProjectFacts) =>
-  p.done.length + p.merged.length + p.conflicts.length + p.failed_runs.length + p.milestones.length;
+  p.done.length +
+  p.merged.length +
+  p.conflicts.length +
+  p.failed_runs.length +
+  p.milestones.length +
+  (p.handled?.length ?? 0);
 
 /** A cause, or `unknown` for requests filed before causes were stored (task VM-888). */
 export type RequestCauseKey = ControllerRequestCause | 'unknown';
@@ -203,7 +213,8 @@ export function renderMorningDigest(
   sinceLabel: string,
 ): { title: string; context: string; summary: string } | null {
   if (!digestHasNews(f)) return null;
-  const sum = (k: keyof Omit<ProjectFacts, 'slug' | 'name'>) => f.projects.reduce((n, p) => n + (p[k]?.length ?? 0), 0);
+  const sum = (k: keyof Omit<ProjectFacts, 'slug' | 'name' | 'url'>) =>
+    f.projects.reduce((n, p) => n + (p[k]?.length ?? 0), 0);
   const waitingTotal = Object.values(f.waiting).reduce((a, b) => a + b, 0);
   const head = [
     sum('done') ? plural(sum('done'), 'task') + ' done' : null,
@@ -211,6 +222,7 @@ export function renderMorningDigest(
     sum('conflicts') ? plural(sum('conflicts'), 'merge problem') : null,
     sum('failed_runs') ? plural(sum('failed_runs'), 'run') + ' failed' : null,
     sum('milestones') ? plural(sum('milestones'), 'milestone') + ' done' : null,
+    sum('handled') ? plural(sum('handled'), 'run request') + ' handled' : null,
     sum('assumptions') ? plural(sum('assumptions'), 'agent decision') : null,
     f.nodes.length || f.accounts.length ? plural(f.nodes.length + f.accounts.length, 'system change') : null,
     waitingTotal + f.blocked_tasks.length ? `${waitingTotal + f.blocked_tasks.length} waiting for you` : null,
@@ -242,12 +254,13 @@ export function renderMorningDigest(
 
   for (const p of f.projects) {
     if (projectLines(p) === 0) continue;
-    lines.push('', `### [${linkText(p.name)}](/projects/${encodeURIComponent(p.slug)})`);
+    lines.push('', `### [${linkText(p.name)}](${p.url ?? `/projects/${encodeURIComponent(p.slug)}`})`);
     group('Tasks done', p.done);
     group('Merged', p.merged);
     group('Merge conflicts and failures', p.conflicts);
     group('Failed or limited runs', p.failed_runs);
     group('Milestones done', p.milestones);
+    group('Requests from runs handled', p.handled ?? []);
   }
 
   if (f.accounts.length || f.nodes.length || f.health.length) {
@@ -429,6 +442,18 @@ export class MorningDigest {
       if (f) f.milestones.push({ text: e.summary, url: `/projects/${encodeURIComponent(f.slug)}/milestones` });
     }
 
+    for (const e of repos.controllerEvents?.listSettled(since, until, ['done', 'declined']) ?? []) {
+      // The global controller's project is internal: not in the list, its chat is a page of its own.
+      const own = byId.get(e.project_id) ?? repos.projects.get(e.project_id);
+      if (!own) continue;
+      byId.set(own.id, own);
+      const f = of(own.id)!;
+      const url = own.internal ? '/controller' : `/projects/${encodeURIComponent(own.slug)}/controller`;
+      if (own.internal) f.url = url;
+      const outcome = e.note ? `: ${e.note}` : '';
+      (f.handled ??= []).push({ text: `${e.title}${e.state === 'declined' ? ' (declined)' : ''}${outcome}`, url });
+    }
+
     const accounts: DigestLine[] = [];
     for (const e of events(['account.state'])) {
       const d = e.data as {
@@ -458,6 +483,8 @@ export class MorningDigest {
     for (const item of repos.inbox.list({})) {
       // Digests and weekly reports (task VM-1778) are summaries themselves, not news.
       if (item.type === 'digest' || item.type === 'report') continue;
+      // The controller is on it (VM-3159): not the owner's until it is handed back.
+      if (item.handled_by && item.type !== 'health') continue;
       const slug = slugOf(item.project_id);
       const line = { text: `${slug ? `${slug} · ` : ''}${item.title}`, url: `/inbox?item=${item.id}` };
       if (inPeriod(item.created_at)) {

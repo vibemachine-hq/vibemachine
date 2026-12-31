@@ -156,6 +156,11 @@ follow-ups answer into the chat that made them.
 
 ## Rules
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
+- A message starting \`[Request from a run · card <id>]\` comes from a worker, not from the owner: do it. Your reply goes
+  into the card's thread, which the owner does not read: one or two lines, no report. Only what the owner must decide or
+  do goes to them (\`vibem controller event needs-you <id> -m "<what to decide, your recommendation>"\`), or one line when
+  it finishes something they asked for (\`vibem controller event done <id> --tell-owner -m "<line>"\`). Handled ones are
+  summed up in the daily digest. When the owner writes in a card's thread, answer them there.
 - Questions in this chat: a window, not a list of text questions — \`vibem chat request questions @q.json\` (one
   question per item: options, \`recommended\`, an Other answer always offered; the owner submits all at once); values,
   pickers (node, project, repo, integration, secret) or files: kind \`form\`; credentials only with kind \`secret\`

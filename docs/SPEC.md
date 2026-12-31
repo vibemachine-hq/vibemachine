@@ -1228,7 +1228,7 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   of the owner setup, VM-1854), built by code
   from stored state (event log, tasks, inbox, usage; no provider usage, so it works while limits or the controller are
   down): one **global** item with a section per project — tasks done, branches merged into their merge branch, merge
-  conflicts and failures, failed or limited runs (not chats), finished milestones — then what waits for the owner
+  conflicts and failures, failed or limited runs (not chats), finished milestones, requests from runs the controller handled (VM-3159) — then what waits for the owner
   (open questions, decisions, approvals, owner checks, proposals, blocked/limit/node items by type with links; blocked
   tasks), system changes (account limits and invalid logins, nodes offline and back, new health items) and the
   provider spend of the period, as flat markdown with links into the UI; and per project the run → controller requests
@@ -4204,6 +4204,12 @@ event's `data.placement`.
   item is `handled_by` the controller: it pushes nothing and is not in "Needs you". An event without an item that needs
   the owner gets one; its answer goes into the thread. A usage limit or an ended session puts the event back in the
   queue; after three failed turns it is the owner's.
+  In the chat each is a compact card (who asks, title, state, outcome) where the controller got it; its turns leave the
+  conversation and show in the card, folded: the request, the thread with a box for the owner, the controller's work.
+  Neighbouring cards that need nothing are one row ("6 requests handled"). A `needs_you` card stands on its own, open,
+  with what to decide and the answer buttons of its inbox item, and is listed in the header's requests panel; one with
+  `tell_owner` shows its line. The filter "My conversation" (in the ⋯ menu too: "Show only my conversation") hides the
+  others. The morning digest lists the handled ones per project.
 - **Secret widget** (owner 2026-12-06, task VM-995): a session that needs a credential asks with `vibem chat request
   secret '{"name": "WEB1_SSH_KEY", "type": "ssh_private_key", "description": "…", "public_key_hint": "…"}'` (types
   `ssh_private_key`, `token`, `user_password`, `text`; scope `project` (default) or `global`; the global controller

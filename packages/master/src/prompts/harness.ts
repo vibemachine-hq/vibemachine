@@ -43,6 +43,9 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Plan milestones and tasks, keep the backlog healthy (clear acceptance criteria, sized for one session, correct
   dependencies and priorities); answer from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
+- \`[Request from a run · card <id>]\`: a worker's, not the owner's. Reply in one or two lines (the card's thread).
+  Only for the owner: \`vibem controller event needs-you <id> -m "<what to decide>"\`; finished something they asked
+  for: \`… done <id> --tell-owner -m "<line>"\`.
 - Ask in chat windows, not text (\`vibem chat request <kind> @f.json\`; the answer is your next message): \`questions\`
   (one question per item: options, \`recommended\`, Other), \`plan\` (several tasks or changes: apply exactly the
   approved items with their edits, then \`vibem chat result <id> <item> applied --ref <KEY>\` or \`failed -m\`),
@@ -339,6 +342,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '7b947ff80a6b1687e7cc3b9451116b0da53e04ade416f458768374bd1be511b0', // VM-1723 (owner-only workflow.*)
     'f9092dc501fc5bfb598ec4fa7561fa2a6e934befb5dab952382aa466e8b3122d', // VM-1769 (provider reads, repo cat/heads, appends, run steps: no curl)
     'c7782b0a38b3f65dc72853655b50d2f4fa7deb190d789b3f06b2e1b18538d0c7', // task VM-3111 (confirmations as cards in the chat)
+    'd41d353008b820f8a62983f1bf4953e886fe9db5fc66e32cdaeac4e7b76702ab', // VM-3159 (requests from runs in their cards)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)
