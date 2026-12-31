@@ -4155,9 +4155,15 @@ event's `data.placement`.
   (`chat_requests`: kind, spec, state `pending` → `answered` | `cancelled` | `expired`, answer, one-line summary, who
   resolved it, the session the answer went to) and shown inline in the chat at the time it was asked; pending ones stay
   answerable after a reload and on another device (desktop and phone). The owner's answer (`POST
-  /chat-requests/:id/answer`) reaches the session as a message through the normal input path — so it wakes a sleeping
-  session — as a one-line summary (`[chat request <id> answered] <title> → <answer>`) followed by the answer as JSON;
-  it is delivered before the request is marked answered, so an answer the session never got stays answerable. The
+  /chat-requests/:id/answer`) reaches the session as a message of its own, never joined with another one (task VM-3158): a
+  working session that takes live input (Claude) gets it in its turn, a Codex session at the end of its turn, a sleeping
+  one is woken — as a one-line summary (`[chat request <id> answered] <title> → <answer>`) followed by the answer as JSON;
+  the stored request is its queue: `delivery` is `waiting` (the session starts, is at its usage limit, its node is
+  away; tried again every 30 s, less often after failures), `delivered`, then `read` once the session went on after it
+  or fetched the answer itself. It is delivered exactly once over a master restart, a usage limit and a lost session: a
+  repeated send has the same message id, which the CLI runs once; what a session did not read before its limit or its
+  end goes to the next one, marked as sent again. An answer the session refuses at once stays answerable. The session
+  may report what came of any answer (`vibem chat result <id> result applied|failed|skipped -m "<line>"`). The
   message's `run.input` event names the request (`data.chat_request_id`, `chat_request_kind`; VM-1150), and every chat
   view (controller chat, chats, the Run page) shows such a message — answers, dismissals, fired and expired follow-ups;
   older ones by their `[chat request|follow-up <id> …]` prefix — as a compact answer row: who, what happened, when, the
@@ -5645,7 +5651,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   as **pending** (table `controller_pending`, persisted: a master restart keeps it); when the controller's turn fails on
   the limit (a `limit` event), what the turn got and what waited in the session's queue go back into it (marked
   "again"). What a turn got is recorded on every way into the session until the turn ends well (VM-2354, table
-  `controller_turn_inputs`, a master restart keeps it): controller messages, live answers and chat request answers,
+  `controller_turn_inputs`, a master restart keeps it): controller messages, live answers (an answer to a chat request waits in its request, VM-3158),
   `POST /runs/:id/input`, wake-ups, and the message a lost session hands to a fresh one; an edited message replaces the
   text the sender took back. **Another usable account first** (task VM-1418): whenever the controller's account is limited — a new
   message in any session state (asleep, idle or mid-turn), or a turn that fails on the limit — and the runs' account

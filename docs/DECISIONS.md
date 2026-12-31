@@ -7696,3 +7696,15 @@ that into an `input_read` event, so "read" is what the CLI says and not a guess 
 only the id of the echo, because the echo repeats the text and its images. A message the CLI folds into a running turn
 gets no result of its own: after a quiet time without output the node counts it as answered, else the session would
 never sleep. Nodes that do not know the ids ignore them, so the protocol number stays.
+
+### 2026-12-31 — An owner's answer is its own event, delivered exactly once (VM-3158, second part)
+
+Agent decisions: the stored request is the queue of its answer (`delivery` waiting, delivered, read). Answers enter
+neither the queue of a busy session nor `controller_pending`, so nothing can join them with other messages, and a master
+restart finds them again. A send with an unknown outcome is repeated with the same message id: Claude Code 2.1.358
+echoes a message whose `uuid` it has already but does not run it. Only after a known failure (a usage limit before the
+session read it, a session that ended) the id is new, and the message says that it is sent again. An answer read in a
+turn that then hits the limit is not sent again; the session gets a line telling it to go on. A session that refuses an
+answer at once gives the request back to the owner, as before; a dismissal always stands and is told later. A session
+that polls (`--wait`) gets 8 s to fetch the answer itself. Codex takes no input while it works: it gets the answer when
+its turn ends, before the owner's texts.
