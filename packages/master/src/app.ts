@@ -6707,7 +6707,13 @@ export async function buildApp({
           actor,
           attachments = [],
           link,
+          messageId,
         ) => {
+          // The owner's answer (VM-3158): alone, into the working turn too; it waits in its request, not in a queue.
+          if (link && messageId) {
+            const chat = project.internal && global ? global.chatOf(run.chat_id, { orMain: true }) : null;
+            return runs.sendAnswer(run, project, text, actor, attachments, { ...link, message_id: messageId }, chat);
+          }
           // The request the message answers rides on its `run.input` event (VM-1150).
           const opts = link ? { meta: { ...link } } : {};
           // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
@@ -6785,6 +6791,9 @@ export async function buildApp({
         });
         registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
         chatRequestsRef = chatRequests;
+        runs.setAnswers(chatRequests.answers);
+        app.addHook('onReady', async () => chatRequests.startAnswers());
+        app.addHook('onClose', async () => chatRequests.stopAnswers());
         app.decorate('ownerOnlyCards', new OwnerOnlyCards({ repos: db.repos, requests: chatRequests }));
         // Files for the owner (VM-1414): validated like message attachments, stored as the session's artifacts.
         if (artifactService) {

@@ -4,6 +4,7 @@ import { HttpError } from '../errors.js';
 import type { ChatFiles } from '../runs/chat-files.js';
 import type { OwnerCall } from '../runs/chat-owner-actions.js';
 import type { ChatRequests } from '../runs/chat-requests.js';
+import { sessionRunId } from '../auth/tokens.js';
 import { explicitPermission } from '../auth/permissions.js';
 import { actorOf } from './actor.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -51,12 +52,14 @@ export function registerChatRequestRoutes(api: FastifyInstance, deps: RegisterDe
     requests.create(params.id, body, principal?.grant, actorOf(principal)),
   );
   registerRoute(api, routes.getRunChatRequests, deps, ({ params, query, principal }) =>
-    requests.list(params.id, principal?.grant, query.state),
+    requests.list(params.id, principal?.grant, query.state, sessionRunId(principal)),
   );
   registerRoute(api, routes.getRunFollowUps, deps, ({ params, query, principal }) =>
     requests.listFollowUps(params.id, principal?.grant, query.all === true),
   );
-  registerRoute(api, routes.getChatRequest, deps, ({ params, principal }) => requests.get(params.id, principal?.grant));
+  registerRoute(api, routes.getChatRequest, deps, ({ params, principal }) =>
+    requests.get(params.id, principal?.grant, sessionRunId(principal)),
+  );
   registerRoute(api, routes.answerChatRequest, deps, ({ params, body, principal, request }) =>
     requests.answer(params.id, body.answer, actorOf(principal), {
       ownerCall: ownerCallFor(api, request),
