@@ -3300,7 +3300,12 @@ export class RunExecutor {
    * A user message into an interactive session (task 359): written to the CLI's stdin as the next turn; the idle
    * timer waits until it is answered.
    */
-  async input(runId: string, text: string, attachments: readonly NodeAttachment[] = []): Promise<void> {
+  async input(
+    runId: string,
+    text: string,
+    attachments: readonly NodeAttachment[] = [],
+    messageId?: string,
+  ): Promise<void> {
     const entry = this.active.get(runId);
     if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
     if (entry.stopReason) throw new Error('the run is stopping');
@@ -3315,7 +3320,9 @@ export class RunExecutor {
     if (!entry.input.open || entry.interactive.wentIdle) throw new Error('the session went idle; resume it');
     if (entry.interactive.idle) clearTimeout(entry.interactive.idle);
     entry.interactive.idle = undefined;
-    if (!entry.handle.write(message(withFiles.message, withFiles.images))) {
+    if (entry.input.quiet) clearTimeout(entry.input.quiet);
+    entry.input.quiet = undefined;
+    if (!entry.handle.write(message(withFiles.message, withFiles.images, messageId))) {
       throw new Error('the session no longer reads its input');
     }
     entry.input.written++;
@@ -3378,7 +3385,18 @@ export class RunExecutor {
       // Interactive sessions keep stdin open; once every message is answered the idle timer runs.
       if (interactive.idle) clearTimeout(interactive.idle);
       interactive.idle = undefined;
-      if (input.results < input.written) return;
+      if (input.results < input.written) {
+        // A message the CLI folded into the running turn gets no result of its own (VM-3158): with no further output it
+        // counts as answered, else the session would never sleep.
+        input.quiet = setTimeout(() => {
+          input.quiet = undefined;
+          if (!input.open || entry.exited) return;
+          input.written = input.results;
+          this.settleInput(entry);
+        }, this.opts.inputQuietMs ?? 30_000);
+        input.quiet.unref?.();
+        return;
+      }
       interactive.idleSince = now;
       if (interactive.sleep && input.jobs.size === 0) {
         this.letGo(entry);
@@ -4306,6 +4324,8 @@ export class RunExecutor {
           effort: run.effort,
           cwd: ws.dir,
           root: run.as_root,
+          ...(run.prompt_id ? { promptId: run.prompt_id } : {}),
+          ...(run.interactive ? { reportInput: true } : {}),
           ...(run.resume_session ? { resumeSessionId: run.resume_session } : {}),
           ...(withMcp?.format === 'json' ? { mcpConfigPath: RUN_MCP_CONFIG_PATH } : {}),
           ...(withMcp?.allowed_tools.length ? { allowedTools: withMcp.allowed_tools } : {}),
@@ -4666,6 +4686,7 @@ export class RunExecutor {
           ...commandSpec,
           prompt: '',
           images: undefined,
+          promptId: undefined,
           resumeSessionId: sessionId,
         });
         // The ended process's relay dir still says that its input is over: the new one gets a fresh dir (VM-2251).
@@ -4694,7 +4715,13 @@ export class RunExecutor {
           }
           // The turn's exact usage replaces its live figures (VM-1984): the rollout up to here counts no more.
           if (rollout && events.some((e) => e.kind === 'usage')) await rollout.tail.settle();
-          await channel.runEvent(run.id, line, events);
+          // A message the session took is echoed whole, images included (VM-3158): the transcript keeps only its id.
+          const read = events.length === 1 && events[0]!.kind === 'input_read' ? events[0]! : undefined;
+          await channel.runEvent(
+            run.id,
+            read ? JSON.stringify({ type: 'vibem.input_read', id: read.id }) : line,
+            events,
+          );
           for (const ev of events) if (ev.kind === 'session') threadId = ev.sessionId;
           if (rollout && /^\s*\{"type":"turn\.started"/.test(line)) rollout.tail.turnStarted();
           followRollout();

@@ -1,5 +1,5 @@
 /** Chat requests of controller and chat sessions (task VM-994). */
-import type { ChatRequest, ChatRequestKind, ChatRequestState } from '@vibem/shared';
+import type { ChatAnswerDelivery, ChatRequest, ChatRequestKind, ChatRequestState } from '@vibem/shared';
 import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { chatRequests } from '../schema.js';
 import type { RepoContext } from './context.js';
@@ -20,6 +20,7 @@ const row = (r: typeof chatRequests.$inferSelect): ChatRequest => ({
   ...r,
   kind: r.kind as ChatRequestKind,
   state: r.state as ChatRequestState,
+  delivery: r.delivery as ChatAnswerDelivery | null,
   answer: r.answer ?? null,
 });
 

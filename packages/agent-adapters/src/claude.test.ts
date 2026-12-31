@@ -107,6 +107,19 @@ describe('ClaudeCodeAdapter.command', () => {
     expect(JSON.parse(adapter.userMessage('plain', [])).message.content).toBe('plain');
   });
 
+  it('messages carry their id and are reported once the session took them (VM-3158)', () => {
+    const id = '0190a5b2-7c00-7000-8000-000000000001';
+    const spec = { runId: 'R', prompt: 'p', model: 'haiku', effort: 'low', cwd: '/' };
+    const cmd = adapter.command({ ...spec, promptId: id, reportInput: true });
+    expect(cmd.argv).toContain('--replay-user-messages');
+    expect(JSON.parse(cmd.stdin!)).toMatchObject({ type: 'user', uuid: id });
+    expect(adapter.command(spec).argv).not.toContain('--replay-user-messages');
+    const sent = JSON.parse(adapter.userMessage('hi', [], id)) as object;
+    expect(sent).toMatchObject({ uuid: id });
+    expect(adapter.parse(JSON.stringify({ ...sent, isReplay: true }))).toEqual([{ kind: 'input_read', id }]);
+    expect(adapter.parse(JSON.stringify(sent))).toEqual([]);
+  });
+
   it('resumes by session id; without an MCP config no servers are loaded; unknown effort is refused', () => {
     const cmd = adapter.command({
       runId: 'R',

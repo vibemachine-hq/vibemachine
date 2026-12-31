@@ -7687,3 +7687,12 @@ Agent decisions: the file is named in `record_build.file` instead of by an uploa
 get no token and no way to write to the master. The node uploads it after the command succeeded, over the existing
 artifact endpoint and with the script's id, and the master takes one file per script. An upload that fails does not fail
 the step, like any record that fails. The path takes `*` but no placeholders: the node does not know the step's outputs.
+
+### 2026-12-31 — A message to a session has an id and is reported read (VM-3158, first part)
+
+Agent decisions: `run.input` and `run.start` may carry a UUID for their message. Claude Code gets it as the message's
+`uuid` and, with `--replay-user-messages` in interactive sessions, echoes a message when it takes it; the adapter turns
+that into an `input_read` event, so "read" is what the CLI says and not a guess from later output. The transcript keeps
+only the id of the echo, because the echo repeats the text and its images. A message the CLI folds into a running turn
+gets no result of its own: after a quiet time without output the node counts it as answered, else the session would
+never sleep. Nodes that do not know the ids ignore them, so the protocol number stays.

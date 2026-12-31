@@ -2834,6 +2834,30 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     expect((await stat(configDir)).isDirectory()).toBe(true);
   });
 
+  it('a message folded into the running turn has no result of its own: it is reported read and the session sleeps (VM-3158)', async () => {
+    const ex = make([]);
+    const id = '0190a5b2-7c00-7000-8000-000000000001';
+    runtime.script({
+      hang: true,
+      output: [result('hello')],
+      echo: (line) => {
+        const m = JSON.parse(line) as { uuid?: string };
+        // The first message starts the turn; the second is taken in it and both get one result.
+        return m.uuid ? [JSON.stringify({ ...m, isReplay: true }), result('both')] : [];
+      },
+    });
+    await ex.start(claude({ interactive: { idle_minutes: 5 } }));
+    await until(() => results() === 1);
+    expect(runtime.started[0]!.argv).toContain('--replay-user-messages');
+    await ex.input(RUN, 'a question');
+    await ex.input(RUN, 'the answer', [], id);
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'idle' });
+    const read = events.filter((e) => e.events.some((ev) => ev.kind === 'input_read'));
+    // The transcript keeps the id, not the echoed message.
+    expect(read.map((e) => JSON.parse(e.line) as object)).toEqual([{ type: 'vibem.input_read', id }]);
+  });
+
   it('sleep (task VM-957): goes idle at once between turns, the session dir stays', async () => {
     const released: string[] = [];
     const ex = make(released);

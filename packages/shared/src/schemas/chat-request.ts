@@ -118,6 +118,13 @@ export type ChatRequestKind = (typeof CHAT_REQUEST_KINDS)[number];
 export const CHAT_REQUEST_STATES = ['pending', 'answered', 'cancelled', 'expired'] as const;
 export type ChatRequestState = (typeof CHAT_REQUEST_STATES)[number];
 
+/**
+ * How far an owner's answer got (task VM-3158): `waiting` for the session (stored, sent as soon as it takes it),
+ * `delivered` into it, `read` by it.
+ */
+export const CHAT_ANSWER_DELIVERIES = ['waiting', 'delivered', 'read'] as const;
+export type ChatAnswerDelivery = (typeof CHAT_ANSWER_DELIVERIES)[number];
+
 /** How long a request waits for the owner by default, and at most (seconds). */
 export const CHAT_REQUEST_EXPIRY_S = 7 * 24 * 3600;
 export const CHAT_REQUEST_EXPIRY_MAX_S = 30 * 24 * 3600;
@@ -399,6 +406,11 @@ export const ChatRequest = named(
     created_at: Timestamp,
     resolved_at: Timestamp.nullable(),
     expires_at: Timestamp,
+    /** Where the owner's answer (or dismissal) is on its way to the session (task VM-3158); null = nothing to deliver. */
+    delivery: z.enum(CHAT_ANSWER_DELIVERIES).nullable().optional(),
+    delivered_at: Timestamp.nullable().optional(),
+    /** When the session read it: it went on after the message, or fetched the answer itself. */
+    read_at: Timestamp.nullable().optional(),
   }),
 );
 export type ChatRequest = z.infer<typeof ChatRequest>;

@@ -150,6 +150,8 @@ export async function runClaude(argv) {
       if (prompt === null) continue;
       any = true;
       logInvocation({ provider: 'claude', session: session.id, prompt });
+      if (opts['--replay-user-messages'])
+        await out.emit({ ...JSON.parse(line), session_id: session.id, isReplay: true });
       const code = await out.turn(prompt);
       if (code !== 0) return code;
     }

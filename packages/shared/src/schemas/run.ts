@@ -803,6 +803,8 @@ export const RunInputRecord = named(
      * for a message that went in alone.
      */
     group: z.string().optional(),
+    /** The chat request it answers (task VM-3158): the chat shows it on that widget, not as a message. */
+    chat_request_id: z.string().optional(),
   }),
 );
 export type RunInputRecord = z.infer<typeof RunInputRecord>;
@@ -834,6 +836,8 @@ export const ControllerPendingMessage = named(
     created_at: Timestamp,
     /** The global controller chat it goes to (VM-2120); null/absent = the main chat. */
     chat_id: z.string().nullable().optional(),
+    /** The chat request it answers (task VM-3158); it goes in as an input of its own. */
+    chat_request_id: z.string().nullable().optional(),
   }),
 );
 export type ControllerPendingMessage = z.infer<typeof ControllerPendingMessage>;

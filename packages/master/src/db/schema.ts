@@ -1188,6 +1188,8 @@ export const controllerPending = sqliteTable(
     chat_id: text('chat_id'),
     /** The channel it came through (`telegram`), as in its `run.input` event (VM-2339); null = VibeMachine itself. */
     via: text('via'),
+    /** The chat request the message answers (VM-3158): it goes in alone, never joined with the others. */
+    chat_request_id: text('chat_request_id'),
   },
   (t) => [index('controller_pending_project_idx').on(t.project_id)],
 );
@@ -1210,6 +1212,8 @@ export const controllerTurnInputs = sqliteTable(
     inbox_item_id: text('inbox_item_id'),
     via: text('via'),
     created_at: text('created_at').notNull(),
+    /** The chat request it answers (VM-3158). */
+    chat_request_id: text('chat_request_id'),
   },
   (t) => [index('controller_turn_inputs_run_idx').on(t.run_id)],
 );
@@ -1258,6 +1262,10 @@ export const chatRequests = sqliteTable(
     created_at: text('created_at').notNull(),
     resolved_at: text('resolved_at'),
     expires_at: text('expires_at').notNull(),
+    /** Where the owner's answer is on its way to the session (VM-3158): `waiting` | `delivered` | `read`; null = none. */
+    delivery: text('delivery'),
+    delivered_at: text('delivered_at'),
+    read_at: text('read_at'),
   },
   (t) => [index('chat_requests_run_idx').on(t.run_id), index('chat_requests_state_idx').on(t.state)],
 );
