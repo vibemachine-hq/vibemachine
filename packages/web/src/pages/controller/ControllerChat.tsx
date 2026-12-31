@@ -21,7 +21,7 @@ import {
   type Run,
   type RunInputRecord,
 } from '@vibem/shared';
-import { FoldVertical, ListChevronsUpDown, Loader2, Moon, Pencil, RotateCcw, Square } from 'lucide-react';
+import { FoldVertical, ListChevronsUpDown, Loader2, Moon, Pencil, RotateCcw, Square, Workflow } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
@@ -54,6 +54,7 @@ import {
   useElapsed,
   useRunTranscript,
   type ExpandAllControl,
+  type OnlyMineControl,
 } from '../../transcript/Transcript.js';
 import { ErrorLine, Note, Pill, RunStatusPill, QueryLoadError } from '../../ui/kit.js';
 import { refusalText } from '../../ui/runRefusal.js';
@@ -79,6 +80,8 @@ import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemL
 import { ActivityButton, useRunActivity } from '../../ui/activity.js';
 import { placeAnswers, requestCardAt, requestsShownIn } from '../../transcript/answers.js';
 import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
+import { useWorkerEvents } from '../../transcript/WorkerEventCard.js';
+import { placeWorkerEvents, quietCards } from '../../transcript/workerEvents.js';
 import { confirmationBlocks, useRunConfirmations } from '../../transcript/ConfirmationCard.js';
 import { RequestsButton } from '../../transcript/RequestsButton.js';
 import { REVEAL_ROW } from '../../transcript/VirtualList.js';
@@ -520,6 +523,7 @@ export function ControllerChat({
   const plain = usePlain();
   const [stats, setStats] = useState<TranscriptStats | null>(null);
   const [expandAll, setExpandAll] = useState<ExpandAllControl | null>(null);
+  const [onlyMine, setOnlyMine] = useState<OnlyMineControl | null>(null);
   const doCompact = useMutation({
     mutationFn: (instructions: string) => compact!(instructions || undefined),
     onSuccess: (r) => {
@@ -845,6 +849,18 @@ export function ControllerChat({
                         },
                       ]
                     : []),
+                  ...(onlyMine
+                    ? [
+                        {
+                          label: onlyMine.on ? 'Show requests from runs' : 'Show only my conversation',
+                          icon: <Workflow size={14} />,
+                          hint: onlyMine.on
+                            ? 'Shows all their cards again'
+                            : 'Hides the cards of runs that need nothing from you',
+                          onSelect: () => onlyMine.set(!onlyMine.on),
+                        },
+                      ]
+                    : []),
                   ...chatActions,
                   ...(canEnd
                     ? [
@@ -989,6 +1005,7 @@ export function ControllerChat({
                   plain={simple}
                   onStats={setStats}
                   onExpandAll={setExpandAll}
+                  onOnlyMine={setOnlyMine}
                 />
               ) : refreshedFrom && history ? null : (
                 // Short inline code (a CLI line) never breaks inside a flag (VM-708); a `data-wrap` code (a long slug)
@@ -1330,12 +1347,14 @@ function ChatTranscript({
   plain = false,
   onStats,
   onExpandAll,
+  onOnlyMine,
 }: {
   run: Run;
   /** Simple mode (VM-2203): the conversation without session detail ({@link TranscriptView} `plain`). */
   plain?: boolean;
   onStats?: (stats: TranscriptStats) => void;
   onExpandAll?: (control: ExpandAllControl | null) => void;
+  onOnlyMine?: (control: OnlyMineControl | null) => void;
   onCount?: (n: number) => void;
   onCompaction?: (c: Compaction) => void;
   /** The session's own slash commands (task VM-80). */
@@ -1366,7 +1385,9 @@ function ChatTranscript({
       (await api.ops.listActivity({ query: { run: run.id, type: 'run.turn_stopped', limit: 50 } }))
         .items as ActivityEvent[],
   });
-  const blocks = useMemo(() => {
+  // Requests from runs (VM-3159) go to the controller's main chat only.
+  const events = useWorkerEvents(run.id, run.mode === 'controller' && !run.chat_id);
+  const flat = useMemo(() => {
     const wake = (fetched.data ?? [])
       .map(reposFetchedOf)
       .filter((w): w is ReposFetched => w !== null && w.repos.length > 0)
@@ -1397,11 +1418,17 @@ function ChatTranscript({
     ended,
     run.id,
   ]);
-  useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
+  // Their turns show on their cards, not in the conversation.
+  const blocks = useMemo(() => placeWorkerEvents(flat, events.data ?? []), [flat, events.data]);
+  // Until the cards are read, their turns would flash as messages.
+  const cardsLoading = events.isLoading && flat.some((b) => b.type === 'owner' && b.eventId);
+  // A card that needs nothing of the owner is no new message.
+  const count = useMemo(() => blocks.filter((b) => !quietCards(b)).length, [blocks]);
+  useEffect(() => onCount?.(count), [count, onCount]);
   // Compactions for the status bar's meter and live state (task VM-77).
-  const compaction = useMemo(() => compactionsOf(blocks), [blocks]);
+  const compaction = useMemo(() => compactionsOf(flat), [flat]);
   useEffect(() => onCompaction?.(compaction), [compaction, onCompaction]);
-  const commands = useMemo(() => sessionCommandsOf(blocks), [blocks]);
+  const commands = useMemo(() => sessionCommandsOf(flat), [flat]);
   useEffect(() => onCommands?.(commands), [commands, onCommands]);
   return (
     <div className="px-2 py-2 max-md:pt-1">
@@ -1411,15 +1438,16 @@ function ChatTranscript({
         </p>
       ) : (
         <TranscriptView
-          blocks={blocks}
+          blocks={cardsLoading ? [] : blocks}
           live={live}
-          loading={snap.loading}
+          loading={snap.loading || cardsLoading}
           error={snap.error ? errorMessage(snap.error) : null}
           onRetry={() => void snap.retry()}
           {...(toolbarIn !== undefined ? { toolbarIn } : {})}
           plain={plain}
           {...(onStats ? { onStats } : {})}
           {...(onExpandAll ? { onExpandAll } : {})}
+          {...(onOnlyMine ? { onOnlyMine } : {})}
         />
       )}
     </div>

@@ -12,8 +12,9 @@ import {
   type ChatRequestFollowUpSpec,
   type ChatRequestKind,
   type ConfirmationCard,
+  type ControllerEvent,
 } from '@vibem/shared';
-import { AlarmClock, ListChecks, ShieldAlert, X } from 'lucide-react';
+import { AlarmClock, ListChecks, ShieldAlert, Workflow, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { errorMessage } from '../lib/api.js';
 import { useNow } from '../lib/pageClock.js';
@@ -30,6 +31,7 @@ import {
   useRunConfirmations,
 } from './ConfirmationCard.js';
 import { followUpWhenLabel } from './FollowUpRequestCard.js';
+import { useWorkerEvents } from './WorkerEventCard.js';
 import { revealRow } from './VirtualList.js';
 import { useBackCloses } from '../ui/backClose.js';
 
@@ -48,6 +50,8 @@ export interface RequestsPanel {
   recent: ChatRequest[];
   /** Calls of the session that wait for the owner's confirmation (VM-3111), oldest first. */
   confirmations: ConfirmationCard[];
+  /** Requests from runs the controller left to the owner (VM-3159), oldest first. */
+  fromRuns: ControllerEvent[];
   /** The orange badge: what waits for the owner. Armed follow-ups need nothing from them (VM-2762). */
   count: number;
 }
@@ -57,8 +61,10 @@ export function requestsPanel(
   items: readonly ChatRequest[],
   now = Date.now(),
   cards: readonly ConfirmationCard[] = [],
+  events: readonly ControllerEvent[] = [],
 ): RequestsPanel {
   const confirmations = cards.filter((c) => cardWaits(c, now));
+  const fromRuns = events.filter((e) => e.state === 'needs_you');
   const pending = items.filter((r) => r.state === 'pending');
   const fireAt = (r: ChatRequest) => {
     const when = (r.spec as ChatRequestFollowUpSpec).when;
@@ -73,7 +79,14 @@ export function requestsPanel(
     .filter((r) => r.kind === 'follow_up' && r.state !== 'pending')
     .filter((r) => Date.parse(r.resolved_at ?? r.created_at) >= since)
     .sort((a, b) => (b.resolved_at ?? b.created_at).localeCompare(a.resolved_at ?? a.created_at));
-  return { followUps, open, recent, confirmations, count: open.length + confirmations.length };
+  return {
+    followUps,
+    open,
+    recent,
+    confirmations,
+    fromRuns,
+    count: open.length + confirmations.length + fromRuns.length,
+  };
 }
 
 /** When a follow-up ends unfired: `until 19:00` today, `until 30 Dec` on another day, never the year: it ends within days (VM-2816). */
@@ -139,6 +152,8 @@ export function requestsLabel(armed: number, waiting: number): string {
 export function RequestsButton({ runId }: { runId: string }) {
   const requests = useChatRequests(runId);
   const cards = useRunConfirmations(runId);
+  // The chat's own query: a chat that gets no requests from runs leaves it off.
+  const events = useWorkerEvents(runId, false);
   const now = useNow(30_000);
   const [open, setOpen] = useState(false);
   useBackCloses(open, () => setOpen(false));
@@ -179,7 +194,7 @@ export function RequestsButton({ runId }: { runId: string }) {
   }, [open]);
   const own = (cards.data ?? []).filter((c) => c.run_id === runId);
   const rowOf = (id: string) => confirmationCards(own).find((calls) => calls.some((c) => c.id === id))?.[0].id;
-  const panel = requestsPanel(requests.data ?? [], now, own);
+  const panel = requestsPanel(requests.data ?? [], now, own, events.data);
   // Nothing armed, open or recent: no button (the bar stays as it was).
   if (panel.count === 0 && panel.followUps.length === 0 && panel.recent.length === 0) return null;
   // Nothing for the owner, only armed follow-ups: their number in grey, under their own icon.
@@ -256,6 +271,26 @@ export function RequestsPanelBody({
           </h3>
           {panel.confirmations.map((c) => (
             <ConfirmationRow key={c.id} card={c} now={now} onJump={() => void onJump(c.id)} />
+          ))}
+        </section>
+      ) : null}
+      {panel.fromRuns.length ? (
+        <section aria-label="Requests from runs" className="flex min-w-0 flex-col gap-0.5">
+          <h3 className="text-[11px] tracking-wide text-tx3 uppercase">
+            {`Requests from runs that need you (${panel.fromRuns.length})`}
+          </h3>
+          {panel.fromRuns.map((e) => (
+            <button
+              key={e.id}
+              type="button"
+              data-testid="chat-requests-from-run"
+              onClick={() => void onJump(e.id)}
+              title={`${e.title}\nShow its card in the chat`}
+              className={ROW}
+            >
+              <Workflow size={13} className="shrink-0 text-ac" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate text-tx">{e.title}</span>
+            </button>
           ))}
         </section>
       ) : null}

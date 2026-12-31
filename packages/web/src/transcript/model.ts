@@ -4,7 +4,14 @@
  * images, so the optional raw provider lines (`format=raw`) are reduced to `RawFacts` — tool call ids per seq,
  * tool results by id (text, error flag, images), Codex todo lists — and joined in by seq. Pure functions only.
  */
-import type { AgentUsage, ChatRequest, ChatRequestKind, ChatRequestMessageVerb, ConfirmationCard } from '@vibem/shared';
+import type {
+  AgentUsage,
+  ChatRequest,
+  ChatRequestKind,
+  ChatRequestMessageVerb,
+  ConfirmationCard,
+  ControllerEvent,
+} from '@vibem/shared';
 import { diffsOfTool, type DiffFile } from './diff.js';
 
 /** One stored transcript entry in the normalised format. */
@@ -159,6 +166,8 @@ export type Block =
       supersededBy?: string;
       /** The opening message of a session that continues a lost one (task VM-1771): the lost session's run id. */
       resumedFrom?: string;
+      /** The message brought the controller this request from a run (VM-3159), whose card stands for it. */
+      eventId?: string;
     }
   /** The owner stopped the reply in progress (task VM-1415): what was written stays above it. */
   | { type: 'stopped'; key: string; seq: number; at: string; by: string }
@@ -222,7 +231,15 @@ export type Block =
       seq: number;
       at: string;
       calls: [ConfirmationCard, ...ConfirmationCard[]];
-    };
+    }
+  /** Requests from runs (task VM-3159): one card, or neighbouring ones that need nothing of the owner as one row. */
+  | { type: 'worker_events'; key: string; seq: number; at: string; cards: [WorkerCard, ...WorkerCard[]] };
+
+/** A request from a run with the controller's turns on it, which show in its card only. */
+export interface WorkerCard {
+  event: ControllerEvent;
+  steps: Block[];
+}
 
 /**
  * A chat request's answer as the session got it (VM-1150): the request (by the input's data, else the message's
@@ -798,7 +815,7 @@ export interface TranscriptStats {
 /** Counters for the transcript header. */
 export function statsOf(blocks: readonly Block[]): TranscriptStats {
   const s: TranscriptStats = { messages: 0, tools: 0, errors: 0, input: 0, output: 0, cache: 0, cost: null };
-  for (const b of blocks) {
+  for (const b of blocks.flatMap((x) => (x.type === 'worker_events' ? x.cards.flatMap((c) => c.steps) : [x]))) {
     if (b.type === 'message') s.messages++;
     else if (b.type === 'tool') {
       s.tools++;
@@ -1013,7 +1030,9 @@ export function withSuperseded(blocks: readonly Block[]): Block[] {
     const ends = (x: Block) =>
       x.type === 'owner' && (x.inputId === by || (x.action === 'message' && x.by !== 'system' && !x.supersededBy));
     while (j < blocks.length && !ends(blocks[j]!)) j++;
-    const inner = blocks.slice(i, j);
+    // Requests from runs are not part of the answer (VM-3159): they stay beside it.
+    const answer = blocks.slice(i, j);
+    const inner = answer.filter((x) => x.type !== 'worker_events');
     if (inner.length) {
       const first = inner[0]!;
       out.push({
@@ -1025,6 +1044,7 @@ export function withSuperseded(blocks: readonly Block[]): Block[] {
         stopped: inner.some((x) => x.type === 'stopped'),
       });
     }
+    out.push(...answer.filter((x) => x.type === 'worker_events'));
     i = j;
   }
   return out;
