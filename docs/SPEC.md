@@ -4164,15 +4164,22 @@ event's `data.placement`.
   repeated send has the same message id, which the CLI runs once; what a session did not read before its limit or its
   end goes to the next one, marked as sent again. An answer the session refuses at once stays answerable. The session
   may report what came of any answer (`vibem chat result <id> result applied|failed|skipped -m "<line>"`). The
-  message's `run.input` event names the request (`data.chat_request_id`, `chat_request_kind`; VM-1150), and every chat
-  view (controller chat, chats, the Run page) shows such a message — answers, dismissals, fired and expired follow-ups;
+  message's `run.input` event names the request (`data.chat_request_id`, `chat_request_kind`; VM-1150). A chat
+  (controller chat, chats) shows the answer **on the request's card** only (VM-3158): the choice, the owner's note, the
+  reported result (a plan's per item) and `waiting`, `delivered <time>` or `read by the controller <time>`; no message and
+  no JSON. The card stays where it was asked; an answer that started a turn after the conversation went on moves it
+  to the answer, so the work it caused follows under it, and a one-line marker ("Asked: … · answered below") that
+  goes to the card stays in its old place. A request of an earlier session whose answer went into this one has its
+  card here too. Where the card is not shown (the Run page, answers from before deliveries were recorded that never
+  arrived) and for finished progress cards and follow-ups, the view shows such a message — answers, dismissals, fired
+  and expired follow-ups;
   older ones by their `[chat request|follow-up <id> …]` prefix — as a compact answer row: who, what happened, when, the
   title and one line per question, form field or plan item (labelled from the request where the view has it, else by
   id); the text the agent got, JSON included, opens from the row. An answer still queued for a busy session reads the
   same in the Queued block (title, one line per item; the JSON behind "Message for the agent"; no Edit). Text typed in
   the chat's composer when the owner answers a widget (text, questions, form, owner action, plan, diff — never a secret
   or login) goes with the answer as the **owner's note** (`note`; the window says so while text is typed): stored in
-  the answer, shown under it in the window and as the last line of the answer row, delivered on the summary line
+  the answer, shown under it on the card and as the last line of an answer row, delivered on the summary line
   (`· owner's note: …`) and in the JSON; the composer is cleared (task VM-1417). A refreshed controller's request is answered into the project's current controller session, from the moment the refresh is asked for (VM-2363: a session whose node has not confirmed the stop yet is over, so answers, fired follow-ups and messages start the chat's next session, the main chat's when the chat was closed); an ended (refreshed,
   stopped, failed, lost) controller session's pending requests are listed by `GET /runs/:id/chat-requests` of the
   project's other controller sessions, and the controller page shows them in a box above the current session ("N

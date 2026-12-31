@@ -7708,3 +7708,13 @@ turn that then hits the limit is not sent again; the session gets a line telling
 answer at once gives the request back to the owner, as before; a dismissal always stands and is told later. A session
 that polls (`--wait`) gets 8 s to fetch the answer itself. Codex takes no input while it works: it gets the answer when
 its turn ends, before the owner's texts.
+
+### 2026-12-31 — An owner's answer shows on its card (VM-3158, third part)
+
+Agent decisions: the chats drop the answer row (VM-1150) wherever the request's card is in the same chat; the card says
+what was chosen, where the answer is and what came of it. The work an answer causes stays ordinary transcript, not
+nested in the card: a card that contains a turn would hide it from the filters, the windowed list and "Expand all".
+Instead the card moves to the answer when that answer started a turn and the conversation had gone on since the
+question (an owner's message, or more than one reply or turn), with a marker left behind. An answer given into a
+running turn leaves its card in place, because the output after it belongs to both; its result shows on the card. The
+Run page keeps the answer rows: it shows no cards.
