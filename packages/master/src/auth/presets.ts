@@ -86,6 +86,7 @@ const PROJECT_HEADS = new Set([
   'pipeline-runs',
   'runbooks',
   'chat-requests',
+  'controller-events',
   'diagnoses',
   'skills',
 ]);

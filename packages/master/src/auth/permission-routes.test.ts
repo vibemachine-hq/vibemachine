@@ -118,6 +118,11 @@ describe('route capabilities (VM-898)', () => {
       'cancelChatRequest',
       // VM-999: results of the session's own answered plan.
       'reportChatRequestResults',
+      // VM-3159: the requests from runs in the controller's own chat (the scopes and the project decide).
+      'getRunControllerEvents',
+      'getControllerEvent',
+      'updateControllerEvent',
+      'sayControllerEvent',
       // VM-1001: the status of the session's own progress card (its job or run was checked at create time).
       'getChatRequestProgress',
       // VM-1003: the rows of the session's own table or chart (datasets checked at create time).

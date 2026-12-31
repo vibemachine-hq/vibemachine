@@ -135,6 +135,7 @@ import {
   viaMeta,
   viaOf,
 } from './controller-queue.js';
+import { controllerEventOf, eventWaits, type ControllerEvents } from './controller-events.js';
 import { ANSWER_WAKE_RETRY_MS, answerOf, answerWaits, type AnswerDelivery } from './answer-delivery.js';
 import {
   attachmentsSuffix,
@@ -397,6 +398,8 @@ interface HeldInput {
   turn: TurnMessage[];
   /** The chat request it answers (VM-3158): it is alone in its input and never in a queue ({@link AnswerDelivery}). */
   answer?: string;
+  /** The request from a run it carries (VM-3159): alone too, its queue is {@link ControllerEvents}. */
+  event?: string;
 }
 
 /** Why a message was dropped with its session (`run.input.dropped`). */
@@ -416,7 +419,7 @@ interface WakeMessage {
   attachments: AttachmentInput[];
   via?: string | null;
   turn: TurnMessage[];
-  /** The `run.input` data of an owner's answer (VM-3158). */
+  /** The `run.input` data of an owner's answer (VM-3158) or a request from a run (VM-3159): a message that goes alone. */
   answer?: JsonObject;
 }
 
@@ -555,6 +558,10 @@ export class RunService {
   private answers: AnswerDelivery | null = null;
   /** Answers whose wake-up failed on the node before its answer to the resume was handled, by input id. */
   private readonly answersBack = new Set<string>();
+  /** Requests from runs (VM-3159; late binding, like the answers). */
+  private workerEvents: ControllerEvents | null = null;
+  /** Sessions a message is on its way to. */
+  private readonly landing = new Set<string>();
 
   /** When each run last asked for a push on demand (task VM-154; in memory: a master restart forgets it). */
   private readonly lastPush = new Map<string, number>();
@@ -1323,6 +1330,7 @@ export class RunService {
     const prepared = await this.prepareAttachments(run, attached, actor);
     const message = interactive ? messageWithAttachments(interactive.message ?? '', prepared.refs) : '';
     const answer = answerOf(interactive?.meta);
+    const event = controllerEventOf(interactive?.meta);
     if (interactive && message) {
       // Delivered with the start, like later messages (task VM-1415: the owner may edit it while it is the last one).
       const inputId = newId();
@@ -1338,6 +1346,7 @@ export class RunService {
         dropped_at: null,
         drop_reason: null,
         ...(answer ? { chat_request_id: answer.request_id } : {}),
+        ...(event ? { controller_event_id: event } : {}),
       });
       if (!answer) {
         this.turnGot(
@@ -1391,6 +1400,7 @@ export class RunService {
             : {},
         );
         if (answer) this.answers?.took(answer.request_id, run.id, true);
+        if (event) this.workerEvents?.took(event, run.id);
         const ended = ENDED_RUN_STATUSES.has(this.opts.repos.runs.get(run.id)?.status ?? 'queued');
         this.opts.runLog?.record(
           run.id,
@@ -2349,6 +2359,9 @@ export class RunService {
     const dispatcher = this.dispatcher;
     /** The owner's answer to a chat request (VM-3158): alone, into the running turn, or not at all for now. */
     const answer = answerOf(meta);
+    /** A request from a run (VM-3159): alone, as a turn of its own, or not at all for now. */
+    const event = controllerEventOf(meta);
+    const alone = !!answer || !!event;
     // A sleeping session whose node or account is gone (VM-959) continues in a fresh session instead. Asked before the
     // node is needed: removing a node leaves its sessions without one (VM-2330).
     if (dispatcher && run.status === 'idle' && run.session_ref) {
@@ -2364,7 +2377,7 @@ export class RunService {
           );
         }
         const message = { text, actor, attachments: stored ? [] : attachments, via: viaOf(meta), turn };
-        return this.wakeElsewhere(run, blocker, answer ? { ...message, answer: meta! } : message);
+        return this.wakeElsewhere(run, blocker, alone ? { ...message, answer: meta! } : message);
       }
     }
     // A session resuming (`starting` with a provider session) takes messages too: they wait for its turn (VM-172).
@@ -2418,6 +2431,7 @@ export class RunService {
       via: viaOf(meta),
       turn,
       ...(answer ? { answer: answer.request_id } : {}),
+      ...(event ? { event } : {}),
     });
     /** Whether an answer starts a turn: else the session has it in the one that runs. */
     const opener = !this.busy.has(run.id);
@@ -2425,9 +2439,12 @@ export class RunService {
       // Held while a turn runs (VM-172) — for every provider, so the sender can still edit or remove it — and for a
       // session without live input until it is idle (task 450).
       if (resuming || (this.busy.has(run.id) && !answer) || !LIVE_INPUT_PROVIDERS.has(run.provider)) {
+        if (event) throw eventWaits('the session is working');
         queued = true;
       } else {
         try {
+          // On its way: no request from a run may start a turn beside it.
+          this.landing.add(run.id);
           if (answer) await dispatcher.input(run, message, files[0], answer.message_id);
           else await dispatcher.input(run, message, ...files);
           this.busy.add(run.id);
@@ -2442,8 +2459,11 @@ export class RunService {
             });
           }
           if (answer) throw answerWaits('the session is letting go');
+          if (event) throw eventWaits('the session is letting go');
           queued = true;
           refused = true;
+        } finally {
+          this.landing.delete(run.id);
         }
       }
     } else if (run.status === 'idle') {
@@ -2456,13 +2476,13 @@ export class RunService {
     // Messages still held from a resume that failed and this one do not fit one input (a `/compact` among them,
     // VM-2352): it queues behind them, and the queue resumes the session below, one input per turn.
     // An answer goes in alone; they follow at the end of its turn.
-    const waiting = stored || answer ? [] : (this.queuedInput.get(run.id) ?? []).map((m) => m.text);
+    const waiting = stored || alone ? [] : (this.queuedInput.get(run.id) ?? []).map((m) => m.text);
     if (run.status === 'idle' && nextInputCount(run.provider, [...waiting, message]) <= waiting.length) {
       queued = true;
     } else if (run.status === 'idle') {
       this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
       // Messages still held from a resume that failed go in first, in order (VM-1297, VM-172).
-      const held = stored || answer ? [] : this.takeHeld(run.id);
+      const held = stored || alone ? [] : this.takeHeld(run.id);
       const heldFiles = held.flatMap((m) => m.attachments);
       const resumeFiles = [...heldFiles, ...prepared.node];
       // Before the node is asked: its failed wake-up may be reported before the answer is handled here. Queued
@@ -2491,7 +2511,7 @@ export class RunService {
             attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
             via: viaOf(meta) ?? viaOf(viaMeta(held)),
             turn: [...held.flatMap((m) => m.turn), ...turn],
-            ...(answer ? { answer: meta! } : {}),
+            ...(alone ? { answer: meta! } : {}),
           });
         }
         this.resumeLost.delete(run.id);
@@ -2540,8 +2560,10 @@ export class RunService {
         drop_reason: null,
         ...(group ? { group } : {}),
         ...(answer ? { chat_request_id: answer.request_id } : {}),
+        ...(event ? { controller_event_id: event } : {}),
       });
     }
+    if (event && !requeued) this.workerEvents?.took(event, run.id);
     if (answer && !requeued) this.answers?.took(answer.request_id, run.id, opener);
     this.opts.events?.publish({
       type: 'run.input',
@@ -2590,6 +2612,42 @@ export class RunService {
         ),
       ]);
     };
+  }
+
+  /** Late binding (VM-3159): the requests from runs, delivered between the turns of the owner's conversation. */
+  setControllerEvents(events: ControllerEvents): void {
+    this.workerEvents = events;
+  }
+
+  /**
+   * A request from a run into the project controller's main chat (VM-3159): a turn of its own, a fresh session when
+   * there is none. Whatever the owner wrote goes first. Throws `event_waits` when it cannot go now.
+   */
+  async sendEvent(project: Project, text: string, meta: JsonObject): Promise<Run> {
+    const now = this.controllerOf(project, null);
+    const current = now && !refreshPending(now) ? now : null;
+    const limit = current?.account_id
+      ? accountLimit(this.opts.repos.accounts?.get(current.account_id), this.now())
+      : null;
+    if (limit && current && !(await this.moveController(project, current, limit, text)))
+      throw eventWaits(limit.reason, limit);
+    if (current && !limit) {
+      if (current.status !== 'running' && current.status !== 'idle') throw eventWaits('the session is starting');
+      const works = this.busy.has(current.id) || !LIVE_INPUT_PROVIDERS.has(current.provider);
+      if (current.status === 'running' && (works || this.landing.has(current.id)))
+        throw eventWaits('the session is working');
+      if (this.queuedInput.get(current.id)?.length || this.answers?.waitingFor(current))
+        throw eventWaits("the owner's messages go first");
+    }
+    if (this.opts.repos.controllerPending?.list(project.id, null).length) throw eventWaits('held messages go first');
+    try {
+      return await this.controllerSayNow(project, text, 'system', [], meta, null, []);
+    } catch (err) {
+      const limited = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
+      if (limited) throw eventWaits(limited.reason, limited);
+      if (controllerStarting(err)) throw eventWaits('the session is starting');
+      throw err;
+    }
   }
 
   /** Throws when a session cannot take an answer right now, without having sent anything (VM-3158). */
@@ -2681,9 +2739,12 @@ export class RunService {
         void this.answers.sendTo(run);
       }
     }
-    if (!ended || !this.queuedInput.get(runId)?.length) return;
-    const run = this.opts.repos.runs.get(runId) as Run | undefined;
-    if (run?.status === 'running') void this.deliverHeld(run);
+    if (ended && this.queuedInput.get(runId)?.length) {
+      const run = this.opts.repos.runs.get(runId) as Run | undefined;
+      if (run?.status === 'running') void this.deliverHeld(run);
+    }
+    // Last: the owner's messages above go before the next request from a run (VM-3159).
+    this.workerEvents?.onEvents(runId, events);
   }
 
   /** Whether a session has a turn running, as far as the master knows (task VM-172). */
@@ -4029,6 +4090,7 @@ export class RunService {
     // Let go after its turn (task VM-172): no turn runs; held messages resume it.
     this.busy.delete(run.id);
     this.answers?.idled(run.id);
+    this.workerEvents?.idled(run.id);
     // An answer goes in front of the owner's texts (VM-3158); those follow at the end of its turn.
     if (this.answers?.waitingFor(updated)) void this.answersFirst(updated);
     else this.goOnIdle(updated);
@@ -4056,7 +4118,12 @@ export class RunService {
       setTimeout(() => this.answersBack.delete(m.id), 60_000).unref?.();
       this.answers?.missed(m.answer!, { reached: false, retryMs: ANSWER_WAKE_RETRY_MS });
     }
-    list = list.filter((m) => !m.answer);
+    for (const m of list.filter((m) => m.event)) {
+      this.answersBack.add(m.id);
+      setTimeout(() => this.answersBack.delete(m.id), 60_000).unref?.();
+      this.workerEvents?.missed(m.event!);
+    }
+    list = list.filter((m) => !m.answer && !m.event);
     if (!list.length) return;
     const ids = new Set(list.map((m) => m.id));
     this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
@@ -4508,6 +4575,7 @@ export class RunService {
       : [];
     const { ended, oomPlan, released } = this.endRecord(run, status, reason, actor, workingOn);
     this.answers?.over(run.id);
+    this.workerEvents?.over(run.id);
     if (oomPlan?.retry) {
       void this.startOomRetry(ended, oomPlan, workingOn, released).catch((err: unknown) =>
         this.opts.log?.('OOM retry could not be recorded', {
@@ -4701,9 +4769,10 @@ export class RunService {
       .list({ run_id: run.id, types: ['run.input'], since: slept, limit: 50, order: 'asc' })
       .filter((e) => e.type === 'run.input' && typeof (e.data as { text?: unknown }).text === 'string');
     // Answers wait in their requests (VM-3158); only when nothing else was sent one of them opens the fresh session.
-    const inputs = since.filter((e) => !answerOf(e.data as JsonObject));
+    // Requests from runs too, in their own store (VM-3159).
+    const inputs = since.filter((e) => !answerOf(e.data as JsonObject) && !controllerEventOf(e.data as JsonObject));
     const alone = since.at(-1);
-    if (!inputs.length && alone) {
+    if (!inputs.length && alone && !controllerEventOf(alone.data as JsonObject)) {
       const { text, ...meta } = alone.data as JsonObject & { text: string };
       const { chat_request_id, chat_request_kind, message_id } = meta;
       const answer = { chat_request_id, chat_request_kind, message_id } as JsonObject;
@@ -4758,6 +4827,8 @@ export class RunService {
       };
     }
     this.answers?.startMove(run.id);
+    this.workerEvents?.startMove(run.id);
+    const eventGoes = !!controllerEventOf(pending.answer);
     // The old session's context for the fresh one (task VM-1771): read before its refresh summary supersedes the
     // summary the session wrote itself.
     let preamble: string | null = null;
@@ -4842,6 +4913,7 @@ export class RunService {
     void start.then(
       (fresh) => {
         this.answers?.moved(run.id, fresh.id);
+        this.workerEvents?.moved(run.id, eventGoes && !ENDED_RUN_STATUSES.has(fresh.status) ? fresh.id : null);
         if (held.length) this.delivered(run, held);
         publish(`${runLabel(run)}: ${why}; the message went to a new session ${fresh.id}`, {
           continued_in: fresh.id,
@@ -4851,6 +4923,7 @@ export class RunService {
       (err: unknown) => {
         const error = err instanceof Error ? err.message : String(err);
         this.answers?.moved(run.id, null);
+        this.workerEvents?.moved(run.id, null);
         if (held.length) this.dropped(run, held, `a new session could not start: ${error}`, 'system');
         this.opts.runLog?.record(run.id, {
           step: 'end',

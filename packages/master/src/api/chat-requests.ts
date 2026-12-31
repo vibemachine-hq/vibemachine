@@ -1,9 +1,10 @@
-import { API_PREFIX, routes } from '@vibem/shared';
+import { API_PREFIX, routes, type Run } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from '../errors.js';
 import type { ChatFiles } from '../runs/chat-files.js';
 import type { OwnerCall } from '../runs/chat-owner-actions.js';
 import type { ChatRequests } from '../runs/chat-requests.js';
+import type { ControllerEvents } from '../runs/controller-events.js';
 import { sessionRunId } from '../auth/tokens.js';
 import { explicitPermission } from '../auth/permissions.js';
 import { actorOf } from './actor.js';
@@ -86,6 +87,28 @@ export function registerChatRequestRoutes(api: FastifyInstance, deps: RegisterDe
   );
   registerRoute(api, routes.reportChatRequestResults, deps, ({ params, body, principal }) =>
     requests.results(params.id, body.results, principal?.grant, actorOf(principal)),
+  );
+}
+
+/** Requests from runs in a controller's chat (task VM-3159). */
+export function registerControllerEventRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps,
+  events: ControllerEvents,
+): void {
+  registerRoute(api, routes.getRunControllerEvents, deps, ({ params }) => {
+    const run = deps.repos.runs.get(params.id) as Run | undefined;
+    if (!run) throw HttpError.notFound('run not found');
+    return { items: events.listOf(run) };
+  });
+  registerRoute(api, routes.getControllerEvent, deps, ({ params, principal }) =>
+    events.get(params.id, principal?.grant),
+  );
+  registerRoute(api, routes.updateControllerEvent, deps, ({ params, body, principal }) =>
+    events.update(params.id, body, principal?.grant, actorOf(principal)),
+  );
+  registerRoute(api, routes.sayControllerEvent, deps, ({ params, body, principal }) =>
+    events.say(params.id, body, principal?.grant, actorOf(principal)),
   );
 }
 

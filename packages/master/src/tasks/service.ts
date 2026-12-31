@@ -1598,6 +1598,7 @@ export class TaskService {
       ],
       task_ids: [task.id, ...(task.for_task_id ? [task.for_task_id] : [])],
       ...(runId ? { run_id: runId } : {}),
+      ...(approval === 'controller' ? this.handledByController(task.project_id) : {}),
       created_by: who.actor,
     });
     return approval === 'none' ? (this.repos.inbox.update(item.id, { status: 'resolved' }) ?? item) : item;
@@ -1697,8 +1698,14 @@ export class TaskService {
       ],
       task_ids: [parent.id, ...variants.map((v) => v.id), ...(parent.for_task_id ? [parent.for_task_id] : [])],
       ...(who.kind === 'run' ? { run_id: who.runId } : {}),
+      ...(approval === 'controller' ? this.handledByController(parent.project_id) : {}),
       created_by: who.actor,
     });
+  }
+
+  /** The item pushes nothing and is not in "Needs you" until the controller hands it back (VM-3159). */
+  private handledByController(projectId: string) {
+    return { handled_by: projectController(projectId), handled_at: new Date(this.now()).toISOString() };
   }
 
   /**

@@ -37,6 +37,7 @@ import { attachmentUploader } from '../raw.js';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { outlast } from '../outlast.js';
+import { controllerEventCommands } from './controller-events.js';
 import { projectOpt, textArg } from './inbox.js';
 import { clean, detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
@@ -906,6 +907,7 @@ export const runCommands: Command[] = [
           'VibeMachine bug or gap), decision (a real decision), config (configuration), other (default)',
       },
       task: { type: 'string', multiple: true, value: '<KEY>', description: 'a task it is about (repeatable)' },
+      urgent: { type: 'boolean', description: 'blocking or security: taken before the other waiting requests' },
       run: { type: 'string', value: '<id>', description: 'the run (default $VIBEM_RUN_ID)' },
     },
     write: 'unversioned',
@@ -933,6 +935,7 @@ export const runCommands: Command[] = [
           ...(action ? { action: action as (typeof CONTROLLER_REQUEST_ACTIONS)[number] } : {}),
           ...(cause ? { cause: cause as (typeof CONTROLLER_REQUEST_CAUSES)[number] } : {}),
           ...(ctx.strs('task').length ? { task_ids: ctx.strs('task') } : {}),
+          ...(ctx.flag('urgent') ? { urgent: true } : {}),
         },
       });
       ctx.print(r, () => [
@@ -944,6 +947,7 @@ export const runCommands: Command[] = [
       ]);
     },
   },
+  ...controllerEventCommands,
   {
     path: ['controller', 'show'],
     options: { project: projectOpt, global: globalControllerOpt, chat: chatOpt },

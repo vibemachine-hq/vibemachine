@@ -573,6 +573,8 @@ export const ControllerRequestCreate = named(
       .describe('Why: missing_right (run should do it itself), platform (bug/gap), decision, config; default other'),
     /** The tasks it is about (keys or ids of the run's project). */
     task_ids: z.array(TaskRef).max(20).optional(),
+    /** Blocking or security: the controller takes it before its other waiting requests (task VM-3159). */
+    urgent: z.boolean().optional(),
   }),
 );
 export type ControllerRequestCreate = z.input<typeof ControllerRequestCreate>;

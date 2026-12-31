@@ -82,6 +82,13 @@ beforeAll(async () => {
     files: {},
   }).id;
   ids.runbook = r.runbooks.create({ project_id: a.id, name: 'rb', prompt: 'do it', created_by: 'owner' }).id;
+  ids.controllerEvent = r.controllerEvents.create({
+    project_id: a.id,
+    kind: 'run_request',
+    source: 'dev run',
+    title: 'Merge it',
+    text: 'Merge it',
+  }).id;
   ids.chatRequest = r.chatRequests.create({
     project_id: a.id,
     run_id: runA.id,
@@ -191,6 +198,7 @@ const PARAM_BY_HEAD: Record<string, string> = {
   'pipeline-runs': 'pipelineRun',
   runbooks: 'runbook',
   'chat-requests': 'chatRequest',
+  'controller-events': 'controllerEvent',
   nodes: 'node',
   tokens: 'token',
 };
@@ -228,6 +236,7 @@ function namesProject(route: RouteDef): boolean {
       'schedules',
       'runbooks',
       'chat-requests',
+      'controller-events',
     ].includes(head ?? '')
   );
 }

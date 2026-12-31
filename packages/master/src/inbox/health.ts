@@ -59,6 +59,8 @@ export interface HealthRaise {
   oneShot?: boolean;
   /** Fixes the owner can apply with one click (task VM-948); a handler of `inbox.answered` applies them. */
   options?: { key: string; label: string; description?: string }[];
+  /** The controller that decides it first (task VM-3159): the item pushes nothing until it is handed back. */
+  handled_by?: string;
 }
 
 /**
@@ -170,6 +172,7 @@ export class HealthItems {
       ...(input.account_id ? { account_id: input.account_id } : {}),
       dedup_key: input.key,
       ...(input.options?.length ? { options: input.options } : {}),
+      ...(input.handled_by ? { handled_by: input.handled_by, handled_at: new Date(this.now()).toISOString() } : {}),
       created_by: input.by ?? 'system',
       ...(input.oneShot
         ? {

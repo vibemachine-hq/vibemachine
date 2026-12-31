@@ -69,6 +69,7 @@ export * from './config-sync.js';
 export * from './project-template.js';
 export * from './integration.js';
 export * from './chat-request.js';
+export * from './controller-event.js';
 export * from './master-update.js';
 export * from './master-release.js';
 export * from './db-stats.js';

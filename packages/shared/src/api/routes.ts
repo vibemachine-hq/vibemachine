@@ -84,6 +84,12 @@ import {
   FollowUpListItem,
   FollowUpListQuery,
 } from '../schemas/chat-request.js';
+import {
+  ControllerEvent,
+  ControllerEventList,
+  ControllerEventSay,
+  ControllerEventUpdate,
+} from '../schemas/controller-event.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
 import { Confirmation, ConfirmationCard, ConfirmationQuery } from '../schemas/confirmation.js';
 import {
@@ -3396,6 +3402,52 @@ const restRoutes = defineRoutes({
     params: IdParams,
     query: ChatRequestListQuery,
     response: z.object({ items: z.array(ChatRequest) }),
+  },
+  getRunControllerEvents: {
+    method: 'GET',
+    path: '/runs/:id/controller-events',
+    summary:
+      "The requests from runs in a controller session's chat, as cards, oldest first: those this session worked on; " +
+      "the chat's newest session also has the ones that wait and those of earlier sessions that need the owner",
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: ControllerEventList,
+  },
+  getControllerEvent: {
+    method: 'GET',
+    path: '/controller-events/:id',
+    summary: 'Show a request from a run to a controller with its state and thread',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: ControllerEvent,
+  },
+  updateControllerEvent: {
+    method: 'POST',
+    path: '/controller-events/:id/state',
+    summary:
+      'Say what became of a request from a run: in_work (it goes on after this turn), done, declined, or needs_you ' +
+      "(note required: what the owner has to decide or do; it shows in the owner's conversation and pushes). " +
+      "tell_owner shows the note of a done one in the owner's conversation. 409 item_open: done/declined while its " +
+      'inbox item is open (answer the item)',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    body: ControllerEventUpdate,
+    response: ControllerEvent,
+  },
+  sayControllerEvent: {
+    method: 'POST',
+    path: '/controller-events/:id/messages',
+    summary:
+      "Write in the thread of a request from a run. The owner's message goes to the controller, before the waiting " +
+      'requests, and its reply comes back into the thread',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    body: ControllerEventSay,
+    response: ControllerEvent,
   },
   getRunConfirmations: {
     method: 'GET',

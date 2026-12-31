@@ -4193,6 +4193,17 @@ event's `data.placement`.
   request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
   answer arrives as the session's next message. Kinds: `text` (title, optional markdown text, placeholder and up to
   10 quick picks; answer `{text}`), `secret`, `questions`, `form`, `owner_action`, `plan` and `diff` (below).
+- **Requests from runs** (task VM-3159). What a worker or the master sends a project's (or the global) controller — a
+  run's request, an owner check it does, a failure to diagnose, a design to review, a run paused at a guard, a fired
+  controller follow-up — is a stored event (`controller_events`), not a message of the conversation. Each is a turn of
+  its own in the main chat: it goes in only while no turn runs and no message of the owner waits; an owner's message in
+  an event's thread goes first, then urgent events (`vibem controller request --urgent`, guard holds), then the oldest.
+  The turn's last text is stored in the event's thread. States: `new`, `in_work`, `done`, `declined`, `needs_you`. The
+  answer to its inbox item or the diagnosis outcome settles it; a request, design or guard item still open when the
+  turn ends is the owner's (`needs_you`), an owner check stays with the controller until its deadline. Until then the
+  item is `handled_by` the controller: it pushes nothing and is not in "Needs you". An event without an item that needs
+  the owner gets one; its answer goes into the thread. A usage limit or an ended session puts the event back in the
+  queue; after three failed turns it is the owner's.
 - **Secret widget** (owner 2026-12-06, task VM-995): a session that needs a credential asks with `vibem chat request
   secret '{"name": "WEB1_SSH_KEY", "type": "ssh_private_key", "description": "…", "public_key_hint": "…"}'` (types
   `ssh_private_key`, `token`, `user_password`, `text`; scope `project` (default) or `global`; the global controller

@@ -49,6 +49,7 @@ import { pausePointRepository } from './repositories/pause-points.js';
 import { cycleRepository } from './repositories/cycles.js';
 import { flakyTestRepository } from './repositories/flaky-tests.js';
 import { controllerPendingRepository } from './repositories/controller-pending.js';
+import { controllerEventsRepository } from './repositories/controller-events.js';
 import { controllerTurnInputsRepository } from './repositories/controller-turn-inputs.js';
 import { controllerChatRepository } from './repositories/controller-chats.js';
 import { chatRequestsRepository } from './repositories/chat-requests.js';
@@ -159,6 +160,7 @@ export function createRepositories(base: RepoContext) {
     cycles: cycleRepository(ctx),
     flakyTests: flakyTestRepository(ctx),
     controllerPending: controllerPendingRepository(ctx),
+    controllerEvents: controllerEventsRepository(ctx),
     controllerTurnInputs: controllerTurnInputsRepository(ctx),
     controllerChats: controllerChatRepository(ctx),
     chatRequests: chatRequestsRepository(ctx),

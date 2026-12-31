@@ -540,13 +540,15 @@ export class InboxService {
   }
 
   /**
-   * `stored`: fields only the master sets, never `POST /inbox` (task VM-888: the cause of a run request).
+   * `stored`: fields only the master sets, never `POST /inbox` (task VM-888: the cause of a run request; VM-3159: the
+   * controller that handles it, and a key). `asIs`: the master itself asks, so the text is not checked for questions
+   * answered before.
    */
   create(
     input: InboxCreate,
     grant: Grant | null,
     who: TaskActor,
-    stored: { cause?: ControllerRequestCause } = {},
+    stored: { cause?: ControllerRequestCause; handled_by?: string; dedup_key?: string; asIs?: boolean } = {},
   ): InboxItem {
     const kind = who.kind;
     if (!CREATABLE[kind].includes(input.type)) {
@@ -567,7 +569,7 @@ export class InboxService {
     });
     if (input.type === 'approval' && input.gate !== undefined) this.checkGate(input.gate, projectId);
     // Never ask the owner to answer what is answered already (VM-1074): runs and controllers get the answer instead.
-    if (kind !== 'owner') {
+    if (kind !== 'owner' && !stored.asIs) {
       refuseAnsweredAsk(
         `${input.title}\n${input.context ?? ''}`,
         projectId,
@@ -602,6 +604,8 @@ export class InboxService {
         group_key: input.group ?? null,
         recommended_option: input.recommended ?? null,
         ...(stored.cause ? { cause: stored.cause } : {}),
+        ...(stored.handled_by ? { handled_by: stored.handled_by, handled_at: this.iso() } : {}),
+        ...(stored.dedup_key ? { dedup_key: stored.dedup_key } : {}),
         ...auto,
         created_by: who.actor,
       });
@@ -1878,7 +1882,7 @@ export class InboxService {
   }
 
   /**
-   * Task VM-1761: an owner check the controller was doing goes back to the owner — `handled_by` cleared, the reason in
+   * Task VM-1761: an owner check (or, VM-3159, a run's request) the controller was doing goes back to the owner — `handled_by` cleared, the reason in
    * its thread, announced again (`inbox.created`) so it pushes and shows in "Needs you" like any owner check.
    */
   handBack(item: InboxItem, actor: string, why: string): InboxItem {
@@ -1895,11 +1899,11 @@ export class InboxService {
     });
   }
 
-  /** Task VM-1761: owner checks the controller left unanswered for {@link HAND_BACK_AFTER_MS} go back to the owner. */
+  /** Task VM-1761: owner checks and run requests the controller left unanswered for {@link HAND_BACK_AFTER_MS} go back to the owner. */
   handBackOverdue(): number {
     const limit = this.now() - HAND_BACK_AFTER_MS;
     let count = 0;
-    for (const item of this.repos.inbox.list({ status: 'open', type: 'owner_task' })) {
+    for (const item of this.repos.inbox.list({ status: 'open' })) {
       if (!item.handled_by || !item.handled_at || Date.parse(item.handled_at) > limit) continue;
       this.handBack(item, 'system', `no answer within ${HAND_BACK_AFTER_MS / 3_600_000} h`);
       count++;

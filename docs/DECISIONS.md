@@ -7718,3 +7718,12 @@ Instead the card moves to the answer when that answer started a turn and the con
 question (an owner's message, or more than one reply or turn), with a marker left behind. An answer given into a
 running turn leaves its card in place, because the output after it belongs to both; its result shows on the card. The
 Run page keeps the answer rows: it shows no cards.
+
+### 2026-12-31 — Requests from runs are events with a queue of their own (VM-3159, first part)
+
+- Owner request: runs must not keep writing into the owner's conversation with a controller. Run requests, owner checks,
+  diagnoses, design reviews, guard holds and controller follow-ups are stored as `controller_events`, one turn each,
+  instead of messages in the controller's queue, where they were joined with the owner's.
+- One event is one turn, so the work and the reply belong to exactly one card. The cost is more turns when many wait.
+- An item the controller handles is `handled_by` it from the start (before: owner checks only), so only what it hands
+  over reaches the owner. A request it leaves open at the end of the turn counts as handed over.

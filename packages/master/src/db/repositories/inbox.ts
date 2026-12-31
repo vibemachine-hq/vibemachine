@@ -37,6 +37,9 @@ export interface InboxInput {
   cause?: ControllerRequestCause | null;
   /** Split owner checks (task VM-3124). */
   owner_check?: InboxOwnerCheck | null;
+  /** The controller that handles it (owner checks VM-1761, requests from runs VM-3159) and since when. */
+  handled_by?: string | null;
+  handled_at?: string | null;
   auto_resolve_after?: number | null;
   auto_resolve_at?: string | null;
   /**
@@ -89,6 +92,8 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
           recommended_option: input.recommended_option ?? null,
           cause: input.cause ?? null,
           owner_check: input.owner_check ?? null,
+          handled_by: input.handled_by ?? null,
+          handled_at: input.handled_at ?? null,
           has_owner_value: input.secret !== undefined,
           status: 'open',
           auto_resolve_after: input.auto_resolve_after ?? null,
