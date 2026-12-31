@@ -77,6 +77,7 @@ import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui
 import { useModelCatalog } from '../../ui/modelCatalog.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
 import { ActivityButton, useRunActivity } from '../../ui/activity.js';
+import { placeAnswers, requestCardAt, requestsShownIn } from '../../transcript/answers.js';
 import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
 import { confirmationBlocks, useRunConfirmations } from '../../transcript/ConfirmationCard.js';
 import { RequestsButton } from '../../transcript/RequestsButton.js';
@@ -1373,15 +1374,17 @@ function ChatTranscript({
       .map(wakeBlock);
     // Requests the session sent into the chat (task VM-994) sit where they were asked.
     const owner = [
-      // Answers to its requests read as answer rows labelled from the request (VM-1150).
+      // Answers whose card is not in this chat read as answer rows labelled from the request (VM-1150).
       ...linkAnswers(ownerBlocks(inputs.data ?? [], delivery.data?.items, ended), requests.data ?? []),
       ...wake,
       ...stoppedBlocks(stops.data ?? []),
-      // Follow-ups of an earlier controller session are listed in the header's requests panel only (VM-1363).
-      ...chatRequestBlocks((requests.data ?? []).filter((r) => r.run_id === run.id)),
+      // Follow-ups of an earlier controller session are listed in the header's requests panel only (VM-1363); a request
+      // of one whose answer went into this session has its card here (VM-3158).
+      ...chatRequestBlocks(requestsShownIn(requests.data ?? [], run.id), (r) => requestCardAt(r, run.id)),
       ...confirmationBlocks((confirmations.data ?? []).filter((c) => c.run_id === run.id)),
     ].sort((a, b) => a.at.localeCompare(b.at));
-    return withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), owner), live);
+    // An answer shows on its card, not as a message (VM-3158).
+    return withCompactionState(placeAnswers(mergeByTime(buildBlocks(snap.items, snap.facts), owner), run.id), live);
   }, [
     snap,
     inputs.data,

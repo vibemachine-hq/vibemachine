@@ -7,6 +7,7 @@
 import {
   AlarmClock,
   AlertTriangle,
+  ArrowDown,
   Check,
   ChevronRight,
   Circle,
@@ -16,13 +17,19 @@ import {
   Layers,
   Loader2,
   Lock,
+  MessageSquareMore,
   Paperclip,
   Pencil,
   Square,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { chatRequestAnswerLines, type ChatRequestMessageVerb } from '@vibem/shared';
+import {
+  CHAT_REQUEST_KIND_RULES,
+  chatRequestAnswerLines,
+  type ChatRequest,
+  type ChatRequestMessageVerb,
+} from '@vibem/shared';
 import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../lib/api.js';
 import { notLiveMark, useEventListener, useLiveState, useResync } from '../lib/events.js';
@@ -62,7 +69,7 @@ import {
   type ToolGroup,
   type ViewItem,
 } from './model.js';
-import { VirtualList } from './VirtualList.js';
+import { revealRow, VirtualList } from './VirtualList.js';
 import { useOwnerEdit } from './ownerEdit.js';
 import { rovingTabIndex } from '../ui/ariaKeys.js';
 
@@ -201,6 +208,7 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
       b.type === 'compacting' ||
       b.type === 'wakeup' ||
       b.type === 'chat_request' ||
+      b.type === 'chat_asked' ||
       b.type === 'confirmation' ||
       b.type === 'stopped' ||
       b.type === 'superseded',
@@ -1114,6 +1122,8 @@ function BlockRow({
       return <BackgroundDone block={block} />;
     case 'chat_request':
       return <ChatRequestCard request={block.request} />;
+    case 'chat_asked':
+      return <AskedMarker request={block.request} />;
     case 'confirmation':
       return block.calls.length > 1 ? (
         <div className="max-w-[72ch] min-w-0">
@@ -1238,6 +1248,25 @@ function SupersededAnswer({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Where a request was asked that was answered further down (task VM-3158): a tap goes to its card. */
+function AskedMarker({ request }: { request: ChatRequest }) {
+  const title = CHAT_REQUEST_KIND_RULES[request.kind].title(request.spec);
+  return (
+    <button
+      type="button"
+      data-chat-asked={request.id}
+      onClick={() => revealRow(`chat-request-${request.id}`)}
+      title="Go to the answer"
+      className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-start text-[12px] text-tx3 hover:text-tx2 max-md:min-h-11"
+    >
+      <MessageSquareMore size={13} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 truncate">{`Asked: ${title}`}</span>
+      <span className="shrink-0">· {request.state === 'cancelled' ? 'dismissed' : 'answered'} below</span>
+      <ArrowDown size={12} className="shrink-0" aria-hidden="true" />
+    </button>
   );
 }
 

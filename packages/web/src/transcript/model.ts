@@ -210,6 +210,8 @@ export type Block =
   | { type: 'wakeup'; key: string; seq: number; at: string; delaySeconds: number | null; reason: string }
   /** A request the session sent into its chat (task VM-994): an inline window the owner answers. */
   | { type: 'chat_request'; key: string; seq: number; at: string; request: ChatRequest }
+  /** Where a request was asked whose card stands further down, at its answer (task VM-3158). */
+  | { type: 'chat_asked'; key: string; seq: number; at: string; request: ChatRequest }
   /**
    * A call of the session that needs the owner's confirmation (task VM-3111): the inbox item as a card; several of one
    * kind are one card (VM-3125).

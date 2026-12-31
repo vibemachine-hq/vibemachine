@@ -11,14 +11,13 @@ import {
   type PlanField,
   type PlanFieldValue,
   type PlanItem,
-  type PlanItemResult,
 } from '@vibem/shared';
-import { CircleAlert, CircleCheck, CircleDashed, ListTodo } from 'lucide-react';
+import { ListTodo } from 'lucide-react';
 import { useId, useState } from 'react';
 import { errorMessage } from '../lib/api.js';
 import { AREA, Button, INPUT } from '../pages/controls.js';
 import { Pill } from '../ui/kit.js';
-import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
+import { ChatRequestDone, RequestShell, RESULT_ICON, resultText, useRequestActions } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
 import { useRequestDraft } from './requestDraft.js';
 
@@ -97,12 +96,6 @@ export function PlanRequestCard({ request }: { request: ChatRequest }) {
   return <PendingPlan request={request} spec={spec} />;
 }
 
-const RESULT_ICON = {
-  applied: <CircleCheck size={12} className="shrink-0 text-green" aria-hidden="true" />,
-  failed: <CircleAlert size={12} className="shrink-0 text-red" aria-hidden="true" />,
-  skipped: <CircleDashed size={12} className="shrink-0 text-tx3" aria-hidden="true" />,
-} as const;
-
 /** After the approval: each approved item with its result once the session reported it, then the declined ones. */
 function PlanOutcome({ spec, answer }: { spec: ChatRequestPlanSpec; answer: ChatRequestPlanAnswer }) {
   const results = new Map((answer.results ?? []).map((r) => [r.item, r]));
@@ -117,7 +110,9 @@ function PlanOutcome({ spec, answer }: { spec: ChatRequestPlanSpec; answer: Chat
             <span className="min-w-0 [overflow-wrap:anywhere]">
               <span className="text-tx">{a.title}</span>
               {a.edited.length ? <span className="text-tx3">{` · edited ${a.edited.join(', ')}`}</span> : null}
-              <span className={r?.status === 'failed' ? 'text-red' : 'text-tx3'}>{` — ${resultText(r)}`}</span>
+              <span
+                className={r?.status === 'failed' ? 'text-red' : 'text-tx3'}
+              >{` — ${r ? resultText(r) : 'waiting for the session'}`}</span>
             </span>
           </li>
         );
@@ -129,12 +124,6 @@ function PlanOutcome({ spec, answer }: { spec: ChatRequestPlanSpec; answer: Chat
       ))}
     </ul>
   );
-}
-
-function resultText(r: PlanItemResult | undefined): string {
-  if (!r) return 'waiting for the session';
-  const what = r.status === 'applied' ? (r.ref ? `created ${r.ref}` : 'applied') : r.status;
-  return r.note ? `${what}: ${r.note}` : what;
 }
 
 function PendingPlan({ request, spec }: { request: ChatRequest; spec: ChatRequestPlanSpec }) {
