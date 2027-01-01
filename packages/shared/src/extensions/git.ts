@@ -358,7 +358,7 @@ export interface ReadFileInput {
   repo: string;
   /** Repo-relative path with `/` separators. */
   path: string;
-  /** Default `main`. */
+  /** Default `main`. Hosts that run CI workflows (GitHub) also take a commit sha: the file as of that commit. */
   branch?: string;
 }
 
@@ -742,6 +742,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * depend on them; answers the run as the host shows it right after. Needs the same permission as a start.
    */
   rerunWorkflow?(repo: string, id: string, opts?: { failed?: boolean }): Promise<CiRunInfo | null>;
+  /**
+   * Stops a CI workflow run, also steps that would run after a cancel where the host can (VM-3163). Resolves when the
+   * host took the cancel; an error when it did not, also for a run that is completed. Same permission as a start.
+   */
+  cancelWorkflow?(repo: string, id: string): Promise<void>;
   /**
    * The CI checks of the commit `ref` names (a branch, tag or commit; task VM-1359, the pipeline `git` step's
    * `check_ci`); null when the ref does not exist. `history` (VM-1563): every run of each check, not only the newest

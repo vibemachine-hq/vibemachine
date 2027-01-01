@@ -464,7 +464,7 @@ export class FakeGitProvider implements GitProvider {
       path: `.github/workflows/${input.workflow}`,
       title: input.workflow,
       branch: input.ref,
-      sha: '',
+      sha: this.heads.get(`${repo}:${input.ref}`) ?? '',
       event: 'workflow_dispatch',
       status: 'queued',
       conclusion: null,
@@ -490,6 +490,18 @@ export class FakeGitProvider implements GitProvider {
     this.reruns.push({ repo, id, failed: opts.failed === true });
     Object.assign(run, { status: 'queued', conclusion: null, attempt: run.attempt + 1, failed_jobs: [] });
     return run;
+  }
+
+  /** `cancelWorkflow` calls. */
+  readonly cancelled: { repo: string; id: string }[] = [];
+
+  async cancelWorkflow(repo: string, id: string): Promise<void> {
+    this.guard(`cancelWorkflow:${repo}:${id}`);
+    const run = this.ciRunList.get(repo)?.find((r) => r.id === id);
+    if (!run) throw new GitProviderError('not_found', `CI run ${id} not found in ${repo}`, 404);
+    if (run.status === 'completed') throw new GitProviderError('invalid', `CI run ${id} is completed`, 409);
+    this.cancelled.push({ repo, id });
+    Object.assign(run, { status: 'completed', conclusion: 'cancelled' });
   }
 
   async ensureWebhook(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }> {

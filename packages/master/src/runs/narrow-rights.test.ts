@@ -1,6 +1,6 @@
 // Narrow rights of work runs (task VM-3161): what each of the seven small actions does, what it refuses, its limit per
 // run and its activity event. The services are real; only the repo host is a fake.
-import type { ConfigOverrides, Run, Task } from '@vibem/shared';
+import type { CiRunInfo, ConfigOverrides, InboxItem, Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { PermissionService } from '../auth/permissions.js';
@@ -8,6 +8,7 @@ import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/index.js';
 import { FakeGitProvider } from '../git/index.js';
+import { ControllerRequests } from '../inbox/controller-requests.js';
 import { InboxService } from '../inbox/index.js';
 import { MemoryService } from '../memory/index.js';
 import { TaskService, type TaskActor } from '../tasks/index.js';
@@ -23,7 +24,9 @@ let tasks: TaskService;
 let inbox: InboxService;
 let memory: MemoryService;
 let git: FakeGitProvider;
-/** `branch:path` → content, what the repo host serves. */
+/** Requests to the controller. */
+let reported: { item: InboxItem; text: string }[];
+/** `commit:path` → content, what the repo host serves. */
 let files: Map<string, string>;
 let shop: string;
 let other: string;
@@ -94,14 +97,15 @@ beforeEach(() => {
   memory = new MemoryService({ db, events });
   git = new FakeGitProvider('acme');
   files = new Map([
-    ['develop:.github/workflows/check.yml', 'check'],
-    ['develop:scripts/check.sh', 'echo ok'],
+    ['d1:.github/workflows/check.yml', 'check'],
+    ['d1:scripts/check.sh', 'echo ok'],
   ]);
   git.readFile = async ({ path, branch }) => {
     const content = files.get(`${branch}:${path}`);
     return content === undefined ? null : { content, sha: content };
   };
   git.heads.set('app:develop', 'd1');
+  reported = [];
   rights = new NarrowRights({
     repos: db.repos,
     permissions: new PermissionService(db.repos),
@@ -114,6 +118,14 @@ beforeEach(() => {
       rateCheck: () => undefined,
       audit: () => undefined,
     },
+    requests: new ControllerRequests({
+      inbox,
+      send: async (_project, { inbox_item_id, text }) => {
+        reported.push({ item: db.repos.inbox.get(inbox_item_id)!, text });
+        return {} as never;
+      },
+    }),
+    sleep: async () => undefined,
   });
 });
 afterEach(() => db.close());
@@ -370,8 +382,8 @@ describe('CI workflows', () => {
   const pushed = (c: Caller) => {
     const branch = `vibem/run-${c.run.id}`;
     git.heads.set(`app:${branch}`, 'r1');
-    files.set(`${branch}:.github/workflows/check.yml`, 'check');
-    files.set(`${branch}:scripts/check.sh`, 'echo ok');
+    files.set('r1:.github/workflows/check.yml', 'check');
+    files.set('r1:scripts/check.sh', 'echo ok');
     return branch;
   };
 
@@ -407,12 +419,12 @@ describe('CI workflows', () => {
     allow();
     const c = caller();
     expect(await rejected(start(c))).toBe('not_pushed');
-    const branch = pushed(c);
+    pushed(c);
     for (const path of ['.github/workflows/check.yml', 'scripts/check.sh']) {
-      const was = files.get(`${branch}:${path}`)!;
-      files.set(`${branch}:${path}`, 'publish everything');
+      const was = files.get(`r1:${path}`)!;
+      files.set(`r1:${path}`, 'publish everything');
       expect(await rejected(start(c)), path).toBe('workflow_changed');
-      files.set(`${branch}:${path}`, was);
+      files.set(`r1:${path}`, was);
     }
     expect(git.dispatched).toEqual([]);
   });
@@ -440,6 +452,78 @@ describe('CI workflows', () => {
     const both = await Promise.all([rejected(start(c)), rejected(start(c))]);
     expect(both.sort()).toEqual(['no error', 'run_right_limit']);
     expect(git.dispatched).toHaveLength(1);
+  });
+
+  describe('a push between the check and the start', () => {
+    /** The branch moves right before the host takes the start. */
+    const pushBeforeStart = (c: Caller, change: (run: CiRunInfo) => CiRunInfo | null = (r) => r) => {
+      const branch = pushed(c);
+      const dispatch = git.dispatchWorkflow.bind(git);
+      git.dispatchWorkflow = async (repo, input) => {
+        git.heads.set(`app:${branch}`, 'r2');
+        files.set('r2:.github/workflows/check.yml', 'publish everything');
+        const res = await dispatch(repo, input);
+        return { ...res, run: change(res.run!) };
+      };
+    };
+    const refusal = (c: Caller) =>
+      start(c).then(
+        () => 'no error',
+        (err: { details: object; message: string }) => ({ ...err.details, message: err.message }),
+      );
+
+    it('cancels the run and refuses; the start counts', async () => {
+      allow();
+      const c = caller();
+      pushBeforeStart(c);
+      expect(await refusal(c)).toMatchObject({
+        reason: 'branch_moved',
+        checked_sha: 'r1',
+        ci_run: { id: '1000', sha: 'r2' },
+        cancelled: true,
+        message: expect.stringContaining('It was cancelled'),
+      });
+      expect(git.cancelled).toEqual([{ repo: 'app', id: '1000' }]);
+      expect(reported).toEqual([]);
+      expect(used(c).map((e) => e.data?.counted)).toEqual([true, false]);
+    });
+
+    it('finds the run of a host that names none, or an earlier one', async () => {
+      allow();
+      const old = { id: '7', path: '.github/workflows/check.yml', event: 'workflow_dispatch', status: 'completed' };
+      for (const named of [null, { ...old, sha: 'r1' } as CiRunInfo]) {
+        const c = caller();
+        git.ciRunList.set('app', [{ ...old, branch: `vibem/run-${c.run.id}`, sha: 'r1' } as CiRunInfo]);
+        git.cancelled.length = 0;
+        pushBeforeStart(c, () => named);
+        expect(await refusal(c)).toMatchObject({ reason: 'branch_moved', ci_run: { id: '1001' }, cancelled: true });
+        expect(git.cancelled).toEqual([{ repo: 'app', id: '1001' }]);
+      }
+    });
+
+    it.each(['cannot cancel', 'refuses the cancel'])('tells the controller when the host %s', async (how) => {
+      allow();
+      const c = caller();
+      pushBeforeStart(c);
+      if (how === 'cannot cancel') Object.assign(git, { cancelWorkflow: undefined });
+      else git.cancelWorkflow = async () => Promise.reject(new Error('it is completed'));
+      expect(await refusal(c)).toMatchObject({ reason: 'branch_moved', cancelled: false, reported: true });
+      expect(reported).toHaveLength(1);
+      expect(reported[0]!.text).toContain('/actions/runs/1000');
+      // The run that caused it cannot withdraw it.
+      const { item } = reported[0]!;
+      expect(item).toMatchObject({ status: 'open', created_by: 'system', project_id: shop });
+      expect(reasonOf(() => rights.withdraw(item, WHY, c.grant, c.who))).toBe('not_own_item');
+    });
+
+    it('a run the host never shows is refused and reported', async () => {
+      allow();
+      const c = caller();
+      pushBeforeStart(c, () => null);
+      git.ciRuns = async () => [];
+      expect(await refusal(c)).toMatchObject({ reason: 'commit_unknown', ci_run: null, cancelled: false });
+      expect(reported).toHaveLength(1);
+    });
   });
 });
 

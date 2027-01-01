@@ -4979,7 +4979,9 @@ was started.
   [own_branch|integration], repo?, inputs: {name: [values]}, unchanged: [files]}`, default empty, set by the owner or a
   controller) on the run's pushed branch or the merge branch. Other inputs and values are refused. On the run's branch
   the workflow file and the `unchanged` files must equal the merge branch's (`workflow_changed`), because a run can
-  edit them. One queued or running for the head commit is answered instead of a second start. The list cannot see what
+  edit them. Both sides are read at one commit, and the started run must be on that commit: another one is cancelled
+  (409 `branch_moved`), a run the host does not show is refused (`commit_unknown`), and what could not be cancelled goes
+  to the controller. One queued or running for the head commit is answered instead of a second start. The list cannot see what
   other files a workflow runs: list only workflows that publish and deploy nothing there.
 
 **Duplicate notice** (VM-885). A run's duplicate cancel raises a low-urgency `proposal` item for the owner — not

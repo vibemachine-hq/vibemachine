@@ -1181,7 +1181,8 @@ export class GitHubProvider implements GitProvider {
     let run: CiRunInfo | null;
     const id = res.body?.workflow_run_id;
     if (id) {
-      run = await this.ciRun(name, String(id));
+      // Started either way: a failed read must not look like a failed start.
+      run = await this.ciRun(name, String(id)).catch(() => null);
     } else {
       const recent = await this.ciRuns(name, { workflow: input.workflow, branch: input.ref, limit: 5 }).catch(() => []);
       run = recent.find((r) => r.event === 'workflow_dispatch' && Date.parse(r.created_at) >= since) ?? null;
@@ -1213,6 +1214,29 @@ export class GitHubProvider implements GitProvider {
       );
     }
     return this.ciRun(name, id);
+  }
+
+  /**
+   * Cancels a workflow run (VM-3163), then force-cancels it: a plain cancel still runs `if: always()` steps. One of the
+   * two accepted is enough (an older GitHub Enterprise Server has no force-cancel).
+   */
+  async cancelWorkflow(name: string, id: string): Promise<void> {
+    const repo = await this.repoPath(name);
+    const post = (action: string) =>
+      this.request('POST', `${repo}/actions/runs/${enc(id)}/${action}`, { allow: [403, 404, 409, 422] });
+    const res = await post('cancel');
+    const forced = await post('force-cancel').catch(() => null);
+    if (res.status < 300 || (forced && forced.status < 300)) return;
+    if (res.status === 404) throw new GitProviderError('not_found', `GitHub: CI run ${id} not found in ${name}`, 404);
+    if (res.status === 403 && rateLimited(res)) {
+      throw new GitProviderError('unavailable', `GitHub rate limit reached (cancel of CI run ${id})`, 403);
+    }
+    if (res.status === 403) throw actionsDenied(`cancel CI run ${id}`, 'write');
+    throw new GitProviderError(
+      'invalid',
+      `GitHub refused to cancel CI run ${id}${serverMessage(res.body)}`,
+      res.status,
+    );
   }
 
   /** The names of a workflow run's failed jobs (empty when GitHub does not list them). */
