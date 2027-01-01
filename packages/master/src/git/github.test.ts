@@ -946,6 +946,54 @@ describe('GitHubProvider (VM-16)', () => {
       expect(r.run?.id).toBe('21');
     });
 
+    it('a failed dispatch says whether the workflow may run anyway (VM-3164)', async () => {
+      const broken = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: { code } });
+      const cut = (status: number) =>
+        new Response(new ReadableStream({ start: (c) => c.error(broken('UND_ERR_SOCKET')) }), { status });
+      const json = (status: number) => new Response('{"message":"no"}', { status });
+      const cases: [string, () => Response, 'unknown' | undefined][] = [
+        [
+          'timeout',
+          () => {
+            throw Object.assign(new Error('x'), { name: 'TimeoutError' });
+          },
+          'unknown',
+        ],
+        [
+          'reset',
+          () => {
+            throw broken('ECONNRESET');
+          },
+          'unknown',
+        ],
+        ['502', () => json(502), 'unknown'],
+        ['answer cut off', () => cut(200), 'unknown'],
+        ['refusal cut off', () => cut(422), undefined],
+        [
+          'not connected',
+          () => {
+            throw broken('ECONNREFUSED');
+          },
+          undefined,
+        ],
+        ['422', () => json(422), undefined],
+        ['403', () => json(403), undefined],
+      ];
+      const s = scripted({ ...me });
+      for (const [name, answer, outcome] of cases) {
+        const fetchFn: typeof s.fetchFn = async (url, init) =>
+          init.method === 'POST' ? answer() : s.fetchFn(url, init);
+        const err = await provider(fetchFn)
+          .dispatchWorkflow('shop', { workflow: 'ci.yml', ref: 'develop' })
+          .catch((e: unknown) => e);
+        expect(err, name).toBeInstanceOf(GitProviderError);
+        expect((err as GitProviderError).outcome, name).toBe(outcome);
+      }
+      // A read changes nothing.
+      const down = provider(async (url, init) => (url.includes('/runs') ? json(502) : s.fetchFn(url, init)));
+      await expect(down.ciRuns('shop')).rejects.toMatchObject({ code: 'unavailable', outcome: undefined });
+    });
+
     it('ciJobs lists the latest attempt with the first failed step (VM-1382)', async () => {
       const s = scripted({
         ...me,

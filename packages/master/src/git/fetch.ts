@@ -22,6 +22,15 @@ export function followSameOrigin(fetchFn: FetchLike): FetchLike {
   };
 }
 
+/** Socket errors from before a connection existed. */
+const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
+
+/** Whether the server may have got the request of a failed fetch: false only when no connection was made (VM-3164). */
+export function maybeReceived(err: unknown): boolean {
+  const cause = err instanceof Error ? (err as Error & { cause?: { code?: unknown } }).cause : undefined;
+  return !(typeof cause?.code === 'string' && NOT_CONNECTED.has(cause.code));
+}
+
 /**
  * Readable cause of a failed fetch (task 415): undici throws `TypeError: fetch failed` with the socket error as
  * `cause`, a timeout is a `TimeoutError`. Never the URL or the raw message (they may carry secrets).

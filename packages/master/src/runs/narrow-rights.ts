@@ -10,6 +10,7 @@
 import {
   GitProviderError,
   RUN_RIGHT_LIMITS,
+  type CiDispatchResult,
   type CiRunInfo,
   type InboxItem,
   type Memory,
@@ -504,30 +505,44 @@ export class NarrowRights {
         Date.now() - started,
       );
     const inputs = body.inputs ?? {};
-    let result;
+    let result: CiDispatchResult | null = null;
+    /** The start failed on our side, but the host may have taken it (no answer, a 5xx). */
+    let failure: HttpError | null = null;
+    let refused = true;
     try {
-      result = await this.hosted(at, () =>
-        git.dispatchWorkflow!(at.repo, {
-          workflow: body.workflow,
-          ref,
-          ...(Object.keys(inputs).length ? { inputs } : {}),
-        }),
-      );
+      result = await this.hosted(at, async () => {
+        try {
+          return await git.dispatchWorkflow!(at.repo, {
+            workflow: body.workflow,
+            ref,
+            ...(Object.keys(inputs).length ? { inputs } : {}),
+          });
+        } catch (err) {
+          refused = err instanceof GitProviderError && err.outcome !== 'unknown';
+          throw err;
+        }
+      });
+      audit('ok');
     } catch (err) {
       audit(err instanceof HttpError ? `${err.statusCode} ${err.code}` : 'error');
-      throw err;
+      if (refused || !(err instanceof HttpError)) throw err;
+      failure = err;
     }
-    audit('ok');
-    this.record(run, who, right, `started ${body.workflow} on ${ref}`, reason, {
-      data: { workflow: body.workflow, repo: repoName, ref, inputs, ci_run: result.run?.id ?? null },
+    const did = failure
+      ? `tried to start ${body.workflow} on ${ref} (no clear answer)`
+      : `started ${body.workflow} on ${ref}`;
+    this.record(run, who, right, did, reason, {
+      data: { workflow: body.workflow, repo: repoName, ref, inputs, ci_run: result?.run?.id ?? null },
     });
-    let ciRun = result.run;
+    // The merge branch's commit is not checked: a run that did start is answered by the next try.
+    if (failure && !earlier) throw failure;
+    let ciRun = result?.run ?? null;
     if (earlier) {
       // The host starts a branch, not a commit: only the started run says which commit it took.
       ciRun = await this.startedRun(ciRun, earlier, manual);
       if (ciRun?.sha !== head) {
         started = Date.now();
-        throw await this.stopOther({ run, who, right, at, repoName, body, ref, head, ciRun, audit });
+        throw await this.stopOther({ run, who, right, at, repoName, body, ref, head, ciRun, failure, audit });
       }
     }
     return {
@@ -536,7 +551,7 @@ export class NarrowRights {
       ref,
       started: true,
       run: answer(ciRun),
-      runs_url: result.runs_url,
+      runs_url: result?.runs_url ?? null,
     };
   }
 
@@ -573,13 +588,18 @@ export class NarrowRights {
     ref: string;
     head: string;
     ciRun: CiRunInfo | null;
+    /** The start's own failure, when the host may have taken it anyway. */
+    failure: HttpError | null;
     audit: (status: string, op: string) => void;
   }): Promise<HttpError> {
-    const { run, at, body, ref, head, ciRun } = o;
+    const { run, at, body, ref, head, ciRun, failure } = o;
     const what = ciRun?.sha
       ? `${ref} moved while ${body.workflow} was started: run ${ciRun.id} took ${ciRun.sha.slice(0, 12)}, not the ` +
         `checked ${head.slice(0, 12)}`
-      : `the repo host does not show which commit of ${ref} the started ${body.workflow} runs`;
+      : failure
+        ? `the start of ${body.workflow} on ${ref} failed (${failure.message}), and the repo host does not show ` +
+          'whether it runs anyway'
+        : `the repo host does not show which commit of ${ref} the started ${body.workflow} runs`;
     let problem = '';
     if (!ciRun) problem = 'its run is not known';
     else if (!at.git.cancelWorkflow) problem = `integration ${at.integration} cannot cancel CI runs`;
@@ -628,7 +648,7 @@ export class NarrowRights {
         {
           summary: `check and stop a CI run of ${workflow} in ${repo}`,
           details:
-            `Run ${run.id} started it, but its files were not checked against the merge branch: ${what}\n\n` +
+            `Run ${run.id} asked for it, but its files were not checked against the merge branch: ${what}\n\n` +
             `Not cancelled: ${problem}.${ciRun?.url ? `\n\nCI run: ${ciRun.url}` : ''}`,
           cause: 'platform',
           urgent: true,

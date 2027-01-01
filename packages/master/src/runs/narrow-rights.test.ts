@@ -1,6 +1,13 @@
 // Narrow rights of work runs (task VM-3161): what each of the seven small actions does, what it refuses, its limit per
 // run and its activity event. The services are real; only the repo host is a fake.
-import type { CiRunInfo, ConfigOverrides, InboxItem, Run, Task } from '@vibem/shared';
+import {
+  GitProviderError,
+  type CiRunInfo,
+  type ConfigOverrides,
+  type InboxItem,
+  type Run,
+  type Task,
+} from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { PermissionService } from '../auth/permissions.js';
@@ -523,6 +530,73 @@ describe('CI workflows', () => {
       git.ciRuns = async () => [];
       expect(await refusal(c)).toMatchObject({ reason: 'commit_unknown', ci_run: null, cancelled: false });
       expect(reported).toHaveLength(1);
+    });
+
+    describe('and a start that fails', () => {
+      /** The host does (`taken`) or does not take the start; the request fails with `err` either way. */
+      const failStart = (err: Error, taken = true) => {
+        const dispatch = git.dispatchWorkflow.bind(git);
+        git.dispatchWorkflow = async (repo, input) => {
+          if (taken) await dispatch(repo, input);
+          throw err;
+        };
+      };
+      const noAnswer = () => new GitProviderError('unavailable', 'dispatches: timed out', undefined, 'unknown');
+
+      it.each([noAnswer(), new Error('broken off')])(
+        'after the host took it: cancelled, and it counts (%s)',
+        async (err) => {
+          allow();
+          const c = caller();
+          pushBeforeStart(c);
+          failStart(err);
+          expect(await refusal(c)).toMatchObject({ reason: 'branch_moved', ci_run: { sha: 'r2' }, cancelled: true });
+          expect(git.cancelled).toEqual([{ repo: 'app', id: '1000' }]);
+          expect(used(c).map((e) => e.data?.counted)).toEqual([true, false]);
+        },
+      );
+
+      it('on the checked commit: the run is answered as started', async () => {
+        allow();
+        const c = caller();
+        pushed(c);
+        failStart(noAnswer());
+        expect(await start(c)).toMatchObject({ started: true, run: { id: '1000', sha: 'r1' }, runs_url: null });
+        expect(git.cancelled).toEqual([]);
+        expect(used(c).map((e) => e.data?.counted)).toEqual([true]);
+      });
+
+      it('with no run to see: refused and reported', async () => {
+        allow();
+        const c = caller();
+        pushed(c);
+        failStart(noAnswer(), false);
+        expect(await refusal(c)).toMatchObject({
+          reason: 'commit_unknown',
+          reported: true,
+          message: expect.stringContaining('dispatches: timed out'),
+        });
+        expect(reported).toHaveLength(1);
+      });
+
+      it('on the merge branch: the failure is answered, and it counts', async () => {
+        allow();
+        const c = caller();
+        failStart(noAnswer());
+        expect(await rejected(start(c, { on: 'integration' }))).toBe('integration_failed');
+        expect(used(c).map((e) => e.data?.counted)).toEqual([true]);
+        expect(await start(c, { on: 'integration' })).toMatchObject({ started: false, run: { id: '1000' } });
+      });
+
+      it('because the host refused it: no look, no report, not counted', async () => {
+        allow();
+        const c = caller();
+        pushed(c);
+        failStart(new GitProviderError('invalid', 'no such input', 422), false);
+        expect(await refusal(c)).toMatchObject({ reason: 'integration_failed' });
+        expect(reported).toEqual([]);
+        expect(used(c)).toEqual([]);
+      });
     });
   });
 });

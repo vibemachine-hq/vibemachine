@@ -10,6 +10,7 @@ import {
   LANES_PANEL_KEY,
   LaneBadge,
   LaneDetails,
+  LanesPanel,
   lanesChipText,
   MAIN_STREAM_COLOR,
   laneColor,
@@ -311,6 +312,35 @@ describe('lanes on the board (task 476)', () => {
     expect(lanesPanelOpen('open')).toBe(true);
     expect(lanesPanelOpen('garbage')).toBe(false);
     expect(LANES_PANEL_KEY).toBe('vm-lanes-panel');
+  });
+
+  it('the panel shows the lane the board holds as open, so a switch of the layout keeps it (VM-3166)', () => {
+    const panel = (selectedKey: string | null) => {
+      vi.stubGlobal('localStorage', { getItem: () => 'open', setItem: () => {} });
+      try {
+        return renderToString(
+          <QueryClientProvider client={new QueryClient()}>
+            <StaticRouter location="/projects/shop/board">
+              <LanesPanel
+                project={project}
+                lanes={lanes}
+                maxLanes={2}
+                runs={[]}
+                tasks={tasks}
+                selectedKey={selectedKey}
+                setSelectedKey={() => {}}
+              />
+            </StaticRouter>
+          </QueryClientProvider>,
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    expect(panel(null)).not.toContain('aria-label="Lane A details"');
+    const open = panel('A');
+    expect(open).toContain('aria-label="Lane A details"');
+    expect(open).not.toContain('aria-label="Lane B details"');
   });
 
   it('swimlane view: rows per lane plus the main stream, live task highlighted, runs grouped by lane', () => {

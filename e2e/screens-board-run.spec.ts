@@ -2371,6 +2371,11 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       // A click inside the details keeps them; one outside the panel collapses them.
       await details.getByRole('region', { name: 'Lane A task order' }).click({ position: { x: 5, y: 5 } });
       await expect(details).toBeVisible();
+      // The phone layout and back (a full-page capture on a slow machine does it too) keeps the lane open (VM-3166).
+      await page.setViewportSize({ width: 390, height: 860 });
+      await expect(panel).toHaveCount(0);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await expect(details).toBeVisible();
       // Outside: the page body (a pointer press on no control of the panel).
       await page.locator('body').dispatchEvent('pointerdown');
       await expect(details).toBeHidden();

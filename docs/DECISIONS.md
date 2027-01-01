@@ -7751,3 +7751,7 @@ Run page keeps the answer rows: it shows no cards.
   not a commit, so this is checked after the start: another commit is cancelled and refused.
 - A start whose commit the host does not show within about 10 seconds is refused too, and the controller is told.
 - The report is the platform's own inbox item, so the run that caused it cannot withdraw it.
+- A start that fails without a clear refusal (no answer, a broken connection, a 5xx) is treated like an answered one
+  (VM-3164): it counts, its run is looked for and checked. When none shows up the controller is told too, although
+  often nothing started: a needless look is cheaper than a run nobody checked. Only a refusal (4xx) or a connection
+  that was never made is a plain failure.

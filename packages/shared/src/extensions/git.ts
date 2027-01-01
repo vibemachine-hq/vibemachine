@@ -574,6 +574,8 @@ export class GitProviderError extends Error {
     public readonly code: GitProviderErrorCode,
     message: string,
     public readonly status?: number,
+    /** `unknown`: the request may have taken effect although it failed (no answer, or a 5xx to a change; VM-3164). */
+    public readonly outcome?: 'unknown',
   ) {
     super(message);
     this.name = 'GitProviderError';
@@ -731,7 +733,8 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   ciRun?(repo: string, id: string): Promise<CiRunInfo | null>;
   /**
    * Starts a workflow that has a manual trigger (GitHub: `workflow_dispatch`) on `ref` with `inputs` (VM-1470). Needs
-   * the host's permission to run workflows (GitHub: repository permission Actions: Read and write).
+   * the host's permission to run workflows (GitHub: repository permission Actions: Read and write). A failure after
+   * which the workflow may run anyway has `outcome: 'unknown'` (VM-3164).
    */
   dispatchWorkflow?(
     repo: string,
