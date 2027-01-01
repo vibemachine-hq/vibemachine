@@ -551,6 +551,19 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('run.released', loose({ taken: z.boolean() })))
   .define(v1('run.refreshed', loose({ reason: z.string(), context_tokens: z.number().int() })))
   /** A pipeline agent step's run gave its verdict (task VM-1190). */
+  /** A run used one of its narrow rights (VM-3161): which, on what and why; `counted: false` = it started nothing. */
+  .define(
+    v1(
+      'run.right_used',
+      loose({
+        run_id: Ulid,
+        capability: z.string(),
+        target: z.string(),
+        reason: z.string(),
+        counted: z.boolean(),
+      }),
+    ),
+  )
   .define(v1('run.verdict', loose({ result: z.enum(['pass', 'fail']), pipeline_run_id: z.string(), step: z.string() })))
   /** A resume found no conversation; the message went to a fresh session, or that start failed (task VM-252). */
   .define(v1('run.resume_lost', loose({ mode: z.string() })))

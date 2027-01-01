@@ -2272,6 +2272,48 @@ export class TaskService {
   }
 
   /**
+   * A run moves a backlog task that blocks its own to ready (task VM-3161; `NarrowRights.unblock` checked that it may):
+   * `current` then depends on it. Nobody claims the task: another run takes it.
+   */
+  unblock(task: Task, current: Task, reason: string, who: TaskActor): Task {
+    this.trustApproval(task, who, 'move to ready');
+    return this.atomic(() => {
+      if (!current.depends_on.includes(task.id)) {
+        const depends_on = [...current.depends_on, task.id];
+        this.checkWaits({ ...current, depends_on }, current);
+        const waiting = this.repos.tasks.update(current.id, { depends_on }) ?? current;
+        this.publish('task.updated', waiting, who, `${current.key} waits for ${task.key}: ${reason}`, {
+          fields: ['depends_on'],
+          note: reason,
+        });
+      }
+      const from = task.status;
+      const moved = this.repos.tasks.update(task.id, { status: 'ready' }) ?? task;
+      const updated = cycleMoved(this.repos, moved, from, false);
+      this.publish('task.updated', updated, who, `${task.key}: ${from} → ready, it blocks ${current.key}: ${reason}`, {
+        action: 'unblock',
+        from,
+        to: 'ready',
+        note: reason,
+      });
+      if (updated.parent_id) this.settleParent(updated.parent_id, updated);
+      return updated;
+    });
+  }
+
+  /** A run raises a task that keeps the integration branch red (task VM-3161; `NarrowRights.raise` checked it). */
+  raise(task: Task, priority: number, reason: string, who: TaskActor): Task {
+    return this.atomic(() => {
+      const updated = this.repos.tasks.update(task.id, { priority }) ?? task;
+      this.publish('task.updated', updated, who, `${task.key} priority ${task.priority} → ${priority}: ${reason}`, {
+        fields: ['priority'],
+        note: reason,
+      });
+      return updated;
+    });
+  }
+
+  /**
    * Active work runs that hold the task in their `task_ids` (task VM-344). A running one is steered off it (or told to
    * check it, when the task stays in its hands); one not running yet (queued, starting, idle) cannot hear a steer, so
    * the task is taken out of its `task_ids` unless it was set back to in_progress — it then picks work with `vibem

@@ -75,3 +75,4 @@ export * from './master-release.js';
 export * from './db-stats.js';
 export * from './settings-archive.js';
 export * from './needs-me.js';
+export * from './run-rights.js';

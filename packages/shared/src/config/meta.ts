@@ -236,6 +236,13 @@ export const SETTING_SUBGROUPS: Partial<
         'The level sets how strictly dev and test runs check work. The settings below it are exceptions a layer ' +
         'sets; they win over the level.',
     },
+    {
+      id: 'run_rights',
+      title: 'Small actions of runs',
+      note:
+        'What a run may do itself instead of asking the controller, and how often. Which run types may is set in ' +
+        'Permissions.',
+    },
     { id: 'parallelism', title: 'Parallelism' },
     // VM-1739: every time limit of runs and the cycle in one block; the finish timeout is one value (modes.default).
     {
@@ -702,6 +709,65 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'next_run',
       related: ['verification.level'],
       subgroup: 'tests',
+    },
+    'run_rights.ci_workflows': {
+      scope: 'project',
+      label: 'CI workflows runs may start',
+      description:
+        'The workflows a run may start itself: a list of {workflow, on, repo, inputs, unchanged}. workflow is the ' +
+        'file name, on says where: own_branch (the run’s branch) and/or integration (the merge branch). inputs names ' +
+        'each input a run may set with the values allowed; others are refused. unchanged lists files the workflow ' +
+        'runs that must be as on the merge branch. List only workflows that publish and deploy nothing there. ' +
+        'Empty = runs start none.',
+      control: json,
+      example:
+        '[{"workflow": "nightly.yml", "on": ["integration"]}, ' +
+        '{"workflow": "images.yml", "on": ["own_branch"], "unchanged": ["scripts/image-release.mjs"]}]',
+      risk: 'careful',
+      subgroup: 'run_rights',
+    },
+    'run_rights.limits.memory_edits': {
+      scope: 'project',
+      label: 'Own memory entries changed per run',
+      description: 'How many of its own memory entries one run may change or delete. 0 = none.',
+      control: num(0),
+      subgroup: 'run_rights',
+    },
+    'run_rights.limits.inbox_withdrawals': {
+      scope: 'project',
+      label: 'Own inbox items withdrawn per run',
+      description: 'How many of its own open inbox items one run may withdraw. 0 = none.',
+      control: num(0),
+      subgroup: 'run_rights',
+    },
+    'run_rights.limits.ci_starts': {
+      scope: 'project',
+      label: 'CI workflows started per run',
+      description:
+        'How many CI workflows one run may start, on its own branch and the integration branch together. 0 = none.',
+      control: num(0),
+      subgroup: 'run_rights',
+    },
+    'run_rights.limits.unblocks': {
+      scope: 'project',
+      label: 'Blocking tasks made ready per run',
+      description: 'How many backlog tasks that block its own task one run may move to ready. 0 = none.',
+      control: num(0),
+      subgroup: 'run_rights',
+    },
+    'run_rights.limits.raises': {
+      scope: 'project',
+      label: 'Priorities raised for a red gate per run',
+      description: 'How many tasks one run may raise because they keep the integration branch red. 0 = none.',
+      control: num(0),
+      subgroup: 'run_rights',
+    },
+    'run_rights.limits.owner_tasks': {
+      scope: 'project',
+      label: 'Owner tasks created per run',
+      description: 'How many tasks for a person one run may create. 0 = none.',
+      control: num(0),
+      subgroup: 'run_rights',
     },
     require_test_verification: {
       scope: 'project',

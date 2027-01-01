@@ -13,6 +13,7 @@ import { ApiError, SEARCH_MARK_END, SEARCH_MARK_START } from '@vibem/shared/ligh
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { clean, line, oneLine } from '../output.js';
+import { reasonArg, reasonOpt } from '../run-reason.js';
 import { projectOpt, textArg } from './inbox.js';
 
 const memoryLine = (m: Memory) =>
@@ -425,6 +426,42 @@ export const knowledgeCommands: Command[] = [
     async run(ctx) {
       const res = await ctx.call('deleteMemory', { params: { id: ctx.arg('id') as string } });
       ctx.print(res, () => [`deleted ${ctx.arg('id') as string}`]);
+    },
+  },
+  {
+    path: ['memory', 'fix'],
+    summary: 'from a run: change an entry this run created itself (-m says why)',
+    args: [{ name: 'id', required: true }],
+    write: 'unversioned',
+    options: {
+      title: { type: 'string', value: '<title>', description: 'new title' },
+      body: { type: 'string', short: 'b', value: '<text|-|@file>', description: 'new body' },
+      tag: { type: 'string', multiple: true, value: '<tag>', description: 'tags (replace; repeatable)' },
+      message: reasonOpt,
+    },
+    async run(ctx) {
+      const patch: Record<string, unknown> = {};
+      if (ctx.str('title') !== undefined) patch.title = ctx.str('title');
+      const text = await textArg(ctx, ctx.str('body'));
+      if (text !== undefined) patch.body = text;
+      const tags = listOf(ctx, 'tag');
+      if (tags.length > 0) patch.tags = tags;
+      if (Object.keys(patch).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const reason = reasonArg(ctx);
+      const r = await ctx.call('editOwnMemory', { params: { id: ctx.arg('id') as string }, body: { patch, reason } });
+      ctx.print(r, () => (r.memory ? [memoryLine(r.memory)] : []));
+    },
+  },
+  {
+    path: ['memory', 'drop'],
+    summary: 'from a run: delete an entry this run created itself (-m says why)',
+    args: [{ name: 'id', required: true }],
+    write: 'unversioned',
+    options: { message: reasonOpt },
+    async run(ctx) {
+      const id = ctx.arg('id') as string;
+      const r = await ctx.call('editOwnMemory', { params: { id }, body: { delete: true, reason: reasonArg(ctx) } });
+      ctx.print(r, () => [`deleted ${id}`]);
     },
   },
   {

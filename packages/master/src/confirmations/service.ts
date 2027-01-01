@@ -56,7 +56,7 @@ import type { Principal } from '../auth/routes.js';
 import { TERMINAL_RUN_STATUSES, type Grant } from '../auth/tokens.js';
 import type { ConfirmationRow, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
-import { CONFIRM_GATE, type InboxService } from '../inbox/service.js';
+import { CONFIRM_GATE, WITHDRAWN_NOTE, type InboxService } from '../inbox/service.js';
 import { confirmationSubject, type SubjectRepos } from './subject.js';
 
 /** How long an approval of a call from before VM-1035 (no stored request) can be used after the owner answered it. */
@@ -589,7 +589,9 @@ export class ConfirmationService {
     if (
       this.opts.repos.confirmations.transition(item.id, 'pending', {
         state: 'rejected',
-        reason: 'the owner closed the card without approving it; it was not executed',
+        reason: current.thread.at(-1)?.text.startsWith(WITHDRAWN_NOTE)
+          ? 'the run withdrew its request; it was not executed'
+          : 'the owner closed the card without approving it; it was not executed',
         finished_at: this.iso(),
       })
     ) {

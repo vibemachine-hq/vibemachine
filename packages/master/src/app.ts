@@ -246,6 +246,7 @@ import { memoryRetentionSweep } from './memory/retention.js';
 import { MEMORY_REVIEW_CHECK_MS, MemoryReviewNotices } from './memory/review.js';
 import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
+import { NarrowRights } from './runs/narrow-rights.js';
 import { registerMemoryRoutes } from './api/memory.js';
 import { registerSearchRoutes } from './api/search.js';
 import { configWriter, registerConfigRoutes } from './api/config.js';
@@ -5332,6 +5333,14 @@ export async function buildApp({
             now,
           }),
         );
+        const memoryService = new MemoryService({
+          db,
+          git: gitProvider,
+          gitFor: projectGit,
+          identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+          now,
+          ...(bus ? { events: bus } : {}),
+        });
         registerInboxRoutes(
           api,
           { repos: db.repos },
@@ -5356,24 +5365,23 @@ export async function buildApp({
                   : {}),
               })
             : undefined,
+          bus && permissionService
+            ? new NarrowRights({
+                repos: db.repos,
+                permissions: permissionService,
+                events: bus,
+                memory: memoryService,
+                inbox,
+                tasks: taskService,
+                ...(integrationOps ? { ops: integrationOps } : {}),
+              })
+            : undefined,
         );
         const promptService = new PromptService({ db, ...(bus ? { events: bus } : {}) });
         promptService.seedHarness();
         registerPromptRoutes(api, { repos: db.repos }, promptService, taskService, db.repos);
         registerSearchRoutes(api, { repos: db.repos });
-        registerMemoryRoutes(
-          api,
-          { repos: db.repos },
-          new MemoryService({
-            db,
-            git: gitProvider,
-            gitFor: projectGit,
-            identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
-            now,
-            ...(bus ? { events: bus } : {}),
-          }),
-          taskService,
-        );
+        registerMemoryRoutes(api, { repos: db.repos }, memoryService, taskService);
         // Owner checks from a running run push its branch and say how to get the build (task VM-276).
         const ownerCheckBuilds = runService
           ? new OwnerCheckBuilds({

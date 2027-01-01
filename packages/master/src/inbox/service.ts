@@ -118,6 +118,8 @@ export const CONFIRM_GATE = 'confirm';
 export const PIPELINE_GATE = 'pipeline';
 
 /** Gates whose approvals only VibeMachine creates (task 53): approving them has side effects (package install). */
+/** Start of the thread note of an item its run withdrew (VM-3161). */
+export const WITHDRAWN_NOTE = 'Withdrawn by the run that asked: ';
 const INTERNAL_GATES = new Set([
   'package_install',
   CONFIRM_GATE,
@@ -548,10 +550,17 @@ export class InboxService {
     input: InboxCreate,
     grant: Grant | null,
     who: TaskActor,
-    stored: { cause?: ControllerRequestCause; handled_by?: string; dedup_key?: string; asIs?: boolean } = {},
+    stored: {
+      cause?: ControllerRequestCause;
+      handled_by?: string;
+      dedup_key?: string;
+      asIs?: boolean;
+      ownerTask?: boolean;
+    } = {},
   ): InboxItem {
     const kind = who.kind;
-    if (!CREATABLE[kind].includes(input.type)) {
+    // VM-3161: a run's owner task passes `NarrowRights.ownerTask`, never `POST /inbox`.
+    if (!CREATABLE[kind].includes(input.type) && !(stored.ownerTask && input.type === 'owner_task')) {
       throw new HttpError(403, 'forbidden', `${kind} tokens cannot create ${input.type} items`, { type: input.type });
     }
     const own = grant ? projectRestriction(grant) : null;
@@ -1396,6 +1405,61 @@ export class InboxService {
           if (t?.status === 'blocked' && !this.otherBlockers(t.id, item.id)) {
             this.opts.tasks.act(t, 'reopen', system, `inbox item resolved: ${item.title}`);
           }
+        }
+      }
+      return this.repos.inbox.get(item.id) ?? updated;
+    });
+  }
+
+  /**
+   * A run takes back an open item it created (task VM-3161; `NarrowRights.withdraw` checked that it did): the item is
+   * resolved with the reason in its thread and without an answer, so nothing it asked for happens. Tasks it alone
+   * blocked go back to ready like on {@link resolve}, if the run holds them. Refused where the platform or the owner
+   * acts on the item: a task's approval or owner check, a design review, a duplicate notice, the platform's own gates.
+   */
+  withdraw(item: InboxItem, reason: string, who: Extract<TaskActor, { kind: 'run' }>): InboxItem {
+    const refuse = (why: string) =>
+      HttpError.conflict(`this item cannot be withdrawn: ${why}`, { reason: 'not_withdrawable' });
+    if (item.status !== 'open') throw refuse(`it is ${item.status}`);
+    const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
+    if (item.type === 'approval') {
+      const gate = item.gate;
+      const requested =
+        !!gate &&
+        !INTERNAL_GATES.has(gate) &&
+        !isDesignReview(item) &&
+        this.config(item.project_id).gates.includes(gate);
+      if (!requested && gate !== CONFIRM_GATE) throw refuse('the platform waits for its answer');
+    }
+    if (isDuplicateNotice(item)) throw refuse('it tells the owner about a cancelled task');
+    if (
+      linked.some((t) => t.waiting_on === item.id) ||
+      (item.type === 'owner_task' && linked.some((t) => t.status === 'waiting'))
+    ) {
+      throw refuse('a task waits for its answer');
+    }
+    const blocks = item.blocking || item.type === 'blocked' ? linked.filter((t) => t.status === 'blocked') : [];
+    const held = new Set(this.repos.runs.get(who.runId)?.task_ids ?? []);
+    // Reopening makes a task ready: never one the run does not hold, nor untrusted content nobody approved.
+    if (blocks.some((t) => !held.has(t.id) || (t.untrusted && !t.trust_approved_by))) {
+      throw refuse('it blocks a task this run does not hold');
+    }
+    return this.atomic(() => {
+      const note = { by: who.actor, text: `${WITHDRAWN_NOTE}${reason}`, at: this.iso() };
+      const updated = this.repos.inbox.update(item.id, { status: 'resolved', thread: [...item.thread, note] }) ?? item;
+      this.publish('inbox.resolved', updated, who.actor, `${item.title} (withdrawn by the run)`);
+      const system: TaskActor = { kind: 'controller', actor: 'system' };
+      for (const t of linked) {
+        const text = t.assumptions.find((a) => a.includes(assumptionMarker(item.id)));
+        if (text) {
+          const was = text.slice(0, text.indexOf(assumptionMarker(item.id)));
+          this.opts.tasks.answerAssumption(t, item.id, `${was}${assumptionMarker(item.id)} withdrawn by the run)`, who);
+        }
+      }
+      for (const t of blocks) {
+        const current = this.repos.tasks.get(t.id) ?? t;
+        if (current.status === 'blocked' && !this.otherBlockers(t.id, item.id)) {
+          this.opts.tasks.act(current, 'reopen', system, `inbox item withdrawn: ${item.title}`);
         }
       }
       return this.repos.inbox.get(item.id) ?? updated;

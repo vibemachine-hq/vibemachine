@@ -65,7 +65,9 @@ export function staleReason(item: InboxItem, look: StaleLookups): string | null 
     return tasks.every((t) => t.status === 'done') ? `${keys} are done` : `${keys} are done or cancelled`;
   }
   const hooked = item.type === 'approval' && item.gate !== null && !!look.gateHook?.(item);
-  if (item.run_id && item.task_ids.length === 0 && !isRequest(item) && !hooked) {
+  // An owner task a run created (VM-3161) is for a person to do, whether the run still lives or not.
+  const waits = item.run_id && item.type !== 'owner_task' && !isRequest(item) && !hooked;
+  if (waits && item.run_id && item.task_ids.length === 0) {
     const run = look.run(item.run_id);
     if (run && ENDED_RUN.has(run.status)) return 'the run that asked ended without the answer';
   }

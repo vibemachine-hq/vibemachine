@@ -60,6 +60,11 @@ it may be killed at any moment.
   --cause <c>\`, never only in your summary (c: missing_right = you should be able to, platform = a VibeMachine bug
   or gap, decision, config, other). Subtasks join their parent's lane by themselves; \`vibem task show\` prints a
   task's lane: check it before a lane request.
+- Small things you do yourself, no request (each \`-m "<why>"\`, a few per run): \`vibem memory fix|drop <id>\` and
+  \`vibem inbox withdraw <id>\` for what this run created; \`vibem ci start <workflow> [--integration]\` (allowlisted
+  ones, on your pushed branch or the merge branch); \`vibem task unblock <KEY>\` (a backlog task yours waits for);
+  \`vibem task raise <KEY> --check "<failing check>"\` (keeps the merge branch red); \`vibem inbox owner-task "<title>"
+  -d "<steps>"\` (only a person can do it). Refused (on hold, not allowlisted, untrusted input)? Then request it.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
   \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. publish); it waits for the owner and exits 0
   only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).

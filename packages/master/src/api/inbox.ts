@@ -8,6 +8,7 @@ import type { ControllerRequests } from '../inbox/controller-requests.js';
 import { inboxContext } from '../inbox/context.js';
 import type { InboxService } from '../inbox/index.js';
 import type { TaskService } from '../tasks/index.js';
+import type { NarrowRights } from '../runs/narrow-rights.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -20,6 +21,7 @@ export function registerInboxRoutes(
   tasks: TaskService,
   confirmations?: ConfirmationService,
   requests?: ControllerRequests,
+  rights?: NarrowRights,
 ): void {
   const grantOf = (p: { grant: Parameters<TaskService['actorFor']>[0] } | null) => p?.grant ?? null;
   const who = (principal: Parameters<typeof actorOf>[0]) =>
@@ -76,6 +78,29 @@ export function registerInboxRoutes(
       const project = run ? (deps.repos.projects.get(run.project_id) as Project | undefined) : undefined;
       if (!run || !project) throw HttpError.notFound('run not found');
       return requests.request(project, run, body, grant, who(principal));
+    });
+  }
+  if (rights) {
+    // VM-3161: small own actions of a run.
+    registerRoute(api, routes.withdrawInboxItem, deps, ({ params, body, principal }) =>
+      rights.withdraw(inbox.load(params.id, grantOf(principal)), body.reason, grantOf(principal), who(principal)),
+    );
+    registerRoute(api, routes.createRunOwnerTask, deps, ({ params, body, principal }) =>
+      rights.ownerTask(params.id, body, grantOf(principal), who(principal)),
+    );
+    registerRoute(api, routes.startRunCi, deps, ({ params, body, principal }) =>
+      rights.startCi(params.id, body, grantOf(principal), who(principal)),
+    );
+    registerRoute(api, routes.unblockTask, deps, ({ params, body, principal }) =>
+      rights.unblock(tasks.load(params.id), body, grantOf(principal), who(principal)),
+    );
+    registerRoute(api, routes.raiseTask, deps, ({ params, body, principal }) =>
+      rights.raise(tasks.load(params.id), body, grantOf(principal), who(principal)),
+    );
+    registerRoute(api, routes.editOwnMemory, deps, ({ params, body, principal }) => {
+      const memory = deps.repos.memory.get(params.id);
+      if (!memory) throw HttpError.notFound('memory entry not found');
+      return { memory: rights.editMemory(memory, body, grantOf(principal), who(principal)) };
     });
   }
   // The owner's messages on a discussed item also reach the controller (task VM-932, the discuss panel).

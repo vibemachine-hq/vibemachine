@@ -98,6 +98,16 @@ const gc = (label: string, extra: Partial<Spec> = {}): Spec => ({
 });
 /** Owner-only for good (VM-1928): no role by default and no layer or preset opens it. */
 const never = (label: string, extra: Partial<Spec> = {}): Spec => ({ ...owner(label, extra), ownerOnly: true });
+/**
+ * A narrow right of work runs (VM-3161): a small action on what the run itself made or needs, allowed to dev, test and
+ * merge runs by default. Chats and controllers do without it: theirs is the wide capability next to it.
+ */
+const narrow = (label: string): Spec => ({
+  label,
+  runs: A,
+  controllers: D,
+  roles: { chat: D, workshop_chat: D },
+});
 const TEST_ROLES = { test: A, parallel_test: A } as const;
 
 /**
@@ -138,6 +148,8 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     delete: ctl('Delete tasks'),
     wait_owner: all('Send a task to an owner check (wait-owner)'),
     set_status: ctl('Set any task status (reopen, unready, status)'),
+    unblock: narrow('Move a backlog task that blocks the run’s own task to ready (not one put on hold)'),
+    raise_red_gate: narrow('Raise the priority of a task that keeps the integration branch’s gate red'),
     allow_tasks: ctl('Let side runs on a task file ready follow-ups (allow_tasks)'),
     history_revert: ctl('Revert task history'),
     // VM-1928: owner-only calls the allow_all preset opens.
@@ -153,6 +165,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     read: all('Search and read project memory', { read: true }),
     write: all('Add memory entries'),
     edit: ctl('Change or delete memory entries'),
+    edit_own: narrow('Change or delete memory entries the same run created'),
     state: ctl('Replace the project state'),
   },
   inbox: {
@@ -164,6 +177,8 @@ const CATALOG: Record<string, Record<string, Spec>> = {
       roles: { chat: A, workshop_chat: A },
     }),
     create: all('Ask the owner (questions, notes)'),
+    withdraw_own: narrow('Withdraw open inbox items the same run created (never answers them)'),
+    owner_task: narrow('Create an owner task (something only a person can do)'),
     answer: ctl('Answer, discuss and resolve inbox items'),
     acknowledge: gc('Acknowledge inbox items'),
     acknowledge_many: gc('Acknowledge many health items at once'),
@@ -292,6 +307,9 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     // project's own resources; reads for everyone, writes (comments, …) for controllers until the owner opens them.
     ops_read: all('Call read ops of the project’s integrations (list PRs, show issues, CI status)', { read: true }),
     ops_write: ctl('Call write ops of the project’s integrations (comment on PRs and issues)'),
+    // VM-3161: only workflows, branches and inputs of run_rights.ci_workflows (empty by default).
+    ci_own_branch: narrow('Start allowlisted CI workflows on the run’s own branch'),
+    ci_check: narrow('Start allowlisted check workflows on the integration branch'),
   },
   automations: {
     read: gc('Read automations', { read: true }),

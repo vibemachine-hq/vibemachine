@@ -52,6 +52,13 @@ describe('route capabilities (VM-898)', () => {
       // The atomic take (VM-1895): `next` + `start`, whose service resolves the start capability.
       'takeNextTask',
       'requestController',
+      // VM-3161: the narrow rights of work runs; `NarrowRights` resolves each capability (chats have the scope, not it).
+      'editOwnMemory',
+      'withdrawInboxItem',
+      'createRunOwnerTask',
+      'startRunCi',
+      'unblockTask',
+      'raiseTask',
       'raiseRunGuard',
       'writeRunSummary',
       'writeRunVerdict',
@@ -146,6 +153,14 @@ describe('route capabilities (VM-898)', () => {
     // Resolved by services and inline handler checks (tasks, inbox, docker actions, git proxy, prompts, node patch and
     // exec: VM-917) rather than by a route.
     const service = new Set([
+      // VM-3161: `NarrowRights`.
+      'memory.edit_own',
+      'inbox.withdraw_own',
+      'inbox.owner_task',
+      'integrations.ci_own_branch',
+      'integrations.ci_check',
+      'tasks.unblock',
+      'tasks.raise_red_gate',
       'tasks.priority',
       'tasks.depends_on',
       'tasks.start',

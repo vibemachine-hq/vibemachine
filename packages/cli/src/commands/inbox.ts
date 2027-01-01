@@ -4,6 +4,7 @@ import type { FollowupView, InboxBulkAction, InboxBulkResult, InboxCreate, Inbox
 import { aboutMinutes, ApiError, hideMarkers, recordedWithoutCard } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { ownRun, reasonArg, reasonOpt } from '../run-reason.js';
 import { outlast } from '../outlast.js';
 import { detail, line, oneLine } from '../output.js';
 
@@ -378,6 +379,44 @@ function listInbox(ctx: Context, mine: boolean): Promise<InboxItem[]> {
 }
 
 export const inboxCommands: Command[] = [
+  {
+    path: ['inbox', 'withdraw'],
+    summary: 'from a run: close an open item this run created that is no longer needed (-m says why; never an answer)',
+    args: [{ name: 'id', required: true }],
+    write: 'unversioned',
+    options: { message: reasonOpt },
+    async run(ctx) {
+      const id = ctx.arg('id') as string;
+      const item = await ctx.call('withdrawInboxItem', { params: { id }, body: { reason: reasonArg(ctx) } });
+      ctx.print(item, () => [`withdrew ${item.id}: ${item.title}`]);
+    },
+  },
+  {
+    path: ['inbox', 'owner-task'],
+    summary: 'from a run: create a task for the owner, something only a person can do (-m says why)',
+    args: [{ name: 'title', required: true }],
+    write: 'unversioned',
+    options: {
+      details: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'what to do, step by step' },
+      task: { type: 'string', multiple: true, value: '<KEY>', description: 'a task it is about (repeatable)' },
+      message: reasonOpt,
+    },
+    async run(ctx) {
+      const steps = (await textArg(ctx, ctx.str('details')))?.trim();
+      if (!steps) throw new UsageError('say what to do with -d "<steps>"', ctx.command);
+      const tasks = ctx.strs('task');
+      const item = await ctx.call('createRunOwnerTask', {
+        params: { id: ownRun(ctx) },
+        body: {
+          title: ctx.arg('title') as string,
+          steps,
+          reason: reasonArg(ctx),
+          ...(tasks.length ? { task_ids: tasks } : {}),
+        },
+      });
+      ctx.print(item, () => [`owner task ${item.id}: ${item.title}`]);
+    },
+  },
   {
     path: ['inbox', 'ls'],
     summary:

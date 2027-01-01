@@ -32,6 +32,27 @@ export const PathCheckRuleSchema = z
   })
   .strict();
 export type PathCheckRule = z.output<typeof PathCheckRuleSchema>;
+/** Where a run may start an allowlisted CI workflow (`run_rights.ci_workflows`, VM-3161). */
+export const RUN_CI_TARGETS = ['own_branch', 'integration'] as const;
+export type RunCiTarget = (typeof RUN_CI_TARGETS)[number];
+/** One CI workflow runs may start themselves (VM-3161). */
+export const RunCiWorkflowSchema = z
+  .object({
+    /** The workflow's file name in `.github/workflows/`. */
+    workflow: z
+      .string()
+      .max(200)
+      .regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*\.ya?ml$/, 'a workflow file name like nightly.yml'),
+    on: z.array(z.enum(RUN_CI_TARGETS)).min(1).max(2),
+    /** The project's repo it belongs to; absent = every repo of the project. */
+    repo: z.string().trim().min(1).max(200).optional(),
+    /** The inputs a run may set and the values it may give; any other input or value is refused. */
+    inputs: z.record(z.string().min(1).max(100), z.array(z.string().max(300)).min(1).max(20)).default({}),
+    /** Files the workflow runs: one that differs from the merge branch refuses a start on the run's own branch. */
+    unchanged: z.array(z.string().trim().min(1).max(300)).max(20).default([]),
+  })
+  .strict();
+export type RunCiWorkflow = z.output<typeof RunCiWorkflowSchema>;
 /** `verification.level` (task VM-1756): how strictly work is checked, weakest first. */
 export const VERIFICATION_LEVELS = ['quick', 'standard', 'thorough'] as const;
 export type VerificationLevel = (typeof VERIFICATION_LEVELS)[number];
@@ -454,6 +475,21 @@ function build() {
        * the commands and specs of their review queue. See `requiredChecks` (`path-checks.ts`).
        */
       paths: z.array(PathCheckRuleSchema).max(50),
+    }),
+    /**
+     * Small own actions of runs (VM-3161): the CI workflows they may start and how often one run may use each right.
+     * Who has the rights is `permissions.<role>`.
+     */
+    run_rights: obj({
+      ci_workflows: z.array(RunCiWorkflowSchema).max(50),
+      limits: obj({
+        memory_edits: z.int().min(0).max(1000),
+        inbox_withdrawals: z.int().min(0).max(1000),
+        ci_starts: z.int().min(0).max(100),
+        unblocks: z.int().min(0).max(100),
+        raises: z.int().min(0).max(100),
+        owner_tasks: z.int().min(0).max(100),
+      }),
     }),
     require_test_verification: z.boolean(),
     /**
@@ -1554,6 +1590,10 @@ export const DEFAULT_CONFIG: Config = {
   },
   cycle: { max_hours: 4 },
   verification: { level: 'standard', paths: [] },
+  run_rights: {
+    ci_workflows: [],
+    limits: { memory_edits: 20, inbox_withdrawals: 10, ci_starts: 3, unblocks: 3, raises: 2, owner_tasks: 3 },
+  },
   require_test_verification: true,
   merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } },
   retrospective: { every_tasks: null },
