@@ -22,7 +22,7 @@
   "dependencies": {
     "@vibem/agent-adapters": "workspace:*",
     "@vibem/shared": "workspace:*",
-    "ws": "^8.23.0"
+    "ws": "^8.23.4"
   },
   "bin": {
     "vibem-node": "./dist/bin.js",
