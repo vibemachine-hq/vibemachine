@@ -5,7 +5,7 @@
  */
 import { maskUrlSecrets } from '../server-environment.js';
 import { createHash } from 'node:crypto';
-import { fetchFailure, type FetchLike } from './fetch.js';
+import { fetchFailure, maybeReceived, type FetchLike } from './fetch.js';
 import { GitProviderError } from './provider.js';
 
 export interface JsonRequest {
@@ -33,6 +33,15 @@ export async function jsonRequest<T>(req: JsonRequest): Promise<JsonResponse<T>>
   const headers: Record<string, string> = { accept: 'application/json', ...req.headers };
   if (req.body !== undefined) headers['content-type'] = 'application/json';
   const where = `${req.method} ${stripQuery(req.where)}`;
+  /** Whether the request changes something: then a failure may leave the change made (VM-3164). */
+  const changes = req.method !== 'GET' && req.method !== 'HEAD';
+  const unreachable = (err: unknown, maybeDone: boolean, status?: number) =>
+    new GitProviderError(
+      'unavailable',
+      `${req.label} unreachable (${where}: ${fetchFailure(err, req.timeoutMs)})`,
+      status,
+      changes && maybeDone ? 'unknown' : undefined,
+    );
   let res: Response;
   try {
     res = await req.fetch(req.url, {
@@ -43,12 +52,15 @@ export async function jsonRequest<T>(req: JsonRequest): Promise<JsonResponse<T>>
       redirect: 'error',
     });
   } catch (err) {
-    throw new GitProviderError(
-      'unavailable',
-      `${req.label} unreachable (${where}: ${fetchFailure(err, req.timeoutMs)})`,
-    );
+    throw unreachable(err, maybeReceived(err));
   }
-  const text = await res.text();
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (err) {
+    // The answer broke off: its status still says whether the request was refused.
+    throw unreachable(err, res.ok || res.status >= 500, res.status);
+  }
   let body: T | undefined;
   if (text) {
     try {
@@ -68,7 +80,12 @@ export async function jsonRequest<T>(req: JsonRequest): Promise<JsonResponse<T>>
   if (res.status === 400 || res.status === 422) {
     throw new GitProviderError('invalid', `${label} rejected ${where} (${res.status})${detail}`, res.status);
   }
-  throw new GitProviderError('unavailable', `${label} error on ${where} (${res.status})${detail}`, res.status);
+  throw new GitProviderError(
+    'unavailable',
+    `${label} error on ${where} (${res.status})${detail}`,
+    res.status,
+    changes && res.status >= 500 ? 'unknown' : undefined,
+  );
 }
 
 /**

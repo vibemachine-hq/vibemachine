@@ -4981,7 +4981,8 @@ was started.
   the workflow file and the `unchanged` files must equal the merge branch's (`workflow_changed`), because a run can
   edit them. Both sides are read at one commit, and the started run must be on that commit: another one is cancelled
   (409 `branch_moved`), a run the host does not show is refused (`commit_unknown`), and what could not be cancelled goes
-  to the controller. One queued or running for the head commit is answered instead of a second start. The list cannot see what
+  to the controller. A start that fails although the host may have taken it (no answer, a 5xx) counts and is checked the
+  same way; on the merge branch it counts and the failure is answered. One queued or running for the head commit is answered instead of a second start. The list cannot see what
   other files a workflow runs: list only workflows that publish and deploy nothing there.
 
 **Duplicate notice** (VM-885). A run's duplicate cancel raises a low-urgency `proposal` item for the owner — not
