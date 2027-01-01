@@ -11,7 +11,17 @@ import { boardKey, type BoardTask } from './boardData.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LanePatch, LaneView, MilestoneView, Node, Project, Run, Task, TaskStatus } from '@vibem/shared';
 import { AlertTriangle, ChevronDown, ChevronRight, MoreVertical, Settings, X } from 'lucide-react';
-import { createContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  createContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type ReactNode,
+  type SetStateAction,
+} from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { entityHref } from '../../ui/EntityLink.js';
@@ -345,6 +355,8 @@ export function LanesPanel({
   maxLanes,
   runs,
   tasks,
+  selectedKey,
+  setSelectedKey,
   chips,
 }: {
   project: Project;
@@ -352,11 +364,16 @@ export function LanesPanel({
   maxLanes: MaxLanes;
   runs: readonly Run[];
   tasks: readonly BoardTask[];
+  /**
+   * The lane whose details are open. The board holds it: the phone and the desktop layout mount a panel each, and a
+   * window that gets narrow for a moment must not fold the lane (VM-3166).
+   */
+  selectedKey: string | null;
+  setSelectedKey: Dispatch<SetStateAction<string | null>>;
   /** The board's active filters (removable chips), in the same row. */
   chips?: ReactNode;
 }) {
   const [closing, setClosing] = useState<LaneView | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [open, setOpen] = useLanesPanelOpen();
   const sectionRef = useRef<HTMLElement>(null);
   // An expanded lane collapses on a click anywhere outside the panel (VM-1014); dialogs (open/close lane) and their
@@ -371,7 +388,7 @@ export function LanesPanel({
     };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
-  }, [selectedKey]);
+  }, [selectedKey, setSelectedKey]);
   if (lanes.length === 0) {
     return chips ? <div className="flex flex-wrap items-center gap-2 empty:hidden">{chips}</div> : null;
   }

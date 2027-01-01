@@ -337,6 +337,8 @@ export function BoardPage({
   // A finished move, for screen readers (VM-2057): 'SHO-2 moved to In progress' in a polite live region; refusals and
   // failures already show (and are announced) as alerts.
   const [moved, setMoved] = useState('');
+  // The open lane of the Lanes panel, kept across the switch between phone and desktop layout (VM-3166).
+  const [selectedLane, setSelectedLane] = useState<string | null>(null);
   useEffect(() => {
     if (!moved) return;
     const t = setTimeout(() => setMoved(''), 6000);
@@ -488,6 +490,8 @@ export function BoardPage({
                                 maxLanes={maxLanes}
                                 runs={runs.data ?? []}
                                 tasks={all}
+                                selectedKey={selectedLane}
+                                setSelectedKey={setSelectedLane}
                               />
                             )
                           }
@@ -541,6 +545,8 @@ export function BoardPage({
                             maxLanes={maxLanes}
                             runs={runs.data ?? []}
                             tasks={all}
+                            selectedKey={selectedLane}
+                            setSelectedKey={setSelectedLane}
                             chips={<FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />}
                           />
                         )}
