@@ -7744,3 +7744,10 @@ Run page keeps the answer rows: it shows no cards.
   must equal the merge branch's. This is a guard against mistakes, not a wall: a run pushes its branch anyway, and what
   a push starts is the repo host's setting.
 - Runs raise to priority 1 at most; 0 stays with the owner and the controllers.
+
+### 2027-01-01 — A CI start by a run is tied to one commit (VM-3163)
+
+- Files are compared at the branch's head commit, and the started CI run must be on that commit. Hosts start a branch,
+  not a commit, so this is checked after the start: another commit is cancelled and refused.
+- A start whose commit the host does not show within about 10 seconds is refused too, and the controller is told.
+- The report is the platform's own inbox item, so the run that caused it cannot withdraw it.

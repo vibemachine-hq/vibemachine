@@ -10,6 +10,7 @@
 import {
   GitProviderError,
   RUN_RIGHT_LIMITS,
+  type CiRunInfo,
   type InboxItem,
   type Memory,
   type OwnMemoryEdit,
@@ -30,6 +31,7 @@ import type { Grant } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { ControllerRequests } from '../inbox/controller-requests.js';
 import type { InboxService } from '../inbox/service.js';
 import type { IntegrationOpsService } from '../integrations/ops.js';
 import type { MemoryService } from '../memory/index.js';
@@ -46,6 +48,10 @@ const CLOSED: ReadonlySet<Task['status']> = new Set(['done', 'cancelled']);
 /** Statuses of the run's own task a dependency makes sense for. */
 const CURRENT: ReadonlySet<Task['status']> = new Set(['in_progress', 'review', 'blocked']);
 const WORKFLOW_DIR = '.github/workflows/';
+/** Waits between the looks for a run just started: a host may list it some seconds late. */
+const CI_RUN_LOOKS_MS = [1000, 2000, 3000, 4000];
+/** What the platform reports itself: the run can neither withdraw nor edit it. */
+const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 
 export interface NarrowRightsOptions {
   repos: Pick<
@@ -59,6 +65,10 @@ export interface NarrowRightsOptions {
   tasks: TaskService;
   /** The project's repo host (absent: no integrations, CI rights answer 409). */
   ops?: Pick<IntegrationOpsService, 'gitTarget' | 'rateCheck' | 'audit'>;
+  /** Tells the project controller about a CI run that could not be cancelled. */
+  requests?: Pick<ControllerRequests, 'request'>;
+  /** Tests: no real waiting. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 type RunActor = Extract<TaskActor, { kind: 'run' }>;
@@ -461,7 +471,8 @@ export class NarrowRights {
     }
     const head = await this.hosted(at, () => git.branchHead!(at.repo, ref));
     if (!head) throw HttpError.conflict(`${ref} is not on the repo host: push it first`, { reason: 'not_pushed' });
-    if (body.on === 'own_branch') await this.sameFiles(at, allowed, ref, record.merge_to);
+    const own = body.on === 'own_branch';
+    if (own) await this.sameFiles(at, allowed, { ref, sha: head }, record.merge_to);
     const repoName = record.name;
     const running = (
       await this.hosted(at, () => git.ciRuns!(at.repo, { workflow: body.workflow, branch: ref, sha: head }))
@@ -476,13 +487,18 @@ export class NarrowRights {
       });
       return { workflow: body.workflow, repo: repoName, ref, started: false, run: answer(running), runs_url: null };
     }
-    const started = Date.now();
-    const audit = (status: string) =>
+    const manual = async () =>
+      (await git.ciRuns!(at.repo, { workflow: body.workflow, branch: ref, limit: 50 })).filter(
+        (r) => r.event === 'workflow_dispatch',
+      );
+    const earlier = own ? new Set((await this.hosted(at, manual)).map((r) => r.id)) : null;
+    let started = Date.now();
+    const audit = (status: string, op = 'ci.dispatch') =>
       this.opts.ops!.audit(
         { grant },
         who.actor,
         // The answer names the run just started on the project's own branch: nothing from outside.
-        { integration: at.integration, integration_id: null, op: 'ci.dispatch', target: repoName, untrusted: false },
+        { integration: at.integration, integration_id: null, op, target: repoName, untrusted: false },
         run.project_id,
         status,
         Date.now() - started,
@@ -505,14 +521,125 @@ export class NarrowRights {
     this.record(run, who, right, `started ${body.workflow} on ${ref}`, reason, {
       data: { workflow: body.workflow, repo: repoName, ref, inputs, ci_run: result.run?.id ?? null },
     });
+    let ciRun = result.run;
+    if (earlier) {
+      // The host starts a branch, not a commit: only the started run says which commit it took.
+      ciRun = await this.startedRun(ciRun, earlier, manual);
+      if (ciRun?.sha !== head) {
+        started = Date.now();
+        throw await this.stopOther({ run, who, right, at, repoName, body, ref, head, ciRun, audit });
+      }
+    }
     return {
       workflow: body.workflow,
       repo: repoName,
       ref,
       started: true,
-      run: answer(result.run),
+      run: answer(ciRun),
       runs_url: result.runs_url,
     };
+  }
+
+  /** The CI run a start made, with its commit; null when the host does not show it in time. */
+  private async startedRun(
+    named: CiRunInfo | null,
+    earlier: ReadonlySet<string>,
+    list: () => Promise<CiRunInfo[]>,
+  ): Promise<CiRunInfo | null> {
+    // A host that does not name the run is asked for its newest one, which may be from an earlier start.
+    const id = named && !earlier.has(named.id) ? named.id : null;
+    if (id && named?.sha) return named;
+    const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+    for (const wait of [0, ...CI_RUN_LOOKS_MS]) {
+      if (wait) await sleep(wait);
+      const runs = await list().catch(() => []);
+      const found = runs.find((r) => r.sha && (id ? r.id === id : !earlier.has(r.id)));
+      if (found) return found;
+    }
+    return id ? named : null;
+  }
+
+  /**
+   * The started run is not on the compared commit, or nothing shows that it is: cancels it, tells the controller when
+   * that fails, and returns the refusal.
+   */
+  private async stopOther(o: {
+    run: Run;
+    who: RunActor;
+    right: RunRight;
+    at: GitTarget;
+    repoName: string;
+    body: RunCiStart;
+    ref: string;
+    head: string;
+    ciRun: CiRunInfo | null;
+    audit: (status: string, op: string) => void;
+  }): Promise<HttpError> {
+    const { run, at, body, ref, head, ciRun } = o;
+    const what = ciRun?.sha
+      ? `${ref} moved while ${body.workflow} was started: run ${ciRun.id} took ${ciRun.sha.slice(0, 12)}, not the ` +
+        `checked ${head.slice(0, 12)}`
+      : `the repo host does not show which commit of ${ref} the started ${body.workflow} runs`;
+    let problem = '';
+    if (!ciRun) problem = 'its run is not known';
+    else if (!at.git.cancelWorkflow) problem = `integration ${at.integration} cannot cancel CI runs`;
+    else {
+      try {
+        await this.hosted(at, () => at.git.cancelWorkflow!(at.repo, ciRun.id));
+        o.audit('ok', 'ci.cancel');
+      } catch (err) {
+        o.audit(err instanceof HttpError ? `${err.statusCode} ${err.code}` : 'error', 'ci.cancel');
+        problem = err instanceof Error ? err.message : String(err);
+      }
+    }
+    this.record(run, o.who, o.right, `${problem ? 'could not cancel' : 'cancelled'} ${body.workflow} on ${ref}`, what, {
+      counted: false,
+      data: { workflow: body.workflow, repo: o.repoName, ref, ci_run: ciRun?.id ?? null, sha: ciRun?.sha || null },
+    });
+    const reported = problem ? await this.report(run, body.workflow, o.repoName, `${what}.`, problem, ciRun) : false;
+    const outcome = !problem
+      ? 'It was cancelled: start it again when nothing pushes the branch.'
+      : `It was not cancelled (${problem}); ` +
+        (reported ? 'the controller was told.' : 'tell the controller with vibem controller request.');
+    return HttpError.conflict(`${what}. ${outcome}`, {
+      reason: ciRun?.sha ? 'branch_moved' : 'commit_unknown',
+      checked_sha: head,
+      ci_run: ciRun ? { id: ciRun.id, sha: ciRun.sha, url: ciRun.url } : null,
+      cancelled: !problem,
+      reported,
+    });
+  }
+
+  /** Whether the project controller (or, without one, the owner) was told to look at a CI run nobody checked. */
+  private async report(
+    run: Run,
+    workflow: string,
+    repo: string,
+    what: string,
+    problem: string,
+    ciRun: CiRunInfo | null,
+  ): Promise<boolean> {
+    const project = this.repos.projects.get(run.project_id);
+    if (!project || !this.opts.requests) return false;
+    try {
+      await this.opts.requests.request(
+        project,
+        run,
+        {
+          summary: `check and stop a CI run of ${workflow} in ${repo}`,
+          details:
+            `Run ${run.id} started it, but its files were not checked against the merge branch: ${what}\n\n` +
+            `Not cancelled: ${problem}.${ciRun?.url ? `\n\nCI run: ${ciRun.url}` : ''}`,
+          cause: 'platform',
+          urgent: true,
+        },
+        null,
+        SYSTEM,
+      );
+      return true;
+    } catch {
+      return false; // The refusal then asks the run to report it.
+    }
   }
 
   /** The allowlist entry that permits exactly this start; 403 otherwise. */
@@ -544,13 +671,22 @@ export class NarrowRights {
 
   /**
    * A run can edit the workflow on its own branch: the workflow file and the entry's `unchanged` files must be as on
-   * the merge branch, so the allowlist speaks about the content the owner knows.
+   * the merge branch, so the allowlist speaks about the content the owner knows. Both sides are read at one commit.
    */
-  private async sameFiles(at: GitTarget, entry: RunCiWorkflow, ref: string, mergeTo: string): Promise<void> {
+  private async sameFiles(
+    at: GitTarget,
+    entry: RunCiWorkflow,
+    { ref, sha }: { ref: string; sha: string },
+    mergeTo: string,
+  ): Promise<void> {
+    const mergeHead = await this.hosted(at, () => at.git.branchHead!(at.repo, mergeTo));
+    if (!mergeHead) throw HttpError.conflict(`${mergeTo} is not on the repo host`, { reason: 'no_branch' });
     for (const path of [`${WORKFLOW_DIR}${entry.workflow}`, ...entry.unchanged]) {
-      const read = (branch: string) =>
-        this.hosted(at, () => at.git.readFile!({ repo: at.repo, path, branch })).then((f) => f?.content ?? null);
-      const [own, merged] = [await read(ref), await read(mergeTo)];
+      const read = (commit: string) =>
+        this.hosted(at, () => at.git.readFile!({ repo: at.repo, path, branch: commit })).then(
+          (f) => f?.content ?? null,
+        );
+      const [own, merged] = [await read(sha), await read(mergeHead)];
       if (own === null || own !== merged) {
         throw new HttpError(
           403,

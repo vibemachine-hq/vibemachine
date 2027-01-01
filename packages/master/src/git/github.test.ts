@@ -1580,6 +1580,30 @@ describe('GitHubProvider (VM-16)', () => {
       await expect(gh.rerunWorkflow('app', '8')).rejects.toThrow('CI run 8 not found');
     });
 
+    it('cancelWorkflow: cancel and force-cancel; one accepted is enough (VM-3163)', async () => {
+      let cancel: [number, unknown?] = [202, {}];
+      let force: [number, unknown?] = [202, {}];
+      const s = scripted({
+        ...me,
+        'POST /repos/octo/app/actions/runs/7/cancel': () => cancel,
+        'POST /repos/octo/app/actions/runs/7/force-cancel': () => force,
+      });
+      const gh = provider(s.fetchFn);
+      await gh.cancelWorkflow('app', '7');
+      expect(s.calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([
+        '/repos/octo/app/actions/runs/7/cancel',
+        '/repos/octo/app/actions/runs/7/force-cancel',
+      ]);
+      force = [500, {}];
+      await gh.cancelWorkflow('app', '7');
+      force = [409, {}];
+      cancel = [409, { message: 'Cannot cancel a workflow run that is completed' }];
+      await expect(gh.cancelWorkflow('app', '7')).rejects.toThrow('is completed');
+      cancel = [403, { message: 'Resource not accessible by integration' }];
+      await expect(gh.cancelWorkflow('app', '7')).rejects.toThrow("'Actions: Read and write'");
+      await expect(gh.cancelWorkflow('app', '8')).rejects.toThrow('CI run 8 not found');
+    });
+
     describe('commitChecks answers every check or fails: none reported counts as green (VM-2463)', () => {
       type Answer = [number, unknown];
       const runsOf = (n: number, last = 'success') =>

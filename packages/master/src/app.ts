@@ -5341,30 +5341,31 @@ export async function buildApp({
           now,
           ...(bus ? { events: bus } : {}),
         });
+        const controllerRequests = runService
+          ? new ControllerRequests({
+              inbox,
+              reload: (id) => db.repos.inbox.get(id),
+              send: (project, request) => controllerEvents!.open(project, { kind: 'run_request', ...request }),
+              // VM-1046: a request to place tasks in the lane they are in already is refused up front.
+              ...(laneService
+                ? {
+                    laneOf: (project: Project, ref: string) => {
+                      const task = db.repos.tasks.resolve(ref);
+                      if (!task || task.project_id !== project.id) return null;
+                      const lane = laneService.placement(task);
+                      return lane ? { task_key: task.key, lane } : null;
+                    },
+                  }
+                : {}),
+            })
+          : undefined;
         registerInboxRoutes(
           api,
           { repos: db.repos },
           inbox,
           taskService,
           confirmations,
-          runService
-            ? new ControllerRequests({
-                inbox,
-                reload: (id) => db.repos.inbox.get(id),
-                send: (project, request) => controllerEvents!.open(project, { kind: 'run_request', ...request }),
-                // VM-1046: a request to place tasks in the lane they are in already is refused up front.
-                ...(laneService
-                  ? {
-                      laneOf: (project: Project, ref: string) => {
-                        const task = db.repos.tasks.resolve(ref);
-                        if (!task || task.project_id !== project.id) return null;
-                        const lane = laneService.placement(task);
-                        return lane ? { task_key: task.key, lane } : null;
-                      },
-                    }
-                  : {}),
-              })
-            : undefined,
+          controllerRequests,
           bus && permissionService
             ? new NarrowRights({
                 repos: db.repos,
@@ -5374,6 +5375,7 @@ export async function buildApp({
                 inbox,
                 tasks: taskService,
                 ...(integrationOps ? { ops: integrationOps } : {}),
+                ...(controllerRequests ? { requests: controllerRequests } : {}),
               })
             : undefined,
         );
