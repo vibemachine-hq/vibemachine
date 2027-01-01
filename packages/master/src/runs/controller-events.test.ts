@@ -232,6 +232,32 @@ describe('requests from runs (VM-3159)', () => {
     expect(() => cards.update(id, { state: 'needs_you' }, undefined, 'owner')).toThrow(/note is required/);
   });
 
+  it.each(['done', 'declined'] as const)(
+    'a card marked %s while it waits is not delivered, unless the owner wrote in its thread (VM-3168)',
+    async (state) => {
+      const run = await session();
+      const open = async (title: string) => {
+        await cards.open(shop, { kind: 'follow_up', source: 'Follow-up', title, text: title });
+        return all().find((c) => c.title === title)!.id;
+      };
+      await open('First');
+      const closed = await open('Second');
+      const discussed = await open('Third');
+      cards.say(discussed, { text: 'Is it still needed?' }, undefined, 'owner');
+      for (const id of [closed, discussed]) cards.update(id, { state }, undefined, `controller:${shop.id}`);
+      expect(card(closed)).toMatchObject({ state, queued: false });
+      ev(run, working, done);
+      await settle();
+      expect(sent).toHaveLength(2);
+      expect(sent[1]!.text).toContain('Is it still needed?');
+      ev(run, working, done);
+      await settle();
+      expect(sent).toHaveLength(2);
+      expect(card(closed)).toMatchObject({ state, started_at: null });
+      expect(card(discussed)).toMatchObject({ state, queued: false });
+    },
+  );
+
   it('a usage limit gives it back; after the reset it goes again, once', async () => {
     const run = await session();
     const r = await request('Merge it');

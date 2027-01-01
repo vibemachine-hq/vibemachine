@@ -4203,7 +4203,8 @@ event's `data.placement`.
   turn ends is the owner's (`needs_you`), an owner check stays with the controller until its deadline. Until then the
   item is `handled_by` the controller: it pushes nothing and is not in "Needs you". An event without an item that needs
   the owner gets one; its answer goes into the thread. A usage limit or an ended session puts the event back in the
-  queue; after three failed turns it is the owner's.
+  queue; after three failed turns it is the owner's. One closed (`done`, `declined`) while it still waits is not
+  delivered, unless a message of the owner waits in its thread (VM-3168).
   In the chat each is a compact card (who asks, title, state, outcome) where the controller got it; its turns leave the
   conversation and show in the card, folded: the request, the thread with a box for the owner, the controller's work.
   Neighbouring cards that need nothing are one row ("6 requests handled"). A `needs_you` card stands on its own, open,
