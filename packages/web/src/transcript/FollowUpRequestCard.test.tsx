@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatRequestCard } from './ChatRequestCard.js';
 import { chatRequestsKey, isChatRequestsKey } from './chatRequestParts.js';
 import { followUpWhenLabel } from './FollowUpRequestCard.js';
@@ -107,6 +107,13 @@ describe('follow-up times in the page format and cron in words (VM-1261)', () =>
   // A zone whose clock is not the test machine's, whatever that is.
   const far = new Date(next).getTimezoneOffset() === -330 ? 'Asia/Tokyo' : 'Asia/Kolkata';
   const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // The label names the year of another year's day: the clock stays in the year of `next`.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-07T07:00:00.000Z') });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it('a time reads like "stops waiting"; a cron and its next day are in one zone, named when it is not mine', () => {
     expect(followUpWhenLabel({ on: 'time', at: next })).toBe(`at ${fullTime(next)}`);
