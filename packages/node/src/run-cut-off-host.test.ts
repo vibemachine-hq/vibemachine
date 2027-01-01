@@ -26,12 +26,16 @@ import {
 
 let w: World;
 let systemd: ReturnType<typeof fakeSystemd>;
+/** Ends what is left of the test's dead agent: it would poll its run's output for ever (VM-3172). */
+let bury: (() => Promise<void>) | undefined;
 beforeEach(async () => {
   w = await world();
   systemd = fakeSystemd();
 });
 afterEach(async () => {
   systemd.killAll();
+  await bury?.();
+  bury = undefined;
   await w.close();
 });
 
@@ -67,6 +71,10 @@ async function hostRun(how: 'finished meanwhile' | 'reboot') {
   if (how === 'reboot') await until(() => (w.adoptState()?.lines as number) >= 2, 8000, 'adoption state');
   else await until(() => w.adoptState() !== undefined, 8000, 'adoption state');
   process1.die();
+  bury = async () => {
+    process1.bury();
+    await until(() => one.rec.exits.length > 0, 8000, 'the dead agent is done');
+  };
   die(one.ex, boxes);
   if (how === 'reboot') {
     systemd.killAll();
