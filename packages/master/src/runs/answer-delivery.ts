@@ -300,6 +300,11 @@ export class AnswerDelivery {
     }
   }
 
+  /** The session did not wake: what it was woken with, known here also after a master restart (VM-3174). */
+  notWoken(runId: string): void {
+    for (const t of this.of(runId, 'delivered')) this.missed(t.id, { reached: false, retryMs: ANSWER_WAKE_RETRY_MS });
+  }
+
   /** The session is over: what it did not read goes to the next one. */
   over(runId: string): void {
     this.reporting.delete(runId);

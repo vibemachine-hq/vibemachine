@@ -4050,7 +4050,8 @@ export class RunService {
     this.wokenWith.delete(run.id);
     if (opts.wake) {
       this.requeue(run, woken ?? []);
-      // After a master restart only the card knows it was in that wake-up (VM-3173).
+      // After a master restart only the answer and the card know they were in that wake-up (VM-3174, VM-3173).
+      this.answers?.notWoken(run.id);
       this.workerEvents?.notWoken(run.id);
     }
     // Refreshed mid-turn (task VM-99): the turn ended before the node acted on the stop — the session ends now instead

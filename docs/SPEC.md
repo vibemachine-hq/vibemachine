@@ -4162,8 +4162,9 @@ event's `data.placement`.
   away; tried again every 30 s, less often after failures), `delivered`, then `read` once the session went on after it
   or fetched the answer itself. It is delivered exactly once over a master restart, a usage limit and a lost session: a
   repeated send has the same message id, which the CLI runs once; what a session did not read before its limit or its
-  end goes to the next one, marked as sent again. An answer the session refuses at once stays answerable. The session
-  may report what came of any answer (`vibem chat result <id> result applied|failed|skipped -m "<line>"`). The
+  end goes to the next one, marked as sent again. An answer whose session does not wake waits and is sent again after
+  5 minutes, also when the master restarted between the wake-up and its failure (VM-3174). An answer the session refuses
+  at once stays answerable. The session may report what came of any answer (`vibem chat result <id> result applied|failed|skipped -m "<line>"`). The
   message's `run.input` event names the request (`data.chat_request_id`, `chat_request_kind`; VM-1150). A chat
   (controller chat, chats) shows the answer **on the request's card** only (VM-3158): the choice, the owner's note, the
   reported result (a plan's per item) and `waiting`, `delivered <time>` or `read by the controller <time>`; no message and

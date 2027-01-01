@@ -225,6 +225,34 @@ describe('an answer to a session that does not run', () => {
     expect(sent.map((s) => s.kind)).toEqual(['resume', 'resume']);
     expect(request(req.id).delivery).toBe('delivered');
   });
+
+  it.each(['failed', 'interrupted'] as const)(
+    'also when the master restarted during the wake-up: %s (VM-3174)',
+    async (wake) => {
+      const run = await session();
+      svc.idle(run, 'idle', 'node:pi');
+      const req = ask(stored(run.id));
+      await answer(req);
+      expect(request(req.id).delivery).toBe('delivered');
+      master();
+      svc.idle(stored(run.id), 'did not wake', 'node:pi', { wake });
+      await settle();
+      await requests.answers.sweep();
+      expect(request(req.id).delivery).toBe('waiting');
+      expect(sent).toHaveLength(1);
+      nowMs += 6 * 60_000;
+      await requests.answers.sweep();
+      expect(sent.map((s) => s.kind)).toEqual(['resume', 'resume']);
+      // The same id: the CLI runs it once.
+      expect(sent[1]!.id).toBe(sent[0]!.id);
+      expect(request(req.id).delivery).toBe('delivered');
+      ev(runs(run), { kind: 'input_read', id: sent[1]!.id }, working, done);
+      expect(request(req.id).delivery).toBe('read');
+      nowMs += 60 * 60_000;
+      await requests.answers.sweep();
+      expect(sent).toHaveLength(2);
+    },
+  );
 });
 
 describe('exactly once', () => {
