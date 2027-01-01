@@ -7755,3 +7755,14 @@ Run page keeps the answer rows: it shows no cards.
   (VM-3164): it counts, its run is looked for and checked. When none shows up the controller is told too, although
   often nothing started: a needless look is cheaper than a run nobody checked. Only a refusal (4xx) or a connection
   that was never made is a plain failure.
+
+### 2027-01-01 — Measurements are not repeated; the owner closes a task in review without a test run (VM-3175)
+
+- Owner request 2027-01-01. `task_types.test.test_verification` is off by default, like research: type `test` is mostly
+  measurements, and a change outside the document paths still gets its test run. It uses `research.write_paths`: a
+  second path list would only drift from it. `task_types.test` has no other rules; test tasks stay plain dev work.
+- No second action: "Mark done" already closed a task in review. There it is now called "Done without a test run", and
+  the history says so and by whom.
+- A running test run is told to clean up, never killed: it may hold a device, a mount or a changed setting.
+- An explicit choice (`test_verification`) also closes a task a test run already has; an automatic close leaves the
+  answer to that run.

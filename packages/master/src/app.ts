@@ -5437,6 +5437,7 @@ export async function buildApp({
             repos: db.repos,
             now,
             ...(laneService ? { lanes: laneService } : {}),
+            testRunReason: (task) => documentReviews?.blocker(task) ?? null,
             // Per-task merge on review (VM-1603).
             ...(runMerges ? { merges: runMerges } : {}),
             // Checks by touched path (VM-1745): the run's shell commands from its transcript.

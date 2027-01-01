@@ -209,6 +209,7 @@ export const SETTING_SUBGROUPS: Partial<
         'task_types.research.write_paths',
         'task_types.research.max_tasks',
         'task_types.research.test_verification',
+        'task_types.test.test_verification',
         'task_types.design.write_paths',
         'task_types.design.max_tasks',
         'task_types.design.approval',
@@ -578,6 +579,18 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Off = a research task whose runs changed only the research paths is done at review, without a test run. On = ' +
         'it gets a test run like any other task. A change outside those paths, or extra checks on the task, always ' +
         'gets one. A task can choose for itself (Test run in its form).',
+      control: sw,
+      related: ['task_types.research.write_paths', 'require_test_verification'],
+    },
+    'task_types.test.test_verification': {
+      scope: 'project',
+      subgroup: 'task_types',
+      label: 'Test run for document-only test tasks',
+      description:
+        'Off = a task of type test (a measurement, a check on a device) whose runs changed only the research paths is ' +
+        'done at review: no test run measures the same again. On = it gets a test run like any other task. A change ' +
+        'outside those paths, or extra checks on the task, always gets one. A task can choose for itself (Test run ' +
+        'in its form).',
       control: sw,
       related: ['task_types.research.write_paths', 'require_test_verification'],
     },

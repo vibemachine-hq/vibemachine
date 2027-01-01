@@ -970,14 +970,22 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   `ready` with a rejection note and `attempts+1`. Projects may switch this off (`require_test_verification: false`):
   then a dev run's `review` applies the verification at once — `done`, or `verified` + approval with `owner_review`
   (task 51).
-- **Document-only work closes without a test run** (VM-2736): a `research` task
-  (`task_types.research.test_verification: false`, the default), or a task of another type with
-  `test_verification: false` (`true` = always a test run, null = by type), goes from review to `done` (`verified` with
+- **Document-only work closes without a test run** (VM-2736): a `research` or `test` task
+  (`task_types.<type>.test_verification: false`, the default; `test` since VM-3175: a measurement is not repeated), or
+  a task of another type with `test_verification: false` (`true` = always a test run, null = by type), goes from review to `done` (`verified` with
   `owner_review`) once every run that worked on it changed only `task_types.research.write_paths` and its work is on
   the merge branch: at review when that merged it, else after the run-end merge. The note `No test run: …` in its
   history says why. A path outside, a run whose changes are not known (lost, failed push, no path list, from before
   VM-2736), unmerged work, or extra checks (`verification`) on the task mean a normal test run. Runs keep what they
   changed in `stamps.doc_changes` and `stamps.landed_repos`.
+  Changing the task's choice (or its type or extra checks) in review applies at once (VM-3175), also when a test run has
+  the task already; otherwise a test run that has it answers. A task that does not qualify says why
+  (`test_run_reason` of `GET /tasks/:id`): on its page and in `vibem task show|set`.
+- **Done without a test run** (VM-3175): the owner or a controller marks a task in review done (the task page's button,
+  `vibem task done <KEY>`), whatever its runs changed. Its history says `No test run: closed by <who>`. A test run not
+  running yet drops the task; a running one is not stopped but told to start no further check, clean up what it started
+  (processes, mounts, settings, test copies, containers), give back its test devices and go on or end. A status set
+  directly tells it the same.
 - `attempts >= max_attempts` → `blocked` + inbox item with the diagnosis.
 - The owner or a controller moves a `ready` task back to `backlog` with `unready` (task 542; on the board: drag it
   below the To do column's backlog divider); runs cannot.
@@ -2063,6 +2071,7 @@ task_types:
               guards: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50,
                         self_raise_max: 50 },
               test_verification: false }   # VM-2736: no test run when only write_paths changed
+  test:     { test_verification: false }   # VM-3175: the same for test tasks, by research.write_paths; no other rules
   design:   { write_paths: ["docs/design/**"], max_tasks: 3, guards: { …, self_raise_max: null },
               approval: owner, concurrency: 1, variants: [] }
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)

@@ -435,7 +435,7 @@ function PhoneActionBar({
             onClick={() => act.run(a)}
             className={`${BAR_BUTTON} ${!offer && i === 0 ? 'bg-ac text-ac-tx' : 'border border-bd text-tx hover:bg-s2'}`}
           >
-            {actionLabel(a, mode)}
+            {actionLabel(a, mode, task)}
           </button>
         ))}
         <button
@@ -464,7 +464,7 @@ function PhoneActionBar({
                   act.run(a);
                 }}
               >
-                {`${actionLabel(a, mode)}${asksFirst(a, mode) ? '…' : ''}`}
+                {`${actionLabel(a, mode, task)}${asksFirst(a, mode) ? '…' : ''}`}
               </button>
             ))}
           <p className={SHEET_LABEL}>Task</p>
@@ -1092,6 +1092,12 @@ export function DrawerBody({
           ))}
         </div>
         {trust ? <div className="mt-2 text-[13px] leading-6">{trust}</div> : null}
+        {task.status === 'review' && task.test_run_reason ? (
+          // Documents alone need no test run, but this task does not qualify (VM-3175).
+          <p className="mt-2 text-[13px] leading-5 break-words text-tx2" data-testid="task-test-run-reason">
+            <span className="text-tx3">Waits for a test run:</span> {task.test_run_reason}
+          </p>
+        ) : null}
         {followup ? (
           <FollowupWait
             followup={followup}
@@ -1698,7 +1704,7 @@ export function TaskQuestions({
 
 /**
  * The task's actions in one row under the title (VM-2755), everywhere but in the phone drawer (its bar has them): the run
- * button first, Mark done (and Reject in review), everything else behind ⋯. A pause point once set shows below with
+ * button first, Mark done (in review Done without a test run, and Reject), everything else behind ⋯. A pause point once set shows below with
  * Remove.
  */
 function TaskActionRow({ task, project }: { task: Task; project: Project }) {
@@ -1711,7 +1717,7 @@ function TaskActionRow({ task, project }: { task: Task; project: Project }) {
   const pausePoint = pointFor(points.data, pauseTarget);
   const closed = ['done', 'verified', 'cancelled'].includes(task.status);
   const statusItem = (a: TaskAction): MenuItem => ({
-    label: `${actionLabel(a, mode)}${asksFirst(a, mode) ? '…' : ''}`,
+    label: `${actionLabel(a, mode, task)}${asksFirst(a, mode) ? '…' : ''}`,
     onPick: () => act.run(a),
     danger: a === 'cancel',
   });
@@ -1733,7 +1739,7 @@ function TaskActionRow({ task, project }: { task: Task; project: Project }) {
         <div className="contents" role="group" aria-label="Status actions">
           {shown.map((a) => (
             <Button key={a} className="px-2.5!" disabled={act.pending} onClick={() => act.run(a)}>
-              {actionLabel(a, mode)}
+              {actionLabel(a, mode, task)}
             </Button>
           ))}
           <MoreActions groups={groups.filter((g) => g.length > 0)} disabled={act.pending} />

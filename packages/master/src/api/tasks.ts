@@ -86,6 +86,8 @@ export function registerTaskRoutes(
     merges?: Pick<MergeService, 'integrateTask'> & Partial<Pick<MergeService, 'settleGate'>>;
     /** How long a review waits for its per-task merge (default 2 min) before answering 503 `merge_pending`. */
     integrateWaitMs?: number;
+    /** Why a task in review still waits for a test run (VM-3175, `DocumentReviews.blocker`). */
+    testRunReason?: (task: Task) => string | null;
     /** A run's raw transcript pages (VM-1745: which required commands the run's log shows). */
     transcripts?: TranscriptReader;
   },
@@ -302,11 +304,18 @@ export function registerTaskRoutes(
     return followups.create(project(params.id).id, body, who(principal));
   });
   registerRoute(api, routes.lookupTasks, deps, ({ query }) => ({ items: service.previews(query.keys) }));
-  registerRoute(api, routes.getTask, deps, ({ params }) => withLane(service.load(params.id)));
+  /** Why a task in review still waits for a test run although documents alone need none (VM-3175). */
+  const withTestReason = (task: Task): Task => {
+    const why = deps.testRunReason?.(task);
+    return why ? { ...task, test_run_reason: why } : task;
+  };
+  registerRoute(api, routes.getTask, deps, ({ params }) => withTestReason(withLane(service.load(params.id))));
   // Writes honour `If-Match` (SPEC §17.1): `expectVersion` throws 409 version_conflict on a stale version.
-  registerRoute(api, routes.updateTask, deps, ({ params, body, principal, expectVersion }) =>
-    service.update(expectVersion(service.load(params.id)), body, who(principal)),
-  );
+  registerRoute(api, routes.updateTask, deps, ({ params, body, principal, expectVersion }) => {
+    const updated = service.update(expectVersion(service.load(params.id)), body, who(principal));
+    // The choice applies at once to a task in review (VM-3175): answer the task as it is now, or why it stays.
+    return body.test_verification === undefined ? updated : withTestReason(service.load(updated.id));
+  });
   registerRoute(api, routes.deleteTask, deps, ({ params, principal, expectVersion }) => {
     service.delete(expectVersion(service.load(params.id)), who(principal));
     return { ok: true as const };

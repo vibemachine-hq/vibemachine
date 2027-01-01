@@ -125,6 +125,7 @@ describe('How agents work: the Task types block (VM-1841)', () => {
       'task_types.research.write_paths',
       'task_types.research.max_tasks',
       'task_types.research.test_verification',
+      'task_types.test.test_verification',
       'task_types.design.write_paths',
       'task_types.design.max_tasks',
       'task_types.design.approval',

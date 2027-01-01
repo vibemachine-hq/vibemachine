@@ -106,6 +106,32 @@ describe('document-only tasks through the app (VM-2736)', () => {
     expect((await reviewed({}, [DOC])).status).toBe('review');
   });
 
+  it('if-needed on a task in review closes it in the answer, or the answer and the task say why not (VM-3175)', async () => {
+    const paths = vi.spyOn(MergeSecretScan.prototype, 'changedPaths');
+    const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' } as never).id;
+    const call = async (method: 'GET' | 'PATCH', id: string, payload?: object) =>
+      (
+        await app.inject({
+          method,
+          url: `/api/v1/tasks/${id}`,
+          headers: { authorization: `Bearer ${tokens.create({ scope: 'owner' }).secret}` },
+          ...(payload ? { payload } : {}),
+        })
+      ).json() as Task;
+    const inReview = async (changed: string[]) => {
+      paths.mockResolvedValue(changed);
+      const { task, run } = work({ type: 'chore' }, node);
+      return review(task, run);
+    };
+    const documents = await inReview([DOC]);
+    expect((await call('GET', documents.id)).test_run_reason).toBeUndefined();
+    expect((await call('PATCH', documents.id, { test_verification: false })).status).toBe('done');
+    const code = await inReview([DOC, 'src/a.ts']);
+    const answer = await call('PATCH', code.id, { test_verification: false });
+    expect(answer).toMatchObject({ status: 'review', test_run_reason: expect.stringContaining('workspace:src/a.ts') });
+    expect((await call('GET', code.id)).test_run_reason).toBe(answer.test_run_reason);
+  });
+
   it('a research task waits for its run: the node reports the exit, the branch merges, the task is done', async () => {
     const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
     const master = `http://127.0.0.1:${port}`;

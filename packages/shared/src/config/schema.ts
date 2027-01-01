@@ -403,6 +403,12 @@ function build() {
        */
       research: typeRules.extend({ test_verification: z.boolean() }),
       /**
+       * Measurements and checks (type `test`, VM-3175): plain dev work without paths or guards of its own.
+       * `test_verification` false = a task whose runs changed only `research.write_paths` closes at review without a
+       * test run that would measure again; true = it gets one like any other task.
+       */
+      test: obj({ test_verification: z.boolean() }),
+      /**
        * Design review (VM-218, SPEC §6.2.1): who approves a finished design before its implementation starts —
        * `owner` (default; an approval item in the inbox), `controller` (the project controller reviews it against
        * DESIGN.md and may leave it to the owner) or `none` (done at once; the item is only a record).
@@ -1563,6 +1569,7 @@ export const DEFAULT_CONFIG: Config = {
       },
       test_verification: false,
     },
+    test: { test_verification: false },
     // Design tasks (VM-521): mockups of pages/screens as standalone HTML plus screenshots, under docs/design/ only.
     design: {
       write_paths: ['docs/design/**'],
