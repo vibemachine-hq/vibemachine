@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { installErrorHandlers } from '../src/errors.js';
-import { freeTestPort } from './ports.js';
+import { listenOnTestPort } from './ports.js';
 
 interface Line {
   level: number;
@@ -58,8 +58,7 @@ beforeAll(async () => {
   app.post('/broken', async () => {
     throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
   });
-  port = await freeTestPort();
-  await app.listen({ port, host: '127.0.0.1' });
+  port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
 });
 afterAll(() => app.close());
 

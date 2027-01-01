@@ -15,7 +15,7 @@ import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
-import { listenOnTestPort } from './ports.js';
+import { holdPort, listenAgain, listenOnTestPort } from './ports.js';
 
 const until = async (what: () => boolean, ms = 8000) => {
   const end = Date.now() + ms;
@@ -133,9 +133,12 @@ const startRun = async () => {
 /** Stops the master, starts it again on the same port and waits until the node is back. */
 async function restart() {
   await app!.close();
+  // Another vitest worker would take the free port while the master is down (VM-3167).
+  const release = await holdPort(port);
   await until(() => agent!.state !== 'connected');
   app = await master();
-  await app.listen({ port, host: '127.0.0.1' });
+  await release();
+  await listenAgain(app, port);
   await until(() => agent!.state === 'connected');
 }
 
