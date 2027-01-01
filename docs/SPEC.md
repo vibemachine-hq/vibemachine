@@ -4949,9 +4949,38 @@ start says so (CLI `rights:` line, the New chat dialog); for global reads ask th
 | `tasks.release` (own `in_progress` → `ready`, with a note) | own | own | own | own | own | own | ✓ (any) | ✓ (any) | VM-885 (done): before, only the run's end released its tasks (VM-128). `vibem task release <KEY> -m <why>`: the note is appended to the handoff, the task leaves `run.task_ids`, event `task.released`; another's task 403. Released by the owner or a controller, holders are steered off it as on a status patch. |
 | `tasks.cancel_duplicate` | backlog/ready not held by another run | same | same | same | same | same | ✓ | ✓ | VM-885 (done, owner question Q1): extends VM-243 to tasks anyone filed; `duplicate_of` open or done; started tasks and tasks another active run holds 403. The owner gets a notice (below). |
 | `tasks.cancel` (any task), `tasks.set_status` (reopen, unready, status patch), `tasks.allow_tasks`, `source` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | Planning; `allow_tasks` lets side runs file `ready` follow-ups (VM-225, VM-880). |
+| `tasks.unblock` (a backlog task that blocks its own → `ready`) | own task waits | same | same | same | same | ✗ | ✗ | ✗ | VM-3161 (done): "Narrow rights" below; controllers have `tasks.set_status`. |
+| `tasks.raise_red_gate` (priority of a task that keeps the merge branch red, to 1 at most) | proj | same | same | same | same | ✗ | ✗ | ✗ | VM-3161 (done): the named check must fail on the merge branch now; controllers have `tasks.priority`. |
 | `tasks.create` | ✓ | ✓ | ✓ | own types as asked, any other type as `backlog` (`ready` follow-ups with `allow_tasks`) | same as R | ✓ | ✓ | ✓ | VM-880 (done): `backlog` is the real protection (VM-225); requiring `allow_tasks` first added a round-trip and no safety. |
 | `tasks.create_bulk` (runs: create ops only, counted by `tasks_created`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-880 (done): each create op is checked like a single create; a run's update, delete and action ops fail with `forbidden`. An explicit deny of `tasks.create`, `tasks.edit` or `tasks.delete` fails the matching op with `forbidden` too (VM-2010). |
 | `tasks.history_revert` (others' writes) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
+
+**Narrow rights** (VM-3161). Small actions a run used to ask its controller for, each with a capability of its own,
+allowed to dev, test, parallel test and merge runs and denied to chats and controllers (they have the wide ones).
+`memory.edit`, `integrations.ops_write` and `tasks.set_status` stay denied to runs. All go through one check
+(`packages/master/src/runs/narrow-rights.ts`): the capability (`ask` works as everywhere), a reason of at least 10
+characters, a limit per run (`run_rights.limits`, counted from the stored events; over it 429 `guard_exceeded` with
+`reason: run_right_limit`), and a run that worked on untrusted input (§6.5, the sources that hold its merge) keeps only
+the first two. Every use is one `run.right_used` event (run, capability, target, reason); `counted: false` = nothing
+was started.
+
+- `memory.edit_own`: the entry's `memory.created` event names the run; never the project state.
+- `inbox.withdraw_own`: open items with `created_by` = the run. It resolves without an answer, so nothing it asked for
+  happens; tasks it alone blocked go back to ready. Refused (`not_withdrawable`): task approvals and owner checks a task
+  waits for, design reviews, duplicate notices, the platform's own gates, an item that blocks a task the run does not hold.
+- `inbox.owner_task`: refused when an open owner task of the project reads like it. It does not go stale with its run.
+- `tasks.unblock`: the target is a backlog task of the project; the run's own open task gets it as a dependency and nobody
+  claims it. Refused as `on_hold`: the last move to the backlog was the owner's or a controller's (or the history does
+  not say), a follow-up's trigger is pending, a merge task, a research or design run's own follow-up work. A task merely
+  created in the backlog is not on hold. Untrusted tasks still need their approval (VM-844).
+- `tasks.raise_red_gate`: an open, trusted task, upwards only, to priority 1 at most; the named CI check must be failing
+  on the head of the repo's merge branch. Hosts without CI checks: a controller request.
+- `integrations.ci_own_branch`, `integrations.ci_check`: start a workflow of `run_rights.ci_workflows` (`{workflow, on:
+  [own_branch|integration], repo?, inputs: {name: [values]}, unchanged: [files]}`, default empty, set by the owner or a
+  controller) on the run's pushed branch or the merge branch. Other inputs and values are refused. On the run's branch
+  the workflow file and the `unchanged` files must equal the merge branch's (`workflow_changed`), because a run can
+  edit them. One queued or running for the head commit is answered instead of a second start. The list cannot see what
+  other files a workflow runs: list only workflows that publish and deploy nothing there.
 
 **Duplicate notice** (VM-885). A run's duplicate cancel raises a low-urgency `proposal` item for the owner — not
 blocking — titled `<KEY> cancelled as a duplicate of <ORIG>`, linked to both tasks, with the run's
@@ -4978,6 +5007,9 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 |---|---|---|---|---|---|---|---|---|---|
 | `memory.read` / `memory.write` (search, add) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | `memory.state` / `memory.edit` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
+| `memory.edit_own` (change or delete entries the same run created) | own | own | own | own | own | ✗ | ✗ | ✗ | VM-3161 (done): "Narrow rights" below. |
+| `inbox.withdraw_own` (close its own open item, with a reason, unanswered) | own | own | own | own | own | ✗ | ✗ | ✗ | VM-3161 (done). |
+| `inbox.owner_task` (something only a person can do) | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | VM-3161 (done): duplicate check, limit per run; controllers create any item. |
 | `inbox.create` (question, decision, approval, proposal, blocked; an owner check only via `tasks.wait_owner` on its own task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | same | same | proj | proj | all | VM-883 (done): research could not see 46 of the 49 items it classified; VM-1890: research and design work runs as dev runs with the dev role (own + task-linked). Secret answers stay owner-only (`GET /inbox/:id/secret`). |
 | `inbox.answer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | questions | questions | Approvals stay owner-only (decision 51). |

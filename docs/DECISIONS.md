@@ -7730,3 +7730,17 @@ Run page keeps the answer rows: it shows no cards.
 - Second part (web, digest, prompts): a card stands where the controller got the request, not where it was filed, so it
   never splits an answer to the owner and handled ones stand together. The owner check and diagnosis notices in the
   Inbox stay (they push nothing); the digest line sums up, it does not replace them.
+
+### 2027-01-01 — Runs do small own actions themselves (VM-3161)
+
+- Owner request 2026-12-31, seven points approved 2027-01-01. Seven narrow capabilities instead of opening
+  `memory.edit`, `integrations.ops_write` or `tasks.set_status`, which reach everybody's entries, comments and statuses.
+- Routes of their own, not a wider scope on the existing ones: a route's scope equals its capability's default for
+  every role, and these routes require a reason.
+- Limits are counted from the stored `run.right_used` events, not in memory: a master restart gives no fresh allowance.
+- A task created in the backlog is not "on hold"; one the owner or a controller moved there is. Without history it
+  counts as held.
+- A workflow's name says nothing about its content on the run's own branch, so the file (and the files the entry names)
+  must equal the merge branch's. This is a guard against mistakes, not a wall: a run pushes its branch anyway, and what
+  a push starts is the repo host's setting.
+- Runs raise to priority 1 at most; 0 stays with the owner and the controllers.

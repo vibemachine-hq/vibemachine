@@ -175,6 +175,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '24ba0f3ecada102a5c1dc660e6e67913d22101cc124c78c6fd14936eea9b4d9c', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
     '70122223779028b4e6a89e31760c00be21214e83c61a0c666a8cf14b8d461784', // VM-3124 (owner checks split: --run-step, --owner-step, --run-cannot)
     '54a0776c7831c2e9876b63f1db8146ecc62fb9a2878ffd4a4ba343d4e1b569a4', // merge VM-3124 (owner checks split + --risky)
+    '5e93dd72aaca59f534fbad4bacdb504760487385559ee272f66b5313dec0cc42', // VM-3161 (small own actions of a run instead of requests)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -220,6 +221,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '92d6502c81668b7d7296204a2973f4db36bc9a498f0d8544d9cbf7a6fec284a8', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
     '67d10d8e8d32a126b0d152edd8342c7981c010b798f68cd8950c18ea71ca745d', // VM-3124 (owner checks split: --run-step, --owner-step, --run-cannot)
     'a9b84e556c668b82912a3eef7a6e477f64fdccec785d7c2fcb567e6930028ea4', // merge VM-3124 (owner checks split + --risky)
+    'acad928a58e060c762419d4ec2c10b7a8d05f2612a3b8edc0dde3a4a2cf38eda', // VM-3161 (small own actions of a run instead of requests)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -253,6 +255,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '464cdbb8281cfcac092e46c38fe8b4575c2c43e2cf1c9841fa3b53819bf6c50b', // VM-1954 (deployed:<KEY> = the running master contains it)
     '28a496ffeaeb269419b586d134fb932a9f39cc544f5134aaa27b062c5c95b39a', // VM-3090 (never end the turn before a needed command ended)
     'bbc276cab22548decfdb8aa88bcb19109753c34c8b9b31a6de487321e56da1f7', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
+    '92e5150bd514ba9d6e693790b69668f0f0759550668e43cbb30b4d1fc2fc7ba1', // VM-3161 (small own actions of a run instead of requests)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
@@ -281,6 +284,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '560201ef98dc95bc5377a099af155dcd22cb2c0375e81b9ec51ff9fcd3aad9cb', // VM-2994 (no backlog task numbers)
     '7f871f637cf14eee3e63dc83c11aa2bdc2883390bc429bd5ccc9c9c9a481f57f', // VM-3090 (never end the turn before a needed command ended)
     '0c72ac63c4d1a18a799ddfd5111fba83602341e71095d07486e8ab3a0e8d0839', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
+    '03486d9b0329cb306c4e8fddafaf58d4362c1ad51c9447c2e9469febb9137eba', // VM-3161 (small own actions of a run instead of requests)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -310,6 +314,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '44c6c415c8c0d82994b3b27c66b3588a0a4bcf5eb597f3fe4784f89d8b7bec43', // VM-2994 (no backlog task numbers)
     '436f1e0df31ec2f557360e0e00ea39b6f7d0112d050ea01bcaa317565bad31fb', // VM-3090 (never end the turn before a needed command ended)
     'f7e088d315ddca682f3fd4508c3a8187abd34192491405339f4856598506d170', // VM-3122 (vibem assume --risky <kind> only for costly guesses)
+    'f61d918e26b0c803791a65793f3e7c9353a0ad2e68ca8b9c826b5428b36140eb', // VM-3161 (small own actions of a run instead of requests)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',
