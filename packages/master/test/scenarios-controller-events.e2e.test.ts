@@ -40,6 +40,8 @@ describe('requests from runs are cards (VM-3159)', () => {
     const config = (w.db.repos.config.get()?.data ?? {}) as Record<string, unknown>;
     w.db.repos.config.put({
       ...config,
+      // The push this waits for is held during the default quiet hours (23:00-08:00): none, whatever the time is.
+      schedule: { ...(config.schedule as object | undefined), quiet_hours: null },
       notifications: { routes: { inbox_blocking: ['ntfy'], inbox_question: ['ntfy'] } },
     } as never);
     putChannelRow(w.db.repos, 'ntfy', { server: `http://127.0.0.1:${port}`, topic: 'vibem-it' });
