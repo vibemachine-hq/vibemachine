@@ -152,7 +152,7 @@ function WorkerEventCard({
           </span>
           <span
             id={`chat-request-${event.id}`}
-            className={`text-[13px] font-semibold text-tx ${open || asks ? '[overflow-wrap:anywhere]' : 'truncate'}`}
+            className={`text-[13px] font-semibold text-tx ${open || tells ? '[overflow-wrap:anywhere]' : 'truncate'}`}
           >
             {event.title}
           </span>
