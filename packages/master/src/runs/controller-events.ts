@@ -448,7 +448,7 @@ export class ControllerEvents {
       const row = d?.id ? this.store.byDiagnosis(d.id) : undefined;
       if (!row || row.state === 'needs_you') return;
       const note = this.deps.repos.diagnoses.get(d!.id!)?.note ?? null;
-      this.finish(this.unqueued(row), 'done', note);
+      this.finish(row, 'done', note);
       return;
     }
     if (type !== 'inbox.answered' && type !== 'inbox.resolved' && type !== 'inbox.created') return;
@@ -467,14 +467,10 @@ export class ControllerEvents {
     }
     if (row.state === 'done' || row.state === 'declined') return;
     const said = item.answer ? answerSummary(item, item.answer) : null;
-    this.finish(this.unqueued(row), outcomeOf(item), said);
+    this.finish(row, outcomeOf(item), said);
   }
 
-  /** Closed by somebody before the controller got it: nothing is left to do, unless the owner wrote in its thread. */
-  private unqueued(row: ControllerEventRow): ControllerEventRow {
-    return !row.queued || row.thread.some((m) => m.waiting) ? row : this.set(row, { queued: false });
-  }
-
+  /** Closed before the controller got it: nothing is left to deliver, unless the owner wrote in its thread. */
   private finish(
     row: ControllerEventRow,
     state: 'done' | 'declined',
@@ -482,6 +478,7 @@ export class ControllerEvents {
     tell = false,
   ): ControllerEventRow {
     const updated = this.set(row, {
+      queued: row.queued && row.thread.some((m) => m.waiting),
       state,
       note: note?.trim().slice(0, 4000) || row.note,
       settled_at: this.iso(),
