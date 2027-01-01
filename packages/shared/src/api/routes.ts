@@ -1847,7 +1847,7 @@ const taskRoutes = defineRoutes({
     method: 'POST',
     path: '/tasks/:id/unblock',
     summary:
-      'From a run (VM-3161): move a backlog task of its project that blocks its own task to ready and make its own task ' +
+      'From a run: move a backlog task of its project that blocks its own task to ready and make its own task ' +
       'depend on it; refused for a task the owner or a controller put on hold (409 `conflict`, reason `on_hold`)',
     tags: ['tasks'],
     scopes: [R],
@@ -1859,7 +1859,7 @@ const taskRoutes = defineRoutes({
     method: 'POST',
     path: '/tasks/:id/raise',
     summary:
-      'From a run (VM-3161): raise the priority of an open task of its project that keeps the integration branch red; ' +
+      'From a run: raise the priority of an open task of its project that keeps the integration branch red; ' +
       '`check` must be failing on its head commit now (409 `conflict`, reason `check_not_failing`)',
     tags: ['tasks'],
     scopes: [R],
@@ -2257,7 +2257,7 @@ const restRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/owner-task',
     summary:
-      'From a run (VM-3161): create an owner task, something only a person can do; an open one like it is answered with ' +
+      'From a run: create an owner task, something only a person can do; an open one like it is answered with ' +
       '409 `conflict` (reason `duplicate_owner_task`). Run tokens: their own run',
     tags: ['inbox'],
     scopes: [R],
@@ -2270,7 +2270,7 @@ const restRoutes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/ci',
     summary:
-      'From a run (VM-3161): start a CI workflow of `run_rights.ci_workflows` on its own branch or the integration ' +
+      'From a run: start a CI workflow of `run_rights.ci_workflows` on its own branch or the integration ' +
       'branch; one already queued or running for the head commit is answered instead. Run tokens: their own run',
     tags: ['integrations'],
     scopes: [R],
@@ -2282,7 +2282,7 @@ const restRoutes = defineRoutes({
     method: 'POST',
     path: '/inbox/:id/withdraw',
     summary:
-      'From a run (VM-3161): close an open item it created itself, with a reason; never an answer or an approval. ' +
+      'From a run: close an open item it created itself, with a reason; never an answer or an approval. ' +
       'Items the platform acts on (task approvals, owner checks) are refused (409 `conflict`, reason `not_withdrawable`)',
     tags: ['inbox'],
     scopes: [R],
@@ -2650,7 +2650,7 @@ const restRoutes = defineRoutes({
   editOwnMemory: {
     method: 'POST',
     path: '/memory/:id/own',
-    summary: 'From a run (VM-3161): change (`patch`) or remove (`delete`) a memory entry the same run created',
+    summary: 'From a run: change (`patch`) or remove (`delete`) a memory entry the same run created',
     tags: ['memory'],
     scopes: [R],
     params: IdParams,
