@@ -981,7 +981,7 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   Changing the task's choice (or its type or extra checks) in review applies at once (VM-3175), also when a test run has
   the task already; otherwise a test run that has it answers. A task that does not qualify says why
   (`test_run_reason` of `GET /tasks/:id`): on its page and in `vibem task show|set`.
-- **Done without a test run** (VM-3175): the owner or a controller marks a task in review done (the task page's button,
+- **Done without a test run** (VM-3175): the owner or a controller marks a task in review done (**Done without test** on the task page,
   `vibem task done <KEY>`), whatever its runs changed. Its history says `No test run: closed by <who>`. A test run not
   running yet drops the task; a running one is not stopped but told to start no further check, clean up what it started
   (processes, mounts, settings, test copies, containers), give back its test devices and go on or end. A status set

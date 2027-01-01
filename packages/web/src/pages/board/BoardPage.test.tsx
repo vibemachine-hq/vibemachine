@@ -733,7 +733,7 @@ describe('task drawer width and the standalone task page (VM-1017)', () => {
       );
     };
     const html = page({ test_run_reason: 'run 01J changed more than documents: code:src/a.ts' });
-    expect(html).toContain('>Done without a test run<');
+    expect(html).toContain('>Done without test<');
     expect(html).not.toContain('>Mark done<');
     expect(html).toMatch(/data-testid="task-test-run-reason">.*changed more than documents: code:src\/a\.ts/);
     expect(page({})).not.toContain('task-test-run-reason');

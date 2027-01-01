@@ -86,6 +86,7 @@ import { CiBranchLink, useCiOffered } from '../repos/Ci.js';
 import { GitLinkAnchor, GitLinkState, useGitLinks } from '../repos/Reviews.js';
 import { useSimple } from '../../ui/uiMode.js';
 import {
+  actionHint,
   actionLabel,
   actionTitle,
   actOnTask,
@@ -431,6 +432,7 @@ function PhoneActionBar({
           <button
             key={a}
             type="button"
+            title={actionHint(a, task)}
             disabled={act.pending}
             onClick={() => act.run(a)}
             className={`${BAR_BUTTON} ${!offer && i === 0 ? 'bg-ac text-ac-tx' : 'border border-bd text-tx hover:bg-s2'}`}
@@ -1704,7 +1706,7 @@ export function TaskQuestions({
 
 /**
  * The task's actions in one row under the title (VM-2755), everywhere but in the phone drawer (its bar has them): the run
- * button first, Mark done (in review Done without a test run, and Reject), everything else behind ⋯. A pause point once set shows below with
+ * button first, Mark done (in review Done without test, and Reject), everything else behind ⋯. A pause point once set shows below with
  * Remove.
  */
 function TaskActionRow({ task, project }: { task: Task; project: Project }) {
@@ -1738,7 +1740,13 @@ function TaskActionRow({ task, project }: { task: Task; project: Project }) {
         <StartRunAction task={task} project={project} runs={runs.data} started={started} onStart={() => ask('start')} />
         <div className="contents" role="group" aria-label="Status actions">
           {shown.map((a) => (
-            <Button key={a} className="px-2.5!" disabled={act.pending} onClick={() => act.run(a)}>
+            <Button
+              key={a}
+              className="px-2.5!"
+              title={actionHint(a, task)}
+              disabled={act.pending}
+              onClick={() => act.run(a)}
+            >
               {actionLabel(a, mode, task)}
             </Button>
           ))}
