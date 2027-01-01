@@ -421,7 +421,7 @@ export interface NodeAgentOptions {
       attachments?: readonly NodeAttachment[],
     ): Promise<{ delivered: boolean; queued: boolean }>;
     /** A user message into an interactive session (protocol 16, task 359); attachments since protocol 22 (task 537). */
-    input?(runId: string, text: string, attachments?: readonly NodeAttachment[]): Promise<void>;
+    input?(runId: string, text: string, attachments?: readonly NodeAttachment[], messageId?: string): Promise<void>;
     /** An automation script (protocol 17, task 356): resolves with its exit and output tail. */
     script?(spec: NodeScriptRunMessage['script']): Promise<object>;
     /** `script.release` (protocol 42, VM-1152). */
@@ -874,11 +874,11 @@ export class NodeAgent {
     }
     if (msg.type === 'run.input') {
       const input = this.opts.runs?.input?.bind(this.opts.runs);
-      const { run_id, text, attachments } = msg;
+      const { run_id, text, attachments, message_id } = msg;
       void this.command(
         ws,
         msg.request_id,
-        input && (() => input(run_id, text, attachments ?? []).then(() => ({ delivered: true }))),
+        input && (() => input(run_id, text, attachments ?? [], message_id).then(() => ({ delivered: true }))),
         'this node has no interactive sessions',
       );
       return;

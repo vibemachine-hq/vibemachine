@@ -7,6 +7,7 @@
 import {
   AlarmClock,
   AlertTriangle,
+  ArrowDown,
   Check,
   ChevronRight,
   Circle,
@@ -16,13 +17,19 @@ import {
   Layers,
   Loader2,
   Lock,
+  MessageSquareMore,
   Paperclip,
   Pencil,
   Square,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { chatRequestAnswerLines, type ChatRequestMessageVerb } from '@vibem/shared';
+import {
+  CHAT_REQUEST_KIND_RULES,
+  chatRequestAnswerLines,
+  type ChatRequest,
+  type ChatRequestMessageVerb,
+} from '@vibem/shared';
 import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../lib/api.js';
 import { notLiveMark, useEventListener, useLiveState, useResync } from '../lib/events.js';
@@ -38,6 +45,8 @@ import { CodeBlock, Markdown } from './markdown.js';
 import { ChatRequestCard } from './ChatRequestCard.js';
 import { ConfirmationBatch } from './ConfirmationBatch.js';
 import { ConfirmationCard } from './ConfirmationCard.js';
+import { WorkerEvents, workerEventsHeight } from './WorkerEventCard.js';
+import { quietCards } from './workerEvents.js';
 import { Pictures, RASTER_IMAGE } from '../ui/Pictures.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { mergeByTime, ownerBlocks, useOwnerInputs, useRunDelivery } from './owner.js';
@@ -62,7 +71,7 @@ import {
   type ToolGroup,
   type ViewItem,
 } from './model.js';
-import { VirtualList } from './VirtualList.js';
+import { revealRow, VirtualList } from './VirtualList.js';
 import { useOwnerEdit } from './ownerEdit.js';
 import { rovingTabIndex } from '../ui/ariaKeys.js';
 
@@ -186,10 +195,16 @@ export function RunTranscript({
 
 // ── view ──────────────────────────────────────────────────────────────────
 
-export type TranscriptFilter = 'all' | 'messages' | 'tools' | 'problems';
+export type TranscriptFilter = 'all' | 'mine' | 'messages' | 'tools' | 'problems';
+
+/** Blocks of the kind, or cards of requests from runs with work of the kind in them (VM-3159). */
+const orInCards = (match: (b: Block) => boolean) => (b: Block) =>
+  b.type === 'worker_events' ? b.cards.some((c) => c.steps.some(match)) : match(b);
 
 const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boolean }[] = [
   { id: 'all', label: 'All', match: () => true },
+  // Without the requests from runs that need nothing of the owner (VM-3159); offered in chats that have such cards.
+  { id: 'mine', label: 'My conversation', match: (b) => !quietCards(b) },
   {
     id: 'messages',
     label: 'Messages',
@@ -201,33 +216,41 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
       b.type === 'compacting' ||
       b.type === 'wakeup' ||
       b.type === 'chat_request' ||
+      b.type === 'chat_asked' ||
       b.type === 'confirmation' ||
+      b.type === 'worker_events' ||
       b.type === 'stopped' ||
       b.type === 'superseded',
   },
   {
     id: 'tools',
     label: 'Tools',
-    match: (b) =>
-      b.type === 'tool' ||
-      b.type === 'todos' ||
-      b.type === 'background' ||
-      (b.type === 'superseded' && b.blocks.some((x) => x.type === 'tool')),
+    match: orInCards(
+      (b) =>
+        b.type === 'tool' ||
+        b.type === 'todos' ||
+        b.type === 'background' ||
+        (b.type === 'superseded' && b.blocks.some((x) => x.type === 'tool')),
+    ),
   },
   {
     id: 'problems',
     label: 'Problems',
-    match: (b) =>
-      (b.type === 'error' && !b.resumeLost) ||
-      b.type === 'limit' ||
-      (b.type === 'compacting' && b.failed) ||
-      (b.type === 'result' && !b.ok) ||
-      (b.type === 'background' && b.status === 'failed') ||
-      (b.type === 'tool' && b.result !== undefined && !b.result.ok),
+    match: orInCards(
+      (b) =>
+        (b.type === 'error' && !b.resumeLost) ||
+        b.type === 'limit' ||
+        (b.type === 'compacting' && b.failed) ||
+        (b.type === 'result' && !b.ok) ||
+        (b.type === 'background' && b.status === 'failed') ||
+        (b.type === 'tool' && b.result !== undefined && !b.result.ok),
+    ),
   },
 ];
 
 interface ToolbarProps {
+  /** The filters offered. */
+  filters: typeof FILTERS;
   filter: TranscriptFilter;
   setFilter: (f: TranscriptFilter) => void;
   counts: Record<TranscriptFilter, number>;
@@ -246,6 +269,7 @@ interface ToolbarProps {
 }
 
 function TranscriptToolbar({
+  filters,
   filter,
   setFilter,
   counts,
@@ -322,13 +346,13 @@ function TranscriptToolbar({
           aria-label="Show"
           className="hidden shrink-0 rounded-md border border-bd bg-s2 p-0.5 @4xl:inline-flex"
         >
-          {FILTERS.map((f, i) => (
+          {filters.map((f, i) => (
             <button
               key={f.id}
               type="button"
               role="radio"
               aria-checked={filter === f.id}
-              tabIndex={rovingTabIndex(FILTERS, i, (x) => x.id === filter)}
+              tabIndex={rovingTabIndex(filters, i, (x) => x.id === filter)}
               onClick={() => setFilter(f.id)}
               className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[12px] ${
                 filter === f.id ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:text-tx'
@@ -345,7 +369,7 @@ function TranscriptToolbar({
           onChange={(e) => setFilter(e.target.value as TranscriptFilter)}
           className="h-8 w-28 shrink-0 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx max-md:h-11 @4xl:hidden"
         >
-          {FILTERS.map((f) => (
+          {filters.map((f) => (
             <option key={f.id} value={f.id}>{`${f.label} ${counts[f.id]}`}</option>
           ))}
         </select>
@@ -356,11 +380,13 @@ function TranscriptToolbar({
     return (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className={`flex min-w-0 gap-1.5 overflow-x-auto max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}>
-          {FILTERS.filter((f) => f.id !== 'tools').map((f) => (
-            <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)} count={counts[f.id]}>
-              {f.label}
-            </Chip>
-          ))}
+          {filters
+            .filter((f) => f.id !== 'tools')
+            .map((f) => (
+              <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)} count={counts[f.id]}>
+                {f.label}
+              </Chip>
+            ))}
         </div>
         {liveDot ? <p className="flex items-center font-mono text-[12px] text-tx3">{liveDot}</p> : null}
       </div>
@@ -369,7 +395,7 @@ function TranscriptToolbar({
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <div className={`flex min-w-0 gap-1.5 overflow-x-auto max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}>
-        {FILTERS.map((f) => (
+        {filters.map((f) => (
           <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)} count={counts[f.id]}>
             {f.label}
           </Chip>
@@ -436,6 +462,9 @@ export interface ExpandAllControl {
   set: (on: boolean) => void;
 }
 
+/** "My conversation" of a chat with requests from runs, switched from outside the transcript (VM-3159). */
+export type OnlyMineControl = ExpandAllControl;
+
 export function TranscriptView({
   blocks: allBlocks,
   live = false,
@@ -452,6 +481,7 @@ export function TranscriptView({
   lean = false,
   onStats,
   onExpandAll,
+  onOnlyMine,
 }: {
   blocks: readonly Block[];
   /**
@@ -468,6 +498,8 @@ export function TranscriptView({
   onStats?: (stats: TranscriptStats) => void;
   /** Whether all tool calls are expanded and its switch, for the chat's ⋯ menu (VM-2766); null once unmounted. */
   onExpandAll?: (control: ExpandAllControl | null) => void;
+  /** The filter "My conversation" for the chat's ⋯ menu (simple mode has no filter bar); null = nothing to leave out. */
+  onOnlyMine?: (control: OnlyMineControl | null) => void;
   live?: boolean;
   /** Live, but the run's node does not report (VM-1233): the toolbar shows no "live" dot. */
   offline?: boolean;
@@ -526,8 +558,14 @@ export function TranscriptView({
       }),
     [],
   );
+  const hasCards = useMemo(() => blocks.some((b) => b.type === 'worker_events'), [blocks]);
+  const filters = useMemo(() => (hasCards ? FILTERS : FILTERS.filter((f) => f.id !== 'mine')), [hasCards]);
+  useEffect(() => {
+    onOnlyMine?.(hasCards ? { on: filter === 'mine', set: (on) => setFilter(on ? 'mine' : 'all') } : null);
+    return () => onOnlyMine?.(null);
+  }, [onOnlyMine, hasCards, filter]);
   const counts = useMemo(() => {
-    const c: Record<TranscriptFilter, number> = { all: blocks.length, messages: 0, tools: 0, problems: 0 };
+    const c: Record<TranscriptFilter, number> = { all: blocks.length, mine: 0, messages: 0, tools: 0, problems: 0 };
     for (const b of blocks) for (const f of FILTERS) if (f.id !== 'all' && f.match(b)) c[f.id]++;
     return c;
   }, [blocks]);
@@ -542,12 +580,13 @@ export function TranscriptView({
     if (!live) return undefined;
     for (let i = blocks.length - 1; i >= 0; i--) {
       const b = blocks[i]!;
-      if (b.type === 'tool') return b.result ? undefined : b.key;
+      const tool = b.type === 'worker_events' ? b.cards.at(-1)!.steps.findLast((x) => x.type === 'tool') : b;
+      if (tool?.type === 'tool') return tool.result ? undefined : tool.key;
     }
     return undefined;
   }, [blocks, live]);
 
-  const toolbar = { filter, setFilter, counts, expandAll, setExpandAll, live, offline, stats, plain, lean };
+  const toolbar = { filters, filter, setFilter, counts, expandAll, setExpandAll, live, offline, stats, plain, lean };
   // The read failed before anything arrived: nothing is known, so no empty-state sentence and no zero counts.
   const unknown = !!error && blocks.length === 0;
 
@@ -574,17 +613,28 @@ export function TranscriptView({
         if (!isOpen(b)) return 48;
         return 52 + b.tools.reduce((n, t) => n + estimateHeight(t) + (expanded.has(t.key) ? 160 : 0) + 4, 0);
       }
+      if (b.type === 'worker_events') return workerEventsHeight(b.cards, (k) => groupOpen.get(k));
       if (b.type === 'superseded' && expanded.has(b.key)) {
         return 52 + b.blocks.reduce((n, x) => n + estimateHeight(x) + 12, 0);
       }
       return expanded.has(b.key) ? estimateHeight(b) + 160 : estimateHeight(b);
     },
-    [items, expanded, isOpen],
+    [items, expanded, isOpen, groupOpen],
   );
   const render = useCallback(
     (i: number) => {
       const b: ViewItem = items[i]!;
       if (b.type === 'day') return <DayDivider at={b.at} />;
+      if (b.type === 'worker_events') {
+        return (
+          <WorkerEvents
+            cards={b.cards}
+            openOf={(k) => groupOpen.get(k)}
+            onToggle={toggleGroup}
+            renderSteps={(steps) => <InnerBlocks blocks={steps} running={lastTool} plain={plain} />}
+          />
+        );
+      }
       return b.type === 'group' ? (
         <ToolGroupRow
           group={b}
@@ -599,7 +649,7 @@ export function TranscriptView({
         <BlockRow block={b} open={expanded.has(b.key)} onToggle={toggle} running={b.key === lastTool} plain={plain} />
       );
     },
-    [items, expanded, toggle, lastTool, isOpen, toggleGroup, plain],
+    [items, expanded, toggle, lastTool, isOpen, toggleGroup, plain, groupOpen],
   );
 
   return (
@@ -1114,6 +1164,8 @@ function BlockRow({
       return <BackgroundDone block={block} />;
     case 'chat_request':
       return <ChatRequestCard request={block.request} />;
+    case 'chat_asked':
+      return <AskedMarker request={block.request} />;
     case 'confirmation':
       return block.calls.length > 1 ? (
         <div className="max-w-[72ch] min-w-0">
@@ -1148,6 +1200,8 @@ function BlockRow({
       );
     case 'superseded':
       return <SupersededAnswer block={block} open={open} onToggle={onToggle} />;
+    case 'worker_events':
+      return null; // Its row is the list's own (its cards keep their state there).
     case 'compacting':
       return block.failed ? (
         <CentredDivider label="Compaction failed" at={block.at} tone="red">
@@ -1159,9 +1213,57 @@ function BlockRow({
   }
 }
 
+/** Blocks inside a row (a superseded answer, the work on a request): like any other row, without virtualisation. */
+function InnerBlocks({
+  blocks,
+  running,
+  plain = false,
+}: {
+  blocks: readonly Block[];
+  running?: string | undefined;
+  plain?: boolean;
+}) {
+  const [inner, setInner] = useState(() => new Set<string>());
+  const set = (key: string, on: boolean) =>
+    setInner((s) => {
+      const n = new Set(s);
+      if (on) n.add(key);
+      else n.delete(key);
+      return n;
+    });
+  const toggle = (key: string) => set(key, !inner.has(key));
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      {(plain ? plainItems(blocks) : groupTools(blocks)).map((b) =>
+        b.type === 'group' ? (
+          <ToolGroupRow
+            key={b.key}
+            group={b}
+            open={inner.has(b.key)}
+            onToggleGroup={set}
+            expanded={inner}
+            onToggle={toggle}
+            running={running}
+            plain={plain}
+          />
+        ) : (
+          <BlockRow
+            key={b.key}
+            block={b as Block}
+            open={inner.has(b.key)}
+            onToggle={toggle}
+            running={b.key === running}
+            plain={plain}
+          />
+        ),
+      )}
+    </div>
+  );
+}
+
 /**
- * The answer to a message the owner edited (task VM-1415): collapsed to one row, the blocks inside on demand (they
- * render like any other row, without virtualisation: an answer is short next to a whole session).
+ * The answer to a message the owner edited (task VM-1415): collapsed to one row, the blocks inside on demand (an answer
+ * is short next to a whole session).
  */
 function SupersededAnswer({
   block,
@@ -1172,17 +1274,6 @@ function SupersededAnswer({
   open: boolean;
   onToggle: (key: string) => void;
 }) {
-  const [inner, setInner] = useState(() => new Set<string>());
-  const toggleInner = useCallback(
-    (key: string) =>
-      setInner((s) => {
-        const n = new Set(s);
-        if (n.has(key)) n.delete(key);
-        else n.add(key);
-        return n;
-      }),
-    [],
-  );
   const messages = block.blocks.filter((b) => b.type === 'message').length;
   const tools = block.blocks.filter((b) => b.type === 'tool').length;
   const what = [messages ? plural(messages, 'message') : null, tools ? plural(tools, 'tool call') : null].filter(
@@ -1212,32 +1303,30 @@ function SupersededAnswer({
         </span>
       </button>
       {open ? (
-        <div className="flex flex-col gap-3 border-t border-dashed border-bd px-2 py-2 opacity-75">
-          {groupTools(block.blocks).map((b) =>
-            b.type === 'group' ? (
-              <ToolGroupRow
-                key={b.key}
-                group={b}
-                open={inner.has(b.key)}
-                onToggleGroup={(key, on) =>
-                  setInner((s) => {
-                    const n = new Set(s);
-                    if (on) n.add(key);
-                    else n.delete(key);
-                    return n;
-                  })
-                }
-                expanded={inner}
-                onToggle={toggleInner}
-                running={undefined}
-              />
-            ) : (
-              <BlockRow key={b.key} block={b as Block} open={inner.has(b.key)} onToggle={toggleInner} running={false} />
-            ),
-          )}
+        <div className="border-t border-dashed border-bd px-2 py-2 opacity-75">
+          <InnerBlocks blocks={block.blocks} />
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Where a request was asked that was answered further down (task VM-3158): a tap goes to its card. */
+function AskedMarker({ request }: { request: ChatRequest }) {
+  const title = CHAT_REQUEST_KIND_RULES[request.kind].title(request.spec);
+  return (
+    <button
+      type="button"
+      data-chat-asked={request.id}
+      onClick={() => revealRow(`chat-request-${request.id}`)}
+      title="Go to the answer"
+      className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-start text-[12px] text-tx3 hover:text-tx2 max-md:min-h-11"
+    >
+      <MessageSquareMore size={13} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 truncate">{`Asked: ${title}`}</span>
+      <span className="shrink-0">· {request.state === 'cancelled' ? 'dismissed' : 'answered'} below</span>
+      <ArrowDown size={12} className="shrink-0" aria-hidden="true" />
+    </button>
   );
 }
 

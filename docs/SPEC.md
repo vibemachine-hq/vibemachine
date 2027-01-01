@@ -1228,7 +1228,7 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   of the owner setup, VM-1854), built by code
   from stored state (event log, tasks, inbox, usage; no provider usage, so it works while limits or the controller are
   down): one **global** item with a section per project — tasks done, branches merged into their merge branch, merge
-  conflicts and failures, failed or limited runs (not chats), finished milestones — then what waits for the owner
+  conflicts and failures, failed or limited runs (not chats), finished milestones, requests from runs the controller handled (VM-3159) — then what waits for the owner
   (open questions, decisions, approvals, owner checks, proposals, blocked/limit/node items by type with links; blocked
   tasks), system changes (account limits and invalid logins, nodes offline and back, new health items) and the
   provider spend of the period, as flat markdown with links into the UI; and per project the run → controller requests
@@ -2172,7 +2172,7 @@ a list became empty or a setting was cleared gets one low-urgency `health` item
 **Setting metadata (task 546).** Every key's label, plain-English description, intent group (`SETTING_GROUPS`:
 agents, cadence — titled "Work cycle", VM-1646 —, limits, safety, resources, tools, schedule, notifications, interface,
 retention, advanced), an optional subgroup (`SETTING_SUBGROUPS`; the Work cycle section's Cycle, Tests, Dev,
-Parallelism, Time, Review and merge, Stalls and housekeeping, proposal VM-1592 §7; the retention group, titled
+Small actions of runs (VM-3161), Parallelism, Time, Review and merge, Stalls and housekeeping, proposal VM-1592 §7; the retention group, titled
 "Storage and retention" (VM-1737), in Retention — activity log, entity history, transcripts, deleted projects,
 workshops, each row with what it holds now from the owner-only `GET /system/storage/use`, global settings only —,
 Backups and Updates — prompt builder keys with a
@@ -4155,18 +4155,31 @@ event's `data.placement`.
   (`chat_requests`: kind, spec, state `pending` → `answered` | `cancelled` | `expired`, answer, one-line summary, who
   resolved it, the session the answer went to) and shown inline in the chat at the time it was asked; pending ones stay
   answerable after a reload and on another device (desktop and phone). The owner's answer (`POST
-  /chat-requests/:id/answer`) reaches the session as a message through the normal input path — so it wakes a sleeping
-  session — as a one-line summary (`[chat request <id> answered] <title> → <answer>`) followed by the answer as JSON;
-  it is delivered before the request is marked answered, so an answer the session never got stays answerable. The
-  message's `run.input` event names the request (`data.chat_request_id`, `chat_request_kind`; VM-1150), and every chat
-  view (controller chat, chats, the Run page) shows such a message — answers, dismissals, fired and expired follow-ups;
+  /chat-requests/:id/answer`) reaches the session as a message of its own, never joined with another one (task VM-3158): a
+  working session that takes live input (Claude) gets it in its turn, a Codex session at the end of its turn, a sleeping
+  one is woken — as a one-line summary (`[chat request <id> answered] <title> → <answer>`) followed by the answer as JSON;
+  the stored request is its queue: `delivery` is `waiting` (the session starts, is at its usage limit, its node is
+  away; tried again every 30 s, less often after failures), `delivered`, then `read` once the session went on after it
+  or fetched the answer itself. It is delivered exactly once over a master restart, a usage limit and a lost session: a
+  repeated send has the same message id, which the CLI runs once; what a session did not read before its limit or its
+  end goes to the next one, marked as sent again. An answer the session refuses at once stays answerable. The session
+  may report what came of any answer (`vibem chat result <id> result applied|failed|skipped -m "<line>"`). The
+  message's `run.input` event names the request (`data.chat_request_id`, `chat_request_kind`; VM-1150). A chat
+  (controller chat, chats) shows the answer **on the request's card** only (VM-3158): the choice, the owner's note, the
+  reported result (a plan's per item) and `waiting`, `delivered <time>` or `read by the controller <time>`; no message and
+  no JSON. The card stays where it was asked; an answer that started a turn after the conversation went on moves it
+  to the answer, so the work it caused follows under it, and a one-line marker ("Asked: … · answered below") that
+  goes to the card stays in its old place. A request of an earlier session whose answer went into this one has its
+  card here too. Where the card is not shown (the Run page, answers from before deliveries were recorded that never
+  arrived) and for finished progress cards and follow-ups, the view shows such a message — answers, dismissals, fired
+  and expired follow-ups;
   older ones by their `[chat request|follow-up <id> …]` prefix — as a compact answer row: who, what happened, when, the
   title and one line per question, form field or plan item (labelled from the request where the view has it, else by
   id); the text the agent got, JSON included, opens from the row. An answer still queued for a busy session reads the
   same in the Queued block (title, one line per item; the JSON behind "Message for the agent"; no Edit). Text typed in
   the chat's composer when the owner answers a widget (text, questions, form, owner action, plan, diff — never a secret
   or login) goes with the answer as the **owner's note** (`note`; the window says so while text is typed): stored in
-  the answer, shown under it in the window and as the last line of the answer row, delivered on the summary line
+  the answer, shown under it on the card and as the last line of an answer row, delivered on the summary line
   (`· owner's note: …`) and in the JSON; the composer is cleared (task VM-1417). A refreshed controller's request is answered into the project's current controller session, from the moment the refresh is asked for (VM-2363: a session whose node has not confirmed the stop yet is over, so answers, fired follow-ups and messages start the chat's next session, the main chat's when the chat was closed); an ended (refreshed,
   stopped, failed, lost) controller session's pending requests are listed by `GET /runs/:id/chat-requests` of the
   project's other controller sessions, and the controller page shows them in a box above the current session ("N
@@ -4180,6 +4193,23 @@ event's `data.placement`.
   request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
   answer arrives as the session's next message. Kinds: `text` (title, optional markdown text, placeholder and up to
   10 quick picks; answer `{text}`), `secret`, `questions`, `form`, `owner_action`, `plan` and `diff` (below).
+- **Requests from runs** (task VM-3159). What a worker or the master sends a project's (or the global) controller — a
+  run's request, an owner check it does, a failure to diagnose, a design to review, a run paused at a guard, a fired
+  controller follow-up — is a stored event (`controller_events`), not a message of the conversation. Each is a turn of
+  its own in the main chat: it goes in only while no turn runs and no message of the owner waits; an owner's message in
+  an event's thread goes first, then urgent events (`vibem controller request --urgent`, guard holds), then the oldest.
+  The turn's last text is stored in the event's thread. States: `new`, `in_work`, `done`, `declined`, `needs_you`. The
+  answer to its inbox item or the diagnosis outcome settles it; a request, design or guard item still open when the
+  turn ends is the owner's (`needs_you`), an owner check stays with the controller until its deadline. Until then the
+  item is `handled_by` the controller: it pushes nothing and is not in "Needs you". An event without an item that needs
+  the owner gets one; its answer goes into the thread. A usage limit or an ended session puts the event back in the
+  queue; after three failed turns it is the owner's.
+  In the chat each is a compact card (who asks, title, state, outcome) where the controller got it; its turns leave the
+  conversation and show in the card, folded: the request, the thread with a box for the owner, the controller's work.
+  Neighbouring cards that need nothing are one row ("6 requests handled"). A `needs_you` card stands on its own, open,
+  with what to decide and the answer buttons of its inbox item, and is listed in the header's requests panel; one with
+  `tell_owner` shows its line. The filter "My conversation" (in the ⋯ menu too: "Show only my conversation") hides the
+  others. The morning digest lists the handled ones per project.
 - **Secret widget** (owner 2026-12-06, task VM-995): a session that needs a credential asks with `vibem chat request
   secret '{"name": "WEB1_SSH_KEY", "type": "ssh_private_key", "description": "…", "public_key_hint": "…"}'` (types
   `ssh_private_key`, `token`, `user_password`, `text`; scope `project` (default) or `global`; the global controller
@@ -4919,9 +4949,38 @@ start says so (CLI `rights:` line, the New chat dialog); for global reads ask th
 | `tasks.release` (own `in_progress` → `ready`, with a note) | own | own | own | own | own | own | ✓ (any) | ✓ (any) | VM-885 (done): before, only the run's end released its tasks (VM-128). `vibem task release <KEY> -m <why>`: the note is appended to the handoff, the task leaves `run.task_ids`, event `task.released`; another's task 403. Released by the owner or a controller, holders are steered off it as on a status patch. |
 | `tasks.cancel_duplicate` | backlog/ready not held by another run | same | same | same | same | same | ✓ | ✓ | VM-885 (done, owner question Q1): extends VM-243 to tasks anyone filed; `duplicate_of` open or done; started tasks and tasks another active run holds 403. The owner gets a notice (below). |
 | `tasks.cancel` (any task), `tasks.set_status` (reopen, unready, status patch), `tasks.allow_tasks`, `source` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | Planning; `allow_tasks` lets side runs file `ready` follow-ups (VM-225, VM-880). |
+| `tasks.unblock` (a backlog task that blocks its own → `ready`) | own task waits | same | same | same | same | ✗ | ✗ | ✗ | VM-3161 (done): "Narrow rights" below; controllers have `tasks.set_status`. |
+| `tasks.raise_red_gate` (priority of a task that keeps the merge branch red, to 1 at most) | proj | same | same | same | same | ✗ | ✗ | ✗ | VM-3161 (done): the named check must fail on the merge branch now; controllers have `tasks.priority`. |
 | `tasks.create` | ✓ | ✓ | ✓ | own types as asked, any other type as `backlog` (`ready` follow-ups with `allow_tasks`) | same as R | ✓ | ✓ | ✓ | VM-880 (done): `backlog` is the real protection (VM-225); requiring `allow_tasks` first added a round-trip and no safety. |
 | `tasks.create_bulk` (runs: create ops only, counted by `tasks_created`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-880 (done): each create op is checked like a single create; a run's update, delete and action ops fail with `forbidden`. An explicit deny of `tasks.create`, `tasks.edit` or `tasks.delete` fails the matching op with `forbidden` too (VM-2010). |
 | `tasks.history_revert` (others' writes) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
+
+**Narrow rights** (VM-3161). Small actions a run used to ask its controller for, each with a capability of its own,
+allowed to dev, test, parallel test and merge runs and denied to chats and controllers (they have the wide ones).
+`memory.edit`, `integrations.ops_write` and `tasks.set_status` stay denied to runs. All go through one check
+(`packages/master/src/runs/narrow-rights.ts`): the capability (`ask` works as everywhere), a reason of at least 10
+characters, a limit per run (`run_rights.limits`, counted from the stored events; over it 429 `guard_exceeded` with
+`reason: run_right_limit`), and a run that worked on untrusted input (§6.5, the sources that hold its merge) keeps only
+the first two. Every use is one `run.right_used` event (run, capability, target, reason); `counted: false` = nothing
+was started.
+
+- `memory.edit_own`: the entry's `memory.created` event names the run; never the project state.
+- `inbox.withdraw_own`: open items with `created_by` = the run. It resolves without an answer, so nothing it asked for
+  happens; tasks it alone blocked go back to ready. Refused (`not_withdrawable`): task approvals and owner checks a task
+  waits for, design reviews, duplicate notices, the platform's own gates, an item that blocks a task the run does not hold.
+- `inbox.owner_task`: refused when an open owner task of the project reads like it. It does not go stale with its run.
+- `tasks.unblock`: the target is a backlog task of the project; the run's own open task gets it as a dependency and nobody
+  claims it. Refused as `on_hold`: the last move to the backlog was the owner's or a controller's (or the history does
+  not say), a follow-up's trigger is pending, a merge task, a research or design run's own follow-up work. A task merely
+  created in the backlog is not on hold. Untrusted tasks still need their approval (VM-844).
+- `tasks.raise_red_gate`: an open, trusted task, upwards only, to priority 1 at most; the named CI check must be failing
+  on the head of the repo's merge branch. Hosts without CI checks: a controller request.
+- `integrations.ci_own_branch`, `integrations.ci_check`: start a workflow of `run_rights.ci_workflows` (`{workflow, on:
+  [own_branch|integration], repo?, inputs: {name: [values]}, unchanged: [files]}`, default empty, set by the owner or a
+  controller) on the run's pushed branch or the merge branch. Other inputs and values are refused. On the run's branch
+  the workflow file and the `unchanged` files must equal the merge branch's (`workflow_changed`), because a run can
+  edit them. One queued or running for the head commit is answered instead of a second start. The list cannot see what
+  other files a workflow runs: list only workflows that publish and deploy nothing there.
 
 **Duplicate notice** (VM-885). A run's duplicate cancel raises a low-urgency `proposal` item for the owner — not
 blocking — titled `<KEY> cancelled as a duplicate of <ORIG>`, linked to both tasks, with the run's
@@ -4948,6 +5007,9 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 |---|---|---|---|---|---|---|---|---|---|
 | `memory.read` / `memory.write` (search, add) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | `memory.state` / `memory.edit` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
+| `memory.edit_own` (change or delete entries the same run created) | own | own | own | own | own | ✗ | ✗ | ✗ | VM-3161 (done): "Narrow rights" below. |
+| `inbox.withdraw_own` (close its own open item, with a reason, unanswered) | own | own | own | own | own | ✗ | ✗ | ✗ | VM-3161 (done). |
+| `inbox.owner_task` (something only a person can do) | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | VM-3161 (done): duplicate check, limit per run; controllers create any item. |
 | `inbox.create` (question, decision, approval, proposal, blocked; an owner check only via `tasks.wait_owner` on its own task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | same | same | proj | proj | all | VM-883 (done): research could not see 46 of the 49 items it classified; VM-1890: research and design work runs as dev runs with the dev role (own + task-linked). Secret answers stay owner-only (`GET /inbox/:id/secret`). |
 | `inbox.answer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | questions | questions | Approvals stay owner-only (decision 51). |
@@ -5645,7 +5707,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   as **pending** (table `controller_pending`, persisted: a master restart keeps it); when the controller's turn fails on
   the limit (a `limit` event), what the turn got and what waited in the session's queue go back into it (marked
   "again"). What a turn got is recorded on every way into the session until the turn ends well (VM-2354, table
-  `controller_turn_inputs`, a master restart keeps it): controller messages, live answers and chat request answers,
+  `controller_turn_inputs`, a master restart keeps it): controller messages, live answers (an answer to a chat request waits in its request, VM-3158),
   `POST /runs/:id/input`, wake-ups, and the message a lost session hands to a fresh one; an edited message replaces the
   text the sender took back. **Another usable account first** (task VM-1418): whenever the controller's account is limited — a new
   message in any session state (asleep, idle or mid-turn), or a turn that fails on the limit — and the runs' account

@@ -19,10 +19,10 @@ import {
 export interface DesignReviewRouterOptions {
   repos: Pick<Repositories, 'config' | 'projects' | 'tasks'>;
   /**
-   * Sends a message about the item to the project controller (`RunService.controllerSend`); held for its usage limit,
-   * the service notes the item itself (task VM-645).
+   * Sends the review to the project controller as a card of its chat (`ControllerEvents.open`, VM-3159); one that waits
+   * for its usage limit is noted on the item there (task VM-645).
    */
-  send: (project: Project, text: string, actor: string, itemId: string) => Promise<unknown>;
+  send: (project: Project, text: string, item: InboxItem) => Promise<unknown>;
   /** Adds a note to the item's thread (`InboxService.message`). */
   note: (item: InboxItem, text: string) => void;
 }
@@ -72,7 +72,7 @@ export class DesignReviewRouter {
     const project = this.opts.repos.projects.get(item.project_id);
     if (!project) return;
     try {
-      await this.opts.send(project as Project, text, 'system', item.id);
+      await this.opts.send(project as Project, text, item);
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
       this.opts.note(item, `The project controller could not take this design review (${why}); it is yours.`);

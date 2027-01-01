@@ -173,8 +173,9 @@ describe('ControllerRequests routing (task VM-244)', () => {
           notes.push(text);
           return { ...i, thread: [{ by: 'system', text, at: '' }] };
         },
+        handBack: (i) => i,
       },
-      send: async (_p, text) => {
+      send: async (_p, { text }) => {
         said.push(text);
         return { run: (await say(text)) as Run, queued: null };
       },
@@ -205,8 +206,9 @@ describe('ControllerRequests routing (task VM-244)', () => {
           return { id: 'I1', thread: [] } as unknown as InboxItem;
         },
         message: (i) => i,
+        handBack: (i) => i,
       },
-      send: async (_p, text) => {
+      send: async (_p, { text }) => {
         expect(text).toContain('(inbox item I1, cause: platform)');
         return { run: { id: 'C1' } as Run, queued: null };
       },
@@ -217,7 +219,7 @@ describe('ControllerRequests routing (task VM-244)', () => {
       actor: 'run:x',
       runId: run.id,
     } as never);
-    expect(stored).toEqual({ cause: 'platform' });
+    expect(stored).toEqual({ cause: 'platform', handled_by: 'controller:P1' });
   });
 
   it('a controller that cannot take it leaves the item with the owner, saying why', async () => {
@@ -238,10 +240,14 @@ describe('ControllerRequests routing (task VM-244)', () => {
   it('a controller at its usage limit: the request is queued, not handed to the owner (task VM-645)', async () => {
     const s = setup(async () => ({ id: 'X' }));
     const svc = new ControllerRequests({
-      inbox: { create: () => ({ id: 'I1', thread: [] }) as unknown as InboxItem, message: (i) => i },
+      inbox: {
+        create: () => ({ id: 'I1', thread: [] }) as unknown as InboxItem,
+        message: (i) => i,
+        handBack: (i) => i,
+      },
       reload: (id) => ({ id, thread: [{ by: 'system', text: 'queued note', at: '' }] }) as unknown as InboxItem,
-      send: async (_p, _t, _a, itemId) => {
-        expect(itemId).toBe('I1');
+      send: async (_p, { inbox_item_id }) => {
+        expect(inbox_item_id).toBe('I1');
         return {
           run: { id: '01M8CTRL000000000000000001' } as Run,
           queued: {

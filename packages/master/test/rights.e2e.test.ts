@@ -735,6 +735,76 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
     ]);
   });
 
+  // VM-3161: the small own actions of work runs (their rules: packages/master/src/runs/narrow-rights.test.ts). Without a
+  // repo host the two that ask it end in an error after the right was granted.
+  it('narrow rights: work runs have them, chats and controllers do not', async () => {
+    const WORK_RUNS = 'ok ok ok ok ok ok 403 403 403';
+    const reason = 'rights test of the narrow action';
+    const made = {} as Record<Role, { memory: string; item: string; blocker: string; waits: string }>;
+    for (const r of ROLES) {
+      const p = fx[r].project.id;
+      const post = async (url: string, body: object) =>
+        ((await inject(tok[r], 'POST', url, body)).body as unknown as { id: string }).id;
+      const waits = task(p === par.id ? par : project, `waits ${r}`, { status: 'in_progress' });
+      const held = db.repos.runs.get(fx[r].run)!.task_ids;
+      db.repos.runs.update(fx[r].run, { task_ids: [...held, waits.id] });
+      const blocker = (await ownerCall('POST', `/projects/${p}/tasks`, {
+        title: `Blocker number ${ROLES.indexOf(r)} of ${r}`,
+        status: 'backlog',
+        priority: 3,
+        allow_duplicate: true,
+      })) as { id: string };
+      made[r] = {
+        memory: await post(`/projects/${p}/memory`, { kind: 'fact', title: `entry of ${r}` }),
+        item: await post('/inbox', { type: 'question', project_id: p, title: `Still needed by ${r}?` }),
+        blocker: blocker.id,
+        waits: waits.id,
+      };
+    }
+    const WHAT = ['cable', 'printer', 'router', 'badge', 'camera', 'tablet', 'speaker', 'scanner', 'monitor'];
+    await check([
+      {
+        row: 'memory.edit_own: change an entry it created',
+        expect: WORK_RUNS,
+        call: (_f, r) => ['POST', `/memory/${made[r].memory}/own`, { patch: { body: 'b' }, reason }],
+      },
+      {
+        row: 'inbox.withdraw_own: withdraw its question',
+        expect: WORK_RUNS,
+        call: (_f, r) => ['POST', `/inbox/${made[r].item}/withdraw`, { reason }],
+      },
+      {
+        row: 'inbox.owner_task: create an owner task',
+        expect: WORK_RUNS,
+        call: (f, r) => [
+          'POST',
+          `/runs/${f.run}/owner-task`,
+          { title: `Connect the ${WHAT[ROLES.indexOf(r)]}`, steps: `${WHAT[ROLES.indexOf(r)]}`, reason },
+        ],
+      },
+      {
+        row: 'tasks.unblock: a backlog task its own waits for',
+        expect: WORK_RUNS,
+        call: (_f, r) => ['POST', `/tasks/${made[r].blocker}/unblock`, { for: made[r].waits, reason }],
+      },
+      {
+        row: 'tasks.raise_red_gate: no repo host here',
+        expect: '404 404 404 404 404 404 403 403 403',
+        call: (_f, r) => ['POST', `/tasks/${made[r].blocker}/raise`, { check: 'Gate', reason }],
+      },
+      {
+        row: 'integrations.ci_own_branch: no repo host here',
+        expect: '404 404 404 404 404 404 403 403 403',
+        call: (f) => ['POST', `/runs/${f.run}/ci`, { workflow: 'ci.yml', on: 'own_branch', reason }],
+      },
+      {
+        row: 'integrations.ci_check: no repo host here',
+        expect: '404 404 404 404 404 404 403 403 403',
+        call: (f) => ['POST', `/runs/${f.run}/ci`, { workflow: 'ci.yml', on: 'integration', reason }],
+      },
+    ]);
+  });
+
   it('config, prompts, nodes, repos', async () => {
     await check([
       { row: 'config.read: project config', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/config`] },

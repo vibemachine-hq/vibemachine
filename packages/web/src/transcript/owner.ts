@@ -119,6 +119,7 @@ export function ownerBlocks(
       ...(sent.edited ? { edited: true } : {}),
       ...(f.supersededBy ? { supersededBy: f.supersededBy } : {}),
       ...(typeof e.data.resumed_from === 'string' ? { resumedFrom: e.data.resumed_from } : {}),
+      ...(typeof e.data.controller_event_id === 'string' ? { eventId: e.data.controller_event_id } : {}),
       ...(answer ? { answer } : {}),
       ...(dropped ? { dropped } : {}),
       ...(Array.isArray(e.data.attachments) ? { attachments: attachmentsOf(e.data.attachments) } : {}),

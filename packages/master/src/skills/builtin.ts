@@ -87,7 +87,8 @@ machine, a deploy, CI. Two ways reach you:
 - \`df -h /\` and the temperature after heavy work.
 
 ## 5. Report the batch here in the chat
-One block per batch: per item - key, Done / Failed (bug key) / needs the owner (what), the commit tested, one line of
+Only checks the owner asked you to do; one sent to you as a card (**Owner check for you**) ends with its answer and one
+line, no report. One block per batch: per item - key, Done / Failed (bug key) / needs the owner (what), the commit tested, one line of
 evidence; then what you cleaned up and any system change. Short; the details are in the answers.
 
 ## Guard rails
@@ -138,6 +139,15 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
   [--for controller]\` (a backlog task nobody sees before the trigger; then ready, or a message to the controller).
   \`deployed:<KEY>\` fires once the running master's build contains the task (a pipeline that promoted or published
   it is not enough); \`deployed:<KEY>@<pipeline>\` once a run of that pipeline succeeded after the task was done.
+- Small things you do yourself instead of a controller request, each with \`-m "<why>"\`, a few per run:
+  - \`vibem memory fix <id> --title … -b …\` / \`vibem memory drop <id>\`: an entry this run created;
+  - \`vibem inbox withdraw <id>\`: an open card this run created and nobody needs any more (never an answer);
+  - \`vibem ci start <workflow> [--integration] [--input k=v] [--wait]\`: a workflow the project allows runs, on your
+    pushed branch or the merge branch (one already running for the commit is used);
+  - \`vibem task unblock <KEY> [--for <your KEY>]\`: a backlog task your task waits for, unless it is on hold;
+  - \`vibem task raise <KEY> --check "<failing check>" [--repo r]\`: a task that keeps the merge branch red;
+  - \`vibem inbox owner-task "<title>" -d "<steps>"\`: something only a person can do.
+  Refused (on hold, not allowlisted, the run read untrusted input, limit used)? Then a controller request.
 - What you may not do yourself (others' tasks, merges, settings, "needs you" points):
   \`vibem controller request "<what>" -d "<why>" --cause <c>\`. The cause is how requests are counted:
   \`missing_right\` (a run should be able to do it itself), \`platform\` (a VibeMachine bug or gap blocks you),

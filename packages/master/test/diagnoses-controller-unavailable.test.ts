@@ -71,11 +71,11 @@ it('a diagnosis request while the project controller session is queued is held f
   await ticks();
   const diagnoses = mdb.repos.diagnoses.list(project.id);
   expect(diagnoses.map((d) => d.status)).toEqual(['sent']);
-  const held = mdb.repos.controllerPending.list(project.id);
+  // It waits as a card of the controller's chat (VM-3159).
+  const held = mdb.repos.controllerEvents.listQueued(project.id);
   expect(held).toHaveLength(1);
-  expect(held[0]).toMatchObject({ actor: 'system', limited_until: null });
+  expect(held[0]).toMatchObject({ kind: 'diagnosis', state: 'new' });
   expect(held[0]!.text).toContain(`Failure diagnosis ${diagnoses[0]!.id}`);
-  expect(held[0]!.reason).toContain('queued');
   const failed = lines
     .map((l) => JSON.parse(l) as { msg?: string })
     .filter((l) => l.msg === 'failure diagnosis failed');

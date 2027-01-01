@@ -30,6 +30,7 @@ type TargetRepos = Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' |
       | 'schedules'
       | 'runbooks'
       | 'chatRequests'
+      | 'controllerEvents'
       | 'diagnoses'
       | 'pipelines'
       | 'pipelineRuns'
@@ -85,6 +86,8 @@ function pathTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts, repos: T
         return ofProject(repos.runbooks?.get(id)?.project_id);
       case 'chat-requests':
         return ofProject(repos.chatRequests?.get(id)?.project_id);
+      case 'controller-events':
+        return ofProject(repos.controllerEvents?.get(id)?.project_id);
       case 'diagnoses':
         return ofProject(repos.diagnoses?.get(id)?.project_id);
       case 'skills': {

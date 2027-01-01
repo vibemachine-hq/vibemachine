@@ -75,21 +75,30 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       // Only the MCP servers VibeMachine rendered for this run (task 40), never ones from the repo or home.
       ...(spec.mcpConfigPath ? ['--mcp-config', spec.mcpConfigPath] : []),
       '--strict-mcp-config',
+      ...(spec.reportInput ? ['--replay-user-messages'] : []),
       ...(spec.allowedTools?.length ? ['--allowedTools', spec.allowedTools.join(',')] : []),
       // The run's skills as a session-only plugin (task 145): nothing is written into the account dir or the repo.
       ...(spec.pluginDirs ?? []).flatMap((dir) => ['--plugin-dir', dir]),
       ...(spec.resumeSessionId ? ['--resume', spec.resumeSessionId] : []),
     ];
-    const message = { type: 'user', message: { role: 'user', content: userContent(spec.prompt, spec.images) } };
+    const message = {
+      type: 'user',
+      message: { role: 'user', content: userContent(spec.prompt, spec.images) },
+      ...(spec.promptId ? { uuid: spec.promptId } : {}),
+    };
     // As root Claude Code refuses to skip permissions unless told it is in a sandbox; the container is one (task 139).
     const env = { ...spec.env, ...(spec.root ? { IS_SANDBOX: '1' } : {}) };
     // stdin stays open for steer messages (task 316); the node closes it when every message got its result.
     return { argv, env, stdin: `${JSON.stringify(message)}\n`, stdinOpen: true };
   }
 
-  /** A user message of an interactive session (task 359): a plain stream-json `user` message. */
-  userMessage(text: string, images?: readonly AgentImage[]): string {
-    return `${JSON.stringify({ type: 'user', message: { role: 'user', content: userContent(text, images) } })}\n`;
+  /**
+   * A user message of an interactive session (task 359): a plain stream-json `user` message. With an `id` the CLI skips
+   * one it has already (task VM-3158).
+   */
+  userMessage(text: string, images?: readonly AgentImage[], id?: string): string {
+    const message = { role: 'user', content: userContent(text, images) };
+    return `${JSON.stringify({ type: 'user', message, ...(id ? { uuid: id } : {}) })}\n`;
   }
 
   /** A steer message (task 316): one more stream-json `user` message, marked as the owner's. */
@@ -111,6 +120,8 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       case 'result':
         return this.result(ev);
       case 'user':
+        // The CLI took a message from its input (`--replay-user-messages`, task VM-3158).
+        if (ev.isReplay === true) return typeof ev.uuid === 'string' ? [{ kind: 'input_read', id: ev.uuid }] : [];
         return [...backgroundResults(ev, this.shellCalls), ...taskNotifications(ev)];
       case 'stream_event':
         // Partial messages: nothing to normalise.

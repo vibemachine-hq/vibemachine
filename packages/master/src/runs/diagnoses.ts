@@ -66,10 +66,10 @@ export interface DiagnosisServiceOptions {
   notice: (projectId: string, text: string, taskIds: string[]) => InboxItem;
   /** Closes a notice nobody needs to read any more (`InboxService.resolve`). */
   closeNotice: (item: InboxItem, actor: string) => void;
-  /** A message to the project controller (`RunService.controllerSend`). */
-  sendProject?: (project: Project, text: string) => Promise<unknown>;
-  /** A message to the global controller (`GlobalController.say`). */
-  sendGlobal?: (text: string) => Promise<unknown>;
+  /** The diagnosis as a card for the project controller (`ControllerEvents.open`, VM-3159). */
+  sendProject?: (project: Project, text: string, d: Diagnosis) => Promise<unknown>;
+  /** The same for the global controller. */
+  sendGlobal?: (text: string, d: Diagnosis) => Promise<unknown>;
   now?: () => number;
   onError?: (err: unknown) => void;
 }
@@ -299,7 +299,7 @@ export class DiagnosisService {
       d = this.repos.diagnoses.update(d.id, { notice_id: notice.id }) ?? d;
     } else {
       const text = requestMessage(d, f.project);
-      const sent = f.target === 'global' ? this.opts.sendGlobal!(text) : this.opts.sendProject!(f.project, text);
+      const sent = f.target === 'global' ? this.opts.sendGlobal!(text, d) : this.opts.sendProject!(f.project, text, d);
       void sent.catch((err: unknown) => this.opts.onError?.(err));
     }
     this.publish('diagnosis.opened', d, `failure ${held ? 'noted' : 'sent for diagnosis'}: ${d.title}`);
@@ -351,8 +351,8 @@ export class DiagnosisService {
     const { sendProject, sendGlobal } = this.opts;
     const deliver =
       d.target === 'global'
-        ? sendGlobal && ((text: string) => sendGlobal(text))
-        : sendProject && ((text: string) => sendProject(project, text));
+        ? sendGlobal && ((text: string) => sendGlobal(text, d))
+        : sendProject && ((text: string) => sendProject(project, text, d));
     if (!deliver) throw HttpError.conflict('there is no controller to send it to', { reason: 'no_controller' });
     // Marked first, so a second click meanwhile does not send it twice; a refused message puts it back.
     const sent = this.repos.diagnoses.update(d.id, { status: 'sent' }) ?? d;
@@ -545,7 +545,7 @@ export function requestMessage(d: Diagnosis, project: Project): string {
     '- a platform-level cause (VibeMachine itself, the node, the runtime) → report it: the cause and the facts for the owner;',
     '- already handled or nothing to do → none.',
     'Repeats of the same cause within a day are grouped into this diagnosis: do not handle them twice.',
-    `Then report it, one line for the owner: \`vibem diagnosis done ${d.id} --outcome retry|reopen|fix|report|none ` +
+    `Then report it in one line: \`vibem diagnosis done ${d.id} --outcome retry|reopen|fix|report|none ` +
       '-m "<cause and what you did>" [--ref <task key>]`.',
   ].join('\n');
 }

@@ -84,6 +84,12 @@ import {
   FollowUpListItem,
   FollowUpListQuery,
 } from '../schemas/chat-request.js';
+import {
+  ControllerEvent,
+  ControllerEventList,
+  ControllerEventSay,
+  ControllerEventUpdate,
+} from '../schemas/controller-event.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
 import { Confirmation, ConfirmationCard, ConfirmationQuery } from '../schemas/confirmation.js';
 import {
@@ -212,6 +218,16 @@ import {
   DbSqlRequest,
   DbSqlResult,
 } from '../schemas/dbmaint.js';
+import {
+  InboxWithdraw,
+  OwnMemoryEdit,
+  OwnMemoryResult,
+  RunCiStart,
+  RunCiStarted,
+  RunOwnerTaskCreate,
+  TaskRaise,
+  TaskUnblock,
+} from '../schemas/run-rights.js';
 import { NeedsMeList } from '../schemas/needs-me.js';
 import { InboxAnswerRequest, InboxBulkRequest, InboxBulkResult, InboxCreate, NoticeCreate } from '../schemas/inbox.js';
 import { FollowupCreate, FollowupCreated, FollowupListQuery, FollowupView } from '../schemas/followup.js';
@@ -1827,6 +1843,30 @@ const taskRoutes = defineRoutes({
     ifMatch: true,
     response: Task,
   },
+  unblockTask: {
+    method: 'POST',
+    path: '/tasks/:id/unblock',
+    summary:
+      'From a run: move a backlog task of its project that blocks its own task to ready and make its own task ' +
+      'depend on it; refused for a task the owner or a controller put on hold (409 `conflict`, reason `on_hold`)',
+    tags: ['tasks'],
+    scopes: [R],
+    params: TaskParams,
+    body: TaskUnblock,
+    response: Task,
+  },
+  raiseTask: {
+    method: 'POST',
+    path: '/tasks/:id/raise',
+    summary:
+      'From a run: raise the priority of an open task of its project that keeps the integration branch red; ' +
+      '`check` must be failing on its head commit now (409 `conflict`, reason `check_not_failing`)',
+    tags: ['tasks'],
+    scopes: [R],
+    params: TaskParams,
+    body: TaskRaise,
+    response: Task,
+  },
   waitOwner: {
     method: 'POST',
     path: '/tasks/:id/wait-owner',
@@ -2213,6 +2253,43 @@ const restRoutes = defineRoutes({
     response: ControllerRequestResult,
     status: 201,
   },
+  createRunOwnerTask: {
+    method: 'POST',
+    path: '/runs/:id/owner-task',
+    summary:
+      'From a run: create an owner task, something only a person can do; an open one like it is answered with ' +
+      '409 `conflict` (reason `duplicate_owner_task`). Run tokens: their own run',
+    tags: ['inbox'],
+    scopes: [R],
+    params: IdParams,
+    body: RunOwnerTaskCreate,
+    response: InboxItem,
+    status: 201,
+  },
+  startRunCi: {
+    method: 'POST',
+    path: '/runs/:id/ci',
+    summary:
+      'From a run: start a CI workflow of `run_rights.ci_workflows` on its own branch or the integration ' +
+      'branch; one already queued or running for the head commit is answered instead. Run tokens: their own run',
+    tags: ['integrations'],
+    scopes: [R],
+    params: IdParams,
+    body: RunCiStart,
+    response: RunCiStarted,
+  },
+  withdrawInboxItem: {
+    method: 'POST',
+    path: '/inbox/:id/withdraw',
+    summary:
+      'From a run: close an open item it created itself, with a reason; never an answer or an approval. ' +
+      'Items the platform acts on (task approvals, owner checks) are refused (409 `conflict`, reason `not_withdrawable`)',
+    tags: ['inbox'],
+    scopes: [R],
+    params: IdParams,
+    body: InboxWithdraw,
+    response: InboxItem,
+  },
   getInboxItem: {
     method: 'GET',
     path: '/inbox/:id',
@@ -2569,6 +2646,16 @@ const restRoutes = defineRoutes({
     params: IdParams,
     ifMatch: true,
     response: OkResponse,
+  },
+  editOwnMemory: {
+    method: 'POST',
+    path: '/memory/:id/own',
+    summary: 'From a run: change (`patch`) or remove (`delete`) a memory entry the same run created',
+    tags: ['memory'],
+    scopes: [R],
+    params: IdParams,
+    body: OwnMemoryEdit,
+    response: OwnMemoryResult,
   },
   supersedeMemory: {
     method: 'POST',
@@ -3396,6 +3483,52 @@ const restRoutes = defineRoutes({
     params: IdParams,
     query: ChatRequestListQuery,
     response: z.object({ items: z.array(ChatRequest) }),
+  },
+  getRunControllerEvents: {
+    method: 'GET',
+    path: '/runs/:id/controller-events',
+    summary:
+      "The requests from runs in a controller session's chat, as cards, oldest first: those this session worked on; " +
+      "the chat's newest session also has the ones that wait and those of earlier sessions that need the owner",
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: ControllerEventList,
+  },
+  getControllerEvent: {
+    method: 'GET',
+    path: '/controller-events/:id',
+    summary: 'Show a request from a run to a controller with its state and thread',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: ControllerEvent,
+  },
+  updateControllerEvent: {
+    method: 'POST',
+    path: '/controller-events/:id/state',
+    summary:
+      'Say what became of a request from a run: in_work (it goes on after this turn), done, declined, or needs_you ' +
+      "(note required: what the owner has to decide or do; it shows in the owner's conversation and pushes). " +
+      "tell_owner shows the note of a done one in the owner's conversation. 409 item_open: done/declined while its " +
+      'inbox item is open (answer the item)',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    body: ControllerEventUpdate,
+    response: ControllerEvent,
+  },
+  sayControllerEvent: {
+    method: 'POST',
+    path: '/controller-events/:id/messages',
+    summary:
+      "Write in the thread of a request from a run. The owner's message goes to the controller, before the waiting " +
+      'requests, and its reply comes back into the thread',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    body: ControllerEventSay,
+    response: ControllerEvent,
   },
   getRunConfirmations: {
     method: 'GET',

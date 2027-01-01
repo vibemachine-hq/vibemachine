@@ -456,7 +456,8 @@ export const chatRequestCommands: Command[] = [
   {
     path: ['chat', 'result'],
     summary:
-      'report what became of an approved item of your answered plan request, or of an approved diff (item change), ' +
+      'report what became of an approved item of your answered plan request, or of an approved diff (item change) ' +
+      'or any other answer (item result), ' +
       'shown in its window: status ' +
       'applied, failed or skipped, with what it became (--ref APP-12) or why (-m); again for the same item replaces it',
     args: [

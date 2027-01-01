@@ -118,6 +118,8 @@ export const CONFIRM_GATE = 'confirm';
 export const PIPELINE_GATE = 'pipeline';
 
 /** Gates whose approvals only VibeMachine creates (task 53): approving them has side effects (package install). */
+/** Start of the thread note of an item its run withdrew (VM-3161). */
+export const WITHDRAWN_NOTE = 'Withdrawn by the run that asked: ';
 const INTERNAL_GATES = new Set([
   'package_install',
   CONFIRM_GATE,
@@ -540,16 +542,25 @@ export class InboxService {
   }
 
   /**
-   * `stored`: fields only the master sets, never `POST /inbox` (task VM-888: the cause of a run request).
+   * `stored`: fields only the master sets, never `POST /inbox` (task VM-888: the cause of a run request; VM-3159: the
+   * controller that handles it, and a key). `asIs`: the master itself asks, so the text is not checked for questions
+   * answered before.
    */
   create(
     input: InboxCreate,
     grant: Grant | null,
     who: TaskActor,
-    stored: { cause?: ControllerRequestCause } = {},
+    stored: {
+      cause?: ControllerRequestCause;
+      handled_by?: string;
+      dedup_key?: string;
+      asIs?: boolean;
+      ownerTask?: boolean;
+    } = {},
   ): InboxItem {
     const kind = who.kind;
-    if (!CREATABLE[kind].includes(input.type)) {
+    // VM-3161: a run's owner task passes `NarrowRights.ownerTask`, never `POST /inbox`.
+    if (!CREATABLE[kind].includes(input.type) && !(stored.ownerTask && input.type === 'owner_task')) {
       throw new HttpError(403, 'forbidden', `${kind} tokens cannot create ${input.type} items`, { type: input.type });
     }
     const own = grant ? projectRestriction(grant) : null;
@@ -567,7 +578,7 @@ export class InboxService {
     });
     if (input.type === 'approval' && input.gate !== undefined) this.checkGate(input.gate, projectId);
     // Never ask the owner to answer what is answered already (VM-1074): runs and controllers get the answer instead.
-    if (kind !== 'owner') {
+    if (kind !== 'owner' && !stored.asIs) {
       refuseAnsweredAsk(
         `${input.title}\n${input.context ?? ''}`,
         projectId,
@@ -602,6 +613,8 @@ export class InboxService {
         group_key: input.group ?? null,
         recommended_option: input.recommended ?? null,
         ...(stored.cause ? { cause: stored.cause } : {}),
+        ...(stored.handled_by ? { handled_by: stored.handled_by, handled_at: this.iso() } : {}),
+        ...(stored.dedup_key ? { dedup_key: stored.dedup_key } : {}),
         ...auto,
         created_by: who.actor,
       });
@@ -1399,6 +1412,61 @@ export class InboxService {
   }
 
   /**
+   * A run takes back an open item it created (task VM-3161; `NarrowRights.withdraw` checked that it did): the item is
+   * resolved with the reason in its thread and without an answer, so nothing it asked for happens. Tasks it alone
+   * blocked go back to ready like on {@link resolve}, if the run holds them. Refused where the platform or the owner
+   * acts on the item: a task's approval or owner check, a design review, a duplicate notice, the platform's own gates.
+   */
+  withdraw(item: InboxItem, reason: string, who: Extract<TaskActor, { kind: 'run' }>): InboxItem {
+    const refuse = (why: string) =>
+      HttpError.conflict(`this item cannot be withdrawn: ${why}`, { reason: 'not_withdrawable' });
+    if (item.status !== 'open') throw refuse(`it is ${item.status}`);
+    const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
+    if (item.type === 'approval') {
+      const gate = item.gate;
+      const requested =
+        !!gate &&
+        !INTERNAL_GATES.has(gate) &&
+        !isDesignReview(item) &&
+        this.config(item.project_id).gates.includes(gate);
+      if (!requested && gate !== CONFIRM_GATE) throw refuse('the platform waits for its answer');
+    }
+    if (isDuplicateNotice(item)) throw refuse('it tells the owner about a cancelled task');
+    if (
+      linked.some((t) => t.waiting_on === item.id) ||
+      (item.type === 'owner_task' && linked.some((t) => t.status === 'waiting'))
+    ) {
+      throw refuse('a task waits for its answer');
+    }
+    const blocks = item.blocking || item.type === 'blocked' ? linked.filter((t) => t.status === 'blocked') : [];
+    const held = new Set(this.repos.runs.get(who.runId)?.task_ids ?? []);
+    // Reopening makes a task ready: never one the run does not hold, nor untrusted content nobody approved.
+    if (blocks.some((t) => !held.has(t.id) || (t.untrusted && !t.trust_approved_by))) {
+      throw refuse('it blocks a task this run does not hold');
+    }
+    return this.atomic(() => {
+      const note = { by: who.actor, text: `${WITHDRAWN_NOTE}${reason}`, at: this.iso() };
+      const updated = this.repos.inbox.update(item.id, { status: 'resolved', thread: [...item.thread, note] }) ?? item;
+      this.publish('inbox.resolved', updated, who.actor, `${item.title} (withdrawn by the run)`);
+      const system: TaskActor = { kind: 'controller', actor: 'system' };
+      for (const t of linked) {
+        const text = t.assumptions.find((a) => a.includes(assumptionMarker(item.id)));
+        if (text) {
+          const was = text.slice(0, text.indexOf(assumptionMarker(item.id)));
+          this.opts.tasks.answerAssumption(t, item.id, `${was}${assumptionMarker(item.id)} withdrawn by the run)`, who);
+        }
+      }
+      for (const t of blocks) {
+        const current = this.repos.tasks.get(t.id) ?? t;
+        if (current.status === 'blocked' && !this.otherBlockers(t.id, item.id)) {
+          this.opts.tasks.act(current, 'reopen', system, `inbox item withdrawn: ${item.title}`);
+        }
+      }
+      return this.repos.inbox.get(item.id) ?? updated;
+    });
+  }
+
+  /**
    * Mutes a health item's check (task VM-145): the item is resolved (when not already) and code raises no new item
    * for its `dedup_key` before `muted_until`; `minutes: 0` lifts the mute (of every item of the key).
    */
@@ -1878,7 +1946,7 @@ export class InboxService {
   }
 
   /**
-   * Task VM-1761: an owner check the controller was doing goes back to the owner — `handled_by` cleared, the reason in
+   * Task VM-1761: an owner check (or, VM-3159, a run's request) the controller was doing goes back to the owner — `handled_by` cleared, the reason in
    * its thread, announced again (`inbox.created`) so it pushes and shows in "Needs you" like any owner check.
    */
   handBack(item: InboxItem, actor: string, why: string): InboxItem {
@@ -1895,11 +1963,11 @@ export class InboxService {
     });
   }
 
-  /** Task VM-1761: owner checks the controller left unanswered for {@link HAND_BACK_AFTER_MS} go back to the owner. */
+  /** Task VM-1761: owner checks and run requests the controller left unanswered for {@link HAND_BACK_AFTER_MS} go back to the owner. */
   handBackOverdue(): number {
     const limit = this.now() - HAND_BACK_AFTER_MS;
     let count = 0;
-    for (const item of this.repos.inbox.list({ status: 'open', type: 'owner_task' })) {
+    for (const item of this.repos.inbox.list({ status: 'open' })) {
       if (!item.handled_by || !item.handled_at || Date.parse(item.handled_at) > limit) continue;
       this.handBack(item, 'system', `no answer within ${HAND_BACK_AFTER_MS / 3_600_000} h`);
       count++;

@@ -24,10 +24,22 @@ import {
 } from './chat-request-owner-action.js';
 
 export * from './chat-request-forms.js';
-import { ChatRequestPlanAnswer, ChatRequestPlanInput, ChatRequestPlanSpec, planSummary } from './chat-request-plan.js';
+import {
+  ChatRequestPlanAnswer,
+  ChatRequestPlanInput,
+  ChatRequestPlanSpec,
+  planSummary,
+  type PlanItemResult,
+} from './chat-request-plan.js';
 
 export * from './chat-request-owner-action.js';
-import { ChatRequestDiffAnswer, ChatRequestDiffInput, ChatRequestDiffSpec, diffSummary } from './chat-request-diff.js';
+import {
+  ChatRequestDiffAnswer,
+  ChatRequestDiffInput,
+  ChatRequestDiffSpec,
+  DIFF_RESULT_ITEM,
+  diffSummary,
+} from './chat-request-diff.js';
 
 import {
   ChatRequestProgressAnswer,
@@ -117,6 +129,13 @@ export type ChatRequestKind = (typeof CHAT_REQUEST_KINDS)[number];
 
 export const CHAT_REQUEST_STATES = ['pending', 'answered', 'cancelled', 'expired'] as const;
 export type ChatRequestState = (typeof CHAT_REQUEST_STATES)[number];
+
+/**
+ * How far an owner's answer got (task VM-3158): `waiting` for the session (stored, sent as soon as it takes it),
+ * `delivered` into it, `read` by it.
+ */
+export const CHAT_ANSWER_DELIVERIES = ['waiting', 'delivered', 'read'] as const;
+export type ChatAnswerDelivery = (typeof CHAT_ANSWER_DELIVERIES)[number];
 
 /** How long a request waits for the owner by default, and at most (seconds). */
 export const CHAT_REQUEST_EXPIRY_S = 7 * 24 * 3600;
@@ -399,6 +418,11 @@ export const ChatRequest = named(
     created_at: Timestamp,
     resolved_at: Timestamp.nullable(),
     expires_at: Timestamp,
+    /** Where the owner's answer (or dismissal) is on its way to the session (task VM-3158); null = nothing to deliver. */
+    delivery: z.enum(CHAT_ANSWER_DELIVERIES).nullable().optional(),
+    delivered_at: Timestamp.nullable().optional(),
+    /** When the session read it: it went on after the message, or fetched the answer itself. */
+    read_at: Timestamp.nullable().optional(),
   }),
 );
 export type ChatRequest = z.infer<typeof ChatRequest>;
@@ -435,6 +459,29 @@ export function chatRequestMessage(req: Pick<ChatRequest, 'id' | 'kind' | 'spec'
     '```json\n' +
     JSON.stringify({ request_id: req.id, kind: req.kind, answer }, null, 2) +
     '\n```'
+  );
+}
+
+/** The one item of the result a session reports on an answer that has no items of its own (task VM-3158). */
+export const ANSWER_RESULT_ITEM = 'result';
+
+/** What the session's reported result of an answer is, if any (task VM-3158; plans have one per item). */
+export function answerResultsOf(answer: unknown): PlanItemResult[] {
+  const results = answer && typeof answer === 'object' ? (answer as { results?: unknown }).results : undefined;
+  return Array.isArray(results) ? (results as PlanItemResult[]) : [];
+}
+
+/** Tells the session how to show the owner, on the answered widget, what came of the answer (task VM-3158). */
+export function answerResultHint(req: Pick<ChatRequest, 'id' | 'kind' | 'answer'>): string {
+  const a = req.answer as { decision?: string; approved?: unknown[] } | null;
+  // Nothing is left to do: the master applied it, or the owner said no.
+  if (req.kind === 'login' || a?.decision === 'applied' || a?.decision === 'rejected' || a?.approved?.length === 0) {
+    return '';
+  }
+  const item = req.kind === 'plan' ? '<item id>' : req.kind === 'diff' ? DIFF_RESULT_ITEM : ANSWER_RESULT_ITEM;
+  return (
+    `When it is done, show the owner on this widget what came of it${req.kind === 'plan' ? ', per item' : ''}: ` +
+    `vibem chat result ${req.id} ${item} applied|failed|skipped -m "<one line>"`
   );
 }
 

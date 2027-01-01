@@ -1,8 +1,15 @@
 // Shared parts of the chat request windows (task VM-994, VM-995): the query, the card chrome and the answer/dismiss
 // mutations, used by the text window (ChatRequestCard) and the secret window (SecretRequestCard).
-import { answerNoteOf, CHAT_ANSWER_NOTE_KINDS, chatRequestNeedsMe, type ChatRequest } from '@vibem/shared';
+import {
+  answerNoteOf,
+  answerResultsOf,
+  CHAT_ANSWER_NOTE_KINDS,
+  chatRequestNeedsMe,
+  type ChatRequest,
+  type PlanItemResult,
+} from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleCheck, CircleSlash, MessageSquareMore } from 'lucide-react';
+import { CircleAlert, CircleCheck, CircleDashed, CircleSlash, MessageSquareMore } from 'lucide-react';
 import { createContext, useContext, type ReactNode } from 'react';
 import { api } from '../lib/api.js';
 import { messageFullTime, messageTime } from '../ui/format.js';
@@ -23,13 +30,16 @@ export function useChatRequests(runId: string | null) {
   });
 }
 
-/** Transcript blocks of a session's requests, at the time each was sent. */
-export function chatRequestBlocks(items: readonly ChatRequest[]): Block[] {
+/** Transcript blocks of a session's requests, at the time each was sent (or `at` says). */
+export function chatRequestBlocks(
+  items: readonly ChatRequest[],
+  at: (request: ChatRequest) => string = (r) => r.created_at,
+): Block[] {
   return items.map((request) => ({
     type: 'chat_request' as const,
     key: `chat-request-${request.id}`,
     seq: -1,
-    at: request.created_at,
+    at: at(request),
     request,
   }));
 }
@@ -200,8 +210,64 @@ export function ChatRequestDone({
         )}
         {children}
         <AnswerNote answer={request.answer} />
+        <AnswerResult request={request} />
+        <AnswerDelivery request={request} />
       </span>
     </div>
+  );
+}
+
+export const RESULT_ICON = {
+  applied: <CircleCheck size={12} className="shrink-0 text-green" aria-hidden="true" />,
+  failed: <CircleAlert size={12} className="shrink-0 text-red" aria-hidden="true" />,
+  skipped: <CircleDashed size={12} className="shrink-0 text-tx3" aria-hidden="true" />,
+} as const;
+
+/** A reported result in words: `created HAB-1`, `failed: the milestone is closed`. */
+export function resultText(r: PlanItemResult): string {
+  const what = r.status === 'applied' ? (r.ref ? `created ${r.ref}` : 'applied') : r.status;
+  return r.note ? `${what}: ${r.note}` : what;
+}
+
+/** What the session reported it did with the answer (VM-3158); a plan shows it per item, a diff in its summary. */
+function AnswerResult({ request }: { request: ChatRequest }) {
+  if (request.kind === 'plan' || request.kind === 'diff') return null;
+  return answerResultsOf(request.answer).map((r) => (
+    <span key={r.item} data-testid="answer-result" className="mt-0.5 flex min-w-0 items-start gap-1.5">
+      <span className="mt-0.5">{RESULT_ICON[r.status]}</span>
+      <span className={`min-w-0 [overflow-wrap:anywhere] ${r.status === 'failed' ? 'text-red' : 'text-tx2'}`}>
+        {resultText(r)}
+      </span>
+    </span>
+  ));
+}
+
+/** Where the answer is on its way to who asked (VM-3158): waiting, delivered, read. */
+function AnswerDelivery({ request }: { request: ChatRequest }) {
+  if (!request.delivery) return null;
+  const who = senderOf(request.created_by);
+  const time = (iso: string) => (
+    <time dateTime={iso} title={messageFullTime(iso)}>
+      {messageTime(iso)}
+    </time>
+  );
+  const { delivery, delivered_at, read_at } = request;
+  return (
+    <span data-testid="answer-delivery" data-delivery={delivery} className="mt-0.5 block text-[11px] text-tx3">
+      {delivery === 'waiting' ? (
+        `waiting — ${who} gets it as soon as it can take it`
+      ) : (
+        <>
+          {delivered_at ? <>delivered {time(delivered_at)}</> : null}
+          {delivery === 'read' ? (
+            <>
+              {delivered_at ? ' · ' : ''}read by {who}
+              {read_at ? <> {time(read_at)}</> : null}
+            </>
+          ) : null}
+        </>
+      )}
+    </span>
   );
 }
 

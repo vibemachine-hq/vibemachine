@@ -19,6 +19,7 @@ import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
 import type { TaskActor } from '../tasks/index.js';
 import type { ControllerDelivery } from '../runs/controller-queue.js';
+import { projectController } from './owner-check-router.js';
 import type { InboxService } from './service.js';
 
 /** Options of the request's inbox item. */
@@ -36,14 +37,24 @@ const ACTION_LABEL: Record<NonNullable<ControllerRequestCreate['action']>, strin
 };
 
 export interface ControllerRequestsOptions {
-  inbox: Pick<InboxService, 'create' | 'message'>;
+  inbox: Pick<InboxService, 'create' | 'message' | 'handBack'>;
   /** The stored item (with the notes the controller queue added; task VM-645). */
   reload?: (id: string) => InboxItem | undefined;
   /**
-   * Sends a message about an inbox item to the project controller (`RunService.controllerSend`): its session, or held
-   * for the controller's usage limit (task VM-645; the service notes the item itself).
+   * Sends the request to the project controller as a card of its chat (`ControllerEvents.open`, task VM-3159): into its
+   * session, or waiting for it or its usage limit (task VM-645; the service notes the item itself).
    */
-  send: (project: Project, text: string, actor: string, itemId: string) => Promise<ControllerDelivery>;
+  send: (
+    project: Project,
+    request: {
+      source: string;
+      source_run_id: string;
+      title: string;
+      text: string;
+      urgent: boolean;
+      inbox_item_id: string;
+    },
+  ) => Promise<ControllerDelivery>;
   /**
    * The open lane of a task by key or ULID, null when none or unknown (VM-1046, `LaneService.placement`): a request to
    * place tasks in a lane they are already in is refused before it reaches the controller.
@@ -157,7 +168,8 @@ export class ControllerRequests {
       },
       grant,
       who,
-      { cause },
+      // The controller's until it hands it to the owner (VM-3159): it pushes nothing and is not in "Needs you".
+      { cause, handled_by: projectController(project.id) },
     );
     const message =
       `Request from ${runShort(run)} (inbox item ${item.id}, ${causeText}): ${body.summary}${action}\n\n` +
@@ -166,7 +178,14 @@ export class ControllerRequests {
       `(\`vibem inbox answer ${item.id} done -m "<what you did>"\`). If not, leave it open for the owner and add why ` +
       `to its thread (\`vibem inbox say ${item.id} "<why>"\`).`;
     try {
-      const sent = await this.opts.send(project, message, who.actor, item.id);
+      const sent = await this.opts.send(project, {
+        source: runShort(run),
+        source_run_id: run.id,
+        title: body.summary,
+        text: message,
+        urgent: body.urgent ?? false,
+        inbox_item_id: item.id,
+      });
       if (sent.queued) {
         // Held for the controller's usage limit (task VM-645): its note is on the item already.
         return {
@@ -181,7 +200,7 @@ export class ControllerRequests {
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       item = this.opts.inbox.message(
-        item,
+        this.opts.inbox.handBack(this.opts.reload?.(item.id) ?? item, 'system', 'it could not take the request'),
         `Not sent to the project controller: ${reason}. Owner: please decide.`,
         'system',
       );

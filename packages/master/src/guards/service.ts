@@ -641,6 +641,8 @@ export class GuardService {
           `End = the run commits, writes its handoff and pushes. Unanswered by ${hhmm(hold.until)} it ends cleanly.` +
           `\n\nCounts: ${counts}\n\nLast requests:\n${c.samples.join('\n')}`,
         oneShot: true,
+        // Pushes nothing while the controller decides (VM-3159).
+        ...(who === 'controller' ? { handled_by: `controller:${run.project_id}` } : {}),
         options: [
           {
             key: GUARD_HOLD_OPTIONS.raise,
@@ -691,6 +693,8 @@ export class GuardService {
       const updated =
         this.opts.repos.inbox.update(item.id, {
           urgency: 'normal',
+          handled_by: null,
+          handled_at: null,
           title: item.title.replace('its Controller decides', 'raise or end?'),
           context: `${item.context}\n\nThe Controller could not take it (${why.slice(0, 300)}): you decide.`,
         }) ?? item;

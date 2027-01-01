@@ -102,7 +102,13 @@ describe('the secret widget (task VM-995)', () => {
     );
     const seen = JSON.stringify({ delivered, done, stored: mdb.repos.chatRequests.get(req.id), events });
     expect(seen).not.toContain(value);
-    expect(events.map((e) => e.type)).toEqual(['run.chat_request', 'secret.put', 'run.chat_request']);
+    // Asked, delivered (VM-3158), stored, answered.
+    expect(events.map((e) => e.type)).toEqual([
+      'run.chat_request',
+      'run.chat_request',
+      'secret.put',
+      'run.chat_request',
+    ]);
   });
 
   it('a generated SSH key pair: the session gets the public key, the vault an OpenSSH private key of that pair', async () => {

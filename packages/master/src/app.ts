@@ -34,6 +34,7 @@ import {
   type Node,
   type Project,
   type ActivityEvent,
+  type Diagnosis,
   type Task,
   type Provider,
   type Repo,
@@ -168,7 +169,7 @@ import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
 import { PausePointService, pauseState } from './projects/pause-points.js';
-import { ControllerRequests } from './inbox/controller-requests.js';
+import { ControllerRequests, runShort } from './inbox/controller-requests.js';
 import { OwnerOnlyCards } from './runs/owner-only-cards.js';
 import { DesignReviewRouter } from './inbox/design-review-router.js';
 import { OwnerCheckBuilds } from './tasks/owner-check-build.js';
@@ -222,11 +223,16 @@ import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { registerNeedsMeRoutes } from './api/needs-me.js';
 import { needsMe } from './inbox/needs-me.js';
-import { registerChatFileRoutes, registerChatRequestRoutes } from './api/chat-requests.js';
+import {
+  registerChatFileRoutes,
+  registerChatRequestRoutes,
+  registerControllerEventRoutes,
+} from './api/chat-requests.js';
 import { ChatFiles } from './runs/chat-files.js';
 import { ChatProgress } from './runs/chat-progress.js';
 import { ChatData } from './runs/chat-data.js';
 import { ChatFollowUps } from './runs/chat-follow-ups.js';
+import { ControllerEvents, diagnosisEvent, EVENT_ITEM_PREFIX, ownerCheckEvent } from './runs/controller-events.js';
 import { ChatRequests, sessionOpen, type ChatRequestDeps } from './runs/chat-requests.js';
 import { ChatForms } from './runs/chat-forms.js';
 import { ChatLogins } from './runs/chat-logins.js';
@@ -240,6 +246,7 @@ import { memoryRetentionSweep } from './memory/retention.js';
 import { MEMORY_REVIEW_CHECK_MS, MemoryReviewNotices } from './memory/review.js';
 import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
+import { NarrowRights } from './runs/narrow-rights.js';
 import { registerMemoryRoutes } from './api/memory.js';
 import { registerSearchRoutes } from './api/search.js';
 import { configWriter, registerConfigRoutes } from './api/config.js';
@@ -3271,6 +3278,54 @@ export async function buildApp({
         ...(serviceOutages ? { outages: serviceOutages } : {}),
       })
     : undefined;
+  // Requests from runs are cards of the controller's chat with their own queue (VM-3159).
+  const controllerEvents =
+    db && runService
+      ? new ControllerEvents({
+          repos: db.repos,
+          ...(bus ? { events: bus } : {}),
+          send: (project, text, meta) => runService.sendEvent(project, text, meta),
+          current: (project) => runService.controllerOf(project),
+          last: (project) => runService.lastController(project),
+          handBack: (item, why) => void inboxService?.handBack(item, 'system', why),
+          noteItem: (item, text) => void inboxService?.message(item, text, 'system'),
+          closeItem: (item, actor) => void inboxService?.resolve(item, { kind: 'owner', actor }),
+          askOwner: (event, note, actor) => {
+            const project = db.repos.projects.get(event.project_id);
+            return inboxService!.create(
+              {
+                type: 'question',
+                ...(project && !project.internal ? { project_id: project.id } : {}),
+                title: event.title,
+                context: `${note}\n\nFrom ${event.source}. Its card with the whole story is in the Controller's chat.`,
+                options: [
+                  { key: 'done', label: 'Yes, go ahead' },
+                  { key: 'declined', label: 'No' },
+                ],
+                auto_resolve_after: null,
+              },
+              null,
+              {
+                kind: 'controller',
+                actor:
+                  actor === 'system'
+                    ? project?.internal
+                      ? 'controller:global'
+                      : `controller:${event.project_id}`
+                    : actor,
+              },
+              { dedup_key: `${EVENT_ITEM_PREFIX}${event.id}`, asIs: true },
+            );
+          },
+          now,
+          log: (msg, data) => app.log.warn(data, msg),
+        })
+      : undefined;
+  if (controllerEvents && runService) {
+    runService.setControllerEvents(controllerEvents);
+    app.addHook('onReady', async () => controllerEvents.start());
+    app.addHook('onClose', async () => controllerEvents.stop());
+  }
   // A run guard's trip is a soft stop (VM-1656): 2 minutes to commit and hand off, then the node stops it.
   if (guardService && runService)
     guardService.setStopper((run, why) => runService.softStop(run, 'guard', 'system', why));
@@ -3281,9 +3336,15 @@ export async function buildApp({
       ask: async (run, text, itemId) => {
         const project = repos.projects.get(run.project_id);
         if (!project) throw new Error('project not found');
-        const sent = await runService.controllerSend(project, text, 'system', [], {
-          item_id: itemId,
-          hold_if_unavailable: 'starting',
+        // The run is paused until the controller decides: urgent (VM-3159).
+        const sent = await controllerEvents!.open(project as Project, {
+          kind: 'guard_hold',
+          source: runShort(run),
+          source_run_id: run.id,
+          title: `${run.mode} run paused at a guard: raise the limit or end it`,
+          text,
+          urgent: true,
+          inbox_item_id: itemId,
         });
         if (!sent.run && !sent.queued) throw new Error('no Controller session could take it');
       },
@@ -5055,8 +5116,18 @@ export async function buildApp({
                   // owner (VM-2355); the owner's own Discuss gets the 409 and is sent again.
                   const hold = actor === 'owner' ? {} : { hold_if_unavailable: 'starting' as const };
                   // A project in the trash has no controller (task VM-677): the global controller discusses it.
+                  if ((!project || project.status === 'deleted') && actor === 'system') {
+                    const internal = await globalController.ensure();
+                    const sent = await controllerEvents!.open(internal, ownerCheckEvent(item, message));
+                    return { run_id: sent.run?.id ?? null };
+                  }
                   if (!project || project.status === 'deleted')
                     return { run_id: (await globalController.say(message, actor, [], hold)).id };
+                  // An owner check the master routes to the controller is a card (VM-3159), the owner's Discuss a message.
+                  if (actor === 'system') {
+                    const sent = await controllerEvents!.open(project as Project, ownerCheckEvent(item, message));
+                    return { run_id: sent.run?.id ?? null };
+                  }
                   // Held for the controller's usage limit (task VM-645): the item gets the note, no session yet.
                   const sent = await runService.controllerSend(project as Project, message, actor, [], {
                     item_id: item.id,
@@ -5108,7 +5179,9 @@ export async function buildApp({
             repos: db.repos,
             steer: (run, text) => runService.steer(run, text, 'system'),
             // Nobody sends an answer again: a session that is still starting gets it once it runs (VM-2353).
-            input: (run, text, itemId) =>
+            // The answer to what a card asked goes into the card's thread (VM-3159).
+            input: async (run, text, itemId) =>
+              controllerEvents?.ownerAnswered(itemId, text) ||
               runService.controllerInput(run, text, 'system', [], { item_id: itemId, hold_if_unavailable: true }),
             ...(globalController ? { globalProject: () => globalController.project() } : {}),
             onError: (err, run) => app.log.warn({ err, run: run.id }, 'live answer not delivered'),
@@ -5138,14 +5211,18 @@ export async function buildApp({
         if (bus && runService) {
           const designReviews = new DesignReviewRouter({
             repos: db.repos,
-            send: (project, text, actor, itemId) =>
-              runService.controllerSend(project, text, actor, [], {
-                item_id: itemId,
-                hold_if_unavailable: 'starting',
+            send: (project, text, item) =>
+              controllerEvents!.open(project, {
+                kind: 'design_review',
+                source: 'Design review',
+                source_run_id: item.run_id ?? null,
+                title: item.title,
+                text,
+                inbox_item_id: item.id,
               }),
             note: (item, text) => {
               const current = db.repos.inbox.get(item.id);
-              if (current) inbox.message(current, text, 'system');
+              if (current) inbox.handBack(inbox.message(current, text, 'system'), 'system', 'it could not take it');
             },
           });
           const off = bus.subscribe((event) => {
@@ -5256,6 +5333,14 @@ export async function buildApp({
             now,
           }),
         );
+        const memoryService = new MemoryService({
+          db,
+          git: gitProvider,
+          gitFor: projectGit,
+          identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+          now,
+          ...(bus ? { events: bus } : {}),
+        });
         registerInboxRoutes(
           api,
           { repos: db.repos },
@@ -5266,11 +5351,7 @@ export async function buildApp({
             ? new ControllerRequests({
                 inbox,
                 reload: (id) => db.repos.inbox.get(id),
-                send: (project, text, actor, itemId) =>
-                  runService.controllerSend(project, text, actor, [], {
-                    item_id: itemId,
-                    hold_if_unavailable: 'starting',
-                  }),
+                send: (project, request) => controllerEvents!.open(project, { kind: 'run_request', ...request }),
                 // VM-1046: a request to place tasks in the lane they are in already is refused up front.
                 ...(laneService
                   ? {
@@ -5284,24 +5365,23 @@ export async function buildApp({
                   : {}),
               })
             : undefined,
+          bus && permissionService
+            ? new NarrowRights({
+                repos: db.repos,
+                permissions: permissionService,
+                events: bus,
+                memory: memoryService,
+                inbox,
+                tasks: taskService,
+                ...(integrationOps ? { ops: integrationOps } : {}),
+              })
+            : undefined,
         );
         const promptService = new PromptService({ db, ...(bus ? { events: bus } : {}) });
         promptService.seedHarness();
         registerPromptRoutes(api, { repos: db.repos }, promptService, taskService, db.repos);
         registerSearchRoutes(api, { repos: db.repos });
-        registerMemoryRoutes(
-          api,
-          { repos: db.repos },
-          new MemoryService({
-            db,
-            git: gitProvider,
-            gitFor: projectGit,
-            identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
-            now,
-            ...(bus ? { events: bus } : {}),
-          }),
-          taskService,
-        );
+        registerMemoryRoutes(api, { repos: db.repos }, memoryService, taskService);
         // Owner checks from a running run push its branch and say how to get the build (task VM-276).
         const ownerCheckBuilds = runService
           ? new OwnerCheckBuilds({
@@ -5336,8 +5416,12 @@ export async function buildApp({
           ...(runService
             ? {
                 // VM-2018: nobody sends it again, so a controller that cannot take it now gets it once a session runs.
-                sendController: (project: Project, text: string) =>
-                  runService.controllerSend(project, text, 'system', [], { hold_if_unavailable: true }),
+                sendController: (project: Project, text: string, task: Task) =>
+                  controllerEvents!.open(
+                    project,
+                    { kind: 'follow_up', source: 'Follow-up', title: `${task.key} ${task.title}`, text },
+                    true,
+                  ),
               }
             : {}),
           onError: (err) => app.log.warn({ err }, 'follow-up check failed'),
@@ -5377,12 +5461,15 @@ export async function buildApp({
           // held in its queue (VM-2045, like follow-ups VM-2018).
           ...(runService
             ? {
-                sendProject: (project: Project, text: string) =>
-                  runService.controllerSend(project, text, 'system', [], { hold_if_unavailable: true }),
+                sendProject: (project: Project, text: string, d: Diagnosis) =>
+                  controllerEvents!.open(project, diagnosisEvent(d, text), true),
               }
             : {}),
           ...(globalController
-            ? { sendGlobal: (text: string) => globalController.say(text, 'system', [], { hold_if_unavailable: true }) }
+            ? {
+                sendGlobal: async (text: string, d: Diagnosis) =>
+                  controllerEvents!.open(await globalController.ensure(), diagnosisEvent(d, text), true),
+              }
             : {}),
           now,
           onError: (err) => app.log.warn({ err }, 'failure diagnosis failed'),
@@ -6707,7 +6794,13 @@ export async function buildApp({
           actor,
           attachments = [],
           link,
+          messageId,
         ) => {
+          // The owner's answer (VM-3158): alone, into the working turn too; it waits in its request, not in a queue.
+          if (link && messageId) {
+            const chat = project.internal && global ? global.chatOf(run.chat_id, { orMain: true }) : null;
+            return runs.sendAnswer(run, project, text, actor, attachments, { ...link, message_id: messageId }, chat);
+          }
           // The request the message answers rides on its `run.input` event (VM-1150).
           const opts = link ? { meta: { ...link } } : {};
           // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
@@ -6784,7 +6877,11 @@ export async function buildApp({
           deliver: deliverToSession,
         });
         registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
+        if (controllerEvents) registerControllerEventRoutes(api, { repos: db.repos }, controllerEvents);
         chatRequestsRef = chatRequests;
+        runs.setAnswers(chatRequests.answers);
+        app.addHook('onReady', async () => chatRequests.startAnswers());
+        app.addHook('onClose', async () => chatRequests.stopAnswers());
         app.decorate('ownerOnlyCards', new OwnerOnlyCards({ repos: db.repos, requests: chatRequests }));
         // Files for the owner (VM-1414): validated like message attachments, stored as the session's artifacts.
         if (artifactService) {

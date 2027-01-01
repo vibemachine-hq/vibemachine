@@ -188,6 +188,17 @@ export const CONFIG_SHAPE: ConfigShape = {
     "level": true,
     "paths": true
   },
+  "run_rights": {
+    "ci_workflows": true,
+    "limits": {
+      "memory_edits": true,
+      "inbox_withdrawals": true,
+      "ci_starts": true,
+      "unblocks": true,
+      "raises": true,
+      "owner_tasks": true
+    }
+  },
   "require_test_verification": true,
   "merge": {
     "pre_gate": {

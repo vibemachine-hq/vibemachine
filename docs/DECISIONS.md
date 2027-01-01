@@ -7687,3 +7687,60 @@ Agent decisions: the file is named in `record_build.file` instead of by an uploa
 get no token and no way to write to the master. The node uploads it after the command succeeded, over the existing
 artifact endpoint and with the script's id, and the master takes one file per script. An upload that fails does not fail
 the step, like any record that fails. The path takes `*` but no placeholders: the node does not know the step's outputs.
+
+### 2026-12-31 — A message to a session has an id and is reported read (VM-3158, first part)
+
+Agent decisions: `run.input` and `run.start` may carry a UUID for their message. Claude Code gets it as the message's
+`uuid` and, with `--replay-user-messages` in interactive sessions, echoes a message when it takes it; the adapter turns
+that into an `input_read` event, so "read" is what the CLI says and not a guess from later output. The transcript keeps
+only the id of the echo, because the echo repeats the text and its images. A message the CLI folds into a running turn
+gets no result of its own: after a quiet time without output the node counts it as answered, else the session would
+never sleep. Nodes that do not know the ids ignore them, so the protocol number stays.
+
+### 2026-12-31 — An owner's answer is its own event, delivered exactly once (VM-3158, second part)
+
+Agent decisions: the stored request is the queue of its answer (`delivery` waiting, delivered, read). Answers enter
+neither the queue of a busy session nor `controller_pending`, so nothing can join them with other messages, and a master
+restart finds them again. A send with an unknown outcome is repeated with the same message id: Claude Code 2.1.358
+echoes a message whose `uuid` it has already but does not run it. Only after a known failure (a usage limit before the
+session read it, a session that ended) the id is new, and the message says that it is sent again. An answer read in a
+turn that then hits the limit is not sent again; the session gets a line telling it to go on. A session that refuses an
+answer at once gives the request back to the owner, as before; a dismissal always stands and is told later. A session
+that polls (`--wait`) gets 8 s to fetch the answer itself. Codex takes no input while it works: it gets the answer when
+its turn ends, before the owner's texts.
+
+### 2026-12-31 — An owner's answer shows on its card (VM-3158, third part)
+
+Agent decisions: the chats drop the answer row (VM-1150) wherever the request's card is in the same chat; the card says
+what was chosen, where the answer is and what came of it. The work an answer causes stays ordinary transcript, not
+nested in the card: a card that contains a turn would hide it from the filters, the windowed list and "Expand all".
+Instead the card moves to the answer when that answer started a turn and the conversation had gone on since the
+question (an owner's message, or more than one reply or turn), with a marker left behind. An answer given into a
+running turn leaves its card in place, because the output after it belongs to both; its result shows on the card. The
+Run page keeps the answer rows: it shows no cards.
+
+### 2026-12-31 — Requests from runs are events with a queue of their own (VM-3159, first part)
+
+- Owner request: runs must not keep writing into the owner's conversation with a controller. Run requests, owner checks,
+  diagnoses, design reviews, guard holds and controller follow-ups are stored as `controller_events`, one turn each,
+  instead of messages in the controller's queue, where they were joined with the owner's.
+- One event is one turn, so the work and the reply belong to exactly one card. The cost is more turns when many wait.
+- An item the controller handles is `handled_by` it from the start (before: owner checks only), so only what it hands
+  over reaches the owner. A request it leaves open at the end of the turn counts as handed over.
+- Second part (web, digest, prompts): a card stands where the controller got the request, not where it was filed, so it
+  never splits an answer to the owner and handled ones stand together. The owner check and diagnosis notices in the
+  Inbox stay (they push nothing); the digest line sums up, it does not replace them.
+
+### 2027-01-01 — Runs do small own actions themselves (VM-3161)
+
+- Owner request 2026-12-31, seven points approved 2027-01-01. Seven narrow capabilities instead of opening
+  `memory.edit`, `integrations.ops_write` or `tasks.set_status`, which reach everybody's entries, comments and statuses.
+- Routes of their own, not a wider scope on the existing ones: a route's scope equals its capability's default for
+  every role, and these routes require a reason.
+- Limits are counted from the stored `run.right_used` events, not in memory: a master restart gives no fresh allowance.
+- A task created in the backlog is not "on hold"; one the owner or a controller moved there is. Without history it
+  counts as held.
+- A workflow's name says nothing about its content on the run's own branch, so the file (and the files the entry names)
+  must equal the merge branch's. This is a guard against mistakes, not a wall: a run pushes its branch anyway, and what
+  a push starts is the repo host's setting.
+- Runs raise to priority 1 at most; 0 stays with the owner and the controllers.

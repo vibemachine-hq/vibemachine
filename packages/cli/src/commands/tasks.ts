@@ -43,6 +43,7 @@ import {
 } from '../review-sync.js';
 import { drainLines, fixupsOpt } from './admin.js';
 import { applyRunProfileEdit, runProfileEdit, runProfileOptions, runProfileText } from './run-profile.js';
+import { reasonArg, reasonOpt } from '../run-reason.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
 import { readAttachments } from '../attachments.js';
@@ -776,6 +777,55 @@ function versionArg(ctx: Context, name: string): number {
 const json = (v: unknown) => oneLine(JSON.stringify(v) ?? 'null', 100);
 
 export const taskCommands: Command[] = [
+  {
+    path: ['task', 'unblock'],
+    summary:
+      "from a run: move a backlog task that blocks this run's task to ready; its task then depends on it (-m says why; " +
+      'not one the owner or a controller put on hold)',
+    args: [{ name: 'key', required: true }],
+    write: 'unversioned',
+    options: {
+      for: { type: 'string', value: '<KEY>', description: "this run's task that waits (default: its only open one)" },
+      message: reasonOpt,
+    },
+    async run(ctx) {
+      const waits = ctx.str('for');
+      const t = await ctx.call('unblockTask', {
+        params: { id: ctx.arg('key') as string },
+        body: { reason: reasonArg(ctx), ...(waits ? { for: waits } : {}) },
+      });
+      ctx.print(t, () => [`${t.key} ${t.status}`]);
+    },
+  },
+  {
+    path: ['task', 'raise'],
+    summary:
+      'from a run: raise a task that keeps the merge branch red; --check names the check failing there now (-m says why)',
+    args: [{ name: 'key', required: true }],
+    write: 'unversioned',
+    options: {
+      check: { type: 'string', value: '<name>', description: 'the failing check (vibem ci checks <branch>); required' },
+      priority: { type: 'string', value: '<n>', description: 'the new priority (default and highest for runs: 1)' },
+      repo: { type: 'string', value: '<repo>', description: 'the repo whose merge branch is red' },
+      message: reasonOpt,
+    },
+    async run(ctx) {
+      const check = ctx.str('check')?.trim();
+      if (!check) throw new UsageError('name the failing check with --check', ctx.command);
+      const priority = ctx.int('priority', { min: 0, max: 3 });
+      const repo = ctx.str('repo');
+      const t = await ctx.call('raiseTask', {
+        params: { id: ctx.arg('key') as string },
+        body: {
+          check,
+          reason: reasonArg(ctx),
+          ...(priority !== undefined ? { priority } : {}),
+          ...(repo ? { repo } : {}),
+        },
+      });
+      ctx.print(t, () => [`${t.key} priority ${t.priority}`]);
+    },
+  },
   // ── Tasks ───────────────────────────────────────────────────────────────
   {
     path: ['task', 'ls'],

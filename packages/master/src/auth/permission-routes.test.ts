@@ -52,6 +52,13 @@ describe('route capabilities (VM-898)', () => {
       // The atomic take (VM-1895): `next` + `start`, whose service resolves the start capability.
       'takeNextTask',
       'requestController',
+      // VM-3161: the narrow rights of work runs; `NarrowRights` resolves each capability (chats have the scope, not it).
+      'editOwnMemory',
+      'withdrawInboxItem',
+      'createRunOwnerTask',
+      'startRunCi',
+      'unblockTask',
+      'raiseTask',
       'raiseRunGuard',
       'writeRunSummary',
       'writeRunVerdict',
@@ -118,6 +125,11 @@ describe('route capabilities (VM-898)', () => {
       'cancelChatRequest',
       // VM-999: results of the session's own answered plan.
       'reportChatRequestResults',
+      // VM-3159: the requests from runs in the controller's own chat (the scopes and the project decide).
+      'getRunControllerEvents',
+      'getControllerEvent',
+      'updateControllerEvent',
+      'sayControllerEvent',
       // VM-1001: the status of the session's own progress card (its job or run was checked at create time).
       'getChatRequestProgress',
       // VM-1003: the rows of the session's own table or chart (datasets checked at create time).
@@ -141,6 +153,14 @@ describe('route capabilities (VM-898)', () => {
     // Resolved by services and inline handler checks (tasks, inbox, docker actions, git proxy, prompts, node patch and
     // exec: VM-917) rather than by a route.
     const service = new Set([
+      // VM-3161: `NarrowRights`.
+      'memory.edit_own',
+      'inbox.withdraw_own',
+      'inbox.owner_task',
+      'integrations.ci_own_branch',
+      'integrations.ci_check',
+      'tasks.unblock',
+      'tasks.raise_red_gate',
       'tasks.priority',
       'tasks.depends_on',
       'tasks.start',

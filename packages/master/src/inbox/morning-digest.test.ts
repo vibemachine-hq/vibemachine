@@ -49,6 +49,44 @@ function digest(announce?: (item: InboxItem) => unknown) {
   });
 }
 
+describe('requests from runs in the digest (VM-3159)', () => {
+  it('sums up what the controllers handled; what a controller is on does not wait for the owner', () => {
+    const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const global = db.repos.projects.create({ slug: 'global-controller', name: 'Global controller', internal: true });
+    const settled = (project_id: string, title: string, state: 'done' | 'declined' | 'needs_you', note: string) => {
+      const e = db.repos.controllerEvents.create({
+        project_id,
+        kind: 'run_request',
+        source: 'dev run 1',
+        title,
+        text: title,
+      });
+      db.repos.controllerEvents.update(e.id, { state, note, settled_at: new Date(t).toISOString() });
+    };
+    settled(p.id, 'Raise SH-9', 'done', 'Now P1.');
+    settled(p.id, 'Drop the cache', 'declined', 'Still used.');
+    settled(p.id, 'Buy a licence', 'needs_you', 'Pay?');
+    settled(global.id, 'Restart node pi', 'done', 'Back.');
+    db.repos.inbox.create({ project_id: p.id, type: 'question', title: 'Mine' });
+    db.repos.inbox.create({
+      project_id: p.id,
+      type: 'question',
+      title: 'Theirs',
+      handled_by: `controller:${p.id}`,
+    });
+    const until = new Date(t + 1000).toISOString();
+    const facts = digest().collect('2026-12-01T00:00:00.000Z', until);
+    expect(facts.waiting_items.map((l) => l.text)).toEqual(['shop · Mine']);
+    const { title, context } = renderMorningDigest(facts, 'yesterday')!;
+    expect(title).toContain('3 run requests handled');
+    expect(context).toContain('**Requests from runs handled** (2)');
+    expect(context).toContain('- [Raise SH-9: Now P1.](/projects/shop/controller)');
+    expect(context).toContain('Drop the cache (declined): Still used.');
+    expect(context).toContain('### [Global controller](/controller)');
+    expect(context).not.toContain('Buy a licence');
+  });
+});
+
 /** A night with work: a task done, a merge, a conflict, a failed run, a milestone, a node down and back, spend. */
 function busyNight() {
   const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });

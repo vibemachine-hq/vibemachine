@@ -49,6 +49,10 @@ export interface AgentRunSpec {
   root?: boolean;
   /** Images attached to the prompt (task 537): Claude sends them as image blocks, Codex as `--image <path>`. */
   images?: readonly AgentImage[];
+  /** The id of the prompt's message (task VM-3158, a UUID), reported back as `input_read`. */
+  promptId?: string;
+  /** Report the messages the session takes (`input_read`; interactive sessions, task VM-3158). */
+  reportInput?: boolean;
 }
 
 /** An image the owner attached to a message (task 537). */
@@ -122,6 +126,8 @@ export type AgentEvent =
   | { kind: 'result'; ok: boolean; summary?: string }
   /** The CLI started summarising the session's context (task VM-77; Claude `system` status `compacting`). */
   | { kind: 'compacting' }
+  /** The session took this message from its input (task VM-3158; Claude: `--replay-user-messages`). */
+  | { kind: 'input_read'; id: string }
   /**
    * The context was compacted (task VM-77; Claude `compact_boundary`): `auto` near the window's end, `manual` on
    * `/compact`; `preTokens` = context size before it.
@@ -194,5 +200,5 @@ export interface ProviderAdapter extends Extension<ProviderAdapterCapabilities> 
    * A user message of an interactive session (task 359) as the stdin line the CLI reads, with attached images (task
    * 537); absent = no live input.
    */
-  userMessage?(text: string, images?: readonly AgentImage[]): string;
+  userMessage?(text: string, images?: readonly AgentImage[], id?: string): string;
 }

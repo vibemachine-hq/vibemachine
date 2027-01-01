@@ -1714,7 +1714,13 @@ export class NodeService {
   }
 
   /** `run.input` (protocol 16, task 359): a user message into the run's interactive session. */
-  async runInput(nodeId: string, runId: string, text: string, attachments?: NodeAttachment[]): Promise<void> {
+  async runInput(
+    nodeId: string,
+    runId: string,
+    text: string,
+    attachments?: NodeAttachment[],
+    messageId?: string,
+  ): Promise<void> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
       attachmentsProtocol(attachments, INTERACTIVE_PROTOCOL),
@@ -1725,6 +1731,7 @@ export class NodeService {
         request_id,
         run_id: runId,
         text,
+        ...(messageId ? { message_id: messageId } : {}),
         ...(attachments?.length ? { attachments } : {}),
       }),
     );

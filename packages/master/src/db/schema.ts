@@ -22,6 +22,9 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  ControllerEventKind,
+  ControllerEventMessage,
+  ControllerEventState,
   BuildFacts,
   BuildTargetKind,
   BuildTestState,
@@ -1238,6 +1241,48 @@ export const controllerChats = sqliteTable(
   (t) => [index('controller_chats_project_idx').on(t.project_id)],
 );
 
+/**
+ * Requests from runs to a controller (task VM-3159): cards of its chat, and their queue. Only the main chat gets them.
+ */
+export const controllerEvents = sqliteTable(
+  'controller_events',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<ControllerEventKind>().notNull(),
+    source: text('source').notNull(),
+    source_run_id: text('source_run_id'),
+    title: text('title').notNull(),
+    text: text('text').notNull(),
+    urgent: bool('urgent').notNull().default(false),
+    state: text('state').$type<ControllerEventState>().notNull(),
+    note: text('note'),
+    tell_owner: bool('tell_owner').notNull().default(false),
+    inbox_item_id: text('inbox_item_id'),
+    diagnosis_id: text('diagnosis_id'),
+    thread: json<ControllerEventMessage[]>('thread').notNull(),
+    run_ids: json<string[]>('run_ids').notNull(),
+    created_at: text('created_at').notNull(),
+    started_at: text('started_at'),
+    settled_at: text('settled_at'),
+    needs_owner_at: text('needs_owner_at'),
+    /** Something of it (itself, or the owner's messages) has to go to the controller. */
+    queued: bool('queued').notNull(),
+    /** The session in whose running turn it is being worked on. */
+    turn_run: text('turn_run'),
+    /** The state it goes back to when a turn ends without a new one; null = by its kind. */
+    back_to: text('back_to').$type<ControllerEventState>(),
+    /** Turns that failed on it. */
+    failures: integer('failures').notNull().default(0),
+  },
+  (t) => [
+    index('controller_events_project_idx').on(t.project_id, t.created_at),
+    index('controller_events_item_idx').on(t.inbox_item_id),
+  ],
+);
+
 /** Chat requests (task VM-994): structured requests a session sends into its chat, answered by the owner inline. */
 export const chatRequests = sqliteTable(
   'chat_requests',
@@ -1258,6 +1303,12 @@ export const chatRequests = sqliteTable(
     created_at: text('created_at').notNull(),
     resolved_at: text('resolved_at'),
     expires_at: text('expires_at').notNull(),
+    /** Where the owner's answer is on its way to the session (VM-3158): `waiting` | `delivered` | `read`; null = none. */
+    delivery: text('delivery'),
+    /** The id (a UUID) of the message that carries the answer; a new one only after a try that is known to have failed. */
+    message_id: text('message_id'),
+    delivered_at: text('delivered_at'),
+    read_at: text('read_at'),
   },
   (t) => [index('chat_requests_run_idx').on(t.run_id), index('chat_requests_state_idx').on(t.state)],
 );

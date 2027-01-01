@@ -70,13 +70,13 @@ describe('VM-2018 controller follow-ups when the controller cannot take the mess
     expect(res.statusCode, res.body).toBe(201);
     const { followup } = res.json() as FollowupCreated;
     await ticks();
-    const held = mdb.repos.controllerPending.list(project.id);
+    // It waits as a card of the controller's chat (VM-3159).
+    const held = mdb.repos.controllerEvents.listQueued(project.id);
     expect(mdb.repos.followups.get(followup.id)!.status).toBe('fired');
     expect(held).toHaveLength(1);
-    expect(held[0]).toMatchObject({ actor: 'system', limited_until: null, redelivery: false });
+    expect(held[0]).toMatchObject({ kind: 'follow_up', state: 'new' });
     expect(held[0]!.text).toContain('Follow-up');
     expect(held[0]!.text).toContain('Remove the override');
-    expect(held[0]!.reason).toContain('queued');
     expect(logged('follow-up check failed')).toEqual([]);
   });
 

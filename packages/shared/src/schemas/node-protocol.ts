@@ -1386,6 +1386,8 @@ export const NodeRunStartMessage = z.object({
       .object({ script: z.string().max(20_000), sha256: z.string().regex(/^[0-9a-f]{64}$/) })
       .optional(),
     prompt: z.string().max(200_000),
+    /** The id of the message in `prompt`, as in `run.input` (task VM-3158); older nodes ignore it. */
+    prompt_id: z.uuid().optional(),
     resume_session: z.string().max(200).nullable(),
     /**
      * A resumed interactive run (task 360): the master already stores its transcript up to this seq, so the node
@@ -1861,6 +1863,11 @@ export const NodeRunInputMessage = z.object({
   text: z.string().min(1).max(100_000),
   /** Protocol 22 (task 537): saved into the workspace; images go to the CLI as image content. */
   attachments: z.array(NodeAttachment).max(ATTACHMENT_MAX_FILES).optional(),
+  /**
+   * The message's own id (task VM-3158, a UUID): the session gets it once, also when the master sends it again, and
+   * reports it (`input_read`). Older nodes ignore it.
+   */
+  message_id: z.uuid().optional(),
 });
 export type NodeRunInputMessage = z.infer<typeof NodeRunInputMessage>;
 

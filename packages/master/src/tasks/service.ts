@@ -1598,6 +1598,7 @@ export class TaskService {
       ],
       task_ids: [task.id, ...(task.for_task_id ? [task.for_task_id] : [])],
       ...(runId ? { run_id: runId } : {}),
+      ...(approval === 'controller' ? this.handledByController(task.project_id) : {}),
       created_by: who.actor,
     });
     return approval === 'none' ? (this.repos.inbox.update(item.id, { status: 'resolved' }) ?? item) : item;
@@ -1697,8 +1698,14 @@ export class TaskService {
       ],
       task_ids: [parent.id, ...variants.map((v) => v.id), ...(parent.for_task_id ? [parent.for_task_id] : [])],
       ...(who.kind === 'run' ? { run_id: who.runId } : {}),
+      ...(approval === 'controller' ? this.handledByController(parent.project_id) : {}),
       created_by: who.actor,
     });
+  }
+
+  /** The item pushes nothing and is not in "Needs you" until the controller hands it back (VM-3159). */
+  private handledByController(projectId: string) {
+    return { handled_by: projectController(projectId), handled_at: new Date(this.now()).toISOString() };
   }
 
   /**
@@ -2262,6 +2269,48 @@ export class TaskService {
     if (updated.parent_id) this.settleParent(updated.parent_id, updated);
     this.steerHolders(updated, from, to, reason, by);
     return updated;
+  }
+
+  /**
+   * A run moves a backlog task that blocks its own to ready (task VM-3161; `NarrowRights.unblock` checked that it may):
+   * `current` then depends on it. Nobody claims the task: another run takes it.
+   */
+  unblock(task: Task, current: Task, reason: string, who: TaskActor): Task {
+    this.trustApproval(task, who, 'move to ready');
+    return this.atomic(() => {
+      if (!current.depends_on.includes(task.id)) {
+        const depends_on = [...current.depends_on, task.id];
+        this.checkWaits({ ...current, depends_on }, current);
+        const waiting = this.repos.tasks.update(current.id, { depends_on }) ?? current;
+        this.publish('task.updated', waiting, who, `${current.key} waits for ${task.key}: ${reason}`, {
+          fields: ['depends_on'],
+          note: reason,
+        });
+      }
+      const from = task.status;
+      const moved = this.repos.tasks.update(task.id, { status: 'ready' }) ?? task;
+      const updated = cycleMoved(this.repos, moved, from, false);
+      this.publish('task.updated', updated, who, `${task.key}: ${from} → ready, it blocks ${current.key}: ${reason}`, {
+        action: 'unblock',
+        from,
+        to: 'ready',
+        note: reason,
+      });
+      if (updated.parent_id) this.settleParent(updated.parent_id, updated);
+      return updated;
+    });
+  }
+
+  /** A run raises a task that keeps the integration branch red (task VM-3161; `NarrowRights.raise` checked it). */
+  raise(task: Task, priority: number, reason: string, who: TaskActor): Task {
+    return this.atomic(() => {
+      const updated = this.repos.tasks.update(task.id, { priority }) ?? task;
+      this.publish('task.updated', updated, who, `${task.key} priority ${task.priority} → ${priority}: ${reason}`, {
+        fields: ['priority'],
+        note: reason,
+      });
+      return updated;
+    });
   }
 
   /**

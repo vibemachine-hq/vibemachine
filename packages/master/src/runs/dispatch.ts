@@ -343,7 +343,10 @@ export class NodeRunDispatcher implements RunDispatcher {
     return this.opts.gitFor?.forProject(projectId) ?? this.opts.git;
   }
 
-  async start(run: Run, opts: { message?: string; attachments?: NodeAttachment[] } = {}): Promise<void> {
+  async start(
+    run: Run,
+    opts: { message?: string; attachments?: NodeAttachment[]; message_id?: string } = {},
+  ): Promise<void> {
     if (!run.node_id) throw new Error('the run has no node');
     const { payload, context, task } = this.payload(run);
     // Who the session commits as (task VM-1337): in the run's system log, so a commit's author can be traced.
@@ -373,6 +376,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
     // An interactive session's first user message follows the assembled context (task 360).
     if (opts.message) payload.prompt = `${payload.prompt.trimEnd()}\n\n${opts.message}\n`;
+    if (opts.message_id) payload.prompt_id = opts.message_id;
     // Its attachments (task 537) are saved into the workspace by the node; images go to the CLI as image input.
     if (opts.attachments?.length) payload.attachments = [...(payload.attachments ?? []), ...opts.attachments];
     // The prompt as sent, with the run's own id masked so runs of one prompt share the hash (SPEC §17.7);
@@ -566,10 +570,10 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /** A user message into the run's running interactive session (task 360). */
-  input(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void> {
+  input(run: Run, text: string, attachments?: NodeAttachment[], messageId?: string): Promise<void> {
     if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
     if (!this.opts.nodes.runInput) throw new HttpError(503, 'unavailable', 'this master cannot reach sessions');
-    return this.opts.nodes.runInput(run.node_id, run.id, text, attachments);
+    return this.opts.nodes.runInput(run.node_id, run.id, text, attachments, messageId);
   }
 
   /**
@@ -582,11 +586,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     attachments?: NodeAttachment[],
     /** The node-login account whose CLI state holds the session, when it moves to `run.account_id` (VM-1677). */
     fromAccount?: { id: string; name: string },
+    messageId?: string,
   ): Promise<void> {
     if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
     if (!run.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
     const { payload } = this.payload(run);
     payload.prompt = text;
+    if (messageId) payload.prompt_id = messageId;
     if (attachments?.length) payload.attachments = attachments;
     payload.resume_session = run.session_ref;
     // The run's time limit, not today's config (VM-1804, the runDeadline rule): the owner's live change, else the limit

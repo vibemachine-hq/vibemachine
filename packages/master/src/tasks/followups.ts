@@ -63,8 +63,8 @@ export interface FollowupServiceOptions {
    * only whether the repo has `commit`. null = cannot tell now (asked again after `sweepMs`).
    */
   buildProbe?: (repo: Repo, commit: string, sha: string | null) => Promise<BuildProbe | null>;
-  /** A message to the project controller (`RunService.controllerSend`); without it controller follow-ups only fire. */
-  sendController?: (project: Project, text: string) => Promise<unknown>;
+  /** The fired follow-up as a card for the project controller (VM-3159); without it controller follow-ups only fire. */
+  sendController?: (project: Project, text: string, task: Task) => Promise<unknown>;
   onError?: (err: unknown) => void;
   sweepMs?: number;
 }
@@ -431,7 +431,7 @@ export class FollowupService {
         const text =
           `[VibeMachine] Follow-up ${task.key} fired: ${why.note}.\n` +
           `Do it now: ${task.title}\n${task.description}\nThen close ${task.key} (vibem task done ${task.key} -m "<what you did>").`;
-        void this.opts.sendController(project, text).catch((err: unknown) => this.opts.onError?.(err));
+        void this.opts.sendController(project, text, task).catch((err: unknown) => this.opts.onError?.(err));
       }
     }
     return fired;

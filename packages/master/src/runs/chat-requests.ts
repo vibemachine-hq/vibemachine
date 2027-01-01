@@ -1,14 +1,18 @@
 /**
  * Chat requests (task VM-994, SPEC §10): a controller or chat session sends a structured request into its chat
  * (`vibem chat request`), the chat renders it as an inline window, and the owner's answer reaches the session as a
- * message — a one-line summary and the answer as JSON — through the normal input path, which wakes a sleeping session.
+ * message of its own — a one-line summary and the answer as JSON — that wakes a sleeping session and reaches a working one
+ * in its turn (task VM-3158, {@link AnswerDelivery}).
  * The widgets (secret, questions, apply as owner) are kinds of this mechanism.
  *
  * States: pending → answered | cancelled | expired. Expiry and the end of a chat are applied when a request is read.
  * A controller session that ended (refreshed) does not cancel its requests: the answer goes to the project's current
  * controller session.
  */
+import { randomUUID } from 'node:crypto';
 import {
+  ANSWER_RESULT_ITEM,
+  answerResultHint,
   CHAT_REQUEST_KINDS,
   CHAT_REQUEST_EXPIRY_MAX_S,
   CHAT_REQUEST_EXPIRY_S,
@@ -82,6 +86,8 @@ import type { ChatData } from './chat-data.js';
 import type { ChatLogins } from './chat-logins.js';
 import { FOLLOW_UP_TRIGGER_TYPES, storedTypeOf, type ChatFollowUps } from './chat-follow-ups.js';
 import type { ChatSecrets } from './chat-secrets.js';
+import { AnswerDelivery, type AnswerSend } from './answer-delivery.js';
+import type { AnswerOnItsWay } from '../db/repositories/chat-requests.js';
 import { refreshPending } from './service.js';
 
 /** The request a delivered message is about (VM-1150): `data.chat_request_id` / `data.chat_request_kind` of its input. */
@@ -107,6 +113,7 @@ export interface ChatRequestDeps {
    * open (running, idle = sleeping, starting), else — for a controller — the project's current controller session.
    * `attachments`: a form's uploads (VM-996), delivered like files the owner attached to a message. `link`: the
    * request the message answers, stored on its `run.input` event so the chat shows an answer row (VM-1150).
+   * `messageId`: the message is the owner's answer (VM-3158) — it goes in alone, or `answer_waits` is thrown.
    */
   deliver: (
     run: Run,
@@ -115,6 +122,7 @@ export interface ChatRequestDeps {
     actor: string,
     attachments?: MessageAttachment[],
     link?: ChatRequestLink,
+    messageId?: string,
   ) => Promise<Run>;
   events?: Pick<EventBus, 'publish'>;
   /** The secret widget (VM-995); without it `secret` requests are refused. */
@@ -139,6 +147,19 @@ export interface ChatRequestDeps {
 /** How much of a carried request's spec its answer message repeats (VM-1265). */
 const CARRIED_SPEC_MAX = 6000;
 
+/** The summary of a request the owner dismissed without a reason. */
+const DISMISSED = 'dismissed by the owner';
+
+/** Whether an answer came with files: a form's file fields hold the names of its uploads. */
+function hasUploads(req: ChatRequest): boolean {
+  if (req.kind !== 'form') return false;
+  const values = (req.answer as { values?: Record<string, unknown> } | null)?.values ?? {};
+  return (req.spec as ChatRequestFormSpec).fields.some((f) => {
+    const v = values[f.id];
+    return f.type === 'file' && v != null && (!Array.isArray(v) || v.length > 0);
+  });
+}
+
 const OPEN: ReadonlySet<string> = new Set(['running', 'idle', 'starting', 'queued']);
 
 export class ChatRequests {
@@ -160,8 +181,85 @@ export class ChatRequests {
   /** Timers of follow-ups whose time comes before the next sweep, by request id. */
   private readonly dueTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+  /** The owner's answers on their way to their sessions (VM-3158). */
+  readonly answers: AnswerDelivery;
+  private answerTimer: ReturnType<typeof setInterval> | undefined;
+
   constructor(private readonly deps: ChatRequestDeps) {
     this.now = deps.now ?? Date.now;
+    this.answers = new AnswerDelivery({
+      repos: deps.repos,
+      now: this.now,
+      log: deps.log,
+      send: (req, how) => this.sendAnswer(req, how),
+      goesTo: (req, run) => this.answersGoTo(req, run),
+      changed: (req) => {
+        const run = deps.repos.runs.get(req.run_id) as Run | undefined;
+        if (run) this.publish(req, run, 'system', `answer ${req.delivery}`);
+      },
+    });
+  }
+
+  /** Sends the answers a restart, a limit or a lost session left waiting: at start, then every `intervalMs`. */
+  startAnswers(intervalMs = 30_000): void {
+    if (this.answerTimer) return;
+    void this.answers.sweep();
+    this.answerTimer = setInterval(() => void this.answers.sweep(), intervalMs);
+    this.answerTimer.unref?.();
+  }
+
+  stopAnswers(): void {
+    if (this.answerTimer) clearInterval(this.answerTimer);
+    this.answerTimer = undefined;
+  }
+
+  /** Whether the answer to `req` goes into this session: its own, or its chat's current controller session. */
+  private answersGoTo(req: ChatRequest, run: Run): boolean {
+    if (req.run_id === run.id) return true;
+    if (run.mode !== 'controller' || req.project_id !== run.project_id) return false;
+    const from = this.deps.repos.runs.get(req.run_id) as Run | undefined;
+    return from?.mode === 'controller' && this.answerChat(from) === (run.chat_id ?? null);
+  }
+
+  private sendAnswer(req: AnswerOnItsWay, how: AnswerSend): Promise<Run> {
+    const asked = this.run(req.run_id);
+    // A chat whose session was lost goes on in a fresh one; a controller's current session is found by its chat.
+    const run = asked.mode === 'controller' ? asked : this.run(how.target);
+    const dismissed = req.summary === DISMISSED ? undefined : (req.summary ?? undefined);
+    const text =
+      req.state === 'cancelled' ? chatRequestDismissedMessage(req, dismissed) : chatRequestMessage(req, req.answer);
+    const notes = [
+      ...(req.state === 'answered' ? [answerResultHint(req)] : []),
+      ...(how.again
+        ? [
+            'Sent again: an earlier try may have reached you before a usage limit or a lost session. Do not repeat what ' +
+              'is done already.',
+          ]
+        : []),
+      ...(how.filesLost && hasUploads(req)
+        ? ['The files of this answer were not kept over a restart of the master; ask for them again.']
+        : []),
+    ].filter(Boolean);
+    return this.deps.deliver(
+      run,
+      this.project(run),
+      this.carried([text, ...notes].join('\n\n'), req, asked),
+      req.resolved_by ?? 'owner',
+      how.files,
+      linkOf(req),
+      how.message_id,
+    );
+  }
+
+  /** Stores the owner's answer or dismissal; it waits for its session from now on (VM-3158). */
+  private resolveAnswer(
+    req: ChatRequest,
+    res: Pick<ChatRequest, 'state' | 'answer' | 'summary' | 'resolved_by'>,
+  ): AnswerOnItsWay {
+    const message_id = randomUUID();
+    const done = this.deps.repos.chatRequests.resolve(req.id, { ...res, delivered_to: null }, message_id);
+    if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+    return { ...done, delivery: 'waiting', message_id };
   }
 
   /**
@@ -265,15 +363,32 @@ export class ChatRequests {
    * pending requests of the ended ones (VM-1265): their answers go into the current session, so the chat shows them as
    * waiting instead of hiding them in an earlier session's transcript.
    */
-  list(runId: string, grant: Grant | undefined, states?: string): { items: ChatRequest[] } {
+  list(
+    runId: string,
+    grant: Grant | undefined,
+    states?: string,
+    /** The session that asks, when one does: an answer it gets here is read (VM-3158). */
+    session?: string,
+  ): { items: ChatRequest[] } {
     const run = this.run(runId);
     this.checkAccess(run, grant);
     const wanted = states ? parseStates(states) : undefined;
     const own = this.deps.repos.chatRequests.listByRun(run.id).map((r) => this.settle(r, run));
-    const items = [...own, ...this.inherited(run)].sort(
+    // Answers to requests of earlier sessions that came into this one: the chat shows them where they were given.
+    const seen = new Set(own.map((r) => r.id));
+    const given = this.deps.repos.chatRequests.listDeliveredTo(run.id).filter((r) => !seen.has(r.id));
+    const all = [...own, ...given, ...this.inherited(run)].sort(
       (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
     );
-    return { items: wanted ? items.filter((r) => wanted.includes(r.state)) : items };
+    const items = wanted ? all.filter((r) => wanted.includes(r.state)) : all;
+    return { items: session ? items.map((r) => this.seenBy(r, session)) : items };
+  }
+
+  private seenBy(req: ChatRequest, session: string): ChatRequest {
+    const run = this.deps.repos.runs.get(session) as Run | undefined;
+    if (!run) return req;
+    this.answers.seen(req, run);
+    return this.deps.repos.chatRequests.get(req.id) ?? req;
   }
 
   /**
@@ -421,13 +536,15 @@ export class ChatRequests {
   }
 
   /** `GET /chat-requests/:id`. */
-  get(id: string, grant: Grant | undefined): ChatRequest {
+  get(id: string, grant: Grant | undefined, session?: string): ChatRequest {
     const { req, run } = this.load(id, grant);
-    return this.settle(req, run);
+    const now = this.settle(req, run);
+    return session ? this.seenBy(now, session) : now;
   }
 
   /**
-   * `POST /chat-requests/:id/answer` (owner): the answer goes to the session first, then the request is answered.
+   * `POST /chat-requests/:id/answer` (owner): the answer is stored, then goes to the session (VM-3158); when the session
+   * refuses it for good, the request is pending again. A session that takes it later gets it then.
    * `ownerCall`: the answering owner's own API access, for applying an `owner_action` (VM-998).
    */
   async answer(
@@ -515,24 +632,16 @@ export class ChatRequests {
     }
     // The owner's note goes with the answer (VM-1417).
     if (note) value = { ...value, note };
-    // Delivered first: an answer the session never got must stay answerable.
-    const to = await this.deps.deliver(
-      run,
-      this.project(run),
-      this.carried(chatRequestMessage(req, value), req, run),
-      actor,
-      attachments,
-      linkOf(req),
-    );
-    store?.();
-    const done = this.deps.repos.chatRequests.resolve(req.id, {
+    // Stored first: a master that stops now sends it after its restart. An answer the session refuses is taken back.
+    const waiting = this.resolveAnswer(req, {
       state: 'answered',
       answer: value,
       summary: oneLine(rules.summary(value, req.spec)),
       resolved_by: actor,
-      delivered_to: to.id,
     });
-    if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+    await this.answers.first(waiting, attachments, true);
+    store?.();
+    const done = this.deps.repos.chatRequests.get(req.id) ?? waiting;
     this.publish(done, run, actor, `answered: ${done.summary}`);
     return done;
   }
@@ -543,8 +652,8 @@ export class ChatRequests {
    */
   results(id: string, results: readonly PlanItemResult[], grant: Grant | undefined, actor: string): ChatRequest {
     const { req, run } = this.load(id, grant);
-    if (req.kind !== 'plan' && req.kind !== 'diff' && req.kind !== 'follow_up') {
-      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not a plan, diff or follow-up`, {
+    if (CHAT_REQUEST_DISPLAY.includes(req.kind) || req.kind === 'progress') {
+      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request: it has no answer to report on`, {
         reason: 'not_a_plan',
       });
     }
@@ -558,6 +667,7 @@ export class ChatRequests {
     }
     if (req.kind === 'diff') return this.diffResult(req, run, results, actor);
     if (req.kind === 'follow_up') return this.followUpResult(req, run, results, actor);
+    if (req.kind !== 'plan') return this.answerResult(req, run, results, actor);
     const merged = mergePlanResults(req.answer as ChatRequestPlanAnswer, results);
     if (merged.issues.length) {
       throw HttpError.badRequest(`invalid results: ${merged.issues.slice(0, 8).join('; ')}`, {
@@ -589,6 +699,21 @@ export class ChatRequests {
     const done = this.deps.repos.chatRequests.updateAnswer(req.id, next as Record<string, unknown>, summary);
     if (!done) throw this.notPending(req);
     this.publish(done, run, actor, `results: ${summary}`);
+    return done;
+  }
+
+  /** What the session did with any other answer (VM-3158, item `result`; the newest wins). */
+  private answerResult(req: ChatRequest, run: Run, results: readonly PlanItemResult[], actor: string): ChatRequest {
+    if (results.some((r) => r.item !== ANSWER_RESULT_ITEM)) {
+      throw HttpError.badRequest(`a ${req.kind} answer has one item, ${ANSWER_RESULT_ITEM}`, {
+        reason: 'invalid_results',
+      });
+    }
+    const result = results[results.length - 1]!;
+    const next = { ...req.answer, results: [result] };
+    const done = this.deps.repos.chatRequests.updateAnswer(req.id, next, req.summary ?? '');
+    if (!done) throw this.notPending(req);
+    this.publish(done, run, actor, `result: ${result.status}${result.note ? ` · ${oneLine(result.note)}` : ''}`);
     return done;
   }
 
@@ -628,14 +753,7 @@ export class ChatRequests {
       const applied = (await actions.apply(req.id, spec, ownerCall)) as Record<string, unknown>;
       const value = note ? { ...applied, note } : applied;
       const summary = oneLine(CHAT_REQUEST_KIND_RULES[req.kind].summary(value, req.spec));
-      const done = this.deps.repos.chatRequests.resolve(req.id, {
-        state: 'answered',
-        answer: value,
-        summary,
-        resolved_by: actor,
-        delivered_to: null,
-      });
-      if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+      const done = this.resolveAnswer(req, { state: 'answered', answer: value, summary, resolved_by: actor });
       // The audit line names the owner and the proposal; the call's own events carry request id chat-request.<id>.
       this.deps.events?.publish({
         type: 'run.chat_request',
@@ -655,24 +773,9 @@ export class ChatRequests {
           proposed_by: req.created_by,
         } as JsonObject,
       });
-      try {
-        const to = await this.deps.deliver(
-          run,
-          this.project(run),
-          this.carried(chatRequestMessage(req, value), req, run),
-          actor,
-          undefined,
-          linkOf(req),
-        );
-        return this.deps.repos.chatRequests.delivered(req.id, to.id) ?? done;
-      } catch (err) {
-        // Applied is applied: the request keeps the result (the session can read it with vibem chat requests).
-        this.deps.log?.('applied owner action not delivered', {
-          request_id: req.id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        return done;
-      }
+      // Applied is applied: a refused delivery is tried again, never the call.
+      await this.answers.first(done, [], false);
+      return this.deps.repos.chatRequests.get(req.id) ?? done;
     } finally {
       this.applying.delete(req.id);
     }
@@ -754,32 +857,10 @@ export class ChatRequests {
     actor: string,
   ): Promise<ChatRequest> {
     const summary = oneLine(CHAT_REQUEST_KIND_RULES.login.summary(value, req.spec));
-    const done = this.deps.repos.chatRequests.resolve(req.id, {
-      state: 'answered',
-      answer: value,
-      summary,
-      resolved_by: actor,
-      delivered_to: null,
-    });
-    if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+    const done = this.resolveAnswer(req, { state: 'answered', answer: value, summary, resolved_by: actor });
     this.publish(done, run, actor, `answered: ${summary}`);
-    try {
-      const to = await this.deps.deliver(
-        run,
-        this.project(run),
-        this.carried(chatRequestMessage(req, value), req, run),
-        actor,
-        undefined,
-        linkOf(req),
-      );
-      return this.deps.repos.chatRequests.delivered(req.id, to.id) ?? done;
-    } catch (err) {
-      this.deps.log?.('login card answer not delivered', {
-        request_id: req.id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return done;
-    }
+    await this.answers.first(done, [], false);
+    return this.deps.repos.chatRequests.get(req.id) ?? done;
   }
 
   private failLogin(req: ChatRequest, run: Run, session: ChatLoginSession, error: string): void {
@@ -1126,31 +1207,25 @@ export class ChatRequests {
   ): Promise<ChatRequest> {
     const byOwner = grant === undefined || grant.kind === 'owner';
     if (req.kind === 'login') await this.deps.logins?.stop((req.spec as ChatRequestLoginSpec).session);
-    let deliveredTo: string | null = null;
-    if (byOwner) {
-      const to = await this.deps
-        .deliver(
-          run,
-          this.project(run),
-          this.carried(chatRequestDismissedMessage(req, reason), req, run),
-          actor,
-          undefined,
-          linkOf(req),
-        )
-        .catch(() => null);
-      deliveredTo = to?.id ?? null;
-    }
-    const done = this.deps.repos.chatRequests.resolve(req.id, {
-      state: 'cancelled',
+    const res = {
+      state: 'cancelled' as const,
       answer: null,
       // The card shows who withdrew it and why (VM-1413: `vibem chat follow-up rm <id> -m <why>`).
       summary: byOwner
-        ? reason?.trim() || 'dismissed by the owner'
+        ? reason?.trim() || DISMISSED
         : `withdrawn by the session${reason?.trim() ? `: ${reason.trim()}` : ''}`,
       resolved_by: actor,
-      delivered_to: deliveredTo,
-    });
-    if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+    };
+    let done: ChatRequest | undefined;
+    if (byOwner) {
+      // Dismissed is dismissed, also when the session cannot be told now (VM-3158: it is told later).
+      const waiting = this.resolveAnswer(req, res);
+      await this.answers.first(waiting, [], false);
+      done = this.deps.repos.chatRequests.get(req.id) ?? waiting;
+    } else {
+      done = this.deps.repos.chatRequests.resolve(req.id, { ...res, delivered_to: null });
+      if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+    }
     this.publish(done, run, actor, `cancelled: ${done.summary}`);
     return done;
   }

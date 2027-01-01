@@ -803,6 +803,10 @@ export const RunInputRecord = named(
      * for a message that went in alone.
      */
     group: z.string().optional(),
+    /** The chat request it answers (task VM-3158): the chat shows it on that widget, not as a message. */
+    chat_request_id: z.string().optional(),
+    /** The request from a run it is about (task VM-3159): the chat shows it on that card, not as a message. */
+    controller_event_id: z.string().optional(),
   }),
 );
 export type RunInputRecord = z.infer<typeof RunInputRecord>;

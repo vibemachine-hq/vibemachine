@@ -164,7 +164,9 @@ describe('chat requests: answers and their delivery (task VM-994)', () => {
       deliver: async (run, _project, text, actor, _attachments, link) => {
         if (failNext) throw new HttpError(503, 'unavailable', 'node unreachable');
         delivered.push({ run: run.id, text, actor, link });
-        return run;
+        // An ended controller session's answer goes into the current one (RunService.sendAnswer).
+        const live = mdb.repos.runs.list({ project_id: run.project_id, mode: 'controller', status: 'running' });
+        return run.status === 'lost' ? (live[0] as Run) : run;
       },
     });
   });
@@ -278,6 +280,8 @@ describe('chat requests: answers and their delivery (task VM-994)', () => {
     // A live session's own answer has no such note.
     await svc.answer(own.id, { text: 'eu-west' }, 'owner');
     expect(delivered.at(-1)!.text).not.toContain('earlier controller session');
-    expect(svc.list(next.id, undefined).items.map((r) => r.id)).toEqual([other.id]);
+    expect(svc.list(next.id, undefined, 'pending').items.map((r) => r.id)).toEqual([other.id]);
+    // The answered one is listed where its answer went, so that chat shows it on the widget (VM-3158).
+    expect(svc.list(next.id, undefined).items.map((r) => r.id)).toEqual([asked.id, other.id]);
   });
 });

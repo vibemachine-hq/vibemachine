@@ -127,9 +127,11 @@ describe('messages of the master to a controller whose session is just starting'
     const requests = new ControllerRequests({
       inbox,
       reload: (id) => w.mdb.repos.inbox.get(id),
-      // As app.ts wires it.
-      send: (project, text, actor, itemId) =>
-        w.svc.controllerSend(project, text, actor, [], { item_id: itemId, hold_if_unavailable: 'starting' }),
+      send: (project, { text, inbox_item_id }) =>
+        w.svc.controllerSend(project, text, 'system', [], {
+          item_id: inbox_item_id,
+          hold_if_unavailable: 'starting',
+        }),
     });
     const r = testRun();
     const ask = (summary: string) =>
