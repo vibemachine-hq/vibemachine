@@ -17,7 +17,7 @@ import { createLogger } from '../logger.js';
 import { Redactor } from '../redact.js';
 import { SecretVault } from '../secrets/index.js';
 import { memoryDb } from '../../test/db.js';
-import { listenOnTestPort } from '../../test/ports.js';
+import { holdPort, listenAgain, listenOnTestPort } from '../../test/ports.js';
 import { TaskService } from '../tasks/service.js';
 import { MERGE_NODE_WAIT_MS, MergeService } from './merge.js';
 import { until } from '../../../node/test/run-harness.js';
@@ -55,8 +55,11 @@ const ended = (mark: boolean) =>
     ...(mark ? { stamps: { merge_pending: [{ id: 'm1', at: new Date().toISOString() }] } } : {}),
   } as never) as Run;
 const startAgain = async () => {
+  // Another vitest worker would take the free port while the master is down (VM-3167).
+  const release = await holdPort(port);
   app = await master();
-  await app.listen({ port, host: '127.0.0.1' });
+  await release();
+  await listenAgain(app, port);
   await until(() => agent.state === 'connected');
 };
 const outcome = () => ({

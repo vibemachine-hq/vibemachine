@@ -11,7 +11,7 @@ import { loadEnv } from '../src/env.js';
 import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
-import { listenOnTestPort } from './ports.js';
+import { holdPort, listenAgain, listenOnTestPort } from './ports.js';
 
 const until = (cond: () => boolean, timeout = 8000) =>
   vi.waitFor(() => expect(cond()).toBe(true), { timeout, interval: 5 });
@@ -92,8 +92,11 @@ async function updateWaits() {
   expect({ cordon: node().cordon_reason, job: job().status }).toEqual({ cordon: 'image_update', job: 'running' });
 }
 const startAgain = async () => {
+  // Another vitest worker would take the free port while the master is down (VM-3167).
+  const release = await holdPort(port);
   app = await master();
-  await app.listen({ port, host: '127.0.0.1' });
+  await release();
+  await listenAgain(app, port);
   await until(() => agent.state === 'connected');
 };
 const state = () => ({ update: job().status, node: node().status, cordon: node().cordon_reason ?? null });
