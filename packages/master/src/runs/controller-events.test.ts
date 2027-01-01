@@ -365,6 +365,37 @@ describe('requests from runs (VM-3159)', () => {
       expect(card(r.id).back_to).toBe('declined');
     });
 
+    it.each([
+      ['a message', 'failed'],
+      ['a message', 'interrupted'],
+      ['a first request', 'failed'],
+      ['a first request', 'interrupted'],
+    ] as const)('also when the master restarted during the wake-up: %s, %s (VM-3173)', async (what, wake) => {
+      const run = await session();
+      const first = what === 'a first request';
+      const before = first ? null : await handled(run, 'needs_you');
+      svc.idle(stored(run.id), 'waiting', 'node');
+      const r = before ?? (await request('Is it safe?'));
+      if (!first) cards.say(r.id, { text: 'Is it safe?' }, undefined, 'owner');
+      await settle();
+      expect(wrote()).toHaveLength(1);
+      expect(card(r.id)).toMatchObject({ state: 'in_work', turn_run: run.id });
+      master();
+      await settle();
+      svc.idle(stored(run.id), 'did not wake', 'node', { wake });
+      await cards.sweep();
+      await settle();
+      expect(card(r.id)).toMatchObject({ state: first ? 'new' : 'needs_you', queued: true, turn_run: null });
+      expect(wrote()).toHaveLength(1);
+      await retry();
+      expect(wrote()).toHaveLength(2);
+      ev(runs(stored(card(r.id).turn_run!)), { kind: 'text', text: 'Yes.' }, done);
+      await settle();
+      expect(card(r.id)).toMatchObject({ state: 'needs_you', queued: false });
+      await retry();
+      expect(wrote()).toHaveLength(2);
+    });
+
     it('with the request when its first turn failed', async () => {
       const run = await session();
       const r = await request('Merge it');

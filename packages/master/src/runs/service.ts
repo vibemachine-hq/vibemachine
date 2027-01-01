@@ -4048,7 +4048,11 @@ export class RunService {
     if (ENDED_RUN_STATUSES.has(run.status)) return run;
     const woken = this.wokenWith.get(run.id);
     this.wokenWith.delete(run.id);
-    if (opts.wake) this.requeue(run, woken ?? []);
+    if (opts.wake) {
+      this.requeue(run, woken ?? []);
+      // After a master restart only the card knows it was in that wake-up (VM-3173).
+      this.workerEvents?.notWoken(run.id);
+    }
     // Refreshed mid-turn (task VM-99): the turn ended before the node acted on the stop — the session ends now instead
     // of waiting idle, where the next message would resume it (and the idle reason would hide the refresh).
     if (refreshPending(run)) {

@@ -347,6 +347,12 @@ export class ControllerEvents {
     this.notBefore.set(id, this.now() + LIMIT_RETRY_MS);
   }
 
+  /** The session did not wake: the event its turn was to be about, known here also after a master restart (VM-3173). */
+  notWoken(runId: string): void {
+    const turn = this.turns.get(runId);
+    if (turn) this.missed(turn.id);
+  }
+
   private later(projectId: string): void {
     setTimeout(() => void this.pump(projectId), 0).unref?.();
   }
