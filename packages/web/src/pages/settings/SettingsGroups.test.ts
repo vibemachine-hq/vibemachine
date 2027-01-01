@@ -157,6 +157,7 @@ describe('Work cycle section (VM-1646)', () => {
     expect(parts.map((p) => p.title)).toEqual([
       'Cycle',
       'Verification',
+      'Small actions of runs',
       'Parallelism',
       'Run limits',
       'Review and merge',
@@ -169,6 +170,16 @@ describe('Work cycle section (VM-1646)', () => {
       'workflow.max_dev_runs',
       'workflow.max_merge_test_runs',
       'workflow.max_review_tasks',
+    ]);
+    // VM-3161: what runs may do themselves.
+    expect(of('run_rights')).toEqual([
+      'run_rights.ci_workflows',
+      'run_rights.limits.memory_edits',
+      'run_rights.limits.inbox_withdrawals',
+      'run_rights.limits.ci_starts',
+      'run_rights.limits.unblocks',
+      'run_rights.limits.raises',
+      'run_rights.limits.owner_tasks',
     ]);
     // VM-1756: the verification level, then the keys it stands for (shown as its exceptions).
     expect(of('tests')).toEqual([
