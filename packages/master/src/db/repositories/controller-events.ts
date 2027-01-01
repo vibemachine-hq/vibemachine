@@ -24,7 +24,7 @@ export type ControllerEventPatch = Partial<Omit<ControllerEventRow, 'id' | 'proj
 /** The event as the API shows it. */
 export function controllerEventView(row: ControllerEventRow): ControllerEvent {
   const { queued: _q, turn_run: _t, back_to: _b, failures: _f, ...event } = row;
-  return event;
+  return { ...event, thread: event.thread.map(({ in_turn: _i, ...m }) => m) };
 }
 
 export function controllerEventsRepository({ db, newId, now }: RepoContext) {

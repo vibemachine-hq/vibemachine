@@ -4205,7 +4205,8 @@ event's `data.placement`.
   the owner gets one; its answer goes into the thread. A usage limit or an ended session puts the event back in the
   queue; after three failed turns it is the owner's. One closed (`done`, `declined`) while it still waits is not
   delivered, unless a message of the owner waits in its thread (VM-3168); a wake-up of the session that fails after the
-  close does not reopen it (VM-3170).
+  close does not reopen it (VM-3170). The owner's messages a turn was started with wait again when its session does not
+  wake or the turn fails, and are sent again as such (with the request itself while no turn on it has ended; VM-3171).
   In the chat each is a compact card (who asks, title, state, outcome) where the controller got it; its turns leave the
   conversation and show in the card, folded: the request, the thread with a box for the owner, the controller's work.
   Neighbouring cards that need nothing are one row ("6 requests handled"). A `needs_you` card stands on its own, open,
