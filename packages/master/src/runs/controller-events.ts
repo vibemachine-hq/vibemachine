@@ -324,9 +324,12 @@ export class ControllerEvents {
     this.later(row.project_id);
   }
 
+  /** The session did not wake with the event's message: it waits again, unless it was closed meanwhile (VM-3170). */
   missed(id: string): void {
     const row = this.store.get(id);
     if (!row) return;
+    const closed = row.state === 'done' || row.state === 'declined';
+    if (closed && !row.queued && !row.turn_run) return;
     if (!row.queued) this.requeue(row, false);
     this.notBefore.set(id, this.now() + LIMIT_RETRY_MS);
   }

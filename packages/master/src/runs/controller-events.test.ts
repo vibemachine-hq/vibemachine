@@ -24,6 +24,8 @@ let shop: Project;
 let sent: { kind: 'start' | 'input' | 'resume'; run: string; text: string }[];
 /** Items given or put to the owner: what pushes. */
 let asked: string[];
+/** Runs while the node is asked to wake the session, before it says yes. */
+let waking: ((run: Run) => void) | undefined;
 
 /** A master process on the database: a second one is the master after a restart. */
 function master(): void {
@@ -37,7 +39,10 @@ function master(): void {
     stop: async () => true,
     input: async (r: Run, text: string) => void sent.push({ kind: 'input', run: r.id, text }),
     takeover: async () => true,
-    resume: async (r: Run, text: string) => void sent.push({ kind: 'resume', run: r.id, text }),
+    resume: async (r: Run, text: string) => {
+      sent.push({ kind: 'resume', run: r.id, text });
+      waking?.(r);
+    },
   } as unknown as RunDispatcher);
   const runs = svc;
   const { inbox } = mdb.repos;
@@ -87,6 +92,7 @@ beforeEach(() => {
   shop = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
   sent = [];
   asked = [];
+  waking = undefined;
   master();
 });
 afterEach(() => {
@@ -257,6 +263,37 @@ describe('requests from runs (VM-3159)', () => {
       expect(card(discussed)).toMatchObject({ state, queued: false });
     },
   );
+
+  describe.each(['before', 'after'] as const)('a wake-up that fails %s the node took the message (VM-3170)', (when) => {
+    const close = {
+      answered: (r: { item: InboxItem }) => answered(r.item, 'declined', 'owner'),
+      marked: (r: { item: InboxItem; id: string }) => {
+        mdb.repos.inbox.update(r.item.id, { status: 'resolved' });
+        cards.update(r.id, { state: 'declined' }, undefined, 'owner');
+      },
+      open: () => undefined,
+    };
+    it.each(['answered', 'marked', 'open'] as const)('card %s meanwhile', async (how) => {
+      const run = await session();
+      svc.idle(stored(run.id), 'waiting', 'node');
+      const fail = () => {
+        const { id, inbox_item_id } = all()[0]!;
+        close[how]({ item: mdb.repos.inbox.get(inbox_item_id!)!, id });
+        svc.idle(stored(run.id), 'the session did not wake', 'node', { wake: 'failed' });
+      };
+      if (when === 'before') waking = fail;
+      const r = await request('Merge it');
+      if (when === 'after') fail();
+      waking = undefined;
+      await settle();
+      const expected = how === 'open' ? { state: 'new', queued: true } : { state: 'declined', queued: false };
+      expect(card(r.id)).toMatchObject({ ...expected, turn_run: null });
+      nowMs += 10 * 60_000;
+      await cards.sweep();
+      await settle();
+      expect(sent.filter((s) => s.text.includes('Merge it'))).toHaveLength(how === 'open' ? 2 : 1);
+    });
+  });
 
   it('a usage limit gives it back; after the reset it goes again, once', async () => {
     const run = await session();
