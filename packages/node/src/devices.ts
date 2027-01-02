@@ -8,7 +8,8 @@
  * - `kvm`: `/dev/kvm` when the kvm module is loaded;
  * - `gpu`: DRM render nodes of PCI GPUs (`/dev/dri/renderD*`; the Pi's VideoCore is not offered, SPEC §4.8), with vendor,
  *   model, VRAM, driver, index and why runs cannot use it (`nvidia-smi`, Docker runtimes, `/sys/class/kfd`; task VM-189).
- * Identity (`match`) is vendor:product:serial, else vendor:product + the USB port — never the `/dev` name.
+ * Identity (`match`) is vendor:product:serial, else vendor:product + the USB port — never the `/dev` name. The port is
+ * always reported: several devices may have the same placeholder serial (VM-3109; the master tells them apart).
  */
 import { execFile } from 'node:child_process';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
@@ -200,9 +201,7 @@ async function usbAncestor(fs: DeviceFs, path: string): Promise<UsbInfo | null> 
 }
 
 function usbMatch(u: UsbInfo): DeviceMatch {
-  return u.serial
-    ? { vendor: u.vendor, product: u.product, serial: u.serial }
-    : { vendor: u.vendor, product: u.product, path: u.port };
+  return { vendor: u.vendor, product: u.product, ...(u.serial ? { serial: u.serial } : {}), path: u.port };
 }
 
 function sizeLabel(mb: number): string {

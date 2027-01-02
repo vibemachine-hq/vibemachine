@@ -4,6 +4,7 @@
  * capability. Node-side built-ins (runtimes, provider adapters) are registered by the node daemon (M2).
  */
 import {
+  CLONE_FROM_URL,
   ExtensionRegistry,
   NoGitProvider,
   type GitProvider,
@@ -168,8 +169,13 @@ export function selectGitProvider(registry: ExtensionRegistry, env: Pick<MasterE
  * `gitea` integration adapter's git facet (task VM-828); its token is read from the vault on every call, as before.
  * Without that adapter in `registry` (a plugin replaced it with one lacking a git facet) the provider is built directly.
  */
-export function giteaFactory(vault: Pick<SecretVault, 'reveal'> | undefined, registry?: ExtensionRegistry) {
-  return (cfg: { url: string; owner: string | null; tokenSecret: string | null }): GitProvider => {
+export function giteaFactory(
+  vault: Pick<SecretVault, 'reveal'> | undefined,
+  registry?: ExtensionRegistry,
+  /** The integration row of a provider record by its name, read on every call: the record has no clone setting. */
+  rowConfig?: (name: string) => IntegrationConfig | undefined,
+) {
+  return (cfg: { url: string; owner: string | null; tokenSecret: string | null; name?: string }): GitProvider => {
     const facet = registry?.get('adapter', 'gitea')?.facets?.git;
     if (!facet) {
       return createGitProvider(
@@ -183,17 +189,28 @@ export function giteaFactory(vault: Pick<SecretVault, 'reveal'> | undefined, reg
       );
     }
     if (!cfg.url) return new NoGitProvider();
+    const { name } = cfg;
     return facet(
       vaultBackedConfig({
         name: 'gitea',
         provider: 'gitea',
         kinds: ['git'],
         url: cfg.url,
-        settings: cfg.owner ? { owner: cfg.owner } : {},
+        settings: recordSettings(cfg.owner, () => (name ? rowConfig?.(name) : undefined)),
         secretName: cfg.tokenSecret,
         vault,
       }),
     );
+  };
+}
+
+/** A provider record's settings: its owner, and live from its integration row what the record does not hold (VM-3182). */
+function recordSettings(owner: string | null, row: () => IntegrationConfig | undefined): Record<string, unknown> {
+  return {
+    ...(owner ? { owner } : {}),
+    get [CLONE_FROM_URL]() {
+      return row()?.settings[CLONE_FROM_URL];
+    },
   };
 }
 
@@ -256,7 +273,7 @@ export function hostedFactory(
       provider: cfg.kind,
       kinds: ['git'],
       url: cfg.url,
-      settings: cfg.owner ? { owner: cfg.owner } : {},
+      settings: recordSettings(cfg.owner, () => (cfg.name ? rowConfig?.(cfg.name) : undefined)),
       secretName: cfg.tokenSecret,
       vault,
     });

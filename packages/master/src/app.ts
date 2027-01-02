@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { clonesFromUrl } from './git/clone-host.js';
 import { PACKAGES_UPDATE_JOB, packagesUpdateRunner } from './nodes/packages-update.js';
 import { cycleRunEvent } from './tasks/cycles.js';
 import { NodeAgentMemoryMonitor } from './nodes/agent-memory.js';
@@ -1152,7 +1153,7 @@ export async function buildApp({
           repos: db.repos,
           registry,
           env,
-          createGitea: giteaFactory(secretVault, registry),
+          createGitea: giteaFactory(secretVault, registry, (name) => integrationRowConfig?.(name)),
           // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
           probeGitea: ({ token, ...cfg }) =>
             giteaFactory({ reveal: () => token }, registry)({ ...cfg, tokenSecret: 'probe' }),
@@ -1165,6 +1166,10 @@ export async function buildApp({
             setDefault: (name) => integrationHosts?.setDefault(name),
           },
           createHosted: hostedFactory(secretVault, registry, (name) => integrationRowConfig?.(name)),
+          clonesFromUrl: (name) => {
+            const row = integrationRowConfig?.(name);
+            return !!row && clonesFromUrl(row);
+          },
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           ...(bus ? { events: bus } : {}),

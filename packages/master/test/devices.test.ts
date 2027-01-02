@@ -145,6 +145,101 @@ describe('node devices (task 518)', () => {
     expect((await list()).map((d) => d.dev_path)).toEqual(['/dev/ttyUSB0', '/dev/ttyUSB1']);
   });
 
+  describe('devices with the same vendor, product and serial (VM-3109)', () => {
+    /** A handheld at a USB port; `n` is its device number, new after every plug. */
+    const pad = (path: string | undefined, n: number): DiscoveredDevice => ({
+      kind: 'usb',
+      match: { vendor: '1d6b', product: '0104', serial: '0123456789', ...(path ? { path } : {}) },
+      name: 'Handheld',
+      dev_path: `/dev/bus/usb/001/00${n}`,
+    });
+    /** Label, port and presence of every record, by port. */
+    const records = async () =>
+      (await list())
+        .map(
+          (d) => `${d.label || '-'} ${d.expose ? 'exposed ' : ''}@${d.match.path ?? '?'}${d.connected ? '' : ' gone'}`,
+        )
+        .sort();
+    const share = async () => {
+      const [d] = await list();
+      await call('PATCH', `/nodes/pi/devices/${d!.id}`, { label: 'mine', expose: true });
+      return d!.id;
+    };
+
+    it('both are listed; the first keeps its record, the second is new and unexposed', async () => {
+      heartbeat([pad('1-2', 4)]);
+      const id = await share();
+      // The second one sits at a port that sorts first.
+      heartbeat([pad('1-1', 5), pad('1-2', 4)]);
+      expect(await records()).toEqual(['- @1-1', 'mine exposed @1-2']);
+      expect((await list()).find((d) => d.label === 'mine')!.id).toBe(id);
+      expect(events('device.connected')[0]!.summary).toBe(
+        'usb device "Handheld" appeared on pi at USB port 1-1 (its serial number is not unique)',
+      );
+      // The same list again changes nothing.
+      heartbeat([pad('1-1', 5), pad('1-2', 4)]);
+      expect(await list()).toHaveLength(2);
+      expect(events('device.connected')).toHaveLength(2);
+    });
+
+    it('unplugged, its label and exposure do not go to the other one, at whatever port that is', async () => {
+      heartbeat([pad('1-1', 4)]);
+      await share();
+      heartbeat([pad('1-1', 4), pad('1-2', 5)]);
+      heartbeat([pad('1-2', 5)]);
+      expect(await records()).toEqual(['- @1-2', 'mine exposed @1-1 gone']);
+      heartbeat([pad('1-3', 6)]);
+      expect(await records()).toEqual(['- @1-2 gone', '- @1-3', 'mine exposed @1-1 gone']);
+      heartbeat([pad('1-1', 7)]);
+      expect(await records()).toEqual(['- @1-2 gone', '- @1-3 gone', 'mine exposed @1-1']);
+    });
+
+    it('the record waits at its port when two others appear while it is unplugged', async () => {
+      heartbeat([pad('1-1', 4)]);
+      await share();
+      heartbeat([]);
+      heartbeat([pad('1-2', 5), pad('1-3', 6)]);
+      expect(await records()).toEqual(['- @1-2', '- @1-3', 'mine exposed @1-1 gone']);
+    });
+
+    it('alone it keeps its record at every port', async () => {
+      heartbeat([pad('1-1', 4)]);
+      const id = await share();
+      heartbeat([pad('1-2', 5)]);
+      heartbeat([]);
+      heartbeat([pad('1-3', 6)]);
+      expect(await records()).toEqual(['mine exposed @1-3']);
+      expect((await list())[0]!.id).toBe(id);
+    });
+
+    it('a record of a node that did not tell the port stays with the device that is still there', async () => {
+      heartbeat([pad(undefined, 4)]);
+      await share();
+      heartbeat([pad('1-1', 5), pad('1-2', 4)]);
+      expect(await records()).toEqual(['- @1-1', 'mine exposed @1-2']);
+    });
+
+    it('a node that is older again, without ports, adds one record at most', async () => {
+      heartbeat([pad('1-1', 4), pad('1-2', 5)]);
+      for (let i = 0; i < 3; i++) heartbeat([pad(undefined, 4), pad(undefined, 5)]);
+      expect(await list()).toHaveLength(3);
+    });
+
+    it('their disks follow; the functions of one device are no second device', async () => {
+      const disk = (path: string, dev_path: string): DiscoveredDevice => ({ ...pad(path, 0), kind: 'block', dev_path });
+      heartbeat([pad('1-1', 4), disk('1-1', '/dev/sda')]);
+      expect((await list()).some((d) => d.match.serial_shared)).toBe(false);
+      // The second one has no disk yet when it is first seen; its disk must not get the record of the first one's.
+      heartbeat([pad('1-1', 4), pad('1-2', 5), disk('1-1', '/dev/sda')]);
+      heartbeat([pad('1-2', 5), disk('1-2', '/dev/sda')]);
+      const disks = (await list()).filter((d) => d.kind === 'block');
+      expect(disks.map((d) => [d.match.path, d.connected])).toEqual([
+        ['1-2', true],
+        ['1-1', false],
+      ]);
+    });
+  });
+
   it('the owner and the global controller change settings; a device of another node is not found; bad values are refused', async () => {
     heartbeat([STICK]);
     const [stick] = await list();

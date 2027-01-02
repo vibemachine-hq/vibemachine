@@ -63,7 +63,10 @@ export const DeviceMatch = named(
     vendor: z.string().optional(),
     product: z.string().optional(),
     serial: z.string().optional(),
+    /** Where it is plugged in (the USB port, a GPU's PCI address); with a serial number only where it was seen last. */
     path: z.string().optional(),
+    /** Set by the master: several devices of the node have this serial number, so `path` tells them apart (VM-3109). */
+    serial_shared: z.boolean().optional(),
   }),
 );
 export type DeviceMatch = z.infer<typeof DeviceMatch>;
@@ -135,7 +138,7 @@ export type DevicePatch = z.input<typeof DevicePatch>;
 /**
  * A device as a node discovers it (task 518): reported in every heartbeat (`devices`), registered by the master per
  * node. `match` identifies it across replugs: vendor:product:serial, or vendor:product + the USB port (`path`, the sysfs
- * port like `1-1.2`) when it has no serial; never the `/dev` name.
+ * port like `1-1.2`) when it has no serial or shares it with another device; never the `/dev` name.
  */
 export const DiscoveredDevice = named(
   'DiscoveredDevice',
