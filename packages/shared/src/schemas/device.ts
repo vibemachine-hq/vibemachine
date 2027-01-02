@@ -67,6 +67,10 @@ export const DeviceMatch = named(
     path: z.string().optional(),
     /** Set by the master: several devices of the node have this serial number, so `path` tells them apart (VM-3109). */
     serial_shared: z.boolean().optional(),
+    /** Which part of its USB device a disk or serial port is: interface (`1.1`), disks with their LUN (`1.0:0:0:1`). */
+    unit: z.string().optional(),
+    /** Set by the master: the USB device has several parts of this kind, so `unit` tells them apart (VM-3202). */
+    multi_unit: z.boolean().optional(),
   }),
 );
 export type DeviceMatch = z.infer<typeof DeviceMatch>;

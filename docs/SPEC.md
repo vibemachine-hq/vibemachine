@@ -1810,7 +1810,7 @@ Per node, host paths and env vars passed into runs automatically. Node fields `m
   <source> missing (<problem>)`; 409 when it was named). Run terminals use the run's container and its mounts.
 
 ### 4.8 Device (node resource)
-`id, node_id, kind (usb|block|serial|kvm|gpu|other), match {vendor, product, serial, path}, label, connected (bool),
+`id, node_id, kind (usb|block|serial|kvm|gpu|other), match {vendor, product, serial, path, unit}, label, connected (bool),
 expose (bool — may be passed into containers), exclusive (bool), protect (none|readonly|no-format), allowed_projects[]
 (project ids), all_projects (bool), lock_run_id`. A device reaches only the runs of projects the owner allowed (listed,
 or `all_projects`); none by default, also when exposed (task 521).
@@ -1830,7 +1830,12 @@ device at every port until two devices with it are plugged in together (differen
 for good, the devices with it are told apart by their port (`match.serial_shared`, set by the master): each record stays
 with the device at the port where it was last seen, a device at another port is new and not exposed. So moving such a
 device means setting it up again, and swapping two between their ports swaps their settings, as for devices without a
-serial. Two that were never plugged in together cannot be told apart. The master keeps one device per identity
+serial. Two that were never plugged in together cannot be told apart.
+*Several ports or disks in one USB device (VM-3202):* FT2232 adapters, card readers. Nodes report which part a serial
+port or disk is (`match.unit`: the interface such as `1.1`, a disk also with its channel, target and LUN). Once two parts
+of one kind were seen together, each is a device of its own (`match.multi_unit`, set by the master, for good). A record
+from before stays with the part it stood for: the one under its `/dev` name while connected, else the first. A device
+with one part keeps its record also when the part's number changes. The master keeps one device per identity
 (name, current `dev_path`, connected), raises `device.connected`/`disconnected` on hotplug and keeps the owner's
 settings across replugs; new devices are not exposed.
 *GPU facts (task VM-189):* each `gpu` device carries `gpu {vendor, model, vram_mb, driver, index, unavailable}`

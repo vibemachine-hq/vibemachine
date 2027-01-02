@@ -594,6 +594,9 @@ describe('NodesPage (task 71)', () => {
     const twin = { vendor: '0403', product: '6001', serial: 'A1', path: '1-2' };
     expect(deviceIdentity({ match: twin })).toBe('0403:6001:A1');
     expect(deviceIdentity({ match: { ...twin, serial_shared: true } })).toBe('0403:6001:A1 @1-2');
+    // One adapter with several ports (VM-3202).
+    expect(deviceIdentity({ match: { ...twin, unit: '1.1' } })).toBe('0403:6001:A1');
+    expect(deviceIdentity({ match: { ...twin, unit: '1.1', multi_unit: true } })).toBe('0403:6001:A1 #1.1');
   });
 
   it('shows a GPU’s live use from the last heartbeat, matched by PCI address (task VM-191)', () => {

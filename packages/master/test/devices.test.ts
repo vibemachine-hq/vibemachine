@@ -240,6 +240,74 @@ describe('node devices (task 518)', () => {
     });
   });
 
+  describe('one USB device with several ports or disks (VM-3202)', () => {
+    /** A port of an FT2232; `unit` is undefined from a node that does not tell it. */
+    const port = (unit: string | undefined, tty: number, path = '1-2'): DiscoveredDevice => ({
+      kind: 'serial',
+      match: { vendor: '0403', product: '6010', serial: 'FT1', path, ...(unit ? { unit } : {}) },
+      name: 'FT2232',
+      dev_path: `/dev/ttyUSB${tty}`,
+    });
+    const records = async () =>
+      (await list())
+        .map((d) => `${d.label || '-'} ${d.expose ? 'exposed ' : ''}${d.match.unit ?? '?'} ${d.dev_path ?? 'gone'}`)
+        .sort();
+    const label = async () => {
+      const [d] = await list();
+      await call('PATCH', `/nodes/pi/devices/${d!.id}`, { label: 'console', expose: true });
+    };
+
+    it('each is listed, and the settings stay with the part whatever its /dev name', async () => {
+      heartbeat([port('1.0', 0)]);
+      await label();
+      heartbeat([port('1.0', 0), port('1.1', 1)]);
+      expect(await records()).toEqual(['- 1.1 /dev/ttyUSB1', 'console exposed 1.0 /dev/ttyUSB0']);
+      expect(events('device.connected')[0]!.summary).toContain('part 1.1 of its USB device');
+      heartbeat([port('1.0', 0), port('1.1', 1)]);
+      expect(events('device.connected')).toHaveLength(2);
+      // Replugged at another port, with the names swapped.
+      heartbeat([]);
+      heartbeat([port('1.1', 0, '1-3'), port('1.0', 1, '1-3')]);
+      expect(await records()).toEqual(['- 1.1 /dev/ttyUSB0', 'console exposed 1.0 /dev/ttyUSB1']);
+      // One alone is still that one.
+      heartbeat([port('1.1', 0, '1-3')]);
+      expect(await records()).toEqual(['- 1.1 /dev/ttyUSB0', 'console exposed 1.0 gone']);
+    });
+
+    it('a record from before the node told the part stays with the one under its device node', async () => {
+      heartbeat([port(undefined, 1)]);
+      await label();
+      heartbeat([port('1.0', 0), port('1.1', 1)]);
+      expect(await records()).toEqual(['- 1.0 /dev/ttyUSB0', 'console exposed 1.1 /dev/ttyUSB1']);
+    });
+
+    it('unplugged meanwhile, such a record goes to the first part', async () => {
+      heartbeat([port(undefined, 0)]);
+      await label();
+      heartbeat([]);
+      heartbeat([port('1.1', 0), port('1.0', 1)]);
+      expect(await records()).toEqual(['- 1.1 /dev/ttyUSB0', 'console exposed 1.0 /dev/ttyUSB1']);
+    });
+
+    it('a device with one part keeps its record when the part is another one', async () => {
+      heartbeat([port('1.0', 0)]);
+      await label();
+      heartbeat([port('1.2', 0)]);
+      expect(await records()).toEqual(['console exposed 1.2 /dev/ttyUSB0']);
+    });
+
+    it('two such adapters with one serial number are four devices', async () => {
+      const both = [port('1.0', 0), port('1.1', 1), port('1.0', 2, '1-4'), port('1.1', 3, '1-4')];
+      heartbeat(both.slice(0, 2));
+      await label();
+      const before = (await records()).find((r) => r.startsWith('console'));
+      heartbeat(both);
+      heartbeat(both);
+      expect(await list()).toHaveLength(4);
+      expect(await records()).toContain(before);
+    });
+  });
+
   it('the owner and the global controller change settings; a device of another node is not found; bad values are refused', async () => {
     heartbeat([STICK]);
     const [stick] = await list();

@@ -9,7 +9,8 @@
  * - `gpu`: DRM render nodes of PCI GPUs (`/dev/dri/renderD*`; the Pi's VideoCore is not offered, SPEC §4.8), with vendor,
  *   model, VRAM, driver, index and why runs cannot use it (`nvidia-smi`, Docker runtimes, `/sys/class/kfd`; task VM-189).
  * Identity (`match`) is vendor:product:serial, else vendor:product + the USB port — never the `/dev` name. The port is
- * always reported: several devices may have the same placeholder serial (VM-3109; the master tells them apart).
+ * always reported: several devices may have the same placeholder serial (VM-3109; the master tells them apart). So is
+ * the part of the device a disk or serial port is (`unit`, VM-3202): one adapter may have several of them.
  */
 import { execFile } from 'node:child_process';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
@@ -204,6 +205,20 @@ function usbMatch(u: UsbInfo): DeviceMatch {
   return { vendor: u.vendor, product: u.product, ...(u.serial ? { serial: u.serial } : {}), path: u.port };
 }
 
+/**
+ * The part of its USB device a disk or serial port is (VM-3202), from its sysfs path: the interface after the port
+ * (`1-2:1.1` → `1.1`), for a disk also its channel, target and LUN. The SCSI host number is left out: it changes with
+ * every plug.
+ */
+function usbUnit(path: string): string | undefined {
+  const parts = path.split('/');
+  const iface = parts.map((p) => /^\d+-[\d.]+:(\d+\.\d+)$/.exec(p)?.[1]).findLast(Boolean);
+  const lun = parts.map((p) => /^\d+:(\d+:\d+:\d+)$/.exec(p)?.[1]).findLast(Boolean);
+  return iface && lun ? `${iface}:${lun}` : iface;
+}
+
+const withUnit = (match: DeviceMatch, unit: string | undefined): DeviceMatch => (unit ? { ...match, unit } : match);
+
 function sizeLabel(mb: number): string {
   return mb >= 1024 ? `${Math.round(mb / 1024)} GB` : `${mb} MB`;
 }
@@ -277,7 +292,7 @@ export async function discoverDevices(
     );
     out.push({
       kind: 'block',
-      match: usbMatch(u),
+      match: withUnit(usbMatch(u), usbUnit(real)),
       name: `${model || u.name}${size_mb ? ` (${sizeLabel(size_mb)})` : ''}`,
       dev_path: `/dev/${disk}`,
       ...(size_mb ? { size_mb } : {}),
@@ -289,8 +304,12 @@ export async function discoverDevices(
     if (!/^tty(USB|ACM)\d+$/.test(tty)) continue;
     const real = await fs.real(join(sys, 'class/tty', tty, 'device'));
     const u = real ? await usbAncestor(fs, real) : null;
-    if (!u) continue;
-    out.push({ kind: 'serial', match: usbMatch(u), name: u.name, dev_path: `/dev/${tty}` });
+    if (!real || !u) continue;
+    // Some adapters have all their ports on one interface; the driver numbers them.
+    const number = await fs.read(join(real, 'port_number'));
+    const unit = usbUnit(real);
+    const match = withUnit(usbMatch(u), unit && Number(number) > 0 ? `${unit}.${number}` : unit);
+    out.push({ kind: 'serial', match, name: u.name, dev_path: `/dev/${tty}` });
   }
 
   // KVM.

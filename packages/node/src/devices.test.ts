@@ -104,14 +104,14 @@ describe('discoverDevices (task 518)', () => {
       },
       {
         kind: 'block',
-        match: { vendor: '0781', product: '5567', serial: '4C530001', path: '1-1' },
+        match: { vendor: '0781', product: '5567', serial: '4C530001', path: '1-1', unit: '1.0:0:0:0' },
         name: 'SanDisk Cruzer Blade (30 GB)',
         dev_path: '/dev/sda',
         size_mb: 30533,
       },
       {
         kind: 'serial',
-        match: { vendor: '0403', product: '6001', path: '1-2' },
+        match: { vendor: '0403', product: '6001', path: '1-2', unit: '1.0' },
         name: 'FTDI FT232R USB UART',
         dev_path: '/dev/ttyUSB0',
       },
@@ -132,6 +132,47 @@ describe('discoverDevices (task 518)', () => {
         },
       },
     ]);
+  });
+
+  it('says which part of its USB device a port or disk is, whatever its /dev name and SCSI host (VM-3202)', async () => {
+    const units = async (tty: Record<string, string>, disks: Record<string, string>, more = {}) =>
+      (
+        await discoverDevices(
+          fakeFs(
+            {
+              ...files,
+              ...Object.fromEntries(Object.values({ ...tty, ...disks }).map((p) => [`${p}/uevent`, ''])),
+              ...more,
+            },
+            {
+              '/sys/bus/usb/devices/1-1': STICK,
+              '/sys/bus/usb/devices/1-2': SERIAL,
+              ...Object.fromEntries(Object.entries(tty).map(([n, p]) => [`/sys/class/tty/${n}/device`, p])),
+              ...Object.fromEntries(Object.entries(disks).map(([n, p]) => [`/sys/block/${n}`, p])),
+            },
+          ),
+        )
+      )
+        .filter((d) => d.match.unit)
+        .map((d) => `${d.dev_path} ${d.match.unit}`);
+    const slot = (host: number, lun: number, disk: string) =>
+      `${STICK}/1-1:1.0/host${host}/target${host}:0:0/${host}:0:0:${lun}/block/${disk}`;
+    // A card reader with two slots and an FT2232; ttyACM's device is the interface itself.
+    expect(
+      await units(
+        { ttyUSB0: `${SERIAL}/1-2:1.1/ttyUSB0`, ttyUSB1: `${SERIAL}/1-2:1.0/ttyUSB1`, ttyACM0: `${SERIAL}/1-2:1.2` },
+        { sdb: slot(7, 0, 'sdb'), sdc: slot(7, 1, 'sdc') },
+      ),
+    ).toEqual(['/dev/sdb 1.0:0:0:0', '/dev/sdc 1.0:0:0:1', '/dev/ttyACM0 1.2', '/dev/ttyUSB0 1.1', '/dev/ttyUSB1 1.0']);
+    // An adapter with its ports on one interface.
+    const port = (n: number) => `${SERIAL}/1-2:1.0/ttyUSB${n}`;
+    expect(
+      await units(
+        { ttyUSB0: port(0), ttyUSB1: port(1) },
+        {},
+        { [`${port(0)}/port_number`]: '0', [`${port(1)}/port_number`]: '1' },
+      ),
+    ).toEqual(['/dev/ttyUSB0 1.0', '/dev/ttyUSB1 1.0.1']);
   });
 
   it('tells an Android device with USB debugging on by its ADB interface (VM-3128)', async () => {

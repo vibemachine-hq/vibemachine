@@ -7898,3 +7898,11 @@ Docker runs keep their container. State files of nodes before VM-2494 do not say
   at every other port.
 - The mark covers all functions with the serial number (USB device, disk, serial port), since a second device's disk may
   show up later than the device itself.
+
+### 2027-01-02 — The parts of one USB device count only when it has several (agent decision, VM-3202)
+
+- Nodes report the interface (disks: and the LUN) of every USB disk and serial port. The master puts it into the identity
+  only for a device that showed two parts of one kind at once, so a device with one part keeps its record when its
+  interface number changes (a phone that switches its USB mode).
+- A record from before stays with the part under its `/dev` name while connected, since that is the one runs got; an
+  unplugged one goes to the first part.

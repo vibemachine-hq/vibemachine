@@ -130,12 +130,42 @@ export class DeviceService {
     );
   }
 
+  /**
+   * Marks USB devices with several disks or serial ports (VM-3202: FT2232 adapters, card readers): each part is a
+   * device of its own from the first time two were seen together, and for good. A record from before stays with the part
+   * it stood for; one that did not know its part stays with the one under its device node, else with the first.
+   */
+  private markUnits(nodeId: string, discovered: readonly DiscoveredDevice[]): DiscoveredDevice[] {
+    const whole = (d: Pick<Device, 'kind' | 'match'>) => deviceKey(d.kind, { ...d.match, multi_unit: false });
+    const known = this.opts.repos.devices.list(nodeId);
+    const several = new Set(known.filter((d) => d.match.multi_unit).map(whole));
+    const parts = new Map<string, DiscoveredDevice[]>();
+    for (const f of discovered) {
+      if (!f.match.unit) continue;
+      const same = parts.get(whole(f)) ?? [];
+      if (same.some((p) => p.match.unit !== f.match.unit)) several.add(whole(f));
+      parts.set(whole(f), [...same, f]);
+    }
+    if (!several.size) return [...discovered];
+    for (const d of known) {
+      if (!several.has(whole(d)) || d.match.multi_unit) continue;
+      const found = parts.get(whole(d)) ?? [];
+      const there = d.connected && d.dev_path ? found.find((f) => f.dev_path === d.dev_path) : undefined;
+      const first = found.map((f) => f.match.unit!).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))[0];
+      const unit = d.match.unit ?? there?.match.unit ?? first;
+      if (unit) this.opts.repos.devices.update(d.id, { match: { ...d.match, unit, multi_unit: true } });
+    }
+    return discovered.map((f) =>
+      f.match.unit && several.has(whole(f)) ? { ...f, match: { ...f.match, multi_unit: true } } : f,
+    );
+  }
+
   /** Applies what a node discovered (a heartbeat): new devices, replugs, unplugs; `network`: seen around it. */
   sync(nodeId: string, reported: readonly DiscoveredDevice[], network: readonly NetworkFinding[] = []): void {
     const node = this.opts.repos.nodes.get(nodeId);
     if (!node) return;
     const at = new Date(this.now()).toISOString();
-    const discovered = this.markShared(nodeId, reported);
+    const discovered = this.markUnits(nodeId, this.markShared(nodeId, reported));
     const known = new Map(this.opts.repos.devices.list(nodeId).map((d) => [deviceKey(d.kind, d.match), d]));
     const seen = new Set<string>();
     for (const found of discovered) {
@@ -157,12 +187,19 @@ export class DeviceService {
         const twin = d.match.serial_shared
           ? ` at USB port ${d.match.path ?? '?'} (its serial number is not unique)`
           : '';
-        this.publish('device.connected', d, node.name, `${d.kind} device "${d.name}" appeared on ${node.name}${twin}`);
+        const part = d.match.multi_unit ? `, part ${d.match.unit} of its USB device` : '';
+        this.publish(
+          'device.connected',
+          d,
+          node.name,
+          `${d.kind} device "${d.name}" appeared on ${node.name}${twin}${part}`,
+        );
         continue;
       }
       const gpu = found.gpu ?? null;
       // A device with a serial number of its own moves between ports.
-      const moved = !!found.match.path && old.match.path !== found.match.path;
+      const { path, unit } = found.match;
+      const moved = (!!path && old.match.path !== path) || (!!unit && old.match.unit !== unit);
       const changed =
         !old.connected ||
         moved ||
@@ -179,7 +216,7 @@ export class DeviceService {
           name: found.name,
           gpu,
           last_seen_at: at,
-          ...(moved ? { match: { ...old.match, path: found.match.path } } : {}),
+          ...(moved ? { match: { ...old.match, ...(path ? { path } : {}), ...(unit ? { unit } : {}) } } : {}),
         }) ?? old;
       if (!old.connected) {
         this.publish(
