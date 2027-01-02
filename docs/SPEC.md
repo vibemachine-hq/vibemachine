@@ -9064,7 +9064,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `vibem integration show`; under 10 % left it raises one `health` item `integration-budget:<id>` and polls nothing
   until the reset, leaving the rest for merges and pull requests. A 429 (or a 403 with nothing left) waits for
   `Retry-After` or the reset. A repo that cannot be read (deleted, renamed, no access) is named in the last error and
-  does not stop the others (VM-2290); a pass that read no repo's branches doubles the interval (at most 1 h) until one
+  does not stop the others (VM-2290); a new repo without commits, whose pull request list Gitea and Forgejo answer with
+  404, is no error (VM-3183); a pass that read no repo's branches doubles the interval (at most 1 h) until one
   succeeds, and three repos in a row without any answer end the pass. Poll state and
   the budget live in memory (a restart begins with a baseline pass). Tracker-only providers (Jira Cloud, VM-846)
   are read by the provider sync's own pass (`git.poll_minutes`), not by this poller.
