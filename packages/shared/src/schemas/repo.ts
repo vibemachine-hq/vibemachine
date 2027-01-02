@@ -547,9 +547,19 @@ export type GitProviderInfo = z.infer<typeof GitProviderInfo>;
 
 /**
  * Kinds of git providers (decision 59): the master's own hosting, Gitea, GitHub and GitLab instances (task VM-16),
- * none (generic remotes only), and providers registered by a plugin.
+ * none (generic remotes only), and providers registered by a plugin. Forgejo and Bitbucket are integrations without a
+ * provider record (`GitProviderEntry.integration`, VM-3178).
  */
-export const GIT_PROVIDER_KINDS = ['builtin', 'gitea', 'github', 'gitlab', 'none', 'plugin'] as const;
+export const GIT_PROVIDER_KINDS = [
+  'builtin',
+  'gitea',
+  'forgejo',
+  'github',
+  'gitlab',
+  'bitbucket',
+  'none',
+  'plugin',
+] as const;
 
 /** Kinds the owner adds at runtime (`POST /git/providers`); `builtin` and `none` always exist. */
 export const ADDED_GIT_PROVIDER_KINDS = ['gitea', 'github', 'gitlab'] as const;
@@ -571,6 +581,11 @@ export const GitProviderEntry = named(
     token_secret: z.string().nullable(),
     is_default: z.boolean(),
     env: z.boolean(),
+    /**
+     * The id of the integration that is this host itself (Forgejo, Bitbucket, VM-3178): it is changed and removed
+     * through `/integrations/:ref`. Absent for a provider record.
+     */
+    integration: z.string().optional(),
     /** Projects hosted with it. */
     projects: z.int().min(0),
     capabilities: GitProviderInfo.shape.capabilities,
