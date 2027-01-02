@@ -1,8 +1,8 @@
-// Chats with the global controller (VM-2120): up to 5 at once, each its own chain of controller sessions; events nobody
-// addressed go to the main chat, a chat's own deliveries go back to it, a 6th chat is refused, an idle chat resumes its
+// Chats with the global controller (VM-2120): up to `sessions.global_controller_chats` at once, each its own chain of controller sessions; events nobody
+// addressed go to the main chat, a chat's own deliveries go back to it, one more is refused, an idle chat resumes its
 // own session, held messages wait per chat.
 import { randomBytes } from 'node:crypto';
-import { CONTROLLER_CHAT_LIMIT, type Node, type Project, type Run } from '@vibem/shared';
+import { GLOBAL_CONTROLLER_CHATS, type Node, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
@@ -15,7 +15,7 @@ import { ChatFollowUps } from './chat-follow-ups.js';
 import { ChatRequests } from './chat-requests.js';
 import { TaskService } from '../tasks/service.js';
 import { sameControllerChat } from './dispatch.js';
-import { GlobalController } from './global-controller.js';
+import { GlobalController, globalControllerHarness } from './global-controller.js';
 import { controllerChatTag } from './summary.js';
 import { RunService, type RunDispatcher } from './service.js';
 
@@ -104,27 +104,113 @@ describe('global controller chats (VM-2120)', () => {
     expect(gc.current('main')?.id).toBe(main.id);
 
     const list = gc.chats();
-    expect(list.limit).toBe(CONTROLLER_CHAT_LIMIT);
+    expect(list.limit).toBe(10);
     expect(list.items.map((c) => [c.id, c.main, c.run_id, c.status])).toEqual([
       ['main', true, main.id, 'running'],
       [chat.id, false, second.id, 'running'],
     ]);
   });
 
-  it('a 6th chat is refused with a clear message', async () => {
-    for (let i = 0; i < CONTROLLER_CHAT_LIMIT - 1; i++) await gc.openChat({ title: `topic ${i}` }, 'owner');
+  it('10 chats by default; the 11th is refused with the count, the limit and where to change it', async () => {
+    for (let i = 0; i < 9; i++) await gc.openChat({ title: `topic ${i}` }, 'owner');
     await expect(gc.openChat({ title: 'one more' }, 'owner')).rejects.toMatchObject({
       statusCode: 409,
-      message: expect.stringMatching(/already has 5 open chats.*Close one of them/),
-      details: { reason: 'chat_limit', limit: 5, open: 5 },
+      message: expect.stringMatching(
+        /has 10 open chats.*limit is 10\. Close one.*Settings › General › Controller chats at once.*sessions\.global_controller_chats <1-30>/,
+      ),
+      details: { reason: 'chat_limit', limit: 10, open: 10, setting: 'sessions.global_controller_chats' },
     });
-    expect(gc.chats().items).toHaveLength(5);
+    expect(gc.chats().items).toHaveLength(10);
     // Nothing started for the empty chats: their first message starts them.
     expect(sent).toEqual([]);
 
     // Closing one makes room again.
     await gc.closeChat(gc.chats().items[1]!.id, 'owner');
     await expect(gc.openChat({ title: 'one more' }, 'owner')).resolves.toMatchObject({ title: 'one more' });
+  });
+
+  it('the setting applies at once; lowering it closes no chat, new ones wait for the count (VM-3181)', async () => {
+    const limit = (n: number) => mdb.repos.config.put({ sessions: { global_controller_chats: n } } as never);
+    limit(30);
+    for (let i = 0; i < 29; i++) await gc.openChat({ title: `topic ${i}` }, 'owner');
+    await expect(gc.openChat({}, 'owner')).rejects.toMatchObject({ details: { limit: 30, open: 30 } });
+    limit(3);
+    expect(gc.chats()).toMatchObject({ limit: 3, items: { length: 30 } });
+    const open = gc.chats().items.slice(1);
+    await expect(gc.say('still here', 'owner', [], { chat: open[28]!.id })).resolves.toMatchObject({
+      chat_id: open[28]!.id,
+    });
+    for (const c of open.slice(0, 27)) await gc.closeChat(c.id, 'owner');
+    await expect(gc.openChat({}, 'owner')).rejects.toMatchObject({ details: { limit: 3, open: 3 } });
+    await gc.closeChat(open[27]!.id, 'owner');
+    await expect(gc.openChat({ title: 'fits' }, 'owner')).resolves.toMatchObject({ title: 'fits' });
+  });
+
+  it('the prompt names the configured number', () => {
+    expect(globalControllerHarness(30)).toContain('in up to 30 chats at once.');
+    expect(globalControllerHarness(1)).toContain('in up to 1 chat at once.');
+  });
+
+  describe('a node without room for another session (VM-3181)', () => {
+    /** The node's memory; `free` below the placement's needs refuses another session. */
+    const ram = (free_mb: number) =>
+      mdb.repos.nodes.recordHeartbeat(mdb.repos.nodes.list()[0]!.id, {
+        at: new Date(nowMs).toISOString(),
+        runtimes: ['docker'],
+        ram: { total_mb: 8000, free_mb },
+      } as never);
+
+    it('a sleeping chat stays asleep with the reason, and wakes with its message once there is room', async () => {
+      ram(7000);
+      running(await gc.say('hello', 'owner'));
+      const chat = await gc.openChat({ text: 'side topic' }, 'owner');
+      const side = idle(stored({ id: chat.run_id! } as Run));
+      sent = [];
+      ram(1100);
+      const out = await gc.say('back to it', 'owner', [], { chat: chat.id });
+      expect(out).toMatchObject({ id: side.id, status: 'idle' });
+      expect(sent).toEqual([]);
+      const item = gc.chats().items[1]!;
+      expect(item.status).toBe('idle');
+      expect(item.waiting).toMatch(/node pi has no room for another chat session: .*memory/);
+      expect(svc.controllerPending(internal, chat.id).items.map((m) => m.text)).toEqual(['back to it']);
+      // A retry without room keeps it once.
+      await svc.deliverPending();
+      expect(svc.controllerPending(internal, chat.id).items).toHaveLength(1);
+
+      ram(7000);
+      await svc.deliverPending();
+      expect(sent).toMatchObject([{ kind: 'resume', run: side.id, text: expect.stringContaining('back to it') }]);
+      expect(gc.chats().items[1]!.waiting).toBeNull();
+    });
+
+    it('the only chat awake always wakes', async () => {
+      ram(7000);
+      const main = idle(await gc.say('hello', 'owner'));
+      ram(1100);
+      await gc.say('are you there?', 'owner');
+      expect(sent.at(-1)).toMatchObject({ kind: 'resume', run: main.id });
+    });
+
+    it('a new chat opens and its first message waits; one with files is refused and keeps them', async () => {
+      ram(7000);
+      running(await gc.say('hello', 'owner'));
+      for (const free of [1100, 300]) {
+        ram(free);
+        const chat = await gc.openChat({ text: `topic at ${free}` }, 'owner');
+        expect(chat).toMatchObject({
+          run_id: null,
+          status: null,
+          waiting: expect.stringMatching(/pi: .*(memory|RAM)/),
+        });
+      }
+      const side = gc.chats().items[1]!;
+      const file = { name: 'a.txt', mime: 'text/plain', data: 'YQ==' } as never;
+      await expect(gc.say('see this', 'owner', [file], { chat: side.id })).rejects.toMatchObject({
+        details: { reason: 'no_placement' },
+      });
+      expect(svc.controllerPending(internal, side.id).items).toHaveLength(1);
+    });
   });
 
   it('events without an addressee go to the main chat; a chat’s deliveries go back to that chat', async () => {
@@ -225,7 +311,7 @@ describe('global controller chats (VM-2120)', () => {
 
     it('leaves no chat behind: every try gets the real reason, and it opens once the node is back', async () => {
       nodeIs('offline');
-      for (let i = 0; i < CONTROLLER_CHAT_LIMIT; i++) expect(await tryOpen()).toBe('no_placement');
+      for (let i = 0; i < GLOBAL_CONTROLLER_CHATS.default; i++) expect(await tryOpen()).toBe('no_placement');
       expect(gc.chats().items.map((c) => c.id)).toEqual(['main']);
       nodeIs('ready');
       expect(await tryOpen()).toBe('opened');

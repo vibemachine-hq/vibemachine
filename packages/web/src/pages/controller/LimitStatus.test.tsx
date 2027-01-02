@@ -48,6 +48,12 @@ describe('LimitStatus (VM-645)', () => {
     expect(html).toContain('they go to the controller as soon as its session runs.');
     expect(html).toContain('title="the controller session is queued; send the message once it runs"');
     expect(html).not.toContain('usage limit');
+    // A starting session needs no reason in the line; a full node does (VM-3181: no hover on a phone).
+    expect(html).not.toContain('Reason:');
+    const full = { ...held, reason: 'node pi has no room for another chat session' };
+    expect(renderToString(<LimitStatus list={{ limited_until: null, items: [full] }} />)).toContain(
+      'Reason: node pi has no room for another chat session',
+    );
     // One message held on a limit keeps the limit text.
     expect(limitStatusText({ limited_until: null, items: [held, msg('3')] })).toBe(
       'At its usage limit · 2 messages queued',

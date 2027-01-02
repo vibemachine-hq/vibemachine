@@ -56,7 +56,7 @@ import { buildEnv, describeBuild } from './build-fields.js';
 import { closedProject, inWindows } from './rules.js';
 import { summary, type PipelineCaller, type PipelineService } from './service.js';
 import { ReplacedVersions } from './replaced.js';
-import type { PipelineStepResult, PipelineTargets } from './targets.js';
+import type { PipelineHold, PipelineStepResult, PipelineTargets } from './targets.js';
 
 export const PIPELINE_RUN_JOB = 'pipeline_run';
 /** Dedup key prefix of a run's approval card: `pipeline-run:<run id>`. */
@@ -125,7 +125,8 @@ export interface PipelineRunServiceDeps {
 
 /** The inbox side of approvals: the card with the planned steps, closed when the run no longer waits. */
 export interface PipelineApprovals {
-  open(run: PipelineRun, plan: string): void;
+  /** `hold`: the card of a step that waits in the middle of the run (VM-3119) instead of the one before its start. */
+  open(run: PipelineRun, plan: string, hold?: PipelineHold): void;
   close(run: PipelineRun, note: string): void;
   /** The id of the open card of a run, null without one. */
   cardId?(runId: string): string | null;
@@ -308,7 +309,12 @@ interface Execution {
   external: Map<string, string>;
   /** A step said there is nothing more to do (VM-1563, `PipelineStepResult.end_run`): the reason. */
   endRun?: string;
+  /** A step waits for the owner (VM-3119, `PipelineStepResult.hold`). */
+  hold?: PipelineHold;
 }
+
+/** Ends the log of a step that waits for the owner; the log goes on below it once the step runs again. */
+const HELD_NOTE = "waiting for the owner's approval";
 
 /** Every secret ref a definition names: its secrets, ssh/docker credentials and header values (VM-1218). */
 export function secretRefsOf(def: Pick<PipelineDefinition, 'secrets' | 'steps' | 'rollback_steps'>): string[] {
@@ -625,7 +631,13 @@ export class PipelineRunService {
       return ended;
     }
     const rules = this.rulesOf(run.pipeline_id);
-    const inside = inWindows(this.now(), rules?.windows, this.tz());
+    // A run held by one of its steps (VM-3119) has begun: it goes on at once, like one a restart interrupted.
+    const held = run.started_at ? run.steps.find((s) => s.phase === 'main' && s.status === 'pending') : undefined;
+    if (held) {
+      const step = this.definition(run.pipeline_id, run.pipeline_version).steps.find((s) => s.name === held.name);
+      if (step) this.deps.targets[pipelineTargetKind(step.target)]?.approved?.(run.id, held.name);
+    }
+    const inside = held !== undefined || inWindows(this.now(), rules?.windows, this.tz());
     const next = this.runs.update(run.id, { status: inside ? 'queued' : 'waiting_window' }, ['waiting_approval']);
     if (next && rules?.concurrency === 'replace') this.replaceWaiting(next, by);
     this.dispatch(run.pipeline_id);
@@ -745,10 +757,10 @@ export class PipelineRunService {
 
   /**
    * Cancels a run that did not start and whose project is closed (VM-2423). Not a run that a restart interrupted: it
-   * goes on to its end like a running one. True when it ended.
+   * goes on to its end like a running one; one that waits for the owner in a step (VM-3119) ends. True when it ended.
    */
   private endIfClosed(run: PipelineRun): boolean {
-    if (run.started_at) return false;
+    if (run.started_at && run.status !== 'waiting_approval') return false;
     const closed = closedProject(this.deps.repos, run.project_id);
     if (!closed) return false;
     this.cancelRun(run, 'system', closed, false);
@@ -1077,6 +1089,8 @@ export class PipelineRunService {
       }
       status = 'failed';
       error = 'interrupted by master shutdown: rerun it from the step';
+    } else if (ex?.hold && status === 'waiting_approval') {
+      return this.holdRun(ex, ex.hold, ctx);
     }
     const steps = (ex?.steps ?? run.steps).map((s) =>
       s.status === 'pending' || s.status === 'running'
@@ -1102,6 +1116,30 @@ export class PipelineRunService {
       });
     }
     return { run_id: runId, status };
+  }
+
+  /** A step waits for the owner (VM-3119): the run gives its job back and opens the step's card. */
+  private async holdRun(ex: Execution, hold: PipelineHold, ctx: JobContext): Promise<JsonObject> {
+    const step = ex.steps.find((s) => s.phase === 'main' && s.status === 'pending')!;
+    const waits = this.runs.update(ex.run.id, { status: 'waiting_approval', job_id: null, steps: ex.steps }, [
+      'running',
+    ]);
+    if (waits) {
+      this.deps.approvals?.open(waits, '', {
+        ...hold,
+        title: ex.redactor.redact(hold.title),
+        context: ex.redactor.redact(hold.context),
+      });
+      this.publish(
+        'pipeline.waiting',
+        waits,
+        `pipeline ${waits.pipeline_name} waits for approval at step ${step.name}`,
+      );
+      ctx.log(`step ${step.name}: ${HELD_NOTE}`);
+    }
+    await this.cleanup(ex.run);
+    this.dispatch(ex.run.pipeline_id);
+    return { run_id: ex.run.id, status: waits?.status ?? 'removed' };
   }
 
   private async cleanup(run: PipelineRun): Promise<void> {
@@ -1200,7 +1238,11 @@ export class PipelineRunService {
 
   private async runSteps(ex: Execution, job: JobContext): Promise<{ status: PipelineRunStatus; error: string | null }> {
     const main = ex.def.steps;
-    let failed: string | null = null;
+    // A step that failed with `continue` before another one waited for the owner (VM-3119) still fails the run.
+    const earlier = ex.steps.find((s) => s.phase === 'main' && s.status === 'failed');
+    let failed: string | null = earlier
+      ? `step ${earlier.name} failed${earlier.error ? `: ${earlier.error}` : ''}`
+      : null;
     for (let i = 0; i < main.length; i++) {
       const rec = ex.steps.find((s) => s.phase === 'main' && s.name === main[i]!.name)!;
       if (rec.status !== 'pending') continue;
@@ -1208,6 +1250,7 @@ export class PipelineRunService {
       job.progress((i / main.length) * 100, `step ${rec.name}`);
       const ok = await this.runStep(ex, main[i]!, rec, {});
       if (ex.signal.aborted) return { status: 'cancelled', error: null };
+      if (ex.hold) return { status: 'waiting_approval', error: null };
       if (ok && ex.endRun) {
         // Nothing more to do (VM-1563): the later steps are skipped with the reason, the run succeeds.
         const why = `skipped: ${ex.redactor.redact(ex.endRun)}`;
@@ -1249,6 +1292,9 @@ export class PipelineRunService {
     const target = this.deps.targets[kind];
     const log = new StepLog(ex.redactor, (text) => this.runs.setLog(ex.run.id, rec.name, text), this.now);
     const save = () => this.runs.update(ex.run.id, { steps: ex.steps });
+    // What the step logged before the owner approved it stays above (VM-3119).
+    const before = this.runs.logs(ex.run.id)[rec.name];
+    if (before?.trimEnd().endsWith(HELD_NOTE)) log.write(before);
     const outputs = { ...ex.outputs };
     const env: Record<string, string> = { ...ex.env };
     for (const [name, values] of Object.entries(outputs)) {
@@ -1324,6 +1370,9 @@ export class PipelineRunService {
             error = `the ${kind} target did not stop within ${Math.round(this.graceMs / 1000)} s`;
           } else if (res.skipped) {
             skipped = res.skipped;
+          } else if (res.hold) {
+            if (rec.phase === 'main') ex.hold = res.hold;
+            else error = 'a rollback step cannot wait for an approval';
           } else {
             if (res.end_run && res.exit_code === 0) {
               ex.endRun = res.end_run;
@@ -1360,6 +1409,12 @@ export class PipelineRunService {
         }
       }
       log.end();
+      if (ex.hold && !error) {
+        log.note(`${rec.name}: ${HELD_NOTE}`);
+        log.flush();
+        ex.steps = this.resetFrom(ex.steps, rec.name);
+        return true;
+      }
       if (skipped && !error) {
         // The target decided not to run it (an agent step without enough token headroom, VM-1191): the run goes on.
         rec.error = `skipped: ${ex.redactor.redact(skipped)}`;

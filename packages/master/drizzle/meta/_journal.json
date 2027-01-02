@@ -1317,6 +1317,13 @@
       "when": 1798759209798,
       "tag": "0187_controller_events",
       "breakpoints": true
+    },
+    {
+      "idx": 188,
+      "version": "6",
+      "when": 1798911172679,
+      "tag": "0188_pipeline_publishes",
+      "breakpoints": true
     }
   ]
 }

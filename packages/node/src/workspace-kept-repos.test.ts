@@ -4,7 +4,16 @@
  * for it, and one whose folder changed in the project stays where the session cloned it.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -164,6 +173,37 @@ for (const [who, start] of [
       mkdirSync(ws('api'));
       await wm.prepare(input);
       expect(pushUrl(ws())).toBe('http://master.example.com/git-proxy/ws.git');
+    });
+
+    // VM-2853: the node writes only the plain config file of the session's own repo.
+    it.each([
+      ['its config', ['api', '.git', 'config'], []],
+      ['its folder', ['api'], ['.git', 'config']],
+    ] as const)(
+      'resumes with a note when %s is a link, and leaves what it points to alone',
+      async (_what, at, rest) => {
+        const input = await start([repo('ws', 'workspace'), repo('api', 'code')]);
+        const other = join(tmp, 'other');
+        renameSync(ws(...at), other);
+        symlinkSync(other, ws(...at));
+        const file = join(other, ...rest);
+        git(tmp, 'config', '--file', file, 'remote.origin.pushurl', 'https://example.com/kept.git');
+        const before = readFileSync(file, 'utf8');
+        const kept = await wm.prepare(input);
+        expect(kept.warnings).toEqual([expect.stringMatching(/^api: its \.git\/config is not a plain file/)]);
+        expect(readFileSync(file, 'utf8')).toBe(before);
+        expect(pushUrl(ws())).toBe('http://master.example.com/git-proxy/ws.git');
+      },
+    );
+
+    it('writes the repo it was given, not one its git folder names as its common one', async () => {
+      const input = await start([repo('ws', 'workspace'), repo('api', 'code')]);
+      const other = join(tmp, 'other');
+      git(tmp, 'init', '-q', other);
+      const before = readFileSync(join(other, '.git', 'config'), 'utf8');
+      writeFileSync(ws('api', '.git', 'commondir'), `${join(other, '.git')}\n`);
+      await wm.prepare(input);
+      expect(readFileSync(join(other, '.git', 'config'), 'utf8')).toBe(before);
     });
   });
 }

@@ -387,6 +387,7 @@ import {
   RepoPushToken,
   RepoPushTokenDelete,
 } from '../schemas/repo.js';
+import { RepoSettingsChange, RepoSettingsResult, RepoSettingsView } from '../schemas/repo-settings.js';
 import { CycleStats, ModelScorecard, ProjectCycles } from '../schemas/cycle.js';
 import { FlakyTest, FlakyTestPatch, FlakyTestReport, FlakyTestReportResult } from '../schemas/flaky.js';
 import {
@@ -1141,6 +1142,30 @@ const coreRoutes = defineRoutes({
     query: z.object({ delete_secret: QueryFlag.optional() }),
     ifMatch: true,
     response: OkResponse.extend(UnusedSecrets.shape),
+  },
+  getRepoSettings: {
+    method: 'GET',
+    path: '/projects/:id/repos/:repo/settings',
+    summary: "The repo's settings at its git host: description, topics, visibility, features, merge methods",
+    tags: ['repos'],
+    scopes: [O, C],
+    params: RepoParams,
+    response: RepoSettingsView,
+  },
+  changeRepoSettings: {
+    method: 'PATCH',
+    path: '/projects/:id/repos/:repo/settings',
+    summary: "Change the repo's settings at its git host (dry_run only compares); each setting reports its outcome",
+    tags: ['repos'],
+    scopes: [O, C],
+    params: RepoParams,
+    // Publishing is the owner's decision, as for a new public repo (VM-3117).
+    destructive: ({ body }) => {
+      const b = body as { dry_run?: boolean; settings?: { visibility?: string } } | undefined;
+      return b?.settings?.visibility === 'public' && b.dry_run !== true;
+    },
+    body: RepoSettingsChange,
+    response: RepoSettingsResult,
   },
   testRepoAccess: {
     method: 'POST',
@@ -3313,7 +3338,7 @@ const restRoutes = defineRoutes({
     method: 'POST',
     path: '/controller/chats',
     summary:
-      'A new chat with the global controller, started with `text` when given; at most 5 open chats (the ' +
+      'A new chat with the global controller, started with `text` when given; at most `sessions.global_controller_chats` (10) open chats (the ' +
       'main one included): another → 409 `chat_limit`',
     tags: ['runs'],
     scopes: [O],

@@ -5,14 +5,16 @@
  * scope `controller:global` (every project, nodes, accounts, global config) and the vibem MCP tool set
  * `vibem_mcp.tools.global_controller` (decision 61; since task VM-854 the small structured-write set: the CLI is primary).
  *
- * Chats (VM-2120): the owner may hold up to {@link CONTROLLER_CHAT_LIMIT} chats with it at once. Each chat is its own
+ * Chats (VM-2120): the owner may hold up to `sessions.global_controller_chats` chats with it at once. Each chat is its own
  * chain of controller sessions (`runs.chat_id`; the main chat's runs have none) with its own provider session, run
  * branch and transcript; memory, inbox and the workspace repo are shared. Events nobody addressed go to the main chat;
  * a session's chat requests and follow-ups answer into that session's chat.
  */
 import {
-  CONTROLLER_CHAT_LIMIT,
+  GLOBAL_CONTROLLER_CHATS,
   MAIN_CONTROLLER_CHAT,
+  resolveConfig,
+  type ConfigOverrides,
   type ControllerChat,
   type ControllerChatList,
   type JsonObject,
@@ -35,7 +37,7 @@ export const GLOBAL_CONTROLLER_PROJECT = { name: 'Global controller' } as const;
  * Harness of the global controller (its internal project's `controller` prompt wins when the owner sets one).
  * Project creation follows the proposal → owner OK → setup flow (SPEC §10, ROADMAP M5).
  */
-export const GLOBAL_CONTROLLER_HARNESS = `# Global controller
+export const globalControllerHarness = (maxChats: number): string => `# Global controller
 
 You run VibeMachine for the owner across all projects, nodes and accounts. The \`vibem\` CLI is your primary
 interface and reads and changes everything: projects (\`vibem project ls|show|new|set\`), tasks and milestones of any
@@ -149,7 +151,7 @@ second; one root change per approval, saying what and why. Every command is audi
   values or the value of a join or provision token.
 
 ## Chats
-The owner may talk to you in up to 5 chats at once. Each chat is its own session with its own context; memory,
+The owner may talk to you in up to ${maxChats} chat${maxChats === 1 ? '' : 's'} at once. Each chat is its own session with its own context; memory,
 the inbox and your workspace repo are shared with the others, so read memory and the inbox instead of assuming another
 chat's state. New inbox cards, health items and notices arrive in the main chat only; your chat requests and
 follow-ups answer into the chat that made them.
@@ -205,10 +207,19 @@ follow-ups answer into the chat that made them.
   ask for a secret value in the chat.
 `;
 
+/** {@link globalControllerHarness} with the default number of chats. */
+export const GLOBAL_CONTROLLER_HARNESS = globalControllerHarness(GLOBAL_CONTROLLER_CHATS.default);
+
+/** Most open chats with the global controller (`sessions.global_controller_chats`, VM-3181), as set now. */
+export function globalControllerChatLimit(config: Pick<Repositories['config'], 'get'> | undefined): number {
+  return resolveConfig({ global: (config?.get()?.data ?? {}) as ConfigOverrides }).config.sessions
+    .global_controller_chats;
+}
+
 export interface GlobalControllerOptions {
   /** `controllerChats` (VM-2120): without it the global controller has only its main chat. */
   repos: Pick<Repositories, 'projects' | 'repos'> &
-    Partial<Pick<Repositories, 'controllerChats' | 'controllerPending' | 'events'>>;
+    Partial<Pick<Repositories, 'config' | 'controllerChats' | 'controllerPending' | 'events'>>;
   projects: Pick<ProjectService, 'create'> & Partial<Pick<ProjectService, 'rehomeInternal'>>;
   runs: Pick<RunService, 'controllerOf' | 'controllerSay' | 'controllerRefresh' | 'controllerCompact'> &
     Partial<Pick<RunService, 'lastController' | 'stop' | 'inputs'>>;
@@ -317,11 +328,12 @@ export class GlobalController {
         last_run_id: last?.id ?? null,
         working,
         last_activity_at: last ? this.lastActivity(last) : null,
+        waiting: (project && this.opts.repos.controllerPending?.list(project.id, id)[0]?.reason) || null,
       };
     };
     const main = project ? store?.main(project.id) : undefined;
     return {
-      limit: CONTROLLER_CHAT_LIMIT,
+      limit: this.chatLimit(),
       items: [
         view(null, {
           id: MAIN_CONTROLLER_CHAT,
@@ -335,6 +347,11 @@ export class GlobalController {
         ),
       ],
     };
+  }
+
+  /** Read on every use: a changed setting applies at once. */
+  private chatLimit(): number {
+    return globalControllerChatLimit(this.opts.repos.config);
   }
 
   /** A session's latest activity event (a message, a turn's report, a request), else its start (VM-2117). */
@@ -369,8 +386,8 @@ export class GlobalController {
 
   /**
    * `POST /controller/chats` (VM-2120): a new chat — its own provider session, started with `text` when given. At most
-   * {@link CONTROLLER_CHAT_LIMIT} open chats, the main one included: another is refused (409 `chat_limit`).
-   * A first message held for the usage limit waits in the chat; one refused for any other reason leaves no chat
+   * `sessions.global_controller_chats` open chats, the main one included: another is refused (409 `chat_limit`).
+   * A first message held for the usage limit or for room on the nodes (VM-3181) waits in the chat; one refused for any other reason leaves no chat
    * behind (VM-2397).
    */
   async openChat(
@@ -381,11 +398,14 @@ export class GlobalController {
     if (!store) throw new HttpError(503, 'unavailable', 'this master has no chat store for the global controller');
     const project = await this.ensure();
     const open = store.listOpen(project.id);
-    if (open.length + 1 >= CONTROLLER_CHAT_LIMIT) {
+    const limit = this.chatLimit();
+    const count = open.length + 1;
+    if (count >= limit) {
       throw HttpError.conflict(
-        `The global controller already has ${CONTROLLER_CHAT_LIMIT} open chats (the limit, the main chat included). ` +
-          'Close one of them before you start another.',
-        { reason: 'chat_limit', limit: CONTROLLER_CHAT_LIMIT, open: open.length + 1 },
+        `The global controller has ${count} open chat${count === 1 ? '' : 's'} (the main chat included), the limit is ` +
+          `${limit}. Close one before you start another, or raise the limit: Settings › General › Controller chats ` +
+          `at once (\`vibem config set sessions.global_controller_chats <${GLOBAL_CONTROLLER_CHATS.min}-${GLOBAL_CONTROLLER_CHATS.max}>\`).`,
+        { reason: 'chat_limit', limit, open: count, setting: 'sessions.global_controller_chats' },
       );
     }
     const title = body.title?.trim() || chatTitle(body.text) || `Chat ${open.length + 2}`;

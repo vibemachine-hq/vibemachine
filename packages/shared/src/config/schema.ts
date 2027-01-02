@@ -132,6 +132,9 @@ const AutoSleepMinutes = z
   .min(0)
   .max(7 * 24 * 60)
   .refine((n) => n === 0 || n >= 5, 'expected 0 (never) or at least 5 minutes');
+/** Chats with the global controller open at once, the main one included (`sessions.global_controller_chats`, VM-3181). */
+export const GLOBAL_CONTROLLER_CHATS = { default: 10, min: 1, max: 30 } as const;
+const CHATS_RANGE = `expected a whole number from ${GLOBAL_CONTROLLER_CHATS.min} to ${GLOBAL_CONTROLLER_CHATS.max}`;
 const ToolEntry = z.string().regex(TOOL_ENTRY, 'expected a catalog tool name or nix:<nixpkgs attribute>');
 /** A nixpkgs git commit. */
 export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
@@ -1218,6 +1221,15 @@ function build() {
        * the next message resumes it); 0 = never. Not below 5, the provider's shortest prompt-cache time.
        */
       auto_sleep_minutes: obj({ controller: AutoSleepMinutes, chat: AutoSleepMinutes }),
+      /**
+       * Most chats with the global controller open at once, the main one included (VM-3181); global layer only. Lowering
+       * it closes none. It counts chats, not running sessions: the nodes' room decides how many of those run.
+       */
+      global_controller_chats: z
+        .number(CHATS_RANGE)
+        .int(CHATS_RANGE)
+        .min(GLOBAL_CONTROLLER_CHATS.min, CHATS_RANGE)
+        .max(GLOBAL_CONTROLLER_CHATS.max, CHATS_RANGE),
     }),
     /**
      * Activity log retention (VM-1505): the daily `gc` job deletes `events` older than `retention_days`, in batches;
@@ -1871,7 +1883,10 @@ export const DEFAULT_CONFIG: Config = {
   },
   config_sync: { enabled: false, milestones: false },
   workshop: { sleep_after_days: 14, archive_after_days: null },
-  sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } },
+  sessions: {
+    auto_sleep_minutes: { controller: 30, chat: 30 },
+    global_controller_chats: GLOBAL_CONTROLLER_CHATS.default,
+  },
   activity: { retention_days: 180 },
   memory: { fact_review_days: 30, controller_summaries: 10, retired_delete_days: 90 },
   trash: { retention_days: 7 },

@@ -122,6 +122,8 @@ describe('controller settings coverage (task 147)', () => {
         'addNodeMount',
         'applyFix',
         'archiveProject',
+        // Only visibility public (VM-3118).
+        'changeRepoSettings',
         'cleanupRegistry',
         'createMcp',
         'createRepo',

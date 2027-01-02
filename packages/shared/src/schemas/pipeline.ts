@@ -185,7 +185,8 @@ export const PipelineAgentTarget = z.strictObject({
  * `run_id` and `url` (empty when the host does not name the run yet). VM-1846: `wait_ci` waits until a CI workflow run
  * completes — `run_id` (what a `run_ci` step output), else the newest run of `workflow` on `ref` (of the commit `sha` when
  * given; none yet = it keeps waiting) — and fails with the run's URL unless it concluded `success`; outputs `run_id`,
- * `conclusion`, `url`, `sha` and `tags` (the tags at that commit, e.g. the nightly pre-release tag images.yml wrote).
+ * `conclusion`, `url`, `sha`, `tags` (the tags at that commit, e.g. the nightly pre-release tag images.yml wrote) and
+ * `release` (the address of the release of such a tag, VM-3119).
  * Project pipelines only; no `run`.
  */
 export const PIPELINE_GIT_ACTIONS = [
@@ -368,6 +369,58 @@ export const PipelineGitTarget = z
     }
   });
 
+/** A line that credits a co-author: publish commits have exactly one author. */
+export const CO_AUTHOR_LINE = /^\s*co-authored-by\s*:/im;
+/** The largest file a publish step lets through when it names no limit. */
+export const PUBLISH_MAX_FILE_MB = 10;
+
+/**
+ * `publish` (VM-3119): a clean export of the checkout becomes one commit on top of another repo's branch. The step's
+ * `run` writes the export into `$VIBEM_EXPORT_DIR` (with `dir` that folder of the checkout, which may also be published
+ * as it is, without `run`), `check` must succeed in it. The master scans the new commit, the owner approves the diff
+ * against the destination, and only then is it pushed, never forced. A destination branch with commits VibeMachine did
+ * not make stops the step and asks. Project pipelines only.
+ */
+export const PipelinePublishTarget = z.strictObject({
+  /** The destination: a repo of the project (name); it may live on any git host. */
+  to: z.string().min(1).max(100),
+  /** The destination's branch; absent = its merge branch. */
+  branch: GitRefName.optional(),
+  /** Author and committer of the publish commits. */
+  author: z.strictObject({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .regex(/^[^<>\p{Cc}]+$/u, 'expected a name without < > or line breaks'),
+    email: z.email().max(200),
+  }),
+  /** The folder of the checkout that is published; absent = a fresh directory `run` fills. */
+  dir: RepoPath.optional(),
+  /** The project's own check (`sh -c` in the exported folder); a failure stops the step. */
+  check: z.string().trim().min(1).max(8000).optional(),
+  /** The commit message; default `Publish <tag>` or `Publish <date>`. */
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .refine((v) => !CO_AUTHOR_LINE.test(v), { message: 'publish commits carry no co-author lines' })
+    .optional(),
+  /** A new tag on the publish commit (`{{trigger.ref}}` of a tag trigger works). */
+  tag: GitRefName.optional(),
+  /** Larger files stop the step (default 10). */
+  max_file_mb: z.int().min(1).max(100).optional(),
+  /** Findings of the scan that are fine: fingerprints as the step log lists them, or a private address. */
+  allow: z.array(z.string().trim().min(1).max(500)).max(200).optional(),
+  /** Where the export runs and what it checks out, as in a `node` step. */
+  node: NodeRef.optional(),
+  repos: PipelineNodeTarget.shape.repos,
+  ref: PipelineNodeTarget.shape.ref,
+  memory_mb: PipelineNodeTarget.shape.memory_mb,
+});
+
 export const PIPELINE_TARGET_KINDS = [
   'node',
   'ssh',
@@ -377,10 +430,11 @@ export const PIPELINE_TARGET_KINDS = [
   'http',
   'agent',
   'git',
+  'publish',
 ] as const;
 export type PipelineTargetKind = (typeof PIPELINE_TARGET_KINDS)[number];
 /** Targets whose steps take a shell command (`run`). */
-export const PIPELINE_COMMAND_TARGETS: readonly PipelineTargetKind[] = ['node', 'ssh', 'docker'];
+export const PIPELINE_COMMAND_TARGETS: readonly PipelineTargetKind[] = ['node', 'ssh', 'docker', 'publish'];
 
 /** Where a step runs: exactly one target kind, e.g. `{ssh: {host, user, key_secret}}`. */
 export const PipelineTarget = named(
@@ -395,6 +449,7 @@ export const PipelineTarget = named(
       http: PipelineHttpTarget.optional(),
       agent: PipelineAgentTarget.optional(),
       git: PipelineGitTarget.optional(),
+      publish: PipelinePublishTarget.optional(),
     })
     .refine((t) => Object.values(t).filter((v) => v !== undefined).length === 1, {
       message: `a target names exactly one of ${PIPELINE_TARGET_KINDS.join(', ')}`,

@@ -4,6 +4,7 @@
  * provider configured); `FakeGitProvider` (`@vibem/shared/testing`) for unit tests.
  */
 import type { TaskStatus } from '../schemas/task.js';
+import type { RepoSettingKey, RepoSettings, RepoSettingState } from '../schemas/repo-settings.js';
 import type { GitIdentity } from '../git-identity.js';
 import type { Extension } from './registry.js';
 
@@ -513,6 +514,14 @@ export interface BranchPushAccess {
   rule?: string;
 }
 
+/** A setting `changeRepoSettings` did not apply (VM-3118): `failed` = no clear answer, or not tried after one. */
+export interface RepoSettingFailure {
+  setting: RepoSettingKey;
+  outcome: 'refused' | 'failed';
+  /** The host's words. */
+  reason: string;
+}
+
 /** A repository ruleset (VM-1769: `vibem repo rulesets`, op `repo.rulesets`; GitHub rulesets). */
 export interface RepoRuleset {
   id: string;
@@ -603,6 +612,16 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * or transferred repo (VM-2312: its pull requests and issues keep their numbers). Absent = names lead nowhere else.
    */
   resolveRepo?(name: string): Promise<RemoteRepo | null>;
+  /**
+   * The repo's settings at the host (VM-3118), or null when it does not exist. A setting left out is unsupported
+   * there; one the host has but does not show is `unreadable`. Topics are sorted. Together with {@link changeRepoSettings}; absent = none.
+   */
+  repoSettings?(name: string): Promise<RepoSettingState[] | null>;
+  /**
+   * Changes the named settings and no other, each as far as the host allows: what it refuses is in the answer and does
+   * not stop the rest. Never throws for a refusal.
+   */
+  changeRepoSettings?(name: string, changes: RepoSettings): Promise<RepoSettingFailure[]>;
   /** Deletes a repo under the provider owner; false when it did not exist. */
   deleteRepo(name: string): Promise<boolean>;
   /** Commits new files in one commit (also into an empty repo, creating the branch). */

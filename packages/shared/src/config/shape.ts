@@ -585,7 +585,8 @@ export const CONFIG_SHAPE: ConfigShape = {
     "auto_sleep_minutes": {
       "controller": true,
       "chat": true
-    }
+    },
+    "global_controller_chats": true
   },
   "activity": {
     "retention_days": true

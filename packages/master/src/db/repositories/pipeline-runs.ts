@@ -1,6 +1,13 @@
 import type { PipelineRun, PipelineRunStatus } from '@vibem/shared';
 import { and, count, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
-import { pipelineFires, pipelineRunLogs, pipelineRunReplaced, pipelineRuns } from '../schema.js';
+import {
+  pipelineFires,
+  pipelinePublishes,
+  pipelineRunLogs,
+  pipelineRunReplaced,
+  pipelineRuns,
+  type PublishState,
+} from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
 export type PipelineRunInput = Omit<
@@ -8,6 +15,9 @@ export type PipelineRunInput = Omit<
   'id' | 'version' | 'created_at' | 'started_at' | 'ended_at' | 'job_id' | 'error' | 'commits' | 'builds'
 > &
   Partial<Pick<PipelineRun, 'commits' | 'builds' | 'error' | 'ended_at' | 'started_at'>>;
+
+/** What a `publish` step prepared, approved or pushed (VM-3119). */
+export type PipelinePublish = typeof pipelinePublishes.$inferSelect;
 
 export type PipelineRunUpdate = Partial<
   Pick<PipelineRun, 'status' | 'steps' | 'commits' | 'job_id' | 'error' | 'started_at' | 'ended_at'>
@@ -138,6 +148,49 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
         .values(rows.map((r) => ({ ...r, run_id: runId })))
         .onConflictDoNothing()
         .run();
+    },
+
+    /** What a `publish` step of a run prepared (VM-3119). */
+    publish(runId: string, step: string): PipelinePublish | undefined {
+      return db
+        .select()
+        .from(pipelinePublishes)
+        .where(and(eq(pipelinePublishes.run_id, runId), eq(pipelinePublishes.step, step)))
+        .get();
+    },
+
+    /** Keeps what a publish step prepared, in place of what it prepared before. */
+    savePublish(row: PipelinePublish): void {
+      const { run_id: _run, step: _step, ...set } = row;
+      db.insert(pipelinePublishes)
+        .values(row)
+        .onConflictDoUpdate({ target: [pipelinePublishes.run_id, pipelinePublishes.step], set })
+        .run();
+    },
+
+    setPublishState(runId: string, step: string, state: PublishState): void {
+      db.update(pipelinePublishes)
+        .set({ state })
+        .where(and(eq(pipelinePublishes.run_id, runId), eq(pipelinePublishes.step, step)))
+        .run();
+    },
+
+    /** The commits VibeMachine pushed (or was about to) to a branch of a repo, the newest first. */
+    publishedCommits(repoId: string, remote: string, branch: string): string[] {
+      return db
+        .select({ sha: pipelinePublishes.commit_sha })
+        .from(pipelinePublishes)
+        .where(
+          and(
+            eq(pipelinePublishes.repo_id, repoId),
+            eq(pipelinePublishes.remote, remote),
+            eq(pipelinePublishes.branch, branch),
+            inArray(pipelinePublishes.state, ['approved', 'pushed']),
+          ),
+        )
+        .orderBy(desc(pipelinePublishes.at))
+        .all()
+        .flatMap((r) => (r.sha ? [r.sha] : []));
     },
 
     /**

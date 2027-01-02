@@ -80,9 +80,10 @@ async function chatOf(ctx: Context, name: string): Promise<{ chat: string }> {
 /** The global controller is meant: `--global`, or `--chat` (one of its chats, VM-2117). */
 const globalOf = (ctx: Context) => ctx.flag('global') || Boolean(ctx.str('chat'));
 
-/** A chat's state in the list (VM-2117): working (a turn runs), active, sleeping, starting, or no session. */
-export function chatState(c: Pick<ControllerChat, 'status' | 'working'>): string {
+/** A chat's state in the list (VM-2117): working (a turn runs), active, waiting (messages held), sleeping, starting, or no session. */
+export function chatState(c: Pick<ControllerChat, 'status' | 'working' | 'waiting'>): string {
   if (c.working) return 'working';
+  if (c.waiting && c.status !== 'running') return 'waiting';
   switch (c.status) {
     case 'running':
       return 'active';
@@ -878,9 +879,19 @@ export const runCommands: Command[] = [
     write: 'unversioned',
     async run(ctx) {
       const body = await messageOf(ctx, ctx.arg('text'));
-      const r = globalOf(ctx)
-        ? await ctx.call('sayGlobalController', { body, query: (await chatQuery(ctx)) ?? {} })
+      const query = globalOf(ctx) ? ((await chatQuery(ctx)) ?? {}) : null;
+      const r = query
+        ? await ctx.call('sayGlobalController', { body, query })
         : await ctx.call('sayProjectController', { params: { id: ctx.project() }, body });
+      // Still asleep or ended: the message may wait on the master (a usage limit, no room on the node; VM-3181).
+      const asleep = query && !['running', 'starting', 'queued'].includes(r.status);
+      const held = asleep ? (await ctx.call('getGlobalControllerPending', { query }).catch(() => null))?.items : null;
+      if (held?.length) {
+        ctx.print(r, () => [
+          `the message waits and goes in by itself: ${held.at(-1)!.reason ?? 'no session can run now'}`,
+        ]);
+        return;
+      }
       ctx.print(r, () => [
         `${r.id} ${r.status === 'running' ? 'message delivered' : 'controller session starting'} (vibem run log ${r.id})`,
       ]);
@@ -1007,13 +1018,15 @@ export const runCommands: Command[] = [
       const r = await ctx.call('getControllerChats', {});
       ctx.print(r, () => [
         ...r.items.map(chatLine),
+        ...r.items.flatMap((c) => (c.waiting ? [`${c.id} waits: ${c.waiting}`] : [])),
         `${r.items.length} of ${r.limit} chats open — vibem controller say --chat <id> "…"`,
       ]);
     },
   },
   {
     path: ['controller', 'chat', 'new'],
-    summary: `a new chat with the global controller (at most 5 open, the main one included); the text starts it`,
+    summary:
+      'a new chat with the global controller; the text starts it (most open at once: config sessions.global_controller_chats, `vibem controller chat ls` shows it)',
     options: {
       title: { type: 'string', value: '<title>', description: 'its title (default: the first line of the text)' },
     },
@@ -1028,9 +1041,7 @@ export const runCommands: Command[] = [
       const held = !!text?.trim() && !c.run_id && !c.last_run_id;
       ctx.print(c, () => [
         `${c.id} chat "${c.title}" open — vibem controller say --chat ${c.id} "…"`,
-        ...(held
-          ? ['the controller is at its usage limit: the message waits in the chat and goes in after the reset']
-          : []),
+        ...(held ? [`the message waits in the chat and goes in by itself${c.waiting ? `: ${c.waiting}` : ''}`] : []),
       ]);
     },
   },

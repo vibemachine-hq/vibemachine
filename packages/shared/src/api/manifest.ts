@@ -66,6 +66,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getRepo: { operationId: 'getRepo', method: 'GET', path: '/projects/:id/repos/:repo', body: false },
   updateRepo: { operationId: 'updateRepo', method: 'PATCH', path: '/projects/:id/repos/:repo', body: true, ifMatch: true },
   deleteRepo: { operationId: 'deleteRepo', method: 'DELETE', path: '/projects/:id/repos/:repo', body: false, ifMatch: true },
+  getRepoSettings: { operationId: 'getRepoSettings', method: 'GET', path: '/projects/:id/repos/:repo/settings', body: false },
+  changeRepoSettings: { operationId: 'changeRepoSettings', method: 'PATCH', path: '/projects/:id/repos/:repo/settings', body: true },
   testRepoAccess: { operationId: 'testRepoAccess', method: 'POST', path: '/projects/:id/repos/:repo/test-access', body: true },
   listGitLinks: { operationId: 'listGitLinks', method: 'GET', path: '/projects/:id/git-links', body: false },
   syncGitLinks: { operationId: 'syncGitLinks', method: 'POST', path: '/projects/:id/git/sync', body: false },
