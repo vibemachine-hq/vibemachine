@@ -46,6 +46,7 @@ import { nextWindowStart } from './rules.js';
 import type { PipelineTargets } from './targets.js';
 import { dockerEndpoint, dockerHostOf } from './targets/docker.js';
 import { placeholderTexts } from './targets/git.js';
+import { publishTexts } from './targets/publish.js';
 
 /** Who calls: the actor for events, the project a token is confined to, and its kind. */
 export interface PipelineCaller {
@@ -571,7 +572,8 @@ export class PipelineService {
     const kind = pipelineTargetKind(s.target);
     const w = `${where}.target.${kind}`;
     const takesCommand = PIPELINE_COMMAND_TARGETS.includes(kind);
-    if (takesCommand && !s.run) out.push(`${where}: a ${kind} step needs run (the command)`);
+    // A publish step may export a folder as it is (its `dir`, checked by the target).
+    if (takesCommand && !s.run && kind !== 'publish') out.push(`${where}: a ${kind} step needs run (the command)`);
     if (!takesCommand && s.run) out.push(`${where}: a ${kind} step takes no run command`);
     for (const [k, v] of Object.entries(s.env ?? {})) c.literal(k, v, `${where}.env.${k}`);
     if (s.on_failure === 'rollback' && where.startsWith('rollback_steps')) {
@@ -645,6 +647,20 @@ export class PipelineService {
         out.push(`${w}.repo: the project has no repo ${g.repo} (it has ${projectRepos.join(', ') || 'none'})`);
       }
       for (const [field, text] of placeholderTexts(g)) {
+        out.push(...this.placeholderProblems(text, `${w}.${field}`, p, visible));
+      }
+    }
+    if (t.publish) {
+      const g = t.publish;
+      if (where.startsWith('rollback_steps')) out.push(`${where}: a publish step cannot be a rollback step`);
+      if (s.record_build?.file) out.push(`${where}.record_build: a publish step builds no file`);
+      if (g.node) c.checkNode(g.node, `${w}.node`);
+      for (const r of p.project_id ? new Set([g.to, ...(g.repos ?? [])]) : []) {
+        if (!projectRepos.includes(r)) {
+          out.push(`${w}: the project has no repo ${r} (it has ${projectRepos.join(', ') || 'none'})`);
+        }
+      }
+      for (const [field, text] of publishTexts(g)) {
         out.push(...this.placeholderProblems(text, `${w}.${field}`, p, visible));
       }
     }
@@ -870,17 +886,18 @@ export class PipelineService {
         detail: `health ${state}${r.health.error ? `: ${r.health.error}` : ''}`,
       });
     };
-    if (t.node && nodes) {
-      const wanted = t.node.node;
+    const onNode = t.node ?? (t.publish && { node: t.publish.node, docker_target: undefined });
+    if (onNode && nodes) {
+      const wanted = onNode.node;
       const fits = nodes.filter(
         (n) =>
           n.connected &&
           (!wanted || n.name === wanted) &&
-          (!t.node!.docker_target || n.deploy_targets.includes(t.node!.docker_target)),
+          (!onNode.docker_target || n.deploy_targets.includes(onNode.docker_target)),
       );
       const what = [
         wanted ? `node ${wanted}` : 'a ready node',
-        t.node.docker_target ? `with deploy target ${t.node.docker_target}` : '',
+        onNode.docker_target ? `with deploy target ${onNode.docker_target}` : '',
       ]
         .filter(Boolean)
         .join(' ');
@@ -1202,6 +1219,11 @@ export function summary(s: PipelineStep): string {
     return `kubernetes ${t.kubernetes.integration}/${t.kubernetes.namespace}: ${what}`;
   }
   if (t.http) return `${t.http.method ?? 'GET'} ${t.http.url} (expect ${(t.http.expect_status ?? [200]).join('/')})`;
+  if (t.publish) {
+    const g = t.publish;
+    const what = s.run ? `the export of${cmd.slice(1)}` : g.dir;
+    return `publish ${what} to ${g.to}${g.branch ? ` ${g.branch}` : ''}${g.tag ? ` as ${g.tag}` : ''} (after the owner approved the diff)`;
+  }
   if (t.agent) return `agent ${t.agent.mode} run: ${t.agent.instruction.split('\n')[0]!.slice(0, 120)}`;
   if (t.git) {
     const g = t.git;

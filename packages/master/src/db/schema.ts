@@ -1864,6 +1864,9 @@ export const pipelineFires = sqliteTable(
   (t) => [primaryKey({ columns: [t.pipeline_id, t.key] }), index('pipeline_fires_at_idx').on(t.pipeline_id, t.at)],
 );
 
+/** `asked` → `approved` → `pushed`. */
+export type PublishState = 'asked' | 'approved' | 'pushed';
+
 /** A pipeline run step's log (the redacted tail, §17.45.5): one row per step. */
 export const pipelineRunLogs = sqliteTable(
   'pipeline_run_logs',
@@ -1892,6 +1895,35 @@ export const pipelineRunReplaced = sqliteTable(
     value: text('value').notNull(),
   },
   (t) => [primaryKey({ columns: [t.run_id, t.scope, t.name] })],
+);
+
+/**
+ * What `publish` steps prepared and pushed (VM-3119, §17.45.12): per run and step the commit the owner was asked about.
+ * `commit_sha` of approved and pushed rows are the destination commits VibeMachine made, so they outlive the run.
+ */
+export const pipelinePublishes = sqliteTable(
+  'pipeline_publishes',
+  {
+    run_id: text('run_id').notNull(),
+    step: text('step').notNull(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    /** The destination repo. */
+    repo_id: text('repo_id')
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    remote: text('remote').notNull(),
+    branch: text('branch').notNull(),
+    /** The destination's head the owner saw; null = the branch did not exist. */
+    base: text('base'),
+    /** The prepared commit; null while the question is whether to go on above foreign commits. */
+    commit_sha: text('commit_sha'),
+    tag: text('tag'),
+    state: text('state').$type<PublishState>().notNull(),
+    at: text('at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.run_id, t.step] }), index('pipeline_publishes_repo_idx').on(t.repo_id, t.branch)],
 );
 
 /** SPEC §17.3 outbox consumers: the last event `seq` each durable consumer has handled (survives restarts). */

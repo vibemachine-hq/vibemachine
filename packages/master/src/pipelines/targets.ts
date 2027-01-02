@@ -86,6 +86,19 @@ export interface PipelineStepResult {
    * commit): the reason is logged, the later main steps are skipped with it and the run succeeds.
    */
   end_run?: string;
+  /**
+   * The step stops here until the owner approves (VM-3119): the run waits (`waiting_approval`) with this card and holds
+   * no job. Approved, it runs this step again from its start, after the target's `approved`; anything else rejects it.
+   */
+  hold?: PipelineHold;
+}
+
+/** The approval card of a step that waits for the owner. */
+export interface PipelineHold {
+  title: string;
+  context: string;
+  /** Label of the approving option. */
+  approve: string;
 }
 
 /** What `validate` and `dryRun` see of the pipeline (the current definition, not a run's version). */
@@ -105,6 +118,8 @@ export interface PipelineTargetRunner {
   run(ctx: PipelineStepContext): Promise<PipelineStepResult>;
   /** The run ended: remove what its steps shared (a node checkout). */
   cleanup?(runId: string): Promise<void>;
+  /** The owner approved the card of this step's `hold` (VM-3119). Called before the run goes back to the queue. */
+  approved?(runId: string, step: string): void;
   /**
    * The master started: ends what steps of the process before it left behind (VM-2440). Called once, before any step
    * runs; it finds the leftovers before its first await.
