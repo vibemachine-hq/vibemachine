@@ -196,7 +196,9 @@ export function registerRoute<R extends RouteDef>(
     const grant = request.principal?.grant ?? null;
     const allowAll = request.server.allowAll;
     const permissions = request.server.permissions;
-    const capability = routeCapability(route.operationId);
+    const dry = route.dryRunScopes && (request.body as { dry_run?: unknown } | null | undefined)?.dry_run === true;
+    const capability = dry ? undefined : routeCapability(route.operationId);
+    const guarded: RouteDef = dry ? { ...route, scopes: route.dryRunScopes! } : route;
     // The caller's role, resolved at most once per request.
     let subject: ReturnType<NonNullable<typeof permissions>['subjectOf']> | undefined;
     const subjectOf = () => (subject ??= permissions?.subjectOf(grant) ?? null);
@@ -213,7 +215,7 @@ export function registerRoute<R extends RouteDef>(
     let askEntry: PermissionEntry | undefined;
     // The explicit value of the route's capability for the caller, when it decided (VM-898).
     let decidedBy: PermissionEntry | undefined;
-    const viaDanger = authorize(grant, route, lazyTargets, {
+    const viaDanger = authorize(grant, guarded, lazyTargets, {
       invalidToken: request.invalidToken,
       ...(capability ? { capability } : {}),
       // The refused call (VM-1419): a session's CLI offers it to the owner as an owner_action chat request.
