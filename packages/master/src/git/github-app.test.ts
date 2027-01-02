@@ -328,6 +328,8 @@ describe('GitHub App permissions against what VibeMachine uses (VM-1420)', () =>
     statuses: 'read',
     actions: 'write',
     workflows: 'write',
+    actions_variables: 'write',
+    secrets: 'write',
   };
   const EVENTS = ['push', 'pull_request', 'issues', 'status', 'workflow_job', 'workflow_run'];
   const byName = (r: { permissions?: readonly { name: string }[] }) =>
@@ -347,6 +349,8 @@ describe('GitHub App permissions against what VibeMachine uses (VM-1420)', () =>
       'statuses',
       'actions',
       'workflows',
+      'actions_variables',
+      'secrets',
     ]);
     expect(r.permissions?.every((p) => p.ok)).toBe(true);
     expect(byName(r).get('contents')).toEqual({

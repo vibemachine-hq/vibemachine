@@ -9,7 +9,7 @@ import { testRepoAccess, type RepoAccessDeps } from '../git/repo-access.js';
 import { sshRemote } from '../git/ssh.js';
 import type { JobService } from '../jobs/index.js';
 import { RepoSettingsService, repoSecretNames, resolveRepoSecrets, type RepoService } from '../projects/index.js';
-import type { InlineSecrets } from '../secrets/index.js';
+import type { InlineSecrets, SecretVault } from '../secrets/index.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -29,8 +29,13 @@ export function registerRepoRoutes(
   },
   inline?: InlineSecrets,
   events?: Pick<EventBus, 'publish'>,
+  vault?: SecretVault,
 ): void {
-  const settings = new RepoSettingsService({ git: (repo) => service.providerOf(repo), ...(events ? { events } : {}) });
+  const settings = new RepoSettingsService({
+    git: (repo) => service.providerOf(repo),
+    ...(events ? { events } : {}),
+    ...(vault ? { vault } : {}),
+  });
   // Mirrors are push targets outside the provider and a repo's credential/remote decide where the node sends a vault
   // secret or a push token: only the owner sets them (tasks 335, 337), or a controller `repos.edit` is explicitly
   // allowed to (VM-917; the allow_all preset, VM-290/VM-1928).

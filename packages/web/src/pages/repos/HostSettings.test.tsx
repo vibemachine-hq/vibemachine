@@ -35,6 +35,7 @@ const view = (over: Partial<RepoSettingsView> = {}): RepoSettingsView => ({
 type Item = RepoSettingsResult['items'][number];
 const item = (over: Partial<Item>): Item => ({
   setting: 'description',
+  name: null,
   outcome: 'would_change',
   from: 'A shop',
   to: 'The shop',
@@ -117,6 +118,23 @@ describe('Repository settings of a repo', () => {
     for (const s of ['shop on GitHub', 'A shop', 'cart, shop', 'private', 'Edit settings…']) expect(html).toContain(s);
     expect(html).toMatch(/Wiki, Discussions<\/span>: not supported \(no wiki here\)/);
     expect(html).toMatch(/Squash merging<\/span>: not shown \(needs an admin\)/);
+  });
+
+  it('CI permissions, variables, secret names and rulesets in words (VM-3189)', () => {
+    const html = show(
+      repo(),
+      view({
+        settings: [
+          ok('ci_enabled', true),
+          ok('ci_allowed_actions', 'local_only'),
+          ok('variables', { REGION: 'eu' }),
+          ok('secrets', ['TOKEN']),
+          ok('rulesets', [{ name: 'main', target: 'branch', enforcement: 'disabled', rules: [] }]),
+        ],
+      }),
+    );
+    for (const s of ['owner&#x27;s', 'REGION = eu', 'TOKEN', 'main (branch, disabled)']) expect(html).toContain(s);
+    expect(html).not.toContain('[object');
   });
 
   it('a host without any of them says so once and offers no edit', () => {

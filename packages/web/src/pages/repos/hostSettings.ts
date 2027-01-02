@@ -3,6 +3,7 @@
  * change it stands for. The draft holds only what the owner touched, so settings nobody named are never sent.
  */
 import type {
+  RepoRulesetSpec,
   RepoSettingKey,
   RepoSettings,
   RepoSettingsResult,
@@ -24,6 +25,16 @@ export const SETTING_LABEL: Record<RepoSettingKey, string> = {
   squash_merge: 'Squash merging',
   rebase_merge: 'Rebase merging',
   delete_branch_on_merge: 'Delete branch after merge',
+  ci_enabled: 'CI',
+  ci_allowed_actions: 'Allowed actions',
+  ci_allow_host_actions: "The host's own actions",
+  ci_allow_verified_actions: 'Actions of verified creators',
+  ci_allowed_patterns: 'Allowed action names',
+  ci_token_permissions: 'CI token',
+  ci_may_approve_pull_requests: 'CI approves pull requests',
+  variables: 'CI variables',
+  secrets: 'CI secrets',
+  rulesets: 'Rulesets',
 };
 
 /** A setting a newer master knows and this page does not. */
@@ -31,11 +42,36 @@ export const settingLabel = (key: string): string => SETTING_LABEL[key as RepoSe
 
 export const SWITCHES = ['issues', 'wiki', 'discussions'] as const;
 export const MERGE_SWITCHES = ['merge_commit', 'squash_merge', 'rebase_merge', 'delete_branch_on_merge'] as const;
+/** Shown only (VM-3189); changed with `vibem repo settings set`. */
+export const CI_SETTINGS = [
+  'ci_enabled',
+  'ci_allowed_actions',
+  'ci_allow_host_actions',
+  'ci_allow_verified_actions',
+  'ci_allowed_patterns',
+  'ci_token_permissions',
+  'ci_may_approve_pull_requests',
+] as const;
+
+const CI_WORDS: Record<string, string> = { local_only: "only the repo owner's", selected: 'selected ones' };
+/** A CI permission in words. */
+export const ciText = (v: RepoSettingValue | null): string => (typeof v === 'string' && CI_WORDS[v]) || valueText(v);
+
+const isRuleset = (v: object): v is RepoRulesetSpec => Array.isArray((v as Partial<RepoRulesetSpec>).rules);
+const rulesetText = (r: RepoRulesetSpec) =>
+  `${r.name} (${r.target}${r.enforcement === 'active' ? '' : `, ${r.enforcement}`})`;
 
 export function valueText(v: RepoSettingValue | null): string {
   if (v === null) return 'not shown';
   if (typeof v === 'boolean') return v ? 'on' : 'off';
-  return (typeof v === 'string' ? v : v.join(', ')) || 'none';
+  if (typeof v === 'string') return v || 'none';
+  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? x : rulesetText(x))).join(', ') || 'none';
+  if (isRuleset(v)) return rulesetText(v);
+  return (
+    Object.entries(v)
+      .map(([name, value]) => `${name} = ${value}`)
+      .join(', ') || 'none'
+  );
 }
 
 /** Settings without a value, by state and reason: one line for all that share it. */

@@ -1146,7 +1146,8 @@ const coreRoutes = defineRoutes({
   getRepoSettings: {
     method: 'GET',
     path: '/projects/:id/repos/:repo/settings',
-    summary: "The repo's settings at its git host: description, topics, visibility, features, merge methods",
+    summary:
+      "The repo's settings at its git host: description, topics, visibility, features, merge methods, CI permissions, variables, secret names, rulesets",
     tags: ['repos'],
     scopes: [O, C],
     params: RepoParams,
@@ -1159,10 +1160,14 @@ const coreRoutes = defineRoutes({
     tags: ['repos'],
     scopes: [O, C],
     params: RepoParams,
-    // Publishing is the owner's decision, as for a new public repo (VM-3117).
+    // Publishing is the owner's decision, as for a new public repo (VM-3117). So is handing a vault secret to the host:
+    // whoever can push a workflow there can read it (VM-3189).
     destructive: ({ body }) => {
-      const b = body as { dry_run?: boolean; settings?: { visibility?: string } } | undefined;
-      return b?.settings?.visibility === 'public' && b.dry_run !== true;
+      const b = body as
+        { dry_run?: boolean; settings?: { visibility?: string; secrets?: Record<string, unknown> | null } } | undefined;
+      const secrets = b?.settings?.secrets;
+      const sends = !!secrets && typeof secrets === 'object' && Object.values(secrets).some((v) => v !== null);
+      return (b?.settings?.visibility === 'public' || sends) && b?.dry_run !== true;
     },
     body: RepoSettingsChange,
     response: RepoSettingsResult,

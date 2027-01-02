@@ -6,9 +6,11 @@ import type {
   Project,
   Repo,
   RepoAccessResult,
+  RepoRulesetSpec,
   RepoSettings,
   RepoSettingsResult,
   RepoSettingsView,
+  RepoSettingValue,
   SecretInput,
   SshKeyGenerated,
 } from '@vibem/shared';
@@ -143,34 +145,85 @@ function pick(ctx: Context, fields: Record<string, 'string' | 'int' | 'bool' | '
   return body;
 }
 
-/** A repository setting's value in one line. */
-const settingValue = (v: string | boolean | string[] | null) =>
-  v === null
-    ? '?'
-    : typeof v === 'boolean'
-      ? v
-        ? 'on'
-        : 'off'
-      : Array.isArray(v)
-        ? v.join(', ') || '(none)'
-        : v || '(empty)';
+/** A repository setting's value in one line; an entry (variable, secret, ruleset) that is not there is `(none)`. */
+const settingValue = (v: RepoSettingValue | null, entry = false): string => {
+  if (v === null) return entry ? '(none)' : '?';
+  if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (typeof v === 'string') return v ? oneLine(v, 200) : '(empty)';
+  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? x : rulesetLine(x))).join(', ') || '(none)';
+  if (isRuleset(v)) return rulesetLine(v);
+  return (
+    Object.entries(v)
+      .map(([k, x]) => `${k}=${oneLine(x, 200)}`)
+      .join(', ') || '(none)'
+  );
+};
+const isRuleset = (v: RepoSettingValue | null): v is RepoRulesetSpec =>
+  !!v && typeof v === 'object' && !Array.isArray(v) && Array.isArray(v.rules);
+const rulesetLine = (r: RepoRulesetSpec) => `${r.name} (${r.target}, ${r.enforcement}, ${r.rules.length} rules)`;
+/** What a change does to a ruleset, one line per part that differs. */
+function rulesetChanges(from: RepoRulesetSpec | null, to: RepoRulesetSpec): string[] {
+  const parts = (r: RepoRulesetSpec | null): Map<string, string> => {
+    const out = new Map<string, string>();
+    if (!r) return out;
+    out.set('target', r.target).set('enforcement', r.enforcement);
+    if (r.conditions) out.set('conditions', JSON.stringify(r.conditions));
+    if (r.bypass_actors) out.set('bypass_actors', JSON.stringify(r.bypass_actors));
+    for (const rule of r.rules) {
+      let key = `rule ${rule.type}`;
+      for (let n = 2; out.has(key); n++) key = `rule ${rule.type} (${n})`;
+      out.set(key, rule.parameters ? JSON.stringify(rule.parameters) : 'on');
+    }
+    return out;
+  };
+  const before = parts(from);
+  const after = parts(to);
+  return [...new Set([...before.keys(), ...after.keys()])]
+    .filter((k) => before.get(k) !== after.get(k))
+    .map((k) => `  ${k}: ${before.get(k) ?? '(none)'} → ${after.get(k) ?? '(none)'}`);
+}
 const settingsLines = (r: RepoSettingsView) => [
   `${r.repo}: ${r.remote_name} (${r.provider})`,
   ...r.settings.map((s) =>
-    line(s.setting.padEnd(22), s.state === 'ok' ? settingValue(s.value) : `${s.state}: ${s.reason ?? ''}`),
+    line(s.setting.padEnd(28), s.state === 'ok' ? settingValue(s.value) : `${s.state}: ${s.reason ?? ''}`),
   ),
 ];
 const settingsResultLines = (r: RepoSettingsResult) => [
   `${r.repo}: ${r.remote_name} (${r.provider})${r.dry_run ? ', dry run: nothing was changed' : ''}`,
-  ...r.items.map((i) =>
-    line(
-      i.outcome.replace('_', ' ').padEnd(12),
-      i.setting.padEnd(22),
-      i.outcome === 'unchanged' ? settingValue(i.to) : `${settingValue(i.from)} → ${settingValue(i.to)}`,
-      i.reason ?? '',
-    ),
-  ),
+  ...r.items.flatMap((i) => {
+    const entry = i.name !== null;
+    return [
+      line(
+        i.outcome.replace('_', ' ').padEnd(12),
+        (entry ? `${i.setting} ${i.name}` : i.setting).padEnd(28),
+        i.outcome === 'unchanged'
+          ? settingValue(i.to, entry)
+          : `${settingValue(i.from, entry)} → ${settingValue(i.to, entry)}`,
+        i.reason ?? '',
+      ),
+      ...(i.outcome !== 'unchanged' && isRuleset(i.to) ? rulesetChanges(isRuleset(i.from) ? i.from : null, i.to) : []),
+    ];
+  }),
 ];
+/** `--<flag> NAME[=x]` and `--rm-<flag> NAME` as entries by name (null = remove); undefined without either. */
+function ciEntries(
+  ctx: Context,
+  flag: 'variable' | 'secret',
+  entry: (value: string | undefined, name: string) => [string, unknown],
+): Record<string, unknown> | undefined {
+  const out = new Map<string, unknown>();
+  const put = (name: string, value: unknown) => {
+    if (out.has(name)) throw new UsageError(`--${flag}: a name is given twice`, ctx.command);
+    out.set(name, value);
+  };
+  for (const item of ctx.strs(flag)) {
+    const at = item.indexOf('=');
+    put(...entry(at < 0 ? undefined : item.slice(at + 1), at < 0 ? item : item.slice(0, at)));
+  }
+  const removed = ctx.strs(`rm-${flag}`).flatMap((v) => v.split(','));
+  for (const name of removed.map((v) => v.trim()).filter(Boolean)) put(name, null);
+  return out.size ? Object.fromEntries(out) : undefined;
+}
 const switchOpt = (description: string) => ({ type: 'string', value: '<on|off>', description }) as const;
 
 /** `-` reads stdin, `@file` reads a file, anything else is the text itself. */
@@ -1102,7 +1155,7 @@ export const adminCommands: Command[] = [
   {
     path: ['repo', 'settings', 'show'],
     summary:
-      "a repo's settings at its git host: description, topics, visibility, features, merge methods; what the host lacks is named",
+      "a repo's settings at its git host: description, topics, visibility, features, merge methods, CI permissions, variables, secret names, rulesets; what the host lacks is named",
     args: [{ name: 'repo', required: true }],
     options: { project: projectOpt },
     async run(ctx) {
@@ -1137,13 +1190,58 @@ export const adminCommands: Command[] = [
       'squash-merge': switchOpt('pull requests may be squashed'),
       'rebase-merge': switchOpt('pull requests may be rebased'),
       'delete-branch-on-merge': switchOpt("the host deletes a merged pull request's branch"),
+      'ci-enabled': switchOpt('CI of the host (GitHub Actions)'),
+      'ci-allowed-actions': {
+        type: 'string',
+        value: '<all|local_only|selected>',
+        description: 'actions a workflow may use; selected = what the next three name',
+      },
+      'ci-allow-host-actions': switchOpt("with selected: the host's own actions"),
+      'ci-allow-verified-actions': switchOpt('with selected: actions of verified creators'),
+      'ci-allow-pattern': {
+        type: 'string',
+        multiple: true,
+        value: '<owner/name@ref,…>',
+        description: 'with selected: these actions, * allowed (replaces the list)',
+      },
+      'no-ci-allow-patterns': { type: 'boolean', description: 'with selected: remove every pattern' },
+      'ci-token-permissions': {
+        type: 'string',
+        value: '<read|write>',
+        description: "default rights of a CI job's token",
+      },
+      'ci-may-approve-pull-requests': switchOpt('CI may approve pull requests'),
+      variable: { type: 'string', multiple: true, value: '<NAME=value>', description: 'set a CI variable' },
+      'rm-variable': { type: 'string', multiple: true, value: '<NAME,…>', description: 'remove CI variables' },
+      secret: {
+        type: 'string',
+        multiple: true,
+        value: '<NAME[=vault secret]>',
+        description:
+          'fill a CI secret from the vault, by default from the secret of the same name (a controller waits for the owner)',
+      },
+      'rm-secret': { type: 'string', multiple: true, value: '<NAME,…>', description: 'remove CI secrets' },
+      ruleset: {
+        type: 'string',
+        multiple: true,
+        value: '<file.json|->',
+        description: "create or update branch and tag rules from JSON, also GitHub's export; one or a list",
+      },
     },
     details: () => [
+      'Variables, secrets and rulesets that are not named stay as they are. A ruleset is found by its name; what its JSON',
+      'leaves out (conditions, bypass_actors, parameters of a rule) stays, the list of rules is replaced.',
       'Each setting reports its outcome: applied, unchanged, refused (with the reason), unsupported by the host, or',
       'failed (no clear answer). One that is refused does not stop the others; the exit code is then 1.',
     ],
     async run(ctx) {
-      const settings = pick(ctx, { description: 'string', homepage: 'string', visibility: 'string' });
+      const settings = pick(ctx, {
+        description: 'string',
+        homepage: 'string',
+        visibility: 'string',
+        ci_allowed_actions: 'string',
+        ci_token_permissions: 'string',
+      });
       const topics = pick(ctx, { topic: 'list' }).topic;
       if (topics && ctx.flag('no-topics')) throw new UsageError('give --topic or --no-topics, not both', ctx.command);
       if (topics || ctx.flag('no-topics')) settings.topics = topics ?? [];
@@ -1155,6 +1253,10 @@ export const adminCommands: Command[] = [
         'squash_merge',
         'rebase_merge',
         'delete_branch_on_merge',
+        'ci_enabled',
+        'ci_allow_host_actions',
+        'ci_allow_verified_actions',
+        'ci_may_approve_pull_requests',
       ]) {
         const flag = key.replace(/_/g, '-');
         const v = ctx.str(flag);
@@ -1162,6 +1264,30 @@ export const adminCommands: Command[] = [
         if (v !== 'on' && v !== 'off') throw new UsageError(`--${flag} takes on or off`, ctx.command);
         settings[key] = v === 'on';
       }
+      const patterns = pick(ctx, { ci_allow_pattern: 'list' }).ci_allow_pattern;
+      if (patterns && ctx.flag('no-ci-allow-patterns'))
+        throw new UsageError('give --ci-allow-pattern or --no-ci-allow-patterns, not both', ctx.command);
+      if (patterns || ctx.flag('no-ci-allow-patterns')) settings.ci_allowed_patterns = patterns ?? [];
+      const variables = ciEntries(ctx, 'variable', (value, name) => {
+        // The name only: a forgotten name leaves the value here.
+        if (value === undefined) throw new UsageError('--variable takes NAME=value', ctx.command);
+        return [name, value];
+      });
+      if (variables) settings.variables = variables;
+      const secrets = ciEntries(ctx, 'secret', (from, name) => [name, { secret: from ?? name }]);
+      if (secrets) settings.secrets = secrets;
+      const rulesets = [];
+      for (const file of ctx.strs('ruleset')) {
+        const text = file === '-' ? await ctx.io.readStdin() : await ctx.io.readFile(file);
+        let json: unknown;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          throw new UsageError(`--ruleset ${file}: not JSON`, ctx.command);
+        }
+        rulesets.push(...(Array.isArray(json) ? (json as unknown[]) : [json]));
+      }
+      if (rulesets.length) settings.rulesets = rulesets;
       if (!Object.keys(settings).length) throw new UsageError('name at least one setting to change', ctx.command);
       const r = await ctx.call('changeRepoSettings', {
         params: { id: ctx.project(), repo: ctx.arg('repo') as string },

@@ -748,9 +748,11 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
         changes: z.array(
           z.object({
             setting: z.string(),
+            /** The variable, secret or ruleset. */
+            name: z.string().nullable().optional(),
             outcome: z.enum(['applied', 'failed']),
             from: RepoSettingValue.nullable(),
-            to: RepoSettingValue,
+            to: RepoSettingValue.nullable(),
           }),
         ),
       }),

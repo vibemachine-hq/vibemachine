@@ -21,6 +21,8 @@ import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 import { AREA } from '../../ui/fields.js';
 import { Button, Dialog, INPUT } from '../controls.js';
 import {
+  CI_SETTINGS,
+  ciText,
   draftChange,
   draftLeft,
   makesPublic,
@@ -115,7 +117,7 @@ export function SettingsSummary({ view }: { view: RepoSettingsView }) {
   }
   const text = (key: RepoSettingKey) =>
     ok.has(key) ? <Row label={settingLabel(key)}>{valueText(ok.get(key)!)}</Row> : null;
-  const switches = (label: string, keys: readonly RepoSettingKey[]) => {
+  const switches = (label: string, keys: readonly RepoSettingKey[], say = valueText) => {
     const shown = keys.filter((k) => ok.has(k));
     return shown.length ? (
       <Row label={label}>
@@ -123,7 +125,7 @@ export function SettingsSummary({ view }: { view: RepoSettingsView }) {
           {shown.map((k) => (
             <span key={k}>
               {`${settingLabel(k)}: `}
-              <span className={ok.get(k) ? 'text-tx' : 'text-tx3'}>{valueText(ok.get(k)!)}</span>
+              <span className={ok.get(k) ? 'text-tx' : 'text-tx3'}>{say(ok.get(k)!)}</span>
             </span>
           ))}
         </span>
@@ -149,6 +151,10 @@ export function SettingsSummary({ view }: { view: RepoSettingsView }) {
         {text('visibility')}
         {switches('Features', SWITCHES)}
         {switches('Merging', MERGE_SWITCHES)}
+        {switches('CI', CI_SETTINGS, ciText)}
+        {text('variables')}
+        {text('secrets')}
+        {text('rulesets')}
       </dl>
       <WithoutValue settings={view.settings} />
     </>
@@ -462,8 +468,9 @@ function Difference({ item: { from, to, outcome } }: { item: SettingItem }) {
   if (outcome === 'unchanged') return <span className={`text-[12px] text-tx2 ${WRAP}`}>{valueText(to)}</span>;
   // Of a list only what comes and goes.
   if (Array.isArray(from) && Array.isArray(to)) {
-    const added = to.filter((t) => !from.includes(t));
-    const removed = from.filter((t) => !to.includes(t));
+    const [had, has] = [from.map((x) => valueText(x)), to.map((x) => valueText(x))];
+    const added = has.filter((t) => !had.includes(t));
+    const removed = had.filter((t) => !has.includes(t));
     return (
       <span className={`flex flex-col text-[12px] ${WRAP}`}>
         {removed.length ? <span className="text-tx3">{`Remove: ${removed.join(', ')}`}</span> : null}

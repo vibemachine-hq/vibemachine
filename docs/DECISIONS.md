@@ -7838,3 +7838,15 @@ Run page keeps the answer rows: it shows no cards.
 - The owner can go on above foreign commits; they stay in the history. There is no option to overwrite them.
 - A known secret in the export blocks, although the diff would show it masked: the push would not be.
 - Following a release works on GitHub only, as `wait_ci` does; other hosts get the push and the tag.
+
+### 2027-01-02 — CI secrets, variables and rulesets in the repository settings (agent decision, VM-3189)
+
+- A controller that fills a CI secret from the vault waits for the owner, also for a secret of its own project: whoever can
+  push a workflow to that repo can print the value, so it leaves the reach of the vault's rules. Removing one does not ask.
+- A missing or foreign vault secret refuses the whole request before anything is sent: it is the caller's mistake, not the
+  host's refusal. The error does not repeat the given name, which may be a value pasted by mistake.
+- Rulesets are matched by name, and fields left out stay as they are at the host; only the list of rules is replaced.
+  Deleting a ruleset is not offered: an import that lacks one must not remove protection.
+- New dependency `libsodium-wrappers` (ISC): GitHub takes secrets only as a libsodium sealed box, and Node's crypto has
+  neither XSalsa20 nor BLAKE2b with a chosen length. It is loaded on first use.
+- A GitHub App now shows `Variables: write` and `Secrets: write` among the permissions it may lack.

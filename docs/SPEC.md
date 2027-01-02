@@ -8819,7 +8819,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   always looks it up, and a cached token GitHub answers 401 to is replaced (VM-2315). Nodes clone as `x-access-token`; repos are created only in an
   organisation; `/user` is never called. Test names the App and the installation (`<slug> (App installation <id> on
   <account>)`); capabilities follow `GET /app/installations/:id` permissions (`contents` read/write → repos, push,
-  merge; `administration: write` → repo create/delete, rulesets, deploy keys; `pull_requests: write`;
+  merge; `administration: write` → repo create/delete, repo settings, rulesets, deploy keys; `pull_requests: write`;
   `repository_hooks: write` → webhooks; `issues`; `actions: write` → CI runs, logs and `vibem ci run`, VM-1470); GHCR is not offered (it takes no installation tokens); health
   mints (or reuses) the installation token, a refused App JWT = revoked. Such a row's git provider record keeps the
   key as its token secret; the provider built from the record reads the row's auth live, and the mirror keeps
@@ -9218,6 +9218,16 @@ like `notifications.*`: a controller that could re-point a role could route code
   Only repos the host serves for the project (`provider_access`); a reference repo's settings are only read. Event
   `repo.settings_changed`. The opened repo in Settings › Repos & Git shows them and edits them (VM-3192): only what the
   owner changed is compared (dry run), and exactly the settings that review showed as a change are sent.
+  Also in the model (VM-3189): the CI permissions (on or off, allowed actions, default rights of a job's token), CI
+  variables, CI secrets and rulesets. The last three hold entries by name: each has its own outcome, null removes a
+  variable or secret, and what is not named stays. A secret names a vault secret that is global or open to the project;
+  the master reads its value when it sends it, GitHub gets it sealed with the repo's key, and the value is masked in
+  reasons, errors and events. No host shows a secret's value, so the difference is only `set`, `not set` or `replaced`,
+  and a secret that is set is always sent again. A controller that fills a secret waits for the owner. A ruleset is found
+  by its name among the repo's own (an organisation's are not touched) and created when there is none; GitHub's JSON export
+  is taken as it is, without what belongs to its source (id, dates, links). The list of rules is replaced; conditions,
+  bypass list and rule parameters that are left out stay. Rulesets are not deleted here (`enforcement: disabled` switches
+  one off), and the one named `VibeMachine protected branches` is written again by branch protection.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).

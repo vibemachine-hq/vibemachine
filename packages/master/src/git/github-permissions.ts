@@ -30,7 +30,7 @@ export const GITHUB_APP_PERMISSIONS: readonly GitHubPermissionNeed[] = [
   {
     name: 'administration',
     required: 'write',
-    feature: 'create and delete repos, branch rulesets, deploy keys',
+    feature: 'create and delete repos, repo settings, rulesets, Actions permissions, deploy keys',
     kinds: ['git'],
   },
   {
@@ -68,6 +68,18 @@ export const GITHUB_APP_PERMISSIONS: readonly GitHubPermissionNeed[] = [
     name: 'workflows',
     required: 'write',
     feature: 'pushing changes to .github/workflows (CI and release work in runs)',
+    kinds: ['git'],
+  },
+  {
+    name: 'actions_variables',
+    required: 'write',
+    feature: 'Actions variables in the repo settings (vibem repo settings)',
+    kinds: ['git'],
+  },
+  {
+    name: 'secrets',
+    required: 'write',
+    feature: 'Actions secrets filled from the vault in the repo settings (vibem repo settings)',
     kinds: ['git'],
   },
 ];
