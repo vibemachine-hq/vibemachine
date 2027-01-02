@@ -98,8 +98,8 @@ export function gitHosts(
     const from = i.migrated_from;
     if (!i.enabled || !i.kinds.includes('git')) return [];
     if (i.allowed_projects.length && !i.allowed_projects.includes(projectId)) return [];
-    if (from && from.table !== 'builtin') return [];
-    const host = from ? from.key : i.name; // the built-in server is `builtin` whatever its row is called
+    if (from && from.table !== 'git_providers' && from.table !== 'builtin') return [];
+    const host = from ? from.key : i.name;
     return host === own ? [] : [{ host, integration: i }];
   });
 }

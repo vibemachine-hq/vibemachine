@@ -17,9 +17,7 @@ import type { RegistryCatalog } from '../src/registry/catalog.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { RegistryTokens } from '../src/registry/builtin/auth.js';
 import { BUILTIN_REGISTRY_ORIGIN } from '../src/registry/builtin/http.js';
-import { migrateGitHosts } from '../src/integrations/git-hosts-migration.js';
 import { memoryDb } from './db.js';
-import { seedGitProviders } from './legacy-git-providers.js';
 import { setRegistry, type RegistryInput } from './registry-setting.js';
 
 const TOKEN = 'ghp_registry-pasted-token-0123456789';
@@ -169,16 +167,13 @@ describe('registry test through a node (task VM-206)', () => {
     vault.put({ name: 'GITEA_TOKEN_HOME', value: 'gitea-admin-token-xyz' });
     project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     // The Gitea's git row is its registry (VM-1695).
-    seedGitProviders(db, [
-      {
-        name: gitea.name,
-        kind: 'gitea',
-        url: gitea.url,
-        owner: gitea.owner,
-        token_secret: gitea.token_secret,
-      },
-    ]);
-    migrateGitHosts(db);
+    db.repos.gitProviders.create({
+      name: gitea.name,
+      kind: 'gitea',
+      url: gitea.url,
+      owner: gitea.owner,
+      token_secret: gitea.token_secret,
+    });
   });
   afterEach(() => db.close());
 

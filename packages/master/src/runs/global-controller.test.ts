@@ -3,10 +3,9 @@
 import { ExtensionRegistry, NoGitProvider } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
-import { gitHosts } from '../../test/git-hosts.js';
 import type { MasterDatabase } from '../db/index.js';
 import { FakeGitProvider, GitProviderError } from '../git/index.js';
-import type { GitProviderService } from '../git/providers.js';
+import { GitProviderService } from '../git/providers.js';
 import { ProjectService } from '../projects/service.js';
 import { GlobalController } from './global-controller.js';
 
@@ -28,7 +27,12 @@ describe('GlobalController internal project git (task VM-178)', () => {
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NoGitProvider());
     if (withBuiltin) registry.registerBuiltin('git', builtin);
-    ({ providers } = gitHosts({ db, registry, env: { gitProvider: 'none' }, build: () => home }));
+    providers = new GitProviderService({
+      repos: db.repos,
+      registry,
+      env: { gitProvider: 'none', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'T' },
+      createGitea: () => home,
+    });
     providers.seed();
     providers.create(
       { name: 'home-gitea', kind: 'gitea', url: 'http://gitea.example.com', token_secret: 'T' },

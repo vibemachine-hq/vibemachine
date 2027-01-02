@@ -505,9 +505,14 @@ export class IntegrationPoller {
       );
   }
 
-  /** Whether a project's or repo's git host is this integration. */
+  /** Whether a git provider's name is this integration (its name, or the legacy provider it was migrated from). */
   private isHost(row: IntegrationRow, provider: string | null | undefined): boolean {
-    return provider?.toLowerCase() === row.name.toLowerCase();
+    const name = provider?.toLowerCase();
+    if (!name) return false;
+    return (
+      name === row.name.toLowerCase() ||
+      (row.migrated_table === 'git_providers' && name === row.migrated_key?.toLowerCase())
+    );
   }
 
   /** The project's repos on this integration: by their own host (VM-3117), else by the project's git provider. */

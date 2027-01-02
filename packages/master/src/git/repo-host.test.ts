@@ -2,9 +2,8 @@
 import { ExtensionRegistry, type GitProvider } from '@vibem/shared';
 import { expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
-import { gitHosts } from '../../test/git-hosts.js';
 import { FakeGitProvider } from './fake.js';
-import { repoGit } from './providers.js';
+import { GitProviderService, repoGit } from './providers.js';
 
 class NamedFake extends FakeGitProvider {
   constructor(override readonly name: string) {
@@ -20,9 +19,14 @@ it('resolves the host per repo, follows a rename and keeps the provider while a 
   registry.registerBuiltin('git', none);
   registry.registerBuiltin('git', builtin);
   const hosted = new NamedFake('github') as GitProvider;
-  const { providers: service } = gitHosts({ db, registry, build: () => hosted });
+  const service = new GitProviderService({
+    repos: db.repos,
+    registry,
+    env: { gitProvider: 'builtin', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'T' },
+    createHosted: () => hosted,
+  });
   service.seed();
-  service.create({ name: 'personal', kind: 'github', url: 'https://github.com', token_secret: 'T' }, 'owner');
+  db.repos.gitProviders.create({ name: 'personal', kind: 'github', url: 'https://github.com' });
   const project = db.repos.projects.create({ slug: 'shop', name: 'Shop', key_prefix: 'SH', git_provider: 'builtin' });
   const own = db.repos.repos.create({ project_id: project.id, name: 'app' });
   const other = db.repos.repos.create({ project_id: project.id, name: 'port', host: 'personal' });

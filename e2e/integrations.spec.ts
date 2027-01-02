@@ -61,12 +61,14 @@ test(
         await tabs.getByRole('link', { name: new RegExp(`^${t}`) }).click();
         await expect(tabs.getByRole('link', { name: new RegExp(`^${t}`) })).toHaveAttribute('aria-current', 'page');
       }
-      // The Git tab hosts the list of git hosts (VM-1038): the built-in host is listed there, not as a card.
-      await expect(page.getByRole('list', { name: 'Git hosts' }).getByText('builtin', { exact: true })).toBeVisible();
+      // The Git tab hosts the git providers panel (VM-1038): the migrated built-in host is listed there, not as a card.
+      await expect(
+        page.getByRole('list', { name: 'Git providers' }).getByText('builtin', { exact: true }),
+      ).toBeVisible();
       await shot(page, info, 'integrations-git');
 
       // Add the fake provider with a pasted token; the card shows it tested ok.
-      await page.getByRole('button', { name: 'Add git host' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Provider').selectOption('fake');
       await dialog.getByLabel('Name').fill(name);
@@ -250,7 +252,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
 
       await page.goto(`${base()}/settings?section=git`);
       // One form with the full provider list (VM-2784); picking a provider replaces the untouched default URL.
-      await page.getByRole('button', { name: 'Add git host' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Provider').selectOption('gitlab.com');
       await expect(dialog.getByLabel('URL', { exact: true })).toHaveValue('https://gitlab.com');
@@ -268,7 +270,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toHaveCount(0);
       const row = page
-        .getByRole('list', { name: 'Git hosts' })
+        .getByRole('list', { name: 'Git providers' })
         .getByRole('listitem')
         .filter({ hasText: `gh-${p}` });
       await expect(row).toContainText('GitHub');
@@ -277,7 +279,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await shot(page, info, 'git-provider-github-listed');
 
       // GitLab through the dialog too, with a group owner.
-      await page.getByRole('button', { name: 'Add git host' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       await dialog.getByLabel('Provider').selectOption('gitlab.com');
       await dialog.getByLabel(/^Name/).fill(`gl-${p}`);
       await dialog.getByLabel('URL', { exact: true }).fill(`https://gitlab-${p}.example.test`);
@@ -287,13 +289,13 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toHaveCount(0);
       const glRow = page
-        .getByRole('list', { name: 'Git hosts' })
+        .getByRole('list', { name: 'Git providers' })
         .getByRole('listitem')
         .filter({ hasText: `gl-${p}` });
       await expect(glRow).toContainText('GitLab');
 
       // A Forgejo has no provider record: the same list holds it, once, and no card (VM-3178).
-      await page.getByRole('button', { name: 'Add git host' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       await dialog.getByLabel('Provider').selectOption('forgejo');
       await dialog.getByLabel(/^Name/).fill(`fj-${p}`);
       await dialog.getByLabel('URL', { exact: true }).fill(`https://forgejo-${p}.example.test`);
@@ -301,7 +303,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await dialog.getByRole('button', { name: 'Add', exact: true }).click();
       await dialog.getByRole('button', { name: 'Done' }).click();
       const fjRow = page
-        .getByRole('list', { name: 'Git hosts' })
+        .getByRole('list', { name: 'Git providers' })
         .getByRole('listitem')
         .filter({ hasText: `fj-${p}` });
       await expect(fjRow).toContainText('Forgejo');
@@ -318,14 +320,14 @@ test('integrations: git provider dialog', async ({ page }, info) => {
 
       // Removing says which server keeps its repos.
       await page
-        .getByRole('list', { name: 'Git hosts' })
+        .getByRole('list', { name: 'Git providers' })
         .getByRole('button', { name: `Remove gh-${p}` })
         .click();
       await expect(page.getByRole('dialog')).toContainText('Its repos on the GitHub server are not touched.');
       await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await page
-        .getByRole('list', { name: 'Git hosts' })
+        .getByRole('list', { name: 'Git providers' })
         .getByRole('button', { name: `Remove gl-${p}` })
         .click();
       await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
@@ -336,7 +338,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
 
   await step(page, 'GitHub App sign-in: App id and owner read as required with App wording (VM-1232)', async () => {
     await page.goto(`${base()}/integrations/git`);
-    await page.getByRole('button', { name: 'Add git host' }).click();
+    await page.getByRole('button', { name: 'Add git provider' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Provider').selectOption('github');
     await dialog.getByRole('radio', { name: 'GitHub App' }).click();
@@ -411,7 +413,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       const name = `gitea-limited-${info.project.name}`;
       await page.goto(`${base()}/integrations/git`);
       // Add a Gitea for Shop only (the record has no projects: they live on its mirrored integration).
-      await page.getByRole('button', { name: 'Add git host' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Provider').selectOption('gitea');
       await expect(dialog.getByLabel(/^Name/)).toHaveValue(/^gitea-home/);
@@ -429,7 +431,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toHaveCount(0);
       await page.reload();
-      const row = page.getByRole('list', { name: 'Git hosts' }).getByRole('listitem').filter({ hasText: name });
+      const row = page.getByRole('list', { name: 'Git providers' }).getByRole('listitem').filter({ hasText: name });
       await expect(row).toContainText('Only for Shop');
       const integration = async () =>
         (
@@ -488,7 +490,10 @@ test('integrations: git provider dialog', async ({ page }, info) => {
         await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
         await page.reload();
         await settle(page);
-        const row = page.getByRole('list', { name: 'Git hosts' }).getByRole('listitem').filter({ hasText: 'builtin' });
+        const row = page
+          .getByRole('list', { name: 'Git providers' })
+          .getByRole('listitem')
+          .filter({ hasText: 'builtin' });
         if (info.project.name === 'phone') await expect(row).toContainText(`Built-in · ${n} projects`);
         else await expect(row.locator('span.text-right')).toHaveText(String(n));
         await check(page, w, info, `settings-git-provider-count-${theme}`);

@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { MCP_KEY, mcpChecksKey } from '../mcp/model.js';
-import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, KNOWN_HOSTS_KEY } from './GitSettings.js';
+import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, KNOWN_HOSTS_KEY, mirrorOf } from './GitSettings.js';
 import { GlobalSettings, MOVED_TO_INTEGRATIONS, SECRETS_KEY, SETTINGS_NAV, TOKENS_KEY } from './GlobalSettings.js';
 import { INTEGRATIONS_KEY, IntegrationsPage } from '../integrations/IntegrationsPage.js';
 import { guideText, PREVIEW_SETTINGS_KEY, previewMode } from './PreviewDnsSettings.js';
@@ -345,7 +345,6 @@ function render(
       url: 'http://gitea.lan:3000',
       owner: 'team',
       token_secret: 'GITEA_HOME',
-      integration: '01INTEGRATIONGITEAHOME00000',
       is_default: false,
       env: false,
       projects: 0,
@@ -654,7 +653,7 @@ describe('global settings (task 326)', () => {
   it('git: one list of providers, folded settings, pinned hosts with a pending key (task 324, VM-1038, VM-2789)', () => {
     const html = render('/integrations/git');
     // Providers (task 413): the default and env badges, actions only where they apply.
-    expect(html).toContain('Git hosts');
+    expect(html).toContain('Git providers');
     expect(html).toContain('gitea-home');
     expect(html).toContain('http://gitea.lan:3000');
     expect(html).toMatch(/builtin<\/span><\/button><span[^>]*>default</);
@@ -674,11 +673,11 @@ describe('global settings (task 326)', () => {
     expect(html).not.toContain('>Explain<');
   });
 
-  it('git hosts: one limited to projects says which; all projects says nothing (VM-1358)', () => {
+  it('git providers: a provider limited to projects says which; all projects says nothing (VM-1358)', () => {
     const mirror = (allowed: string[]) => ({
       id: '01INTEGRATIONGITEAHOME00000',
       name: 'gitea-home',
-      migrated_from: null,
+      migrated_from: { table: 'git_providers', key: 'gitea-home' },
       allowed_projects: allowed,
       mcp: { enabled: false },
       provider: 'gitea',
@@ -689,14 +688,17 @@ describe('global settings (task 326)', () => {
       auth: { method: 'token', secret: 'GITEA_TOKEN', username: null, extra: {} },
       settings: {},
       run_modes: [],
-      source: 'owner',
-      health: { state: 'ok', error: null, checked_at: null, since: null, failures: 0 },
+      source: 'migrated',
+      health: null,
       last_test: null,
       events: null,
       version: 1,
     });
     expect(render('/integrations/git', undefined, [mirror([P])])).toContain('Only for Shop');
     expect(render('/integrations/git', undefined, [mirror([])])).not.toContain('Only for');
+    expect(mirrorOf([mirror([P])], 'gitea-home')?.allowed_projects).toEqual([P]);
+    expect(mirrorOf([mirror([P])], 'other')).toBeNull();
+    expect(mirrorOf(undefined, 'gitea-home')).toBeNull();
   });
 
   it('MCP: server rows with kind, checks, tools, cost and the enable switch (task 138; Integrations › MCP, VM-1038)', () => {

@@ -410,7 +410,7 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
       });
       const name = `mcp-${info.project.name}`;
       await page.goto(`${base()}/integrations/git`);
-      await page.getByRole('button', { name: 'Add git host' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const add = page.getByRole('dialog');
       await add.getByLabel('Provider').selectOption('fake');
       await add.getByLabel('Name').fill(name);
@@ -2694,7 +2694,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await page.getByRole('button', { name: `Rename ${from}` }).click();
     const dialog = page.getByRole('dialog');
     const input = dialog.getByRole('textbox', { name: 'New secret name' });
-    await expect(dialog.getByText(`integration rename-gitea-${tag.toLowerCase()}`)).toBeVisible();
+    await expect(dialog.getByText(`git provider rename-gitea-${tag.toLowerCase()}`)).toBeVisible();
     await input.fill(`E2E_TAKEN_${tag}`);
     await expect(dialog.getByText('Another secret has this name.')).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Rename' })).toBeDisabled();

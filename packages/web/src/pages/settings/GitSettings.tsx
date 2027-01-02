@@ -1,13 +1,20 @@
 /**
- * Integrations › Git (tasks 324, 413; SPEC §17.33, decision 59; layout VM-2789): every git host once (each is an
- * integration, VM-3179; several at once, one default for new projects), a row opening to its
+ * Integrations › Git (tasks 324, 413; SPEC §17.33, decision 59; layout VM-2789): every git host once (VM-3178: provider
+ * records and integrations such as Forgejo alike, several at once, one default for new projects), a row opening to its
  * abilities, webhooks and polling, MCP for agents and test; its pencil opens the integration's dialog; a connection
  * test for any http(s) remote in a dialog; the pinned SSH host keys once there are any. Per-project SSH deploy keys live
  * on each project's Repos tab.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { roleScopeGaps, type RoleScopeGap } from '@vibem/shared';
-import type { Integration, GitProviderEntry, GitProviderInfo, GitRemoteTestResult, KnownHost } from '@vibem/shared';
+import type {
+  Integration,
+  GitProviderEntry,
+  GitProviderInfo,
+  GitRemoteTestResult,
+  KnownHost,
+  Secret,
+} from '@vibem/shared';
 import { Check, Pencil, PlugZap, ShieldAlert, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
@@ -21,10 +28,12 @@ import { RowMenu, type RowMenuItem } from '../automations/AutomationRow.js';
 import { Button, Dialog } from '../controls.js';
 import { EventsRows } from '../integrations/EventsRows.js';
 import { SECRETS_KEY } from './GlobalSettings.js';
+import { useSecrets } from '../../ui/SecretField.js';
 import { useProjects } from '../../ui/projects.js';
 import { allowedText, alsoOn, gitRemoteCredentials, sentence } from '../integrations/model.js';
 import { useMcpForAgents } from '../integrations/McpForAgents.js';
 import { PermissionsList } from '../integrations/PermissionsList.js';
+import { PipelineUsers, pipelineLabels } from '../integrations/PipelineUsers.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
 import { missingScopesOf } from '../../ui/connectionTest.js';
@@ -59,13 +68,24 @@ export const PROVIDER_LABEL: Record<string, string> = {
   github: 'GitHub',
   gitlab: 'GitLab',
   bitbucket: 'Bitbucket',
-  none: 'No git host',
+  none: 'No git provider',
   plugin: 'Plugin',
 };
 
 /**
+ * The integration a git provider record is mirrored to (VM-819): its allowed projects live there (VM-1358), the record
+ * has none. Null while the list loads or for a provider without one (env, none).
+ */
+export function mirrorOf<I extends Pick<Integration, 'migrated_from'>>(
+  integrations: readonly I[] | undefined,
+  name: string,
+): I | null {
+  return integrations?.find((i) => i.migrated_from?.table === 'git_providers' && i.migrated_from.key === name) ?? null;
+}
+
+/**
  * What the git role needs (push, merge) that the provider's token lacks scopes for (VM-2516): from the capabilities the
- * integration's last test found, the same rule as its health and inbox item. The provider's own check only
+ * mirrored integration's last test found, the same rule as its health and inbox item. The provider's own check only
  * proves that the server and the token's user answer.
  */
 export function providerGaps(
@@ -74,12 +94,12 @@ export function providerGaps(
   return mirror?.enabled ? roleScopeGaps(mirror.kinds, mirror.capabilities.items) : [];
 }
 
-/** The integration behind a list entry; null while the list loads, and for `none` and the built-in server. */
-export function integrationOf<I extends Pick<Integration, 'id'>>(
+/** The integration of a list entry: the host itself (Forgejo, Bitbucket; VM-3178) or the mirror of its record. */
+export function integrationOf<I extends Pick<Integration, 'id' | 'migrated_from'>>(
   integrations: readonly I[] | undefined,
-  g: Pick<GitProviderEntry, 'integration'>,
+  g: Pick<GitProviderEntry, 'name' | 'integration'>,
 ): I | null {
-  return (g.integration && integrations?.find((i) => i.id === g.integration)) || null;
+  return g.integration ? (integrations?.find((i) => i.id === g.integration) ?? null) : mirrorOf(integrations, g.name);
 }
 
 const gapScopes = (gaps: readonly RoleScopeGap[]) => [...new Set(gaps.flatMap((g) => g.missing_scopes))];
@@ -133,12 +153,14 @@ function WithMcp({
 function ProvidersCard({ onEdit, onRemove }: HostActions) {
   const qc = useQueryClient();
   const q = useGitProviders();
+  const [removing, setRemoving] = useState<GitProviderEntry | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   // Each result with the entry's version it was for: an edited provider drops it (VM-2561).
   const [tested, setTested] = useState<Record<string, { version: number; result: GitProviderInfo | string }>>({});
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
     void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
-    void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY }); // the tab's count (VM-2515)
+    void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY }); // the tab's count and the mirrored row (VM-2515)
   };
   const makeDefault = useMutation({
     mutationFn: (name: string) => api.ops.setDefaultGitProvider({ params: { name } }),
@@ -162,6 +184,22 @@ function ProvidersCard({ onEdit, onRemove }: HostActions) {
   const [remote, setRemote] = useState(false);
   // The default's own check (its mode and limits come only with this answer).
   const main = useGitProvider();
+  const secrets = useSecrets();
+  const [deleteSecret, setDeleteSecret] = useState(true);
+  const del = useMutation({
+    mutationFn: (v: { name: string; deleteSecret: boolean }) =>
+      api.ops.deleteGitProvider({
+        params: { name: v.name },
+        ...(v.deleteSecret ? { query: { delete_secret: true } } : {}),
+      }),
+    onSuccess: () => {
+      setRemoving(null);
+      refresh();
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY });
+    },
+  });
+  // The removed provider's token secret, when a pasted value created it and nothing else uses it (task VM-66).
+  const orphan = removing ? ownedSecret(removing, secrets.data) : null;
   const list = q.data;
   const integrations = useIntegrations().data;
   // A link to an integration (`#integration-<id>`, the MCP tab) opens its row.
@@ -173,12 +211,13 @@ function ProvidersCard({ onEdit, onRemove }: HostActions) {
     document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
   }, [linked, hash]);
   const projects = useProjects().data ?? [];
+  const removingUsers = removing ? pipelineLabels(mirrorOf(integrations, removing.name)) : [];
   // A provider limited to some projects says which (VM-1358); all projects is the default and says nothing.
   const limited = (i: Integration | null) => (i?.allowed_projects.length ? i.allowed_projects : null);
   return (
     <Card>
       <CardHeader
-        title="Git hosts"
+        title="Git providers"
         right={
           <span className="flex items-center gap-1.5">
             <Pill tone="tx3">owner-only</Pill>
@@ -206,7 +245,7 @@ function ProvidersCard({ onEdit, onRemove }: HostActions) {
             <span className="text-right">Projects</span>
             <span />
           </div>
-          <ul className="divide-y divide-bd" aria-label="Git hosts">
+          <ul className="divide-y divide-bd" aria-label="Git providers">
             {list.map((g) => {
               const last = tested[g.name];
               const t = last?.version === g.version ? last?.result : undefined;
@@ -337,15 +376,24 @@ function ProvidersCard({ onEdit, onRemove }: HostActions) {
                             square
                             kind="danger"
                             label={`Remove ${g.name}`}
-                            disabled={!mirror || g.is_default || g.projects > 0}
+                            disabled={g.is_default || g.projects > 0}
                             title={
                               g.is_default
-                                ? 'The default host cannot be removed'
+                                ? 'The default provider cannot be removed'
                                 : g.projects > 0
                                   ? `${g.projects} project(s) use it`
                                   : undefined
                             }
-                            onClick={() => mirror && onRemove(mirror)}
+                            onClick={() => {
+                              if (g.integration) {
+                                if (mirror) onRemove(mirror);
+                                return;
+                              }
+                              setDeleteSecret(true);
+                              setConfirmed(false);
+                              openClean(del);
+                              setRemoving(g);
+                            }}
                           >
                             <Trash2 size={14} aria-hidden="true" />
                           </Button>
@@ -434,13 +482,60 @@ function ProvidersCard({ onEdit, onRemove }: HostActions) {
       )}
       <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
         <span className="block max-w-[72ch]">
-          New projects are hosted by the default host (or the one picked when creating it); a project keeps its host
-          when the default changes.
+          New projects are hosted by the default provider (or the one picked when creating it); a project keeps its
+          provider when the default changes.
         </span>
       </p>
       {remote ? <TestRemote pollMinutes={main.data?.poll_minutes} onClose={() => setRemote(false)} /> : null}
+      {removing ? (
+        <Dialog
+          title={`Remove ${removing.name}?`}
+          onClose={() => setRemoving(null)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(null)}>Cancel</Button>
+              <Button
+                kind="danger"
+                disabled={del.isPending || (removingUsers.length > 0 && !confirmed)}
+                onClick={() => del.mutate({ name: removing.name, deleteSecret: orphan !== null && deleteSecret })}
+              >
+                Remove
+              </Button>
+            </>
+          }
+        >
+          <PipelineUsers users={removingUsers} confirmed={confirmed} onConfirm={setConfirmed} />
+          <p
+            className={removingUsers.length ? 'mt-3' : undefined}
+          >{`${removingUsers.length ? '' : 'No project uses it. '}Its repos on the ${PROVIDER_KIND[removing.kind] ?? 'git'} server are not touched.`}</p>
+          {orphan ? (
+            <label className="mt-3 flex items-start gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={deleteSecret}
+                onChange={(e) => setDeleteSecret(e.target.checked)}
+              />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                Also delete its token secret <span className="font-mono">{orphan}</span> from the vault (created when
+                the token was pasted; nothing else uses it)
+              </span>
+            </label>
+          ) : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
+        </Dialog>
+      ) : null}
     </Card>
   );
+}
+
+/** The provider's token secret when it was auto-created for it and nothing else references it; else null. */
+export function ownedSecret(entry: GitProviderEntry, secrets: readonly Secret[] | undefined): string | null {
+  if (!entry.token_secret) return null;
+  const meta = secrets?.find((s) => s.name === entry.token_secret);
+  if (!meta || meta.created_for !== `git_provider:${entry.name}`) return null;
+  const others = (meta.used_by ?? []).filter((u) => !(u.kind === 'git_provider' && u.id === entry.name));
+  return others.length ? null : meta.name;
 }
 
 /** Columns of the provider list: name, kind, URL (truncates), projects, actions; phone: name, URL and actions stacked. */

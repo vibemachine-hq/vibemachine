@@ -76,8 +76,7 @@ import { registryRowProblem } from '../registry/of-row.js';
 import { NOTIFY_SETTING_CHANNELS, type NotifySettingChannel } from './notify-channels-migration.js';
 import { looksSecret } from '../mcp/service.js';
 import { eventSettingProblems } from './git-poll.js';
-import { ACCOUNT_PROVIDERS, type AccountBridge } from './account-bridge.js';
-import { BUILTIN_HOST, gitHostName, NO_HOST } from './git-host.js';
+import { gitHostName, LEGACY_CREATE_PROVIDERS, type LegacyBridge } from './legacy-bridge.js';
 import {
   ExternalSecrets,
   secretInputName,
@@ -150,26 +149,11 @@ export function scopeGapText(gaps: readonly RoleScopeGap[]): string {
 }
 
 /**
- * The URL as answers, events and texts show it (VM-3027): a git host's may come from `VIBEM_GITEA_URL` with a password
- * or a token in it. The others are edited here, so their form needs the URL as it is stored.
+ * The URL as answers, events and texts show it (VM-3027): a git provider's may come from `VIBEM_GITEA_URL` with a
+ * password or a token in it. The others are edited here, so their form needs the URL as it is stored.
  */
-const shownUrl = (row: Pick<IntegrationRow, 'url' | 'kinds' | 'source'>): string | null =>
-  row.url && (row.source === 'env' || row.kinds.includes('git')) ? maskUrlSecrets(row.url) : row.url;
-
-/** `GITEA_TOKEN_<host>` for the token of a Gitea, GitHub or GitLab (VM-65, VM-16); other credentials go by the name. */
-function hostTokenName(o: { provider: string; name: string; field: string; url?: string | null }): string | undefined {
-  if (o.field !== 'TOKEN' || !TOKEN_HOSTS.has(o.provider)) return undefined;
-  let host = o.name;
-  try {
-    if (o.url) host = new URL(o.url).hostname || o.name;
-  } catch {
-    // keep the integration's name
-  }
-  return `${o.provider.toUpperCase()}_TOKEN_${host}`;
-}
-
-/** Git hosts that answer nothing useful without a token: adding one needs it, and its address. */
-const TOKEN_HOSTS: ReadonlySet<string> = new Set(['gitea', 'github', 'gitlab']);
+const shownUrl = (row: Pick<IntegrationRow, 'url' | 'migrated_table'>): string | null =>
+  row.url && row.migrated_table === 'git_providers' ? maskUrlSecrets(row.url) : row.url;
 
 /** Where a token's scopes are granted, in words (the provider's token settings). */
 function scopeWhere(row: { provider: string; url: string | null }): string {
@@ -404,8 +388,8 @@ export function checkRunModes(
   return mcpSessionModes(input);
 }
 
-/** Tables whose records report their own secret uses (`InlineSecrets` sources); their mirrored rows do not. */
-const MIRRORED_TABLES = new Set(['accounts', 'config']);
+/** Legacy tables whose records report their own secret uses (`InlineSecrets` sources); their mirrors do not. */
+const MIRRORED_TABLES = new Set(['git_providers', 'accounts', 'config']);
 /**
  * The dialog's provider settings (VM-1176): the listed fields, then the text properties of the adapter's settings
  * schema that the list misses (labelled by their key, required when the schema requires them). Settings with their own
@@ -471,13 +455,13 @@ const isNamespace = (v: unknown): v is string =>
 export class IntegrationService {
   /** Health checks in flight (one per integration). */
   private readonly checking = new Set<string>();
-  /** Writes on AI account integrations go through their accounts (VM-819); set once the services exist. */
-  private accounts: AccountBridge | undefined;
+  /** Writes on legacy-backed integrations go through the legacy records (VM-819); set once the services exist. */
+  private legacy: LegacyBridge | undefined;
   /** Webhooks or polling and the rate-limit budget of an integration (the poller, VM-859). */
   private eventsView: ((row: IntegrationRow) => IntegrationEvents | null) | undefined;
 
-  /** The git providers built from integrations, per row version (VM-3117). */
-  private readonly gitHosts = new Map<string, { version: number; git: GitProvider }>();
+  /** Providers of integrations that host repos without a legacy record, per row version and credential (VM-3117). */
+  private readonly gitHosts = new Map<string, { key: string; git: GitProvider }>();
 
   /** External secret refs through `secrets` integrations (HashiCorp Vault, VM-852). */
   readonly externalSecrets: ExternalSecrets;
@@ -519,8 +503,8 @@ export class IntegrationService {
     return this.deps.events ? this.deps.events.atomic(fn) : fn();
   }
 
-  setAccountBridge(bridge: AccountBridge): void {
-    this.accounts = bridge;
+  setLegacyBridge(bridge: LegacyBridge): void {
+    this.legacy = bridge;
   }
 
   setEventsView(view: (row: IntegrationRow) => IntegrationEvents | null): void {
@@ -625,14 +609,14 @@ export class IntegrationService {
     return name;
   }
 
-  /** A git integration by the exact name repos and projects call it, disabled ones too; the built-in server is none. */
+  /** A git integration without a legacy record by the exact name repos and projects call it, disabled ones too. */
   private ownHost(name: string): IntegrationRow | undefined {
     const row = this.repo.byName(name);
-    return row && row.source !== 'builtin' && row.name === name && gitHostName(row) ? row : undefined;
+    return row && !row.migrated_table && row.name === name && gitHostName(row) ? row : undefined;
   }
 
-  /** What {@link GitProviderService} needs of them (VM-3178). */
-  gitIntegrations(setDefault: (name: string) => void): GitIntegrationHosts {
+  /** What {@link GitProviderService} needs of them (VM-3178); `setDefault` comes from the app, it writes the config. */
+  gitIntegrations(setDefault: (name: string | null) => void): GitIntegrationHosts {
     const view = (row: IntegrationRow): GitIntegrationHost => ({
       id: row.id,
       name: row.name,
@@ -640,9 +624,7 @@ export class IntegrationService {
       provider: row.provider,
       url: row.url,
       owner: typeof row.settings.owner === 'string' ? row.settings.owner : null,
-      secret: row.auth.secret,
       enabled: row.enabled,
-      env: row.source === 'env',
       limited: row.allowed_projects.length > 0,
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -656,89 +638,34 @@ export class IntegrationService {
       list: () =>
         this.repo
           .list()
-          .filter((r) => this.ownHost(r.name) && this.canHost(r))
+          .filter((r) => this.ownHost(r.name) && this.adapter(r.provider)?.facets?.git)
           .map(view),
       resolve: (ref) => {
         const row = this.find(ref);
         return (row && gitHostName(row)) ?? undefined;
       },
       default: () => {
-        const name = this.globalRepoHost();
-        if (name === undefined || name === NO_HOST || name === BUILTIN_HOST) return name;
-        const row = this.find(name);
-        return (row && gitHostName(row)) ?? undefined;
+        const name = this.layerRoles(this.globalLayer()).repo_host?.[0];
+        const row = name === undefined ? undefined : this.find(name);
+        return row && this.ownHost(row.name) ? row.name : undefined;
       },
       setDefault,
-      create: (body, actor) => this.create(body, actor),
-      patch: (ref, body, ifMatch, actor) => this.patch(ref, body, ifMatch, actor),
-      delete: (ref, actor, opts) => this.delete(ref, actor, opts),
     };
   }
 
-  /** The stored global `repo_host` role, `none` too; undefined = unset or cleared. */
-  private globalRepoHost(): string | undefined {
-    const name = ((this.globalLayer().integrations as JsonObject | undefined)?.roles as JsonObject | undefined)
-      ?.repo_host;
-    return typeof name === 'string' ? name : undefined;
-  }
-
-  /** Whether the master can build a git provider for the row: its adapter's facet, or the one of its environment. */
-  private canHost(row: IntegrationRow): boolean {
-    return row.source === 'env' || !!this.adapter(row.provider)?.facets?.git;
-  }
-
-  /**
-   * The provider of a git integration by its `repos.host` name; undefined = none, or off. It reads its credential on
-   * every call: services hold a provider across a rotation.
-   */
+  /** The provider of a git integration without a legacy record, by its `repos.host` name; undefined = none, or off. */
   integrationGit(name: string): GitProvider | undefined {
     const row = this.ownHost(name);
     if (!row?.enabled) return undefined;
-    // Built from the environment at start (`VIBEM_GITEA_*`, a plugin under its own name).
-    if (row.source === 'env') return this.deps.registry.get('git', row.provider);
     const facet = this.adapter(row.provider)?.facets?.git;
     if (!facet) return undefined;
+    const cfg = this.adapterConfig(row);
+    const key = JSON.stringify([row.version, cfg.auth]);
     const cached = this.gitHosts.get(row.id);
-    if (cached?.version === row.version) return cached.git;
-    const git = facet(this.liveConfig(row));
-    this.gitHosts.set(row.id, { version: row.version, git });
+    if (cached?.key === key) return cached.git;
+    const git = facet(cfg);
+    this.gitHosts.set(row.id, { key, git });
     return git;
-  }
-
-  /** {@link config} with the credential read on every access; one gone from the vault is none, and the host says so. */
-  private liveConfig(row: IntegrationRow): IntegrationConfig {
-    const { auth, ...rest } = row;
-    const read = (name: string): string | null => {
-      try {
-        return this.reveal(name);
-      } catch (err) {
-        if (parseExternalSecretRef(name)) throw err;
-        return null;
-      }
-    };
-    return {
-      id: rest.id,
-      name: rest.name,
-      provider: rest.provider,
-      kinds: rest.kinds,
-      url: rest.url,
-      settings: rest.settings,
-      auth: {
-        method: auth.method,
-        username: auth.username,
-        get secret() {
-          return auth.secret ? read(auth.secret) : null;
-        },
-        get extra() {
-          const extra: Record<string, string> = {};
-          for (const [k, v] of Object.entries(auth.extra)) {
-            const value = read(v);
-            if (value !== null) extra[k] = value;
-          }
-          return extra;
-        },
-      },
-    };
   }
 
   private row(ref: string, viewer?: IntegrationViewer): IntegrationRow {
@@ -926,25 +853,7 @@ export class IntegrationService {
 
   // ── writes ─────────────────────────────────────────────────────────────────
 
-  private checkFreeName(name: string, self: string | undefined, hostsGit: boolean): void {
-    // Projects call their git host by these names whether an integration has them or not.
-    const wanted = name.toLowerCase();
-    const what =
-      wanted === NO_HOST
-        ? 'no git host'
-        : !hostsGit || this.repo.byName(name)
-          ? undefined
-          : wanted === BUILTIN_HOST
-            ? 'the built-in git server'
-            : wanted === 'gitea'
-              ? 'the Gitea of the environment (VIBEM_GITEA_URL)'
-              : undefined;
-    if (what) {
-      throw HttpError.conflict(`integration name ${name} is reserved for ${what}: choose another name`, {
-        reason: 'reserved',
-        field: 'name',
-      });
-    }
+  private checkFreeName(name: string, self?: string): void {
     const taken = this.repo.byName(name);
     if (taken && taken.id !== self) {
       throw HttpError.conflict(`integration ${taken.name} already exists (names ignore case)`, {
@@ -1014,15 +923,7 @@ export class IntegrationService {
   /** A secret field input → the vault name to store (a pasted value becomes `INTEGRATION_<NAME>_<FIELD>`). */
   private secretName(
     input: SecretRefInput,
-    owner: {
-      id: string;
-      name: string;
-      field: string;
-      current: string | null;
-      actor: string;
-      provider: string;
-      url?: string | null;
-    },
+    owner: { id: string; name: string; field: string; current: string | null; actor: string; provider: string },
   ): string {
     const named = secretInputName(input as Parameters<typeof secretInputName>[0]);
     if (named !== undefined && parseExternalSecretRef(named)) return this.checkExternalRef(named, owner);
@@ -1035,7 +936,7 @@ export class IntegrationService {
     return inline.resolve(input as Parameters<typeof inline.resolve>[0], {
       kind: 'integration',
       id: owner.id,
-      suggest: secretNameFrom(hostTokenName(owner) ?? `INTEGRATION_${owner.name}_${owner.field}`),
+      suggest: secretNameFrom(`INTEGRATION_${owner.name}_${owner.field}`),
       current: owner.current,
       actor: owner.actor,
     });
@@ -1069,19 +970,27 @@ export class IntegrationService {
     return ref;
   }
 
-  /** An account keeps a vault name: an external ref (VM-852) is refused before anything is written. */
-  private noExternalAccount(provider: string, auth: IntegrationAuthInput | undefined): void {
-    if (!this.accounts || !ACCOUNT_PROVIDERS.has(provider) || !externalRefsOf(auth).length) return;
-    throw HttpError.badRequest(
-      `${provider} integrations keep their credential in their account: external secret refs are not supported there yet`,
-      { field: 'auth.secret', reason: 'external_ref_not_allowed' },
-    );
+  /**
+   * A create with an external ref (VM-852) must not reach a legacy record (accounts, git providers keep vault names):
+   * answers the body when the bridge would not take it, else 400 before anything is written.
+   */
+  private noLegacyExternal(body: IntegrationCreate): IntegrationCreate {
+    if (this.legacy && LEGACY_CREATE_PROVIDERS.has(body.provider)) {
+      throw HttpError.badRequest(
+        `${body.provider} integrations keep their credential in a legacy record: external secret refs are not supported there yet`,
+        {
+          field: 'auth.secret',
+          reason: 'external_ref_not_allowed',
+        },
+      );
+    }
+    return body;
   }
 
   private auth(
     input: IntegrationAuthInput | undefined,
     current: IntegrationAuth | null,
-    owner: { id: string; name: string; actor: string; provider: string; url?: string | null },
+    owner: { id: string; name: string; actor: string; provider: string },
   ): IntegrationAuth {
     if (!input) return current ?? { method: 'none', secret: null, username: null, extra: {} };
     if (input.method === 'none' && (input.secret || Object.keys(input.extra ?? {}).length)) {
@@ -1123,21 +1032,12 @@ export class IntegrationService {
   }
 
   create(body: IntegrationCreate, actor: string): Integration {
-    // A Gitea, GitHub or GitLab is added as a git host; its registry and issues are ticked when wanted.
-    const kinds = this.checkKinds(body.provider, body.kinds ?? (TOKEN_HOSTS.has(body.provider) ? ['git'] : undefined));
-    this.checkFreeName(body.name, undefined, kinds.includes('git'));
+    this.checkFreeName(body.name);
+    const kinds = this.checkKinds(body.provider, body.kinds);
     const adapter = this.adapter(body.provider);
     const url = body.url ? body.url.replace(/\/+$/, '') : null;
     if (adapter?.needsUrl && !url)
       throw HttpError.badRequest(`provider ${body.provider} needs a url`, { field: 'url' });
-    if (TOKEN_HOSTS.has(body.provider) && kinds.includes('git')) {
-      if (!body.auth?.secret) {
-        throw HttpError.badRequest(`a ${body.provider} integration needs auth.secret (its token)`, {
-          field: 'auth.secret',
-        });
-      }
-      if (!url) throw HttpError.badRequest(`a ${body.provider} integration needs a url`, { field: 'url' });
-    }
     if (adapter && body.auth && !adapter.authMethods.includes(body.auth.method)) {
       throw HttpError.badRequest(
         `provider ${body.provider} takes auth ${adapter.authMethods.join(', ')}, not ${body.auth.method}`,
@@ -1147,18 +1047,28 @@ export class IntegrationService {
     const settings = this.checkSettings(body.provider, body.settings ?? {});
     const allowed = this.projectIds(body.allowed_projects ?? []);
     const runModes = checkRunModes(kinds, body.run_modes);
-    // An AI provider's integration is created as its account and mirrored (VM-819).
-    this.noExternalAccount(body.provider, body.auth);
-    const accountId = this.accounts?.create(body, actor);
-    const mirrored = accountId ? this.repo.get(accountId) : undefined;
-    if (mirrored) {
-      if (runModes !== undefined) this.repo.update(mirrored.id, { run_modes: runModes });
-      if (Object.keys(settings).some((k) => !(k in mirrored.settings))) {
-        this.repo.update(mirrored.id, { settings: { ...mirrored.settings, ...settings } });
+    // A legacy-backed provider (an account, a git provider) is created as its legacy record and mirrored (VM-819).
+    const legacyId = this.legacy?.create(externalRefsOf(body.auth).length ? this.noLegacyExternal(body) : body, actor);
+    if (legacyId) {
+      const mirrored = this.repo.get(legacyId);
+      if (mirrored) {
+        if (body.kinds && kinds.some((k) => !mirrored.kinds.includes(k))) this.repo.update(legacyId, { kinds });
+        if (runModes !== undefined) this.repo.update(legacyId, { run_modes: runModes });
+        // A git provider record has no allowed projects: they stay on the row, which the mirror keeps (VM-1358).
+        if (mirrored.migrated_table === 'git_providers' && allowed.length) {
+          this.repo.update(legacyId, { allowed_projects: allowed });
+        }
+        // Settings the legacy record has no column for (the Changes mode, a poll interval) stay on the row (VM-1176).
+        if (Object.keys(settings).some((k) => !(k in mirrored.settings))) {
+          this.repo.update(legacyId, { settings: { ...mirrored.settings, ...settings } });
+        }
+        // Auth the git provider record has no column for (VM-1159/VM-1210): GitHub App auth, extra secrets.
+        const recordAuth = this.recordlessAuth(mirrored, body.auth, actor);
+        if (recordAuth) this.repo.update(legacyId, { auth: recordAuth });
+        const row = this.repo.get(legacyId)!;
+        this.publish('integration.created', row, actor, `integration ${row.name} added (${row.provider})`);
+        return this.entry(row);
       }
-      const row = this.repo.get(mirrored.id)!;
-      this.publish('integration.created', row, actor, `integration ${row.name} added (${row.provider})`);
-      return this.entry(row);
     }
     const id = newId();
     // The pasted secrets and the row commit together (a refused insert leaves no stray vault secret).
@@ -1169,7 +1079,7 @@ export class IntegrationService {
         provider: body.provider,
         kinds,
         url,
-        auth: this.auth(body.auth, null, { id, name: body.name, actor, provider: body.provider, url }),
+        auth: this.auth(body.auth, null, { id, name: body.name, actor, provider: body.provider }),
         settings,
         capabilities: [],
         allowed_projects: allowed,
@@ -1206,17 +1116,11 @@ export class IntegrationService {
     }
     checkVersion(row, ifMatch);
     const rename = body.name !== undefined && body.name !== row.name ? body.name : undefined;
-    if (rename) this.checkFreeName(rename, row.id, row.kinds.includes('git'));
+    if (rename) this.checkFreeName(rename, row.id);
     const kinds = body.kinds !== undefined ? this.checkKinds(row.provider, body.kinds) : undefined;
     const settings = body.settings !== undefined ? this.checkSettings(row.provider, body.settings) : undefined;
     const allowed = body.allowed_projects !== undefined ? this.projectIds(body.allowed_projects) : undefined;
-    // A client that sends every field back sends the masked URL it was shown: unchanged.
-    const url =
-      body.url === undefined || (body.url && body.url !== row.url && body.url === shownUrl(row))
-        ? undefined
-        : body.url
-          ? body.url.replace(/\/+$/, '')
-          : null;
+    const url = body.url === undefined ? undefined : body.url ? body.url.replace(/\/+$/, '') : null;
     const adapter = this.adapter(row.provider);
     if (adapter?.needsUrl && url === null) throw HttpError.badRequest(`provider ${row.provider} needs a url`);
     if (adapter && body.auth && !adapter.authMethods.includes(body.auth.method)) {
@@ -1240,21 +1144,20 @@ export class IntegrationService {
           )
         : undefined;
     const runModes = checkRunModes(kinds ?? row.kinds, body.run_modes);
-    if (this.accounts?.handles(row)) {
-      this.noExternalAccount(row.provider, body.auth);
-      return this.patchAccount(row, body, actor, kinds, settings, mcp, runModes);
+    if (this.legacy?.handles(row)) {
+      if (externalRefsOf(body.auth).length) {
+        throw HttpError.badRequest(
+          `integration ${row.name} keeps its credential in its ${row.migrated_table ?? 'legacy'} record: external secret refs are not supported there yet`,
+          { field: 'auth.secret', reason: 'external_ref_not_allowed' },
+        );
+      }
+      return this.patchLegacy(row, body, actor, kinds, settings, mcp, runModes, allowed);
     }
     const credentialChanged = body.auth !== undefined;
     const updated = this.atomic(() => {
       const auth =
         body.auth !== undefined
-          ? this.auth(body.auth, row.auth, {
-              id: row.id,
-              name: rename ?? row.name,
-              actor,
-              provider: row.provider,
-              url: url ?? row.url,
-            })
+          ? this.auth(body.auth, row.auth, { id: row.id, name: rename ?? row.name, actor, provider: row.provider })
           : undefined;
       const next = this.repo.update(row.id, {
         ...(rename ? { name: rename } : {}),
@@ -1276,15 +1179,10 @@ export class IntegrationService {
         if (config) renameInConfig({ config, projects }, swapRoleNames(row.name, rename));
         // So do the pipeline steps that name it (VM-2953).
         if (pipelines) renameStepIntegration({ pipelines }, row.name, rename);
-        // And the repos and projects it hosts (VM-3117, VM-3178), and a registry login on it (VM-2454).
-        if (gitHostName(row)) {
+        // And the repos and projects it hosts (VM-3117, VM-3178); a mirrored one's follow its git provider.
+        if (!row.migrated_table && gitHostName(row)) {
           this.deps.repos.repos?.renameHost(row.name, rename);
           projects.renameGitProvider(row.name, rename);
-          for (const r of this.repo.list()) {
-            if (r.settings.git_provider === row.name) {
-              this.repo.update(r.id, { settings: { ...r.settings, git_provider: rename } });
-            }
-          }
         }
         // The external refs that name it follow, like the references of a renamed vault secret (VM-2322).
         if (next.kinds.includes('secrets')) this.deps.inline?.renameIntegration(row.name, rename);
@@ -1366,10 +1264,11 @@ export class IntegrationService {
   }
 
   /**
-   * A patch of an account's row (VM-819): name, credential, allowed projects and enabled go to the account and come
-   * back through the mirror; the settings, MCP and run modes stay on the row.
+   * A patch of a legacy-backed row (VM-819): the legacy part (name, url, credential, owner, allowed projects, enabled)
+   * goes to the legacy record and comes back through the mirror; kinds, the settings (a git provider's replaced,
+   * VM-1176) and a git provider's allowed projects (VM-1358) stay on the row.
    */
-  private patchAccount(
+  private patchLegacy(
     row: IntegrationRow,
     body: IntegrationPatch,
     actor: string,
@@ -1377,22 +1276,28 @@ export class IntegrationService {
     settings: Record<string, unknown> | undefined,
     mcp: IntegrationRow['mcp'] | undefined,
     runModes: SessionMode[] | null | undefined,
+    allowed: string[] | undefined,
   ): Integration {
-    this.accounts!.patch(row, body, actor);
+    this.legacy!.patch(row, body, actor);
     const mirrored = this.repo.get(row.id) ?? row;
+    const recordAuth = this.recordlessAuth(mirrored, body.auth, actor);
     const rest = {
+      ...(recordAuth ? { auth: recordAuth } : {}),
       ...(kinds ? { kinds } : {}),
-      // Replaced like on any row (VM-1176), but for what the account itself says (`account_kind`).
+      // Settings are replaced like on any row (VM-1176): a key left out is removed, so a cleared owner goes too. Account rows keep what their record derives (`account_kind`) under the patch.
       ...(settings
         ? {
             settings:
-              mirrored.settings.account_kind !== undefined
+              row.migrated_table === 'accounts' && mirrored.settings.account_kind !== undefined
                 ? { account_kind: mirrored.settings.account_kind, ...settings }
                 : settings,
           }
         : {}),
+      ...(body.enabled !== undefined && row.migrated_table !== 'accounts' ? { enabled: body.enabled } : {}),
       ...(mcp ? { mcp: { ...mirrored.mcp, ...mcp } } : {}),
       ...(runModes !== undefined ? { run_modes: runModes } : {}),
+      // Accounts keep allowed projects in their record; a git provider's live on the row (VM-1358).
+      ...(allowed && row.migrated_table === 'git_providers' ? { allowed_projects: allowed } : {}),
     };
     const next = Object.keys(rest).length ? this.repo.update(row.id, rest)! : mirrored;
     if (next.name !== row.name) {
@@ -1408,6 +1313,36 @@ export class IntegrationService {
     }
     if (body.enabled === false) this.health().resolve(integrationHealthKey(row.id), 'integration disabled');
     return this.entry(next);
+  }
+
+  /**
+   * The parts of a written auth a git provider record cannot hold (VM-1159/VM-1210): auth method `app` (a GitHub App;
+   * the record keeps its key as the token secret) and the extra secrets. They live on the mirrored row, which the
+   * mirror keeps (`legacy.ts`). Undefined = nothing of that kind written, or not a git provider row.
+   */
+  private recordlessAuth(
+    row: IntegrationRow,
+    input: IntegrationAuthInput | null | undefined,
+    actor: string,
+  ): IntegrationAuth | undefined {
+    if (!input || row.migrated_table !== 'git_providers') return undefined;
+    // The registry login of a Gitea's Packages (VM-1695) is the row's own too: the record has no username.
+    const username = input.username !== undefined && input.username !== row.auth.username;
+    if (input.method !== 'app' && row.auth.method !== 'app' && input.extra === undefined && !username) return undefined;
+    return this.auth(
+      {
+        method: input.method,
+        ...(input.extra !== undefined ? { extra: input.extra } : {}),
+        ...(username ? { username: input.username ?? null } : {}),
+      },
+      row.auth,
+      {
+        id: row.id,
+        name: row.name,
+        actor,
+        provider: row.provider,
+      },
+    );
   }
 
   delete(
@@ -1432,8 +1367,8 @@ export class IntegrationService {
       );
     }
     this.checkHosting(row, () => true);
-    if (this.accounts?.handles(row)) {
-      const out = this.accounts.delete(row, actor);
+    if (this.legacy?.handles(row)) {
+      const out = this.legacy.delete(row, actor, opts);
       this.publish('integration.deleted', row, actor, `integration ${row.name} removed`);
       this.health().resolve(integrationHealthKey(row.id), 'integration removed');
       return out;
@@ -1465,9 +1400,7 @@ export class IntegrationService {
     for (const role of INTEGRATION_ROLE_NAMES) {
       const v = roles[role];
       if (v === undefined) continue;
-      // No host is the absence of one, not an integration (VM-3179).
-      if (role === 'repo_host' && v === NO_HOST) out[role] = [];
-      else out[role] = v === null ? [] : Array.isArray(v) ? v.map(String) : [String(v)];
+      out[role] = v === null ? [] : Array.isArray(v) ? v.map(String) : [String(v)];
     }
     return out;
   }
@@ -1498,8 +1431,8 @@ export class IntegrationService {
       return { reason: 'not_allowed', message: `${row.name} is not allowed for project ${slug}`, row };
     }
     // The global repo host is where new projects get their repos (VM-3101); a project's own role only names who answers.
-    if (role === 'repo_host' && !projectId && row.source !== 'builtin') {
-      if (!this.canHost(row)) {
+    if (role === 'repo_host' && !projectId && !row.migrated_table) {
+      if (!this.adapter(row.provider)?.facets?.git) {
         return {
           reason: 'not_allowed',
           message: `${row.name} (${row.provider}) cannot host the repos of new projects`,
@@ -1634,7 +1567,9 @@ export class IntegrationService {
   /** 409 while the integration hosts repos of projects that would lose it (VM-3117). */
   private checkHosting(row: IntegrationRow, loses: (projectId: string) => boolean): void {
     const host = gitHostName(row);
-    const on = host ? this.deps.repos.projects.onGitProvider(host).filter((p) => loses(p.id)) : [];
+    // A mirrored one's projects are its git provider's to check; this one's are on no other record (VM-3178).
+    const on =
+      host && !row.migrated_table ? this.deps.repos.projects.onGitProvider(host).filter((p) => loses(p.id)) : [];
     if (on.length) {
       const names = on.map((p) => p.slug);
       throw HttpError.conflict(
@@ -1661,7 +1596,7 @@ export class IntegrationService {
     if (allowed?.length) this.checkHosting(row, (id) => !allowed.includes(id));
     const users: { project: string | null; role: IntegrationRole }[] = [];
     // New projects are none of the allowed ones: the default host stays open to all (VM-3178).
-    if (allowed?.length) {
+    if (allowed?.length && !row.migrated_table) {
       for (const u of this.roleUsers(row)) if (u.project === null && u.role === 'repo_host') users.push(u);
     }
     if (kinds) {
@@ -1689,25 +1624,17 @@ export class IntegrationService {
 
   /**
    * Every secret reference of every integration, for the vault's `used_by` (and so which auto-created secrets are
-   * unused). A row mirroring an account (VM-819) is not a user of its own: the account reports the secret, and a mirror
-   * whose record was just removed must not keep that record's secret alive (VM-1091).
+   * unused). A row mirroring a legacy record (VM-819: a git provider, an account, a notification or registry setting)
+   * is not a user of its own: the legacy record reports the secret (`git provider x`, `setting Telegram bot token`),
+   * and a mirror whose record was just removed must not keep that record's secret alive (VM-1091).
    */
-  *secretRefs(): Generator<{ secret: string; kind: string; id: string; label: string; fixed?: string }> {
+  *secretRefs(): Generator<{ secret: string; kind: string; id: string; label: string }> {
     for (const r of this.repo.list()) {
       if (r.migrated_table && MIRRORED_TABLES.has(r.migrated_table)) continue;
       for (const secret of [r.auth.secret, ...Object.values(r.auth.extra)]) {
         // External refs (VM-852) are not vault secrets: nothing to keep alive there.
         if (secret && !parseExternalSecretRef(secret)) {
-          yield {
-            secret,
-            kind: 'integration',
-            id: r.id,
-            label: `integration ${r.name}`,
-            // The environment's Gitea takes its secret name from there on every start.
-            ...(r.source === 'env' && secret === r.auth.secret
-              ? { fixed: 'named by VIBEM_GITEA_TOKEN_SECRET in the master environment' }
-              : {}),
-          };
+          yield { secret, kind: 'integration', id: r.id, label: `integration ${r.name}` };
         }
       }
     }

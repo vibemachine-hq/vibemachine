@@ -54,12 +54,12 @@ export function rolesFor(kinds: readonly string[]): IntegrationRole[] {
 }
 
 /**
- * The roles its card offers: the global repo host only where new projects can get their repos: on a git
- * integration or the built-in server.
+ * The roles its card offers: the global repo host only where new projects can get their repos: on a git provider, the
+ * built-in server or a git integration of its own (Forgejo, Bitbucket; VM-3178).
  */
 export function offeredRoles(i: Pick<Integration, 'kinds' | 'migrated_from'>): IntegrationRole[] {
   const from = i.migrated_from;
-  const hosts = !from || (from.table === 'builtin' && from.key === 'builtin');
+  const hosts = !from || from.table === 'git_providers' || (from.table === 'builtin' && from.key === 'builtin');
   return rolesFor(i.kinds).filter((r) => r !== 'repo_host' || hosts);
 }
 

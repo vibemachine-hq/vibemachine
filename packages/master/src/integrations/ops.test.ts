@@ -1,5 +1,5 @@
-// Generic git ops (SPEC §17.44.6, task VM-821) on the git integration of the master's environment: its ops
-// run on the git provider built at start, for the project whose git host it is, on the
+// Generic git ops (SPEC §17.44.6, task VM-821) on a migrated git integration: until the git adapters move (M15) the
+// ops run on the legacy git provider the integration mirrors, for the project whose git provider it is, on the
 // project's own repos; a rate limit caps a run's calls per minute.
 import { ExtensionRegistry } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -15,7 +15,7 @@ import { CI_ARTIFACT_MAX_BYTES, gitOps, IntegrationOpsService, workflowInputs } 
 import { untrustedSources } from '../runs/merge.js';
 import { IntegrationService } from './service.js';
 
-describe('git ops through the git integration of the environment (VM-821)', () => {
+describe('git ops through a migrated git integration (VM-821)', () => {
   let mdb: MasterDatabase;
   let git: FakeGitProvider;
   let ops: IntegrationOpsService;
@@ -58,13 +58,13 @@ describe('git ops through the git integration of the environment (VM-821)', () =
       },
       'owner',
     );
-    mdb.repos.integrations.update(created.id, { source: 'env' });
+    mdb.repos.integrations.update(created.id, { migrated_table: 'git_providers', migrated_key: 'home' });
     ops = new IntegrationOpsService({
       integrations,
       repos: mdb.repos,
       permissions: new PermissionService(mdb.repos),
       events,
-      hostGit: (name) => (name === 'home' ? git : undefined),
+      legacyGit: (name) => (name === 'home' ? git : undefined),
       projectGitName: () => projectGit,
       ratePerMinute: () => rate,
     });

@@ -1,9 +1,10 @@
 // SecretField (inline secrets, task VM-66): paste a value (default) or pick an existing secret; an edit form shows
 // where the current value is stored and who uses it.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Secret } from '@vibem/shared';
+import type { GitProviderEntry, Secret } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { ownedSecret } from '../pages/settings/GitSettings.js';
 import { usedBy } from '../pages/settings/VaultSettings.js';
 import { externalRefOf, SecretField, usedByText } from './SecretField.js';
 import { SECRETS_KEY } from '../pages/settings/queryKeys.js';
@@ -66,12 +67,22 @@ describe('SecretField (task VM-66)', () => {
     expect(rotate).toContain('Saving replaces the value of GITEA_TOKEN_GITEA_LAN (rotation).');
   });
 
-  it('usedByText / usedBy prefer the master list', () => {
+  it('usedByText / usedBy prefer the master list; ownedSecret only for an auto-created, otherwise unused secret', () => {
     expect(usedByText(secrets[0])).toBe('git provider gitea-home');
     expect(usedBy(secrets[0]!, [{ name: 'acc', secret: 'GITEA_TOKEN_GITEA_LAN' }])).toEqual([
       'git provider gitea-home',
     ]);
     expect(usedBy({ name: 'OLD' }, [{ name: 'acc', secret: 'OLD' }])).toEqual(['account acc']);
+    const entry = { name: 'gitea-home', token_secret: 'GITEA_TOKEN_GITEA_LAN' } as GitProviderEntry;
+    expect(ownedSecret(entry, secrets)).toBe('GITEA_TOKEN_GITEA_LAN');
+    expect(ownedSecret({ ...entry, token_secret: 'SHARED' }, secrets)).toBeNull();
+    expect(ownedSecret({ ...entry, name: 'other' }, secrets)).toBeNull();
+    const shared = secrets.map((s) =>
+      s.name === 'GITEA_TOKEN_GITEA_LAN'
+        ? { ...s, used_by: [...s.used_by!, { kind: 'account', id: 'a', label: 'account a' }] }
+        : s,
+    );
+    expect(ownedSecret(entry, shared)).toBeNull();
   });
 });
 

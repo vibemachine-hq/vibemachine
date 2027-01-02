@@ -65,9 +65,9 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
 
       await page.goto(`${base()}/settings?section=git`);
       await expect(
-        page.getByRole('heading', { name: 'Git hosts' }).or(page.getByText('Git hosts')).first(),
+        page.getByRole('heading', { name: 'Git providers' }).or(page.getByText('Git providers')).first(),
       ).toBeVisible();
-      await page.getByRole('button', { name: 'Add git host' }).click();
+      await page.getByRole('button', { name: 'Add git provider' }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Provider').selectOption('gitea');
       await dialog.getByLabel(/^Name/).fill(name);
@@ -91,19 +91,19 @@ test('secrets: inline secret flows and the vault', { tag: '@smoke' }, async ({ p
       // The host does not exist: the dialog says that the test failed.
       await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(page.getByRole('list', { name: 'Git hosts' }).getByText(name, { exact: true })).toBeVisible();
+      await expect(page.getByRole('list', { name: 'Git providers' }).getByText(name, { exact: true })).toBeVisible();
 
       // The edit dialog says where the token is stored and who uses it.
       await page.getByRole('button', { name: `Edit ${name}` }).click();
       await expect(page.getByTestId('secret-stored-in')).toContainText(`Stored in vault as ${secretName}`);
-      await expect(page.getByTestId('secret-stored-in')).toContainText(`used by integration ${name}`);
+      await expect(page.getByTestId('secret-stored-in')).toContainText(`used by git provider ${name}`);
       await shot(page, info, 'inline-secret-edit-provider');
       await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
 
       // Settings › Secrets lists it as used by the provider — and the value never came back from the API.
       await page.goto(`${base()}/settings?section=secrets`);
       const row = page.getByRole('row').filter({ hasText: secretName });
-      await expect(row).toContainText(`integration ${name}`);
+      await expect(row).toContainText(`git provider ${name}`);
       await row.scrollIntoViewIfNeeded();
       await shot(page, info, 'inline-secret-vault-list');
       const listed = await page.request.get(`${base()}/api/v1/secrets`);

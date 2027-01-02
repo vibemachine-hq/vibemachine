@@ -10,16 +10,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
-import { newId } from '../src/db/ids.js';
 import { loadEnv } from '../src/env.js';
 import { EventBus } from '../src/events/bus.js';
 import { FakeGitProvider } from '../src/git/fake.js';
-import type { GitProviderService } from '../src/git/providers.js';
+import { GitProviderService } from '../src/git/providers.js';
 import { RepoService } from '../src/projects/repos.js';
 import { ProjectSecretNeeds } from '../src/projects/secret-needs.js';
 import { ProjectService } from '../src/projects/service.js';
 import { memoryDb } from './db.js';
-import { gitHosts } from './git-hosts.js';
 
 class NamedFake extends FakeGitProvider {
   constructor(override readonly name: string) {
@@ -46,19 +44,18 @@ describe('GitProviderService (task 411)', () => {
     registry.registerBuiltin('git', builtin);
     // The env Gitea is registered only with its URL (extensions.ts).
     if (env.giteaUrl) registry.registerBuiltin('git', new NamedFake('gitea'));
-    ({ providers } = gitHosts({
-      db,
+    providers = new GitProviderService({
+      repos: db.repos,
       registry,
       env,
-      events: bus,
-      build: (cfg) => {
+      ...(bus ? { events: bus } : {}),
+      createGitea: (cfg) => {
         const git = new NamedFake('gitea');
-        added.set(cfg.url!, git);
+        added.set(cfg.url, git);
         return git;
       },
-    }));
+    });
     providers.seed();
-    providers.storeDefault();
   };
   beforeEach(() => {
     db = memoryDb();
@@ -72,8 +69,8 @@ describe('GitProviderService (task 411)', () => {
     const old = db.repos.projects.create({ slug: 'old', name: 'Old' });
     setup();
     expect(providers.list().map((p) => [p.name, p.kind, p.is_default, p.env])).toEqual([
-      ['builtin', 'builtin', true, true],
       ['none', 'none', false, true],
+      ['builtin', 'builtin', true, true],
     ]);
     expect(db.repos.projects.get(old.id)?.git_provider).toBe('builtin');
     // A provider that knows its URL without a check (the built-in one) lists it (task 430).
@@ -89,10 +86,9 @@ describe('GitProviderService (task 411)', () => {
     const bundled = { ...ENV, gitProvider: 'gitea', giteaUrl: 'http://gitea:3000' } as typeof ENV & {
       giteaUrl: string;
     };
-    const row = () => db.repos.integrations.byName('gitea');
     setup(bundled);
     expect(providers.defaultName()).toBe('gitea');
-    expect(row()).toMatchObject({ source: 'env', url: 'http://gitea:3000' });
+    expect(db.repos.gitProviders.get('gitea')).toMatchObject({ env: true, url: 'http://gitea:3000' });
     const projects = new ProjectService({ db, git: builtin, gitFor: providers });
     await projects.create({ name: 'On gitea' }, 'owner');
     const id = db.repos.projects.getBySlug('on-gitea')!.id;
@@ -100,10 +96,11 @@ describe('GitProviderService (task 411)', () => {
 
     // The update: no VIBEM_GITEA_URL any more (the master falls back to builtin for its env default).
     setup();
-    expect(row()).toMatchObject({
-      source: 'owner',
+    expect(db.repos.gitProviders.get('gitea')).toMatchObject({
+      env: false,
       url: 'http://gitea:3000',
-      auth: { secret: 'GITEA_ADMIN_TOKEN' },
+      token_secret: 'GITEA_ADMIN_TOKEN',
+      is_default: true,
     });
     expect(providers.defaultName()).toBe('gitea');
     // Built from its row now, like a Gitea the owner added: the project keeps its provider.
@@ -111,9 +108,9 @@ describe('GitProviderService (task 411)', () => {
     expect(providers.list().find((p) => p.name === 'gitea')).toMatchObject({ env: false, error: null });
     // A second start changes nothing; VIBEM_GITEA_URL set again hands the row back to the env.
     setup();
-    expect(row()?.source).toBe('owner');
+    expect(db.repos.gitProviders.get('gitea')?.env).toBe(false);
     setup(bundled);
-    expect(row()?.source).toBe('env');
+    expect(db.repos.gitProviders.get('gitea')?.env).toBe(true);
   });
 
   it('a Gitea added and made default hosts new projects; older ones keep builtin; an explicit choice wins', async () => {
@@ -169,16 +166,16 @@ describe('GitProviderService (task 411)', () => {
     providers.setDefault('home-gitea', 'owner');
     const p = await projects.create({ name: 'On home' }, 'owner');
 
-    expect(() => providers.patch('home-gitea', { name: 'builtin' }, undefined, 'o')).toThrow(/reserved/);
+    expect(() => providers.patch('home-gitea', { name: 'builtin' }, undefined, 'o')).toThrow(/already exists/);
     expect(() => providers.patch('home-gitea', { name: 'gitea' }, undefined, 'o')).toThrow(/reserved/);
-    expect(() => providers.patch('builtin', { name: 'mine' }, undefined, 'o')).toThrow(/built in/);
+    expect(() => providers.patch('builtin', { name: 'mine' }, undefined, 'o')).toThrow(/environment/);
     const renamed = providers.patch('home-gitea', { name: 'gitea-home' }, undefined, 'owner');
     expect(renamed).toMatchObject({ name: 'gitea-home', is_default: true, projects: 1, url: 'http://gitea.lan' });
     expect(db.repos.projects.get(p.id)?.git_provider).toBe('gitea-home');
     expect(providers.forProject(p.id)).toBe(added.get('http://gitea.lan'));
-    expect(providers.list().map((e) => e.name)).toEqual(['builtin', 'none', 'gitea-home']);
-    const [ev] = db.repos.events.list({ type: 'integration.renamed' });
-    expect(ev).toMatchObject({ data: { from: 'home-gitea', name: 'gitea-home' } });
+    expect(providers.list().map((e) => e.name)).toEqual(['none', 'builtin', 'gitea-home']);
+    const [ev] = db.repos.events.list({ type: 'git_provider.renamed' });
+    expect(ev).toMatchObject({ summary: 'git provider renamed home-gitea → gitea-home', data: { from: 'home-gitea' } });
     // The old name still addresses it (test, set, default) until another provider takes it.
     expect(providers.resolve('home-gitea')).toBe('gitea-home');
     expect((await providers.check('home-gitea')).url).toBe('http://gitea.lan');
@@ -208,8 +205,8 @@ describe('GitProviderService (task 411)', () => {
   it('guards: env providers are not edited or removed; the default and used providers are not removed', async () => {
     setup();
     const projects = new ProjectService({ db, git: builtin, gitFor: providers });
-    expect(() => providers.patch('builtin', { url: 'http://x' }, undefined, 'owner')).toThrow(/built in/);
-    expect(() => providers.delete('builtin', 'owner')).toThrow(/cannot be changed or removed/);
+    expect(() => providers.patch('builtin', { url: 'http://x' }, undefined, 'owner')).toThrow(/environment/);
+    expect(() => providers.delete('builtin', 'owner')).toThrow(/cannot be removed/);
     providers.create({ name: 'g2', kind: 'gitea', url: 'http://g2', token_secret: 'T' }, 'owner');
     expect(() => providers.create({ name: 'g2', kind: 'gitea', url: 'http://g2', token_secret: 'T' }, 'o')).toThrow(
       /already exists/,
@@ -217,19 +214,22 @@ describe('GitProviderService (task 411)', () => {
     // Reserved built-in names (not listed without their env) get their own message (VM-45).
     expect(() =>
       providers.create({ name: 'gitea', kind: 'gitea', url: 'http://gitea.lan', token_secret: 'T' }, 'o'),
-    ).toThrow(/name gitea is reserved for the Gitea of the environment .*choose another name/);
+    ).toThrow(
+      /name gitea is reserved for the Gitea configured by the environment .*choose another name \(e\.g\. gitea-gitea-lan\)/,
+    );
     expect(providers.list().map((p) => p.name)).not.toContain('gitea');
     expect(() => providers.create({ name: 'none', kind: 'gitea', url: 'http://g', token_secret: 'T' }, 'o')).toThrow(
-      /reserved for no git host/,
+      /git provider none already exists/,
     );
     providers.setDefault('g2', 'owner');
-    expect(() => providers.delete('g2', 'owner')).toThrow(/is used by .*repo_host/);
+    expect(() => providers.delete('g2', 'owner')).toThrow(/default provider/);
     await projects.create({ name: 'On g2' }, 'owner');
     providers.setDefault('builtin', 'owner');
-    expect(() => providers.delete('g2', 'owner')).toThrow(/g2 hosts the project/);
+    expect(() => providers.delete('g2', 'owner')).toThrow(/1 project use g2/);
     const first = providers.forProject(db.repos.projects.getBySlug('on-g2')!.id);
-    const patched = providers.patch('g2', { owner: 'team' }, [1], 'owner');
-    expect(patched).toMatchObject({ owner: 'team', version: 2 });
+    // Version 2 after becoming the default once.
+    const patched = providers.patch('g2', { owner: 'team' }, [2], 'owner');
+    expect(patched).toMatchObject({ owner: 'team', version: 3 });
     // A changed row gets a fresh instance.
     expect(providers.forProject(db.repos.projects.getBySlug('on-g2')!.id)).not.toBe(first);
   });
@@ -248,7 +248,7 @@ describe('GitProviderService (task 411)', () => {
     providers.create({ name: 'g2', kind: 'gitea', url: 'http://g2', token_secret: 'T' }, 'owner');
     db.repos.projects.create({ slug: 'internal-g2', name: 'Internal', internal: true, git_provider: 'g2' } as never);
     expect(providers.list().find((p) => p.name === 'g2')).toMatchObject({ projects: 0 });
-    expect(() => providers.delete('g2', 'owner')).toThrow(/g2 hosts the project/);
+    expect(() => providers.delete('g2', 'owner')).toThrow(/1 project use g2/);
   });
 
   it('moves a project to another provider once its repos live there; tasks and repos stay, old links go (VM-1355)', async () => {
@@ -447,11 +447,9 @@ describe('GitProviderService (task 411)', () => {
     expect(providers.create({ name: 'q', kind: 'gitea', url, token_secret: 'T' }, 'owner').url).toBe(shown);
     expect(providers.list().find((p) => p.name === 'q')?.url).toBe(shown);
     providers.patch('q', { url: shown, owner: 'team' }, undefined, 'owner');
-    expect(db.repos.integrations.byName('q')).toMatchObject({ url, settings: { owner: 'team' } });
+    expect(db.repos.gitProviders.get('q')).toMatchObject({ url, owner: 'team' });
     // From VIBEM_GITEA_URL, where nothing refuses a user part.
-    db.repos.integrations.update(db.repos.integrations.byName('q')!.id, {
-      url: 'https://bot:madeup@gitea.example.com',
-    }); // secret-scan: allow (fake)
+    db.repos.gitProviders.update('q', { url: 'https://bot:madeup@gitea.example.com' }); // secret-scan: allow (fake)
     expect(providers.list().find((p) => p.name === 'q')?.url).toBe('https://***@gitea.example.com');
     expect(seen.length).toBeGreaterThan(1);
     expect(JSON.stringify(seen)).not.toContain('madeup');
@@ -570,7 +568,7 @@ describe('git providers API (task 411)', () => {
 
   it('owner adds a Gitea; the global controller picks the default, renames, tests and deletes, never URL or token (VM-346)', async () => {
     const list = (await api('GET', '/git/providers', 'ctl')).json().items as GitProviderEntry[];
-    expect(list.map((p) => p.name)).toEqual(['builtin', 'none']);
+    expect(list.map((p) => p.name)).toEqual(['none', 'builtin']);
     expect(list.find((p) => p.is_default)?.name).toBe('builtin');
     const body = { name: 'gitea-home', kind: 'gitea', url: 'http://gitea.lan:3000', token_secret: 'GITEA_HOME_TOKEN' };
     expect((await api('POST', '/git/providers', 'ctl', body)).statusCode).toBe(403);
@@ -615,16 +613,14 @@ describe('git providers API (task 411)', () => {
       const res = await api('POST', '/git/providers', 'owner', { ...base, name, url });
       expect(res.statusCode, `${url}: ${res.body}`).toBe(400);
       expect(res.json().error.code).toBe('validation_failed');
-      expect(db.repos.integrations.byName(name)).toBeUndefined();
+      expect(db.repos.gitProviders.get(name)).toBeUndefined();
     }
     expect(
       (await api('POST', '/git/providers', 'owner', { ...base, name: 'ok', url: 'https://g.lan' })).statusCode,
     ).toBe(201);
     expect((await api('PATCH', '/git/providers/ok', 'owner', { url: 'file:///x' })).statusCode).toBe(400);
     // A row stored before validation existed: listing still works and names the problem.
-    const ok = db.repos.integrations.byName('ok')!;
-    db.repos.integrations.update(ok.id, { name: 'bad', url: 'file:///etc/passwd' });
-    db.repos.integrations.create({ ...ok, id: newId() });
+    db.repos.gitProviders.create({ name: 'bad', kind: 'gitea', url: 'file:///etc/passwd', token_secret: 'X' });
     const list = await api('GET', '/git/providers', 'owner');
     expect(list.statusCode, list.body).toBe(200);
     const bad = (list.json().items as GitProviderEntry[]).find((p) => p.name === 'bad');

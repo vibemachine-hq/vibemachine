@@ -14,9 +14,7 @@ import { FakeGitProvider } from '../src/git/fake.js';
 import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
 import { SecretVault } from '../src/secrets/index.js';
-import { migrateGitHosts } from '../src/integrations/git-hosts-migration.js';
 import { memoryDb } from './db.js';
-import { seedGitProviders } from './legacy-git-providers.js';
 
 class NamedFake extends FakeGitProvider {
   constructor(override readonly name: string) {
@@ -167,7 +165,7 @@ describe('secret and API token renames (task VM-105)', () => {
       gate_hooks: { deploy: { secret: 'NEW_TOKEN' } },
     });
     expect(db.repos.accounts.getByName('claude-api')?.secret).toBe('NEW_TOKEN');
-    expect(db.repos.integrations.byName('gitea-home')?.auth.secret).toBe('NEW_TOKEN');
+    expect(db.repos.gitProviders.get('gitea-home')?.token_secret).toBe('NEW_TOKEN');
     const repo = db.repos.repos.listAll().find((r) => r.name === 'lib')!;
     expect(repo.credential).toBe('NEW_TOKEN');
     expect(repo.mirrors[0]?.credential).toBe('NEW_TOKEN');
@@ -209,7 +207,7 @@ describe('secret and API token renames (task VM-105)', () => {
     const again = await api('PATCH', '/secrets/FIRST', { name: 'THIRD' });
     expect(again.statusCode, again.body).toBe(200);
     expect(again.json().name).toBe('THIRD');
-    expect(db.repos.integrations.byName('gitea-home')?.auth.secret).toBe('THIRD');
+    expect(db.repos.gitProviders.get('gitea-home')?.token_secret).toBe('THIRD');
     const del = await api('DELETE', '/secrets/SECOND');
     expect(del.statusCode).toBe(404);
     expect(del.json().error.message).toContain('renamed to THIRD');
@@ -237,15 +235,14 @@ describe('secret and API token renames (task VM-105)', () => {
 
     // The env-seeded provider takes its secret name from VIBEM_GITEA_TOKEN_SECRET: the rename is refused, listing it,
     // and nothing changes.
-    seedGitProviders(db, [{ name: 'gitea', kind: 'gitea', env: true, token_secret: 'A_SECRET' }]);
-    migrateGitHosts(db);
+    db.repos.gitProviders.create({ name: 'gitea', kind: 'gitea', env: true, token_secret: 'A_SECRET' });
     db.repos.accounts.create({ provider: 'claude', name: 'claude-api', kind: 'api_key', secret: 'A_SECRET' });
     const refused = await api('PATCH', '/secrets/A_SECRET', { name: 'RENAMED' });
     expect(refused.statusCode).toBe(409);
     expect(refused.json().error).toMatchObject({
       details: {
         reason: 'in_use',
-        used_by: [{ kind: 'integration', label: expect.stringContaining('VIBEM_GITEA_TOKEN_SECRET') }],
+        used_by: [{ kind: 'git_provider', id: 'gitea', label: expect.stringContaining('VIBEM_GITEA_TOKEN_SECRET') }],
       },
     });
     expect(vault.reveal('A_SECRET')).toBe(VALUE);

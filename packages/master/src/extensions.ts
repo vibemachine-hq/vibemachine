@@ -20,7 +20,7 @@ import { ForgejoIntegrationAdapter } from './git/forgejo-adapter.js';
 import { GiteaIntegrationAdapter } from './git/gitea-adapter.js';
 import { GitHubIntegrationAdapter } from './git/github-adapter.js';
 import { GitLabIntegrationAdapter } from './git/gitlab-adapter.js';
-import { createGitProvider } from './git/factory.js';
+import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
 import { DEPLOY_PROVIDERS, DeployIntegrationAdapter } from './integrations/deploy-adapter.js';
 import { DiscordIntegrationAdapter } from './integrations/notify-discord.js';
 import { MatrixIntegrationAdapter } from './integrations/notify-matrix.js';
@@ -93,11 +93,11 @@ export function registerMasterBuiltins({
   registry.registerBuiltin('adapter', new GiteaIntegrationAdapter());
   // Forgejo (+ the Codeberg preset, VM-829): Gitea's API and provider code, its own server check.
   registry.registerBuiltin('adapter', new ForgejoIntegrationAdapter());
-  // GitHub (VM-830): its git facet builds the GitHub hosts.
+  // GitHub (VM-830): added GitHub hosts are built through its git facet (hostedFactory).
   registry.registerBuiltin('adapter', new GitHubIntegrationAdapter());
   // GitLab (VM-831): gitlab.com and self-managed, built the same way.
   registry.registerBuiltin('adapter', new GitLabIntegrationAdapter());
-  // Bitbucket Cloud (VM-1160): host, ops, Test and health.
+  // Bitbucket Cloud (VM-1160): reachable as an integration (ops, Test, health); not a legacy git provider kind.
   registry.registerBuiltin('adapter', new BitbucketIntegrationAdapter());
   // Any OCI registry (VM-834): an external registry setting whose host has no adapter of its own.
   registry.registerBuiltin('adapter', new OciRegistryAdapter());
@@ -164,8 +164,8 @@ export function selectGitProvider(registry: ExtensionRegistry, env: Pick<MasterE
 }
 
 /**
- * Builds the Gitea of the environment and the setup wizard's probe through the `gitea` integration adapter's git
- * facet (task VM-828); its token is read from the vault on every call, as before.
+ * Builds a Gitea instance (the env one, and those the owner adds at runtime: decision 59, task 411) through the
+ * `gitea` integration adapter's git facet (task VM-828); its token is read from the vault on every call, as before.
  * Without that adapter in `registry` (a plugin replaced it with one lacking a git facet) the provider is built directly.
  */
 export function giteaFactory(vault: Pick<SecretVault, 'reveal'> | undefined, registry?: ExtensionRegistry) {
@@ -231,5 +231,53 @@ export function vaultBackedConfig(input: {
       },
       extra: {},
     },
+  };
+}
+
+/**
+ * Builds a GitHub or GitLab instance the owner added at runtime (task VM-16); its token is read from the vault on every
+ * call. GitHub and GitLab go through their integration adapters' git facets (tasks VM-830, VM-831), like Gitea;
+ * without that adapter (a plugin replaced it with one lacking a facet) the provider is built directly.
+ */
+export function hostedFactory(
+  vault: Pick<SecretVault, 'reveal'> | undefined,
+  registry?: ExtensionRegistry,
+  /**
+   * The integration row of a provider record by its name (VM-1159), read on every call: a row with auth method
+   * `app` (a GitHub App) gives the facet its auth and settings — the record only knows a token secret.
+   */
+  rowConfig?: (name: string) => IntegrationConfig | undefined,
+) {
+  return (cfg: HostedProviderConfig): GitProvider => {
+    const facet = registry?.get('adapter', cfg.kind)?.facets?.git;
+    if (!facet) return createHostedProvider(cfg, vault);
+    const base = vaultBackedConfig({
+      name: cfg.kind,
+      provider: cfg.kind,
+      kinds: ['git'],
+      url: cfg.url,
+      settings: cfg.owner ? { owner: cfg.owner } : {},
+      secretName: cfg.tokenSecret,
+      vault,
+    });
+    if (!rowConfig || !cfg.name) return facet(base);
+    const name = cfg.name;
+    const app = (): IntegrationConfig | undefined => {
+      const row = rowConfig(name);
+      return row?.auth.method === 'app' ? row : undefined;
+    };
+    return facet({
+      id: base.id,
+      name: base.name,
+      provider: base.provider,
+      kinds: base.kinds,
+      url: base.url,
+      get settings() {
+        return app()?.settings ?? base.settings;
+      },
+      get auth() {
+        return app()?.auth ?? base.auth;
+      },
+    });
   };
 }

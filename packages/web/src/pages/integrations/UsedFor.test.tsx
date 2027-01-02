@@ -36,7 +36,9 @@ describe('UsedFor (VM-1757)', () => {
 
   it('offers the repo host only where new projects can get their repos (VM-3101)', () => {
     const git = (migrated_from: From) => offeredRoles({ kinds: ['git', 'tracker'], migrated_from } as never);
+    expect(git({ table: 'git_providers', key: 'lab' })).toEqual(['repo_host', 'issue_sources']);
     expect(git({ table: 'builtin', key: 'builtin' })).toEqual(['repo_host', 'issue_sources']);
+    // A Forgejo or Bitbucket has no record and hosts them itself (VM-3178).
     expect(git(null)).toEqual(['repo_host', 'issue_sources']);
     expect(git({ table: 'config', key: 'x' })).toEqual(['issue_sources']);
   });
@@ -65,7 +67,7 @@ describe('UsedFor (VM-1757)', () => {
         name: 'gitea-lab',
         kinds: ['git', 'registry'],
         enabled: true,
-        migrated_from: null,
+        migrated_from: { table: 'git_providers', key: 'gitea-lab' },
       },
       { repo_host: 'gitea-lab', registry: 'builtin' },
     );

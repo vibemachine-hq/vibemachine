@@ -30,9 +30,7 @@ import type { BuiltinRegistryDeps } from '../src/registry/facet.js';
 import { OciRegistryAdapter } from '../src/registry/oci-adapter.js';
 import { RegistryService, type RegistryNodes } from '../src/registry/service.js';
 import { SecretVault } from '../src/secrets/index.js';
-import { migrateGitHosts } from '../src/integrations/git-hosts-migration.js';
 import { memoryDb } from './db.js';
-import { seedGitProviders } from './legacy-git-providers.js';
 import { setRegistry, type RegistryInput } from './registry-setting.js';
 
 const noNetwork = () => Promise.reject(new Error('no network in this test'));
@@ -60,16 +58,13 @@ beforeEach(() => {
   vault.put({ name: 'REG_PULL', value: 'reg-pull-only' });
   project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
   // The Gitea's git row is its registry (VM-1695).
-  seedGitProviders(db, [
-    {
-      name: gitea.name,
-      kind: 'gitea',
-      url: gitea.url,
-      owner: gitea.owner,
-      token_secret: gitea.token_secret,
-    },
-  ]);
-  migrateGitHosts(db);
+  db.repos.gitProviders.create({
+    name: gitea.name,
+    kind: 'gitea',
+    url: gitea.url,
+    owner: gitea.owner,
+    token_secret: gitea.token_secret,
+  });
   dir = mkdtempSync(join(tmpdir(), 'vibem-registry-integrations-'));
   tokens = new RegistryTokens({ dir: join(dir, 'registry') });
 });

@@ -38,7 +38,7 @@ type RunAction = Of<'uncordon' | 'backup' | 'check_login'>;
 export type DialogAction = Of<'login' | 'replace_credential' | 'add_node' | 'free_disk'>;
 
 const PAGE: Record<Of<'open'>['params']['page'], { label: string; to: (node: string) => string }> = {
-  git: { label: 'Open git hosts', to: () => '/integrations/git' },
+  git: { label: 'Open git providers', to: () => '/integrations/git' },
   automations: { label: 'Open automations', to: () => '/settings/automations' },
   preview_dns: { label: 'Open Preview DNS', to: () => '/settings/preview' },
   jobs_queued: { label: 'Open queued jobs', to: () => '/activity/jobs?status=queued' },

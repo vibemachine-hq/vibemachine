@@ -5,7 +5,6 @@ import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
-import { gitHosts } from '../../test/git-hosts.js';
 import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -13,10 +12,9 @@ import { loadEnv } from '../env.js';
 import { Redactor } from '../redact.js';
 import { SecretVault } from '../secrets/index.js';
 import { FakeGitProvider } from './fake.js';
-import { GitHubIntegrationAdapter } from './github-adapter.js';
 import { GitHubProvider } from './github.js';
-import { GitLabIntegrationAdapter } from './gitlab-adapter.js';
 import { GitLabProvider } from './gitlab.js';
+import { GitProviderService } from './providers.js';
 
 class NamedFake extends FakeGitProvider {
   constructor(override readonly name: string) {
@@ -134,21 +132,46 @@ describe('GitHub/GitLab providers over the API (VM-16)', () => {
 });
 
 describe('GitProviderService with hosted kinds (VM-16)', () => {
-  it('builds GitHub and GitLab hosts through their adapters, the default for new projects included', () => {
+  it('builds GitHub/GitLab rows with createHosted, and refuses them when this master has no factory', async () => {
     const db = memoryDb();
     try {
       const registry = new ExtensionRegistry();
       registry.registerBuiltin('git', new NamedFake('builtin') as GitProvider);
-      registry.registerBuiltin('adapter', new GitHubIntegrationAdapter());
-      registry.registerBuiltin('adapter', new GitLabIntegrationAdapter());
-      const { providers: svc } = gitHosts({ db, registry });
+      const env = { gitProvider: 'builtin', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'T' };
+      const built: { kind: string; url: string; owner: string | null; tokenSecret: string | null }[] = [];
+      const svc = new GitProviderService({
+        repos: db.repos,
+        registry,
+        env,
+        createGitea: () => new NamedFake('gitea'),
+        createHosted: (cfg) => {
+          built.push(cfg);
+          return cfg.kind === 'github'
+            ? new GitHubProvider({ url: cfg.url, token: () => 't' })
+            : new GitLabProvider({ url: cfg.url, token: () => 't' });
+        },
+      });
       svc.seed();
       svc.create({ name: 'gh', kind: 'github', url: 'https://github.com/', token_secret: 'GH' }, 'owner');
       svc.create({ name: 'gl', kind: 'gitlab', url: 'https://gitlab.com', owner: 'g', token_secret: 'GL' }, 'owner');
       expect(svc.get('gh')).toBeInstanceOf(GitHubProvider);
       expect(svc.get('gl')).toBeInstanceOf(GitLabProvider);
+      expect(built).toEqual([
+        { kind: 'github', url: 'https://github.com', owner: null, tokenSecret: 'GH', name: 'gh' },
+        { kind: 'gitlab', url: 'https://gitlab.com', owner: 'g', tokenSecret: 'GL', name: 'gl' },
+      ]);
       svc.setDefault('gh', 'owner');
       expect(svc.forNewProject().git).toBeInstanceOf(GitHubProvider);
+
+      const bare = new GitProviderService({
+        repos: db.repos,
+        registry,
+        env,
+        createGitea: () => new NamedFake('gitea'),
+      });
+      expect(() =>
+        bare.create({ name: 'gh2', kind: 'github', url: 'https://github.com', token_secret: 'GH' }, 'owner'),
+      ).toThrow(/github providers are not available/);
     } finally {
       db.close();
     }

@@ -88,9 +88,9 @@ describe('inline secrets: git provider token (task VM-65)', () => {
     // The secrets list shows it as auto-created and used by the provider.
     let list = await secrets();
     expect(list.find((s) => s.name === 'GITEA_TOKEN_GITEA_LAN')).toMatchObject({
-      created_for: `integration:${add.json().integration}`,
+      created_for: 'git_provider:gitea-home',
       project_ids: [],
-      used_by: [{ kind: 'integration', id: add.json().integration, label: 'integration gitea-home' }],
+      used_by: [{ kind: 'git_provider', id: 'gitea-home', label: 'git provider gitea-home' }],
     });
 
     // A new value rotates the same secret (same name, new value, version bumped).
@@ -120,7 +120,7 @@ describe('inline secrets: git provider token (task VM-65)', () => {
       token_secret: { secret: 'NOPE' },
     });
     expect(missing.statusCode).toBe(404);
-    expect(db.repos.integrations.byName('gitea-three')).toBeUndefined();
+    expect(db.repos.gitProviders.get('gitea-three')).toBeUndefined();
 
     // Pasting a value over a hand-made secret creates a new auto-named one instead of overwriting the shared one.
     await api('POST', '/secrets', { name: 'SHARED_TOKEN', value: 'shared-value-1234' });

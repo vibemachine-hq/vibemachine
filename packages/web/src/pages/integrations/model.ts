@@ -57,8 +57,8 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
     label: 'Git',
     kind: 'git',
     blurb: 'Where project repos live: clone, push, merge, webhooks.',
-    addLabel: 'Add git host',
-    addTitle: 'Add a git host',
+    addLabel: 'Add git provider',
+    addTitle: 'Add a git provider',
     group: 'Git integrations',
   },
   {
@@ -132,13 +132,25 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
  */
 export const PANEL_TABS: ReadonlySet<string> = new Set(['git', 'registry', 'notifications', 'ai', 'mcp']);
 
+/**
+ * A mirrored git host that is a registry too (VM-1210): its registry's tokens are set on its card on the Registry tab,
+ * which no panel of that tab lists. On the Git tab the list of hosts holds it.
+ */
+export function needsIntegrationCard(
+  i: Pick<Integration, 'provider' | 'migrated_from'> & { kinds?: readonly string[] },
+): boolean {
+  if (i.migrated_from?.table !== 'git_providers' || !i.kinds?.includes('registry')) return false;
+  return (INTEGRATION_EXTRA_SECRET_FIELDS[i.provider]?.length ?? 0) > 0;
+}
+
 /** A channel moved over from the retired notification settings: no panel lists it, so it has its card (VM-2800). */
 const channelRow = (i: Pick<Integration, 'kinds' | 'migrated_from'>): boolean =>
   i.kinds.includes('notify') && i.migrated_from?.table === 'config';
 
 /**
- * The cards a tab lists: the integrations of its kind, without the panel's mirrored rows; sorted by name. On the Git tab
- * every host is a row of the list (`hosts`: their ids), so only an integration that hosts no repos has a card.
+ * The cards a tab lists: the integrations of its kind, without the panel's mirrored rows (except those the panel
+ * cannot fully edit, {@link needsIntegrationCard}); sorted by name. On the Git tab every host is a row of the list
+ * (VM-3178; `hosts`: the ids of those without a record), so only an integration that hosts no repos has a card.
  */
 export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrated_from' | 'provider'>>(
   tab: Pick<IntegrationTab, 'path' | 'kind'>,
@@ -151,7 +163,7 @@ export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrate
       (i) =>
         i.kinds.includes(tab.kind) &&
         !(git && (i.migrated_from !== null || hosts.has(i.id ?? ''))) &&
-        !(PANEL_TABS.has(tab.path) && i.migrated_from !== null && !channelRow(i)),
+        !(PANEL_TABS.has(tab.path) && i.migrated_from !== null && !needsIntegrationCard(i) && !channelRow(i)),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -615,31 +627,27 @@ export function providerChoices(
   return github ? [github, ...choices.filter((c) => c !== github)] : choices;
 }
 
-/**
- * The integration's credential when its pasted value created it and nothing else uses it; else null. Before VM-3179 a
- * git host's token was created for its `git_provider` record.
- */
-export function ownedSecret(
-  i: Pick<Integration, 'id' | 'name' | 'auth'>,
-  secrets: readonly Secret[] | undefined,
-): string | null {
-  const meta = secrets?.find((s) => s.name === i.auth.secret);
-  if (!meta || ![`integration:${i.id}`, `git_provider:${i.name}`].includes(meta.created_for ?? '')) return null;
-  return (meta.used_by ?? []).some((u) => u.id !== i.id) ? null : meta.name;
-}
-
 /** Secrets suitable for testing an HTTP git remote: user-created tokens, not VibeMachine's platform credentials. */
 export function gitRemoteCredentials(secrets: readonly Secret[]): Secret[] {
   return secrets.filter((secret) => !secret.name.startsWith('VIBEM_'));
 }
 
+/** Integrations the master keeps as git provider records (`legacy-bridge.ts`), with that record's name rules. */
+const GIT_RECORDS: ReadonlySet<string> = new Set(['gitea', 'github', 'gitlab']);
+export const isGitRecord = (provider: string): boolean => GIT_RECORDS.has(provider);
+const RESERVED_PROVIDER_NAMES: readonly string[] = ['none', 'builtin', 'gitea'];
+
 /**
- * Names projects call their git host by whether an integration has them or not (the API's rule): `none`, and for a git
- * host `builtin` and `gitea` (the Gitea of the master's environment, task VM-45). Null = free.
+ * Why a git provider record cannot have this name (the API's rules), null when it can. Built-in names stay reserved
+ * even when not listed (`gitea` = the Gitea of the master's environment, task VM-45).
  */
-export function reservedNameProblem(name: string, hostsGit: boolean): string | null {
-  const reserved = hostsGit ? ['none', 'builtin', 'gitea'] : ['none'];
-  return reserved.includes(name.toLowerCase()) ? `${name} is reserved; choose another name.` : null;
+export function gitProviderNameProblem(name: string): string | null {
+  if (RESERVED_PROVIDER_NAMES.includes(name)) {
+    return `${name} is reserved for a built-in provider; choose another name.`;
+  }
+  if (name.length > 40) return `At most 40 characters (${name.length} now).`;
+  if (!/^[a-z][a-z0-9-]*$/.test(name)) return 'Lower-case letters, digits and -, starting with a letter.';
+  return null;
 }
 
 /**
@@ -797,14 +805,15 @@ export function dialogSaysRouteIt(kind: string, entry: Pick<Integration, 'kinds'
 }
 
 /**
- * Providers whose integrations keep their credential in their AI account: the API refuses an external secret ref there
- * (`external_ref_not_allowed`, VM-852). Mirrors the master's `ACCOUNT_PROVIDERS`.
+ * Providers whose integrations keep their credential in a legacy record (accounts, git providers): the API refuses an
+ * external secret ref there (`external_ref_not_allowed`, VM-852) until their migration. Mirrors the master's
+ * `LEGACY_CREATE_PROVIDERS`.
  */
-const ACCOUNT_PROVIDERS: ReadonlySet<string> = new Set(['claude', 'codex']);
+const LEGACY_CREDENTIAL_PROVIDERS: ReadonlySet<string> = new Set(['claude', 'codex', 'gitea', 'github', 'gitlab']);
 
 /**
  * Whether an integration's credential may be an external secret ref (VM-1194, SPEC §17.44.4): not a secrets
- * integration's own credential (no chains), not an AI account's row.
+ * integration's own credential (no chains), not a legacy-backed row (mirrored from a record or created through one).
  */
 export function externalRefAllowed(
   provider: string,
@@ -813,7 +822,7 @@ export function externalRefAllowed(
   const kinds = entry?.kinds ?? INTEGRATION_PROVIDER_KINDS[provider] ?? [];
   if (kinds.includes('secrets')) return false;
   if (entry?.migrated_from) return false;
-  return !ACCOUNT_PROVIDERS.has(provider);
+  return !LEGACY_CREDENTIAL_PROVIDERS.has(provider);
 }
 
 /** The secrets integrations a credential may name (enabled, kind `secrets`, never `self`), sorted by name. */

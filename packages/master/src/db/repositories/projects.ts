@@ -1,5 +1,5 @@
 import type { JsonObject, Project, ProjectCreator, ProjectKind, ProjectStatus } from '@vibem/shared';
-import { asc, count, eq, isNull, or, sql } from 'drizzle-orm';
+import { asc, eq, or, sql } from 'drizzle-orm';
 import { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from '../keys.js';
 import { projects, type ProjectDeletionRecord } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -169,25 +169,6 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
     /** Every project on this git provider or integration, trashed and internal ones too. */
     onGitProvider(name: string): ProjectRecord[] {
       return db.select().from(projects).where(eq(projects.git_provider, name)).all().map(toRecord);
-    },
-
-    /**
-     * Projects per git host. The master's internal project (global controller, task 77) is not one of the owner's
-     * projects and is left out (VM-421: the count matches the Projects page).
-     */
-    gitProviderUsage(): Map<string, number> {
-      const rows = db
-        .select({ name: projects.git_provider, n: count() })
-        .from(projects)
-        .where(eq(projects.internal, false))
-        .groupBy(projects.git_provider)
-        .all();
-      return new Map(rows.filter((r) => r.name !== null).map((r) => [r.name!, r.n]));
-    },
-
-    /** Records `name` on projects created before git hosts were configurable (they keep the host of then). */
-    pinUnassignedGitProvider(name: string): void {
-      db.update(projects).set({ git_provider: name }).where(isNull(projects.git_provider)).run();
     },
 
     /** The git integration was renamed (VM-3178): its projects follow. */

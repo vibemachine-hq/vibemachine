@@ -17,10 +17,10 @@ import { ExtensionRegistry, NoGitProvider, type GitProvider } from '@vibem/share
 import { createProjectRemote } from '../src/git/index.js';
 import { GiteaIntegrationAdapter } from '../src/git/gitea-adapter.js';
 import { vaultBackedConfig } from '../src/extensions.js';
+import { GitProviderService } from '../src/git/providers.js';
 import { RepoService } from '../src/projects/repos.js';
 import { ProjectService } from '../src/projects/service.js';
 import { memoryDb } from './db.js';
-import { gitHosts } from './git-hosts.js';
 import type { Repo, Run } from '@vibem/shared';
 import { gitLsRemote, httpReceivePackProbe } from '../src/git/poll.js';
 import { testRepoAccess, type RepoAccessDeps } from '../src/git/repo-access.js';
@@ -832,12 +832,11 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NoGitProvider());
     const db = memoryDb();
-    const { providers } = gitHosts({
-      db,
+    const providers = new GitProviderService({
+      repos: db.repos,
       registry,
-      env: { gitProvider: 'none' },
-      build: (cfg) =>
-        giteaViaAdapter({ url: cfg.url!, owner: cfg.settings.owner as string | undefined, token: () => token }),
+      env: { gitProvider: 'none', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'GITEA_ADMIN_TOKEN' },
+      createGitea: (cfg) => giteaViaAdapter({ url: cfg.url, owner: cfg.owner ?? undefined, token: () => token }),
     });
     providers.seed();
     providers.create({ name: 'home-gitea', kind: 'gitea', url: baseUrl, owner, token_secret: 'HOME_GITEA' }, 'owner');
@@ -899,12 +898,12 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NoGitProvider());
     const db = memoryDb();
-    const { providers } = gitHosts({
-      db,
+    const providers = new GitProviderService({
+      repos: db.repos,
       registry,
-      env: { gitProvider: 'none' },
-      build: (cfg) =>
-        giteaViaAdapter({ url: cfg.url!, owner: cfg.settings.owner as string | undefined, token: () => providerToken }),
+      env: { gitProvider: 'none', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'GITEA_ADMIN_TOKEN' },
+      createGitea: (cfg) =>
+        giteaViaAdapter({ url: cfg.url, owner: cfg.owner ?? undefined, token: () => providerToken }),
     });
     providers.seed();
     providers.create(

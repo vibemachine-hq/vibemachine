@@ -5,10 +5,10 @@ import { describe, expect, it } from 'vitest';
 import type { IntegrationConfig } from '@vibem/shared';
 import { GitHubIntegrationAdapter } from './github-adapter.js';
 import { ExtensionRegistry } from '@vibem/shared';
-import { memoryDb } from '../../test/db.js';
+import { hostedFactory } from '../extensions.js';
 import { appJwt, githubAppProblem, GITHUB_APP_KEY } from './github-app.js';
 import type { GitHubProvider } from './github.js';
-import { IntegrationService, mcpToggle } from '../integrations/service.js';
+import { mcpToggle } from '../integrations/service.js';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -294,54 +294,25 @@ describe('GitHub App as the auth method (VM-1159)', () => {
     expect(g.calls.filter((c) => c.url.endsWith('/access_tokens'))).toHaveLength(1);
   });
 
-  it('a git host built from its integration follows a token and a later App login', async () => {
+  it('a git provider record built through the factory follows its integration row live', async () => {
     const g = scriptedGitHub();
-    const fetch: typeof g.fetch = (url, init) =>
-      url.endsWith('/user') ? Promise.resolve(new Response('{"login":"octo"}', { status: 200 })) : g.fetch(url, init);
-    const registry = new ExtensionRegistry().register('adapter', new GitHubIntegrationAdapter({ fetch }));
-    const db = memoryDb();
-    try {
-      const secrets: Record<string, string> = { GH: 'pat-first' };
-      const service = new IntegrationService({
-        repos: db.repos,
-        registry,
-        vault: { get: () => ({}), reveal: (name: string) => secrets[name] } as never,
-      });
-      const app = appCfg();
-      const made = service.create(
-        {
-          name: 'gh',
-          provider: 'github',
-          url: 'https://github.com',
-          settings: { owner: 'acme' },
-          auth: { method: 'token', secret: 'GH' },
-        },
-        'owner',
-      );
-      const held = service.integrationGit('gh')!;
-      expect(await held.gitCredential?.()).toMatchObject({ password: 'pat-first' });
-      // A provider someone holds reads a rotated token.
-      secrets.GH = 'pat-rotated';
-      expect(await held.gitCredential?.()).toMatchObject({ password: 'pat-rotated' });
-      // The row becomes a GitHub App: the next one built mints installation tokens.
-      secrets.GH = app.auth.secret!;
-      const extra = Object.fromEntries(
-        Object.entries(app.auth.extra).map(([k, v]) => {
-          secrets[`GH_${k}`] = v;
-          return [k, `GH_${k}`];
-        }),
-      );
-      db.repos.integrations.update(made.id, {
-        settings: app.settings,
-        auth: { method: 'app', secret: 'GH', username: app.auth.username, extra },
-      });
-      expect(await service.integrationGit('gh')!.gitCredential?.()).toEqual({
-        username: 'x-access-token',
-        password: 'ghs_minted',
-      });
-    } finally {
-      db.close();
-    }
+    const registry = new ExtensionRegistry().register('adapter', new GitHubIntegrationAdapter({ fetch: g.fetch }));
+    const live: { row?: IntegrationConfig } = {};
+    const git = hostedFactory(
+      { reveal: () => 'pat-from-record' },
+      registry,
+      () => live.row,
+    )({
+      kind: 'github',
+      url: 'https://github.com',
+      owner: 'acme',
+      tokenSecret: 'GH',
+      name: 'gh',
+    });
+    // No app row: the record's token, as before.
+    expect(await git.gitCredential?.()).toMatchObject({ password: 'pat-from-record' });
+    live.row = appCfg();
+    expect(await git.gitCredential?.()).toEqual({ username: 'x-access-token', password: 'ghs_minted' });
   });
 });
 

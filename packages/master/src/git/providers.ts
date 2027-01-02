@@ -1,11 +1,8 @@
 /**
- * The git hosts of projects and repos (decision 59, task 411). Every host is an integration (VM-3179): the owner's
- * Gitea, Forgejo, GitHub, GitLab and Bitbucket, and those of the master's environment (`VIBEM_GITEA_*`, plugins), whose
- * rows {@link GitProviderService.seed} keeps in step. Beside them stand `builtin`, the master's own git server, and
- * `none` (generic remotes). The global `repo_host` role names the default for new projects; every project records its
- * host at creation and keeps it when the default changes; services resolve it per project ({@link ProjectGit}).
- *
- * The write methods serve the deprecated `/git/providers` routes: thin aliases onto the integrations.
+ * Git providers configured at runtime (decision 59, task 411). The extension registry holds the built-ins (`none`,
+ * `builtin` with a data dir, the env-configured `gitea`); the `git_providers` table lists them plus Gitea instances
+ * the owner adds, and marks one as the default for new projects. Every project records its provider at creation and
+ * keeps it when the default changes; services resolve the provider per project ({@link ProjectGit}).
  */
 import { maskUrlSecrets } from '../server-environment.js';
 import { GIT_PROVIDER_KINDS } from '@vibem/shared';
@@ -16,17 +13,15 @@ import type {
   GitProviderCreate,
   GitProviderEntry,
   GitProviderPatch,
-  Integration,
-  IntegrationCreate,
-  IntegrationPatch,
+  SecretInput,
   SetupGitChoice,
   UnusedSecrets,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
-import { UNKNOWN_HEALTH } from '../db/repositories/integrations.js';
-import { HttpError } from '../errors.js';
+import type { GitProviderRow } from '../db/repositories/git-providers.js';
+import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import { BUILTIN_HOST, gitHostName, NO_HOST } from '../integrations/git-host.js';
+import { secretInputName, type InlineSecrets, type SecretVault } from '../secrets/index.js';
 
 /** What services need: the provider of a project, and the one a new project gets. */
 export interface ProjectGit {
@@ -36,7 +31,7 @@ export interface ProjectGit {
    * project's credential must never go to another host's remote. Use {@link repoGit}.
    */
   forRepo?(repo: RepoHostRef): GitProvider;
-  /** The name of the project's host; `forProject(id).name` is its kind (`github`), shared by accounts. */
+  /** The name of the project's provider record; `forProject(id).name` is its kind (`github`), shared by accounts. */
   nameFor(projectId: string): string;
   forNewProject(name?: string): { name: string; git: GitProvider };
 }
@@ -48,7 +43,7 @@ export function repoGit(gitFor: Pick<ProjectGit, 'forProject' | 'forRepo'>, repo
   return gitFor.forRepo ? gitFor.forRepo(repo) : gitFor.forProject(repo.project_id);
 }
 
-/** A git integration (VM-3178): it hosts projects and repos by its name. */
+/** A git integration without a `git_providers` record (VM-3178): it hosts projects and repos by its own name. */
 export interface GitIntegrationHost {
   id: string;
   name: string;
@@ -56,11 +51,7 @@ export interface GitIntegrationHost {
   provider: string;
   url: string | null;
   owner: string | null;
-  /** The vault name of its token. */
-  secret: string | null;
   enabled: boolean;
-  /** Set by the master's environment. */
-  env: boolean;
   /** Limited to some projects: a new project cannot start there. */
   limited: boolean;
   created_at: string;
@@ -73,30 +64,39 @@ export interface GitIntegrationHosts {
   /** By exact name, disabled ones too. */
   get(name: string): GitIntegrationHost | undefined;
   list(): GitIntegrationHost[];
-  /** What a project calls the git integration `ref` names (name, id or an old name). */
+  /** What a project calls the git integration `ref` names (name, id or an old name), a provider record's included. */
   resolve(ref: string): string | undefined;
-  /** The default host of new projects as the global `repo_host` role has it; undefined = unset, or it names no host. */
+  /** The one the global `repo_host` role names: the default host of new projects. */
   default(): string | undefined;
-  setDefault(name: string): void;
-  create(body: IntegrationCreate, actor: string): Integration;
-  patch(ref: string, body: IntegrationPatch, ifMatch: number[] | undefined, actor: string): Integration;
-  delete(
-    ref: string,
-    actor: string,
-    opts: { deleteSecret?: boolean; ifMatch?: number[] | undefined },
-  ): UnusedSecrets & { ok: true };
+  /** Makes one the default of new projects; null gives the default back to the provider records. */
+  setDefault(name: string | null): void;
 }
 
+const BUILTIN_KINDS = ['none', 'builtin', 'gitea'] as const;
+
 export interface GitProviderServiceDeps {
-  repos: Pick<Repositories, 'integrations' | 'projects'>;
+  repos: Pick<Repositories, 'gitProviders' | 'projects'> & Partial<Pick<Repositories, 'events'>>;
   registry: ExtensionRegistry;
   env: { gitProvider: string; giteaUrl: string | undefined; giteaOwner: string | undefined; giteaTokenSecret: string };
-  integrations: GitIntegrationHosts;
+  vault?: Pick<SecretVault, 'reveal'>;
+  /** Resolves `token_secret` inputs (name or pasted value, task VM-65); absent = names only, unchecked. */
+  inline?: InlineSecrets;
   events?: EventBus;
+  /** Builds an added Gitea instance (from `extensions.ts`: core names no implementation); none = unavailable. */
+  createGitea?: (cfg: { url: string; owner: string | null; tokenSecret: string | null }) => GitProvider;
+  /** Builds an added GitHub or GitLab instance (task VM-16); none = those kinds are unavailable. */
+  createHosted?: (cfg: {
+    kind: 'github' | 'gitlab';
+    url: string;
+    owner: string | null;
+    tokenSecret: string | null;
+    /** The record's name (VM-1159). */
+    name?: string;
+  }) => GitProvider;
+  /** The git integrations without a `git_providers` record (Forgejo, Bitbucket; VM-3117, VM-3178). */
+  integrations?: GitIntegrationHosts;
   /** Builds a Gitea instance with a token in hand (not in the vault yet): the setup wizard's test (task VM-44). */
   probeGitea?: (cfg: { url: string; owner: string | null; token: string }) => GitProvider;
-  /** Whether a pasted token can be stored (the setup wizard's Gitea needs it). */
-  canStoreToken?: boolean;
 }
 
 /** What the first-run setup wizard can choose (task VM-44). */
@@ -132,136 +132,130 @@ export function setupProviderName(url: string): string {
 const shownUrl = (url: string | null | undefined): string | null => (url ? maskUrlSecrets(url) : null);
 
 export class GitProviderService implements ProjectGit {
+  private readonly added = new Map<string, { version: number; git: GitProvider }>();
   /** Newest reachability check per provider (task 461), in memory. */
-  private readonly checks = new Map<string, { version: number; check: NonNullable<GitProviderEntry['last_check']> }>();
+  private readonly checks = new Map<string, NonNullable<GitProviderEntry['last_check']>>();
 
   constructor(private readonly deps: GitProviderServiceDeps) {}
 
-  private get hosts(): GitIntegrationHosts {
-    return this.deps.integrations;
+  private get repos() {
+    return this.deps.repos.gitProviders;
   }
 
   /**
-   * At start: the rows of the hosts the environment makes follow it, and projects from before hosts were recorded are
-   * pinned to the host of then.
+   * Rows for the registry's built-ins (the env Gitea follows its env vars), the default on a fresh install =
+   * `VIBEM_GIT_PROVIDER`, and projects from before (no provider recorded) pinned to the provider of then.
    */
   seed(): void {
     const { env, registry } = this.deps;
-    for (const provider of registry.names('git')) {
-      if (provider === NO_HOST || provider === BUILTIN_HOST) continue;
-      // Plugins registered under their own name too, so VIBEM_GIT_PROVIDER can pick them.
-      this.seedEnvHost(
-        provider,
-        provider === 'gitea'
-          ? { url: env.giteaUrl ?? null, owner: env.giteaOwner ?? null, secret: env.giteaTokenSecret }
-          : { url: null, owner: null, secret: null },
-      );
+    // Plugins registered under their own name are seeded too (kind `plugin`), so VIBEM_GIT_PROVIDER can pick them.
+    for (const name of registry.names('git').filter((n) => !(BUILTIN_KINDS as readonly string[]).includes(n))) {
+      if (!this.repos.get(name)) this.repos.create({ name, kind: 'plugin', env: true });
     }
-    // The env Gitea lost its URL (VM-1453: an install that ran the removed bundled Gitea profile, or VIBEM_GITEA_URL
-    // dropped): it becomes an added one with the same address, owner and token, so its projects keep working.
-    const orphan = registry.has('git', 'gitea') ? undefined : this.envRow('gitea');
-    if (orphan?.url) this.rows.update(orphan.id, { source: 'owner' });
-    this.deps.repos.projects.pinUnassignedGitProvider(this.defaultName());
-  }
-
-  private get rows() {
-    return this.deps.repos.integrations;
-  }
-
-  private envRow(provider: string) {
-    return this.rows.list().find((r) => r.source === 'env' && r.provider === provider && r.kinds.includes('git'));
-  }
-
-  private seedEnvHost(provider: string, from: { url: string | null; owner: string | null; secret: string | null }) {
-    // VIBEM_GITEA_URL set again: the environment owns the row of that name once more.
-    const named = this.rows.byName(provider);
-    const row =
-      this.envRow(provider) ??
-      (named && named.provider === provider && !named.migrated_table && gitHostName(named) ? named : undefined);
-    const method = from.secret ? ('token' as const) : ('none' as const);
-    if (!row) {
-      let name = provider;
-      for (let i = 2; this.rows.byName(name); i++) name = `${provider}-${i}`;
-      this.rows.create({
-        name,
-        provider,
-        kinds: ['git'],
-        url: from.url,
-        auth: { method, secret: from.secret, username: null, extra: {} },
-        settings: from.owner ? { owner: from.owner } : {},
-        capabilities: [],
-        allowed_projects: [],
-        enabled: true,
-        mcp: { enabled: false },
-        health: UNKNOWN_HEALTH,
-        source: 'env',
-        migrated_table: null,
-        migrated_key: null,
-      });
-      return;
+    for (const kind of BUILTIN_KINDS) {
+      if (!registry.has('git', kind)) {
+        // The env Gitea lost its URL (VM-1453: an install that ran the removed bundled Gitea profile, or
+        // VIBEM_GITEA_URL dropped): the row becomes an added provider with the same URL, owner and token secret, so
+        // its projects keep working against that Gitea as an external one instead of losing their provider.
+        const orphan = kind === 'gitea' ? this.repos.get(kind) : undefined;
+        if (orphan?.env && orphan.url) this.repos.update(kind, { env: false });
+        continue;
+      }
+      const fromEnv =
+        kind === 'gitea'
+          ? { url: env.giteaUrl ?? null, owner: env.giteaOwner ?? null, token_secret: env.giteaTokenSecret }
+          : {};
+      const row = this.repos.get(kind);
+      if (!row) this.repos.create({ name: kind, kind, env: true, ...fromEnv });
+      else if (
+        kind === 'gitea' &&
+        (!row.env ||
+          row.url !== fromEnv.url ||
+          row.owner !== fromEnv.owner ||
+          row.token_secret !== fromEnv.token_secret)
+      ) {
+        // VIBEM_GITEA_URL set (again): the env owns the row.
+        this.repos.update(kind, { ...fromEnv, env: true });
+      }
     }
-    const owner = typeof row.settings.owner === 'string' ? row.settings.owner : null;
-    if (row.source === 'env' && row.url === from.url && owner === from.owner && row.auth.secret === from.secret) return;
-    const settings = { ...row.settings };
-    delete settings.owner;
-    if (from.owner) settings.owner = from.owner;
-    // What the environment does not say (a registry login, extra secrets, other settings) stays.
-    const auth = { ...row.auth, method, secret: from.secret };
-    this.rows.update(row.id, { source: 'env', url: from.url, auth, settings, enabled: true });
+    const active = this.initialName();
+    if (!this.repos.list().some((r) => r.is_default)) this.repos.setDefault(active);
+    this.repos.pinUnassignedProjects(active);
   }
 
-  /** The default of a fresh install (`VIBEM_GIT_PROVIDER`), also what a cleared `repo_host` role means (VM-3100). */
+  /** The default of a fresh install (`VIBEM_GIT_PROVIDER`), also what an unset global `repo_host` role means (VM-3100). */
   initialName(): string {
-    const name = this.deps.env.gitProvider;
-    if (name === NO_HOST || !this.deps.registry.has('git', name)) return NO_HOST;
-    return name === BUILTIN_HOST ? name : (this.envRow(name)?.name ?? NO_HOST);
+    return this.repos.get(this.deps.env.gitProvider) ? this.deps.env.gitProvider : 'none';
   }
 
-  /**
-   * Stores the default where the global `repo_host` role has none (a first start, a cleared role, a config from before
-   * it) or names no git host (VM-3101), so the role always says where new projects go. `none` stays unstored when it is
-   * what the environment asks for.
-   */
-  storeDefault(): void {
-    const initial = this.initialName();
-    if (this.hosts.default() === undefined && initial !== NO_HOST) this.hosts.setDefault(initial);
-  }
-
-  /** The provider of a host by its name; unknown, disabled or unavailable ones → undefined. */
+  /** The provider instance of a row or git integration name; unknown or unavailable names → undefined. */
   get(name: string): GitProvider | undefined {
-    if (name === NO_HOST || name === BUILTIN_HOST) return this.deps.registry.get('git', name);
-    return this.build(name).git;
+    const row = this.repos.get(name);
+    if (!row) return this.integrationGit(name).git;
+    if (row.env) return this.deps.registry.get('git', row.name);
+    const cached = this.added.get(name);
+    if (cached && cached.version === row.version) return cached.git;
+    const git = this.instance(row);
+    if (git) this.added.set(name, { version: row.version, git });
+    return git;
   }
 
-  /** `error`: why a host cannot be built (a Bitbucket without its workspace). */
-  private build(name: string): { git?: GitProvider | undefined; error?: string } {
+  /** Builds an added provider; a row it cannot build (e.g. stored before URLs were validated) is unavailable. */
+  private instance(row: GitProviderRow): GitProvider | undefined {
     try {
-      return { git: this.hosts.git(name) };
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
+      return this.build(row);
+    } catch {
+      return undefined;
     }
   }
 
-  private known(name: string): boolean {
-    return name === NO_HOST || name === BUILTIN_HOST ? !!this.get(name) : !!this.hosts.get(name);
+  /** The factory call of an added row by kind (Gitea, GitHub, GitLab); undefined when this master has no factory. */
+  private build(row: GitProviderRow): GitProvider | undefined {
+    const cfg = { url: row.url ?? '', owner: row.owner, tokenSecret: row.token_secret };
+    if (row.kind === 'github' || row.kind === 'gitlab') {
+      return this.deps.createHosted?.({ kind: row.kind, ...cfg, name: row.name });
+    }
+    return this.deps.createGitea?.(cfg);
+  }
+
+  /** Why an added row cannot be built (task 415), null when it can (or is built in). */
+  private rowError(row: GitProviderRow): string | null {
+    if (row.env) return null;
+    try {
+      this.build(row);
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  /** The git integration without a record that is the default, if one is (VM-3178). */
+  private integrationDefault(): string | undefined {
+    const name = this.deps.integrations?.default();
+    return name !== undefined && !this.repos.get(name) ? name : undefined;
   }
 
   defaultName(): string {
-    return this.hosts.default() ?? this.initialName();
+    return this.integrationDefault() ?? this.recordDefault();
+  }
+
+  private recordDefault(): string {
+    return this.repos.list().find((r) => r.is_default)?.name ?? 'none';
   }
 
   default(): GitProvider {
-    return this.get(this.defaultName()) ?? this.deps.registry.require('git', NO_HOST);
+    return this.get(this.defaultName()) ?? this.deps.registry.require('git', 'none');
   }
 
   forProject(projectId: string): GitProvider {
-    // A host that is off hosts nothing: the default's credential must not go to its repos (VM-1364).
-    return this.get(this.nameFor(projectId)) ?? this.deps.registry.require('git', NO_HOST);
+    const name = this.nameFor(projectId);
+    // A git integration that is off hosts nothing: the default's credential must not go to its repos (VM-1364).
+    return this.get(name) ?? (this.integration(name) ? this.deps.registry.require('git', 'none') : this.default());
   }
 
   forRepo(repo: RepoHostRef): GitProvider {
     if (!repo.host) return this.forProject(repo.project_id);
-    return this.hostNamed(repo.host) ?? this.deps.registry.require('git', NO_HOST);
+    return this.hostNamed(repo.host) ?? this.deps.registry.require('git', 'none');
   }
 
   /** The provider a `repos.host` value names; undefined when it is gone or unusable. */
@@ -269,20 +263,35 @@ export class GitProviderService implements ProjectGit {
     return this.get(name);
   }
 
+  /** A git integration's provider; `error`: why it cannot be built (a Bitbucket without its workspace). */
+  private integrationGit(name: string): { git?: GitProvider | undefined; error?: string } {
+    try {
+      return { git: this.deps.integrations?.git(name) };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /** The git integration a name without a record belongs to. */
+  private integration(name: string): GitIntegrationHost | undefined {
+    return this.repos.get(name) ? undefined : this.deps.integrations?.get(name);
+  }
+
   nameFor(projectId: string): string {
     const name = this.deps.repos.projects.get(projectId)?.git_provider;
-    return name && this.known(name) ? name : this.defaultName();
+    return name && (this.get(name) || this.integration(name)) ? name : this.defaultName();
   }
 
   /** Why a git integration that exists here cannot host a new project; undefined when it can, or is not here. */
   closedToNewProjects(name: string): string | undefined {
-    const i = this.hosts.get(name);
+    const i = this.integration(name);
     if (!i || (i.enabled && !i.limited)) return undefined;
     return i.enabled ? 'is limited to some projects' : 'is disabled';
   }
 
   forNewProject(name?: string): { name: string; git: GitProvider } {
-    const chosen = this.resolve(name ?? this.defaultName());
+    const given = name ?? this.defaultName();
+    const chosen = this.repos.get(given) ? given : (this.deps.integrations?.resolve(given) ?? given);
     const why = this.closedToNewProjects(chosen);
     if (why) throw HttpError.badRequest(`the git integration ${chosen} ${why}`, { field: 'git_provider' });
     const git = this.get(chosen);
@@ -295,167 +304,313 @@ export class GitProviderService implements ProjectGit {
     return { name: chosen, git };
   }
 
-  private capabilities(git: GitProvider | undefined, kind: string): GitProviderEntry['capabilities'] {
-    const caps = git?.capabilities;
-    return {
-      repos: caps?.repos ?? false,
-      scoped_tokens: caps?.scopedTokens ?? false,
-      pull_requests: caps?.pullRequests ?? false,
-      branch_protection: caps?.branchProtection ?? false,
-      merge: caps?.merge ?? false,
-      push_events: pushEvents(kind),
-    };
-  }
-
-  private entry(i: GitIntegrationHost, usage: Map<string, number>): GitProviderEntry {
-    const { git, error } = this.build(i.name);
+  /** The list entry of a git integration without a record; it is changed through `/integrations` (VM-3178). */
+  private integrationEntry(i: GitIntegrationHost, usage: Map<string, number>): GitProviderEntry {
+    const caps = this.get(i.name)?.capabilities;
     return {
       name: i.name,
       version: i.version,
       kind: (GIT_PROVIDER_KINDS as readonly string[]).includes(i.provider)
         ? (i.provider as GitProviderEntry['kind'])
         : 'plugin',
-      url: shownUrl(i.url ?? git?.url),
+      url: shownUrl(i.url),
       owner: i.owner,
-      token_secret: i.secret,
+      token_secret: null,
       is_default: this.defaultName() === i.name,
-      env: i.env,
+      env: false,
       integration: i.id,
       projects: usage.get(i.name) ?? 0,
-      capabilities: this.capabilities(git, i.provider),
-      error: !i.enabled
-        ? 'the integration is disabled'
-        : git
+      capabilities: {
+        repos: caps?.repos ?? false,
+        scoped_tokens: caps?.scopedTokens ?? false,
+        pull_requests: caps?.pullRequests ?? false,
+        branch_protection: caps?.branchProtection ?? false,
+        merge: caps?.merge ?? false,
+        push_events: pushEvents(i.provider),
+      },
+      error: i.enabled
+        ? caps
           ? null
-          : (error ?? `the integration ${i.name} cannot be used`),
-      last_check: this.lastCheck(i.name),
+          : (this.integrationGit(i.name).error ?? `the integration ${i.name} cannot be used`)
+        : 'the integration is disabled',
+      last_check: this.checks.get(i.name) ?? null,
       created_at: i.created_at,
       updated_at: i.updated_at,
     };
   }
 
-  /** `builtin` and `none`: no integration of the owner's, so there is nothing to change on them. */
-  private fixedEntry(name: typeof NO_HOST | typeof BUILTIN_HOST, usage: Map<string, number>): GitProviderEntry {
-    const git = this.get(name);
-    const at = new Date(0).toISOString();
+  /** 409 for a write on a git integration without a record: `/integrations` holds it. */
+  private refuseIntegration(name: string): void {
+    const i = this.integration(name);
+    if (!i) return;
+    throw HttpError.conflict(`${i.name} is an integration: change it there (PATCH /integrations/${i.name})`, {
+      reason: 'integration',
+      integration: i.id,
+    });
+  }
+
+  private entry(row: GitProviderRow, usage: Map<string, number>): GitProviderEntry {
+    const git = this.get(row.name);
+    const caps = git?.capabilities;
     return {
-      name,
-      version: 1,
-      kind: name,
-      url: shownUrl(git?.url),
-      owner: null,
-      token_secret: null,
-      is_default: this.defaultName() === name,
-      env: true,
-      projects: usage.get(name) ?? 0,
-      capabilities: this.capabilities(git, name),
-      error: null,
-      last_check: this.lastCheck(name),
-      created_at: at,
-      updated_at: at,
+      name: row.name,
+      version: row.version,
+      kind: row.kind,
+      url: shownUrl(row.url ?? git?.url),
+      owner: row.owner,
+      token_secret: row.token_secret,
+      is_default: row.is_default && !this.integrationDefault(),
+      env: row.env,
+      projects: usage.get(row.name) ?? 0,
+      capabilities: {
+        repos: caps?.repos ?? false,
+        scoped_tokens: caps?.scopedTokens ?? false,
+        pull_requests: caps?.pullRequests ?? false,
+        branch_protection: caps?.branchProtection ?? false,
+        merge: caps?.merge ?? false,
+        push_events: pushEvents(row.kind),
+      },
+      error: git ? null : this.rowError(row),
+      last_check: this.checks.get(row.name) ?? null,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
     };
   }
 
   list(): GitProviderEntry[] {
-    const usage = this.deps.repos.projects.gitProviderUsage();
+    const usage = this.repos.usage();
     return [
-      ...([BUILTIN_HOST, NO_HOST] as const).filter((n) => this.get(n)).map((n) => this.fixedEntry(n, usage)),
-      ...this.hosts.list().map((i) => this.entry(i, usage)),
+      ...this.repos.list().map((r) => this.entry(r, usage)),
+      ...(this.deps.integrations?.list() ?? [])
+        .filter((i) => !this.repos.get(i.name))
+        .map((i) => this.integrationEntry(i, usage)),
     ];
   }
 
-  private entryOf(name: string): GitProviderEntry {
-    const usage = this.deps.repos.projects.gitProviderUsage();
-    if (name === NO_HOST || name === BUILTIN_HOST) {
-      if (this.get(name)) return this.fixedEntry(name, usage);
-    } else {
-      const host = this.hosts.get(name);
-      if (host) return this.entry(host, usage);
+  private row(name: string): GitProviderRow {
+    const row = this.repos.get(name);
+    if (!row) throw HttpError.notFound(`git provider ${name} not found`);
+    return row;
+  }
+
+  /**
+   * The current name of a provider addressed by `name` (task VM-46): itself when it exists, else the name it was
+   * renamed to (newest `git_provider.renamed` from `name`, followed through later renames); unknown names stay as given.
+   */
+  resolve(name: string): string {
+    let current = name;
+    const seen = new Set<string>();
+    while (!this.repos.get(current) && !seen.has(current)) {
+      seen.add(current);
+      const from = current;
+      const hit = this.deps.repos.events
+        ?.list({ type: 'git_provider.renamed', limit: 200 })
+        .find((e) => (e.data as { from?: unknown }).from === from);
+      const to = (hit?.data as { name?: unknown } | undefined)?.name;
+      if (typeof to !== 'string') return name;
+      current = to;
     }
-    throw HttpError.notFound(`git host ${name} not found (vibem integration ls --kind git)`);
+    return this.repos.get(current) ? current : (this.deps.integrations?.resolve(name) ?? name);
   }
 
-  /** The host `ref` names: its name, its integration's id or a former name; unknown ones stay as given. */
-  resolve(ref: string): string {
-    return this.known(ref) ? ref : (this.hosts.resolve(ref) ?? ref);
+  /** Validates a new name like {@link create} does (taken or reserved → 409). */
+  private checkFreeName(name: string, url: string): void {
+    if (this.repos.get(name)) {
+      throw HttpError.conflict(`git provider ${name} already exists`, { reason: 'exists', field: 'name' });
+    }
+    // Projects name their host by this name: two of one name would send one's credential to the other (VM-3178).
+    if (this.integration(name)) {
+      throw HttpError.conflict(`a git integration ${name} already exists`, { reason: 'exists', field: 'name' });
+    }
+    // The built-in names stay reserved even when not listed (e.g. `gitea` without VIBEM_GITEA_URL, task VM-45).
+    if ((BUILTIN_KINDS as readonly string[]).includes(name)) {
+      const what =
+        name === 'gitea' ? 'the Gitea configured by the environment (VIBEM_GITEA_URL)' : 'a built-in provider';
+      throw HttpError.conflict(
+        `git provider name ${name} is reserved for ${what}; choose another name (e.g. ${setupProviderName(url)})`,
+        { reason: 'reserved', field: 'name' },
+      );
+    }
   }
 
-  /** `POST /git/providers`. */
   create(body: GitProviderCreate, actor: string): GitProviderEntry {
-    const made = this.hosts.create(
-      {
-        name: body.name,
-        provider: body.kind ?? 'gitea',
-        kinds: ['git'],
-        url: body.url,
-        auth: { method: 'token', secret: body.token_secret },
-        ...(body.owner ? { settings: { owner: body.owner } } : {}),
-      },
-      actor,
-    );
-    return this.entryOf(made.name);
-  }
-
-  /** The integration behind an entry; `builtin` and `none` have none to change. */
-  private changeable(ref: string): string {
-    const entry = this.entryOf(this.resolve(ref));
-    if (!entry.integration) throw HttpError.conflict(`${entry.name} is built in and cannot be changed or removed`);
-    return entry.integration;
-  }
-
-  /** `PATCH /git/providers/:name`. */
-  patch(ref: string, body: GitProviderPatch, ifMatch: number[] | undefined, actor: string): GitProviderEntry {
-    const id = this.changeable(ref);
-    const row = this.rows.get(id)!;
-    const settings = { ...row.settings };
-    if (body.owner !== undefined) {
-      delete settings.owner;
-      if (body.owner) settings.owner = body.owner;
+    this.checkFreeName(body.name, body.url);
+    const url = body.url.replace(/\/+$/, '');
+    // The pasted token's secret and the provider row commit together (a failed insert leaves no stray secret).
+    const kind = body.kind ?? 'gitea';
+    if ((kind === 'github' || kind === 'gitlab') && !this.deps.createHosted) {
+      throw HttpError.badRequest(`${kind} providers are not available on this master`, { field: 'kind' });
     }
-    const next = this.hosts.patch(
-      id,
-      {
-        ...(body.name !== undefined ? { name: body.name } : {}),
-        ...(body.url !== undefined ? { url: body.url } : {}),
-        ...(body.owner !== undefined ? { settings } : {}),
-        ...(body.token_secret !== undefined
-          ? { auth: { method: row.auth.method === 'none' ? 'token' : row.auth.method, secret: body.token_secret } }
-          : {}),
-      },
-      ifMatch,
-      actor,
-    );
-    return this.entryOf(next.name);
+    const row = this.atomic(() => {
+      const created = this.repos.create({
+        name: body.name,
+        kind,
+        url,
+        owner: body.owner ?? null,
+        token_secret: this.tokenSecret(body.name, url, body.token_secret, null, actor, kind),
+      });
+      this.publish(
+        'git_provider.created',
+        created,
+        actor,
+        `git provider ${created.name} added (${shownUrl(created.url)})`,
+      );
+      return created;
+    });
+    return this.entry(row, this.repos.usage());
   }
 
-  /** `DELETE /git/providers/:name`. */
+  private atomic<T>(fn: () => T): T {
+    return this.deps.events ? this.deps.events.atomic(fn) : fn();
+  }
+
+  /**
+   * `token_secret` input → secret name: a pasted value becomes (or rotates) `GITEA_TOKEN_<host>` (task VM-65),
+   * `GITHUB_TOKEN_<host>` or `GITLAB_TOKEN_<host>` (VM-16).
+   */
+  private tokenSecret(
+    name: string,
+    url: string,
+    input: SecretInput,
+    current: string | null,
+    actor: string,
+    kind: string = 'gitea',
+  ): string {
+    const inline = this.deps.inline;
+    if (!inline) {
+      const named = secretInputName(input);
+      if (named === undefined) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
+      return named;
+    }
+    let host = name;
+    try {
+      host = new URL(url).hostname || name;
+    } catch {
+      // keep the provider name
+    }
+    const prefix = kind === 'github' ? 'GITHUB' : kind === 'gitlab' ? 'GITLAB' : 'GITEA';
+    return inline.resolve(input, {
+      kind: 'git_provider',
+      id: name,
+      suggest: `${prefix}_TOKEN_${host}`,
+      current,
+      actor,
+    });
+  }
+
+  patch(ref: string, body: GitProviderPatch, ifMatch: number[] | undefined, actor: string): GitProviderEntry {
+    let name = this.resolve(ref);
+    this.refuseIntegration(name);
+    const row = this.row(name);
+    if (row.env) {
+      throw HttpError.conflict(`${name} is configured by the master's environment (VIBEM_GIT_PROVIDER, VIBEM_GITEA_*)`);
+    }
+    checkVersion(row, ifMatch);
+    const rename = body.name !== undefined && body.name !== name ? body.name : undefined;
+    if (rename) this.checkFreeName(rename, body.url ?? row.url ?? '');
+    // A client that sends every field back sends the masked URL it was shown: unchanged.
+    const url = body.url !== undefined && body.url !== shownUrl(row.url) ? body.url.replace(/\/+$/, '') : undefined;
+    const updated = this.atomic(() => {
+      if (rename) {
+        const from = name;
+        const renamed = this.repos.rename(from, rename)!;
+        this.deps.events?.publish({
+          type: 'git_provider.renamed',
+          actor,
+          summary: `git provider renamed ${from} → ${rename}`,
+          data: { name: rename, from, kind: renamed.kind, url: shownUrl(renamed.url), version: renamed.version },
+        });
+        this.added.delete(from);
+        this.checks.delete(from);
+        name = rename;
+        if (url === undefined && body.owner === undefined && body.token_secret === undefined) return renamed;
+      }
+      const token =
+        body.token_secret !== undefined
+          ? this.tokenSecret(name, url ?? row.url ?? '', body.token_secret, row.token_secret, actor, row.kind)
+          : undefined;
+      const next = this.repos.update(name, {
+        ...(url !== undefined ? { url } : {}),
+        ...(body.owner !== undefined ? { owner: body.owner } : {}),
+        ...(token !== undefined ? { token_secret: token } : {}),
+      })!;
+      this.publish('git_provider.updated', next, actor, `git provider ${name} changed`);
+      return next;
+    });
+    this.added.delete(name); // rebuilt with the new settings (and a rotated token) on next use
+    this.checks.delete(name); // the old check says nothing about the new settings
+    return this.entry(updated, this.repos.usage());
+  }
+
+  /**
+   * Removes an added provider. Its auto-created token secret is reported in `unused_secrets` when nothing else uses
+   * it, and deleted with `deleteSecret` (task VM-65).
+   */
   delete(
     ref: string,
     actor: string,
     opts: { deleteSecret?: boolean; ifMatch?: number[] | undefined } = {},
   ): UnusedSecrets & { ok: true } {
-    return this.hosts.delete(this.changeable(ref), actor, opts);
+    const name = this.resolve(ref);
+    this.refuseIntegration(name);
+    const row = checkVersion(this.row(name), opts.ifMatch);
+    if (row.env) throw HttpError.conflict(`${name} is a built-in or env-configured provider and cannot be removed`);
+    // With an integration as the default the record's mark is only what the default falls back to.
+    if (row.is_default && !this.integrationDefault())
+      throw HttpError.conflict(`${name} is the default provider: make another one the default first`);
+    // Every project counts here, the internal one too: removing its provider would break the global controller.
+    const used = this.repos.usage({ includeInternal: true }).get(name) ?? 0;
+    if (used > 0) throw HttpError.conflict(`${used} project${used === 1 ? '' : 's'} use ${name}`, { projects: used });
+    const hosted = this.repos.hostedRepos(name);
+    if (hosted.length > 0) {
+      const names = hosted.map((r) => `${this.deps.repos.projects.get(r.project_id)?.slug ?? r.project_id}/${r.name}`);
+      throw HttpError.conflict(`${name} hosts ${names.join(', ')}: remove those repos from their projects first`, {
+        repos: names,
+      });
+    }
+    const result = this.atomic(() => {
+      if (row.is_default) this.repos.setDefault(this.initialName() === name ? 'none' : this.initialName());
+      this.repos.delete(name);
+      this.publish('git_provider.deleted', row, actor, `git provider ${name} removed`);
+      const unused = this.deps.inline?.unused([row.token_secret]) ?? [];
+      const deleted = opts.deleteSecret && unused.length ? this.deps.inline!.deleteUnused(unused, actor) : [];
+      return { unused_secrets: unused.filter((n) => !deleted.includes(n)), deleted_secrets: deleted };
+    });
+    this.added.delete(name);
+    this.checks.delete(name);
+    return { ok: true, ...result };
   }
 
   setDefault(ref: string, actor: string): GitProviderEntry {
     const name = this.resolve(ref);
-    const entry = this.entryOf(name);
-    this.forNewProject(name);
-    this.hosts.setDefault(name);
-    this.deps.events?.publish({
-      type: 'git_provider.default',
-      actor,
-      summary: `${name} is the git host of new projects`,
-      data: { name, kind: entry.kind, url: entry.url, version: entry.version },
-    });
-    return { ...entry, is_default: true };
+    const host = this.integration(name);
+    if (host) {
+      this.forNewProject(name);
+      return this.atomic(() => {
+        this.deps.integrations!.setDefault(name);
+        this.deps.events?.publish({
+          type: 'git_provider.default',
+          actor,
+          summary: `git integration ${name} is the default for new projects`,
+          data: { name, kind: host.provider, url: shownUrl(host.url), version: host.version },
+        });
+        return this.integrationEntry(host, this.repos.usage());
+      });
+    }
+    this.row(name);
+    if (!this.get(name)) throw HttpError.conflict(`git provider ${name} is not available on this master`);
+    const taken = this.integrationDefault() !== undefined;
+    const row = this.repos.setDefault(name)!;
+    if (taken) this.deps.integrations!.setDefault(null);
+    this.publish('git_provider.default', row, actor, `git provider ${name} is the default for new projects`);
+    return this.entry(row, this.repos.usage());
   }
 
   /** The choices the setup wizard offers on this master (task VM-44): built-ins it has, Gitea when it can add one. */
   setupChoices(): SetupGitKind[] {
     const out: SetupGitKind[] = [];
     if (this.get('builtin')) out.push('builtin');
-    if (this.deps.canStoreToken && this.deps.probeGitea) out.push('gitea');
+    if (this.deps.createGitea && this.deps.probeGitea && this.deps.inline) out.push('gitea');
     if (this.get('none')) out.push('none');
     return out;
   }
@@ -507,7 +662,7 @@ export class GitProviderService implements ProjectGit {
     this.validateSetup(choice);
     if (choice.kind !== 'gitea') return this.setDefault(choice.kind, actor).name;
     let name = choice.name ?? setupProviderName(choice.url);
-    for (let i = 2; this.rows.byName(name) || name === 'gitea'; i++) {
+    for (let i = 2; this.repos.get(name) || (BUILTIN_KINDS as readonly string[]).includes(name); i++) {
       name = `${(choice.name ?? setupProviderName(choice.url)).slice(0, 36)}-${i}`;
     }
     this.create(
@@ -528,41 +683,35 @@ export class GitProviderService implements ProjectGit {
 
   /** The kind of the default provider as lists show it: a Forgejo is no `gitea` (VM-3178). */
   defaultKind(): string {
-    return this.hosts.get(this.defaultName())?.provider ?? this.default().name;
+    const name = this.defaultName();
+    return this.integration(name)?.provider ?? this.default().name;
   }
 
   /** Records a reachability check of a provider, shown in its list row (`last_check`). */
   noteCheck(name: string, status: { ok: boolean; error?: string | null; version?: string | null }): void {
     this.checks.set(name, {
-      version: this.hosts.get(name)?.version ?? 0,
-      check: {
-        ok: status.ok,
-        error: status.error ?? null,
-        version: status.version ?? null,
-        at: new Date().toISOString(),
-      },
+      ok: status.ok,
+      error: status.error ?? null,
+      version: status.version ?? null,
+      at: new Date().toISOString(),
     });
-  }
-
-  /** The newest check of the host as it is now: an older one says nothing about changed settings. */
-  private lastCheck(name: string): GitProviderEntry['last_check'] {
-    const last = this.checks.get(name);
-    return last && last.version === (this.hosts.get(name)?.version ?? 0) ? last.check : null;
   }
 
   /** The provider's status now (`GitProviderInfo` without the poll interval, which the route adds). */
   async check(ref: string) {
     const name = this.resolve(ref);
-    const entry = this.entryOf(name);
+    const host = this.integration(name);
+    const row = host ? { kind: host.provider, url: host.url, owner: host.owner } : this.row(name);
     const git = this.get(name);
-    if (!git) throw HttpError.conflict(`git host ${name} is not available: ${entry.error ?? 'unknown'}`);
+    if (!git) throw HttpError.conflict(`git provider ${name} is not available on this master`);
     const status = await git.check();
     this.noteCheck(name, status);
+    const entry = host ? this.integrationEntry(host, new Map()) : this.entry(this.row(name), new Map());
     return {
-      kind: entry.kind,
+      kind: row.kind,
       ok: status.ok,
-      url: shownUrl(status.url) ?? entry.url,
-      owner: status.owner ?? entry.owner,
+      url: shownUrl(status.url ?? row.url),
+      owner: status.owner ?? row.owner,
       version: status.version ?? null,
       error: status.error ?? null,
       capabilities: entry.capabilities,
@@ -572,6 +721,15 @@ export class GitProviderService implements ProjectGit {
       ...(status.app_events ? { app_events: status.app_events } : {}),
       ...(status.permissions_note ? { permissions_note: status.permissions_note } : {}),
     };
+  }
+
+  private publish(type: string, row: GitProviderRow, actor: string, summary: string): void {
+    this.deps.events?.publish({
+      type,
+      actor,
+      summary,
+      data: { name: row.name, kind: row.kind, url: shownUrl(row.url), version: row.version },
+    });
   }
 }
 

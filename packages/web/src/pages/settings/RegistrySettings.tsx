@@ -77,9 +77,11 @@ export function registryUrlOf(i: Pick<Integration, 'provider' | 'url' | 'setting
 
 /**
  * Where the images of a row go under, by the registry service's rules (`registry/of-row.ts`, VM-2970). Null = nothing
- * names it, and the master refuses the row; a Gitea that hosts repos has a default of its own.
+ * names it, and the master refuses the row; a git provider's Gitea has a default of its own.
  */
-export function registryNamespaceOf(i: Pick<Integration, 'provider' | 'kinds' | 'settings' | 'auth'>): string | null {
+export function registryNamespaceOf(
+  i: Pick<Integration, 'provider' | 'settings' | 'auth' | 'migrated_from'>,
+): string | null {
   const s = (key: string) => {
     const v = i.settings[key];
     return typeof v === 'string' && v.trim() ? v.trim() : null;
@@ -100,7 +102,7 @@ export function registryNamespaceOf(i: Pick<Integration, 'provider' | 'kinds' | 
       return s('project') ?? s('namespace');
     case 'gitea':
     case 'forgejo': {
-      const own = i.provider === 'gitea' && (i.kinds.includes('git') || s('git_provider'));
+      const own = i.provider === 'gitea' && (i.migrated_from?.table === 'git_providers' || s('git_provider'));
       return s('registry_namespace') ?? s('namespace') ?? s('owner') ?? (own ? 'default' : null);
     }
     default:
@@ -113,7 +115,7 @@ const KIND_HINT: Record<RegistryKindOf, string> = {
     "VibeMachine's own registry, served by the master on its port over TLS with its internal CA: nothing to set up, and no machine needs insecure-registries.",
   none: 'Each node keeps the images it builds in its own Docker store.',
   gitea:
-    "The container registry of a Gitea (Gitea Packages): its namespace, login and tokens are set on the Gitea's integration.",
+    "The container registry of a Gitea git provider (Gitea Packages): its namespace, login and tokens are set on the Gitea's integration.",
   external:
     'An OCI registry (GHCR, Docker Hub, Harbor, GitLab, a self-hosted one): its URL, namespace, login and tokens are set on its integration.',
 };
@@ -484,7 +486,7 @@ function WhatItAdds() {
       </ul>
       <p className="mt-2 text-[12px] text-tx3">
         Without one nothing changes: every node builds and keeps its own images. The built-in registry needs no setup —
-        pick builtin; a Gitea has a registry too: pick its integration.
+        pick builtin; a Gitea git provider has a registry too — pick its integration.
       </p>
     </div>
   );

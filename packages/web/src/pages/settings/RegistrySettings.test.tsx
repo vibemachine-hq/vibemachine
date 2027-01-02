@@ -185,13 +185,13 @@ describe('Settings › Registry: the registry role picks a row (VM-206, Settings
       provider: string,
       settings: Integration['settings'] = {},
       username: string | null = null,
-      kinds: Integration['kinds'] = ['registry'],
+      migrated_from: Integration['migrated_from'] = null,
     ) =>
       registryNamespaceOf({
         provider,
         settings,
         auth: { method: 'token', secret: null, username, extra: {} },
-        kinds,
+        migrated_from,
       });
     expect(of('gitlab', { registry_namespace: '/Team/Images/' })).toBe('team/images');
     expect(of('gitlab', { owner: 'Team' })).toBe('team/vibemachine-images');
@@ -199,7 +199,7 @@ describe('Settings › Registry: the registry role picks a row (VM-206, Settings
     expect(of('dockerhub', {}, 'ann')).toBe('ann');
     expect(of('harbor', { project: 'team' })).toBe('team');
     expect(of('forgejo', { owner: 'team' })).toBe('team');
-    expect(of('gitea', {}, null, ['git', 'registry'])).toBe('default');
+    expect(of('gitea', {}, null, { table: 'git_providers', key: 'home' })).toBe('default');
     for (const p of ['gitlab', 'ghcr', 'dockerhub', 'harbor', 'forgejo', 'gitea', 'oci']) expect(of(p), p).toBeNull();
   });
 

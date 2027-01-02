@@ -1,16 +1,18 @@
 /**
- * The integrations migration and its mirror (task VM-819, SPEC §17.44.8).
+ * The integrations migration and its legacy mirror (task VM-819, SPEC §17.44.8).
  *
- * Accounts become integration rows (`source` migrated, `migrated_from {table, key}`) beside the built-in ones, and
- * projects pin their `repo_host` and `notify` roles. Accounts keep their own table (state, usage, priority), so this
- * module also keeps their rows in step: the master calls {@link syncLegacyIntegrations} at start and after every write
- * that changes what it reads (`/accounts*`, config, projects). Everything else left the mirror and lives on its row
- * only: notification channels (VM-1693), the registry (VM-1695) and git hosts (VM-3179, `git-hosts-migration.ts`).
+ * Git providers, the registry setting, notification channels, accounts and the built-in `gitea` MCP entry become
+ * integration rows (`source` builtin / env / migrated, `migrated_from {table, key}`), and the legacy settings pin the
+ * project roles (`integrations.roles.*`). Until the adapters move (M14–M17) the platform still runs on the legacy
+ * records — runs, merges and account selection read them exactly as before — so this
+ * module also keeps the rows in step with them (the registry setting and the notification channels' settings moved
+ * onto their rows and left the mirror: VM-1695, VM-1693): the master calls {@link syncLegacyIntegrations} at start and after
+ * every write through the old paths (`/git/providers*`, `/accounts*`, config).
  *
- * Idempotent: rows are matched by `migrated_from`; each record's (and each pinned role's) fingerprint is kept in
- * `integration_legacy_state`, and a value is re-applied only when its source changed. So a rerun is a no-op, edits made
- * through the integrations API stay, and a migrated row the owner deleted is not recreated while its record stays the
- * same.
+ * Idempotent: rows are matched by `migrated_from`; each legacy record's (and each pinned role's) fingerprint is kept in
+ * `integration_legacy_state`, and a value is re-applied only when its legacy source changed. So a rerun is a no-op,
+ * edits made through the integrations API stay, and a migrated row the owner deleted is not recreated while its legacy
+ * record stays the same. Old tables and config keys are never dropped here (rollback = previous binary + backup).
  */
 import { createHash } from 'node:crypto';
 import {
@@ -25,8 +27,6 @@ import type { MasterDatabase } from '../db/index.js';
 import { newId } from '../db/ids.js';
 import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrations.js';
 import { integrationLegacyState, integrations, projects } from '../db/schema.js';
-import { legacyGitProviders } from './git-hosts-migration.js';
-import { BUILTIN_HOST, gitHostName, NO_HOST } from './git-host.js';
 import { swapRoleNames } from './role-names.js';
 import { renameStepIntegration } from '../pipelines/integration-names.js';
 
@@ -34,7 +34,7 @@ import { renameStepIntegration } from '../pipelines/integration-names.js';
 export const INTEGRATIONS_MIGRATION_ID = 'VM-819-integrations';
 
 /** `migrated_from.table` values this mirror owns. */
-export const LEGACY_TABLES = ['builtin', 'accounts', 'config'] as const;
+export const LEGACY_TABLES = ['builtin', 'git_providers', 'accounts', 'config'] as const;
 
 /** One integration as the legacy records describe it. */
 interface Derived {
@@ -48,9 +48,15 @@ interface Derived {
   url: string | null;
   auth: IntegrationAuth;
   settings: Record<string, unknown>;
-  allowed_projects: string[];
+  /**
+   * Undefined = the legacy record has no allowed projects (a git provider): they live on the mirrored row, which the
+   * mirror keeps (VM-1358; before, every sync reset a git integration to every project).
+   */
+  allowed_projects: string[] | undefined;
   enabled: boolean;
   source: IntegrationRow['source'];
+  /** The MCP-for-agents toggle (the built-in `gitea` catalog entry, §17.44.6); undefined = leave as is. */
+  mcp?: { enabled: boolean; catalog?: string };
 }
 
 export interface LegacySyncReport {
@@ -137,8 +143,8 @@ function setPath(doc: JsonObject, path: string[], value: unknown): JsonObject {
 
 /**
  * Whether the database holds records the migration converts: a project, an account, an added git provider or saved
- * global settings. A fresh install has none (env-made hosts are re-derived from the environment), so the migration needs
- * no backup before it there.
+ * global settings. A fresh install has none (env-made providers are re-derived from the environment), so the
+ * migration needs no backup before it there.
  */
 export function hasLegacyRecords(db: MasterDatabase): boolean {
   const { repos } = db;
@@ -146,16 +152,41 @@ export function hasLegacyRecords(db: MasterDatabase): boolean {
   return (
     db.db.select({ id: projects.id }).from(projects).limit(1).all().length > 0 ||
     repos.accounts.list().length > 0 ||
-    legacyGitProviders(db).some((p) => !p.env) ||
+    repos.gitProviders.list().some((p) => !p.env) ||
     Object.keys(data).length > 0
   );
 }
 
-/** The account's own setting follows its record; the row's other settings stay (VM-1176). */
+/**
+ * Settings a legacy record owns (VM-1176): they follow the record, so one it dropped (an owner cleared on the Git
+ * providers panel) leaves the row too; the row's other settings stay.
+ */
+const LEGACY_SETTING_KEYS: Readonly<Record<string, readonly string[]>> = {
+  // `registry_namespace` is the row's own since VM-1695 (the registry role's values live on the row).
+  git_providers: ['owner'],
+  accounts: ['account_kind'],
+};
+
 function withoutLegacyKeys(settings: Record<string, unknown>, table: string): Record<string, unknown> {
   const next = { ...settings };
-  if (table === 'accounts') delete next.account_kind;
+  for (const k of LEGACY_SETTING_KEYS[table] ?? []) delete next[k];
   return next;
+}
+
+/**
+ * A changed legacy record's auth on its row: a git provider record holds only the token secret, so the row keeps what
+ * it has beside it (VM-1159/VM-1210) — GitHub App auth (`app`, the record's secret being the App's key) and the extra
+ * secrets.
+ */
+function keptAuth(current: IntegrationAuth, x: { table: string; auth: IntegrationAuth }): IntegrationAuth {
+  if (x.table !== 'git_providers') return x.auth;
+  return {
+    ...x.auth,
+    // The registry login on a Gitea's row is the row's own (VM-1695); the git record has no username.
+    username: x.auth.username ?? current.username,
+    method: current.method === 'app' && x.auth.secret ? 'app' : x.auth.method,
+    extra: { ...current.extra, ...x.auth.extra },
+  };
 }
 
 /**
@@ -228,11 +259,38 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     source: 'builtin',
   });
 
-  /** The integration a project's git host is; null = none, or gone. */
-  const gitIntegration = (name: string): string | null => {
-    if (name === BUILTIN_HOST) return BUILTIN_HOST;
-    const row = name === NO_HOST ? undefined : repos.integrations.byName(name);
-    return row && row.name === name && gitHostName(row) ? row.name : null;
+  const providers = repos.gitProviders.list();
+  const gitDerived = new Map<string, Derived>();
+  for (const p of providers) {
+    if (p.kind === 'none' || p.kind === 'builtin') continue; // `none` is no integration; builtin is the row above
+    if (p.kind === 'plugin' && !/^[a-z][a-z0-9-]{0,31}$/.test(p.name)) continue;
+    const provider = p.kind === 'plugin' ? p.name : p.kind;
+    const row: Derived = {
+      table: 'git_providers',
+      key: p.name,
+      name: p.name,
+      provider,
+      kinds: ['git'],
+      url: p.url,
+      auth: p.token_secret ? auth('token', p.token_secret) : auth('none'),
+      settings: p.owner ? { owner: p.owner } : {},
+      allowed_projects: undefined, // kept on the row (VM-1358)
+      enabled: true,
+      source: p.env ? 'env' : 'migrated',
+    };
+    gitDerived.set(p.name, row);
+    derived.push(row);
+  }
+  const defaultProvider = providers.find((p) => p.is_default)?.name ?? null;
+  // A git integration without a provider record (Forgejo, Bitbucket) hosts under its own name (VM-3178).
+  const ownHost = (name: string): string | null => {
+    const row = gitDerived.has(name) ? undefined : repos.integrations.byName(name);
+    return row && !row.migrated_table && row.kinds.includes('git') ? row.name : null;
+  };
+  const gitIntegration = (name: string | null): string | null => {
+    if (!name || name === 'none') return null;
+    if (name === 'builtin') return 'builtin';
+    return gitDerived.has(name) ? name : ownHost(name);
   };
 
   // Legacy role values: computed per layer; only a layer that sets the legacy key pins a role there.
@@ -243,11 +301,15 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     value: unknown;
   }[] = [];
   if (global) {
+    // Such an integration as the global role is the default itself: no record's default replaces it.
+    const role = global.integrations.roles.repo_host;
+    if (!role || !ownHost(role))
+      roleValues.push({ scope: 'global', role: 'repo_host', value: gitIntegration(defaultProvider) });
     roleValues.push({ scope: 'global', role: 'notify', value: notifyChannelsOn(global.notifications) });
   }
   for (const p of projectList) {
     const overrides = isObj(p.overrides) ? p.overrides : {};
-    // repo_host is pinned per project (projects keep their host, decision 59): `none` → null.
+    // repo_host is pinned per project (projects keep their provider, decision 59): `none` → null.
     if (p.git_provider)
       roleValues.push({ scope: p.id, project: p, role: 'repo_host', value: gitIntegration(p.git_provider) });
     if (hasPath(overrides, ['notifications', 'routes'])) {
@@ -277,6 +339,29 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     });
   }
 
+  // The built-in gitea MCP entry → the Gitea integration's MCP toggle, on where any mcp.<mode> enabled it.
+  const giteaMcp = repos.mcpCatalog.get('gitea');
+  if (giteaMcp?.builtin && global) {
+    const modeLists = (c: Effective | null) => (c ? Object.values(c.mcp as Record<string, string[]>) : []);
+    const on =
+      giteaMcp.enabled &&
+      [
+        global,
+        ...projectList.map((p) =>
+          isObj(p.overrides) && 'mcp' in p.overrides ? effective(globalData, p.overrides) : null,
+        ),
+      ]
+        .flatMap(modeLists)
+        .some((list) => list.includes('gitea'));
+    const target =
+      gitDerived.get('gitea')?.provider === 'gitea'
+        ? gitDerived.get('gitea')
+        : defaultProvider && gitDerived.get(defaultProvider)?.provider === 'gitea'
+          ? gitDerived.get(defaultProvider)
+          : [...gitDerived.values()].find((g) => g.provider === 'gitea');
+    if (target) target.mcp = { enabled: on, catalog: 'gitea' };
+  }
+
   // ── apply ────────────────────────────────────────────────────────────────────
   const rowFor = (table: string, key: string): IntegrationRow | undefined =>
     d
@@ -302,12 +387,43 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     });
   };
 
+  // A git provider renamed through the old API keeps its integration (and id): follow `git_provider.renamed`.
   const derivedKeys = new Set(derived.map((x) => `${x.table}:${x.key}`));
+  for (const row of repos.integrations.list()) {
+    if (
+      row.migrated_table !== 'git_providers' ||
+      !row.migrated_key ||
+      derivedKeys.has(`git_providers:${row.migrated_key}`)
+    )
+      continue;
+    let current = row.migrated_key;
+    for (let hops = 0; hops < 20 && !gitDerived.has(current); hops++) {
+      const from = current;
+      const hit = repos.events
+        .list({ type: 'git_provider.renamed', limit: 200 })
+        .find((e) => (e.data as { from?: unknown }).from === from);
+      const to = (hit?.data as { name?: unknown } | undefined)?.name;
+      if (typeof to !== 'string') break;
+      current = to;
+    }
+    if (current !== row.migrated_key && gitDerived.has(current) && !rowFor('git_providers', current)) {
+      const oldKey = `row:git_providers:${row.migrated_key}`;
+      d.update(integrations).set({ migrated_key: current }).where(eq(integrations.id, row.id)).run();
+      // A project's own registry login on this Gitea names it (`registry-migration.ts`): it follows (VM-2454).
+      for (const r of repos.integrations.list()) {
+        if (r.settings.git_provider === row.migrated_key)
+          repos.integrations.update(r.id, { settings: { ...r.settings, git_provider: current } });
+      }
+      if (state.has(oldKey)) dropState(oldKey);
+    }
+  }
+
   /** Role names that follow a rename (VM-2454), applied with the roles below. */
   const roleRenames: ReturnType<typeof swapRoleNames>[] = [];
   for (const x of derived) {
     const key = `row:${x.table}:${x.key}`;
-    const hash = fingerprint({ ...x, source: undefined });
+    // Hashed as before VM-1358 (allowed projects `[]`, same key order), so a git row's mirror state stays valid.
+    const hash = fingerprint({ ...x, allowed_projects: x.allowed_projects ?? [], source: undefined });
     const row = rowFor(x.table, x.key) ?? (x.id ? repos.integrations.get(x.id) : undefined);
     if (!row) {
       // Deleted by the owner through the integrations API: not recreated while the legacy record is unchanged.
@@ -322,9 +438,9 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
         auth: x.auth,
         settings: x.settings,
         capabilities: [],
-        allowed_projects: x.allowed_projects,
+        allowed_projects: x.allowed_projects ?? [],
         enabled: x.enabled,
-        mcp: { enabled: false },
+        mcp: x.mcp ?? { enabled: false },
         health: UNKNOWN_HEALTH,
         source: x.source,
         migrated_table: x.table,
@@ -344,10 +460,11 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
       kinds: [...new Set([...row.kinds, ...x.kinds])],
       // The built-in row's URL is the address nodes reach its registry by: the row's own (VM-1695).
       url: x.table === 'builtin' ? row.url : x.url,
-      auth: x.auth,
+      auth: keptAuth(row.auth, x),
       settings: { ...withoutLegacyKeys(row.settings, x.table), ...x.settings },
-      allowed_projects: x.allowed_projects,
+      allowed_projects: x.allowed_projects ?? row.allowed_projects,
       enabled: x.table === 'accounts' ? x.enabled : row.enabled,
+      ...(x.mcp ? { mcp: { ...row.mcp, ...x.mcp } } : {}),
       migrated_table: x.table,
       migrated_key: x.key,
     })!;
@@ -369,15 +486,6 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     repos.integrations.delete(row.id);
     dropState(`row:${t}:${row.migrated_key}`);
     report.deleted.push(row.name);
-  }
-
-  // The built-in gitea MCP entry → the MCP toggle of the (default, else first) Gitea, on where any mcp.<mode> enabled it.
-  const gitea = giteaMcpToggle(db, global, globalData, projectList);
-  if (gitea && state.get(GITEA_MCP_STATE) !== gitea.hash) {
-    const row = repos.integrations.get(gitea.id)!;
-    repos.integrations.update(row.id, { mcp: { ...row.mcp, enabled: gitea.on, catalog: 'gitea' } });
-    report.updated.push(row.name);
-    setState(GITEA_MCP_STATE, gitea.hash);
   }
 
   // ── roles ────────────────────────────────────────────────────────────────────
@@ -430,51 +538,37 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
   return report;
 }
 
-const GITEA_MCP_STATE = 'mcp:gitea';
-
-/** Which integration the built-in `gitea` MCP entry belongs to and whether it is on; undefined = none of both. */
-function giteaMcpToggle(
-  db: MasterDatabase,
-  global: Effective | null,
-  globalData: JsonObject,
-  projectList: readonly Pick<ProjectView, 'overrides'>[],
-): { id: string; on: boolean; hash: string } | undefined {
-  const entry = db.repos.mcpCatalog.get('gitea');
-  if (!entry?.builtin || !global) return undefined;
-  const hosts = db.repos.integrations.list().filter((r) => r.provider === 'gitea' && gitHostName(r));
-  const target =
-    hosts.find((r) => r.name === 'gitea') ??
-    hosts.find((r) => r.name === global.integrations.roles.repo_host) ??
-    hosts[0];
-  if (!target) return undefined;
-  const modeLists = (c: Effective | null) => (c ? Object.values(c.mcp as Record<string, string[]>) : []);
-  const on =
-    entry.enabled &&
-    [
-      global,
-      ...projectList.map((p) =>
-        isObj(p.overrides) && 'mcp' in p.overrides ? effective(globalData, p.overrides) : null,
-      ),
-    ]
-      .flatMap(modeLists)
-      .some((list) => list.includes('gitea'));
-  return { id: target.id, on, hash: fingerprint([target.id, on]) };
-}
-
-/** Takes the gitea MCP toggle as it is on its row now: only a later change of the catalog or the modes writes it. */
-export function keepGiteaMcpToggle(db: MasterDatabase): void {
-  const globalData = db.repos.config.get()?.data ?? {};
-  const projectList = db.db.select({ overrides: projects.config_overrides }).from(projects).all();
-  const toggle = giteaMcpToggle(db, effective(globalData), globalData, projectList);
-  if (!toggle) return;
+/** Forgets what the mirror last wrote to a global role: the next {@link syncLegacyIntegrations} writes it again. */
+export function forgetGlobalRole(db: MasterDatabase, role: string): void {
   db.db
-    .insert(integrationLegacyState)
-    .values({ key: GITEA_MCP_STATE, hash: toggle.hash, updated_at: new Date().toISOString() })
-    .onConflictDoNothing()
+    .delete(integrationLegacyState)
+    .where(eq(integrationLegacyState.key, `role:global:${role}`))
     .run();
 }
 
-/** Writes the global `repo_host` role: the git host of new projects (an integration's name, or `none`). */
-export function setGlobalRepoHost(db: MasterDatabase, name: string): void {
-  db.repos.config.put(setPath(db.repos.config.get()?.data ?? {}, ['integrations', 'roles', 'repo_host'], name));
+/**
+ * Writes the global `repo_host` role for a git integration that is the default itself (VM-3178); null gives the role
+ * back to the provider records' default.
+ */
+export function setGlobalRepoHost(db: MasterDatabase, name: string | null, opts: LegacySyncOptions = {}): void {
+  db.transaction(() => {
+    const data = (db.repos.config.get()?.data ?? {}) as JsonObject;
+    db.repos.config.put(setPath(data, ['integrations', 'roles', 'repo_host'], name));
+    if (name !== null) return;
+    forgetGlobalRole(db, 'repo_host');
+    syncLegacyIntegrations(db, opts);
+  });
+}
+
+/**
+ * Whether a global role still holds the value the legacy settings gave it at the last mirror (true = nothing to write
+ * back); false = the owner changed the role since (task VM-819, {@link LegacyBridge.rolesToLegacy}).
+ */
+export function roleMatchesLegacy(db: MasterDatabase, role: string, value: unknown): boolean {
+  const row = db.db
+    .select()
+    .from(integrationLegacyState)
+    .where(eq(integrationLegacyState.key, `role:global:${role}`))
+    .get();
+  return !row || row.hash === fingerprint(value);
 }
