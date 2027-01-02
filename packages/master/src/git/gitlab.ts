@@ -9,6 +9,7 @@
 import type { RepoSettingChanges, RepoSettingFailure, RepoSettingKey, RepoSettingState } from '@vibem/shared';
 import { changeGitlabSettings, gitlabSettings } from './gitlab-settings.js';
 import type { RepoCall } from './host-settings.js';
+import { cloneUrls } from './clone-host.js';
 import { followSameOrigin, type FetchLike } from './fetch.js';
 import {
   blobSha,
@@ -63,6 +64,8 @@ export interface GitLabProviderOptions {
   token: () => string | undefined;
   /** Group (`group/subgroup`) or user namespace that owns project repos; default: the token's user. */
   owner?: string;
+  /** Clone URLs are built on `url` instead of the server's `external_url` (VM-3182); read on every call. */
+  cloneFromUrl?: () => boolean;
   fetch?: FetchLike;
   /** Per-request timeout (default 15 s). */
   timeoutMs?: number;
@@ -202,6 +205,10 @@ export class GitLabProvider implements GitProvider {
     this.timeoutMs = opts.timeoutMs ?? 15_000;
   }
 
+  private toRemote(p: GlProject): RemoteRepo {
+    return toRemote(p, this.opts.cloneFromUrl?.() ? this.url : null);
+  }
+
   async check(): Promise<GitProviderStatus> {
     const status: GitProviderStatus = { kind: 'gitlab', ok: false, url: this.url };
     this.identity = undefined;
@@ -247,7 +254,7 @@ export class GitLabProvider implements GitProvider {
       }
       throw new GitProviderError('invalid', `GitLab rejected the repo${msg}`, res.status);
     }
-    return toRemote(res.body as GlProject);
+    return this.toRemote(res.body as GlProject);
   }
 
   async getRepo(name: string): Promise<RemoteRepo | null> {
@@ -260,7 +267,7 @@ export class GitLabProvider implements GitProvider {
 
   private async readRepo(name: string, follow = false): Promise<RemoteRepo | null> {
     const res = await this.request<GlProject>('GET', await this.projectPath(name), { allow: [404], follow });
-    return res.status === 404 || !res.body ? null : toRemote(res.body);
+    return res.status === 404 || !res.body ? null : this.toRemote(res.body);
   }
 
   async repoSettings(name: string, only?: readonly RepoSettingKey[]): Promise<RepoSettingState[] | null> {
@@ -957,13 +964,13 @@ function toPull(m: GlMergeRequest): PullRequestInfo {
   };
 }
 
-function toRemote(p: GlProject): RemoteRepo {
+function toRemote(p: GlProject, own: string | null): RemoteRepo {
   const owner = p.namespace?.full_path ?? p.path_with_namespace.split('/').slice(0, -1).join('/');
   return {
     owner,
     name: p.path,
     fullName: p.path_with_namespace,
-    cloneUrl: p.http_url_to_repo,
+    ...cloneUrls(p.http_url_to_repo, p.path_with_namespace, own),
     sshUrl: p.ssh_url_to_repo ?? '',
     htmlUrl: p.web_url,
     defaultBranch: p.default_branch ?? 'main',

@@ -3,6 +3,7 @@ import { changeGiteaSettings, giteaSettings } from './gitea-settings.js';
 import type { RepoCall } from './host-settings.js';
 import { randomBytes } from 'node:crypto';
 import { maskUrlSecrets } from '../server-environment.js';
+import { cloneUrls } from './clone-host.js';
 import { fetchFailure, followSameOrigin, type FetchLike } from './fetch.js';
 import { machineUsername } from './naming.js';
 import { deleteMergedHead, mergeCleanup } from './provider-http.js';
@@ -54,6 +55,8 @@ export interface GiteaProviderOptions {
   owner?: string;
   /** The product in messages (default Gitea; Forgejo shares this class). */
   label?: string;
+  /** Clone URLs are built on `url` instead of the server's `ROOT_URL` (VM-3182); read on every call. */
+  cloneFromUrl?: () => boolean;
   fetch?: FetchLike;
   /** Per-request timeout (default 15 s). */
   timeoutMs?: number;
@@ -143,6 +146,10 @@ export class GiteaProvider implements GitProvider {
     this.timeoutMs = opts.timeoutMs ?? 15_000;
   }
 
+  private toRemote(r: GiteaRepo): RemoteRepo {
+    return toRemote(r, this.opts.cloneFromUrl?.() ? this.base : null);
+  }
+
   async check(): Promise<GitProviderStatus> {
     const status: GitProviderStatus = { kind: 'gitea', ok: false, url: maskUrlSecrets(this.base) };
     // The token may have been rotated (another user, admin rights granted or taken): look again.
@@ -191,7 +198,7 @@ export class GiteaProvider implements GitProvider {
     });
     if (res.status === 409)
       throw new GitProviderError('exists', `repo ${owner.login}/${input.name} already exists`, 409);
-    return toRemote(res.body as GiteaRepo);
+    return this.toRemote(res.body as GiteaRepo);
   }
 
   async getRepo(name: string): Promise<RemoteRepo | null> {
@@ -206,7 +213,7 @@ export class GiteaProvider implements GitProvider {
     const owner = await this.owner();
     const path = `/repos/${enc(owner.login)}/${enc(name)}`;
     const res = await this.request<GiteaRepo>('GET', path, { allow: [404], follow });
-    return res.status === 404 ? null : toRemote(res.body as GiteaRepo);
+    return res.status === 404 ? null : this.toRemote(res.body as GiteaRepo);
   }
 
   async repoSettings(name: string, only?: readonly RepoSettingKey[]): Promise<RepoSettingState[] | null> {
@@ -1186,12 +1193,12 @@ function toComment(c: GiteaComment, reviewState: string | null): ProviderComment
   };
 }
 
-function toRemote(r: GiteaRepo): RemoteRepo {
+function toRemote(r: GiteaRepo, own: string | null): RemoteRepo {
   return {
     owner: r.owner.login,
     name: r.name,
     fullName: r.full_name,
-    cloneUrl: r.clone_url,
+    ...cloneUrls(r.clone_url, r.full_name, own),
     sshUrl: r.ssh_url ?? '',
     htmlUrl: r.html_url,
     defaultBranch: r.default_branch,

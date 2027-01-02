@@ -38,6 +38,7 @@ import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import type { EventBus } from '../events/index.js';
 import { BITBUCKET_API } from '../git/bitbucket.js';
+import { clonesFromUrl, cloneUrlAt } from '../git/clone-host.js';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
 import { ownMergeShas, type RemoteHeads } from '../git/poll.js';
 import { normalizeRemote } from '../git/protect.js';
@@ -874,7 +875,9 @@ export class IntegrationPoller {
       const url = `${gitlabApiBase(cfg.url)}/projects/${encodeURIComponent(path)}`;
       try {
         const { body } = await this.get(row, st, rs, url, plan.headers, false);
-        const clone = str((body as { http_url_to_repo?: unknown } | undefined)?.http_url_to_repo);
+        const clone = clonesFromUrl(cfg)
+          ? cloneUrlAt(cfg.url || 'https://gitlab.com', path)
+          : str((body as { http_url_to_repo?: unknown } | undefined)?.http_url_to_repo);
         if (want && normalizeRemote(clone)?.path === want) return path;
       } catch (err) {
         if (!(err instanceof Refused)) throw err;
