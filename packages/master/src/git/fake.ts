@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { RepoSettingFailure, RepoSettingKey, RepoSettings, RepoSettingState } from '@vibem/shared';
 import { machineUsername } from './naming.js';
 import {
   GitProviderError,
@@ -410,6 +411,31 @@ export class FakeGitProvider implements GitProvider {
   async checkAnnotations(repo: string, checkRunId: string): Promise<CheckAnnotation[]> {
     this.guard(`checkAnnotations:${repo}:${checkRunId}`);
     return this.annotations.get(checkRunId) ?? [];
+  }
+
+  /** Settings by repo name (VM-3118), absent ones are unsupported; {@link refuse} names those the host refuses. */
+  readonly settings = new Map<string, RepoSettings>();
+  readonly refuse = new Map<RepoSettingKey, string>();
+
+  async repoSettings(repo: string): Promise<RepoSettingState[] | null> {
+    this.guard(`repoSettings:${repo}`);
+    if (!this.repos.has(repo)) return null;
+    return Object.entries(this.settings.get(repo) ?? {}).map(([setting, value]) => ({
+      setting: setting as RepoSettingKey,
+      state: 'ok',
+      value,
+      reason: null,
+    }));
+  }
+
+  async changeRepoSettings(repo: string, changes: RepoSettings): Promise<RepoSettingFailure[]> {
+    this.guard(`changeRepoSettings:${repo}:${Object.keys(changes).join(',')}`);
+    const keys = Object.keys(changes) as RepoSettingKey[];
+    const ok = keys.filter((k) => !this.refuse.has(k));
+    this.settings.set(repo, { ...this.settings.get(repo), ...Object.fromEntries(ok.map((k) => [k, changes[k]])) });
+    return keys
+      .filter((k) => this.refuse.has(k))
+      .map((setting) => ({ setting, outcome: 'refused', reason: this.refuse.get(setting)! }));
   }
 
   /** Rulesets by repo name (VM-1769), each with the branches it applies to (absent: every branch). */

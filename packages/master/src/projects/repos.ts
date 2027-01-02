@@ -154,6 +154,11 @@ export class RepoService {
     return this.opts.gitFor ? repoGit(this.opts.gitFor, repo) : this.opts.git;
   }
 
+  /** The provider hosting one repo, for {@link RepoSettingsService}. */
+  providerOf(repo: RepoHostRef): GitProvider {
+    return this.gitOf(repo);
+  }
+
   /** A provider as provider refs resolve against it (row name + instance, task VM-48). */
   private refProvider(project: Project, repo?: RepoHostRef): RefProvider {
     if (repo?.host) return { name: repo.host, git: this.gitOf(repo) };

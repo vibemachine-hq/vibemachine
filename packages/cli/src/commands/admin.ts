@@ -6,6 +6,9 @@ import type {
   Project,
   Repo,
   RepoAccessResult,
+  RepoSettings,
+  RepoSettingsResult,
+  RepoSettingsView,
   SecretInput,
   SshKeyGenerated,
 } from '@vibem/shared';
@@ -139,6 +142,36 @@ function pick(ctx: Context, fields: Record<string, 'string' | 'int' | 'bool' | '
   }
   return body;
 }
+
+/** A repository setting's value in one line. */
+const settingValue = (v: string | boolean | string[] | null) =>
+  v === null
+    ? '?'
+    : typeof v === 'boolean'
+      ? v
+        ? 'on'
+        : 'off'
+      : Array.isArray(v)
+        ? v.join(', ') || '(none)'
+        : v || '(empty)';
+const settingsLines = (r: RepoSettingsView) => [
+  `${r.repo}: ${r.remote_name} (${r.provider})`,
+  ...r.settings.map((s) =>
+    line(s.setting.padEnd(22), s.state === 'ok' ? settingValue(s.value) : `${s.state}: ${s.reason ?? ''}`),
+  ),
+];
+const settingsResultLines = (r: RepoSettingsResult) => [
+  `${r.repo}: ${r.remote_name} (${r.provider})${r.dry_run ? ', dry run: nothing was changed' : ''}`,
+  ...r.items.map((i) =>
+    line(
+      i.outcome.replace('_', ' ').padEnd(12),
+      i.setting.padEnd(22),
+      i.outcome === 'unchanged' ? settingValue(i.to) : `${settingValue(i.from)} → ${settingValue(i.to)}`,
+      i.reason ?? '',
+    ),
+  ),
+];
+const switchOpt = (description: string) => ({ type: 'string', value: '<on|off>', description }) as const;
 
 /** `-` reads stdin, `@file` reads a file, anything else is the text itself. */
 async function textArg(ctx: Context, value: string | undefined): Promise<string | undefined> {
@@ -1059,6 +1092,78 @@ export const adminCommands: Command[] = [
       for (const w of r.warnings ?? []) ctx.err(`warning: ${w.message}`);
       const g = key.generated;
       ctx.print(g ? { ...r, ssh_key: g } : r, () => [repoLine(r), ...(g ? generatedKeyLines(g, r.remote) : [])]);
+    },
+  },
+  {
+    path: ['repo', 'settings', 'show'],
+    summary:
+      "a repo's settings at its git host: description, topics, visibility, features, merge methods; what the host lacks is named",
+    args: [{ name: 'repo', required: true }],
+    options: { project: projectOpt },
+    async run(ctx) {
+      const r = await ctx.call('getRepoSettings', {
+        params: { id: ctx.project(), repo: ctx.arg('repo') as string },
+      });
+      ctx.print(r, () => settingsLines(r));
+    },
+  },
+  {
+    path: ['repo', 'settings', 'set'],
+    summary:
+      "change a repo's settings at its git host; only the named ones, --dry-run shows the difference and changes nothing",
+    args: [{ name: 'repo', required: true }],
+    write: 'unversioned',
+    options: {
+      project: projectOpt,
+      'dry-run': { type: 'boolean', description: 'only show the difference' },
+      description: { type: 'string', value: '<text>', description: "description ('' clears it)" },
+      homepage: { type: 'string', value: '<url>', description: "web page ('' clears it)" },
+      topic: { type: 'string', multiple: true, value: '<topic,…>', description: 'topics (replaces the list)' },
+      'no-topics': { type: 'boolean', description: 'remove every topic' },
+      visibility: {
+        type: 'string',
+        value: '<private|internal|public>',
+        description: "visibility (a controller's public waits for the owner)",
+      },
+      issues: switchOpt('issues'),
+      wiki: switchOpt('wiki'),
+      discussions: switchOpt('discussions'),
+      'merge-commit': switchOpt('pull requests may be merged with a merge commit'),
+      'squash-merge': switchOpt('pull requests may be squashed'),
+      'rebase-merge': switchOpt('pull requests may be rebased'),
+      'delete-branch-on-merge': switchOpt("the host deletes a merged pull request's branch"),
+    },
+    details: () => [
+      'Each setting reports its outcome: applied, unchanged, refused (with the reason), unsupported by the host, or',
+      'failed (no clear answer). One that is refused does not stop the others; the exit code is then 1.',
+    ],
+    async run(ctx) {
+      const settings = pick(ctx, { description: 'string', homepage: 'string', visibility: 'string' });
+      const topics = pick(ctx, { topic: 'list' }).topic;
+      if (topics && ctx.flag('no-topics')) throw new UsageError('give --topic or --no-topics, not both', ctx.command);
+      if (topics || ctx.flag('no-topics')) settings.topics = topics ?? [];
+      for (const key of [
+        'issues',
+        'wiki',
+        'discussions',
+        'merge_commit',
+        'squash_merge',
+        'rebase_merge',
+        'delete_branch_on_merge',
+      ]) {
+        const flag = key.replace(/_/g, '-');
+        const v = ctx.str(flag);
+        if (v === undefined) continue;
+        if (v !== 'on' && v !== 'off') throw new UsageError(`--${flag} takes on or off`, ctx.command);
+        settings[key] = v === 'on';
+      }
+      if (!Object.keys(settings).length) throw new UsageError('name at least one setting to change', ctx.command);
+      const r = await ctx.call('changeRepoSettings', {
+        params: { id: ctx.project(), repo: ctx.arg('repo') as string },
+        body: { settings: settings as RepoSettings, dry_run: ctx.flag('dry-run') },
+      });
+      ctx.print(r, () => settingsResultLines(r));
+      return r.items.some((i) => i.outcome === 'refused' || i.outcome === 'failed') ? 1 : 0;
     },
   },
   {

@@ -26,6 +26,8 @@ export interface TestMaster {
   tokens: TokenService;
   /** An owner token. */
   owner: string;
+  /** The git host of its projects (not used with `providers`). */
+  git: FakeGitProvider;
   close(): Promise<void>;
 }
 
@@ -52,6 +54,7 @@ export async function startTestMaster(
   const owner = tokens.create({ scope: 'owner', name: 'test owner' }).secret;
   // Files the master writes (artifacts) go to a throwaway data dir, never into the repo.
   const dataDir = await mkdtemp(join(tmpdir(), 'vibem-cli-master-'));
+  const git = new FakeGitProvider();
   const app = await buildApp({
     env: loadEnv({
       VIBEM_ROLE: 'master',
@@ -74,7 +77,7 @@ export async function startTestMaster(
           ),
         }
       : {
-          git: new FakeGitProvider(),
+          git,
           ...(opts.adapters ? { extensions: withAdapters(new ExtensionRegistry(), opts.adapters) } : {}),
         }),
     // Never the real channels.nixos.org from tests (task 304).
@@ -101,6 +104,7 @@ export async function startTestMaster(
     db,
     tokens,
     owner,
+    git,
     close: async () => {
       await app.close();
       db.close();

@@ -6,6 +6,7 @@ export * from './server-env.js';
 export * from './auth.js';
 export * from './project.js';
 export * from './repo.js';
+export * from './repo-settings.js';
 export * from './task.js';
 export * from './owner-check.js';
 export * from './followup.js';

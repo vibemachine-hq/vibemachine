@@ -232,6 +232,30 @@ describe('vibem repo', () => {
     expect((await vibem(['repo', 'show', 'lib', ...p])).out.join('\n')).not.toContain('OLD_HOST_TOKEN');
   });
 
+  it('settings show/set: the difference, each outcome, exit 1 when one is refused (VM-3188)', async () => {
+    await vibem(['project', 'new', 'Host Set']);
+    const p = ['-p', 'host-set'];
+    const [remote] = [...m.git.repos.keys()].filter((n) => n.startsWith('host-set'));
+    m.git.settings.set(remote!, { description: 'old', issues: true, topics: [] });
+    const repo = remote!.replace('host-set-', '');
+    const show = await vibem(['repo', 'settings', 'show', repo, ...p]);
+    expect(show.code, show.err.join('\n')).toBe(0);
+    expect(show.out.join('\n')).toMatch(/description +old[\s\S]*wiki +unsupported: /);
+    const set = ['repo', 'settings', 'set', repo, ...p];
+    const dry = await vibem([...set, '--description', 'new', '--topic', 'b,a', '--wiki', 'on', '--dry-run']);
+    expect(dry.code).toBe(0);
+    expect(dry.out.join('\n')).toMatch(/dry run[\s\S]*would change +description +old → new[\s\S]*\(none\) → a, b/);
+    expect(m.git.settings.get(remote!)).toMatchObject({ description: 'old' });
+    m.git.refuse.set('issues', 'not on this plan');
+    const real = await vibem([...set, '--description', '', '--issues', 'off']);
+    m.git.refuse.clear();
+    expect(real.code).toBe(1);
+    expect(real.out.join('\n')).toMatch(/applied +description[\s\S]*refused +issues +on → off +not on this plan/);
+    expect(m.git.settings.get(remote!)).toMatchObject({ description: '', issues: true });
+    expect((await vibem(set)).code).toBe(2);
+    expect((await vibem([...set, '--wiki', 'yes'])).code).toBe(2);
+  });
+
   it('mirror ls/add/set/rm edit one mirror and keep the others (VM-870)', async () => {
     await vibem(['project', 'new', 'Mirror Proj']);
     const p = ['-p', 'mirror-proj'];
