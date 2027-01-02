@@ -580,7 +580,7 @@ export class IntegrationOpsService {
     const roles = this.deps.integrations.roles(projectId).roles;
     if (roles.some((r) => r.effective.some((e) => e.id === row.id))) return true;
     const git = this.deps.projectGitName?.(projectId);
-    if (!!git && row.migrated_table === 'git_providers' && row.migrated_key === git) return true;
+    if (hostsProject(row, git)) return true;
     // It hosts one of the project's repos (VM-3117).
     const host = gitHostName(row);
     return !!host && this.deps.repos.repos.list(projectId).some((r) => r.host === host);
@@ -609,9 +609,7 @@ export class IntegrationOpsService {
       }
       if (r === 'repo_host') {
         const git = this.deps.projectGitName?.(projectId);
-        const row = git
-          ? this.deps.integrations.rows().find((x) => x.migrated_table === 'git_providers' && x.migrated_key === git)
-          : undefined;
+        const row = git ? this.deps.integrations.rows().find((x) => hostsProject(x, git)) : undefined;
         if (row && this.usable(row, projectId)) return row;
       }
     }
@@ -1186,6 +1184,6 @@ function safe<T>(fn: () => T): T | undefined {
   }
 }
 
-/** Whether the integration mirrors the project's git provider `git`. */
+/** Whether the integration is the project's git provider `git`, by its record or itself (VM-3178). */
 const hostsProject = (row: IntegrationRow, git: string | undefined): boolean =>
-  row.migrated_table === 'git_providers' && row.migrated_key === git;
+  row.migrated_table !== 'builtin' && !!git && gitHostName(row) === git;

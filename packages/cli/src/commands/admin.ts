@@ -813,17 +813,21 @@ export const adminCommands: Command[] = [
   {
     path: ['project', 'move-git'],
     summary:
-      'switch a project to another git provider after its repos were moved there by hand (owner): push each repo to the new provider and point its remote there first (vibem repo set <repo> --remote …); --dry-run shows what it would do',
+      'switch a project to another git integration after its repos were moved there by hand (owner): push each repo to the new host and point its remote there first (vibem repo set <repo> --remote …); --dry-run shows what it would do (controllers may run it)',
     args: [{ name: 'project' }],
     options: {
       project: projectOpt,
-      to: { type: 'string', value: '<provider>', description: 'the git provider to move to (vibem git provider ls)' },
-      'dry-run': { type: 'boolean', description: 'only report which repos the new provider hosts' },
+      to: {
+        type: 'string',
+        value: '<integration>',
+        description: 'the git integration to move to, by name or id (vibem integration ls --kind git)',
+      },
+      'dry-run': { type: 'boolean', description: 'only report which repos the new host has' },
     },
     write: true,
     async run(ctx) {
       const to = ctx.str('to');
-      if (!to) throw new UsageError('--to <provider> is required', ctx.command);
+      if (!to) throw new UsageError('--to <integration> is required (vibem integration ls --kind git)', ctx.command);
       const r = await ctx.call('moveProjectGitProvider', {
         params: { id: ctx.arg('project') ?? ctx.project() },
         body: { provider: to, ...(ctx.flag('dry-run') ? { dry_run: true } : {}) },
@@ -833,7 +837,10 @@ export const adminCommands: Command[] = [
         ...r.repos.map(
           (x) =>
             `  ${x.name}  ${x.remote || '(no remote)'}  ${x.hosted ? 'hosted' : 'not hosted'}` +
-            (x.provider_access_before && !x.hosted ? '  BLOCKS the move' : '') +
+            (r.blocking.includes(x.name) ? '  BLOCKS the move' : '') +
+            (x.credential_removed
+              ? `  own credential ${x.credential_removed} ${r.dry_run ? 'to be replaced' : 'replaced'} by the integration's access`
+              : '') +
             (x.hosted && !x.provider_access && x.remote_trusted === false
               ? `  no access: the owner did not set its remote (vibem repo set ${x.name} --project ${r.project.slug} --remote ${x.remote})`
               : ''),

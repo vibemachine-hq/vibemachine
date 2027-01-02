@@ -95,7 +95,7 @@ describe('integration roles (VM-818)', () => {
     expect((await setGlobal({ repo_host: 'hub' })).json().error).toMatchObject({
       code: 'validation_failed',
       details: { reason: 'not_allowed' },
-      message: expect.stringMatching(/hub \(fakehub\) cannot host the repos of new projects yet/),
+      message: expect.stringMatching(/hub \(fakehub\) cannot host the repos of new projects/),
     });
     expect((await setProject({ repo_host: 'hub' })).statusCode).toBe(200);
     expect((await setGlobal({ issue_sources: ['hub'] })).statusCode).toBe(200);

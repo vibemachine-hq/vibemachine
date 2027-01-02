@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ConfigDocument, FolderImportResult } from '@vibem/shared';
+import type { ConfigDocument, FolderImportResult, GitProviderEntry } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
@@ -49,7 +49,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function api(method: 'GET' | 'POST' | 'PATCH', url: string, payload?: object) {
+async function api(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object) {
   const res = await app.inject({
     method,
     url: `/api/v1${url}`,
@@ -140,37 +140,48 @@ describe('the default git provider and the global repo_host role', () => {
     expect(named.json() as FolderImportResult).toMatchObject({ dry_run: true, files: 1 });
   });
 
-  it.each(['forgejo', 'bitbucket'])(
-    'a %s integration cannot take the role, the default stays (VM-3101)',
-    async (provider) => {
-      await start();
-      await addGitea();
-      await ok('POST', '/git/providers/lab/default');
-      await ok('POST', '/integrations', {
-        name: 'other',
-        provider,
-        kinds: ['git'],
-        ...(provider === 'forgejo' ? { url: 'https://forgejo.example.com' } : {}),
-        auth: { method: 'token', secret: { value: 'fake-other-token-0123456789' } }, // secret-scan: allow (fake)
-      });
-      const refused = await api('PATCH', '/config', { integrations: { roles: { repo_host: 'other' } } });
-      expect(refused.statusCode, refused.body).toBe(400);
-      expect(refused.json().error).toMatchObject({
-        message: expect.stringContaining('cannot host the repos of new projects yet'),
-        details: { reason: 'not_allowed' },
-      });
-      expect([defaultProvider(), await storedRole()]).toEqual(['lab', 'lab']);
+  it.each(['forgejo', 'bitbucket'])('a %s integration can be the default host (VM-3178)', async (provider) => {
+    await start();
+    await addGitea();
+    await ok('POST', '/git/providers/lab/default');
+    const added = await ok('POST', '/integrations', {
+      name: 'other',
+      provider,
+      kinds: ['git'],
+      ...(provider === 'forgejo' ? { url: 'https://forgejo.example.com' } : { settings: { owner: 'acme' } }),
+      auth: { method: 'token', secret: { value: 'fake-other-token-0123456789' } }, // secret-scan: allow (fake)
+    });
+    const list = async () =>
+      ((await ok('GET', '/git/providers')).json() as { items: GitProviderEntry[] }).items.map((g) => [
+        g.name,
+        g.kind,
+        g.is_default,
+      ]);
+    const hosts = (name: string) =>
+      expect.arrayContaining([
+        ['lab', 'gitea', name === 'lab'],
+        ['other', provider, name === 'other'],
+      ]);
+    await setRole('other');
+    expect(await storedRole()).toBe('other');
+    expect(await list()).toEqual(hosts('other'));
+    // An unrelated write keeps it; the old route gives the default back and takes it again.
+    await ok('PATCH', '/config', { schedule: { timezone: 'Asia/Tokyo' } });
+    expect(await storedRole()).toBe('other');
+    await ok('POST', '/git/providers/lab/default');
+    expect([await storedRole(), await list()]).toEqual(['lab', hosts('lab')]);
+    await ok('POST', '/git/providers/other/default');
+    expect([await storedRole(), await list()]).toEqual(['other', hosts('other')]);
 
-      // Stored by a master from before the refusal: the role names the default again and an unrelated write is let through.
-      const data = db.repos.config.get()!.data as { integrations: { roles: object } };
-      db.repos.config.put({
-        ...data,
-        integrations: { ...data.integrations, roles: { ...data.integrations.roles, repo_host: 'other' } },
-      } as never);
-      await ok('PATCH', '/config', { schedule: { timezone: 'Asia/Tokyo' } });
-      expect([defaultProvider(), await storedRole()]).toEqual(['lab', 'lab']);
-    },
-  );
+    // New projects are none of those it would be limited to; a record's removal leaves the default alone.
+    const shop = db.repos.projects.getBySlug('shop')!;
+    const limit = { allowed_projects: [shop.id] };
+    expect((await api('PATCH', `/integrations/${(added.json() as { id: string }).id}`, limit)).statusCode).toBe(409);
+    await ok('DELETE', '/git/providers/lab');
+    expect(await storedRole()).toBe('other');
+    await setRole(EXPLICIT_NULL);
+    expect([defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
+  });
 
   it('a master set up without a git server goes back to none', async () => {
     await start({ VIBEM_GIT_PROVIDER: 'none' });

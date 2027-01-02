@@ -284,6 +284,7 @@ describe('secret scan before the merge (VM-1133)', () => {
     expect(await scanner(noGitleaks).check(run, repo, LEAKY)).toEqual({
       merge: true,
       note: expect.stringContaining('secret scan could not run'),
+      scanned: false,
     });
     setMode('block');
     expect(await scanner(noGitleaks).check(run, repo, LEAKY)).toMatchObject({ merge: false });
@@ -293,6 +294,71 @@ describe('secret scan before the merge (VM-1133)', () => {
       message: expect.stringContaining('no deploy key to fetch the SSH remote'),
     });
     expect(blocks).toHaveLength(2);
+  });
+
+  describe('the first merge into a repo without its merge branch (VM-3180)', () => {
+    const FIRST = 'vibem/run-first';
+    let bare: string;
+    let empty: Repo;
+    let first: string;
+    beforeEach(async () => {
+      const name = `empty-${Math.random().toString(36).slice(2)}`;
+      bare = join(tmp, 'remote', `${name}.git`);
+      git('init', '--quiet', '--bare', '-b', 'main', bare);
+      const work = join(tmp, name);
+      git('init', '--quiet', '-b', FIRST, work);
+      commit(work, 'leak.txt', 'AKIA-planted-fake-0001', 'first commit with a planted fake secret');
+      first = git('-C', work, 'rev-parse', 'HEAD');
+      commit(work, 'b.txt', 'b', 'more work');
+      git('-C', work, 'push', '--quiet', bare, FIRST);
+      empty = { ...repo, remote: `${server.url}/${name}.git` };
+    });
+
+    it('scans every commit: a secret in the first one is listed under warn and stops the merge under block', async () => {
+      const verdict = await scanner().check(run, empty, FIRST);
+      expect(verdict).toEqual({ merge: true, note: expect.stringContaining('2 commits') });
+      expect(warns).toHaveLength(1);
+      expect(warns[0]!.context).toContain(`fingerprint \`${first}:leak.txt:aws-access-token:1\``);
+      setMode('block');
+      expect(await scanner().check(run, empty, FIRST)).toMatchObject({ merge: false, findings: 1 });
+      const fp = `${first}:leak.txt:aws-access-token:1`;
+      expect(await scanner().check(run, empty, FIRST, [fp])).toMatchObject({ merge: true });
+    });
+
+    it('an SSH remote is asked with the repo key too', async () => {
+      setMode('block');
+      const sshProgram = join(tmp, 'first-ssh');
+      await writeFile(sshProgram, '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n', { mode: 0o755 });
+      const s = scanner(fakeGitleaks, undefined, {
+        sshSource: (r) => ({ remote: r.remote, key: generateDeployKey(), knownHosts: 'pinned-line\n' }),
+        ssh: { dir: join(tmp, 'ssh-first'), sshProgram },
+      });
+      const ssh = { ...repo, remote: `ssh://git@ssh.example.invalid:2222${bare}` };
+      expect(await s.check(run, ssh, FIRST)).toMatchObject({ merge: false, findings: 1 });
+    });
+
+    it('a merge branch cached from before the remote lost it hides nothing', async () => {
+      setMode('block');
+      const s = scanner();
+      git('-C', bare, 'update-ref', 'refs/heads/main', first);
+      expect(await s.check(run, empty, FIRST)).toMatchObject({ merge: true });
+      git('-C', bare, 'update-ref', '-d', 'refs/heads/main');
+      expect(await s.check(run, empty, FIRST)).toMatchObject({ merge: false, findings: 1 });
+    });
+
+    it('diff stat and paths count the whole branch; a missing run branch is still a scan that could not run', async () => {
+      const s = scanner();
+      expect(await s.diffStat(empty, FIRST)).toMatch(/2 files changed/);
+      expect(await s.branchPaths(empty, FIRST)).toEqual(['b.txt', 'leak.txt']);
+      expect(await s.changedPaths(empty, FIRST, first)).toEqual(['leak.txt']);
+      expect(await s.probeBuild(empty, first, null)).toBeNull();
+      setMode('block');
+      expect(await s.check(run, empty, 'vibem/run-none')).toMatchObject({
+        merge: false,
+        findings: 0,
+        message: expect.stringContaining('secret scan could not run'),
+      });
+    });
   });
 
   it('the item of a scan that could not run says how to go on; no answer adds to the allowlist (VM-2314)', async () => {

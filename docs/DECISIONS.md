@@ -7780,6 +7780,22 @@ Run page keeps the answer rows: it shows no cards.
 - The platform deletes the branch in a request of its own after the merge, not with the host's "delete source branch"
   option: Gitea answers the whole merge with an error when only that deletion fails, GitLab keeps the branch silently.
 
+### 2027-01-02 — The first merge into an empty repo is scanned whole (VM-3180)
+
+- Whether the merge branch is missing is asked of the remote (`git ls-remote`) after a failed fetch, never read from
+  git's message. Any other failure stays "could not run": a warning under `warn`, a block under `block`.
+- The changed paths then count the whole branch, so a configured pre-merge gate also applies to a first merge.
+
+### 2027-01-02 — Git integrations without a provider record are equal hosts (VM-3178)
+
+- Owner request 2027-01-02. No `git_providers` rows are made for Forgejo and Bitbucket: the provider service reads the
+  integration itself, and the global `repo_host` role is the stored default. Rows would be a second copy of a record
+  that is going away.
+- `move-git` takes the own http(s) credential off a repo the new host serves (the secret stays in the vault): with it
+  the repo would stay a generic remote without pull requests and protection. The dry run names it. SSH keys stay.
+- An integration limited to some projects cannot be the default: a new project is none of them.
+- The move's dry run is open to controllers by the route's `dryRunScopes`; the move stays the owner's.
+
 ### 2027-01-02 — The GitHub test asks for every permission the agent ops use (agent decision, VM-3184)
 
 - A git-only GitHub integration reports the issue capabilities too, as its ops read and comment issues. They stay

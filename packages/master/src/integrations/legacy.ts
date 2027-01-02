@@ -282,10 +282,15 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     derived.push(row);
   }
   const defaultProvider = providers.find((p) => p.is_default)?.name ?? null;
+  // A git integration without a provider record (Forgejo, Bitbucket) hosts under its own name (VM-3178).
+  const ownHost = (name: string): string | null => {
+    const row = gitDerived.has(name) ? undefined : repos.integrations.byName(name);
+    return row && !row.migrated_table && row.kinds.includes('git') ? row.name : null;
+  };
   const gitIntegration = (name: string | null): string | null => {
     if (!name || name === 'none') return null;
     if (name === 'builtin') return 'builtin';
-    return gitDerived.has(name) ? name : null;
+    return gitDerived.has(name) ? name : ownHost(name);
   };
 
   // Legacy role values: computed per layer; only a layer that sets the legacy key pins a role there.
@@ -296,7 +301,10 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     value: unknown;
   }[] = [];
   if (global) {
-    roleValues.push({ scope: 'global', role: 'repo_host', value: gitIntegration(defaultProvider) });
+    // Such an integration as the global role is the default itself: no record's default replaces it.
+    const role = global.integrations.roles.repo_host;
+    if (!role || !ownHost(role))
+      roleValues.push({ scope: 'global', role: 'repo_host', value: gitIntegration(defaultProvider) });
     roleValues.push({ scope: 'global', role: 'notify', value: notifyChannelsOn(global.notifications) });
   }
   for (const p of projectList) {
@@ -536,6 +544,20 @@ export function forgetGlobalRole(db: MasterDatabase, role: string): void {
     .delete(integrationLegacyState)
     .where(eq(integrationLegacyState.key, `role:global:${role}`))
     .run();
+}
+
+/**
+ * Writes the global `repo_host` role for a git integration that is the default itself (VM-3178); null gives the role
+ * back to the provider records' default.
+ */
+export function setGlobalRepoHost(db: MasterDatabase, name: string | null, opts: LegacySyncOptions = {}): void {
+  db.transaction(() => {
+    const data = (db.repos.config.get()?.data ?? {}) as JsonObject;
+    db.repos.config.put(setPath(data, ['integrations', 'roles', 'repo_host'], name));
+    if (name !== null) return;
+    forgetGlobalRole(db, 'repo_host');
+    syncLegacyIntegrations(db, opts);
+  });
 }
 
 /**
