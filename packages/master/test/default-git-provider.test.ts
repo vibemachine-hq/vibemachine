@@ -71,7 +71,9 @@ const ok = async (...args: Parameters<typeof api>) => {
   return res;
 };
 const setRole = (value: unknown) => ok('PATCH', '/config', { integrations: { roles: { repo_host: value } } });
-const defaultProvider = () => db.repos.gitProviders.list().find((p) => p.is_default)?.name;
+const defaultProvider = () =>
+  (db.repos.config.get()?.data as { integrations?: { roles?: { repo_host?: string } } } | undefined)?.integrations
+    ?.roles?.repo_host;
 const storedRole = async () =>
   (
     (await ok('GET', '/config')).json() as ConfigDocument & {

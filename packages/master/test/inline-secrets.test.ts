@@ -120,7 +120,7 @@ describe('inline secrets: git provider token (task VM-65)', () => {
       token_secret: { secret: 'NOPE' },
     });
     expect(missing.statusCode).toBe(404);
-    expect(db.repos.gitProviders.get('gitea-three')).toBeUndefined();
+    expect(db.repos.integrations.byName('gitea-three')).toBeUndefined();
 
     // Pasting a value over a hand-made secret creates a new auto-named one instead of overwriting the shared one.
     await api('POST', '/secrets', { name: 'SHARED_TOKEN', value: 'shared-value-1234' });

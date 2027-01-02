@@ -113,7 +113,7 @@ describe('setup wizard: git provider choice (task VM-44)', () => {
     const noCode = await call('POST', '/auth/setup/git-test', { setup_code: 'WRONG', git: giteaChoice() });
     expect(noCode.statusCode).toBe(403);
     expect(db.repos.secrets.list().length).toBe(0);
-    expect(db.repos.gitProviders.list().map((p) => p.name)).toEqual(['none', 'builtin']);
+    expect(db.repos.integrations.list().filter((i) => i.source !== 'builtin')).toEqual([]);
     expect(logs).not.toContain(TOKEN);
   });
 

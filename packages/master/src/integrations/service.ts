@@ -928,8 +928,18 @@ export class IntegrationService {
 
   private checkFreeName(name: string, self: string | undefined, hostsGit: boolean): void {
     // Projects call their git host by these names whether an integration has them or not.
-    if (name.toLowerCase() === NO_HOST || (hostsGit && name.toLowerCase() === 'gitea' && !this.repo.byName(name))) {
-      const what = name.toLowerCase() === NO_HOST ? 'no git host' : 'the Gitea of the environment (VIBEM_GITEA_URL)';
+    const wanted = name.toLowerCase();
+    const what =
+      wanted === NO_HOST
+        ? 'no git host'
+        : !hostsGit || this.repo.byName(name)
+          ? undefined
+          : wanted === BUILTIN_HOST
+            ? 'the built-in git server'
+            : wanted === 'gitea'
+              ? 'the Gitea of the environment (VIBEM_GITEA_URL)'
+              : undefined;
+    if (what) {
       throw HttpError.conflict(`integration name ${name} is reserved for ${what}: choose another name`, {
         reason: 'reserved',
         field: 'name',
