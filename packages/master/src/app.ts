@@ -4943,6 +4943,7 @@ export async function buildApp({
             },
           },
           inlineSecrets,
+          bus,
         );
         registerGitAccountRoutes(
           api,

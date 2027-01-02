@@ -23,6 +23,8 @@ import {
   mergeCleanup,
   notOnHead,
 } from './provider-http.js';
+import type { RepoSettingFailure, RepoSettings, RepoSettingState } from '@vibem/shared';
+import { changeGithubSettings, githubSettings } from './github-settings.js';
 import {
   GitProviderError,
   type BranchChecks,
@@ -338,6 +340,20 @@ export class GitHubProvider implements GitProvider {
   private async readRepo(name: string, follow = false): Promise<RemoteRepo | null> {
     const res = await this.request<GhRepo>('GET', await this.repoPath(name), { allow: [404], follow });
     return res.status === 404 || !res.body ? null : toRemote(res.body);
+  }
+
+  async repoSettings(name: string): Promise<RepoSettingState[] | null> {
+    const res = await this.request<Record<string, unknown>>('GET', await this.repoPath(name), { allow: [404] });
+    return res.status === 404 || !res.body ? null : githubSettings(res.body);
+  }
+
+  async changeRepoSettings(name: string, changes: RepoSettings): Promise<RepoSettingFailure[]> {
+    const repo = await this.repoPath(name);
+    return changeGithubSettings(changes, {
+      patch: async (body) => (await this.request<Record<string, unknown>>('PATCH', repo, { body })).body ?? {},
+      topics: async (names) =>
+        (await this.request<{ names?: string[] }>('PUT', `${repo}/topics`, { body: { names } })).body?.names ?? names,
+    });
   }
 
   async deleteRepo(name: string): Promise<boolean> {

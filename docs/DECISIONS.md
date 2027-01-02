@@ -7789,3 +7789,12 @@ Run page keeps the answer rows: it shows no cards.
   the repo would stay a generic remote without pull requests and protection. The dry run names it. SSH keys stay.
 - An integration limited to some projects cannot be the default: a new project is none of them.
 - The move's dry run is open to controllers by the route's `dryRunScopes`; the move stays the owner's.
+
+### 2027-01-02 — Repository settings: the host is the truth, each setting has its own outcome (VM-3118, VM-3188)
+
+- VibeMachine stores no copy of a repo's settings and does not reconcile them: a change is a one-time act on the named
+  settings, and what someone sets at the host by hand stays.
+- A refusal by the host is a result (200, `refused` with the reason), not an error: the other settings are applied. No
+  rollback: undoing what worked would need the same rights and could fail halfway.
+- `repos.edit` changes them, as it creates repos; only making a repo public asks the owner, like a new public repo
+  (VM-3117), and is skipped by the same `allow_approvals` preset.

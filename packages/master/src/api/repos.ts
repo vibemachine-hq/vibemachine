@@ -3,11 +3,12 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { controllerPermitted, ownerOrPermitted } from '../auth/allow-all.js';
 import { HttpError } from '../errors.js';
 import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/bus.js';
 import { enqueueMirrorPush, knownHostView, lineFingerprint, type DeployKeys, type KnownHosts } from '../git/index.js';
 import { testRepoAccess, type RepoAccessDeps } from '../git/repo-access.js';
 import { sshRemote } from '../git/ssh.js';
 import type { JobService } from '../jobs/index.js';
-import { repoSecretNames, resolveRepoSecrets, type RepoService } from '../projects/index.js';
+import { RepoSettingsService, repoSecretNames, resolveRepoSecrets, type RepoService } from '../projects/index.js';
 import type { InlineSecrets } from '../secrets/index.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -27,7 +28,9 @@ export function registerRepoRoutes(
     access?: RepoAccessDeps;
   },
   inline?: InlineSecrets,
+  events?: Pick<EventBus, 'publish'>,
 ): void {
+  const settings = new RepoSettingsService({ git: (repo) => service.providerOf(repo), ...(events ? { events } : {}) });
   // Mirrors are push targets outside the provider and a repo's credential/remote decide where the node sends a vault
   // secret or a push token: only the owner sets them (tasks 335, 337), or a controller `repos.edit` is explicitly
   // allowed to (VM-917; the allow_all preset, VM-290/VM-1928).
@@ -111,6 +114,16 @@ export function registerRepoRoutes(
     // Only when this change made it an ssh remote without a key (a new ssh URL, or the key removed).
     const touched = body.remote !== undefined || body.credential === null;
     return touched ? withSshKeyWarning(updated, p.slug, principal?.grant?.kind === 'owner') : updated;
+  });
+  registerRoute(api, routes.getRepoSettings, deps, ({ params }) =>
+    settings.read(service.load(project(params.id), params.repo)),
+  );
+  registerRoute(api, routes.changeRepoSettings, deps, ({ params, body, principal }) => {
+    const p = project(params.id);
+    return settings.change(p, service.load(p, params.repo), body.settings, {
+      dryRun: body.dry_run,
+      actor: actorOf(principal),
+    });
   });
   registerRoute(api, routes.testRepoAccess, deps, ({ params, body, principal }) => {
     if (!ssh?.access) throw new HttpError(503, 'unavailable', 'repo access tests are not available on this master');

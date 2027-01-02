@@ -9183,6 +9183,17 @@ like `notifications.*`: a controller that could re-point a role could route code
   An imported project keeps a repo's host when an integration of that name is here, open to every project, and hosts
   the remote; else the repo is linked by its URL and a note says why. When the project's own provider fails at run start,
   the credentials of the other hosts are still handed out.
+- **Repository settings** (VM-3118, VM-3188): one neutral model (`RepoSettings`): description, homepage, topics,
+  visibility, issues, wiki, discussions, merge methods, delete branch on merge. A git adapter maps what its host has
+  (`GitProvider.repoSettings` / `changeRepoSettings`; GitHub so far), every other setting shows as `unsupported` with
+  the reason, one the credential may not see as `unreadable`. Nothing is stored: the host is the truth. A change names
+  the settings it means and leaves the others alone; the master compares first and sends only what differs, a dry run
+  sends nothing. Each setting has its own outcome (`applied`, `unchanged`, `refused`, `failed`, `unsupported`): one the
+  plan, the token or a rule does not allow never stops the rest. GitHub changes nothing when it refuses one field of a
+  request, so the fields are then sent one by one; an answer that kept the old value counts as refused. After an answer
+  that is none (timeout, 5xx) the rest is not tried. A controller's `visibility: public` waits for the owner's approval.
+  Only repos the host serves for the project (`provider_access`); a reference repo's settings are only read. Event
+  `repo.settings_changed`.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).
