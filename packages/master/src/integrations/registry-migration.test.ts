@@ -3,6 +3,8 @@
 // a rerun changes nothing.
 import type { JsonObject } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { seedGitProviders } from '../../test/legacy-git-providers.js';
+import { migrateGitHosts } from './git-hosts-migration.js';
 import { sweepConfigLayers } from '../config/migrate.js';
 import { applyDataMigrations, DATA_MIGRATIONS } from '../db/data-migrations.js';
 import { createMasterDatabase, type MasterDatabase } from '../db/index.js';
@@ -126,15 +128,17 @@ describe('registry setting → the registry role and its rows (VM-1695)', () => 
   });
 
   it("gitea: the registry values onto the Gitea's git row; a project with its own login gets a Gitea registry row", () => {
-    db.repos.gitProviders.create({
-      name: 'home',
-      kind: 'gitea',
-      url: 'https://gitea.example.com',
-      owner: 'org',
-      token_secret: 'GITEA_TOKEN',
-      is_default: true,
-    } as never);
-    syncLegacyIntegrations(db);
+    seedGitProviders(db, [
+      {
+        name: 'home',
+        kind: 'gitea',
+        url: 'https://gitea.example.com',
+        owner: 'org',
+        token_secret: 'GITEA_TOKEN',
+        is_default: true,
+      },
+    ]);
+    migrateGitHosts(db);
     db.repos.config.put({
       registry: { kind: 'gitea', namespace: 'images', username: 'bot', secret: 'PKG', pull_secret: 'PULL' },
     });
@@ -165,10 +169,6 @@ describe('registry setting → the registry role and its rows (VM-1695)', () => 
       secret: 'SHOP_PKG',
       pull_secret: 'PULL',
     });
-    // A later change of the git provider keeps the row's registry values (the record has none of them).
-    db.repos.gitProviders.update('home', { token_secret: 'GITEA_TOKEN_2' } as never);
-    syncLegacyIntegrations(db);
-    expect(registryOfRow(row('home'))).toMatchObject({ namespace: 'images', username: 'bot', secret: 'PKG' });
   });
 
   it('none is a null role; an external setting that means the GitLab row the role names keeps that role', () => {

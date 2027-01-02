@@ -11,6 +11,7 @@ import {
   NoGitProvider,
   NOTIFICATION_CHANNELS,
   type GitProvider,
+  type GitProviderEntry,
   type Integration,
   type JsonObject,
 } from '@vibem/shared';
@@ -24,7 +25,6 @@ import { applyDataMigrations, DATA_MIGRATIONS } from '../src/db/data-migrations.
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/fake.js';
-import { GitProviderService } from '../src/git/providers.js';
 import { ProviderSync } from '../src/git/provider-sync.js';
 import { EventBus } from '../src/events/bus.js';
 import { TaskService } from '../src/tasks/service.js';
@@ -33,6 +33,8 @@ import { syncLegacyIntegrations } from '../src/integrations/legacy.js';
 import { PushService } from '../src/push/service.js';
 import { RegistryService } from '../src/registry/service.js';
 import { memoryDb } from './db.js';
+import { gitHosts } from './git-hosts.js';
+import { seedGitProviders } from './legacy-git-providers.js';
 
 class NamedFake extends FakeGitProvider {
   constructor(override readonly name: string) {
@@ -47,15 +49,11 @@ const tick = async () => {
 /** Legacy records as on a running install (fictional values). */
 function seedLegacy(db: MasterDatabase) {
   const r = db.repos;
-  r.gitProviders.create({ name: 'none', kind: 'none', env: true });
-  r.gitProviders.create({ name: 'builtin', kind: 'builtin', env: true });
-  r.gitProviders.create({
-    name: 'gitea-lab',
-    kind: 'gitea',
-    url: 'https://lab.example.com',
-    token_secret: 'LAB_TOKEN',
-  });
-  r.gitProviders.setDefault('builtin');
+  seedGitProviders(db, [
+    { name: 'none', kind: 'none', env: true },
+    { name: 'builtin', kind: 'builtin', env: true, is_default: true },
+    { name: 'gitea-lab', kind: 'gitea', url: 'https://lab.example.com', token_secret: 'LAB_TOKEN' },
+  ]);
   const shop = r.projects.create({ slug: 'shop', name: 'Shop', git_provider: 'gitea-lab' });
   const docs = r.projects.create({
     slug: 'docs',
@@ -97,12 +95,7 @@ describe('behaviour after the integrations migration is unchanged (VM-819 scenar
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NoGitProvider());
     registry.registerBuiltin('git', new NamedFake('builtin') as GitProvider);
-    const git = new GitProviderService({
-      repos: db.repos,
-      registry,
-      env: { gitProvider: 'builtin', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'X' },
-      createGitea: () => new NamedFake('gitea'),
-    });
+    const { providers: git } = gitHosts({ db, registry, build: () => new NamedFake('gitea') });
     const accounts = new AccountService({ db, repos: db.repos });
     const reg = new RegistryService({ repos: db.repos, gitProviders: git });
     const push = new PushService({ repos: db.repos });
@@ -146,13 +139,14 @@ describe('behaviour after the integrations migration is unchanged (VM-819 scenar
     // The registry is read from the role since VM-1695: before the data migrations it is the default (builtin), so it
     // is compared with what registry.* meant (gitea-lab without an owner has no login; docs' external registry inherits
     // the global namespace, as config layers merged).
-    const withoutRegistry = (b: Record<string, unknown>) =>
-      Object.fromEntries(Object.entries(b).filter(([k]) => !k.endsWith('registry') && k !== 'registry_global'));
+    // Nothing reads the git records before they are converted (VM-3179): the hosts are checked after it.
+    const comparable = (b: Record<string, unknown>) =>
+      Object.fromEntries(Object.entries(b).filter(([k]) => !/registry$|^registry_global$|:merge_provider$/.test(k)));
     const before = behaviour();
     await applyDataMigrations(db, DATA_MIGRATIONS, { ephemeral: true });
     expect(db.repos.integrations.list().length).toBeGreaterThan(5);
     const after = behaviour();
-    expect(withoutRegistry(after)).toEqual(withoutRegistry(before));
+    expect(comparable(after)).toEqual(comparable(before));
     expect(after).toMatchObject({
       registry_global: expect.stringMatching(/no username/),
       'shop:registry': expect.stringMatching(/no username/),
@@ -169,7 +163,7 @@ describe('behaviour after the integrations migration is unchanged (VM-819 scenar
     // A second mirror (a restart) changes nothing either.
     syncLegacyIntegrations(db);
     expect(behaviour()).toEqual(after);
-    expect(before).toMatchObject({
+    expect(after).toMatchObject({
       new_project_provider: 'builtin',
       'shop:merge_provider': 'gitea', // the added Gitea instance (the fake's name)
       'docs:merge_provider': 'builtin',
@@ -202,12 +196,7 @@ describe('synced issues after the integrations migration (VM-845)', () => {
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NoGitProvider());
     registry.registerBuiltin('git', new NamedFake('builtin') as GitProvider);
-    const git = new GitProviderService({
-      repos: db.repos,
-      registry,
-      env: { gitProvider: 'builtin', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'X' },
-      createGitea: () => remote,
-    });
+    const { providers: git } = gitHosts({ db, registry, build: () => remote });
     const repo = db.repos.repos.create({
       provider_access: true,
       project_id: shop.id,
@@ -330,16 +319,15 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     await tick();
     expect(await integration('gitea-home')).toMatchObject({
       provider: 'gitea',
-      source: 'migrated',
+      source: 'owner',
       auth: { secret: 'HOME_TOKEN' },
-      migrated_from: { table: 'git_providers', key: 'gitea-home' },
+      migrated_from: null,
     });
     const renamed = await api('PATCH', '/git/providers/gitea-home', { name: 'gitea-house' });
     expect(renamed.statusCode, renamed.body).toBe(200);
     expect(renamed.headers.link).toBe('</api/v1/integrations/gitea-home>; rel="successor-version"');
     await tick();
-    const house = await integration('gitea-house');
-    expect(house?.migrated_from).toEqual({ table: 'git_providers', key: 'gitea-house' });
+    expect(await integration('gitea-house')).toMatchObject({ name: 'gitea-house' });
     // The default through the old route moves the global repo_host role.
     expect((await api('POST', '/git/providers/gitea-house/default')).statusCode).toBe(200);
     await tick();
@@ -367,12 +355,11 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     await tick();
     const secret = 'GITEA_TOKEN_PASTE_EXAMPLE_COM';
     expect(await integration('gitea-paste')).toMatchObject({ auth: { secret } });
-    // The mirrored integration is the provider itself, not a second user of its token.
     const listed = (await api('GET', '/secrets')).json() as {
       items: { name: string; used_by?: { kind: string; label: string }[] }[];
     };
     expect(listed.items.find((x) => x.name === secret)?.used_by).toEqual([
-      expect.objectContaining({ kind: 'git_provider', label: 'git provider gitea-paste' }),
+      expect.objectContaining({ kind: 'integration', label: 'integration gitea-paste' }),
     ]);
     const removed = await api('DELETE', '/git/providers/gitea-paste?delete_secret=true');
     expect(removed.statusCode, removed.body).toBe(200);
@@ -475,7 +462,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'dev' })?.name).toBe('cx');
   });
 
-  it('writes through /integrations reach accounts and git providers', async () => {
+  it('writes through /integrations reach accounts; a git host is its integration', async () => {
     const acc = await api('POST', '/integrations', {
       name: 'key-c',
       provider: 'claude',
@@ -505,27 +492,26 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
       settings: { owner: 'team', events: 'poll', poll_seconds: 120 },
     });
     expect(git.statusCode, git.body).toBe(201);
-    expect(db.repos.gitProviders.get('gitea-new')).toMatchObject({
-      kind: 'gitea',
-      owner: 'team',
-      token_secret: 'HOME_TOKEN',
-    });
-    expect((git.json() as Integration).migrated_from).toEqual({ table: 'git_providers', key: 'gitea-new' });
-    // Settings the git provider record has no column for stay on the row (VM-1176: they were dropped).
+    const host = async () =>
+      ((await api('GET', '/git/providers')).json() as { items: GitProviderEntry[] }).items.find(
+        (p) => p.name === 'gitea-new',
+      );
+    expect(await host()).toMatchObject({ kind: 'gitea', owner: 'team', token_secret: 'HOME_TOKEN' });
+    expect((git.json() as Integration).migrated_from).toBeNull();
     expect((git.json() as Integration).settings).toEqual({ owner: 'team', events: 'poll', poll_seconds: 120 });
-    // Settings are replaced: a cleared owner goes from the row and the record (the dialog's empty Owner field).
+    // Settings are replaced: a cleared owner goes (the dialog's empty Owner field).
     const cleared = await api('PATCH', '/integrations/gitea-new', { settings: { events: 'poll' } });
     expect(cleared.statusCode, cleared.body).toBe(200);
     expect((cleared.json() as Integration).settings).toEqual({ events: 'poll' });
-    expect(db.repos.gitProviders.get('gitea-new')?.owner).toBeNull();
+    expect((await host())?.owner).toBeNull();
     const owned = await api('PATCH', '/integrations/gitea-new', { settings: { owner: 'team-b', events: 'poll' } });
     expect((owned.json() as Integration).settings).toEqual({ owner: 'team-b', events: 'poll' });
-    expect(db.repos.gitProviders.get('gitea-new')?.owner).toBe('team-b');
+    expect((await host())?.owner).toBe('team-b');
     const moved = await api('PATCH', '/integrations/gitea-new', { url: 'https://moved.example.com' });
     expect(moved.statusCode, moved.body).toBe(200);
-    expect(db.repos.gitProviders.get('gitea-new')?.url).toBe('https://moved.example.com');
+    expect((await host())?.url).toBe('https://moved.example.com');
     expect((await api('DELETE', '/integrations/gitea-new')).statusCode).toBe(200);
-    expect(db.repos.gitProviders.get('gitea-new')).toBeUndefined();
+    expect(await host()).toBeUndefined();
 
     // The registry row the data migration made from docs' registry.* is its own record since VM-1695.
     const reg = await api('PATCH', '/integrations/registry-docs', { settings: { namespace: 'other' } });
@@ -564,7 +550,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     });
   });
 
-  it('GitHub rows keep App auth and extra secrets their git provider record cannot hold (VM-1159/VM-1210)', async () => {
+  it('GitHub integrations keep App auth and extra secrets through edits (VM-1159/VM-1210)', async () => {
     const app = await api('POST', '/integrations', {
       name: 'gh-app',
       provider: 'github',
@@ -575,8 +561,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(app.statusCode, app.body).toBe(201);
     expect((app.json() as Integration).auth.method).toBe('app');
     expect((app.json() as Integration).run_tokens).toEqual({ problem: null });
-    expect(db.repos.gitProviders.get('gh-app')).toMatchObject({ kind: 'github', owner: 'acme' });
-    // A record change (a rename through the integration) keeps the App auth.
+    // A rename keeps the App auth.
     const renamed = await api('PATCH', '/integrations/gh-app', { name: 'gh-app2' });
     expect(renamed.statusCode, renamed.body).toBe(200);
     expect((renamed.json() as Integration).auth.method).toBe('app');
@@ -604,7 +589,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect((removed.json() as Integration).auth.extra).toEqual({});
   });
 
-  it('a git integration keeps its allowed projects through create, patch and the legacy sync (VM-1358)', async () => {
+  it('a git integration keeps its allowed projects through create, patch and the old route (VM-1358)', async () => {
     const created = await api('POST', '/integrations', {
       name: 'gh-hq',
       provider: 'github',
@@ -617,21 +602,20 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect((created.json() as Integration).allowed_projects).toEqual([ids.shop.id]);
     expect((await integration('gh-hq'))?.allowed_projects).toEqual([ids.shop.id]);
 
-    // A legacy record change (the old route, a direct write) re-mirrors the row: the projects stay.
-    db.repos.gitProviders.update('gh-hq', { owner: 'acme-2' });
-    syncLegacyIntegrations(db);
+    // An edit through the old route keeps the projects.
+    const edited = await api('PATCH', '/git/providers/gh-hq', { owner: 'acme-2' });
+    expect(edited.statusCode, edited.body).toBe(200);
     expect(await integration('gh-hq')).toMatchObject({
       allowed_projects: [ids.shop.id],
       settings: { owner: 'acme-2' },
     });
 
-    // Patch (integration set --projects): persisted on the row, kept by the next sync and by a record change.
+    // Patch (integration set --projects): kept by later edits.
     const moved = await api('PATCH', '/integrations/gh-hq', { allowed_projects: ['docs'] });
     expect(moved.statusCode, moved.body).toBe(200);
     expect((moved.json() as Integration).allowed_projects).toEqual([ids.docs.id]);
     const renamed = await api('PATCH', '/integrations/gh-hq', { name: 'gh-hq2', url: 'https://github.com/' });
     expect(renamed.statusCode, renamed.body).toBe(200);
-    syncLegacyIntegrations(db);
     expect((await integration('gh-hq2'))?.allowed_projects).toEqual([ids.docs.id]);
 
     // Role resolution refuses it for a project it is not allowed for.
@@ -645,7 +629,6 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect((await api('PATCH', '/integrations/gh-hq2', { allowed_projects: ['shop'] })).statusCode).toBe(409);
     const all = await api('PATCH', '/integrations/gh-hq2', { allowed_projects: [] });
     expect((all.json() as Integration).allowed_projects).toEqual([]);
-    syncLegacyIntegrations(db);
     expect((await integration('gh-hq2'))?.allowed_projects).toEqual([]);
   });
 

@@ -14,6 +14,7 @@ import { loadEnv } from '../src/env.js';
 import { createLogger } from '../src/logger.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
+import { seedGitProviders } from './legacy-git-providers.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance;
@@ -22,13 +23,9 @@ let owner: string;
 beforeEach(async () => {
   db = memoryDb();
   // An installation from before VM-1695: a Gitea, the platform's registry on it, one project with its own login.
-  db.repos.gitProviders.create({
-    name: 'home',
-    kind: 'gitea',
-    url: 'https://gitea.example.com',
-    owner: 'org',
-    token_secret: 'GITEA_TOKEN',
-  } as never);
+  seedGitProviders(db, [
+    { name: 'home', kind: 'gitea', url: 'https://gitea.example.com', owner: 'org', token_secret: 'GITEA_TOKEN' },
+  ]);
   db.repos.config.put({ registry: { kind: 'gitea', namespace: 'images', username: 'bot', secret: 'PKG' } });
   for (const slug of ['shop', 'blog', 'docs']) db.repos.projects.create({ slug, name: slug });
   db.repos.projects.update(db.repos.projects.getBySlug('shop')!.id, {

@@ -73,7 +73,6 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-// Gitea and GitLab keep a git provider record, Forgejo is an integration only.
 describe.each(['gitea', 'forgejo', 'gitlab'])('%s', (provider) => {
   async function setup() {
     const added = await api('POST', '/integrations', {
@@ -110,6 +109,16 @@ describe.each(['gitea', 'forgejo', 'gitlab'])('%s', (provider) => {
     expect((await t.set(off)).status).toBe(200);
     expect(t.remote()).toBe(`${GIVEN}/ann/app.git`);
     expect(asked).not.toContain(GIVEN);
+  });
+
+  it('the /git/providers alias leaves the URL to the integration while the clone URLs use it', async () => {
+    const t = await setup();
+    await t.set(on);
+    const r = await api('PATCH', '/git/providers/forge', { url: MOVED });
+    expect(r.status, r.text).toBe(409);
+    expect(t.remote()).toBe(`${OWN}/ann/app.git`);
+    await t.set(off);
+    expect((await api('PATCH', '/git/providers/forge', { url: MOVED })).status).toBe(200);
   });
 
   it('a new remote is hosted only at the address in use', async () => {

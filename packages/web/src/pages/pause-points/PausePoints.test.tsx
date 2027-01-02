@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PausePoint, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { ApiError } from '../../lib/api.js';
@@ -14,6 +15,7 @@ import {
   AllowPicker,
   allowText,
   DrainingLine,
+  DrainNotice,
   isDraining,
   isPending,
   PauseAfter,
@@ -126,6 +128,19 @@ describe('pause points UI', () => {
     expect(render([cycle], <PendingPausePoints projectId={P} />)).toBe('');
     expect(render([{ ...cycle, waiting: [] }], <DrainingLine projectId={P} />)).toContain('Nothing left in flight');
     expect(render([point({})], <DrainingLine projectId={P} />)).toBe('');
+  });
+
+  it("the Dashboard's notice names the project as a link to its page (VM-3203)", () => {
+    const notice = (slug?: string) =>
+      render(
+        [],
+        <StaticRouter location="/">
+          <DrainNotice projectId={P} projectName="Shop" waiting={[]} compact {...(slug ? { slug } : {})} />
+        </StaticRouter>,
+      );
+    expect(notice('shop')).toMatch(/<a [^>]*href="\/projects\/shop"[^>]*>Shop<\/a>/);
+    expect(notice('shop')).toContain('aria-label="Cancel drain of Shop"');
+    expect(notice()).not.toContain('<a');
   });
 });
 

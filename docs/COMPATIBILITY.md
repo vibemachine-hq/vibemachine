@@ -76,7 +76,8 @@ This page is the policy for changing it and the API behind it (task VM-862; reco
 `pkg install|rm` edit the tool list since VM-874 (SPEC §17.32.1).
 
 The git provider and account aliases come from the integrations migration (VM-819, SPEC §17.44.8): the old routes and
-commands keep working and are translated to integrations (writes through `/integrations` reach the same records);
+commands keep working and are translated to integrations. For git hosts they are thin aliases onto the integration rows:
+the old records are gone (VM-3179), and the aliases follow when the dates in the table above have passed;
 their answers also carry `Link: </api/v1/integrations…>; rel="successor-version"`. Kind-specific actions stay
 first-class and are not deprecated: `vibem account ls|show|set|login|setup-token|refresh` (`GET|PATCH /accounts…`:
 state, usage, plan, priority and colour stay in the account table), `vibem git provider test`, `vibem registry

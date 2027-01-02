@@ -482,7 +482,7 @@ export function DashboardPage() {
               projectName={project.name}
               waiting={p.pause.draining.waiting}
               compact
-              named
+              slug={project.slug}
             />
           ) : null;
         })}

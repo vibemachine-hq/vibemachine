@@ -7869,6 +7869,17 @@ Run page keeps the answer rows: it shows no cards.
   neither XSalsa20 nor BLAKE2b with a chosen length. It is loaded on first use.
 - A GitHub App now shows `Variables: write` and `Secrets: write` among the permissions it may lack.
 
+### 2027-01-02 — Git hosts are integrations only (owner request, VM-3179)
+
+- Owner: the old git providers layer goes away now that every git integration can do its work. This lifts "old tables are not
+  dropped" (2026-12-06, VM-819) for `git_providers`; the infrastructure backup before the migration is the way back.
+- `vibem git provider …` and `/git/providers` stay as thin aliases onto integrations until 0.6.0 and 2027-02-04: the
+  deprecation policy (COMPATIBILITY.md) promises that date, and its guard test holds it (agent).
+- A disabled integration that still hosts a project is enabled by the migration, with a notice: the old record hosted
+  regardless of that switch, so leaving it off would stop the project's clones and merges (agent).
+- The default host is the global role `repo_host`, which may name `none`. A host limited to some projects cannot be the
+  default (agent).
+
 ### 2027-01-02 — The WIP commit of a lost host run runs in the host runtime (VM-2897)
 
 It always took a run-image container, so on a machine without Docker uncommitted work was never saved. A host run's
@@ -7876,3 +7887,14 @@ commit now runs where the run did: a short unit as the run's user, hooks off, st
 replaces the extra try "as soon as Docker answers" of VM-2494. The unit is `vibem-run-<id>-commit`, because units are
 named after the run: under the session's own name a node that dies during the commit would re-adopt it as the session.
 Docker runs keep their container. State files of nodes before VM-2494 do not say where the run ran and count as Docker.
+
+### 2027-01-02 — A serial number that two devices share counts with the USB port (agent decision, VM-3109)
+
+- Nodes report the port of every USB device. The master goes by port only for a serial number it has seen on two devices
+  at once, so a device with a serial number of its own keeps its record at every port.
+- This stays so after one of them is unplugged: the one that is left could be either, and a label with its exposure must
+  not move on a guess. The price is that such a device is new, and not exposed, at another port.
+- No list of known placeholder serial numbers: it would never be complete, and a single handheld would lose its record
+  at every other port.
+- The mark covers all functions with the serial number (USB device, disk, serial port), since a second device's disk may
+  show up later than the device itself.

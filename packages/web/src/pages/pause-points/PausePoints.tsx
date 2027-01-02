@@ -20,6 +20,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { ENTITY_HIT, EntityLink } from '../../ui/EntityLink.js';
 import { ExpertOnly, useKitMode } from '../../ui/simple.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { useSimple } from '../../ui/uiMode.js';
@@ -489,7 +490,7 @@ export function DrainNotice({
   waiting,
   fixups,
   compact = false,
-  named = false,
+  slug,
 }: {
   projectId: string;
   /** Names the project in the button's label where several are listed. */
@@ -497,8 +498,8 @@ export function DrainNotice({
   waiting: readonly string[];
   fixups?: CycleFixups | undefined;
   compact?: boolean;
-  /** Starts with the project's name (the Dashboard). */
-  named?: boolean;
+  /** Starts with the project's name, linked to its page (the Dashboard). */
+  slug?: string;
 }) {
   const simple = useKitMode() === 'simple';
   const cancel = useCancelDrain(projectId);
@@ -513,7 +514,14 @@ export function DrainNotice({
       <Hourglass size={13} className="mt-1 shrink-0 text-yellow" aria-hidden="true" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5 [overflow-wrap:anywhere]">
         <span>
-          {named ? <span className="font-semibold text-tx">{projectName} · </span> : null}
+          {slug ? (
+            <>
+              <EntityLink to={{ kind: 'project', slug }} className={`font-semibold text-tx ${ENTITY_HIT}`}>
+                {projectName}
+              </EntityLink>
+              {' · '}
+            </>
+          ) : null}
           <span className="font-semibold text-yellow">
             {simple ? 'Pausing when the current work is done' : 'Draining: pauses after this cycle'}
           </span>

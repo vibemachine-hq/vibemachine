@@ -50,9 +50,9 @@ describe('vibem git provider', () => {
     expect((await vibem(['project', 'show', 'shop'])).out).toMatch(/git provider:\s+builtin/);
     expect((await vibem(['git', 'provider', 'ls'])).out).toMatch(/ {2}builtin\s+builtin\s+—\s+1 project\b/);
 
-    expect((await vibem(['git', 'provider', 'set', 'home', '--owner', 'team'])).out).toBe('home: version 3');
+    expect((await vibem(['git', 'provider', 'set', 'home', '--owner', 'team'])).out).toBe('home: version 2');
     expect((await vibem(['git', 'provider', 'set', 'builtin', '--owner', 'x'])).code).toBe(1); // env provider
-    expect((await vibem(['git', 'provider', 'rm', 'home'])).err).toMatch(/default provider/);
+    expect((await vibem(['git', 'provider', 'rm', 'home'])).err).toMatch(/global default \(repo_host\)/);
     expect((await vibem(['git', 'provider', 'default', 'builtin'])).out).toBe(
       'builtin is the default git provider for new projects',
     );
@@ -93,7 +93,7 @@ describe('vibem git provider', () => {
     expect(add.out).toBe('added git provider g2 (https://g2.lan)\ntoken stored in vault as GITEA_TOKEN_G2_LAN');
     expect(add.out).not.toContain(token);
     const ls = await vibem(['secret', 'ls']);
-    expect(ls.out).toMatch(/GITEA_TOKEN_G2_LAN\s+v1\s+global\s+used by git provider g2\s+auto/);
+    expect(ls.out).toMatch(/GITEA_TOKEN_G2_LAN\s+v1\s+global\s+used by integration g2\s+auto/);
 
     const set = await vibem(['git', 'provider', 'set', 'g2', '--token', '-'], 'rotated-token-0123456789');
     expect(set.code, set.err).toBe(0);

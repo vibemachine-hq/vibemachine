@@ -35,7 +35,7 @@ import { allowedIds, choiceOf, noneChosen, ProjectsField } from '../../ui/Projec
 import { useProjects } from '../../ui/projects.js';
 import { anywayLabel, fromError, fromIntegrationTest, type ConnectionResult } from '../../ui/connectionTest.js';
 import { ConnectionResultView, TestConnection, useConnectionTest } from '../../ui/TestConnection.js';
-import { SecretField } from '../../ui/SecretField.js';
+import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { RowMenu } from '../automations/AutomationRow.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
@@ -83,8 +83,8 @@ import {
   secretSources,
   fieldsForMethod,
   foldedField,
-  gitProviderNameProblem,
-  isGitRecord,
+  ownedSecret,
+  reservedNameProblem,
   secretKindChanges,
   settingFieldsOf,
   settingErrorsOf,
@@ -719,7 +719,10 @@ export function RemoveDialog({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const [deleteSecret, setDeleteSecret] = useState(false);
+  // Ticked for a secret its own pasted value created and nothing else uses (VM-66), until the owner says otherwise.
+  const owned = ownedSecret(i, useSecrets().data) !== null;
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const deleteSecret = chosen ?? owned;
   const [confirmed, setConfirmed] = useState(false);
   const inUse = blockers.global.length > 0 || blockers.projects.length > 0;
   const pipelines = pipelineLabels(i);
@@ -784,7 +787,7 @@ export function RemoveDialog({
             type="checkbox"
             className="mt-0.5"
             checked={deleteSecret}
-            onChange={(e) => setDeleteSecret(e.target.checked)}
+            onChange={(e) => setChosen(e.target.checked)}
           />
           <span className="min-w-0 [overflow-wrap:anywhere]">
             Also delete its secret <span className="font-mono">{i.auth.secret}</span> from the vault when nothing else
@@ -974,8 +977,6 @@ export function IntegrationDialog({
   };
   // The roles the test judges by (VM-2186): the integration's kinds, or this tab's for a new one.
   const kinds = entry?.kinds.length ? entry.kinds : [tab.kind];
-  // A Gitea, GitHub or GitLab is kept as a git provider record, with that record's name rules.
-  const gitRecord = entry ? entry.migrated_from?.table === 'git_providers' : isGitRecord(choice?.provider ?? '');
   const gitHost = kinds.includes('git');
   const offersDefault = !entry && tab.kind === 'git';
   const [makeDefault, setMakeDefault] = useState(false);
@@ -1047,7 +1048,7 @@ export function IntegrationDialog({
         onClose();
       else {
         // A git host has no card on the Git tab, only its row in the list (VM-2515, VM-3178).
-        const place = tab.kind === 'git' ? 'row in Git providers' : 'card';
+        const place = tab.kind === 'git' ? 'row in Git hosts' : 'card';
         setAfterSave({ name: saved.name, place, result: test, defaultProblem });
       }
     },
@@ -1081,7 +1082,7 @@ export function IntegrationDialog({
   const needsUrl = choice?.needsUrl ?? false;
   const fileSecret = method === 'token' && choice ? FILE_SECRET[choice.provider] : undefined;
   const nameErr =
-    nameProblem(name, taken, entry?.name) ?? (gitRecord && name !== entry?.name ? gitProviderNameProblem(name) : null);
+    nameProblem(name, taken, entry?.name) ?? (name !== entry?.name ? reservedNameProblem(name, gitHost) : null);
   const urlErr = urlProblem(url.trim(), needsUrl);
   // Switching to or from GitHub App sign-in changes what the secret is (a key vs a token): a new one is needed, and the
   // stored one is not offered as the new kind (VM-1304).

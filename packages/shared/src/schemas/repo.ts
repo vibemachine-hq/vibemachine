@@ -590,8 +590,8 @@ export const GitProviderEntry = named(
     is_default: z.boolean(),
     env: z.boolean(),
     /**
-     * The id of the integration that is this host itself (Forgejo, Bitbucket, VM-3178): it is changed and removed
-     * through `/integrations/:ref`. Absent for a provider record.
+     * The id of the integration that is this host (VM-3179), changed and removed through `/integrations/:ref`. Absent
+     * for `none` and plugin providers.
      */
     integration: z.string().optional(),
     /** Projects hosted with it. */

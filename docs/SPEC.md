@@ -1824,7 +1824,13 @@ Devices are discovered via udev/sysfs; the owner names them and sets `expose`/`p
 by vendor:product:serial, never by `/dev/sdX`. Projects request devices by label in `requirements`.
 *Discovery (task 518):* nodes read the host's sysfs (visible in the node container without `/dev`) and report USB
 devices (no hubs), disks attached over USB, `ttyUSB*`/`ttyACM*`, KVM and PCI render nodes (not the Pi's VideoCore) in
-every heartbeat; without a serial a device is told apart by its USB port. The master keeps one device per identity
+every heartbeat; without a serial a device is told apart by its USB port.
+*One serial number on several devices (VM-3109):* USB gadgets often have a placeholder. A serial number identifies a
+device at every port until two devices with it are plugged in together (different ports in one heartbeat). From then on,
+for good, the devices with it are told apart by their port (`match.serial_shared`, set by the master): each record stays
+with the device at the port where it was last seen, a device at another port is new and not exposed. So moving such a
+device means setting it up again, and swapping two between their ports swaps their settings, as for devices without a
+serial. Two that were never plugged in together cannot be told apart. The master keeps one device per identity
 (name, current `dev_path`, connected), raises `device.connected`/`disconnected` on hotplug and keeps the owner's
 settings across replugs; new devices are not exposed.
 *GPU facts (task VM-189):* each `gpu` device carries `gpu {vendor, model, vram_mb, driver, index, unavailable}`
@@ -7475,17 +7481,16 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     (§17.13, task VM-781) make sync immediate: GitHub hooks are signed (`X-Hub-Signature-256`; the token must manage
     repo hooks — classic `admin:repo_hook`, fine-grained Webhooks), GitLab hooks carry the secret as `X-Gitlab-Token`
     (Maintainer access); `push_events` is true for both.
-  - **Several at once** (decision 59, task 411): the `git_providers` table lists `none`, `builtin` (with a data dir),
-    the env-configured Gitea and plugin providers (seeded at start, `env`) plus Gitea instances the owner adds
-    (owner-only API, `GET /git/providers`). One is the **default for new projects** (`VIBEM_GIT_PROVIDER` on a fresh
-    install, then the stored choice); `POST /projects {git_provider}` picks another (owner only). Every project records
-    its provider (`Project.git_provider`; projects from before are pinned to the provider of then) and keeps it when
-    the default changes: repo creation, protection, scoped run tokens, merges, mirrors, memory export and MCP filters
-    resolve the provider per project. The built-in hosting is served whenever the master has a data dir.
-    Git integrations without a record (Forgejo, Bitbucket) are equal to them (VM-3178): projects and repos name them by
-    the integration's name, `GET /git/providers` lists them with `integration` (changed through `/integrations`), and
-    the global role `repo_host` naming one makes it the default. One that is off hosts nothing: no other provider's
-    credential goes to its repos.
+  - **Several at once** (decision 59, task 411): every git host is an integration of kind `git` (VM-3179; the
+    `git_providers` table is gone): the env-configured Gitea (`source: env`), `builtin` (with a data dir) and whatever
+    the owner adds (Gitea, GitHub, GitLab, Forgejo, Bitbucket), plus the fixed name `none`. Projects and repos name
+    their host by the integration's name. One is the **default for new projects**: the global role `repo_host`
+    (`VIBEM_GIT_PROVIDER` on a fresh install, and again when the role is cleared; `none` = no git server);
+    `POST /projects {git_provider}` picks another (owner only). Every project records its host (`Project.git_provider`)
+    and keeps it when the default changes: repo creation, protection, scoped run tokens, merges, mirrors, memory
+    export and MCP filters resolve the host per project. The built-in hosting is served whenever the master has a data
+    dir. An integration that is off hosts nothing: no other host's credential goes to its repos. `GET /git/providers`
+    lists the same hosts (an alias, §17.44.8); `integration` is the row's id.
     Moving a project (task VM-1355): the owner pushes its repos to the new provider and points their remotes there,
     then `POST /projects/:id/git-provider` switches `git_provider` (refused while a repo the old provider still hosts
     is not on the new one); repos the new provider hosts get its access when the owner set their remote
@@ -8824,9 +8829,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   <account>)`); capabilities follow `GET /app/installations/:id` permissions (`contents` read/write → repos, push,
   merge; `administration: write` → repo create/delete, repo settings, rulesets, deploy keys; `pull_requests: write`;
   `repository_hooks: write` → webhooks; `issues`; `actions: write` → CI runs, logs and `vibem ci run`, VM-1470); GHCR is not offered (it takes no installation tokens); health
-  mints (or reuses) the installation token, a refused App JWT = revoked. Such a row's git provider record keeps the
-  key as its token secret; the provider built from the record reads the row's auth live, and the mirror keeps
-  `app` and the row's extra secrets when the record changes. Fixture `github-app.json` (synthetic). Its git facet is the existing GitHub provider (repos, pull requests, merges, rulesets,
+  mints (or reuses) the installation token, a refused App JWT = revoked. The provider of such a
+  host reads the row's auth on every call. Fixture `github-app.json` (synthetic). Its git facet is the existing GitHub provider (repos, pull requests, merges, rulesets,
   webhooks, issues), and added GitHub hosts are built through it. `detect` makes no changing call: a classic token's
   `X-OAuth-Scopes` on `/user` decide the capabilities (`repo` → repos, push, merge, pull requests, rulesets, deploy
   keys, issues; `delete_repo`; `repo` or `admin:repo_hook` → webhooks; `read|write|delete:packages` → GHCR); a
@@ -8890,7 +8894,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `X-Hub-Signature` (HMAC-SHA256) and maps the event key onto the same handling as the other kinds (a sync pass for
   pull requests and issues, `repo.pushed`/`repo.tagged` per change of a `repo:push`, a FAILED commit status → note
   or CI bug task). Per-run tokens and machine accounts never.
-  Bitbucket is an integration only (ops, Test, health), not a legacy `git_providers` kind. Contract suite on fixtures
+  Contract suite on fixtures
   (synthetic until re-recorded with a test workspace: `packages/master/test/bitbucket.contract.test.ts`).
 - **Registry adapters on the core (M16, task VM-834)**: the `registry` facet (`RegistryFacet` in
   `packages/shared/src/extensions/integration-adapter.ts`) = `host`, `origin`, `namespace`, `login(use)` (the Docker
@@ -9373,12 +9377,11 @@ presets; auth token/basic/none with a vault secret field; the provider's setting
 Built-in, env and settings-mirrored rows say where they are changed instead of offering Edit/Remove. The add flow
 reads `GET /integration-providers` (spec providers plus registered adapters). For UI tests the master registers a
 test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_INTEGRATIONS=1`.
-VM-1038: the tabs host the pages of the legacy records, which stay the source of truth until M14–M17 — Git: git
-providers, remote test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage;
+VM-1038: the tabs host the settings of their area — Git: the git
+hosts, remote test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage;
 Notifications: web push devices, Telegram and ntfy; AI: the Accounts page; MCP: the MCP catalog. Their cards list only
 integrations not mirrored from those records (under a heading named after the tab: "Registries", "Channels"), except on
-the Git tab (VM-3178): every git host is exactly one row of "Git providers", with or without a legacy record (Forgejo,
-Bitbucket). Edit opens the integration dialog for each of them (App fields and further secrets included, VM-1210); MCP
+the Git tab (VM-3178, VM-3179): every git host is exactly one row of "Git hosts". Edit opens the integration dialog for each of them (App fields and further secrets included, VM-1210); MCP
 for agents and Enable/Disable are in the row's ⋮ menu. A card is left there only for a git integration that hosts no
 repos. Settings lost Git, Registry and MCP (old URLs
 redirect, query kept); Settings › Notifications keeps routing, approvals and the link target and links to the tab;
@@ -9401,29 +9404,32 @@ The safety procedure is implemented in VM-858: data migrations in code (`data_mi
 status | --dry-run [--db FILE] | rollback <id> | retry <id>`), runbook in `docs/OPERATIONS.md` "Infrastructure
 migrations".
 Implemented in VM-819 (data migration `VM-819-integrations`, `packages/master/src/integrations/legacy.ts` and
-`legacy-bridge.ts`; API.md "Integrations"; agent decisions 2026-12-06 in `DECISIONS.md`). Until the provider milestones
-move the adapters, the legacy records stay what the platform runs on: the master **mirrors** them into the integration
-rows (at start and after writes through the old paths; a value is re-applied only when its legacy record changed) and
-integration writes on legacy-backed rows go **through** to the account / git provider; the global `repo_host` role set
-by the owner goes back to the default provider. Clearing that role (or reverting to a config version without it) sets the
+`account-bridge.ts`; API.md "Integrations"; agent decisions 2026-12-06 in `DECISIONS.md`). Accounts stay records of
+their own: the master **mirrors** them into the integration rows (at start and after writes through the old paths; a
+value is re-applied only when its account changed) and integration writes on such rows go **through** to the account.
+
+**Git hosts** have no legacy record any more (VM-3179, owner 2027-01-02). SQL migration 0189 sets `git_providers` aside
+as `legacy_git_providers`; the infrastructure data migration `VM-3179-git-hosts`
+(`packages/master/src/integrations/git-hosts-migration.ts`, backup first) puts each record's address, owner and token
+secret onto its row — which keeps its id, App auth, extra secrets, allowed projects and MCP toggle — or creates the row,
+renames hosts in projects and repos where a name had to change, makes the default record the global `repo_host` role and
+drops the table. A disabled integration that still hosts a project is enabled, with a notice: its record hosted
+regardless of that switch. Databases from before VM-819 are converted by the same code first. Nothing is entered again.
+
+The default host is the global `repo_host` role. Clearing that role (or reverting to a config version without it) sets the
 default this master started with (`VIBEM_GIT_PROVIDER`, normally `builtin`) and the role names it again; no git server
-(`none`) is chosen only on the git providers themselves or in setup, and stays (VM-3100). A git
-integration without a provider record (Forgejo, Bitbucket) named by the role is the default itself (VM-3178); one limited
-to some projects is refused. Settings v2 moved the notification channels' settings (VM-1693) and the
+(`none`) is chosen explicitly and stays (VM-3100). A host limited to some projects is refused as the default. Settings v2 moved the notification channels' settings (VM-1693) and the
 registry setting (VM-1695) onto their rows: data migrations `VM-1693-notify-channels` and `VM-1695-registry` read the raw
 stored layers once, put the values on the rows (and the registry role on each layer that set `registry.*`), detach the
 mirrored rows (`migrated_from` cleared: the mirror derives no such rows any more) and the config sweep then drops the
 keys with one notice per layer. The registry migration: `none` → role null; `builtin` → the built-in row gets the
 global URL/namespace, a project with its own gets a `registry-<slug>` built-in row; `gitea` → the Gitea's git row gains
 kind `registry` and the global namespace (`settings.registry_namespace`), login (`auth.username`), registry token
-(`auth.extra.registry`) and pull token (`auth.extra.pull_secret`), which the mirror keeps from then on; a project with its
+(`auth.extra.registry`) and pull token (`auth.extra.pull_secret`); a project with its
 own values gets a `registry-<slug>` Gitea registry row (`settings.git_provider`); `external` → the mirrored `registry` /
 `registry-<slug>` row (created when missing) with URL, login, secrets and namespace, or the row the layer's role already
-names when it means the same registry (a GitLab row). What a git provider record has no column
-for stays on the mirrored row and the mirror keeps it: settings beyond the owner (VM-1176), App auth and extra secrets
-(VM-1159/VM-1210) and the **allowed projects** (VM-1358: before, a git integration limited to projects was saved and
-re-mirrored as every project; the host's dialog edits them on the mirrored row, and a host limited to
-projects says so on its row). Aliases follow `docs/COMPATIBILITY.md`
+names when it means the same registry (a GitLab row). A git host's **allowed projects** (VM-1358) are edited in its
+dialog, and a host limited to projects says so on its row. Aliases follow `docs/COMPATIBILITY.md`
 (VM-862): `Deprecation: @<time>` (RFC 9745) + `Sunset` instead of `Deprecation: true`, plus the `Link` header. Not
 deprecated in this release (no successor does their job yet): `GET|PATCH /accounts…` and `vibem account ls|show|set`
 (state, usage, plan, priority and colour stay in the account table), the git provider, registry and ntfy/Telegram test
@@ -9443,11 +9449,11 @@ Runs once at master start after the migration-safety procedure (VM-858: automati
 the production database with a diff of affected records, dev before prod, tested rollback). Idempotent: every source
 record is matched by `migrated_from`, so a rerun is a no-op. Old tables and config keys are **not dropped** in the
 same release (rollback = the previous binary on the restored backup); a later release removes them after an owner
-decision.
+decision (git providers: VM-3179, above).
 - **Git providers** → integrations kind `git` with the same `name`; `builtin` → the `builtin` integration (provider
   `vibemachine`, kinds git + registry); the env Gitea → `source: env`; Gitea/GitHub/GitLab get the extra kinds their
   token allows (registry, tracker) after the first test. `none` is not an integration: `repo_host` null = generic
-  remotes. The default provider → global `integrations.roles.repo_host`; `Project.git_provider` → the project's
+  remotes (the global role may name `none`, VM-3179). The default provider → global `integrations.roles.repo_host`; `Project.git_provider` → the project's
   `repo_host` override (pinned, as today). Webhook secrets and machine-account state move with them.
 - **Registry setting** (until VM-1695 moved it onto the rows, above) → role `registry`: `builtin` → `builtin`; `gitea` → the Gitea integration named by
   `registry.provider` (gains kind `registry`; `namespace`/`username`/`secret` that differ from the git ones become its

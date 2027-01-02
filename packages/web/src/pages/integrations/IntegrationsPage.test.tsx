@@ -27,7 +27,6 @@ import {
   budgetText,
   budgetTone,
   cardsFor,
-  needsIntegrationCard,
   credentialText,
   dialogSaysRouteIt,
   notifyEventsOf,
@@ -72,7 +71,8 @@ import {
   settingValues,
   suggestName,
   foldedField,
-  gitProviderNameProblem,
+  ownedSecret,
+  reservedNameProblem,
   tabOf,
   urlProblem,
   usedBy,
@@ -103,8 +103,8 @@ const base: Integration = {
   run_modes: null,
   allowed_modes: null,
   health: { state: 'ok', error: null, checked_at: now, since: now, failures: 0 },
-  source: 'migrated',
-  migrated_from: { table: 'git_providers', key: 'gitea-lab' },
+  source: 'owner',
+  migrated_from: null,
   adapter: true,
   created_at: now,
   updated_at: now,
@@ -202,7 +202,7 @@ describe('integrations page (VM-1037)', () => {
         .filter((m) => m[1]!.includes('bg-ac'))
         .map((m) => m[2]!.replaceAll('<!-- -->', '').trim());
     expect(INTEGRATION_TABS.map((t) => adds(`/integrations/${t.path}`))).toEqual([
-      ['Add git provider'],
+      ['Add git host'],
       ['Add registry'],
       ['Add channel'],
       ['Add AI account'],
@@ -300,7 +300,7 @@ describe('integrations page (VM-1037)', () => {
 
   it('panel tabs (VM-1038) host the legacy page and list only integrations not mirrored from it', () => {
     const git = render('/integrations/git');
-    // gitea-lab (git_providers) and builtin are shown by the Git providers panel, not as cards.
+    // gitea-lab and builtin are rows of the Git hosts list, not cards.
     expect(git).not.toContain('aria-label="Test gitea-lab"');
     expect(git).not.toContain('aria-label="Test builtin"');
     expect(git).not.toContain('No git integrations yet');
@@ -384,7 +384,7 @@ describe('integrations page (VM-1037)', () => {
 
 describe('integrations model (VM-1037)', () => {
   it('cards of a tab: its kind, without mirrored rows on panel tabs', () => {
-    expect(cardsFor({ path: 'git', kind: 'git' }, list).map((i) => i.name)).toEqual([]);
+    expect(cardsFor({ path: 'git', kind: 'git' }, list, new Set([base.id])).map((i) => i.name)).toEqual([]);
     expect(cardsFor({ path: 'trackers', kind: 'tracker' }, list).map((i) => i.name)).toEqual(['gitea-lab']);
     expect(cardsFor({ path: 'notifications', kind: 'notify' }, list).map((i) => i.name)).toEqual([
       'ntfy',
@@ -534,7 +534,7 @@ describe('integrations model (VM-1037)', () => {
 
   it('add titles and role labels read as the tabs do (VM-1250)', () => {
     expect(INTEGRATION_TABS.map((t) => t.addTitle)).toEqual([
-      'Add a git provider',
+      'Add a git host',
       'Add a container registry',
       'Add a notification channel',
       'Add an AI provider',
@@ -594,11 +594,12 @@ describe('integrations model (VM-1037)', () => {
   it('names: suggested unique, checked like the server', () => {
     expect(suggestName({ id: 'gitea', provider: 'gitea' }, ['Gitea'])).toBe('gitea-home');
     expect(suggestName({ id: 'gitea', provider: 'gitea' }, ['gitea-home'])).toBe('gitea-home-2');
-    // A git provider record's own rules (VM-2514): `gitea` is reserved for the environment's.
-    expect(gitProviderNameProblem('gitea')).toMatch(/reserved/);
-    expect(gitProviderNameProblem('My Gitea')).toMatch(/Lower-case/);
-    expect(gitProviderNameProblem('a'.repeat(41))).toMatch(/At most 40/);
-    expect(gitProviderNameProblem('gitea-home')).toBeNull();
+    // `gitea` is reserved for the environment's, `none` for no git host at all.
+    expect(reservedNameProblem('gitea', true)).toMatch(/reserved/);
+    expect(reservedNameProblem('Builtin', true)).toMatch(/reserved/);
+    expect(reservedNameProblem('gitea', false)).toBeNull();
+    expect(reservedNameProblem('none', false)).toMatch(/reserved/);
+    expect(reservedNameProblem('gitea-home', true)).toBeNull();
     expect(suggestName({ id: 'github.com', provider: 'github' }, [])).toBe('github');
     expect(suggestName({ id: 'codeberg', provider: 'forgejo' }, [])).toBe('codeberg');
     expect(nameProblem('', [])).toMatch(/name/);
@@ -1229,16 +1230,12 @@ describe('GitHub App for per-run MCP tokens in the dialogs (VM-1210)', () => {
     const gh = providerChoices('git').find((c) => c.id === 'github.com')!;
     expect(gh.settings.map((f) => f.key)).toEqual(['owner', 'app_id', 'app_installation_id']);
     expect(gh.extraSecrets).toEqual([expect.objectContaining({ key: 'app_private_key', multiline: true })]);
-    // A Gitea's further secrets are its registry's (VM-1695); a Gitea that is a registry keeps a card for them.
+    // A Gitea's further secrets are its registry's (VM-1695).
     const giteaChoice = providerChoices('git').find((c) => c.provider === 'gitea');
     expect((giteaChoice?.extraSecrets ?? []).map((f) => f.key)).toEqual(['registry', 'pull_secret']);
-    expect(needsIntegrationCard(base)).toBe(false);
-    expect(needsIntegrationCard({ ...base, kinds: ['git', 'registry'] })).toBe(true);
     // The same for a GitLab and the pull token of its registry (VM-2965).
     const gitlabChoice = providerChoices('git').find((c) => c.provider === 'gitlab');
     expect((gitlabChoice?.extraSecrets ?? []).map((f) => f.key)).toEqual(['pull_secret']);
-    expect(needsIntegrationCard({ ...base, provider: 'gitlab' })).toBe(false);
-    expect(needsIntegrationCard({ ...base, provider: 'gitlab', kinds: ['git', 'registry'] })).toBe(true);
     // The master's list wins.
     expect(
       extraSecretFieldsOf({
@@ -1280,7 +1277,7 @@ describe('GitHub App for per-run MCP tokens in the dialogs (VM-1210)', () => {
   });
 });
 
-describe('mirrored GitHub git providers keep a card on the Git tab (VM-1210)', () => {
+describe('a git host that is a registry too (VM-1210)', () => {
   const gh: Integration = {
     ...base,
     id: '01JINT00000000000000000009',
@@ -1290,17 +1287,13 @@ describe('mirrored GitHub git providers keep a card on the Git tab (VM-1210)', (
     url: 'https://api.github.com',
     settings: { app_id: '123456' },
     auth: { method: 'token', secret: 'GITHUB_TOKEN', username: null, extra: { app_private_key: 'GH_APP_KEY' } },
-    migrated_from: { table: 'git_providers', key: 'github' },
     run_tokens: { problem: 'per-run tokens on GitHub need a GitHub App on the integration: missing setting owner' },
   };
 
   it('a git host that is a registry too has its card on the Registry tab, and only its row on the Git tab', () => {
-    expect(needsIntegrationCard(gh)).toBe(true);
-    expect(needsIntegrationCard(base)).toBe(false); // no registry
-    expect(needsIntegrationCard({ ...gh, migrated_from: null })).toBe(false); // a card anyway
     expect(cardsFor({ path: 'registry', kind: 'registry' }, [...list, gh]).map((i) => i.name)).toContain('github');
-    expect(cardsFor({ path: 'git', kind: 'git' }, [...list, gh])).toEqual([]);
-    // Forgejo is listed by its id (VM-3178); a git integration that hosts no repos keeps its card.
+    expect(cardsFor({ path: 'git', kind: 'git' }, [...list, gh], new Set([base.id, gh.id]))).toEqual([]);
+    // A git integration that hosts no repos keeps its card.
     const own = { ...base, id: 'F1', name: 'forgejo', provider: 'forgejo', migrated_from: null };
     expect(cardsFor({ path: 'git', kind: 'git' }, [own], new Set(['F1']))).toEqual([]);
     expect(cardsFor({ path: 'git', kind: 'git' }, [own]).map((i) => i.name)).toEqual(['forgejo']);
@@ -1363,12 +1356,23 @@ describe('external secret refs in the dialog and on cards (VM-1194)', () => {
     expect(externalRefAllowed('discord', list[4]!)).toBe(true);
     // A secrets integration's own credential stays a local vault secret (no chains).
     expect(externalRefAllowed('vault', null)).toBe(false);
-    // Accounts and git providers keep their credential in a legacy record.
-    for (const p of ['gitea', 'github', 'gitlab', 'claude', 'codex']) expect(externalRefAllowed(p, null)).toBe(false);
-    expect(externalRefAllowed('gitea', base)).toBe(false);
+    // An AI account keeps its own credential.
+    for (const p of ['claude', 'codex']) expect(externalRefAllowed(p, null)).toBe(false);
+    for (const p of ['gitea', 'github', 'gitlab']) expect(externalRefAllowed(p, null)).toBe(true);
+    expect(externalRefAllowed('gitea', base)).toBe(true);
     expect(externalRefAllowed('ntfy', list[2]!)).toBe(false);
     // A plugin provider the page does not know: the master decides.
     expect(externalRefAllowed('custom', null)).toBe(true);
+  });
+
+  it('only a secret its own pasted value created, and nothing else uses, goes with an integration (VM-66)', () => {
+    const secret = (over: object) =>
+      [{ name: 'LAB_TOKEN', created_for: `integration:${base.id}`, used_by: [{ id: base.id }], ...over }] as never;
+    expect(ownedSecret(base, secret({}))).toBe('LAB_TOKEN');
+    expect(ownedSecret(base, secret({ created_for: 'git_provider:gitea-lab' }))).toBe('LAB_TOKEN');
+    expect(ownedSecret(base, secret({ created_for: null }))).toBeNull();
+    expect(ownedSecret(base, secret({ used_by: [{ id: base.id }, { id: 'other' }] }))).toBeNull();
+    expect(ownedSecret(base, undefined)).toBeNull();
   });
 
   it('the sources are the enabled secrets integrations except the edited one', () => {

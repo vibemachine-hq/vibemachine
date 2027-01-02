@@ -92,7 +92,7 @@ describe('discoverDevices (task 518)', () => {
     expect(found).toEqual([
       {
         kind: 'usb',
-        match: { vendor: '0781', product: '5567', serial: '4C530001' },
+        match: { vendor: '0781', product: '5567', serial: '4C530001', path: '1-1' },
         name: 'SanDisk Cruzer Blade',
         dev_path: '/dev/bus/usb/001/004',
       },
@@ -104,7 +104,7 @@ describe('discoverDevices (task 518)', () => {
       },
       {
         kind: 'block',
-        match: { vendor: '0781', product: '5567', serial: '4C530001' },
+        match: { vendor: '0781', product: '5567', serial: '4C530001', path: '1-1' },
         name: 'SanDisk Cruzer Blade (30 GB)',
         dev_path: '/dev/sda',
         size_mb: 30533,
@@ -181,7 +181,7 @@ describe('discoverDevices (task 518)', () => {
     expect(found).toEqual([
       {
         kind: 'usb',
-        match: { vendor: '1d6b', product: '0104', serial: '0123456789' },
+        match: { vendor: '1d6b', product: '0104', serial: '0123456789', path: '1-3.2' },
         name: 'KNULLI CFW GameKiddy_GKD_Pixel2',
         dev_path: '/dev/bus/usb/001/007',
       },

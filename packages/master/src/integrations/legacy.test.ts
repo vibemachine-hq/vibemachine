@@ -15,31 +15,29 @@ import {
   formatDryRun,
 } from '../db/data-migrations.js';
 import { createMasterDatabase, type MasterDatabase } from '../db/index.js';
+import { seedGitProviders } from '../../test/legacy-git-providers.js';
 import { seedMcpCatalog } from '../mcp/catalog.js';
+import { legacyGitProviders, migrateGitHosts } from './git-hosts-migration.js';
 import { hasLegacyRecords, INTEGRATIONS_MIGRATION_ID, registryProviderFor, syncLegacyIntegrations } from './legacy.js';
 
 /** The shape of a production database before VM-819 (names as on a real install, values fictional). */
 function seedProdShape(db: MasterDatabase): { web: string; tools: string; plain: string } {
   const r = db.repos;
-  r.gitProviders.create({ name: 'none', kind: 'none', env: true });
-  r.gitProviders.create({ name: 'builtin', kind: 'builtin', env: true });
-  r.gitProviders.create({
-    name: 'gitea',
-    kind: 'gitea',
-    env: true,
-    url: 'https://gitea.example.com',
-    owner: 'vibem',
-    token_secret: 'GITEA_TOKEN',
-  });
-  r.gitProviders.create({
-    name: 'gitea-lab',
-    kind: 'gitea',
-    url: 'https://lab.example.com/',
-    owner: null,
-    token_secret: 'GITEA_LAB_TOKEN',
-  });
-  r.gitProviders.create({ name: 'hub', kind: 'github', url: 'https://api.github.com', token_secret: 'GH_TOKEN' });
-  r.gitProviders.setDefault('gitea');
+  seedGitProviders(db, [
+    { name: 'none', kind: 'none', env: true },
+    { name: 'builtin', kind: 'builtin', env: true },
+    {
+      name: 'gitea',
+      kind: 'gitea',
+      env: true,
+      url: 'https://gitea.example.com',
+      owner: 'vibem',
+      token_secret: 'GITEA_TOKEN',
+      is_default: true,
+    },
+    { name: 'gitea-lab', kind: 'gitea', url: 'https://lab.example.com/', token_secret: 'GITEA_LAB_TOKEN' },
+    { name: 'hub', kind: 'github', url: 'https://api.github.com', token_secret: 'GH_TOKEN' },
+  ]);
   const web = r.projects.create({ slug: 'web', name: 'Web', git_provider: 'gitea' }).id;
   const tools = r.projects.create({
     slug: 'tools',
@@ -125,8 +123,8 @@ describe('integrations migration (VM-819)', () => {
       settings: { owner: 'vibem', registry_namespace: 'images' },
       auth: { method: 'token', secret: 'GITEA_TOKEN', extra: { pull_secret: 'PULL_TOKEN' } },
       mcp: { enabled: true, catalog: 'gitea' },
-      migrated_table: 'git_providers',
-      migrated_key: 'gitea',
+      migrated_table: null,
+      migrated_key: null,
     });
     expect(rows.get('gitea-lab')).toMatchObject({
       source: 'migrated',
@@ -173,7 +171,7 @@ describe('integrations migration (VM-819)', () => {
       registry: { kind: 'gitea' },
       notifications: { channels: ['webpush', 'ntfy'] },
     });
-    expect(db.repos.gitProviders.list()).toHaveLength(5);
+    expect(legacyGitProviders(db)).toEqual([]);
     expect(db.repos.mcpCatalog.get('gitea')).toBeDefined();
     // No secret value anywhere: refs only.
     expect(JSON.stringify(db.repos.integrations.list())).not.toMatch(/"value"/);
@@ -191,60 +189,33 @@ describe('integrations migration (VM-819)', () => {
     expect(await applyDataMigrations(db, DATA_MIGRATIONS, { ephemeral: true })).toEqual([]);
   });
 
-  it('mirrors later legacy writes, keeps integration-side edits and does not recreate what the owner removed', () => {
+  it('mirrors later account changes, keeps integration-side edits and does not recreate what the owner removed', () => {
+    migrateGitHosts(db);
     syncLegacyIntegrations(db);
     const r = db.repos;
     // An owner edit through the integrations API (a role and a setting) survives a sync with unchanged legacy data.
     const lab = r.integrations.byName('gitea-lab')!;
     r.integrations.update(lab.id, { settings: { ...lab.settings, note: 'kept' } });
-    r.config.put({ ...r.config.get()!.data, integrations: { roles: { notify: ['webpush'] } } });
+    r.config.put({ ...r.config.get()!.data, integrations: { roles: { repo_host: 'gitea', notify: ['webpush'] } } });
     expect(syncLegacyIntegrations(db).updated).toEqual([]);
     expect(roles(db).notify).toEqual(['webpush']);
-    // Legacy changes: a new account, a token rotation, a renamed provider, a removed one, a new default.
+    // A new account and a removed one.
     const acc = r.accounts.create({ provider: 'claude', name: 'max-2', kind: 'subscription' });
-    r.gitProviders.update('gitea-lab', { token_secret: 'GITEA_LAB_TOKEN_2' });
-    r.gitProviders.rename('hub', 'github');
-    r.events.append({ type: 'git_provider.renamed', actor: 'owner', data: { from: 'hub', name: 'github' } });
-    const hubId = r.integrations.byName('hub')!.id;
-    const git = (integration: string) => ({
-      name: integration,
-      target: { git: { action: 'check_ci', integration, ref: 'main' } },
-    });
-    const pipeline = r.pipelines.create({
-      project_id: null,
-      name: 'ci',
-      created_by: 'owner',
-      triggers: [],
-      rules: {},
-      vars: {},
-      secrets: [],
-      rollback_steps: [],
-      steps: [git('hub'), git('gitea-lab')],
-    } as never);
     r.accounts.delete(r.accounts.getByName('max-1')!.id);
-    r.gitProviders.setDefault('gitea-lab');
     const report = syncLegacyIntegrations(db);
     expect(report.created).toEqual(['max-2']);
     expect(report.deleted).toEqual(['max-1']);
     expect(r.integrations.get(acc.id)!.name).toBe('max-2');
+    // The git hosts are no mirrors: nothing touches them.
     expect(r.integrations.byName('gitea-lab')).toMatchObject({
-      auth: { secret: 'GITEA_LAB_TOKEN_2' },
+      auth: { secret: 'GITEA_LAB_TOKEN' },
       settings: { note: 'kept' },
     });
-    expect(r.integrations.byName('github')!.id).toBe(hubId);
-    expect(r.pipelines.get(pipeline.id)!.steps.map((s) => s.target.git?.integration)).toEqual(['github', 'gitea-lab']);
-    expect(roles(db).repo_host).toBe('gitea-lab');
+    expect(roles(db).repo_host).toBe('gitea');
     expect(roles(db).notify).toEqual(['webpush']); // channels unchanged: the owner's role stays
     // Removed by the owner: not recreated while the legacy record is unchanged.
     r.integrations.delete(r.integrations.byName('max-2')!.id);
     expect(syncLegacyIntegrations(db).created).toEqual([]);
-    // An owner cleared on the legacy record leaves the row too; the row's own settings stay (VM-1176).
-    r.gitProviders.update('gitea-lab', { owner: 'team' });
-    syncLegacyIntegrations(db);
-    expect(r.integrations.byName('gitea-lab')!.settings).toEqual({ note: 'kept', owner: 'team' });
-    r.gitProviders.update('gitea-lab', { owner: null });
-    syncLegacyIntegrations(db);
-    expect(r.integrations.byName('gitea-lab')!.settings).toEqual({ note: 'kept' });
   });
 
   describe('safety (VM-858)', () => {
@@ -282,7 +253,7 @@ describe('integrations migration (VM-819)', () => {
 
     it('a fresh install has nothing to convert: applied without a backup', async () => {
       const fresh = createMasterDatabase({ path: join(dir, 'fresh.db') });
-      fresh.repos.gitProviders.create({ name: 'builtin', kind: 'builtin', env: true });
+      seedGitProviders(fresh, [{ name: 'builtin', kind: 'builtin', env: true }]);
       expect(hasLegacyRecords(fresh)).toBe(false);
       const applied = await applyDataMigrations(fresh, DATA_MIGRATIONS, {});
       // The later data migrations (VM-1595, not infrastructure) need no backup either.

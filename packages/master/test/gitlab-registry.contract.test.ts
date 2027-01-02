@@ -198,6 +198,7 @@ describe('one GitLab integration serves a project as git host and registry (VM-8
         {
           name: 'gitlab',
           provider: 'gitlab',
+          kinds: ['git', 'registry', 'tracker'],
           url: 'https://gitlab.com',
           auth: { method: 'token', secret: { value: TOKEN } },
           settings: { owner: 'vibem-it' },

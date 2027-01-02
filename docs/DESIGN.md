@@ -506,7 +506,7 @@ palette still jumps to Activity, Jobs and History by name.
   "Grant dangerous capabilities?" (grants, expiry select) and "Apply a preset" (role, preset radios with their
   descriptions, the warning and expiry for Full).
 - **Integrations · add button** (VM-2784): one per tab, right of the intro line (below it on a phone), always primary,
-  named after what it adds (`Add git provider`, `Add registry`, `Add channel`, `Add AI account`, `Add tracker`,
+  named after what it adds (`Add git host`, `Add registry`, `Add channel`, `Add AI account`, `Add tracker`,
   `Add deploy target`, `Add secret store`, `Add MCP server`); other actions go into the ⋮ menu beside it. AI and MCP ask
   for the kind in the dialog's first step. The git form shows the fields of the chosen sign-in and folds the rest under
   "More options" (open when it holds a stored value or a problem).

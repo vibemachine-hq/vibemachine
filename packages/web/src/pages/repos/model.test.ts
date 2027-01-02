@@ -156,7 +156,7 @@ describe('git host of a new repo (VM-3117)', () => {
         ...more,
       }) as unknown as Integration;
     const rows = [
-      row('home', { migrated_from: { table: 'git_providers', key: 'home' } }),
+      row('home'),
       row('built in', { migrated_from: { table: 'builtin', key: 'builtin' } }),
       row('forge'),
       row('off', { enabled: false }),

@@ -1995,7 +1995,8 @@ export function gpuUsageText(u: NodeGpuUsage | undefined): string | null {
 export function deviceIdentity(d: Pick<Device, 'match'> & Partial<Pick<Device, 'dev_path'>>): string {
   const m = d.match;
   const vp = [m.vendor, m.product].filter(Boolean).join(':');
-  if (m.serial) return `${vp}:${m.serial}`;
+  // Several devices with one serial number: only the port tells them apart (VM-3109).
+  if (m.serial) return `${vp}:${m.serial}${m.serial_shared && m.path ? ` @${m.path}` : ''}`;
   const id = vp ? `${vp}${m.path ? ` @${m.path}` : ''}` : (m.path ?? '');
   return id === d.dev_path ? '' : id;
 }
