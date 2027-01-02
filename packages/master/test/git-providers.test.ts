@@ -140,7 +140,7 @@ describe('GitProviderService (task 411)', () => {
     const explicit = await projects.create({ name: 'Explicit', git_provider: 'builtin' }, 'owner');
     expect(explicit.git_provider).toBe('builtin');
     await expect(projects.create({ name: 'Nope', git_provider: 'missing' }, 'owner')).rejects.toThrow(
-      /unknown git provider missing/,
+      /unknown git integration missing/,
     );
     expect(db.repos.projects.list().map((p) => p.slug)).not.toContain('nope');
   });
@@ -323,7 +323,7 @@ describe('GitProviderService (task 411)', () => {
     expect(moveEvent).toContain('"links_removed":1');
     // Again: it is there already; the internal project never moves this way.
     await expect(mover.moveGitProvider(moved.project, 'gh')).rejects.toMatchObject({ statusCode: 409 });
-    await expect(mover.moveGitProvider(p, 'missing')).rejects.toThrow(/unknown git provider/);
+    await expect(mover.moveGitProvider(p, 'missing')).rejects.toThrow(/unknown git integration/);
   });
 
   it('a move gives access only to repos whose remote the owner set, and the check names the others (VM-2856)', async () => {

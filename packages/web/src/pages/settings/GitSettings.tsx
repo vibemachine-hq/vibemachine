@@ -171,7 +171,8 @@ function ProvidersCard() {
   });
   // The removed provider's token secret, when a pasted value created it and nothing else uses it (task VM-66).
   const orphan = removing ? ownedSecret(removing, secrets.data) : null;
-  const list = q.data;
+  // A host that is an integration itself (Forgejo, Bitbucket) has its card below the list (VM-3178).
+  const list = q.data?.filter((g) => !g.integration);
   const integrations = useIntegrations().data;
   const projects = useProjects().data ?? [];
   const removingUsers = removing ? pipelineLabels(mirrorOf(integrations, removing.name)) : [];

@@ -96,7 +96,7 @@ export const ProjectCreate = named(
     /** Explicit task key prefix; derived from the slug when omitted (SPEC §4.1). */
     key_prefix: KeyPrefix.optional(),
     /** Git provider name (owner only; default: the default provider, decision 59). */
-    git_provider: z.string().min(1).max(40).optional(),
+    git_provider: z.string().min(1).max(64).optional(),
     /** Default `product`; `workshop` = chat-first project without the autonomous loop (SPEC §17.34, task 328). */
     kind: ProjectKind.optional(),
     /** Also file the template's sample task, `ready` (VM-1657, guided first run); ignored when it has none. */
@@ -114,7 +114,7 @@ export const FolderImportQuery = named(
     description: z.string().max(2000).optional(),
     /** Files above this many MB are left out (default 10). */
     max_file_mb: z.coerce.number().positive().max(IMPORT_MAX_FILE_MB_LIMIT).optional(),
-    git_provider: z.string().min(1).max(40).optional(),
+    git_provider: z.string().min(1).max(64).optional(),
     /** Only check the archive and report; no project, commit or memory entry. */
     dry_run: z.enum(['true', 'false']).optional(),
   }),
@@ -149,7 +149,8 @@ export type FolderImportResult = z.infer<typeof FolderImportResult>;
 export const ProjectGitProviderMove = named(
   'ProjectGitProviderMove',
   z.object({
-    provider: z.string().min(1).max(40),
+    /** A git integration by name or id. */
+    provider: z.string().min(1).max(64),
     dry_run: z.boolean().optional(),
   }),
 );
@@ -167,6 +168,8 @@ export const ProjectGitProviderMoveRepo = named(
     provider_access: z.boolean(),
     /** The owner set the remote (`Repo.remote_trusted`); a hosted repo without it gets no access (VM-2856). */
     remote_trusted: z.boolean().optional(),
+    /** The repo's own credential the move takes off: the provider's access replaces it (VM-3178). */
+    credential_removed: z.string().optional(),
   }),
 );
 export type ProjectGitProviderMoveRepo = z.infer<typeof ProjectGitProviderMoveRepo>;
