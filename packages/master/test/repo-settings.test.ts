@@ -1,5 +1,11 @@
 // Repository settings at the git host through the API (VM-3118): difference, dry run, outcomes, the owner's approval.
-import { REPO_SETTING_KEYS, type Project, type RepoSettingsResult, type RepoSettingsView } from '@vibem/shared';
+import {
+  REPO_SETTING_KEYS,
+  type Project,
+  type RepoRulesetSpec,
+  type RepoSettingsResult,
+  type RepoSettingsView,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
@@ -157,7 +163,12 @@ const putSecret = (name: string, project_ids: string[] = [], value = VALUE) =>
   call('POST', '/secrets', { name, value, project_ids });
 
 it('variables and rulesets: a dry run shows each entry, a change leaves the others alone', async () => {
-  const main = { name: 'main', target: 'branch', enforcement: 'active', rules: [{ type: 'deletion' }] } as const;
+  const main: RepoRulesetSpec = {
+    name: 'main',
+    target: 'branch',
+    enforcement: 'active',
+    rules: [{ type: 'deletion' }],
+  };
   git.settings.set(REMOTE, { variables: { A: '1', B: '2', C: '3' }, rulesets: [{ ...main, bypass_actors: [] }] });
   const settings = {
     variables: { A: '1', B: null, D: '4' },
