@@ -12,7 +12,7 @@
 import { randomBytes } from 'node:crypto';
 import { appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { NodeWatchdogConfigMessage, WatchdogEvent, WatchdogTarget } from '@vibem/shared';
+import { type NodeWatchdogConfigMessage, type WatchdogEvent, watchdogReport, type WatchdogTarget } from '@vibem/shared';
 import { fetchTransport, sendPush, type PushTransport } from '@vibem/shared/webpush';
 import type { AgentState } from './agent.js';
 
@@ -269,7 +269,10 @@ export class MasterWatchdog {
   /** Outages to report after `welcome` (finished ones; the master acknowledges them with `watchdog.ack`). */
   async pending(): Promise<WatchdogEvent[]> {
     await this.sending; // the alert's outcome (channels) belongs in the report
-    return this.queue.filter((e) => e.ended_at !== null).slice(0, 100);
+    return this.queue
+      .filter((e) => e.ended_at !== null)
+      .slice(0, 100)
+      .map(watchdogReport);
   }
 
   async ack(ids: readonly string[]): Promise<void> {

@@ -3,11 +3,12 @@
  * `welcome` (with what the channel may carry) and again on `refreshWatchdog`; a protocol-26 node gets nothing it would
  * reject. Reported outages go to the hook and are acknowledged.
  */
-import { PROTOCOL_VERSION, WATCHDOG_PROTOCOL, type WatchdogEvent } from '@vibem/shared';
+import { PROTOCOL_VERSION, WATCHDOG_PROTOCOL, type WatchdogEvent, watchdogReport } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
+import { MasterDownItems } from '../inbox/master-down.js';
 import { NodeService, type NodeChannelInfo, type NodeSocket } from './service.js';
 
 class FakeSocket implements NodeSocket {
@@ -87,6 +88,24 @@ describe('watchdog on the node channel (task VM-144)', () => {
     s.emit({ type: 'watchdog.events', events: [EVENT] });
     expect(reported).toEqual([[node.id, [EVENT]]]);
     expect(s.sent.at(-1)).toEqual({ type: 'watchdog.ack', ids: ['wd-1'] });
+  });
+
+  const names = [...Array.from({ length: 20 }, (_, i) => `${i}`.padStart(64, 'n')), 'webpush'];
+  it.each([
+    ['a node before VM-2956', { ...EVENT, pushed: names }],
+    ['a node since VM-2956', watchdogReport({ ...EVENT, pushed: names })],
+  ])('21 channels with 64-character names become the health item: %s (VM-2956)', (_node, event) => {
+    const items = new MasterDownItems({ repos: mdb.repos });
+    svc.watchdog = { config: () => null, events: (id, events) => void items.record(id, events) };
+    const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    const s = new FakeSocket();
+    svc.attach(node.id, s);
+    s.emit({ type: 'hello', proto: PROTOCOL_VERSION, vibem_version: '0.4.0', arch: 'arm64' });
+    s.emit({ type: 'watchdog.events', events: [event] });
+    expect(s.sent.at(-1)).toEqual({ type: 'watchdog.ack', ids: ['wd-1'] });
+    const [item] = mdb.repos.inbox.list({ type: 'health' });
+    expect(item).toMatchObject({ dedup_key: 'master-down', urgency: 'low' });
+    expect(item!.context).toContain(`alerted via ${names.join(', ')}.`);
   });
 
   it('a failing store leaves the outage unacknowledged (the node reports it again)', () => {
