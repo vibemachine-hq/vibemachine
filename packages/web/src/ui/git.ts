@@ -26,11 +26,16 @@ export function useGitProvider() {
   });
 }
 
-/** All configured providers (decision 59, task 411). */
-export function useGitProviders() {
+/** Every git host: provider records and git integrations without one (decision 59, task 411, VM-3178). */
+export function useGitProviders(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: GIT_PROVIDERS_KEY,
     queryFn: async () => (await api.ops.listGitProviders({ query: { limit: 200 } })).items as GitProviderEntry[],
     staleTime: 60_000,
   });
 }
+
+/** The hosts a project can be put on: not one that is off or broken; `keep`: the one it has stays listed. */
+export const usableHosts = (hosts: readonly GitProviderEntry[], keep?: string | null): GitProviderEntry[] =>
+  hosts.filter((g) => !g.error || g.name === keep);

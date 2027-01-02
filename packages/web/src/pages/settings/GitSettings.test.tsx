@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { ME_KEY } from '../../auth/AuthGate.js';
 import { INTEGRATIONS_KEY } from '../integrations/query.js';
 import {
   CheckPill,
@@ -73,6 +75,7 @@ describe('A provider whose token cannot push or merge (VM-2516)', () => {
     enabled,
     allowed_projects: [],
     migrated_from: { table: 'git_providers', key: 'gitea-hunt' },
+    mcp: { enabled: false },
     capabilities: { items, detected_at: '2026-12-22T00:00:00Z' },
   });
   const render = (integration: unknown, last_check: unknown) => {
@@ -93,7 +96,9 @@ describe('A provider whose token cannot push or merge (VM-2516)', () => {
     client.setQueryData(INTEGRATIONS_KEY, [integration]);
     return renderToString(
       <QueryClientProvider client={client}>
-        <GitSettings />
+        <MemoryRouter>
+          <GitSettings onEdit={() => undefined} onRemove={() => undefined} />
+        </MemoryRouter>
       </QueryClientProvider>,
     );
   };
@@ -117,6 +122,82 @@ describe('A provider whose token cannot push or merge (VM-2516)', () => {
     expect(providerGaps(null)).toEqual([]);
     const down = render(mirror([lacking('push')]), { ...passed, ok: false, error: 'connect ECONNREFUSED' });
     expect(down).toContain('>unreachable<');
+  });
+});
+
+describe('every git host is one row (VM-3178)', () => {
+  const caps = { repos: true, scoped_tokens: true, pull_requests: true, branch_protection: true, merge: true };
+  const host = (name: string, kind: string, over: object = {}) => ({
+    name,
+    kind,
+    version: 1,
+    url: `https://${name}.example.com`,
+    owner: null,
+    token_secret: null,
+    is_default: false,
+    env: false,
+    projects: 0,
+    capabilities: { ...caps, push_events: true },
+    error: null,
+    last_check: null,
+    ...over,
+  });
+  const integration = (id: string, name: string, over: object = {}) => ({
+    id,
+    name,
+    kinds: ['git', 'registry'],
+    enabled: true,
+    allowed_projects: [],
+    migrated_from: null,
+    source: 'owner',
+    capabilities: { items: [], detected_at: null },
+    mcp: { enabled: false },
+    events: null,
+    last_test: null,
+    ...over,
+  });
+  const render = (hosts: unknown[], integrations: unknown[]) => {
+    const client = new QueryClient();
+    client.setQueryData(ME_KEY, { scope: 'owner' });
+    client.setQueryData(GIT_PROVIDERS_KEY, hosts);
+    client.setQueryData(INTEGRATIONS_KEY, integrations);
+    return renderToString(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <GitSettings onEdit={() => undefined} onRemove={() => undefined} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ).replace(/<!-- -->/g, '');
+  };
+
+  it('an integration without a record has the same row and actions as a provider record', () => {
+    const html = render(
+      [host('home', 'gitea'), host('codeberg', 'forgejo', { integration: 'F1', projects: 2, is_default: true })],
+      [
+        integration('G1', 'home', { migrated_from: { table: 'git_providers', key: 'home' } }),
+        integration('F1', 'codeberg', { last_test: { ok: true, warnings: ['the clone address is out of reach'] } }),
+      ],
+    );
+    expect(html.match(/<li/g)).toHaveLength(2);
+    for (const n of ['home', 'codeberg']) expect(html).toContain(`aria-label="Edit ${n}"`);
+    expect(html).toContain('>Forgejo<');
+    expect(html).toContain('id="integration-F1"');
+    expect(html).toContain('title="the clone address is out of reach"');
+    // In use: it cannot be removed.
+    expect(html).toMatch(
+      /<button[^>]*disabled=""[^>]*aria-label="Remove codeberg"|aria-label="Remove codeberg"[^>]*disabled=""/,
+    );
+  });
+
+  it('one that is off is "disabled", no error', () => {
+    const html = render(
+      [host('team', 'bitbucket', { integration: 'B1', error: 'the integration is disabled' })],
+      [integration('B1', 'team', { enabled: false, last_test: { ok: true, warnings: ['x'] } })],
+    );
+    expect(html).toContain('>disabled<');
+    expect(html).not.toContain('>error<');
+    expect(html).not.toContain('the integration is disabled');
+    expect(html).not.toContain('>warning<');
   });
 });
 
@@ -158,6 +239,7 @@ describe('the details of a provider row (VM-2789)', () => {
     expect(html).toContain(lost);
     expect(html).toContain('Scoped tokens<span class="sr-only">(no)</span>');
     expect(html).toContain('Branch protection<span class="sr-only">(yes)</span>');
+    expect(details({ kind: 'forgejo', mode: 'regular', degraded: [lost] })).toContain('is not a Forgejo site admin');
     const admin = details({ mode: 'admin', degraded: [] });
     expect(admin).toContain('admin token');
     expect(admin).not.toContain('Regular mode');

@@ -14,7 +14,7 @@ import { api, ApiError, errorField, errorMessage } from '../lib/api.js';
 import { ago, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, LoadError, ModePill, StatusPill } from '../ui/kit.js';
 import { Skeleton } from '../ui/Skeleton.js';
-import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
+import { PROVIDER_KIND, usableHosts, useGitProviders } from '../ui/git.js';
 import {
   LATEST_RUNS_KEY,
   PROJECTS_KEY,
@@ -790,7 +790,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   });
   // Git provider (decision 59, task 413): offered when there is a choice; the default is preselected.
   const providers = useGitProviders();
-  const choices = (providers.data ?? []).filter((g) => g.kind !== 'none' || g.is_default);
+  const choices = usableHosts(providers.data ?? []).filter((g) => g.kind !== 'none' || g.is_default);
   // Taken slugs and names (VM-2070): the internal project too, its slug is taken as well.
   const allProjects = useAllProjects();
   // A project in the trash keeps its slug and key prefix until it is purged (VM-2553).

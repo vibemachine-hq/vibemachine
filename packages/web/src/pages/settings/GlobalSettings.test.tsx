@@ -679,6 +679,7 @@ describe('global settings (task 326)', () => {
       name: 'gitea-home',
       migrated_from: { table: 'git_providers', key: 'gitea-home' },
       allowed_projects: allowed,
+      mcp: { enabled: false },
       provider: 'gitea',
       kinds: ['git'],
       enabled: true,
@@ -780,17 +781,6 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('Its permissions expire');
     expect(html).toMatch(/role="switch" aria-checked="true"/);
     expect(html).toContain('Turn off after');
-  });
-});
-
-describe('providerUrlProblem (task 416)', () => {
-  it('explains why the Add provider button stays disabled', async () => {
-    const { providerUrlProblem } = await import('./GitSettings.js');
-    expect(providerUrlProblem('not a url')).toMatch(/http:\/\/ or https:\/\//);
-    expect(providerUrlProblem('ftp://host')).toMatch(/http:\/\/ or https:\/\//);
-    expect(providerUrlProblem('gitea.lan:3000')).toMatch(/http:\/\/ or https:\/\//);
-    expect(providerUrlProblem('http://u:p@gitea.lan')).toMatch(/vault/);
-    expect(providerUrlProblem('http://gitea.lan:3000')).toBeNull();
   });
 });
 
