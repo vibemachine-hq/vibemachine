@@ -25,6 +25,7 @@ import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
+import { cloneHostFix } from '../git/clone-host.js';
 import { remoteOrigin } from '../projects/repos.js';
 import { looksLikeOutage } from '../runs/setup-retry.js';
 import type { ServiceProbe } from './probe.js';
@@ -428,6 +429,29 @@ export class ServiceOutages {
     )?.row;
   }
 
+  /**
+   * A git server known only from clone URLs of a provider that lives at another address (VM-3176): the provider itself
+   * may be fine and advertise a host the master cannot reach. Says so and names the setting.
+   */
+  private advertisedBy(s: ServiceState): string | null {
+    if (s.kind !== 'git' || s.origin.startsWith('ssh:') || this.integrationOf(s)) return null;
+    const rows = this.deps.repos.integrations.list().filter((r) => r.enabled && r.kinds.includes('git') && r.url);
+    for (const project of this.affected(s)) {
+      for (const repo of this.deps.repos.repos.list(project.id)) {
+        if (!repo.provider_access || remoteOrigin(repo.remote) !== s.origin) continue;
+        const name = repo.host ?? project.git_provider;
+        const row = rows.find((r) => (r.migrated_table === 'git_providers' ? r.migrated_key : r.name) === name);
+        const fix = row && cloneHostFix(row.provider);
+        if (!row || !fix || !remoteOrigin(row.url)) continue;
+        return (
+          `The integration ${row.name} (${remoteOrigin(row.url)}) gives this address for its clones. If only this ` +
+          `address does not answer, ${fix}, then give its repos their new clone URL (vibem repo set <repo> --remote <url>).`
+        );
+      }
+    }
+    return null;
+  }
+
   /** `Gitea home-gitea`, `Container registry ghcr.io`. */
   private nameOf(s: Pick<ServiceState, 'origin' | 'kind'>): string {
     const row = this.integrationOf(s);
@@ -492,6 +516,7 @@ export class ServiceOutages {
           ...group.map(
             (s) => `${name} at ${new URL(s.origin).protocol}//${shownHost(s.origin)}: ${s.error ?? 'no answer'}.`,
           ),
+          ...group.flatMap((s) => this.advertisedBy(s) ?? []),
           '',
           `No run that needs it is started. Runs that were being set up stopped; their tasks lost no attempt.`,
           `Projects waiting: ${projects.join(', ') || 'none'}.`,

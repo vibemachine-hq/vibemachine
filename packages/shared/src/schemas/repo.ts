@@ -200,12 +200,20 @@ export const Repo = named(
      * `links_dropped` (VM-2312): the remote is another repository now, so the pull request and issue links of the old
      * one were removed and the tasks waiting for its pull requests went back to ready.
      * `ssh_key_missing` (VM-2176): an ssh remote without its own key: the project deploy key is used, which the remote
-     * must know (for a controller the message says how to ask the owner for a key).
+     * must know (for a controller the message says how to ask the owner for a key). `clone_host_unreachable` (VM-3176):
+     * the clone URL its git host gives does not answer from the master; the message has the cause and the fix.
      */
     warnings: z
       .array(
         z.object({
-          code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped', 'links_dropped', 'ssh_key_missing']),
+          code: z.enum([
+            'remote_empty',
+            'branch_missing',
+            'credential_dropped',
+            'links_dropped',
+            'ssh_key_missing',
+            'clone_host_unreachable',
+          ]),
           message: z.string(),
         }),
       )

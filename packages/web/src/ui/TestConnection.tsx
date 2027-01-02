@@ -4,9 +4,10 @@
  * primary button reads ("Add anyway" after a failed test of this draft).
  */
 import { useMutation } from '@tanstack/react-query';
-import { CircleCheck, CircleMinus, CircleX } from 'lucide-react';
+import { CircleCheck, CircleMinus, CircleX, TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { errorMessage } from '../lib/api.js';
+import { capitalFirst } from '../lib/capitalFirst.js';
 import { Button } from '../pages/controls.js';
 import { fromError, type ConnectionResult } from './connectionTest.js';
 import { Pill } from './kit.js';
@@ -73,6 +74,12 @@ export function ConnectionResultView({
         )}
         <span className="min-w-0 [overflow-wrap:anywhere]">{result.summary}</span>
       </span>
+      {(result.warnings ?? []).map((w) => (
+        <span key={w} className="flex min-w-0 items-start gap-1.5 text-yellow" data-testid="connection-warning">
+          <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{capitalFirst(w)}</span>
+        </span>
+      ))}
       {pills && result.checks.length ? (
         <div className="flex min-w-0 flex-wrap gap-1" aria-label="Checks">
           {result.checks.map((c) => (

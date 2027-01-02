@@ -24,6 +24,8 @@ import type {
 } from '@vibem/shared';
 import { z } from 'zod';
 import type { RegistryCatalog } from '../registry/catalog.js';
+import { probeService, type ServiceProbe } from '../outages/probe.js';
+import { CLONE_HOST_TIMEOUT_MS, cloneHostProblem } from './clone-host.js';
 import { fetchFailure, type FetchLike } from './fetch.js';
 import { gitlabRegistryCatalog, gitlabRegistryFacet } from './gitlab-registry.js';
 import { GitLabProvider } from './gitlab.js';
@@ -39,11 +41,16 @@ type Answer = { status: number; message: string; body: unknown } | { error: stri
 export interface GitLabAdapterOptions {
   fetch?: FetchLike;
   timeoutMs?: number;
+  /** Asks whether the advertised clone host answers (VM-3176). */
+  probe?: ServiceProbe;
 }
+
+/** A GitLab web URL (gitlab.com when none) without a trailing slash. */
+const webBase = (url: string | null | undefined) => (url || 'https://gitlab.com').replace(/\/+$/, '');
 
 /** The REST base of a GitLab web URL (gitlab.com when none). */
 export function gitlabApiBase(url: string | null | undefined): string {
-  return `${(url || 'https://gitlab.com').replace(/\/+$/, '')}/api/v4`;
+  return `${webBase(url)}/api/v4`;
 }
 
 export class GitLabIntegrationAdapter implements IntegrationAdapter {
@@ -129,12 +136,13 @@ export class GitLabIntegrationAdapter implements IntegrationAdapter {
     return this.opts.timeoutMs ?? TIMEOUT_MS;
   }
 
-  private async call(cfg: IntegrationConfig, path: string): Promise<Answer> {
+  /** `root`: a public page below the web URL, asked without the token. */
+  private async call(cfg: IntegrationConfig, path: string, root = false): Promise<Answer> {
     const headers: Record<string, string> = { accept: 'application/json' };
-    if (cfg.auth.secret) headers['private-token'] = cfg.auth.secret;
+    if (cfg.auth.secret && !root) headers['private-token'] = cfg.auth.secret;
     let res: Response;
     try {
-      res = await (this.opts.fetch ?? fetch)(`${gitlabApiBase(cfg.url)}${path}`, {
+      res = await (this.opts.fetch ?? fetch)(`${root ? webBase(cfg.url) : gitlabApiBase(cfg.url)}${path}`, {
         method: 'GET',
         headers,
         signal: AbortSignal.timeout(this.timeoutMs),
@@ -280,6 +288,7 @@ export class GitLabIntegrationAdapter implements IntegrationAdapter {
         };
       }
     }
+    const clone = await this.cloneProblem(cfg);
     return {
       ok: true,
       reachable: true,
@@ -287,7 +296,31 @@ export class GitLabIntegrationAdapter implements IntegrationAdapter {
       identity: me.bot ? `${me.login} (group or project token)` : me.login,
       capabilities: this.capabilitiesOf(cfg, await this.scopes(cfg)),
       error: null,
+      ...(clone ? { warnings: [clone] } : {}),
     };
+  }
+
+  /**
+   * Whether the clone address GitLab advertises (`external_url`) is out of the master's reach (VM-3176): read from one
+   * of its projects, without any from the issuer of its public OpenID configuration.
+   */
+  private async cloneProblem(cfg: IntegrationConfig): Promise<string | null> {
+    if (!this.has(cfg, 'git') || webBase(cfg.url) === GITLAB_PRESET.url) return null;
+    const projects = await this.call(cfg, '/projects?membership=true&simple=true&per_page=1');
+    let advertised: unknown;
+    if (!('error' in projects) && projects.status === 200 && Array.isArray(projects.body)) {
+      advertised = (projects.body[0] as { http_url_to_repo?: unknown } | undefined)?.http_url_to_repo;
+    }
+    if (typeof advertised !== 'string') {
+      const openid = await this.call(cfg, '/.well-known/openid-configuration', true);
+      if (!('error' in openid)) advertised = (openid.body as { issuer?: unknown } | null | undefined)?.issuer;
+    }
+    return cloneHostProblem({
+      provider: this.name,
+      advertised: typeof advertised === 'string' ? advertised : null,
+      known: cfg.url,
+      probe: this.opts.probe ?? probeService(CLONE_HOST_TIMEOUT_MS),
+    });
   }
 
   async health(cfg: IntegrationConfig): Promise<IntegrationHealthOutcome> {

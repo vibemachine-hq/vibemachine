@@ -34,6 +34,8 @@ export interface ConnectionResult {
   tested_at: string | null;
   /** The test could not tell (VM-2703; why is in `summary`): not ok, but no failure either. */
   not_tested?: boolean;
+  /** What will fail although the test passed, each with its fix (VM-3176). */
+  warnings?: readonly string[];
 }
 
 /** What each role needs and which role needs a capability: shared with the master's health (VM-2187). */
@@ -67,19 +69,27 @@ export function fromIntegrationTest(r: IntegrationTestResult, kinds: readonly st
       ...(r.not_tested ? { not_tested: true } : {}),
     };
   }
+  const warnings = r.warnings?.length ? { warnings: r.warnings } : {};
   if (lacking.length) {
     return {
       ok: false,
       summary: `Reachable, but it cannot ${lacking.map((c) => `${c.name} (${c.needed_by})`).join(', ')}`,
       checks,
       tested_at: r.tested_at,
+      ...warnings,
     };
   }
   const parts = ['Works'];
   if (r.version) parts.push(`version ${r.version}`);
   if (r.identity) parts.push(`as ${r.identity}`);
   if (r.missing_scopes.length) parts.push(`not needed but missing: ${r.missing_scopes.join(', ')}`);
-  return { ok: true, summary: parts.join(' · '), checks, tested_at: r.tested_at };
+  return {
+    ok: true,
+    summary: parts.join(' · '),
+    checks,
+    tested_at: r.tested_at,
+    ...warnings,
+  };
 }
 
 /**

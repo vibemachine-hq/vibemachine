@@ -57,3 +57,30 @@ it('a taken name is a 409 that changes nothing; remote_name does not go with a r
     t.repos.create(t.project, { name: 'x', remote: 'https://git.example.com/a/b.git', remote_name: 'b' }, 'owner'),
   ).rejects.toMatchObject({ statusCode: 400 });
 });
+
+it('warns with the cause and the fix when the clone URL of the host does not answer (VM-3176)', async () => {
+  const t = setup();
+  const asked: string[] = [];
+  const probing = (error: string | null) =>
+    new RepoService({
+      db,
+      git: t.own,
+      host: (name) => Promise.resolve({ name, git: t.personal }),
+      probe: (url) => (asked.push(url), Promise.resolve({ error })),
+    });
+  Object.assign(t.personal, { name: 'gitea' });
+  const down = await probing('its host name could not be resolved').create(
+    t.project,
+    { name: 'port', host: 'personal' },
+    'owner',
+  );
+  expect(asked).toEqual(['http://git.fake/']);
+  expect(down.warnings).toMatchObject([{ code: 'clone_host_unreachable' }]);
+  expect(down.warnings![0]!.message).toMatch(
+    /http:\/\/git\.fake .*could not be resolved.*ROOT_URL.*vibem repo set port/,
+  );
+  // The repo stays: fixing the server and its clone URL is enough.
+  expect(db.repos.repos.getByName(t.project.id, 'port')).toMatchObject({ host: 'personal' });
+  const up = await probing(null).create(t.project, { name: 'site', host: 'personal' }, 'owner');
+  expect(up.warnings).toBeUndefined();
+});

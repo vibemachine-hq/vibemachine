@@ -50,6 +50,12 @@ describe('fromIntegrationTest (VM-2186)', () => {
     expect(r.checks.find((c) => c.name === 'repos.read')?.needed_by).toBeNull();
   });
 
+  it('keeps the warnings of a passing test (VM-3176)', () => {
+    const warnings = ['the server gives http://forge.local as its clone address'];
+    expect(fromIntegrationTest(result({ warnings }), ['git'])).toMatchObject({ ok: true, warnings });
+    expect(fromIntegrationTest(result({}), ['git']).warnings).toBeUndefined();
+  });
+
   it('a capability no role needs does not fail the test; it is named as missing', () => {
     const r = fromIntegrationTest(
       result({

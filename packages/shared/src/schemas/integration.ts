@@ -844,6 +844,11 @@ export const IntegrationTestResult = named(
     missing_scopes: z.array(z.string()),
     error: z.string().nullable(),
     tested_at: z.string(),
+    /**
+     * What will fail although the test passed, each with its fix (VM-3176): the clone address a Gitea, Forgejo or GitLab
+     * advertises (`ROOT_URL`, `external_url`) does not answer from the master.
+     */
+    warnings: z.array(z.string()).optional(),
     ...IntegrationPermissionCheck,
   }),
 );

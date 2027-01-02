@@ -561,6 +561,11 @@ describe("the run's git proxy trace (VM-1570)", () => {
       headers: { authorization: auth() },
     });
     expect(refs.status).toBe(502);
+    // git prints it as `remote: …` (VM-3176).
+    expect(refs.headers.get('content-type')).toMatch(/^text\/plain/);
+    expect(await refs.text()).toBe(
+      'the master cannot reach the git server 127.0.0.1:1: connect ECONNREFUSED 127.0.0.1:1\n',
+    );
     const a = await post('a');
     expect(a.status).toBe(502);
     await readAll(a.res);

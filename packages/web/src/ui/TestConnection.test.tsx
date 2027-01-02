@@ -56,6 +56,14 @@ describe('TestConnection (VM-2186)', () => {
     expect(stale).toContain('Changed since the last test: test again.');
   });
 
+  it('a passing test with a warning shows both, the warning in yellow (VM-3176)', () => {
+    const result: ConnectionResult = { ok: true, summary: 'Works', checks: [], tested_at: null, warnings: ['set it'] };
+    const out = html(<ConnectionResultView result={result} />);
+    expect(out).toContain('text-green');
+    expect(out).toMatch(/text-yellow[^>]*data-testid="connection-warning"/);
+    expect(out).toContain('Set it');
+  });
+
   it('a test that could not tell is neither green nor red and is no failure (VM-2703)', () => {
     const result = fromIntegrationTest(
       {

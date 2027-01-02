@@ -258,6 +258,23 @@ describe('ServiceOutages', () => {
     expect((await scheduler.tick()).started.map((x) => x.project)).toEqual(['a']);
   });
 
+  it('a clone address another than its integration says who gives it and names the setting (VM-3176)', async () => {
+    outages = newOutages((url) =>
+      Promise.resolve({ error: url.includes('forge.local') ? 'its host name could not be resolved' : null }),
+    );
+    build();
+    gitea('http://192.0.2.10:3000');
+    const { p } = project('a', 'http://forge.local:3000/o/a.git');
+    const repo = mdb.repos.repos.list(p.id)[0]!;
+    mdb.repos.repos.update(repo.id, { host: 'home', provider_access: true });
+    await outages.tick();
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0]!.title).toBe('Git server forge.local:3000 does not answer');
+    expect(cards()[0]!.context).toMatch(
+      /integration home \(http:\/\/192\.0\.2\.10:3000\) gives this address.*ROOT_URL/,
+    );
+  });
+
   it('runs caught in the clone stop: no attempt, no stall, no setup hold; the reason names the server', async () => {
     const { p, task } = project('a', 'https://git.example.com/o/a.git');
     await outages.tick();

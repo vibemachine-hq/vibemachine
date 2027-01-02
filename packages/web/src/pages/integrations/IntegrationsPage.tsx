@@ -413,6 +413,8 @@ function IntegrationCard({
   const resultText = result === null ? null : typeof result === 'string' ? result : testLine(result);
   // A test that could not tell (VM-2703) keeps its reason on the card, in grey: the pill only says "not checked".
   const untold = result === null && i.last_test?.not_tested ? i.last_test.error : null;
+  // What fails although the test passed (VM-3176): stays on the card until a test no longer says it.
+  const testWarnings = (result === null ? i.last_test : typeof result === 'string' ? null : result)?.warnings ?? [];
   const healthError = cardHealthError(i.health, i.enabled, resultText);
   // The switch shows the requested state at once (it would otherwise snap back until the refetch
   // lands) and falls back to the server's state once the list is fresh again, also after a refused PATCH.
@@ -517,6 +519,11 @@ function IntegrationCard({
             {sentence(resultText)}
           </p>
         ) : null}
+        {testWarnings.map((w) => (
+          <p key={w} className="text-[12px] [overflow-wrap:anywhere] text-yellow" data-testid="test-warning">
+            {sentence(w)}
+          </p>
+        ))}
         {toggle.error ? <ErrorLine className="text-[12px]">{errorMessage(toggle.error)}</ErrorLine> : null}
         {send.data ? (
           <p
@@ -1014,8 +1021,14 @@ export function IntegrationDialog({
       // Also when the test failed (VM-2676): which events it gets does not depend on whether the server answers now.
       if (!entry && dialogSaysRouteIt(tab.kind, null)) setRouteStep({ id: saved.id, name: saved.name, result: test });
       // Closed when it works, when the owner already saved it knowing the draft failed ("Add anyway"), or when the test
-      // could not tell (VM-2703: no failure; the card says why).
-      else if (defaultProblem === null && (test.ok || test.not_tested || conn.failed)) onClose();
+      // could not tell (VM-2703: no failure; the card says why). A warning the draft's test did not show yet keeps it
+      // open (VM-3176).
+      else if (
+        defaultProblem === null &&
+        (test.ok || test.not_tested || conn.failed) &&
+        (!test.warnings?.length || conn.failed || !!conn.result?.warnings?.length)
+      )
+        onClose();
       else {
         // A Gitea has no card on the Git tab, only its row in Git providers (VM-2515).
         const row = tab.kind === 'git' && gitRecord && !needsIntegrationCard(saved);

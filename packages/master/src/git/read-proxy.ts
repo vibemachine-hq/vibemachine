@@ -940,8 +940,10 @@ function forward(
     if (stalled) watch?.tell(stalled);
     done?.(undefined, err.message);
     slot?.release('error', err.message);
-    if (!res.headersSent) res.writeHead(502);
-    res.end();
+    if (res.headersSent) return void res.end();
+    // git prints a plain text answer (`remote: …`): the cause instead of a bare 502 (VM-3176).
+    res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end(`the master cannot reach the git server ${target.host}: ${err.message}\n`);
   });
   res.on('close', () => up.destroy());
   if (body) {

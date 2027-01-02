@@ -53,6 +53,8 @@ export interface IntegrationTestOutcome {
   app_events?: readonly IntegrationAppEvent[];
   /** A personal token (VM-1420): its classic scopes, or that a fine-grained token's permissions cannot be listed. */
   permissions_note?: string | null;
+  /** What will fail although the test passed (VM-3176), each with its fix: the advertised clone host is unreachable. */
+  warnings?: readonly string[];
 }
 
 export interface IntegrationHealthOutcome {

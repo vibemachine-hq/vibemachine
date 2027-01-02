@@ -28,8 +28,11 @@ export interface SecretNeed {
 export interface ProjectSecretNeedsDeps {
   repos: Pick<Repositories, 'repos' | 'projects' | 'mcpCatalog' | 'automations' | 'inbox'>;
   secrets: { get(name: string): unknown };
-  /** This master's git providers; absent = the provider is not checked. */
-  gitProviders?: { get(name: string): unknown } | undefined;
+  /**
+   * This master's git providers (`get`) and everything a repo's `host` may name (`hostNamed`: git integrations without a
+   * provider record too, Forgejo or Bitbucket, VM-3176); absent = neither is checked.
+   */
+  gitProviders?: { get(name: string): unknown; hostNamed(name: string): unknown } | undefined;
   /** Creates the inbox item (InboxService.create as the system); set once the inbox exists. */
   createItem?: (input: InboxCreate) => InboxItem;
   /** Resolves an open item (InboxService.resolve as the system). */
@@ -58,7 +61,7 @@ export class ProjectSecretNeeds {
     const { repos, mcpCatalog, automations } = this.deps.repos;
     for (const repo of repos.list(project.id)) {
       add(repo.credential, `repo ${repo.name}`);
-      if (this.deps.gitProviders && repo.host && !this.deps.gitProviders.get(repo.host)) {
+      if (this.deps.gitProviders && repo.host && !this.deps.gitProviders.hostNamed(repo.host)) {
         add(repo.host, `repo ${repo.name}`, 'git_provider');
       }
       for (const m of repo.mirrors ?? []) add(m.credential, `mirror ${m.name} of repo ${repo.name}`);

@@ -21,6 +21,8 @@ import type {
 } from '@vibem/shared';
 import { httpRegistryCatalog, type RegistryCatalog } from '../registry/catalog.js';
 import { giteaRegistryFacet } from '../registry/facet.js';
+import { probeService, type ServiceProbe } from '../outages/probe.js';
+import { CLONE_HOST_TIMEOUT_MS, cloneHostProblem } from './clone-host.js';
 import { fetchFailure, type FetchLike } from './fetch.js';
 import { GiteaProvider, type GiteaProviderOptions } from './gitea.js';
 import type { GitProvider } from './provider.js';
@@ -44,6 +46,8 @@ type Probe = { ok: true } | { ok: false; missing: string[]; detail: string | nul
 export interface GiteaAdapterOptions {
   fetch?: FetchLike;
   timeoutMs?: number;
+  /** Asks whether the advertised clone host answers (VM-3176). */
+  probe?: ServiceProbe;
 }
 
 /** The provider options a facet call or the platform passes (token read on every call, like before). */
@@ -316,6 +320,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
       if (missing) return { ok: false, reachable: true, version, identity: me.login, capabilities: [], error: missing };
     }
     const capabilities = await this.capabilitiesOf(cfg, me);
+    const clone = await this.cloneProblem(cfg);
     return {
       ok: true,
       reachable: true,
@@ -323,7 +328,31 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
       identity: me.admin ? `${me.login} (site admin)` : me.login,
       capabilities,
       error: null,
+      ...(clone ? { warnings: [clone] } : {}),
     };
+  }
+
+  /**
+   * Whether the clone address the server advertises is out of the master's reach (VM-3176): read from one of its repos,
+   * on a server without any from the issuer of its public OpenID configuration, which is `ROOT_URL` too.
+   */
+  private async cloneProblem(cfg: IntegrationConfig): Promise<string | null> {
+    if (!this.has(cfg, 'git')) return null;
+    const repos = await this.call(cfg, 'GET', '/user/repos?limit=1');
+    let advertised: unknown;
+    if (!('error' in repos) && repos.status === 200 && Array.isArray(repos.body)) {
+      advertised = (repos.body[0] as { clone_url?: unknown } | undefined)?.clone_url;
+    }
+    if (typeof advertised !== 'string') {
+      const openid = await this.call(cfg, 'GET', '/.well-known/openid-configuration', { auth: false, root: '' });
+      if (!('error' in openid)) advertised = (openid.body as { issuer?: unknown } | null | undefined)?.issuer;
+    }
+    return cloneHostProblem({
+      provider: this.name,
+      advertised: typeof advertised === 'string' ? advertised : null,
+      known: cfg.url,
+      probe: this.opts.probe ?? probeService(CLONE_HOST_TIMEOUT_MS),
+    });
   }
 
   /** Why the server at the URL is not this adapter's product (its public version tells); null = fine or unknown. */

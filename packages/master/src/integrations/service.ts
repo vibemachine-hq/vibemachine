@@ -1647,6 +1647,7 @@ export class IntegrationService {
       missing_scopes: [...new Set(capabilities.flatMap((c) => c.missing_scopes))],
       error: clean(outcome.error),
       tested_at: at,
+      ...(outcome.warnings?.length ? { warnings: outcome.warnings.map((w) => this.scrub(w, values)) } : {}),
       ...(outcome.permissions ? { permissions: outcome.permissions.map((p) => ({ ...p })) } : {}),
       ...(outcome.app_events ? { app_events: outcome.app_events.map((e) => ({ ...e })) } : {}),
       ...(outcome.permissions_note ? { permissions_note: clean(outcome.permissions_note) } : {}),
@@ -1715,12 +1716,13 @@ export class IntegrationService {
         'integration.tested',
         after,
         actor,
-        `integration ${after.name} tested: ${result.ok ? 'ok' : result.not_tested ? (result.error ?? 'not tested') : `failed (${result.error ?? 'error'})`}`,
+        `integration ${after.name} tested: ${result.ok ? `ok${result.warnings?.length ? `, but ${result.warnings.join('; ')}` : ''}` : result.not_tested ? (result.error ?? 'not tested') : `failed (${result.error ?? 'error'})`}`,
         {
           ok: result.ok,
           ...(result.not_tested ? { not_tested: true } : {}),
           missing_scopes: result.missing_scopes,
           error: result.error,
+          ...(result.warnings ? { warnings: result.warnings } : {}),
         },
       );
     });

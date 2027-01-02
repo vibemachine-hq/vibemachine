@@ -233,6 +233,7 @@ function testLines(r: IntegrationTestResult): string[] {
   return [
     `${r.ok ? 'ok' : 'FAILED'}${r.version ? ` version ${r.version}` : ''}${r.identity ? ` as ${r.identity}` : ''}${r.reachable ? '' : ' (not reachable)'}`,
     ...(r.error ? [`error: ${oneLine(r.error, 300)}`] : []),
+    ...(r.warnings ?? []).map((w) => `warning: ${oneLine(w, 600)}`),
     ...(r.capabilities.length
       ? [
           `capabilities: ${

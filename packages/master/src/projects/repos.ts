@@ -24,9 +24,11 @@ import type { EventBus } from '../events/bus.js';
 import { repoGit, type ProjectGit, type RepoHostRef } from '../git/providers.js';
 import { resolveProviderRef, type RefProvider } from '../git/provider-ref.js';
 import type { RemoteInfo } from '../git/poll.js';
+import { cloneHostProblem } from '../git/clone-host.js';
 import { dropLinks, sameRepository } from '../git/links.js';
 import { GitProviderError } from '../git/provider.js';
 import { sshRemote } from '../git/ssh.js';
+import type { ServiceProbe } from '../outages/probe.js';
 import { trackerRepo } from '../integrations/tracker-scope.js';
 import type { TaskService } from '../tasks/service.js';
 import {
@@ -61,6 +63,8 @@ export interface RepoServiceOptions {
    * not use it. Absent = this master has no integrations.
    */
   host?: (ref: string, projectId: string) => Promise<{ name: string; git: GitProvider }>;
+  /** Asks whether the clone host of a repo on a git host answers (VM-3176); absent = not checked. */
+  probe?: ServiceProbe;
   events?: EventBus;
   /** Background failures (branch protection after a branch change, task 287). */
   log?: (msg: string) => void;
@@ -277,6 +281,7 @@ export class RepoService {
         throw providerHttpError(err);
       }
     }
+    const cloneHost = provision || bound || host ? await this.cloneHostWarning(git, remote, repo.name) : [];
     return this.atomic(() => {
       const saved =
         (remote !== repo.remote
@@ -289,9 +294,19 @@ export class RepoService {
         summary: `repo ${saved.name} (${saved.role}) added to ${project.name}${provision ? ` and created ${visibility === 'public' ? 'as a public repo ' : ''}${host ? `on ${host}` : 'in the git provider'}` : ''}`,
         data: { repo: saved, provisioned: provision, ...(provision ? { visibility: visibility ?? 'private' } : {}) },
       });
-      const warnings = remoteWarnings(info, saved);
+      const warnings = [...cloneHost, ...remoteWarnings(info, saved)];
       return warnings.length ? { ...saved, warnings } : saved;
     });
+  }
+
+  /** The git host's clone URL does not answer from the master (VM-3176): git reads, pushes and runs would fail. */
+  private async cloneHostWarning(git: GitProvider, remote: string, name: string): Promise<RepoWarning[]> {
+    // The built-in server is this master itself.
+    if (!this.opts.probe || git.name === 'builtin') return [];
+    const problem = await cloneHostProblem({ provider: git.name, advertised: remote, probe: this.opts.probe });
+    if (!problem) return [];
+    const then = `then give the repo its new clone URL (vibem repo set ${name} --remote <url>)`;
+    return [{ code: 'clone_host_unreachable', message: `${problem}; ${then}` }];
   }
 
   /** {@link RepoServiceOptions.inspectRemote}, never throwing (a check that fails adds nothing). */

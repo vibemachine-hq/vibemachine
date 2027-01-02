@@ -3101,7 +3101,7 @@ export async function buildApp({
     const off = bus.subscribe((event) => {
       // Stored rows of types without a WS payload travel as `activity` with the row as data.
       const type = event.type === 'activity' ? (event.data as { type?: string } | undefined)?.type : event.type;
-      if (!type || !/^(secret|repo|mcp|automation|project|config|git_provider)\./.test(type)) return;
+      if (!type || !/^(secret|repo|mcp|automation|project|config|git_provider|integration)\./.test(type)) return;
       const project = event.project_id ? db?.repos.projects.get(event.project_id) : undefined;
       if (project) secretNeeds.reconcile(project);
       else if (!event.project_id) secretNeeds.reconcileAll();
@@ -4850,6 +4850,7 @@ export async function buildApp({
           git: gitProvider,
           gitFor: projectGit,
           ...repoHost,
+          ...(serviceProbe ? { probe: serviceProbe } : {}),
           identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           log: (msg) => app.log.warn(msg),
           ...(bus ? { events: bus } : {}),
