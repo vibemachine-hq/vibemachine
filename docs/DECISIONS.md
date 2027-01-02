@@ -7766,3 +7766,9 @@ Run page keeps the answer rows: it shows no cards.
 - A running test run is told to clean up, never killed: it may hold a device, a mount or a changed setting.
 - An explicit choice (`test_verification`) also closes a task a test run already has; an automatic close leaves the
   answer to that run.
+
+### 2027-01-02 — An unreachable clone address is a warning, never rewritten (VM-3176)
+- The integration test stays ok and warns: the API, issues and webhooks work, and the address may be meant for others.
+  A new repo on such a host is kept and answers a warning, as its clone URL is right once the server is fixed.
+- The clone URL is not replaced by the integration's address. What the provider says it hosts decides where its
+  credential goes (VM-1364). An explicit owner setting for it changes stored remotes too and is a task of its own.

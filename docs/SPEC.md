@@ -6293,7 +6293,8 @@ the provider and an address per repo for a new project (expert mode, VM-2832); a
 again before it can be imported. Missing secrets come with where they are used (`missing_secret_uses`).
 Needs secrets (task VM-1517): a project whose secrets or git provider are missing on this master (repo/mirror
 credentials, secret settings and `{{secret:…}}` references of its config, its MCP servers and automations; not those
-switched off, nor global automations, whose own delivery reports it, VM-2438) is held —
+switched off, nor global automations, whose own delivery reports it, VM-2438; a repo's `host` counts as present when
+any enabled git integration has that name, Forgejo and Bitbucket too, VM-3176) is held —
 the scheduler starts nothing and manual starts answer 409 `needs_secrets` naming each and where it is used; controller
 and chat sessions still start — and one inbox item lists them. It clears by itself once all exist and comes back when
 a used secret is deleted (`GET /projects/:id/secret-needs`, `vibem project show`). Import keeps the names of missing
@@ -8815,6 +8816,14 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   GitLab CE (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run
   packages/master/test/gitlab.contract.test.ts`; the kit provisions the tokens and a group) — on demand on a machine
   or from a runbook that fits it, never in the gate (the gate replays the contract fixtures).
+- **Advertised clone address (task VM-3176)**: Gitea, Forgejo and GitLab build clone URLs from their own setting
+  (`ROOT_URL`, `external_url`), which may name a host the master cannot reach while the API answers. Test reads the
+  address from one of the token's repos, on a server without any from the `issuer` of its public OpenID configuration;
+  when its origin is not the integration's, the master asks it once (5 s, the bare origin, no credential). No answer = the
+  test still passes with a `warnings[]` line naming the host, the cause and the setting (card, dialog, CLI). Adding a repo
+  on such a host answers the warning `clone_host_unreachable`, the outage card of that host (VM-3123) names the
+  integration and the setting, and the git proxy's 502 carries the cause as text, which git prints. The host is never
+  swapped for the integration's: the clone URL decides what the provider hosts and may get its credential (VM-1364).
 - **Bitbucket Cloud (task VM-1160)**: the `bitbucket` adapter (kind git; no URL: api.bitbucket.org/2.0 only, Data
   Center is not supported; setting `owner` = the workspace slug, required). Auth `basic` = the account name (or the
   e-mail of an Atlassian API token) + the app password / API token; auth `token` = a workspace, project or repository
