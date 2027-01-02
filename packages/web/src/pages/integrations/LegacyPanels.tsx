@@ -1,6 +1,6 @@
 /**
- * The panels the Integrations tabs took over (task VM-1038, SPEC §17.44.7): until the adapters move (M14–M17) the
- * legacy records stay the source of truth, so each tab hosts the page that edits them — Git: git providers, remote
+ * The panels the Integrations tabs took over (task VM-1038, SPEC §17.44.7): each tab hosts the settings of its area
+ * — Git: the git hosts, remote
  * test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage; Notifications: web
  * push devices (the channels are the tab's cards, VM-2800); AI: the Accounts page; MCP: the MCP catalog; Trackers: the issue intake (VM-1757). Config cards share one Save bar.
  */
