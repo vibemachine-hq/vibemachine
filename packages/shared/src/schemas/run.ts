@@ -854,8 +854,6 @@ export const ControllerPendingList = named(
 );
 export type ControllerPendingList = z.infer<typeof ControllerPendingList>;
 
-/** At most this many chats with the global controller are open at once, the main chat included (VM-2120). */
-export const CONTROLLER_CHAT_LIMIT = 5;
 /** The main chat's id in the chat list and the `chat` query (VM-2120); its runs store `chat_id` null. */
 export const MAIN_CONTROLLER_CHAT = 'main';
 
@@ -891,6 +889,8 @@ export const ControllerChat = named(
      * reported, a request — else that session's start; null without a session. The UI marks a chat unread by it.
      */
     last_activity_at: Timestamp.nullable().optional(),
+    /** Why messages wait for this chat (VM-3181: no room on its node, a usage limit, a starting session); null = none. */
+    waiting: z.string().nullable().optional(),
   }),
 );
 export type ControllerChat = z.infer<typeof ControllerChat>;
@@ -900,7 +900,7 @@ export const ControllerChatList = named(
   'ControllerChatList',
   z.object({
     items: z.array(ControllerChat),
-    /** {@link CONTROLLER_CHAT_LIMIT}. */
+    /** Most open chats, the main one included: `sessions.global_controller_chats` (VM-3181). */
     limit: z.number().int().positive(),
   }),
 );

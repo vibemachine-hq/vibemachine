@@ -147,7 +147,17 @@ describe('global controller chats (VM-2117)', () => {
     const html = render([], five);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="New chat"|aria-label="New chat"[^>]*disabled=""/);
     expect(html).toContain('5 of 5 chats are open — close one to start another.');
+    expect(html).toContain('href="/settings?setting=sessions.global_controller_chats"');
     expect(newChatBlocked(two)).toBeNull();
+    // The limit was lowered below the open chats (VM-3181): they all stay listed.
+    expect(newChatBlocked({ ...five, limit: 2 })).toMatch(/^5 of 2 chats are open/);
+  });
+
+  it('a chat whose message waits for room says so with the reason (VM-3181)', () => {
+    const waiting = 'node pi has no room for another chat session';
+    const html = render([], { limit: 10, items: [chat('main', 'Main chat'), chat('C1', 'Topic', { waiting })] });
+    expect(html).toContain(`title="${waiting}"`);
+    expect(html).toContain('Topic · waiting');
   });
 
   it('a closed or unknown chat says so with the way back', () => {

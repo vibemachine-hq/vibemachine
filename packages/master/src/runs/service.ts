@@ -2480,6 +2480,10 @@ export class RunService {
     if (run.status === 'idle' && nextInputCount(run.provider, [...waiting, message]) <= waiting.length) {
       queued = true;
     } else if (run.status === 'idle') {
+      // No `await` from here to `starting`: chats woken at once see each other. What the session had queued itself
+      // (`stored`) goes on in the place it just left.
+      const full = stored ? null : this.chatWakeRoom(run);
+      if (full) throw noRoom(full);
       this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
       // Messages still held from a resume that failed go in first, in order (VM-1297, VM-172).
       const held = stored || alone ? [] : this.takeHeld(run.id);
@@ -2646,6 +2650,7 @@ export class RunService {
       const limited = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
       if (limited) throw eventWaits(limited.reason, limited);
       if (controllerStarting(err)) throw eventWaits('the session is starting');
+      if (project.internal && waitsForRoom(err)) throw eventWaits((err as HttpError).message);
       throw err;
     }
   }
@@ -2695,6 +2700,7 @@ export class RunService {
       const limited = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
       if (limited) throw answerWaits(limited.reason);
       if (controllerStarting(err)) throw answerWaits('the controller session is starting');
+      if (project.internal && waitsForRoom(err)) throw answerWaits((err as HttpError).message);
       throw err;
     }
   }
@@ -3147,7 +3153,8 @@ export class RunService {
       try {
         return await this.input(run, text, actor, attachments, undefined, opts.meta, undefined, [message]);
       } catch (err) {
-        const why = opts.hold_if_unavailable && run.mode === 'controller' && !run.takeover ? unavailable(err) : null;
+        const hold = opts.hold_if_unavailable || (waitsForRoom(err) && attachments.length === 0);
+        const why = hold && run.mode === 'controller' && !run.takeover ? unavailable(err) : null;
         if (!why || !this.opts.repos.controllerPending) throw err;
         const current = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
         this.holdUnavailable(project, [message], why, current, chat);
@@ -3307,7 +3314,10 @@ export class RunService {
         const why = unavailable(err);
         const hold =
           text === null ||
-          (opts.hold_if_unavailable === 'starting' ? controllerStarting(err) : opts.hold_if_unavailable === true);
+          (opts.hold_if_unavailable === 'starting' ? controllerStarting(err) : opts.hold_if_unavailable === true) ||
+          // A chat of the global controller waits for room (VM-3181). Files are not kept while a message waits: one
+          // with files is refused instead, and its sender keeps them.
+          (!!project.internal && waitsForRoom(err) && attachments.length === 0);
         if (why && !opts.skip_if_limited && hold) {
           return this.holdUnavailable(project, fresh, why, current, chat);
         }
@@ -4496,6 +4506,24 @@ export class RunService {
     return ended;
   }
 
+  /**
+   * Why a sleeping chat of the global controller cannot wake now, or null (VM-3181): its node has no room for another
+   * session beside the chats that are awake there. The only chat awake always gets through: the owner can reach the
+   * Controller on a node full of runs, and no chat waits for room it would never get.
+   */
+  private chatWakeRoom(run: Run): string | null {
+    const { repos } = this.opts;
+    const project = repos.projects.get(run.project_id) as Project | undefined;
+    const node = run.node_id ? repos.nodes.get(run.node_id) : undefined;
+    if (run.mode !== 'controller' || !project?.internal || !node || !run.resources) return null;
+    const onNode = (['queued', 'starting', 'running'] as const)
+      .flatMap((status) => repos.runs.list({ node_id: node.id, status }) as Run[])
+      .filter((r) => r.id !== run.id);
+    if (!onNode.some((r) => r.mode === 'controller' && r.project_id === project.id)) return null;
+    const short = resourceShortfall(node, run.resources, onNode, this.liveMemory(node, this.config(project)));
+    return short && `node ${node.name} has no room for another chat session: ${short}`;
+  }
+
   /** Takes the messages held for a session out of its queue (they are delivered or put back by the caller). */
   private takeHeld(runId: string): HeldInput[] {
     const list = this.queuedInput.get(runId) ?? [];
@@ -5397,6 +5425,8 @@ export class RunService {
       {
         reason: 'no_placement',
         nodes: explain,
+        // A node could take it once memory or other resources are free (VM-3181).
+        ...(forced || result.candidates.some((c) => c.refused?.startsWith('free RAM ')) ? { no_room: true } : {}),
         ...(forced && shortfall ? { forceable: true, force_node: forced.node.name, overcommit: shortfall } : {}),
       },
     );
@@ -5511,6 +5541,16 @@ export function retryResources(r: RunResources): WantedResources {
 function unavailable(err: unknown): string | null {
   if (!(err instanceof HttpError) || (err.statusCode !== 409 && err.statusCode !== 503)) return null;
   return err.message.slice(0, 300);
+}
+
+/** A session that cannot run now because its node is full (VM-3181). */
+function noRoom(message: string): HttpError {
+  return HttpError.conflict(message, { reason: 'no_room', no_room: true });
+}
+
+/** Whether only missing room on the nodes refused a session: it can run once other sessions or runs are gone. */
+function waitsForRoom(err: unknown): boolean {
+  return err instanceof HttpError && (err.details as { no_room?: unknown } | undefined)?.no_room === true;
 }
 
 /** Whether a controller refused a message only because its session is queued or starting: it takes it soon (VM-2355). */

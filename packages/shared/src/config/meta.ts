@@ -22,6 +22,7 @@ import { MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from './mode-defaults.js';
 import {
   ConfigSchema,
   DEFAULT_CONFIG,
+  GLOBAL_CONTROLLER_CHATS,
   NETWORK_POLICIES,
   NOTIFICATION_CHANNELS,
   type NotifyEvent,
@@ -1728,6 +1729,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: minutes,
       unit: 'min',
       effect: 'next_run',
+    },
+    'sessions.global_controller_chats': {
+      scope: 'master',
+      label: 'Controller chats at once',
+      description:
+        'Most chats with the Controller open at the same time, the main chat included. Lowering it closes none: new ' +
+        'chats are refused until fewer are open. It counts chats, not running sessions: when a node has no room for ' +
+        'another session, a chat sleeps or its message waits.',
+      control: num(GLOBAL_CONTROLLER_CHATS.min, GLOBAL_CONTROLLER_CHATS.max),
+      effect: 'immediate',
+      unit: 'chats',
     },
   }),
 

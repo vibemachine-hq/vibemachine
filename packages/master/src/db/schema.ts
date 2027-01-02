@@ -1218,7 +1218,7 @@ export const controllerTurnInputs = sqliteTable(
 );
 
 /**
- * The global controller's extra chats (VM-2120): up to `CONTROLLER_CHAT_LIMIT` open chats with the main chat (which has
+ * The global controller's extra chats (VM-2120): up to `sessions.global_controller_chats` open chats with the main chat (which has
  * no row: its runs have `chat_id` null). Each is its own chain of controller sessions; closing one ends its session.
  */
 export const controllerChats = sqliteTable(

@@ -98,7 +98,8 @@ export interface ControllerChatProps {
   /** The current session; a 404 means there is none yet. */
   load: () => Promise<Run | null>;
   /** The message with its attachments (task 537). */
-  send: (text: string, attachments: MessageAttachment[]) => Promise<Run>;
+  /** Null = the message is held and no session exists to show (VM-3181): the status line says why it waits. */
+  send: (text: string, attachments: MessageAttachment[]) => Promise<Run | null>;
   /**
    * Messages held for the controller's usage limit (task VM-645, `GET …/controller/pending`): a status line above the
    * composer. Manual chats have none.
@@ -311,10 +312,12 @@ export function ControllerChat({
   // Transcript blocks shown: opening a chat starts at its end, new messages follow while the owner is at the bottom.
   const [count, setCount] = useState(0);
   const scroll = useChatScroll(count, run?.id ?? null);
-  const taken = (r: Run) => {
-    qc.setQueryData(queryKey, r);
-    void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
-    void qc.invalidateQueries({ queryKey: deliveryKey(r.id) });
+  const taken = (r: Run | null) => {
+    if (r) {
+      qc.setQueryData(queryKey, r);
+      void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
+      void qc.invalidateQueries({ queryKey: deliveryKey(r.id) });
+    }
     if (loadPending) void qc.invalidateQueries({ queryKey: pendingKey });
   };
   const say = useMutation({

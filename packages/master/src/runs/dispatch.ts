@@ -80,7 +80,7 @@ import { stampHash } from './stamps.js';
 import { givenName, sizeLabel } from './attachments.js';
 import { controllerChatTag, lastRunSummary, runTag, summaryOnRun } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
-import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
+import { globalControllerChatLimit, globalControllerHarness } from './global-controller.js';
 import { HARNESS_DEFAULTS } from '../prompts/harness.js';
 import {
   kindOfType,
@@ -2129,7 +2129,7 @@ export class NodeRunDispatcher implements RunDispatcher {
             : repos.prompts?.list(null).find((p) => p.name === run.mode))
         )?.body ??
         (project.internal && run.mode === 'controller'
-          ? GLOBAL_CONTROLLER_HARNESS
+          ? globalControllerHarness(globalControllerChatLimit(repos.config))
           : // A chat without a stored prompt still gets the chat harness, never the task loop (VM-813).
             run.mode === 'chat'
             ? HARNESS_DEFAULTS.chat

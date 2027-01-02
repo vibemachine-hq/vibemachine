@@ -7,14 +7,18 @@ import {
   type Run,
 } from '@vibem/shared';
 import { Link, useSearchParams } from 'react-router';
-import { api } from '../lib/api.js';
+import { api, ApiError } from '../lib/api.js';
 import { useAllProjects } from '../ui/projects.js';
 import { ControllerChat, controllerModel, refreshAfter } from './controller/ControllerChat.js';
 import { GlobalChats, globalChatDraft } from './controller/GlobalChats.js';
 import { Empty } from './Pages.js';
 
+/** The message waits on the master in a chat without a session yet (VM-3181): it is taken, not to be sent again. */
+const isHeld = (err: unknown) =>
+  err instanceof ApiError && (err.details as { reason?: string } | undefined)?.reason === 'controller_queued';
+
 /**
- * The Controller (tasks 77, 418): one chat across all projects, nodes and accounts — up to 5 of them at once since
+ * The Controller (tasks 77, 418): one chat across all projects, nodes and accounts — several at once since
  * VM-2117 (`?chat=<id>`; none = the main chat, where inbox cards, health items and notices land).
  */
 export function ControllerPage() {
@@ -59,10 +63,15 @@ export function ControllerPage() {
                 return (await api.ops.getGlobalController({ query })) as Run;
               }}
               send={async (text, attachments) =>
-                (await api.ops.sayGlobalController({
-                  query,
-                  body: { text, ...(attachments.length ? { attachments } : {}) },
-                })) as Run
+                (await api.ops
+                  .sayGlobalController({
+                    query,
+                    body: { text, ...(attachments.length ? { attachments } : {}) },
+                  })
+                  .catch((err: unknown) => {
+                    if (isHeld(err)) return null;
+                    throw err;
+                  })) as Run | null
               }
               loadPending={async () => (await api.ops.getGlobalControllerPending({ query })) as ControllerPendingList}
               refresh={async () => (await api.ops.refreshGlobalController({ query })) as Run}

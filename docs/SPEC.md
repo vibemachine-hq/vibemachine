@@ -2087,7 +2087,7 @@ merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, comm
 duplicates: { enabled: true, threshold: 0.85 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
-sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/chat sessions sleep after this long without a message, 0 = never, else >= 5 (VM-957)
+sessions: { auto_sleep_minutes: { controller: 30, chat: 30 }, global_controller_chats: 10 }   # open chats with the global controller, 1-30 (VM-3181); controller/chat sessions sleep after this long without a message, 0 = never, else >= 5 (VM-957)
 limits:
   on_limit: wait                 # wait | fallback | ask; fallback = the other provider's cell of `models` (VM-1675)
   wait: { max_hours: 6, then: ask }
@@ -3886,8 +3886,14 @@ event's `data.placement`.
   OK → setup**: it proposes (name, goal, milestones, first tasks, repos, questions) in chat or as a `proposal` inbox
   item, waits for the owner's agreement, then creates the project, milestones, tasks and decision memory through
   `vibem`. Its UI page (chat) comes with the controller chat component (task 406).
-  **Chats** (owner decision 2026-12-17, VM-2116/VM-2120): the owner holds up to 5 chats with the global controller at
-  once (the main chat included; another is refused, 409 `chat_limit`). Each chat is its own chain of controller
+  **Chats** (owner decision 2026-12-17, VM-2116/VM-2120): the owner holds several chats with the global controller at
+  once: at most `sessions.global_controller_chats` open (default 10, 1–30, global layer, VM-3181; the main chat
+  included; another is refused, 409 `chat_limit`, with the count, the limit and where to change it). The setting is
+  read on every use; lowering it closes no chat. It counts chats, not sessions: a sleeping chat wakes beside other
+  awake chats of its node only when the node has room for its session's request (the placement rule), and a chat whose
+  session finds no room holds its message (`controller_pending`, retried like messages held for a limit) and shows the
+  reason in the chat, its list (`waiting`) and the CLI. The only chat awake on a node always wakes; a message with
+  files is refused instead of held. Each chat is its own chain of controller
   sessions (`Run.chat_id`, null = the main chat) with its own provider session, context, transcript, run branch and
   refresh summaries (tag `chat:<id>`; a chat's next session starts from its own chat's summary); memory, the inbox and
   the workspace repo are shared, and every chat's branch is merged when its session ends, as before. Events nobody
@@ -3903,7 +3909,7 @@ event's `data.placement`.
   conversation (title, state in the words of the chat's status bar — running / sleeping —, last activity, an unread dot
   kept per browser, a star on the main chat, where inbox cards, health items and notices land), switches between them with `?chat=<id>` (each
   chat its own history, request windows and follow-up cards) and opens, renames, closes and promotes them; New chat
-  is disabled with the reason at 5. CLI: `vibem controller chat ls|new|rename|main|close`, `--chat` on the
+  is disabled with the reason and a link to the setting at the limit. CLI: `vibem controller chat ls|new|rename|main|close`, `--chat` on the
   controller commands, `vibem run ls --mode controller` names each session's chat. All
   chats share one worker container on their node (VM-2121): the master sends the internal project's controller
   sessions (not host runs) with `run.start.share_key` (`controller-<project id>`) and prefers a live sibling chat's

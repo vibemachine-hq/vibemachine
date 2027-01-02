@@ -3312,7 +3312,7 @@ const restRoutes = defineRoutes({
     method: 'POST',
     path: '/controller/chats',
     summary:
-      'A new chat with the global controller, started with `text` when given; at most 5 open chats (the ' +
+      'A new chat with the global controller, started with `text` when given; at most `sessions.global_controller_chats` (10) open chats (the ' +
       'main one included): another → 409 `chat_limit`',
     tags: ['runs'],
     scopes: [O],

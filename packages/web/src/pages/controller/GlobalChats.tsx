@@ -1,6 +1,6 @@
 /**
- * The Controller's chats (VM-2117, master VM-2120): up to 5 conversations with the Controller at once, each its
- * own session and history; memory, inbox and workspace are shared. Desktop: a 248 px list beside the open conversation
+ * The Controller's chats (VM-2117, master VM-2120): up to `sessions.global_controller_chats` (VM-3181) conversations
+ * with the Controller at once, each its own session and history; memory, inbox and workspace are shared. Desktop: a 248 px list beside the open conversation
  * (`?chat=<id>`, none = the main chat) — title over up to two lines, under it the state in the words of the open chat's
  * bar and the last activity, an unread dot; a star marks the main chat, where inbox cards, health items and notices
  * land. Phones: a switcher and New above the conversation, which has no title row there. The open chat's ⋯ menu
@@ -10,7 +10,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MAIN_CONTROLLER_CHAT, type ControllerChat, type ControllerChatList, type UiMode } from '@vibem/shared';
 import { Pencil, Plus, Star, X } from 'lucide-react';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
@@ -32,6 +32,7 @@ export const globalChatDraft = (id: string) =>
   id === MAIN_CONTROLLER_CHAT ? 'controller:global' : `controller:global:${id}`;
 
 const NO_SESSION = 'no session';
+const WAITING = 'waiting';
 const MAIN_HINT = 'The main chat: inbox cards, health items and notices land here';
 
 /** Why New chat is disabled, or null: the open chats are at the limit (the main one included). */
@@ -39,6 +40,24 @@ export function newChatBlocked(list: Pick<ControllerChatList, 'items' | 'limit'>
   if (!list || list.items.length < list.limit) return null;
   return `${list.items.length} of ${list.limit} chats are open — close one to start another.`;
 }
+
+/** The reason at the limit with the way to the setting (VM-3181). */
+function LimitNote({ text, className = '' }: { text: string; className?: string }) {
+  return (
+    <p className={`text-[12px] text-tx3 ${className}`}>
+      {text}{' '}
+      <Link
+        className="whitespace-nowrap text-blue hover:underline"
+        to="/settings?setting=sessions.global_controller_chats"
+      >
+        Change the limit
+      </Link>
+    </p>
+  );
+}
+
+/** Messages wait for this chat and no session of it runs (VM-3181): its state is "waiting", the reason on hover. */
+const isWaiting = (c: Pick<ControllerChat, 'waiting' | 'status'>) => !!c.waiting && c.status !== 'running';
 
 const SEEN_KEY = 'vm-controller-chats-seen';
 type Seen = Record<string, string>;
@@ -90,7 +109,8 @@ export function useGlobalChats(openId: string) {
     refetchInterval: 30_000,
   });
   useEventListener((e) => {
-    if (e.type.startsWith('run.') && !isRunStream(e.type)) void qc.invalidateQueries({ queryKey: globalChatsKey });
+    if ((e.type.startsWith('run.') && !isRunStream(e.type)) || e.type === 'controller.pending')
+      void qc.invalidateQueries({ queryKey: globalChatsKey });
   });
   const [seen, setSeen] = useState<Seen>(readSeen);
   const open = list.data?.items.find((c) => c.id === openId);
@@ -152,8 +172,17 @@ function ChatItem({ chat, open, unread }: { chat: ControllerChat; open: boolean;
           ) : null}
         </span>
         <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
-          <span className="inline-flex shrink-0" title={chat.working ? 'Working on an answer' : undefined}>
-            {chat.status ? <RunStatusPill status={chat.status} /> : <Pill tone="tx3">{NO_SESSION}</Pill>}
+          <span
+            className="inline-flex shrink-0"
+            title={chat.working ? 'Working on an answer' : isWaiting(chat) ? (chat.waiting ?? undefined) : undefined}
+          >
+            {isWaiting(chat) ? (
+              <Pill tone="yellow">{WAITING}</Pill>
+            ) : chat.status ? (
+              <RunStatusPill status={chat.status} />
+            ) : (
+              <Pill tone="tx3">{NO_SESSION}</Pill>
+            )}
           </span>
           <span className="ml-auto shrink-0">{chat.last_activity_at ? ago(chat.last_activity_at) : 'no messages'}</span>
         </span>
@@ -165,7 +194,7 @@ function ChatItem({ chat, open, unread }: { chat: ControllerChat; open: boolean;
 /** `<option>` text of a chat in the phone switcher. */
 function optionLabel(c: ControllerChat, unread: boolean, mode: UiMode): string {
   const title = c.title.length > 48 ? `${c.title.slice(0, 47)}…` : c.title;
-  return `${c.main ? '★ ' : ''}${title} · ${c.status ? runStatusWord(c.status, mode) : NO_SESSION}${unread ? ' · new' : ''}`;
+  return `${c.main ? '★ ' : ''}${title} · ${isWaiting(c) ? WAITING : c.status ? runStatusWord(c.status, mode) : NO_SESSION}${unread ? ' · new' : ''}`;
 }
 
 /**
@@ -202,6 +231,19 @@ export function GlobalChats({
       void navigate(globalChatHref(MAIN_CONTROLLER_CHAT));
     },
   });
+  // The open chat is in sight in a long list (a link to it, a switch): only the list scrolls, never the page.
+  const nav = useRef<HTMLElement>(null);
+  const listed = open !== undefined;
+  useEffect(() => {
+    const box = nav.current;
+    const row = box?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!box || !row || !listed) return;
+    const a = box.getBoundingClientRect();
+    const b = row.getBoundingClientRect();
+    const head = box.firstElementChild?.getBoundingClientRect().height ?? 0;
+    if (b.top < a.top + head) box.scrollTop -= a.top + head - b.top;
+    else if (b.bottom > a.bottom) box.scrollTop += b.bottom - a.bottom;
+  }, [chatId, listed]);
   const unreadElsewhere = items.filter((c) => isUnread(c, seen, chatId)).length;
   const newButton = (className = '') => (
     <Button
@@ -254,10 +296,12 @@ export function GlobalChats({
   return (
     <div className="grid min-w-0 grid-cols-[248px_minmax(0,1fr)] items-start gap-3 max-md:grid-cols-1">
       <nav
-        className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1 max-md:hidden md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] md:overflow-y-auto"
+        ref={nav}
+        // As high as the page shows below the top bar: a long list (up to 30 chats, VM-3181) scrolls in itself.
+        className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1 max-md:hidden md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-6.25rem)] md:overflow-y-auto"
         aria-label="Controller chats"
       >
-        <div className="flex items-center gap-2 border-b border-bd px-4 py-2.5">
+        <div className="sticky top-0 z-[1] flex items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-4 py-2.5">
           <h2 className="text-[13px] font-semibold">Chats</h2>
           {list.data ? (
             <ExpertOnly>
@@ -267,7 +311,7 @@ export function GlobalChats({
           <span className="ml-auto" />
           {newButton()}
         </div>
-        {blocked ? <p className="px-4 pt-2 text-[12px] text-tx3">{blocked}</p> : null}
+        {blocked ? <LimitNote text={blocked} className="px-4 pt-2" /> : null}
         {list.error ? (
           <QueryLoadError what="the chats" q={list} />
         ) : list.isPending ? (
@@ -303,7 +347,7 @@ export function GlobalChats({
           ) : null}
           {newButton()}
         </div>
-        {blocked ? <p className="text-[12px] text-tx3 md:hidden">{blocked}</p> : null}
+        {blocked ? <LimitNote text={blocked} className="md:hidden" /> : null}
         {makeMain.error ? <ErrorLine className="text-[12px]">{errorMessage(makeMain.error)}</ErrorLine> : null}
         {children(open, title, actions)}
       </div>

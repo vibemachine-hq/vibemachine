@@ -7779,3 +7779,13 @@ Run page keeps the answer rows: it shows no cards.
   missing branch in any other case (a pipeline creating `main` from `develop`) leaves the default branch alone.
 - The platform deletes the branch in a request of its own after the merge, not with the host's "delete source branch"
   option: Gitea answers the whole merge with an error when only that deletion fails, GitLab keeps the branch silently.
+
+### 2027-01-02 — The number of global controller chats is a setting: 10 by default, at most 30 (VM-3181)
+
+- Owner request 2027-01-02, replaces the fixed 5 of 2026-12-17. `sessions.global_controller_chats`, global layer only.
+  Lowering it closes no chat.
+- The setting counts chats; the node decides how many sessions run. Waking a sleeping chat had no room check, harmless
+  with 5 chats: it now follows the placement rule for a new session. Without room the message is held and retried, like
+  one held for a usage limit.
+- The only chat awake on a node is exempt: the owner must reach the Controller on a node full of runs.
+- A message with files is refused, not held: held messages keep no files.
