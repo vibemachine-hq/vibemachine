@@ -749,7 +749,7 @@ export class WorkspaceManager {
       fetched = await this.reportTracked(input, prepared, (dir, args) => this.run(['-C', dir, ...args]));
     }
 
-    const env = await this.writeSessionConfig(input, repos, prepared, metaDir, true);
+    const env = await this.writeSessionConfig(input, repos, prepared, metaDir, true, warnings);
     if (!state) {
       const next: SessionState = {
         branch: input.branch,
@@ -776,7 +776,8 @@ export class WorkspaceManager {
 
   /**
    * The session's git config and credential helper in the read-only meta dir (and, with `setPushUrls`, the proxy push
-   * URL in each session repo, VM-806: set on every prepare, a resume may move it). Returns the session's git env.
+   * URL in each session repo, VM-806: set on every prepare, a resume may move it; a repo left out is named in
+   * `warnings`). Returns the session's git env.
    */
   private async writeSessionConfig(
     input: PrepareInput,
@@ -784,6 +785,7 @@ export class WorkspaceManager {
     prepared: readonly PreparedRepo[],
     metaDir: string,
     setPushUrls: boolean,
+    warnings: string[],
   ): Promise<Record<string, string>> {
     // Pushes of the session branch through the master's proxy (VM-806); set on every prepare (a resume may move it).
     if (setPushUrls && input.pushProxy && input.readProxy && /^https?:\/\//.test(input.readProxy)) {
@@ -793,8 +795,18 @@ export class WorkspaceManager {
         if (p.pushAllowed || p.readonly || p.role === 'reference' || p.missing) continue;
         // The run deleted this repo's folder: git would fail, or find the workspace repo around it (VM-2474).
         if (!(await isGitClone(p.dir))) continue;
-        await this.run(['-C', p.dir, 'config', 'remote.origin.pushurl', `${base}/${repo.name}.git`]);
-        await this.run(['-C', p.dir, 'config', ...PROXY_PUSH_CONFIG]);
+        // The repo is the run's: the node writes only its own plain config file, named to git (VM-2853).
+        const ws = join(this.sessionDir(input.projectSlug, input.sessionId), 'ws');
+        const rel = join(relPath(ws, p.dir), '.git', 'config');
+        if ((await readRegularFile(ws, rel, CONFIG_MAX)) === null) {
+          warnings.push(
+            `${repo.name}: its .git/config is not a plain file; the push URL of this session is not set in it`,
+          );
+          continue;
+        }
+        const config = ['config', '--file', join(ws, rel)];
+        await this.run([...config, 'remote.origin.pushurl', `${base}/${repo.name}.git`]);
+        await this.run([...config, ...PROXY_PUSH_CONFIG]);
       }
     }
     const allowedRemotes = repos.filter((_, i) => prepared[i]!.pushAllowed).map((r) => r.remote);
@@ -935,7 +947,7 @@ export class WorkspaceManager {
           : {}),
       });
     }
-    const env = await this.writeSessionConfig(input, repos, prepared, metaDir, state !== null);
+    const env = await this.writeSessionConfig(input, repos, prepared, metaDir, state !== null, warnings);
     const plan: ClonePlan | undefined = state ? undefined : { version: 1, branch: input.branch, repos: planned };
     const path = plan ? await writeClonePlan(metaDir, plan) : undefined;
     return {
