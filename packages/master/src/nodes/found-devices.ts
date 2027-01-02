@@ -77,16 +77,23 @@ export class FoundDevices {
     );
     for (const { finding } of this.network()) if (hosts.has(finding.host)) serials.add(announcedSerial(finding));
     const out: TestDeviceProposal[] = [];
-    const add = (node_id: string, name: string, connection: TestDeviceConnection, serial: string | null) => {
+    // `shared`: several devices have this serial number, so it does not say that this one is registered (VM-3109).
+    const add = (
+      node_id: string,
+      name: string,
+      connection: TestDeviceConnection,
+      serial: string | null,
+      shared = false,
+    ) => {
       const node = this.repos.nodes.get(node_id);
-      if (!node || (serial !== null && serials.has(serial))) return;
+      if (!node || (serial !== null && !shared && serials.has(serial))) return;
       out.push({ name, connection, serial, node: { id: node.id, name: node.name } });
     };
     for (const [node_id, n] of this.fresh()) {
       for (const d of this.repos.devices.list(node_id)) {
         if (!this.usable(d, n.adb) || ids.has(d.id)) continue;
         const name = proposedName(d.label || d.name, 'Android device');
-        add(node_id, name, { type: 'adb_usb', device_id: d.id }, d.match.serial!);
+        add(node_id, name, { type: 'adb_usb', device_id: d.id }, d.match.serial!, d.match.serial_shared);
       }
     }
     const seen = new Set<string>();

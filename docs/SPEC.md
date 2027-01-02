@@ -1824,7 +1824,13 @@ Devices are discovered via udev/sysfs; the owner names them and sets `expose`/`p
 by vendor:product:serial, never by `/dev/sdX`. Projects request devices by label in `requirements`.
 *Discovery (task 518):* nodes read the host's sysfs (visible in the node container without `/dev`) and report USB
 devices (no hubs), disks attached over USB, `ttyUSB*`/`ttyACM*`, KVM and PCI render nodes (not the Pi's VideoCore) in
-every heartbeat; without a serial a device is told apart by its USB port. The master keeps one device per identity
+every heartbeat; without a serial a device is told apart by its USB port.
+*One serial number on several devices (VM-3109):* USB gadgets often have a placeholder. A serial number identifies a
+device at every port until two devices with it are plugged in together (different ports in one heartbeat). From then on,
+for good, the devices with it are told apart by their port (`match.serial_shared`, set by the master): each record stays
+with the device at the port where it was last seen, a device at another port is new and not exposed. So moving such a
+device means setting it up again, and swapping two between their ports swaps their settings, as for devices without a
+serial. Two that were never plugged in together cannot be told apart. The master keeps one device per identity
 (name, current `dev_path`, connected), raises `device.connected`/`disconnected` on hotplug and keeps the owner's
 settings across replugs; new devices are not exposed.
 *GPU facts (task VM-189):* each `gpu` device carries `gpu {vendor, model, vram_mb, driver, index, unavailable}`

@@ -1492,7 +1492,7 @@ export const deviceCommands: Command[] = [
           ? res.items.map((d) =>
               line(
                 d.id,
-                `${d.kind} ${d.label || d.name}${d.label ? ` (${d.name})` : ''} · ${d.connected ? (d.dev_path ?? 'connected') : 'unplugged'} · ${d.expose ? 'exposed' : 'not exposed'}${deviceShare(d)}${d.protect !== 'none' ? `, ${d.protect}` : ''} · ${deviceProjects(d)}${d.lock_run_id ? ` · locked by run ${d.lock_run_id}` : ''}${d.kind === 'gpu' && d.shared_run_ids?.length ? ` · used by ${d.shared_run_ids.length} run(s)` : ''}`,
+                `${d.kind} ${d.label || d.name}${d.label ? ` (${d.name})` : ''} · ${d.connected ? (d.dev_path ?? 'connected') : 'unplugged'}${d.match.serial_shared && d.match.path ? ` · USB port ${d.match.path}` : ''} · ${d.expose ? 'exposed' : 'not exposed'}${deviceShare(d)}${d.protect !== 'none' ? `, ${d.protect}` : ''} · ${deviceProjects(d)}${d.lock_run_id ? ` · locked by run ${d.lock_run_id}` : ''}${d.kind === 'gpu' && d.shared_run_ids?.length ? ` · used by ${d.shared_run_ids.length} run(s)` : ''}`,
               ),
             )
           : ['no devices discovered on this node'],

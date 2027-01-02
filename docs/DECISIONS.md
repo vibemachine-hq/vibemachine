@@ -7869,3 +7869,14 @@ commit now runs where the run did: a short unit as the run's user, hooks off, st
 replaces the extra try "as soon as Docker answers" of VM-2494. The unit is `vibem-run-<id>-commit`, because units are
 named after the run: under the session's own name a node that dies during the commit would re-adopt it as the session.
 Docker runs keep their container. State files of nodes before VM-2494 do not say where the run ran and count as Docker.
+
+### 2027-01-02 — A serial number that two devices share counts with the USB port (agent decision, VM-3109)
+
+- Nodes report the port of every USB device. The master goes by port only for a serial number it has seen on two devices
+  at once, so a device with a serial number of its own keeps its record at every port.
+- This stays so after one of them is unplugged: the one that is left could be either, and a label with its exposure must
+  not move on a guess. The price is that such a device is new, and not exposed, at another port.
+- No list of known placeholder serial numbers: it would never be complete, and a single handheld would lose its record
+  at every other port.
+- The mark covers all functions with the serial number (USB device, disk, serial port), since a second device's disk may
+  show up later than the device itself.

@@ -456,7 +456,7 @@ export function attachable(
       )
       .map((d) => ({
         id: d.id,
-        text: `${n.name}: ${d.label || d.name} (${d.kind}${d.match.serial ? `, ${d.match.serial}` : ''}${d.connected ? '' : ', unplugged'})`,
+        text: `${n.name}: ${d.label || d.name} (${d.kind}${d.match.serial ? `, ${d.match.serial}` : ''}${d.match.serial_shared && d.match.path ? ` at port ${d.match.path}` : ''}${d.connected ? '' : ', unplugged'})`,
       })),
   );
 }
