@@ -95,8 +95,8 @@ export function useProjectGitProvider(project: Pick<Project, 'git_provider'>) {
     kind: entry.kind,
     url: entry.url,
     owner: entry.owner,
-    ok: true,
-    error: null,
+    ok: !entry.error,
+    error: entry.error,
     poll_minutes: def.poll_minutes,
     capabilities: entry.capabilities,
     name: entry.name,
@@ -105,19 +105,21 @@ export function useProjectGitProvider(project: Pick<Project, 'git_provider'>) {
 }
 
 /**
- * The git provider of one repo (VM-3117): its own host, else the project's. A host only integrations know (Forgejo,
- * Bitbucket) opens pull requests like the others. undefined = loading, null = the host is gone or off.
+ * The git provider of one repo (VM-3117): its own host, else the project's. undefined = loading, null = the host is gone
+ * or off.
  */
 function useRepoGitProvider(project: Project, r: Pick<Repo, 'host'>) {
   const own = useProjectGitProvider(project);
-  const entry = useGitProviders().data?.find((g) => g.name === r.host);
-  const integrations = useIntegrations().data;
-  const row = integrations?.find((i) => i.name === r.host && i.enabled && !i.migrated_from);
+  const hosts = useGitProviders().data;
   if (!r.host) return own;
-  const poll_minutes = own?.poll_minutes ?? 0;
-  if (entry) return { kind: entry.kind, url: entry.url, poll_minutes, capabilities: entry.capabilities };
-  if (!row) return integrations ? null : undefined;
-  return { kind: row.provider, url: row.url, poll_minutes, capabilities: { pull_requests: true } };
+  const entry = hosts?.find((g) => g.name === r.host);
+  if (!entry || entry.error) return hosts ? null : undefined;
+  return {
+    kind: entry.kind,
+    url: entry.url,
+    poll_minutes: own?.poll_minutes ?? 0,
+    capabilities: entry.capabilities,
+  };
 }
 
 /** Where the project's repos live (task 383): its git provider, URL and owner, reachability. */

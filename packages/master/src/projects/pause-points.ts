@@ -15,7 +15,8 @@
  * them (a test run sent one back to ready) stay ready (`fixups: leave`, the default) or are taken by dev runs
  * (`include`). It fires — the normal pause plus the question with a summary (done, merged, tested, left over) — once
  * no run of the project is active, no merge is in flight and none of the cycle's tasks waits for a merge or a test.
- * Resuming the active, draining project (`vibem project resume`, the header's Cancel) removes the point.
+ * Resuming the project (`vibem project resume`, Cancel drain in the UI) removes the point, also when it was paused by
+ * hand meanwhile (VM-3195).
  */
 import { closeFilling } from '../tasks/cycles.js';
 import type {

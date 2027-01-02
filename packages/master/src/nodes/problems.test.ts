@@ -75,6 +75,10 @@ describe('nodeProblems (task VM-469)', () => {
     expect(codes(node({ status: 'cordoned', cordon_reason: 'drain' }))).toEqual(['cordoned']);
     expect(codes(node({ status: 'cordoned', cordon_reason: null }))).toEqual(['cordoned']);
     expect(codes(node({ status: 'draining' }))).toEqual(['draining']);
+    expect(nodeProblems(node({ status: 'draining' }), { now: NOW })[0]?.fix).toEqual({
+      action: 'uncordon',
+      label: 'Cancel drain',
+    });
   });
 
   it('offline, never connected, Docker down, disk, heat and an update; errors first', () => {

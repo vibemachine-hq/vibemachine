@@ -80,6 +80,7 @@ import { AddAccountDialog } from './AccountAdd.js';
 import { FirstRunChecklist, useFirstRunPending, type ChecklistState } from './FirstRunChecklist.js';
 import { HealthStrip } from '../ui/HealthStrip.js';
 import { nodeState, nodeRunsText, MainProblem } from './nodeModel.js';
+import { DrainNotice } from './pause-points/PausePoints.js';
 import { NodeDockerLine } from './containers/NodeDockerLine.js';
 import { startOfToday } from '../lib/startOfToday.js';
 
@@ -471,6 +472,20 @@ export function DashboardPage() {
         </div>
         {/* Grey rows in place of the cards while the first screen loads (VM-2739). */}
         {together ? null : <Skeleton cards={[3, 3, 2]} title testId="dashboard-loading" />}
+        {/* Projects that take no new tasks until they pause (VM-3195). */}
+        {(scheduler.data?.projects ?? []).map((p) => {
+          const project = projectList.data?.find((x) => x.id === p.project_id);
+          return p.pause?.draining && project?.status === 'active' ? (
+            <DrainNotice
+              key={p.project_id}
+              projectId={p.project_id}
+              projectName={project.name}
+              waiting={p.pause.draining.waiting}
+              compact
+              named
+            />
+          ) : null;
+        })}
         <div className={held}>
           {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
           unknown instead of looking like "all is well" (VM-2086). */}

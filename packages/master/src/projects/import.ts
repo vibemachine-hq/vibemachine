@@ -69,7 +69,7 @@ export interface ProjectImporterOptions {
   /** Pushes archived repo history into provisioned repos (task VM-774). */
   history?: Pick<RepoHistory, 'verify' | 'push'>;
   /** This master's git providers by name (task VM-1519: an external provider's repos connect to the same one). */
-  gitProviders?: { get(name: string): unknown };
+  gitProviders?: { get(name: string): unknown; closedToNewProjects?(name: string): string | undefined };
   /**
    * The master's internal project (task VM-1542): an archive of the internal project fills it instead of creating a
    * project. `current` = it if it exists yet, `ensure` creates it on first use (the global controller's).
@@ -700,6 +700,16 @@ export class ProjectImporter {
         `older archive: ${kept.map((r) => r.input.name).join(', ')} ${kept.length > 1 ? 'were' : 'was'} hosted by ` +
           `${name}, not the built-in git: connected again by URL, not moved here (--remote <repo>=<url> links elsewhere)`,
       );
+    }
+    // Never the new project's host, not even pending (VM-3178): a limited integration's credential is not for it.
+    const closed = this.opts.gitProviders?.closedToNewProjects?.(name);
+    if (closed) {
+      notes.push(
+        `git integration ${name} ${closed} here: its repos are linked by URL only; ` +
+          `${closed === 'is disabled' ? 'enable it' : 'allow the new project on it'} (Settings › Integrations), then ` +
+          `connect the repos (vibem project move-git <project> --to ${name})`,
+      );
+      return undefined;
     }
     if (this.opts.gitProviders?.get(name)) {
       notes.push(`git provider ${name} (${kind}): its repos are connected again with the provider of that name here`);

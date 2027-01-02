@@ -282,14 +282,18 @@ export class GitProviderService implements ProjectGit {
     return name && (this.get(name) || this.integration(name)) ? name : this.defaultName();
   }
 
+  /** Why a git integration that exists here cannot host a new project; undefined when it can, or is not here. */
+  closedToNewProjects(name: string): string | undefined {
+    const i = this.integration(name);
+    if (!i || (i.enabled && !i.limited)) return undefined;
+    return i.enabled ? 'is limited to some projects' : 'is disabled';
+  }
+
   forNewProject(name?: string): { name: string; git: GitProvider } {
     const given = name ?? this.defaultName();
     const chosen = this.repos.get(given) ? given : (this.deps.integrations?.resolve(given) ?? given);
-    const off = this.integration(chosen);
-    if (off && (!off.enabled || off.limited)) {
-      const why = off.enabled ? 'is limited to some projects' : 'is disabled';
-      throw HttpError.badRequest(`the git integration ${chosen} ${why}`, { field: 'git_provider' });
-    }
+    const why = this.closedToNewProjects(chosen);
+    if (why) throw HttpError.badRequest(`the git integration ${chosen} ${why}`, { field: 'git_provider' });
     const git = this.get(chosen);
     if (!git) {
       throw HttpError.badRequest(

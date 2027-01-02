@@ -5,7 +5,8 @@
  * under `pause_point`, the event domain of `pause_point.created|deleted|fired`, so other tabs refresh live.
  *
  * Pause after cycle (task VM-945): a pending `cycle` point means the project drains — {@link DrainingLine} under the
- * header says so with what it still waits for and a Cancel (resume) action; the pending-points list skips it.
+ * header says so with what it still waits for and Cancel drain (resume); the pending-points list skips it. It is always
+ * in sight (VM-3195): never only inside the status details, the phone's Status sheet or a menu.
  *
  * Expert mode (VM-2846): a point with focus takes tasks that may still run (`allow`), and Pause after cycle first asks
  * what happens to fixes the tests ask for (`fixups`); both lines under the header say what may still run.
@@ -50,31 +51,41 @@ export function useDraining(projectId: string): PausePoint | null {
   return usePausePoints(projectId).data?.find(isDraining) ?? null;
 }
 
+/** The button that ends a drain; simple mode has no "drain" (VM-2198). */
+export const cancelDrainLabel = (simple: boolean) => (simple ? 'Cancel pause' : 'Cancel drain');
+
 /**
  * The two pause choices of the header's Pause menu and the phone sheet. Simple mode (VM-2198) words them without the
- * work cycle: "Pause now" / "Pause when the current work is done". `where` = where the draining line shows.
+ * work cycle: "Pause now" / "Pause when the current work is done". While the project drains the second one cancels the
+ * drain (VM-3195).
  */
-export function pauseChoices(simple: boolean, draining: boolean, where: 'header' | 'bar') {
-  if (simple) {
-    return {
-      now: { label: 'Pause now', hint: 'nothing new starts; work in progress goes on' },
-      after: {
-        label: 'Pause when the current work is done',
-        hint: draining
-          ? `already stopping: see the line under the ${where}`
-          : 'finish the work in progress, then pause',
-      },
-    };
+export function pauseChoices(simple: boolean, draining: boolean) {
+  const now = {
+    label: 'Pause now',
+    hint: simple ? 'nothing new starts; work in progress goes on' : 'no automatic run starts; active runs go on',
+  };
+  if (draining) {
+    return { now, after: { label: cancelDrainLabel(simple), hint: 'do not pause; take new tasks again' } };
   }
   return {
-    now: { label: 'Pause now', hint: 'no automatic run starts; active runs go on' },
-    after: {
-      label: 'Pause after cycle',
-      hint: draining
-        ? `already draining: see the line under the ${where}`
-        : 'no new tasks; let running work merge and get tested, then pause',
-    },
+    now,
+    after: simple
+      ? { label: 'Pause when the current work is done', hint: 'finish the work in progress, then pause' }
+      : { label: 'Pause after cycle', hint: 'no new tasks; let running work merge and get tested, then pause' },
   };
+}
+
+/** Cancels the drain: `POST /projects/:id/resume` on a draining project removes the point (VM-945). */
+export function useCancelDrain(projectId: string) {
+  const invalidate = useInvalidate(projectId);
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.ops.resumeProject({ params: { id: projectId } }),
+    onSuccess: () => {
+      invalidate();
+      void client.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
 }
 
 /** Pause after cycle (VM-945): starts the drain (the master pauses at once when nothing is in flight). */
@@ -457,65 +468,92 @@ export function PendingPausePoints({ projectId }: { projectId: string }) {
 
 /**
  * "Draining" under the project header (VM-945): no new tasks; the project pauses when what it lists has ended. Cancel
- * resumes normal operation (`POST /projects/:id/resume` on a draining project removes the point).
+ * drain resumes normal operation.
  */
 export function DrainingLine({ projectId }: { projectId: string }) {
   const point = useDraining(projectId);
-  const invalidate = useInvalidate(projectId);
-  const client = useQueryClient();
-  const cancel = useMutation({
-    mutationFn: () => api.ops.resumeProject({ params: { id: projectId } }),
-    onSuccess: () => {
-      invalidate();
-      void client.invalidateQueries({ queryKey: ['projects'] });
-    },
-  });
   if (!point) return null;
-  const waiting = point.waiting ?? [];
+  return (
+    <DrainNotice
+      projectId={projectId}
+      waiting={point.waiting ?? []}
+      fixups={point.trigger.kind === 'cycle' ? point.trigger.fixups : undefined}
+    />
+  );
+}
+
+/** What a drain means, what it waits for and Cancel drain; `compact` (project list, Dashboard): without the rest. */
+export function DrainNotice({
+  projectId,
+  projectName,
+  waiting,
+  fixups,
+  compact = false,
+  named = false,
+}: {
+  projectId: string;
+  /** Names the project in the button's label where several are listed. */
+  projectName?: string;
+  waiting: readonly string[];
+  fixups?: CycleFixups | undefined;
+  compact?: boolean;
+  /** Starts with the project's name (the Dashboard). */
+  named?: boolean;
+}) {
+  const simple = useKitMode() === 'simple';
+  const cancel = useCancelDrain(projectId);
+  const label = cancelDrainLabel(simple);
+  const shown = compact ? 3 : 8;
   return (
     <div
       data-testid="draining"
       role="status"
-      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-yellow/40 bg-yellow/10 px-2.5 py-1.5 text-[12px] text-tx2"
+      className="flex min-w-0 items-start gap-x-2 rounded-md border border-yellow/40 bg-yellow/10 px-2.5 py-1.5 text-[12px] text-tx2"
     >
-      <Hourglass size={13} className="shrink-0 text-yellow" aria-hidden="true" />
-      <span className="font-semibold text-yellow">Draining:</span>
-      <span className="min-w-0 flex-1 break-words">
-        pause after cycle: no new tasks; the project pauses when the work in flight is merged and tested.
-      </span>
+      <Hourglass size={13} className="mt-1 shrink-0 text-yellow" aria-hidden="true" />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5 [overflow-wrap:anywhere]">
+        <span>
+          {named ? <span className="font-semibold text-tx">{projectName} · </span> : null}
+          <span className="font-semibold text-yellow">
+            {simple ? 'Pausing when the current work is done' : 'Draining: pauses after this cycle'}
+          </span>
+          {compact ? null : ' — no new tasks until then.'}
+        </span>
+        {waiting.length > 0 ? (
+          <span className="text-tx3">
+            <span className="font-semibold text-tx2">Waits for: </span>
+            {waiting.slice(0, shown).join(' · ')}
+            {waiting.length > shown ? ` · ${waiting.length - shown} more` : ''}
+          </span>
+        ) : (
+          <span className="text-tx3">Nothing left in flight: pausing.</span>
+        )}
+        {fixups && !compact ? (
+          <ExpertOnly>
+            <span className="text-tx3">
+              <span className="font-semibold text-tx2">May still start: </span>
+              {fixups === 'include'
+                ? 'merges, tests and fixes of this cycle’s tasks'
+                : 'merges and tests; fixes wait until after the pause'}
+            </span>
+          </ExpertOnly>
+        ) : null}
+        {cancel.error ? (
+          <span role="alert" className="text-red">
+            {errorMessage(cancel.error)}
+          </span>
+        ) : null}
+      </div>
       <button
         type="button"
-        className="ml-auto inline-flex h-7 shrink-0 items-center rounded-md border border-bd bg-bg px-2.5 text-[12px] text-tx hover:bg-s2 disabled:opacity-50 max-md:h-9"
+        className="inline-flex h-7 shrink-0 items-center rounded-md border border-bd bg-bg px-2.5 text-[12px] font-semibold text-tx hover:bg-s2 disabled:opacity-50 max-md:h-11"
+        aria-label={projectName ? `${label} of ${projectName}` : undefined}
         disabled={cancel.isPending}
         onClick={() => cancel.mutate()}
-        title="Cancel the pause after cycle and work on normally"
+        title="Cancel the pause and take new tasks again"
       >
-        Cancel
+        {label}
       </button>
-      {waiting.length > 0 ? (
-        <span className="w-full min-w-0 break-words text-tx3">
-          <span className="font-semibold text-tx2">Still running: </span>
-          {waiting.slice(0, 8).join(' · ')}
-          {waiting.length > 8 ? ` · ${waiting.length - 8} more` : ''}
-        </span>
-      ) : (
-        <span className="w-full text-tx3">Nothing left in flight: pausing.</span>
-      )}
-      {point.trigger.kind === 'cycle' ? (
-        <ExpertOnly>
-          <span className="w-full min-w-0 break-words text-tx3">
-            <span className="font-semibold text-tx2">May still start: </span>
-            {point.trigger.fixups === 'include'
-              ? 'merges, tests and fixes of this cycle’s tasks'
-              : 'merges and tests; fixes wait until after the pause'}
-          </span>
-        </ExpertOnly>
-      ) : null}
-      {cancel.error ? (
-        <span role="alert" className="w-full text-red">
-          {errorMessage(cancel.error)}
-        </span>
-      ) : null}
     </div>
   );
 }

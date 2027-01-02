@@ -224,6 +224,21 @@ describe('pause after cycle (VM-945)', () => {
     );
   });
 
+  it('pause, then resume during a drain leaves no hidden drain (VM-3195)', async () => {
+    const a = await create('A');
+    await act(a, 'start', startRun('dev').token);
+    const added = await call<PausePoint>('POST', '/projects/drain/pause-points', { after_cycle: true });
+    expect((await call('POST', '/projects/drain/pause', {})).status).toBe(200);
+    expect(mdb.repos.pausePoints.get(added.body.id)).toBeDefined();
+    expect((await call<Project>('POST', '/projects/drain/resume', {})).body.status).toBe('active');
+    expect(mdb.repos.pausePoints.get(added.body.id)).toBeUndefined();
+    expect((await call<NextModeView>('GET', '/projects/drain/next-mode')).body.pause).toBeUndefined();
+    const sched = (await call<SchedulerStatus>('GET', '/scheduler')).body;
+    expect(sched.projects.find((p) => p.slug === 'drain')?.reason).not.toContain('draining');
+    const b = await create('B');
+    expect((await next(startRun('dev').token)).task?.id).toBe(b.id);
+  });
+
   it('a merge task filed while draining (a conflict of the cycle) holds the drain until it is done', async () => {
     const a = await create('A');
     const dev = startRun('dev');

@@ -942,7 +942,7 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
       await expect(page.getByRole('status').filter({ hasText: 'Cordoned' })).toHaveCount(0);
       expect((await api<{ status: string }>(page, `/nodes/${node.id}`)).status).not.toBe('cordoned');
       // Drain (VM-5): a confirmation naming the node; with active runs it is draining (no new runs, they finish, then it
-      // stays cordoned) — Drain is disabled meanwhile and Uncordon ends the drain. The real drain is sent; the page sees
+      // stays cordoned) — Drain is disabled meanwhile and Cancel drain ends it. The real drain is sent; the page sees
       // the node with an active run (stubDraining above), so the test does not depend on the seeded runs still running.
       await page.getByRole('button', { name: 'Drain…', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: `Drain ${node.name}?` });
@@ -959,7 +959,11 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
       const drained = await api<{ status: string; cordon_reason: string | null }>(page, `/nodes/${node.id}`);
       expect(drained.status === 'draining' || drained.cordon_reason === 'drain').toBe(true);
       stubDraining = false;
-      await page.getByRole('button', { name: 'Uncordon' }).first().click();
+      // "Uncordon" once the page has read the real node (held or drained) again.
+      await page
+        .getByRole('button', { name: /^(Cancel drain|Uncordon)$/ })
+        .first()
+        .click();
       await expect(page.getByRole('button', { name: 'Drain…', exact: true })).toBeEnabled();
       await expect(page.getByRole('status').filter({ hasText: 'Draining' })).toHaveCount(0);
       expect((await api<{ cordon_reason: string | null }>(page, `/nodes/${node.id}`)).cordon_reason).toBeNull();

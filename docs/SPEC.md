@@ -1430,7 +1430,8 @@ next hello. Cordons from before the reason existed count as `protocol_mismatch` 
 global controller) stops new runs and lets the active (queued/starting/running) ones finish: `draining` while any is
 left, then `cordoned` with `cordon_reason: drain` (at once on an empty node; else on the next drain call or the 10 s
 sweep), so the node stays empty until uncordoned: a run kept there on a usage limit waits for the uncordon, a sleeping
-chat or controller wakes on another node (VM-2331). Uncordon ends a drain in progress. An offline node holds the drain
+chat or controller wakes on another node (VM-2331). Uncordon ends a drain in progress
+(the UI's button reads **Cancel drain** then, VM-3195). An offline node holds the drain
 like an owner's cordon (VM-557), and a draining node that goes offline keeps it: either comes back `cordoned` (drain).
 `?finish=1` (`--finish`, the dialog's "Finish tasks and drain", VM-1713) also asks each running task run on it to
 "Finish and stop" (§17.19): finish its current task, take no new one, end; `vibem node update <node> --drain` (body
@@ -2669,8 +2670,10 @@ test runs verify the cycle's tasks as usual. Fix-ups a test run sends back stay 
 are the cycle's work (`include`: dev runs take only them). When no run of the project is active (chats and controllers
 aside), no merge of an ended run is in flight and none of the cycle's tasks waits for its merge or test (or, with
 `include`, a dev run; a review task waiting for the owner or for dev work the drain does not move is left over, VM-2037, VM-2243), the point fires: the normal pause plus the question "Paused after the cycle — check and resume"
-with the cycle's tasks done, merged, tested and left over. The header shows a `draining` pill and a line with what
-still runs and Cancel; resuming a draining project (`vibem project resume`, Cancel) removes the point. `pause.draining
+with the cycle's tasks done, merged, tested and left over. The header shows a `draining` pill and, always in
+sight, "Draining: pauses after this cycle" with what it waits for and **Cancel drain** (simple mode: Cancel pause); the
+project's row in the project list, the Dashboard and the Pause menu offer it too (VM-3195). Resuming a project (`vibem project resume`,
+Cancel drain) removes the point, also when the draining project was paused by hand meanwhile: a resumed project takes tasks. `pause.draining
 {id, since, fixups, waiting[]}` in `next-mode` / `GET /scheduler`, whose reason appends "draining (pause after cycle)".
 
 #### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
@@ -6300,7 +6303,9 @@ Built-in repos only (task VM-1519, owner decision 2026-12-10): only repos of the
 and provisioned anew; repos of an external provider (GitHub, GitLab, Gitea, …) are connected again by URL and the
 project takes the provider of the same name on the target (missing: linked by URL only, named in
 `missing_refs.git_providers`; the project keeps that name as its provider, so it needs it and is held — see below —
-until the integration exists; `move-git` onto that name then gives the repos it hosts its access, VM-1544). The archive records the provider's kind (`source.git_provider_kind`); in an older
+until the integration exists; `move-git` onto that name then gives the repos it hosts its access, VM-1544; an
+integration of that name that is disabled or limited to some projects does not become the project's host: the repos are
+linked by URL only and a note says how to connect them, VM-3178). The archive records the provider's kind (`source.git_provider_kind`); in an older
 archive without it only the provider named `builtin` was the built-in git — repos of any other provider are connected
 again by URL and their bundles are not pushed, with a note naming them (VM-1545). The web UI's Import dialog offers
 the provider and an address per repo for a new project (expert mode, VM-2832); after a change the archive is checked
@@ -9047,7 +9052,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `missing scope <x> (<capability>, <kind>)`, and one `health` inbox item `integration-scope:<id>` names the scopes, the
   capabilities and where to grant them; a Test that finds them resolves it. Missing scopes no role needs stay on the
   card only, and a needed capability that fails without a named scope (web push with no device yet, a registry
-  without a login, a tracker without a project key) is no gap: the card shows its reason as text. The Git providers card reads a provider's scope refusal (Gitea `required scope(s): […]`)
+  without a login, a tracker without a project key) is no gap: the card shows its reason as text. The Git tab's list of hosts reads a scope refusal (Gitea `required scope(s): […]`)
   as a yellow "missing scope <x>", not "unreachable".
 - **Notification sends are checks too (task VM-2188)**. Every notification sent through a notify integration (a routed
   event, a digest, a channel's Send test) reports its result: a failed send counts as a failed check (`degraded`, then
@@ -9333,9 +9338,11 @@ test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM
 VM-1038: the tabs host the pages of the legacy records, which stay the source of truth until M14–M17 — Git: git
 providers, remote test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage;
 Notifications: web push devices, Telegram and ntfy; AI: the Accounts page; MCP: the MCP catalog. Their cards list only
-integrations not mirrored from those records (under a heading named after the tab: "Registries", "Channels"), except git provider rows whose provider has
-further secrets the provider form cannot hold (GitHub: the App's private key, VM-1210): they keep a card too, for the
-App fields and MCP for agents. Settings lost Git, Registry and MCP (old URLs
+integrations not mirrored from those records (under a heading named after the tab: "Registries", "Channels"), except on
+the Git tab (VM-3178): every git host is exactly one row of "Git providers", with or without a legacy record (Forgejo,
+Bitbucket). Edit opens the integration dialog for each of them (App fields and further secrets included, VM-1210); MCP
+for agents and Enable/Disable are in the row's ⋮ menu. A card is left there only for a git integration that hosts no
+repos. Settings lost Git, Registry and MCP (old URLs
 redirect, query kept); Settings › Notifications keeps routing, approvals and the link target and links to the tab;
 `/accounts` redirects to `/integrations/ai`; the sidebar's Accounts entry became Integrations. VM-1039: Project
 settings › Integrations lists every role with its effective integrations (linked to their tab), the source (this
@@ -9377,7 +9384,7 @@ own values gets a `registry-<slug>` Gitea registry row (`settings.git_provider`)
 names when it means the same registry (a GitLab row). What a git provider record has no column
 for stays on the mirrored row and the mirror keeps it: settings beyond the owner (VM-1176), App auth and extra secrets
 (VM-1159/VM-1210) and the **allowed projects** (VM-1358: before, a git integration limited to projects was saved and
-re-mirrored as every project; the Git providers dialog edits them on the mirrored row, and a provider limited to
+re-mirrored as every project; the host's dialog edits them on the mirrored row, and a host limited to
 projects says so on its row). Aliases follow `docs/COMPATIBILITY.md`
 (VM-862): `Deprecation: @<time>` (RFC 9745) + `Sunset` instead of `Deprecation: true`, plus the `Link` header. Not
 deprecated in this release (no successor does their job yet): `GET|PATCH /accounts…` and `vibem account ls|show|set`

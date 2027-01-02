@@ -7805,6 +7805,9 @@ Run page keeps the answer rows: it shows no cards.
   the repo would stay a generic remote without pull requests and protection. The dry run names it. SSH keys stay.
 - An integration limited to some projects cannot be the default: a new project is none of them.
 - The move's dry run is open to controllers by the route's `dryRunScopes`; the move stays the owner's.
+- An import whose archived host is here but disabled or limited links the repos by URL only. The host is not even kept as
+  a pending one: a limited integration's credential would then serve a project it does not allow.
+- The Git tab lists each host as one row with the integration dialog; the provider-only dialog is gone.
 
 ### 2027-01-02 — Repository settings: the host is the truth, each setting has its own outcome (VM-3118, VM-3188)
 

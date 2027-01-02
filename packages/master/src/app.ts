@@ -748,6 +748,8 @@ declare module 'fastify' {
     sessionWakeups: SessionWakeups | undefined;
     /** Scheduler (SPEC §7, task 48); undefined unless enabled (`scheduler` dep) with a database and nodes. */
     scheduler: Scheduler | undefined;
+    /** The git provider of a project and of a repo, as every service of the master resolves it (VM-3178). */
+    projectGit: ProjectGit;
     /** Runs (start, stop, interactive sessions; task 360); undefined without a database. */
     runs: RunService | undefined;
     /** Post-run merges of ended runs (task 52); tests wait for `settled()` (VM-1141). Undefined without nodes. */
@@ -1487,6 +1489,7 @@ export async function buildApp({
   }
   app.decorate('extensions', registry);
   app.decorate('git', gitProvider);
+  app.decorate('projectGit', projectGit);
   // Built-in git hosting (task 322): smart HTTP at /git/<name>.git for owner tokens and the provider's scoped tokens —
   // whenever the master hosts repos, also when another provider is the default.
   const builtinGit = git ?? registry.get('git', 'builtin');
@@ -5096,7 +5099,7 @@ export async function buildApp({
             now,
           });
           registerPausePointRoutes(api, { repos: db.repos }, pausePoints);
-          // Resuming an active, draining project cancels the drain (VM-945).
+          // Resuming a project cancels its drain: an active, draining one (VM-945) or one paused meanwhile (VM-3195).
           projectService.onResume = (p, actor) => pausePoints.cancelDrain(p, actor);
           // A merge may end without a task event: draining projects are checked every 30 s too.
           const drainTimer = setInterval(() => {

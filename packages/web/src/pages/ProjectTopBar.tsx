@@ -363,6 +363,8 @@ export interface MenuPause {
   draining: boolean;
   onPause: () => void;
   onAfterCycle: () => void;
+  /** Offered instead of Pause after cycle while the project drains (VM-3195). */
+  onCancelDrain: () => void;
   onResume: () => void;
 }
 
@@ -390,7 +392,7 @@ export function ProjectMenuBody({
 }) {
   const [view, setView] = useState<'main' | 'run' | 'pause'>('main');
   const [copied, copy] = useCopied();
-  const pauseWords = pauseChoices(useKitMode() === 'simple', pause?.draining ?? false, 'bar');
+  const pauseWords = pauseChoices(useKitMode() === 'simple', pause?.draining ?? false);
   const pins = usePins();
   const base = `/projects/${encodeURIComponent(project.slug)}`;
   const pinnable = project.status === 'active' || project.status === 'paused' || project.status === 'done';
@@ -441,7 +443,11 @@ export function ProjectMenuBody({
         {backRow('Pause')}
         <div role="menu" aria-label="Pause">
           {choice(pauseWords.now.label, pauseWords.now.hint, act(pause.onPause))}
-          {choice(pauseWords.after.label, pauseWords.after.hint, act(pause.onAfterCycle), pause.draining)}
+          {choice(
+            pauseWords.after.label,
+            pauseWords.after.hint,
+            act(pause.draining ? pause.onCancelDrain : pause.onAfterCycle),
+          )}
         </div>
       </>
     );

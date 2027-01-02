@@ -14,7 +14,7 @@ import { api, ApiError, errorField, errorMessage } from '../lib/api.js';
 import { ago, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, LoadError, ModePill, StatusPill } from '../ui/kit.js';
 import { Skeleton } from '../ui/Skeleton.js';
-import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
+import { PROVIDER_KIND, usableHosts, useGitProviders } from '../ui/git.js';
 import {
   LATEST_RUNS_KEY,
   PROJECTS_KEY,
@@ -28,6 +28,7 @@ import { usePins } from '../ui/pins.js';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { Sheet, SHEET_ROW } from '../ui/Sheet.js';
 import { useKitMode } from '../ui/simple.js';
+import { useSchedulerStatus } from '../ui/scheduler.js';
 import { useMenuPlacement } from '../ui/useMenuPlacement.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { TrashList } from './settings/DeleteProject.js';
@@ -43,6 +44,7 @@ import { useBackCloses } from '../ui/backClose.js';
 import { INPUT } from '../ui/fields.js';
 import { Button } from './controls.js';
 import { DialogFrame } from '../ui/frames.js';
+import { DrainNotice } from './pause-points/PausePoints.js';
 import { milestonesQuery } from './milestones/milestonesQuery.js';
 import { startOfToday } from '../lib/startOfToday.js';
 
@@ -439,6 +441,9 @@ function ProjectRow({
   });
   const ms = useQuery(milestonesQuery(project.id));
   const m = currentMilestone(ms.data ?? []);
+  // Pause after cycle (VM-3195): the row says so, with what it waits for and Cancel drain.
+  const entry = useSchedulerStatus().data?.projects.find((p) => p.project_id === project.id);
+  const drain = project.status === 'active' ? entry?.pause?.draining : undefined;
   const href = `/projects/${encodeURIComponent(project.slug)}`;
   return (
     <li
@@ -517,6 +522,11 @@ function ProjectRow({
       <div className="justify-self-end max-lg:col-start-2 max-lg:row-start-1 max-lg:self-start">
         <RowMenu project={project} pinned={pinned} onTogglePin={onTogglePin} />
       </div>
+      {drain ? (
+        <div className="col-span-full min-w-0" data-row-stop="">
+          <DrainNotice projectId={project.id} projectName={project.name} waiting={drain.waiting} compact />
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -780,7 +790,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   });
   // Git provider (decision 59, task 413): offered when there is a choice; the default is preselected.
   const providers = useGitProviders();
-  const choices = (providers.data ?? []).filter((g) => g.kind !== 'none' || g.is_default);
+  const choices = usableHosts(providers.data ?? []).filter((g) => g.kind !== 'none' || g.is_default);
   // Taken slugs and names (VM-2070): the internal project too, its slug is taken as well.
   const allProjects = useAllProjects();
   // A project in the trash keeps its slug and key prefix until it is purged (VM-2553).

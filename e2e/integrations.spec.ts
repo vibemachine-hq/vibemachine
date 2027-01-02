@@ -294,6 +294,24 @@ test('integrations: git provider dialog', async ({ page }, info) => {
         .filter({ hasText: `gl-${p}` });
       await expect(glRow).toContainText('GitLab');
 
+      // A Forgejo has no provider record: the same list holds it, once, and no card (VM-3178).
+      await page.getByRole('button', { name: 'Add git provider' }).click();
+      await dialog.getByLabel('Provider').selectOption('forgejo');
+      await dialog.getByLabel(/^Name/).fill(`fj-${p}`);
+      await dialog.getByLabel('URL', { exact: true }).fill(`https://forgejo-${p}.example.test`);
+      await dialog.getByLabel('Token value').fill(`fj-e2e-${p}-0123456789`);
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Done' }).click();
+      const fjRow = page
+        .getByRole('list', { name: 'Git providers' })
+        .getByRole('listitem')
+        .filter({ hasText: `fj-${p}` });
+      await expect(fjRow).toContainText('Forgejo');
+      await expect(page.getByRole('list', { name: 'Git integrations' }).getByText(`fj-${p}`)).toHaveCount(0);
+      await fjRow.getByRole('button', { name: `Remove fj-${p}` }).click();
+      await dialog.getByRole('button', { name: 'Remove' }).click();
+      await expect(fjRow).toHaveCount(0);
+
       const list = (await (await page.request.get(`${base()}/api/v1/git/providers`)).json()) as {
         items: { name: string; kind: string; token_secret: string | null; owner: string | null }[];
       };
@@ -434,6 +452,7 @@ test('integrations: git provider dialog', async ({ page }, info) => {
       await expect(dialog.getByRole('button', { name: 'Remove Shop', exact: true })).toBeVisible();
       await dialog.getByRole('radio', { name: 'All projects' }).click();
       await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toHaveCount(0);
       await page.reload();
       await expect(row).toBeVisible();

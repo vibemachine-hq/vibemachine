@@ -1,6 +1,6 @@
 /**
  * Task VM-945: Pause after cycle in the Pause dropdown of the project header. The menu offers Pause now and Pause after
- * cycle; after cycle the header shows "draining" with what still runs and Cancel, which returns to normal operation.
+ * cycle; after cycle the header shows "draining" with what it waits for and Cancel drain, which returns to normal operation.
  * With nothing in flight the project pauses at once (Resume). At 1280 px and 390 px (projects desktop/phone).
  */
 import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
@@ -41,7 +41,7 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
   test.setTimeout(180_000);
   await step(
     page,
-    'pause after cycle: Pause dropdown, draining line with what still runs and Cancel (VM-945)',
+    'pause after cycle: Pause dropdown, draining line with what it waits for and Cancel drain (VM-945, VM-3195)',
     async () => {
       const problems: string[] = [];
       page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
@@ -71,8 +71,7 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
       await ask.getByRole('radio', { name: /Fix it before the pause/ }).check();
       await ask.getByRole('button', { name: 'Pause after cycle' }).click();
       await expect(ask).toHaveCount(0);
-      // The header keeps one status line (VM-2756): the draining line with Cancel opens on a click.
-      await openProjectStatus(page);
+      // In sight without opening the status details (VM-3195).
       const line = page.getByTestId('draining');
       await expect(line).toContainText('Draining');
       await expect(line).toContainText(`${task.key} in review, waits for a test run`);
@@ -80,13 +79,14 @@ test('project: pause and resume', { tag: '@smoke' }, async ({ page }, info) => {
       await expect(head).toContainText('draining');
       await shot(page, info, 'vm945-draining');
 
-      // Pause after cycle is not offered twice.
+      // Pause after cycle is not offered twice: the menu cancels the drain instead.
       await head.getByRole('button', { name: 'Pause' }).click();
-      await expect(page.getByRole('menuitem', { name: /Pause after cycle/ })).toBeDisabled();
+      await expect(page.getByRole('menuitem', { name: /Pause after cycle/ })).toHaveCount(0);
+      await expect(page.getByRole('menuitem', { name: /Cancel drain/ })).toBeVisible();
       await page.keyboard.press('Escape');
 
       // Cancel: normal operation again.
-      await line.getByRole('button', { name: 'Cancel' }).click();
+      await line.getByRole('button', { name: 'Cancel drain' }).click();
       await expect(line).toHaveCount(0);
       await expect(head).not.toContainText('draining');
       await expect(head.getByTestId('project-headline')).not.toHaveAttribute('data-kind', 'draining');

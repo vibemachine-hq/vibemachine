@@ -179,7 +179,11 @@ export const projectArchiveCommands: readonly Command[] = [
         value: '<PREFIX>',
         description: 'task key prefix (default: the archived one when free)',
       },
-      'git-provider': { type: 'string', value: '<name>', description: 'git provider hosting its repos' },
+      'git-provider': {
+        type: 'string',
+        value: '<name>',
+        description: 'git host of its repos (vibem integration ls --kind git)',
+      },
       remote: {
         type: 'string',
         value: '<repo>=<url>',

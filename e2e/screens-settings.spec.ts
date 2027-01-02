@@ -2648,6 +2648,8 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await expect(edit.getByText(/projects using it follow/)).toBeVisible();
       await check(page, w, info, 'git-provider-rename');
       await edit.getByRole('button', { name: 'Save' }).click();
+      // The host does not exist: the dialog says that the test failed.
+      await edit.getByRole('button', { name: 'Done' }).click();
       await expect(edit).toHaveCount(0);
       await expect(page.getByRole('button', { name: `Edit gitea-home-${tag}` })).toBeVisible();
       await expect(page.getByRole('button', { name: `Edit home-gitea-${tag}` })).toHaveCount(0);

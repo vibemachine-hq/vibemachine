@@ -844,8 +844,8 @@ function Warnings({ node: n }: { node: Node }) {
 }
 
 /**
- * The fix of the node's problems on the Nodes list (VM-5): Uncordon for a cordoned or draining node, the disk clean-up
- * for a nearly full disk. Cordon and Drain stay on the node page (DESIGN.md: the list has no per-row actions besides this fix).
+ * The fix of the node's problems on the Nodes list (VM-5): Uncordon for a cordoned node, Cancel drain for a draining one
+ * (VM-3195), the disk clean-up for a nearly full disk. Cordon and Drain stay on the node page (DESIGN.md: the list has no per-row actions besides this fix).
  */
 function MainProblemFix({ node: n }: { node: Node }) {
   return (
@@ -1196,7 +1196,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
           {/* Cordon acts at once, Uncordon undoes it (owner, 2026-12-23); Drain asks first. */}
           {!NODE_ACTIONS_OFFERED ? null : n.status === 'cordoned' || n.status === 'draining' || held ? (
             <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
-              Uncordon
+              {n.status === 'draining' ? 'Cancel drain' : 'Uncordon'}
             </Button>
           ) : (
             <Button disabled={action.isPending} onClick={() => action.mutate('cordon')}>

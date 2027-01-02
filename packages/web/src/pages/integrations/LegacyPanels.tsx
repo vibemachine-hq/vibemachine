@@ -12,7 +12,7 @@ import { Note, QueryLoadError } from '../../ui/kit.js';
 import { AccountsPage } from '../AccountsPage.js';
 import { IssueIntakeCard } from './IssueIntake.js';
 import { McpSettings } from '../mcp/McpSettings.js';
-import { GitSettings } from '../settings/GitSettings.js';
+import { GitSettings, type HostActions } from '../settings/GitSettings.js';
 import { useGlobalSettingsEditing } from '../settings/GlobalSettings.js';
 import { WebPushCard } from '../settings/NotificationsSettings.js';
 import { RegistrySettings } from '../settings/RegistrySettings.js';
@@ -35,14 +35,14 @@ function ConfigPanel({ children }: { children: (rows: readonly ConfigRow[], edit
 }
 
 /** The panel of a tab, or null when the tab has none (Deploy, Secrets). */
-export function LegacyPanel({ tab, onAdd }: { tab: string; onAdd?: () => void }) {
+export function LegacyPanel({ tab, onAdd, hosts }: { tab: string; onAdd?: () => void; hosts?: HostActions }) {
   switch (tab) {
     case 'git':
-      return (
+      return !hosts ? null : (
         <ConfigPanel>
           {(rows, editing) => (
             <>
-              <GitSettings />
+              <GitSettings {...hosts} />
               <GitConfigFolds rows={rows} editing={editing} />
             </>
           )}
