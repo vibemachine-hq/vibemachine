@@ -1,7 +1,7 @@
 /**
  * Devices of nodes on the master (task 518, SPEC §4.8): every heartbeat carries what the node discovered; the master
  * keeps one `Device` per node and identity (`match`: vendor:product:serial, else vendor:product + USB port, never the
- * `/dev` name), marks it connected/disconnected as it comes and goes (events `device.connected` /
+ * `/dev` name; a serial number two devices share counts with the port, VM-3109), marks it connected/disconnected as it comes and goes (events `device.connected` /
  * `device.disconnected`) and keeps the owner's settings (label, expose, exclusive, protect) across replugs.
  * New devices start unexposed: nothing reaches a run until the owner says so.
  */
@@ -23,7 +23,7 @@ export type RunDevice = NonNullable<NodeRunStartMessage['run']['devices']>[numbe
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import { deviceKey } from './device-key.js';
+import { deviceKey, serialKey } from './device-key.js';
 import type { TestDeviceService } from './test-devices.js';
 
 export { deviceKey };
@@ -97,11 +97,45 @@ export class DeviceService {
     });
   }
 
+  /**
+   * Marks serial numbers that several devices of the node have (VM-3109: USB gadgets often carry a placeholder). Such a
+   * device is told apart by its USB port from the first time two of them were plugged in together, and for good: which
+   * one a single one is cannot be known later. Its record stays with the device at the port where it was last seen; a
+   * device at any other port is a new one, so label and exposure never move to another device on a guess.
+   */
+  private markShared(nodeId: string, discovered: readonly DiscoveredDevice[]): DiscoveredDevice[] {
+    const known = this.opts.repos.devices.list(nodeId);
+    const shared = new Set(known.filter((d) => d.match.serial_shared).map((d) => serialKey(d.match)));
+    const ports = new Map<string, string>();
+    for (const { match } of discovered) {
+      const key = serialKey(match);
+      if (!key || !match.path) continue;
+      // One device may have several functions (a disk and its USB device), all at one port.
+      if ((ports.get(key) ?? match.path) !== match.path) shared.add(key);
+      ports.set(key, match.path);
+    }
+    shared.delete(null);
+    if (!shared.size) return [...discovered];
+    for (const d of known) {
+      const key = serialKey(d.match);
+      if (!shared.has(key) || d.match.serial_shared) continue;
+      // Recorded before nodes told the port: the one that is still there under the same device node.
+      const same = (f: DiscoveredDevice) =>
+        f.kind === d.kind && serialKey(f.match) === key && f.dev_path === d.dev_path;
+      const path = d.match.path ?? (d.connected && d.dev_path ? discovered.find(same)?.match.path : undefined);
+      this.opts.repos.devices.update(d.id, { match: { ...d.match, ...(path ? { path } : {}), serial_shared: true } });
+    }
+    return discovered.map((f) =>
+      shared.has(serialKey(f.match)) ? { ...f, match: { ...f.match, serial_shared: true } } : f,
+    );
+  }
+
   /** Applies what a node discovered (a heartbeat): new devices, replugs, unplugs; `network`: seen around it. */
-  sync(nodeId: string, discovered: readonly DiscoveredDevice[], network: readonly NetworkFinding[] = []): void {
+  sync(nodeId: string, reported: readonly DiscoveredDevice[], network: readonly NetworkFinding[] = []): void {
     const node = this.opts.repos.nodes.get(nodeId);
     if (!node) return;
     const at = new Date(this.now()).toISOString();
+    const discovered = this.markShared(nodeId, reported);
     const known = new Map(this.opts.repos.devices.list(nodeId).map((d) => [deviceKey(d.kind, d.match), d]));
     const seen = new Set<string>();
     for (const found of discovered) {
@@ -120,12 +154,18 @@ export class DeviceService {
           connected: true,
           gpu: found.gpu ?? null,
         });
-        this.publish('device.connected', d, node.name, `${d.kind} device "${d.name}" appeared on ${node.name}`);
+        const twin = d.match.serial_shared
+          ? ` at USB port ${d.match.path ?? '?'} (its serial number is not unique)`
+          : '';
+        this.publish('device.connected', d, node.name, `${d.kind} device "${d.name}" appeared on ${node.name}${twin}`);
         continue;
       }
       const gpu = found.gpu ?? null;
+      // A device with a serial number of its own moves between ports.
+      const moved = !!found.match.path && old.match.path !== found.match.path;
       const changed =
         !old.connected ||
+        moved ||
         old.dev_path !== found.dev_path ||
         old.name !== found.name ||
         JSON.stringify(old.gpu ?? null) !== JSON.stringify(gpu);
@@ -139,6 +179,7 @@ export class DeviceService {
           name: found.name,
           gpu,
           last_seen_at: at,
+          ...(moved ? { match: { ...old.match, path: found.match.path } } : {}),
         }) ?? old;
       if (!old.connected) {
         this.publish(

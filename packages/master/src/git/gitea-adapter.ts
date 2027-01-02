@@ -22,7 +22,7 @@ import type {
 import { httpRegistryCatalog, type RegistryCatalog } from '../registry/catalog.js';
 import { giteaRegistryFacet } from '../registry/facet.js';
 import { probeService, type ServiceProbe } from '../outages/probe.js';
-import { CLONE_HOST_TIMEOUT_MS, cloneHostProblem } from './clone-host.js';
+import { CLONE_HOST_TIMEOUT_MS, cloneHostProblem, clonesFromUrl } from './clone-host.js';
 import { fetchFailure, type FetchLike } from './fetch.js';
 import { GiteaProvider, type GiteaProviderOptions } from './gitea.js';
 import type { GitProvider } from './provider.js';
@@ -51,7 +51,7 @@ export interface GiteaAdapterOptions {
 }
 
 /** The provider options a facet call or the platform passes (token read on every call, like before). */
-export type GiteaConnection = Pick<GiteaProviderOptions, 'url' | 'owner' | 'token'>;
+export type GiteaConnection = Pick<GiteaProviderOptions, 'url' | 'owner' | 'token' | 'cloneFromUrl'>;
 
 export class GiteaIntegrationAdapter implements IntegrationAdapter {
   readonly name: string = 'gitea';
@@ -69,6 +69,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
         ...(ownerOf(cfg) ? { owner: ownerOf(cfg)! } : {}),
         // Read on every call: a config whose secret is a getter (the platform's vault-backed one) sees rotations.
         token: () => cfg.auth.secret ?? undefined,
+        cloneFromUrl: () => clonesFromUrl(cfg),
       }),
     // Its package registry (VM-834): images under the owner at `<url>/v2/`, the token (or `extra.registry`) as login.
     registry: (cfg: IntegrationConfig): RegistryFacet => giteaRegistryFacet(cfg, this.registryCatalog),
@@ -338,7 +339,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
    * on a server without any from the issuer of its public OpenID configuration, which is `ROOT_URL` too.
    */
   private async cloneProblem(cfg: IntegrationConfig): Promise<string | null> {
-    if (!this.has(cfg, 'git')) return null;
+    if (!this.has(cfg, 'git') || clonesFromUrl(cfg)) return null;
     const repos = await this.call(cfg, 'GET', '/user/repos?limit=1');
     let advertised: unknown;
     if (!('error' in repos) && repos.status === 200 && Array.isArray(repos.body)) {

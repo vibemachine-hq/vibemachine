@@ -7773,6 +7773,13 @@ Run page keeps the answer rows: it shows no cards.
 - The clone URL is not replaced by the integration's address. What the provider says it hosts decides where its
   credential goes (VM-1364). An explicit owner setting for it changes stored remotes too and is a task of its own.
 
+### 2027-01-02 — The owner may build clone URLs on the integration's URL (VM-3182)
+- The provider itself answers with the rewritten URL, so everything that compares clone URLs agrees and VM-1364 holds: one
+  address is the host's, and only it gets the credential.
+- Stored remotes move in the transaction of the switch. A server that cannot be asked refuses the switch; a half-moved
+  state would take repos their provider access at the next master start (VM-1369).
+- No permission opens it to controllers, as it decides where the credential goes.
+
 ### 2027-01-02 — A failed branch cleanup is a warning, and a run branch never stays the host's default (VM-3177)
 
 - The host's default branch changes only when it is the merged branch about to be deleted. A merge that creates a
@@ -7880,3 +7887,14 @@ commit now runs where the run did: a short unit as the run's user, hooks off, st
 replaces the extra try "as soon as Docker answers" of VM-2494. The unit is `vibem-run-<id>-commit`, because units are
 named after the run: under the session's own name a node that dies during the commit would re-adopt it as the session.
 Docker runs keep their container. State files of nodes before VM-2494 do not say where the run ran and count as Docker.
+
+### 2027-01-02 — A serial number that two devices share counts with the USB port (agent decision, VM-3109)
+
+- Nodes report the port of every USB device. The master goes by port only for a serial number it has seen on two devices
+  at once, so a device with a serial number of its own keeps its record at every port.
+- This stays so after one of them is unplugged: the one that is left could be either, and a label with its exposure must
+  not move on a guess. The price is that such a device is new, and not exposed, at another port.
+- No list of known placeholder serial numbers: it would never be complete, and a single handheld would lose its record
+  at every other port.
+- The mark covers all functions with the serial number (USB device, disk, serial port), since a second device's disk may
+  show up later than the device itself.

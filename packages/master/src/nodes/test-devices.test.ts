@@ -456,6 +456,19 @@ describe('devices nodes found (VM-3128)', () => {
     expect(proposed()).toEqual([]);
   });
 
+  it('two devices with one placeholder serial number: the second is proposed when the first is added (VM-3109)', () => {
+    const at = (path: string, dev_path: string) => ({
+      ...usbPhone('0123456789', { dev_path }),
+      match: { vendor: '1d6b', product: '0104', serial: '0123456789', path },
+    });
+    report([at('1-1', '/dev/bus/usb/001/004'), at('1-2', '/dev/bus/usb/001/005')], []);
+    expect(proposed()).toEqual(['Google Pixel 7: adb_usb', 'Google Pixel 7: adb_usb']);
+    add('One', net.proposals()[0]!.connection);
+    expect(proposed()).toEqual(['Google Pixel 7: adb_usb']);
+    add('Two', net.proposals()[0]!.connection);
+    expect(proposed()).toEqual([]);
+  });
+
   it('forgets what is unplugged and what a silent node reported', () => {
     report([usbPhone('USB1')], [seen('ssh', '192.0.2.40', 22, 'nas')]);
     report([], [seen('ssh', '192.0.2.40', 22, 'nas')]);

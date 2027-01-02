@@ -1100,7 +1100,10 @@ describe('provider settings fields in the add/edit dialog (VM-1176)', () => {
     ]);
     expect(registry.find((c) => c.provider === 'oci')?.settings.map((f) => f.key)).toEqual(['namespace']);
     const git = providerChoices('git');
-    expect(git.find((c) => c.id === 'codeberg')?.settings.map((f) => f.label)).toEqual(['Owner']);
+    expect(git.find((c) => c.id === 'codeberg')?.settings.map((f) => f.label)).toEqual([
+      'Owner',
+      'Clone from this URL',
+    ]);
     expect(git.find((c) => c.provider === 'bitbucket')?.settings[0]).toMatchObject({
       label: 'Workspace',
       required: true,

@@ -4,7 +4,7 @@
  * secret names only. The global controller may rename, enable/disable, narrow kinds and test; where a credential goes
  * (url, auth, allowed projects, settings) stays the owner's unless `permissions` open `integrations.edit`.
  */
-import { filtersOf, routes, type IntegrationAuthInput } from '@vibem/shared';
+import { CLONE_FROM_URL, filtersOf, routes, type IntegrationAuthInput } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { Readable } from 'node:stream';
 import type { LiveSmokeService } from '../integrations/live-smoke.js';
@@ -27,6 +27,17 @@ function trustedAnswersOwnerOnly(body: { mcp?: { trusted_answers?: boolean } | n
   if (body.mcp?.trusted_answers === undefined) return;
   throw new HttpError(403, 'forbidden', 'only the owner can change mcp.trusted_answers', {
     fields: ['mcp.trusted_answers'],
+  });
+}
+
+/**
+ * Whose address the clone URLs name decides where the credential goes and moves the stored remotes (VM-3182): the
+ * owner's alone. Settings are replaced as a whole, so leaving it out switches it off.
+ */
+function cloneAddressOwnerOnly(settings: Record<string, unknown> | undefined, now: unknown): void {
+  if (!settings || (settings[CLONE_FROM_URL] === true) === (now === true)) return;
+  throw new HttpError(403, 'forbidden', `only the owner can change settings.${CLONE_FROM_URL}`, {
+    fields: [`settings.${CLONE_FROM_URL}`],
   });
 }
 
@@ -60,6 +71,7 @@ export function registerIntegrationRoutes(
     if (principal?.grant.kind !== 'owner') {
       ownerOnlyFields(body, ['run_modes']);
       trustedAnswersOwnerOnly(body);
+      cloneAddressOwnerOnly(body.settings, false);
       pastedAuthOnly(body.auth);
     }
     return integrations.create(body, actorOf(principal));
@@ -76,8 +88,10 @@ export function registerIntegrationRoutes(
         ['url', 'allowed_projects', 'settings', 'mcp'],
         permissionOpens(request, 'integrations.edit'),
       );
+      if (body.settings)
+        cloneAddressOwnerOnly(body.settings, integrations.get(params.ref, {}).settings[CLONE_FROM_URL]);
     }
-    return integrations.patch(params.ref, body, ifMatch, actorOf(principal));
+    return integrations.change(params.ref, body, ifMatch, actorOf(principal));
   });
   registerRoute(api, routes.deleteIntegration, deps, ({ params, query, ifMatch, principal, request }) => {
     if (principal?.grant.kind !== 'owner' && query.delete_secret === true) {

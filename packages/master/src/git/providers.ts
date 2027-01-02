@@ -7,6 +7,7 @@
  *
  * The write methods serve the deprecated `/git/providers` routes: thin aliases onto the integrations.
  */
+import { clonesFromUrl } from './clone-host.js';
 import { maskUrlSecrets } from '../server-environment.js';
 import { GIT_PROVIDER_KINDS } from '@vibem/shared';
 import type {
@@ -404,6 +405,17 @@ export class GitProviderService implements ProjectGit {
   }
 
   /** `PATCH /git/providers/:name`. */
+  /** 409 for a new URL here while the repos' clone URLs are built on it: the integration moves their remotes too. */
+  refuseCloneUrlChange(ref: string, body: GitProviderPatch): void {
+    const row = this.rows.byName(this.resolve(ref));
+    if (!row || body.url === undefined || body.url === shownUrl(row.url)) return;
+    if (!clonesFromUrl(row)) return;
+    throw HttpError.conflict(
+      `the clone URLs of its repos use the URL of ${row.name}: change it on the integration (PATCH /integrations/${row.name}), the repos follow`,
+      { reason: 'integration', field: 'url' },
+    );
+  }
+
   patch(ref: string, body: GitProviderPatch, ifMatch: number[] | undefined, actor: string): GitProviderEntry {
     const id = this.changeable(ref);
     const row = this.rows.get(id)!;
