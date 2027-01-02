@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Project,
   Repo,
+  RepoRulesetSpec,
   RepoSettingKey,
   RepoSettings,
   RepoSettingsResult,
@@ -20,16 +21,20 @@ import { ErrorLine, Pill, QueryLoadError, QueryRefreshError } from '../../ui/kit
 import { NOT_ALLOWED } from '../../ui/notAllowed.js';
 import { AREA } from '../../ui/fields.js';
 import { Button, Dialog, INPUT } from '../controls.js';
+import { CiFields, RulesetFields, SwitchField } from './HostSettingsCi.js';
 import {
   CI_SETTINGS,
   ciText,
   draftChange,
   draftLeft,
+  itemKey,
+  itemLabel,
   makesPublic,
   MERGE_SWITCHES,
   notApplied,
   OUTCOME,
   resultLine,
+  rulesetDiff,
   settingLabel,
   SWITCHES,
   toApply,
@@ -37,6 +42,7 @@ import {
   withoutValue,
   type SettingItem,
   type SettingsDraft,
+  type SettingsProblems,
 } from './hostSettings.js';
 import { httpHref, WRAP } from './repoHost.js';
 
@@ -203,7 +209,7 @@ function HostSettingsDialog({
   const { settings, problems } = draftChange(view.settings, draft);
   const result = apply.data ?? null;
   const review = result ? null : (check.data ?? null);
-  const sends = review ? toApply(review.items) : {};
+  const sends = review ? toApply(review.items, check.variables ?? {}) : {};
   const nothing = Object.keys(sends).length === 0;
   const open = review ? makesPublic(review.items) : false;
   const back = () => {
@@ -285,6 +291,7 @@ function HostSettingsDialog({
           view={view}
           draft={draft}
           problems={problems}
+          projectId={project.id}
           disabled={check.isPending}
           onChange={(key, value) => setDraft((d) => ({ ...d, [key]: value }))}
         />
@@ -297,14 +304,17 @@ export function SettingsForm({
   view,
   draft,
   problems,
+  projectId,
   disabled = false,
   onChange,
 }: {
   view: RepoSettingsView;
   draft: SettingsDraft;
-  problems: Partial<Record<RepoSettingKey, string>>;
+  problems: SettingsProblems;
+  /** Whose vault secrets may fill a CI secret. */
+  projectId: string;
   disabled?: boolean;
-  onChange: (key: RepoSettingKey, value: string | boolean | undefined) => void;
+  onChange: <K extends keyof SettingsDraft>(key: K, value: SettingsDraft[K]) => void;
 }) {
   const id = useId();
   const states = new Map(view.settings.map((s) => [s.setting, s]));
@@ -359,43 +369,14 @@ export function SettingsForm({
         className={INPUT}
       />
     ));
-  const toggles = (legend: string, keys: readonly RepoSettingKey[]) => {
-    const shown = keys.map(has).filter((s) => s !== null);
+  const toggles = (legend: string, keys: readonly (typeof SWITCHES | typeof MERGE_SWITCHES)[number][]) => {
+    const shown = keys.filter(has);
     return shown.length ? (
       <fieldset className="flex min-w-0 flex-col gap-1">
         <legend className="mb-1 text-[12px] text-tx3">{legend}</legend>
-        {shown.map((s) => {
-          const d = draft[s.setting];
-          // No value to start from: on, off or left alone, never a box that looks switched off.
-          if (s.state === 'unreadable') {
-            return (
-              <label key={s.setting} className="flex min-w-0 flex-wrap items-center gap-2 text-[13px]">
-                {settingLabel(s.setting)}
-                <select
-                  disabled={disabled}
-                  value={d === undefined ? '' : d ? 'on' : 'off'}
-                  onChange={(e) => onChange(s.setting, e.target.value ? e.target.value === 'on' : undefined)}
-                  className={`${INPUT} w-auto!`}
-                >
-                  <option value="">Not shown; leave it</option>
-                  <option value="on">On</option>
-                  <option value="off">Off</option>
-                </select>
-              </label>
-            );
-          }
-          return (
-            <label key={s.setting} className="flex min-w-0 items-center gap-2 text-[13px] max-md:min-h-11">
-              <input
-                type="checkbox"
-                disabled={disabled}
-                checked={typeof d === 'boolean' ? d : s.value === true}
-                onChange={(e) => onChange(s.setting, e.target.checked)}
-              />
-              {settingLabel(s.setting)}
-            </label>
-          );
-        })}
+        {shown.map((k) => (
+          <SwitchField key={k} state={has(k)!} draft={draft[k]} disabled={disabled} onChange={(v) => onChange(k, v)} />
+        ))}
       </fieldset>
     ) : null;
   };
@@ -433,6 +414,21 @@ export function SettingsForm({
       )}
       {toggles('Features', SWITCHES)}
       {toggles('Merging pull requests at the host', MERGE_SWITCHES)}
+      <CiFields
+        states={view.settings}
+        draft={draft}
+        problems={problems}
+        projectId={projectId}
+        disabled={disabled}
+        onChange={onChange}
+      />
+      <RulesetFields
+        states={view.settings}
+        draft={draft}
+        problem={problems.rulesets}
+        disabled={disabled}
+        onChange={(v) => onChange('rulesets', v)}
+      />
       <WithoutValue settings={view.settings} />
     </div>
   );
@@ -446,9 +442,9 @@ export function ChangeList({ items, intro }: { items: readonly SettingItem[]; in
       </p>
       <ul className="flex min-w-0 flex-col divide-y divide-bd rounded-md border border-bd" aria-label="Settings">
         {items.map((i) => (
-          <li key={i.setting} className="flex min-w-0 flex-col gap-1 px-3 py-2">
+          <li key={itemKey(i)} className="flex min-w-0 flex-col gap-1 px-3 py-2">
             <span className="flex min-w-0 items-center justify-between gap-2">
-              <span className="min-w-0 font-semibold">{settingLabel(i.setting)}</span>
+              <span className={`font-semibold ${WRAP}`}>{itemLabel(i)}</span>
               <Pill tone={OUTCOME[i.outcome].tone}>{OUTCOME[i.outcome].text}</Pill>
             </span>
             <Difference item={i} />
@@ -464,8 +460,26 @@ export function ChangeList({ items, intro }: { items: readonly SettingItem[]; in
   );
 }
 
-function Difference({ item: { from, to, outcome } }: { item: SettingItem }) {
-  if (outcome === 'unchanged') return <span className={`text-[12px] text-tx2 ${WRAP}`}>{valueText(to)}</span>;
+function Difference({ item: { setting, name, from, to, outcome, reason } }: { item: SettingItem }) {
+  if (setting === 'rulesets' && to && outcome !== 'unchanged') {
+    const lines = rulesetDiff(from as RepoRulesetSpec | null, to as RepoRulesetSpec);
+    return (
+      <ul className={`flex flex-col gap-0.5 text-[12px] text-tx ${WRAP}`}>
+        {lines.map((l, i) => (
+          <li key={i} className={WRAP}>
+            {l}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  const text = (v: SettingItem['to']) => {
+    // Of an entry, no value means there is none, unless the host hides them (then it says so in the reason).
+    if (v === null && name !== null) return reason && outcome === 'would_change' ? 'not shown' : 'not set';
+    if (setting === 'variables' && v === '') return 'empty';
+    return setting.startsWith('ci_') ? ciText(v) : valueText(v);
+  };
+  if (outcome === 'unchanged') return <span className={`text-[12px] text-tx2 ${WRAP}`}>{text(to)}</span>;
   // Of a list only what comes and goes.
   if (Array.isArray(from) && Array.isArray(to)) {
     const [had, has] = [from.map((x) => valueText(x)), to.map((x) => valueText(x))];
@@ -480,12 +494,12 @@ function Difference({ item: { from, to, outcome } }: { item: SettingItem }) {
   }
   return (
     <span className={`text-[12px] ${WRAP}`}>
-      <span className="text-tx3">{valueText(from)}</span>
+      <span className="text-tx3">{text(from)}</span>
       <span className="text-tx3" aria-hidden="true">
         {' → '}
       </span>
       <span className="sr-only"> becomes </span>
-      <span className="text-tx">{valueText(to)}</span>
+      <span className="text-tx">{to === null ? 'removed' : text(to)}</span>
     </span>
   );
 }
