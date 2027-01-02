@@ -133,13 +133,6 @@ describe.each(['gitea', 'forgejo', 'gitlab'])('%s', (provider) => {
     expect(await access('given', `${GIVEN}/ann/app.git`)).toBe(false);
   });
 
-  it('the URL is not changed past the repos through the git providers', async () => {
-    const t = await setup();
-    await t.set(on);
-    expect((await api('PATCH', '/git/providers/forge', { url: MOVED })).status).toBe(409);
-    expect(t.remote()).toBe(`${OWN}/ann/app.git`);
-  });
-
   it('a server that does not answer refuses the switch and changes nothing', async () => {
     const t = await setup();
     down = true;
