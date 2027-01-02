@@ -75,6 +75,19 @@ export interface IntegrationSettingFieldDef {
   boolean?: boolean;
 }
 
+/**
+ * Setting of a self-hosted git integration (VM-3182): clone URLs are built on the integration's own URL instead of the
+ * address the server advertises. Only the owner switches it: it decides where the credential goes.
+ */
+export const CLONE_FROM_URL = 'clone_from_url';
+
+const cloneFromUrlField = (source: string): IntegrationSettingFieldDef => ({
+  key: CLONE_FROM_URL,
+  label: 'Clone from this URL',
+  help: `Clone URLs use the URL above instead of the address the server gives (${source}), for a server whose own address the master cannot reach. The repos already added follow.`,
+  boolean: true,
+});
+
 const OWNER_HELP = "Organization or user that holds the projects' repositories; empty = the token's own user.";
 
 /**
@@ -176,6 +189,7 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       help: 'Only when this Gitea is the container registry: the user or organization the images go under; empty = the owner.',
       placeholder: 'my-org',
     },
+    cloneFromUrlField('ROOT_URL'),
   ],
   // The built-in row (VM-1695): only the registry's namespace (and its address, the URL) change.
   vibemachine: [
@@ -186,7 +200,7 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       placeholder: 'vibemachine',
     },
   ],
-  forgejo: [{ key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' }],
+  forgejo: [{ key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' }, cloneFromUrlField('ROOT_URL')],
   github: [
     { key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' },
     {
@@ -221,6 +235,7 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       help: 'Project (group/project) whose container registry holds the images; it must exist. Empty = <group>/vibemachine-images.',
       placeholder: 'my-group/images',
     },
+    cloneFromUrlField('external_url'),
   ],
   bitbucket: [
     { key: 'owner', label: 'Workspace', help: 'Workspace slug that holds the repositories.', required: true },

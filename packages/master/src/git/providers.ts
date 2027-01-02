@@ -83,7 +83,7 @@ export interface GitProviderServiceDeps {
   inline?: InlineSecrets;
   events?: EventBus;
   /** Builds an added Gitea instance (from `extensions.ts`: core names no implementation); none = unavailable. */
-  createGitea?: (cfg: { url: string; owner: string | null; tokenSecret: string | null }) => GitProvider;
+  createGitea?: (cfg: { url: string; owner: string | null; tokenSecret: string | null; name?: string }) => GitProvider;
   /** Builds an added GitHub or GitLab instance (task VM-16); none = those kinds are unavailable. */
   createHosted?: (cfg: {
     kind: 'github' | 'gitlab';
@@ -95,6 +95,8 @@ export interface GitProviderServiceDeps {
   }) => GitProvider;
   /** The git integrations without a `git_providers` record (Forgejo, Bitbucket; VM-3117, VM-3178). */
   integrations?: GitIntegrationHosts;
+  /** Whether the integration of a provider record puts its own URL into the clone URLs (VM-3182). */
+  clonesFromUrl?: (name: string) => boolean;
   /** Builds a Gitea instance with a token in hand (not in the vault yet): the setup wizard's test (task VM-44). */
   probeGitea?: (cfg: { url: string; owner: string | null; token: string }) => GitProvider;
 }
@@ -215,7 +217,7 @@ export class GitProviderService implements ProjectGit {
     if (row.kind === 'github' || row.kind === 'gitlab') {
       return this.deps.createHosted?.({ kind: row.kind, ...cfg, name: row.name });
     }
-    return this.deps.createGitea?.(cfg);
+    return this.deps.createGitea?.({ ...cfg, name: row.name });
   }
 
   /** Why an added row cannot be built (task 415), null when it can (or is built in). */
@@ -496,6 +498,17 @@ export class GitProviderService implements ProjectGit {
       current,
       actor,
     });
+  }
+
+  /** 409 for a new URL here while the repos' clone URLs are built on it: the integration moves their remotes too. */
+  refuseCloneUrlChange(ref: string, body: GitProviderPatch): void {
+    const row = this.repos.get(this.resolve(ref));
+    if (!row || body.url === undefined || body.url === shownUrl(row.url)) return;
+    if (!this.deps.clonesFromUrl?.(row.name)) return;
+    throw HttpError.conflict(
+      `the clone URLs of its repos use the URL of ${row.name}: change it on the integration (PATCH /integrations/${row.name}), the repos follow`,
+      { reason: 'integration', field: 'url' },
+    );
   }
 
   patch(ref: string, body: GitProviderPatch, ifMatch: number[] | undefined, actor: string): GitProviderEntry {

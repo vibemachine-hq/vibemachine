@@ -7773,6 +7773,13 @@ Run page keeps the answer rows: it shows no cards.
 - The clone URL is not replaced by the integration's address. What the provider says it hosts decides where its
   credential goes (VM-1364). An explicit owner setting for it changes stored remotes too and is a task of its own.
 
+### 2027-01-02 — The owner may build clone URLs on the integration's URL (VM-3182)
+- The provider itself answers with the rewritten URL, so everything that compares clone URLs agrees and VM-1364 holds: one
+  address is the host's, and only it gets the credential.
+- Stored remotes move in the transaction of the switch. A server that cannot be asked refuses the switch; a half-moved
+  state would take repos their provider access at the next master start (VM-1369).
+- No permission opens it to controllers, as it decides where the credential goes.
+
 ### 2027-01-02 — A failed branch cleanup is a warning, and a run branch never stays the host's default (VM-3177)
 
 - The host's default branch changes only when it is the merged branch about to be deleted. A merge that creates a

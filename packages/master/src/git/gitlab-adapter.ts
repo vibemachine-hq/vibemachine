@@ -25,7 +25,7 @@ import type {
 import { z } from 'zod';
 import type { RegistryCatalog } from '../registry/catalog.js';
 import { probeService, type ServiceProbe } from '../outages/probe.js';
-import { CLONE_HOST_TIMEOUT_MS, cloneHostProblem } from './clone-host.js';
+import { CLONE_HOST_TIMEOUT_MS, cloneHostProblem, clonesFromUrl } from './clone-host.js';
 import { fetchFailure, type FetchLike } from './fetch.js';
 import { gitlabRegistryCatalog, gitlabRegistryFacet } from './gitlab-registry.js';
 import { GitLabProvider } from './gitlab.js';
@@ -81,6 +81,7 @@ export class GitLabIntegrationAdapter implements IntegrationAdapter {
         ...(ownerOf(cfg) ? { owner: ownerOf(cfg)! } : {}),
         // Read on every call: a vault-backed config sees rotations.
         token: () => cfg.auth.secret ?? undefined,
+        cloneFromUrl: () => clonesFromUrl(cfg),
         ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
         ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
       }),
@@ -305,7 +306,7 @@ export class GitLabIntegrationAdapter implements IntegrationAdapter {
    * of its projects, without any from the issuer of its public OpenID configuration.
    */
   private async cloneProblem(cfg: IntegrationConfig): Promise<string | null> {
-    if (!this.has(cfg, 'git') || webBase(cfg.url) === GITLAB_PRESET.url) return null;
+    if (!this.has(cfg, 'git') || clonesFromUrl(cfg) || webBase(cfg.url) === GITLAB_PRESET.url) return null;
     const projects = await this.call(cfg, '/projects?membership=true&simple=true&per_page=1');
     let advertised: unknown;
     if (!('error' in projects) && projects.status === 200 && Array.isArray(projects.body)) {

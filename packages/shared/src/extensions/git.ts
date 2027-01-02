@@ -271,6 +271,8 @@ export interface RemoteRepo {
   fullName: string;
   /** HTTP(S) clone URL. */
   cloneUrl: string;
+  /** What the server itself gives as its clone URL, where the integration's own address replaces it (VM-3182). */
+  advertisedCloneUrl?: string;
   /** SSH clone URL (empty when the server has SSH disabled). */
   sshUrl: string;
   /** Web page of the repo. */
