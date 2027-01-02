@@ -72,6 +72,33 @@ export const GITHUB_APP_PERMISSIONS: readonly GitHubPermissionNeed[] = [
   },
 ];
 
+/** GitHub's documentation lists the Checks API among what fine-grained tokens cannot use. */
+export const NO_CHECKS_API = 'GitHub shows check runs to no fine-grained token';
+
+/**
+ * The capabilities of the integration test each agent op of a GitHub integration depends on (VM-3184): a new op gets a
+ * row here, so a token that lacks its permission shows in the test and not first as a 403 in a run.
+ */
+export const GITHUB_OP_CAPABILITIES: Readonly<Record<string, readonly string[]>> = {
+  'pr.list': ['pull_requests'],
+  'pr.get': ['pull_requests'],
+  'pr.comments': ['pull_requests'],
+  'pr.comment': ['pull_requests'],
+  'issue.list': ['issues.read'],
+  'issue.get': ['issues.read'],
+  'issue.comments': ['issues.read'],
+  'issue.comment': ['comments'],
+  'ci.runs': ['ci.read'],
+  'ci.run': ['ci.read'],
+  'ci.logs': ['ci.read'],
+  'ci.jobs': ['ci.read'],
+  'ci.artifacts': ['ci.read'],
+  'ci.checks': ['check_runs', 'commit_statuses'],
+  'ci.dispatch': ['ci.write'],
+  'ci.rerun': ['ci.write'],
+  'repo.rulesets': ['rulesets.read'],
+};
+
 /** The events VibeMachine reacts to (CI failures, pushes, reviews), with what it does on them. */
 export const GITHUB_APP_EVENTS: readonly { name: string; feature: string }[] = [
   { name: 'push', feature: 'branch pushes from outside (repo.pushed)' },

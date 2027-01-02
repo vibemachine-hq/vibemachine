@@ -7779,3 +7779,10 @@ Run page keeps the answer rows: it shows no cards.
   missing branch in any other case (a pipeline creating `main` from `develop`) leaves the default branch alone.
 - The platform deletes the branch in a request of its own after the merge, not with the host's "delete source branch"
   option: Gitea answers the whole merge with an error when only that deletion fails, GitLab keeps the branch silently.
+
+### 2027-01-02 — The GitHub test asks for every permission the agent ops use (agent decision, VM-3184)
+
+- A git-only GitHub integration reports the issue capabilities too, as its ops read and comment issues. They stay
+  optional: a missing one is named by the test but raises no inbox item and does not degrade the integration.
+- `Actions: write` is asked with a workflow dispatch without its required `ref`, at a real workflow. In a repo without
+  one it is listed as not tested: an unknown workflow's 404 would not tell a missing permission from a missing workflow.

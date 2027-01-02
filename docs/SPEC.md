@@ -8806,8 +8806,13 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   webhooks, issues), and added GitHub hosts are built through it. `detect` makes no changing call: a classic token's
   `X-OAuth-Scopes` on `/user` decide the capabilities (`repo` → repos, push, merge, pull requests, rulesets, deploy
   keys, issues; `delete_repo`; `repo` or `admin:repo_hook` → webhooks; `read|write|delete:packages` → GHCR); a
-  fine-grained token has no such header and GitHub cannot list its permissions, so `repos.read` is probed and the
-  rest is reported available with a note that GitHub checks them per repo. `scoped_tokens` and `machine_account` are
+  fine-grained token has no such header and GitHub cannot list its permissions, so each is asked for at one of the
+  owner's private repos (VM-3117, VM-3184): reads with a GET, writes with a POST that lacks a required field (403 =
+  missing, 422 = granted, nothing is created). Asked are Administration, Contents, Pull requests, Issues, Actions
+  (write only where the repo has a workflow), Commit statuses, Checks (no fine-grained token can have it) and Webhooks
+  (only a refusal is certain). What could not be asked counts as available and is listed in `permissions_note`, always
+  with Workflows. Issues are tested for a git-only integration too, whose ops use them; `GITHUB_OP_CAPABILITIES`
+  (`git/github-permissions.ts`) names the capabilities each agent op depends on. `scoped_tokens` and `machine_account` are
   never available with a personal token. Test also refuses an owner that does not exist or is another user. Contract
   suite on fixtures (synthetic until re-recorded with a test account: `packages/master/test/github.contract.test.ts`).
 - **GitLab (task VM-831)**: the `gitlab` adapter for gitlab.com (default URL, preset `gitlab.com`) and self-managed
@@ -8995,7 +9000,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   run packages/master/test/notify-email-webhook.contract.test.ts`, in runs).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
-  `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker
+  `machine_account`, for GitHub also `rulesets.read`, `ci.read`, `ci.write`, `check_runs`, `commit_statuses` and the
+  tracker's issue names (VM-3184); registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker
   `issues.read`, `issues.write`, `comments`, `labels`, `webhooks`; notify `send`, `actions` (answer buttons),
   `two_way`, `attachments`; ai `runs`, `models`, `limits` (provider-reported windows), `device_login`; deploy `deploy`,
   `health`, `logs`, `rollback`; secrets `secrets.read`, `secrets.list`, `secrets.write`. The existing

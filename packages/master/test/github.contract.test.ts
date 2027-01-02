@@ -16,6 +16,8 @@ import type { IntegrationConfig } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import type { FetchLike } from '../src/git/fetch.js';
 import { GitHubIntegrationAdapter } from '../src/git/github-adapter.js';
+import { GITHUB_OP_CAPABILITIES } from '../src/git/github-permissions.js';
+import { gitOps } from '../src/integrations/ops.js';
 import { recording, recordingFetch, replayFetch } from './http-fixtures.js';
 import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
 
@@ -148,6 +150,98 @@ it('names the permissions a fine-grained token lacks, without creating anything 
   expect(posts.every((p) => p.endsWith(' {}'))).toBe(true);
 });
 
+describe('fine-grained token: the permissions of the agent ops (VM-3184)', () => {
+  /** A private repo with one workflow, answered as GitHub does for a token with `granted`; git kind only. */
+  const check = async (granted: Record<string, 'read' | 'write'>, workflows: unknown[] = [{ id: 7 }]) => {
+    const posts: string[] = [];
+    const fetch: FetchLike = (url, init) => {
+      const path = String(url).replace(REPLAY_API, '');
+      const answer = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }));
+      const write = init?.method === 'POST';
+      if (write) posts.push(`${path} ${String(init?.body)}`);
+      if (path === '/meta') return answer(200, {});
+      if (path === '/user') return answer(200, { login: 'me' });
+      if (path.startsWith('/user/repos') && !write)
+        return answer(200, [{ name: 'app', owner: { login: 'me' }, default_branch: 'release/1' }]);
+      const permission = (
+        [
+          [/^\/repos\/me\/app\/issues/, 'issues'],
+          [/^\/repos\/me\/app\/pulls/, 'pulls'],
+          [/^\/repos\/me\/app\/actions\//, 'actions'],
+          [/^\/repos\/me\/app\/commits\/release\/1\/check-runs/, 'checks'],
+          [/^\/repos\/me\/app\/commits\/release\/1\/status/, 'statuses'],
+          [/^\/repos\/me\/app\/git\/refs/, 'contents'],
+          [/^(\/user\/repos|\/repos\/me\/app\/rulesets)/, 'administration'],
+          [/^\/repos\/me\/app\/hooks/, 'hooks'],
+        ] as const
+      ).find(([re]) => re.test(path))?.[1];
+      if (!permission) return answer(404, { message: 'Not Found' });
+      const level = granted[permission];
+      if (!level || (write && level !== 'write'))
+        return answer(403, { message: 'Resource not accessible by personal access token' });
+      if (write) return answer(422, { message: 'Invalid request.' });
+      return answer(200, path.includes('/actions/workflows') ? { workflows } : []);
+    };
+    const adapter = new GitHubIntegrationAdapter({ fetch });
+    const r = await adapter.test({ ...config(REPLAY_URL, REPLAY_TOKENS.fine_grained, null), kinds: ['git'] });
+    expect(posts.every((p) => p.endsWith(' {}'))).toBe(true);
+    return { r, by: new Map(r.capabilities.map((c) => [c.name, c])) };
+  };
+  const ALL = {
+    issues: 'write',
+    pulls: 'write',
+    actions: 'write',
+    statuses: 'read',
+    contents: 'write',
+    administration: 'write',
+    hooks: 'write',
+  } as const;
+
+  it('Contents only: names Issues, Actions, Commit statuses and Administration, on a git-only integration', async () => {
+    const { by } = await check({ contents: 'write' });
+    const missing = (name: string) => by.get(name)?.missing_scopes;
+    expect(missing('issues.read')).toEqual(['Issues: read']);
+    expect(missing('issues.write')).toEqual(['Issues: write']);
+    expect(missing('comments')).toEqual(['Issues: write']);
+    expect(missing('ci.read')).toEqual(['Actions: read']);
+    expect(missing('ci.write')).toEqual(['Actions: write']);
+    expect(missing('commit_statuses')).toEqual(['Commit statuses: read']);
+    expect(missing('rulesets.read')).toEqual(['Administration: read']);
+    expect(by.get('push')).toMatchObject({ ok: true, detail: null });
+  });
+
+  it('everything granted: nothing is missing; check runs are out of reach, the untestable ones are listed', async () => {
+    const { r, by } = await check(ALL);
+    expect(r.capabilities.flatMap((c) => c.missing_scopes)).toEqual([]);
+    for (const c of ['issues.read', 'issues.write', 'comments', 'ci.read', 'ci.write', 'commit_statuses'])
+      expect(by.get(c), c).toMatchObject({ ok: true, detail: null });
+    expect(by.get('check_runs')).toMatchObject({ ok: false, detail: expect.stringMatching(/no fine-grained token/) });
+    expect(r.permissions_note).toMatch(/not tested, GitHub checks them on use: Webhooks: write, Workflows: write$/);
+  });
+
+  it('read only: reading works, writing is named; without a workflow Actions: write is listed as not tested', async () => {
+    const { by } = await check({ ...ALL, issues: 'read', actions: 'read' });
+    expect(by.get('issues.read')?.ok).toBe(true);
+    expect(by.get('issues.write')?.missing_scopes).toEqual(['Issues: write']);
+    expect(by.get('ci.read')?.ok).toBe(true);
+    expect(by.get('ci.write')?.missing_scopes).toEqual(['Actions: write']);
+    const none = await check({ ...ALL, actions: 'read' }, []);
+    expect(none.by.get('ci.write')).toMatchObject({
+      ok: true,
+      detail: expect.stringMatching(/^Actions: write not te/),
+    });
+    expect(none.r.permissions_note).toContain('Actions: write');
+  });
+
+  it('every op of a GitHub integration depends on capabilities the test reports', async () => {
+    const provider = new GitHubIntegrationAdapter().facets.git(config(REPLAY_URL, REPLAY_TOKENS.ok, null));
+    const ops = gitOps(() => provider).filter((o) => o.has(provider));
+    expect(ops.map((o) => o.name).sort()).toEqual(Object.keys(GITHUB_OP_CAPABILITIES).sort());
+    const { by } = await check(ALL);
+    for (const c of Object.values(GITHUB_OP_CAPABILITIES).flat()) expect(by.has(c), c).toBe(true);
+  });
+});
+
 describe('github adapter: Enterprise Server and owners (VM-830)', () => {
   const scripted = (answers: Record<string, [number, unknown]>) => {
     const urls: string[] = [];
@@ -245,6 +339,11 @@ describe('github adapter with GitHub App auth on fixtures (VM-1159)', () => {
     expect(r).toMatchObject({ ok: true, identity: 'vibem-it-app (App installation 5550001 on vibem-it)' });
     expect(r.capabilities.filter((c) => !c.ok).map((c) => c.name)).toEqual([
       'scoped_tokens',
+      // The fixture's App has neither Actions, Checks nor Commit statuses.
+      'ci.read',
+      'ci.write',
+      'check_runs',
+      'commit_statuses',
       'machine_account',
       'registry.pull',
       'registry.push',
