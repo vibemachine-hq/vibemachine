@@ -5751,7 +5751,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   (`refreshed (moved to claude-b: claude-a limited until 17:50 Z)`, its refresh summary carries the context; the chat
   shows it as an earlier session) and the messages, the failed turn's marked "again", go to the fresh session there
   now, with no "queued" note. Held messages also go out as soon as an account becomes usable (an `account.state` to
-  `ok`, an account added or switched on), not only at the original reset. Only with no usable account they wait: the
+  `ok`, an account added or switched on), not only at the original reset. Messages held because no session could take
+  them (no room on a node, no node) are tried again when a run ends, a session goes to sleep or a node changes or
+  connects, and with a node's heartbeat at most once a minute (VM-3200). Only with no usable account they wait: the
   master looks again just after the reset (`resetsAt` of the limit, else the account's `limited_until`; every 15 min at
   most) and
   sends every pending message of the controller together, oldest first, as one message (its session resumed, or a
