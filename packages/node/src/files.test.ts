@@ -1,11 +1,22 @@
 // Node file browser (task 167): tree/read/search/diff at a ref of the node's browse copy and in a live worktree.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import type { FilesDiff, FilesRead, FilesRequest, FilesSearch, FilesTree } from '@vibem/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FileBrowser, hostGitBytes, sniff } from './files.js';
+import { type OpenFile, withFileInside } from './open-inside.js';
 
 let root: string;
 let src: string;
@@ -254,6 +265,115 @@ describe('FileBrowser in a live worktree', () => {
     await expect(browser().handle(ref({ source: { session: '01M8000000000000000000GONE' } }))).rejects.toMatchObject({
       code: 'not_found',
     });
+  });
+});
+
+describe('a worktree that changes while a file is read (VM-2854)', () => {
+  const OTHER = 'not of this repo';
+  let repo: string;
+  let other: string;
+  beforeEach(() => {
+    repo = join(root, 'nodews', 'shop', 'sessions', SESSION, 'ws', 'sub');
+    other = join(root, 'other');
+    for (const [dir, text] of [
+      [repo, 'of the repo'],
+      [other, OTHER],
+    ] as const) {
+      mkdirSync(join(dir, 'd'), { recursive: true });
+      writeFileSync(join(dir, 'd', 'f.txt'), text);
+    }
+    git(repo, 'init', '-q', '-b', 'main');
+    mkdirSync(join(other, '.git'));
+  });
+  afterEach(() => {
+    for (const d of [repo, `${repo}.old`, other]) rmSync(d, { recursive: true, force: true });
+  });
+
+  /** Reads d/f.txt with `before` / `after` run around the open. */
+  const read = (o: { before?: () => void; after?: () => void; download?: boolean }) =>
+    new FileBrowser(join(root, 'nodews'), hostGitBytes, async (path, flags) => {
+      o.before?.();
+      const fh = await open(path, flags);
+      o.after?.();
+      return fh;
+    }).handle(
+      live({
+        op: 'read',
+        path: 'd/f.txt',
+        repo: { name: 'sub', path: 'sub' },
+        ...(o.download ? { download: true } : {}),
+      }),
+    ) as Promise<FilesRead>;
+  const swap = (path: string, target: string) => () => {
+    renameSync(path, `${repo}.old`);
+    symlinkSync(target, path);
+  };
+
+  it.each([false, true])(
+    'the file, its directory or the repo replaced by a link: refused (download: %s)',
+    async (d) => {
+      for (const rel of ['d/f.txt', 'd', '.']) {
+        const at = join(repo, rel);
+        const before = swap(at, join(other, rel));
+        await expect(read({ before, download: d }), rel).rejects.toMatchObject({ code: 'forbidden' });
+        rmSync(at);
+        renameSync(`${repo}.old`, at);
+      }
+      expect((await read({ download: d })).size).toBe('of the repo'.length);
+    },
+  );
+
+  it('replaced once it is open: still the file that was checked', async () => {
+    const after = () => {
+      renameSync(join(repo, 'd'), join(repo, 'moved'));
+      symlinkSync(join(other, 'd'), join(repo, 'd'));
+    };
+    const r = await read({ after });
+    expect(r).toMatchObject({ content: 'of the repo', size: 'of the repo'.length });
+  });
+
+  it('without /proc (macOS): a replaced name is refused, an unchanged one is read', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const base = realpathSync(repo);
+    const asDarwin = (openFile: typeof open) =>
+      withFileInside(base, 'd/f.txt', async (f) => (await f.read()).toString(), openFile as OpenFile);
+    Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+    try {
+      expect(await asDarwin(open)).toBe('of the repo');
+      const replaced = asDarwin((async (path: string, flags: number) => {
+        swap(join(repo, 'd'), join(other, 'd'))();
+        return open(path, flags);
+      }) as typeof open);
+      await expect(replaced).rejects.toMatchObject({ reason: 'outside' });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
+  it('grown once it is open: no more than the size that was checked', async () => {
+    const file = join(repo, 'd', 'f.txt');
+    const fh = async (path: string, flags: number) => {
+      const h = await open(path, flags);
+      const stat = h.stat.bind(h);
+      h.stat = (async (...a: []) => {
+        const st = await stat(...a);
+        writeFileSync(file, 'x'.repeat(5000));
+        return st;
+      }) as typeof h.stat;
+      return h;
+    };
+    const req = live({ op: 'read', path: 'd/f.txt', repo: { name: 'sub', path: 'sub' } });
+    const r = (await new FileBrowser(join(root, 'nodews'), hostGitBytes, fh).handle(req)) as FilesRead;
+    expect(r.content).toBe('x'.repeat('of the repo'.length));
+  });
+
+  it('a link inside the repo is followed, a pipe and a directory are no files', async () => {
+    const at = (path: string) =>
+      browser().handle(live({ op: 'read', path, repo: { name: 'sub', path: 'sub' } })) as Promise<FilesRead>;
+    symlinkSync('d/f.txt', join(repo, 'link'));
+    expect((await at('link')).content).toBe('of the repo');
+    execFileSync('mkfifo', [join(repo, 'pipe')]);
+    for (const p of ['pipe', 'd']) await expect(at(p), p).rejects.toMatchObject({ code: 'not_found' });
   });
 });
 

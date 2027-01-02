@@ -11,10 +11,11 @@
  * (VM-692, `GET /files/raw`) sends any file up to {@link FILES_DOWNLOAD_MAX_BYTES} as base64.
  */
 import { execFile } from 'node:child_process';
-import { lstat, open, readFile, realpath, stat } from 'node:fs/promises';
-import { extname, join, sep } from 'node:path';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { extname, join } from 'node:path';
 import type { FilesDiff, FilesRead, FilesRequest, FilesSearch, FilesTree } from '@vibem/shared';
 import { gitEnv } from './git-env.js';
+import { type OpenFile, OpenInsideError, withFileInside } from './open-inside.js';
 import { WorktreeGitError, withWorktreeGit } from './worktree-git.js';
 import {
   FILES_DIFF_MAX_FILES,
@@ -161,6 +162,8 @@ function nulSplit(buf: Buffer): string[] {
 interface Located {
   /** Directory git runs in (bare browse copy or worktree). */
   dir: string;
+  /** Live worktree: the path `dir` must really have, below the session's own directory. */
+  real?: string;
   /** Commit to read (ref mode) — null for a live worktree. */
   commit: string | null;
   /** Live worktree: the session's base commit of this repo (from the node's session state), if known. */
@@ -169,10 +172,19 @@ interface Located {
   env?: Readonly<Record<string, string>>;
 }
 
+/** A file while it is open ({@link FileBrowser.withFile}). */
+interface OpenedFile {
+  size: number;
+  load: () => Promise<Buffer>;
+  /** First bytes for MIME sniffing of files too large to load; null = not available. */
+  head: () => Promise<Buffer | null>;
+}
+
 export class FileBrowser {
   constructor(
     private readonly root: string,
     private readonly git: GitBytes = hostGitBytes,
+    private readonly openFile?: OpenFile,
   ) {}
 
   async handle(req: FilesRequest): Promise<FilesTree | FilesRead | FilesSearch | FilesDiff> {
@@ -197,7 +209,9 @@ export class FileBrowser {
         return this.tree(at, req.path ?? '');
       case 'read':
         if (!req.path) throw new FilesError('invalid', 'read needs a path');
-        return req.download ? this.download(at, req.path) : this.read(at, req.path);
+        return this.withFile(at, req.path, (file) =>
+          req.download ? this.download(req.path!, file) : this.read(req.path!, file),
+        );
       case 'search':
         if (!req.query) throw new FilesError('invalid', 'search needs a query');
         return this.search(at, req.query, req.path ?? '');
@@ -240,10 +254,11 @@ export class FileBrowser {
       throw new FilesError('not_found', 'the session worktree is gone (the run ended and its workspace was released)');
     }
     // The run owns everything below ws: a repo path it turned into a symlink would lead elsewhere on the node.
-    if ((await realpath(dir)) !== join(await realpath(join(sessionDir, 'ws')), ...rel)) {
+    const real = join(await realpath(join(sessionDir, 'ws')), ...rel);
+    if ((await realpath(dir)) !== real) {
       throw new FilesError('forbidden', `${path} points outside the session workspace`);
     }
-    return { dir, commit: null, sessionBase: kept?.base ?? null };
+    return { dir, real, commit: null, sessionBase: kept?.base ?? null };
   }
 
   /**
@@ -318,8 +333,7 @@ export class FileBrowser {
   }
 
   /** The file's bytes for `GET /files/raw` (VM-692): base64 whatever the kind; above the download limit no content. */
-  private async download(at: Located, path: string): Promise<FilesRead> {
-    const { size, load } = await this.locateFile(at, path);
+  private async download(path: string, { size, load }: OpenedFile): Promise<FilesRead> {
     if (size > FILES_DOWNLOAD_MAX_BYTES) {
       const mime = MIME[extname(path).toLowerCase()] ?? 'application/octet-stream';
       return { path, size, mime, encoding: null, content: null, too_large: true, hint: tooLargeHint(size) };
@@ -336,8 +350,7 @@ export class FileBrowser {
     };
   }
 
-  private async read(at: Located, path: string): Promise<FilesRead> {
-    const { size, load, head } = await this.locateFile(at, path);
+  private async read(path: string, { size, load, head }: OpenedFile): Promise<FilesRead> {
     if (size > FILES_READ_MAX_BYTES) {
       const first = await head().catch(() => null);
       return {
@@ -368,44 +381,28 @@ export class FileBrowser {
     };
   }
 
-  /** Size and loaders of a file at a commit or in the worktree (symlinks out of the repo refused). */
-  private async locateFile(
-    at: Located,
-    path: string,
-  ): Promise<{ size: number; load: () => Promise<Buffer>; head: () => Promise<Buffer | null> }> {
-    let size: number;
-    let load: () => Promise<Buffer>;
-    /** First bytes for MIME sniffing of files too large to load (worktree only; blobs fall back to the extension). */
-    let head: () => Promise<Buffer | null> = async () => null;
+  /** Runs `use` with a file at a commit or of the worktree (one outside the repo is refused). */
+  private async withFile<T>(at: Located, path: string, use: (file: OpenedFile) => Promise<T>): Promise<T> {
     if (at.commit) {
       const spec = `${at.commit}:${path}`;
       const type = (await this.run(at, ['cat-file', '-t', spec]).catch(ifRefused(Buffer.from('')))).toString().trim();
       if (type !== 'blob') throw new FilesError('not_found', `no file ${path}`);
-      size = Number((await this.run(at, ['cat-file', '-s', spec])).toString().trim());
-      load = () => this.run(at, ['cat-file', 'blob', spec]);
-    } else {
-      const base = await realpath(at.dir);
-      const real = await realpath(join(at.dir, path)).catch(() => null);
-      if (!real) throw new FilesError('not_found', `no file ${path}`);
-      if (real !== base && !real.startsWith(base + sep)) {
-        throw new FilesError('forbidden', `${path} points outside the repo`);
-      }
-      const st = await stat(real);
-      if (!st.isFile()) throw new FilesError('not_found', `${path} is not a file`);
-      size = st.size;
-      load = () => readFile(real);
-      head = async () => {
-        const fh = await open(real, 'r');
-        try {
-          const buf = Buffer.alloc(8192);
-          const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-          return buf.subarray(0, bytesRead);
-        } finally {
-          await fh.close();
-        }
-      };
+      const size = Number((await this.run(at, ['cat-file', '-s', spec])).toString().trim());
+      // No first bytes of a large blob: its type comes from the extension.
+      return use({ size, load: () => this.run(at, ['cat-file', 'blob', spec]), head: async () => null });
     }
-    return { size, load, head };
+    try {
+      return await withFileInside(
+        at.real!,
+        path,
+        (f) => use({ size: f.size, load: () => f.read(), head: () => f.read(8192) }),
+        this.openFile,
+      );
+    } catch (err) {
+      if (!(err instanceof OpenInsideError)) throw err;
+      if (err.reason === 'outside') throw new FilesError('forbidden', `${path} points outside the repo`);
+      throw new FilesError('not_found', err.reason === 'not_found' ? `no file ${path}` : `${path} is not a file`);
+    }
   }
 
   private async search(at: Located, query: string, path: string): Promise<FilesSearch> {
