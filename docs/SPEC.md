@@ -9213,7 +9213,8 @@ like `notifications.*`: a controller that could re-point a role could route code
   request, so the fields are then sent one by one; an answer that kept the old value counts as refused. After an answer
   that is none (timeout, 5xx) the rest is not tried. A controller's `visibility: public` waits for the owner's approval.
   Only repos the host serves for the project (`provider_access`); a reference repo's settings are only read. Event
-  `repo.settings_changed`.
+  `repo.settings_changed`. The opened repo in Settings › Repos & Git shows them and edits them (VM-3192): only what the
+  owner changed is compared (dry run), and exactly the settings that review showed as a change are sent.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).
