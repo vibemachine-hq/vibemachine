@@ -929,14 +929,13 @@ adapter's schema and refused when a value looks like a secret. Unknown providers
 Migration and legacy records (task VM-819, SPEC §17.44.8): after the data migration `VM-819-integrations` git providers
 (not `none`), the built-in git/registry (`builtin`, provider `vibemachine`), web push (`webpush`), ntfy/Telegram
 channels, an external registry setting (`registry`, per project `registry-<slug>`) and accounts (same id) are rows with
-`source` builtin/env/migrated and `migrated_from {table, key}`; the legacy settings pin `integrations.roles.*`. The
-platform still runs on the legacy records until the provider milestones, so: the master mirrors them into the rows at
-start and after old-path writes (a value is re-applied only when its legacy record changed — integration-side edits
-stay, a row the owner deleted is not recreated); writes on a row from `accounts` or `git_providers` (and creating a
-`claude`/`codex` or `gitea`/`github`/`gitlab` integration) go to the account / git provider; the global `repo_host`
-role the owner sets goes back to the default git provider (cleared = the default the master started with, never `none`
-unless that was it, VM-3100; an integration without a git provider record, such as Forgejo or Bitbucket, is the
-default itself, VM-3178; one limited to some projects or that hosts no repos is refused with 400 `not_allowed`). Settings v2 retired the settings that rows mirrored: the
+`source` builtin/env/migrated. Git hosts are integrations only (VM-3179): `/git/providers*` is an alias that reads and
+writes the same rows, and their `migrated_from` is null. Accounts keep records of their own (`migrated_from {table,
+key}`): the master mirrors them into the rows at start and after old-path writes (a value is re-applied only when its
+account changed — integration-side edits stay, a row the owner deleted is not recreated), and writes on such a row (and
+creating a `claude`/`codex` integration) go to the account. The global `repo_host` role is the default git host (cleared
+= the default the master started with, never `none` unless that was it, VM-3100; `none` may be set; one limited to some
+projects or that hosts no repos is refused with 400 `not_allowed`). Settings v2 retired the settings that rows mirrored: the
 notification channels' (VM-1693) and `registry.*` (VM-1695; data migration `VM-1695-registry`) — their rows are their
 own records (edited like any integration), a config patch carrying the old keys drops them with a notice, and the
 registry is `integrations.roles.registry` (default `builtin`, null = none) naming the row `RegistryService` reads

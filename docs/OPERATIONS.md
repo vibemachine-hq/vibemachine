@@ -137,7 +137,9 @@ fix, so they follow this procedure (task VM-858):
    Read the diff: every source record must appear once, nothing unexpected may be removed. For
    `VM-819-integrations` (integrations): one `integrations` row per git provider except `none`, plus `builtin` and
    `webpush`, ntfy/Telegram when configured, `registry`/`registry-<slug>` for external registries and one per account
-   (same id); `config` and `projects` change only under `integrations.roles`; no legacy table loses a row.
+   (same id); `config` and `projects` change only under `integrations.roles`. For `VM-3179-git-hosts` (git hosts are
+   integrations only): every row of `legacy_git_providers` goes away and its `integrations` row holds the same address,
+   owner and token secret; projects and repos change only where a host's name did.
 2. **Dev before prod.** Deploy the version to the dev instance first (its own data, e.g. a restored copy of a
    production backup) and check it: `vibem-master migrate status`, `vibem doctor`, then the affected pages and a run
    that merges, pushes an image and notifies.
@@ -161,8 +163,8 @@ fix, so they follow this procedure (task VM-858):
    it while the fix is made. Once a fixed version is deployed, release it with `vibem-master migrate retry <id>` (or
    the new version ships it under a new id); the next start takes a new backup and applies it.
 
-Old tables and settings are not dropped in the release that migrates them, so the previous version also works on the
-restored backup.
+Old tables and settings are not dropped in the release that migrates them (`VM-3179-git-hosts` drops the git provider
+table, which an earlier release migrated), so the previous version also works on the restored backup.
 
 ## Terminals
 

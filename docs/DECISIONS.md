@@ -7850,3 +7850,14 @@ Run page keeps the answer rows: it shows no cards.
 - New dependency `libsodium-wrappers` (ISC): GitHub takes secrets only as a libsodium sealed box, and Node's crypto has
   neither XSalsa20 nor BLAKE2b with a chosen length. It is loaded on first use.
 - A GitHub App now shows `Variables: write` and `Secrets: write` among the permissions it may lack.
+
+### 2027-01-02 — Git hosts are integrations only (owner request, VM-3179)
+
+- Owner: the old git providers layer goes away now that every git integration can do its work. This lifts "old tables are not
+  dropped" (2026-12-06, VM-819) for `git_providers`; the infrastructure backup before the migration is the way back.
+- `vibem git provider …` and `/git/providers` stay as thin aliases onto integrations until 0.6.0 and 2027-02-04: the
+  deprecation policy (COMPATIBILITY.md) promises that date, and its guard test holds it (agent).
+- A disabled integration that still hosts a project is enabled by the migration, with a notice: the old record hosted
+  regardless of that switch, so leaving it off would stop the project's clones and merges (agent).
+- The default host is the global role `repo_host`, which may name `none`. A host limited to some projects cannot be the
+  default (agent).

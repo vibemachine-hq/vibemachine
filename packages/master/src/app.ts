@@ -349,14 +349,7 @@ import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers, routerErrorBody } from './errors.js';
-import type {
-  Config,
-  ExtensionRegistry,
-  IntegrationAdapter,
-  IntegrationConfig,
-  MergeBranchResult,
-  RunPreview,
-} from '@vibem/shared';
+import type { Config, ExtensionRegistry, IntegrationAdapter, MergeBranchResult, RunPreview } from '@vibem/shared';
 import { giteaFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { moveLoopbackRemotes } from './git/builtin-remotes.js';
