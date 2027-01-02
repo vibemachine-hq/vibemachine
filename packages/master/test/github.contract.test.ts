@@ -12,7 +12,7 @@
 // unreachable = refused. Plus a fine-grained token (no X-OAuth-Scopes header) outside the shared suite.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { IntegrationConfig } from '@vibem/shared';
+import { GITHUB_TOKEN_PERMISSIONS, type IntegrationConfig } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import type { FetchLike } from '../src/git/fetch.js';
 import { GitHubIntegrationAdapter } from '../src/git/github-adapter.js';
@@ -217,6 +217,24 @@ describe('fine-grained token: the permissions of the agent ops (VM-3184)', () =>
       expect(by.get(c), c).toMatchObject({ ok: true, detail: null });
     expect(by.get('check_runs')).toMatchObject({ ok: false, detail: expect.stringMatching(/no fine-grained token/) });
     expect(r.permissions_note).toMatch(/not tested, GitHub checks them on use: Webhooks: write, Workflows: write$/);
+  });
+
+  it('the token hint names every permission the test asks for, and one made by it lacks none (VM-3187)', async () => {
+    const hint = new Map<string, string>(GITHUB_TOKEN_PERMISSIONS.map((p) => [p.name, p.level]));
+    const { r, by } = await check({});
+    const asked = r.capabilities.filter((c) => c.name !== 'check_runs').flatMap((c) => c.missing_scopes);
+    expect(asked.length).toBeGreaterThan(0);
+    for (const scope of asked) {
+      const [, name, level] = /^(.+?): (read|write)/.exec(scope)!;
+      expect(hint.get(name!) === 'write' || hint.get(name!) === level, scope).toBe(true);
+    }
+    expect(by.get('webhooks')?.ok).toBe(false);
+    const keys: Record<string, string> = { 'Pull requests': 'pulls', 'Commit statuses': 'statuses', Webhooks: 'hooks' };
+    const granted = Object.fromEntries(
+      GITHUB_TOKEN_PERMISSIONS.map((p) => [keys[p.name] ?? p.name.toLowerCase(), p.level]),
+    );
+    const made = await check(granted);
+    expect(made.r.capabilities.flatMap((c) => c.missing_scopes)).toEqual([]);
   });
 
   it('read only: reading works, writing is named; without a workflow Actions: write is listed as not tested', async () => {

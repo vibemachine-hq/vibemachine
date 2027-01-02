@@ -175,10 +175,18 @@ export function cpusText(n: number): string {
   return `${n} ${n === 1 ? 'CPU' : 'CPUs'}`;
 }
 
-/** A controller/chat session that was refreshed but has not ended yet (its stop is on the way to the node). */
 /** Activity that can make an account usable again (VM-1418): held controller messages are tried at once. */
 const ACCOUNT_FREED_EVENTS: ReadonlySet<string> = new Set(['account.state', 'account.created', 'account.updated']);
 
+/**
+ * Events after which a node may have room for a session (VM-3200): a run ended, a session went to sleep, a node's
+ * settings or state changed.
+ */
+const ROOM_FREED_EVENTS: ReadonlySet<string> = new Set(['run.ended', 'run.idle', 'node.updated', 'node.status']);
+/** Free memory is known only from the next heartbeats: while messages wait for a session they are a reason too, this often. */
+const ROOM_HEARTBEAT_MS = 60_000;
+
+/** A controller/chat session that was refreshed but has not ended yet (its stop is on the way to the node). */
 export function refreshPending(run: Pick<Run, 'status' | 'reason'>): boolean {
   return !ENDED_RUN_STATUSES.has(run.status) && (run.reason?.startsWith('refreshed (') ?? false);
 }
@@ -539,6 +547,14 @@ export class RunService {
 
   /** The controller queue's delivery timer (task VM-645); only armed once {@link startPendingDelivery} ran. */
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Controller chats (`<project>:<chat>`) whose messages wait because no session could take them, not for a usage limit
+   * (VM-3200): tried again when a node may have room. A turn that fails on its limit is not in it, so its own end never
+   * sends it again.
+   */
+  private readonly waitingForSession = new Set<string>();
+  /** When a heartbeat last made the master try them again. */
+  private roomTriedAt = 0;
   private pendingArmed = false;
   /** Deliveries of held messages on their way to the node (VM-2361), by project and chat; settle, never reject. */
   private readonly heldInFlight = new Map<string, Promise<void>>();
@@ -549,6 +565,7 @@ export class RunService {
   /** Stops listening for accounts that become usable (VM-1418), set while the delivery is armed. */
   private pendingUnsubscribe: (() => void) | null = null;
   private startedUnsubscribe: (() => void) | null = null;
+  private roomUnsubscribe: (() => void) | null = null;
   /** Adds a note to an inbox item's thread (late binding: the inbox is built after the service). */
   private noteItem: ((itemId: string, text: string) => void) | null = null;
   /** Context for a controller's next owner message (VM-1035: outcomes of approved calls), by controller actor. */
@@ -3387,6 +3404,7 @@ export class RunService {
     chat: string | null = null,
   ): ControllerDelivery {
     const store = this.opts.repos.controllerPending!;
+    this.waitingForSession.delete(`${project.id}:${chat ?? ''}`);
     const now = this.now();
     const note = queuedNote(limit, now, redelivery);
     for (const m of messages) {
@@ -3437,6 +3455,7 @@ export class RunService {
     chat: string | null = null,
   ): ControllerDelivery {
     const store = this.opts.repos.controllerPending!;
+    this.waitingForSession.add(`${project.id}:${chat ?? ''}`);
     const note = `The controller cannot take messages now (${reason}); queued, it goes in once a controller session runs.`;
     for (const m of messages) {
       store.create({
@@ -3473,6 +3492,7 @@ export class RunService {
   /** Held messages reached the controller: removed from the queue, their items told. */
   private pendingDelivered(project: Project, held: readonly ControllerPendingMessage[], run: Run): void {
     this.opts.repos.controllerPending?.delete(held.map((m) => m.id));
+    for (const m of held) this.waitingForSession.delete(`${m.project_id}:${m.chat_id ?? ''}`);
     for (const m of held) {
       if (m.inbox_item_id) {
         this.noteItem?.(m.inbox_item_id, `Delivered to the controller after its usage limit (session ${run.id}).`);
@@ -3608,6 +3628,16 @@ export class RunService {
         if ((e.data as { run?: { mode?: string } } | undefined)?.run?.mode !== 'controller') return;
         if (this.opts.repos.controllerPending?.list(e.project_id).length) this.armPending(0);
       }) ?? null;
+    // Room on a node (VM-3200): what waits for a session goes in now, not at the next retry.
+    this.roomUnsubscribe ??=
+      this.opts.events?.subscribe((e) => {
+        const type = e.type === 'activity' ? (e.data as { type?: string }).type : e.type;
+        if (!type || this.waitingForSession.size === 0) return;
+        const beat = type === 'node.heartbeat' && this.now() - this.roomTriedAt >= ROOM_HEARTBEAT_MS;
+        if (!beat && !ROOM_FREED_EVENTS.has(type)) return;
+        if (beat) this.roomTriedAt = this.now();
+        this.armPending(0);
+      }) ?? null;
     this.armPending();
   }
 
@@ -3622,6 +3652,8 @@ export class RunService {
     this.pendingUnsubscribe = null;
     this.startedUnsubscribe?.();
     this.startedUnsubscribe = null;
+    this.roomUnsubscribe?.();
+    this.roomUnsubscribe = null;
     if (this.pendingTimer) clearTimeout(this.pendingTimer);
     this.pendingTimer = null;
   }

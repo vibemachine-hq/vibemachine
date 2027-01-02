@@ -22,6 +22,7 @@ import { RunService, type RunDispatcher } from './service.js';
 let mdb: MasterDatabase;
 let svc: RunService;
 let gc: GlobalController;
+let events: EventBus;
 let internal: Project;
 let sent: { kind: 'start' | 'input' | 'resume' | 'stop'; run: string; text: string }[];
 let nowMs: number;
@@ -29,7 +30,7 @@ let nowMs: number;
 beforeEach(() => {
   nowMs = Date.parse('2026-12-17T16:00:00.000Z');
   mdb = memoryDb();
-  const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
   const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
   vault.put({ name: 'CLAUDE_A', value: 'sk-ant-oat01-abcdef' }); // secret-scan: allow (fake)
   const accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events, now: () => nowMs });
@@ -183,6 +184,31 @@ describe('global controller chats (VM-2120)', () => {
       expect(sent).toMatchObject([{ kind: 'resume', run: side.id, text: expect.stringContaining('back to it') }]);
       expect(gc.chats().items[1]!.waiting).toBeNull();
     });
+
+    it.each(['run.ended', 'run.idle', 'node.updated', 'node.heartbeat'])(
+      'a waiting message goes in on %s, not at the next retry (VM-3200)',
+      async (type) => {
+        svc.startPendingDelivery();
+        ram(7000);
+        running(await gc.say('hello', 'owner'));
+        ram(1100);
+        const chat = await gc.openChat({ text: 'side topic' }, 'owner');
+        expect(chat.run_id).toBeNull();
+        sent = [];
+        const event = () => events.publish({ type, actor: 'system', summary: type, data: {} } as never);
+        // No room yet: it keeps waiting, once.
+        event();
+        await svc.deliverPending();
+        expect(svc.controllerPending(internal, chat.id).items).toHaveLength(1);
+        nowMs += 60_000;
+        ram(7000);
+        event();
+        await vi.waitFor(() =>
+          expect(sent).toMatchObject([{ kind: 'start', text: expect.stringContaining('side topic') }]),
+        );
+        expect(svc.controllerPending(internal, chat.id).items).toEqual([]);
+      },
+    );
 
     it('the only chat awake always wakes', async () => {
       ram(7000);

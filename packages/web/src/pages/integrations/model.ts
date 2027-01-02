@@ -3,6 +3,7 @@
  * and the small texts of a card (health, where a row is managed, who uses it). Pure functions, tested without a DOM.
  */
 import {
+  githubTokenPermissionsText,
   NOTIFY_EVENTS,
   type NotifyEvent,
   INTEGRATION_EXTRA_SECRET_FIELDS,
@@ -483,7 +484,7 @@ export function tokenGuideFor(provider: string, url: string): TokenGuide | null 
       return {
         href: `${origin}/settings/tokens/new`,
         scopes: 'repo (classic token)',
-        note: 'Add delete_repo to let it delete repos too. Fine-grained tokens need Administration, Contents, Issues and Pull requests (read and write) and Commit statuses (read), and the pipeline step check_ci fails with them.',
+        note: `Add delete_repo to let it delete repos too. Fine-grained tokens need ${githubTokenPermissionsText()}; repo settings also use Variables and Secrets (read and write). The pipeline step check_ci fails with fine-grained tokens.`,
       };
     case 'gitlab':
       return origin
