@@ -197,7 +197,10 @@ describe('integrations API (VM-817)', () => {
       ['project', true],
       ['pull_robot', false],
     ]);
-    expect(fields('forgejo')).toEqual([expect.objectContaining({ key: 'owner', label: 'Owner', required: false })]);
+    expect(fields('forgejo')).toEqual([
+      expect.objectContaining({ key: 'owner', label: 'Owner', required: false }),
+      expect.objectContaining({ key: 'clone_from_url', boolean: true, required: false }),
+    ]);
     expect(fields('bitbucket')).toEqual([
       expect.objectContaining({ key: 'owner', label: 'Workspace', required: true }),
     ]);

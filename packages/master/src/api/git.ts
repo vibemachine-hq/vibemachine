@@ -78,6 +78,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
     if (principal?.grant.kind !== 'owner') {
       ownerOnlyFields(body, ['url', 'token_secret'], permissionOpens(request, 'integrations.edit'));
     }
+    git.providers.refuseCloneUrlChange(params.name, body);
     return git.providers.patch(params.name, body, ifMatch, actorOf(principal));
   });
   registerRoute(api, routes.deleteGitProvider, deps, ({ params, query, ifMatch, principal, request }) => {

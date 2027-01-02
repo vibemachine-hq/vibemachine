@@ -10,6 +10,7 @@ import { maskUrlSecrets } from '../server-environment.js';
 import {
   aiRunModes,
   aiServesMode,
+  CLONE_FROM_URL,
   mcpSessionModes,
   WORK_MODES,
   type Config,
@@ -23,6 +24,7 @@ import {
   POLLED_PROVIDERS,
   type IntegrationRole,
   type JsonObject,
+  type Repo,
   type ProjectIntegrationRole,
   type ProjectIntegrations,
   integrationHealthKey,
@@ -68,6 +70,8 @@ import { pipelineIntegrationNames, renameStepIntegration } from '../pipelines/in
 import { renameInConfig } from '../config/rename-refs.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { cloneSourceChanged, remoteMoves, type CloneSource, type RemoteMove } from '../git/clone-remotes.js';
+import { clonesFromUrl } from '../git/clone-host.js';
 import type { GitProvider } from '../git/provider.js';
 import type { GitIntegrationHost, GitIntegrationHosts } from '../git/providers.js';
 import { HealthItems } from '../inbox/health.js';
@@ -909,6 +913,8 @@ export class IntegrationService {
     };
     walk(settings, '', '');
     if ((POLLED_PROVIDERS as readonly string[]).includes(provider)) problems.push(...eventSettingProblems(settings));
+    if (settings[CLONE_FROM_URL] !== undefined && typeof settings[CLONE_FROM_URL] !== 'boolean')
+      problems.push(`settings.${CLONE_FROM_URL} is true or false`);
     if (problems.length) throw HttpError.badRequest(problems.join('; '), { problems });
     const schema = this.adapter(provider)?.settingsSchema;
     if (!schema) return settings;
@@ -1103,6 +1109,79 @@ export class IntegrationService {
     // Its name may be a former one of another backend (VM-2322): values read through that one are not its own.
     if (row.kinds.includes('secrets')) this.externalSecrets.forget(row.name);
     return this.entry(row);
+  }
+
+  /**
+   * {@link patch}, and the remotes of the repos it hosts follow when their clone URLs change with it (VM-3182): both
+   * in one transaction, so no repo is left with an address its provider does not know. A server that does not answer
+   * refuses the change (503).
+   */
+  async change(
+    ref: string,
+    body: IntegrationPatch,
+    ifMatch: number[] | undefined,
+    actor: string,
+  ): Promise<Integration> {
+    const row = this.row(ref);
+    const source = this.cloneSources(row, body);
+    if (!source) return this.patch(ref, body, ifMatch, actor);
+    checkVersion(row, ifMatch);
+    const git = this.adapter(row.provider)!.facets!.git!(this.adapterConfig(row));
+    let moves: RemoteMove[];
+    try {
+      moves = await remoteMoves(this.hostedRepos(row), git, source.from, source.to);
+    } catch (err) {
+      throw new HttpError(
+        503,
+        'unavailable',
+        `the repos of ${row.name} could not be looked up, nothing was changed: ${this.scrub(String((err as Error).message), [])}`,
+      );
+    }
+    return this.atomic(() => {
+      if (this.repo.get(row.id)?.version !== row.version) {
+        throw HttpError.conflict(`integration ${row.name} was changed meanwhile: try again`);
+      }
+      const changed = this.patch(ref, body, undefined, actor);
+      for (const move of moves) this.moveRemote(move, actor);
+      return changed;
+    });
+  }
+
+  /** The clone addresses before and after a patch that changes them; null when it does not. */
+  private cloneSources(row: IntegrationRow, body: IntegrationPatch): { from: CloneSource; to: CloneSource } | null {
+    if (row.source === 'env' || row.source === 'builtin' || !this.adapter(row.provider)?.facets?.git) return null;
+    if (!INTEGRATION_SETTING_FIELDS[row.provider]?.some((f) => f.key === CLONE_FROM_URL)) return null;
+    const url = (u: string | null) => u || 'https://gitlab.com'; // only GitLab goes without one
+    const from = { own: clonesFromUrl(row), url: url(row.url) };
+    const to = {
+      own: body.settings ? clonesFromUrl({ settings: body.settings }) : from.own,
+      url: url(body.url === undefined ? row.url : body.url),
+    };
+    return cloneSourceChanged(from, to) ? { from, to } : null;
+  }
+
+  /** The repos a git integration hosts for their projects, with its credential; archived projects' too. */
+  private hostedRepos(row: IntegrationRow): Repo[] {
+    const { repos, projects } = this.deps.repos;
+    const name = gitHostName(row);
+    if (!name || !repos) return [];
+    return repos
+      .listAll()
+      .filter((r) => r.provider_access && (r.host ?? projects.get(r.project_id)?.git_provider) === name);
+  }
+
+  private moveRemote({ id, from, to }: RemoteMove, actor: string): void {
+    const { repos, projects } = this.deps.repos;
+    if (repos?.get(id)?.remote !== from) return;
+    const repo = repos.update(id, { remote: to });
+    if (!repo) return;
+    this.deps.events?.publish({
+      type: 'repo.updated',
+      project_id: repo.project_id,
+      actor,
+      summary: `repo ${repo.name} of ${projects.get(repo.project_id)?.name ?? repo.project_id}: clone URL is ${to} now`,
+      data: { repo, fields: ['remote'] } as unknown as JsonObject,
+    });
   }
 
   patch(ref: string, body: IntegrationPatch, ifMatch: number[] | undefined, actor: string): Integration {

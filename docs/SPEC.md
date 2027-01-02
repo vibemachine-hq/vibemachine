@@ -8862,8 +8862,16 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   when its origin is not the integration's, the master asks it once (5 s, the bare origin, no credential). No answer = the
   test still passes with a `warnings[]` line naming the host, the cause and the setting (card, dialog, CLI). Adding a repo
   on such a host answers the warning `clone_host_unreachable`, the outage card of that host (VM-3123) names the
-  integration and the setting, and the git proxy's 502 carries the cause as text, which git prints. The host is never
-  swapped for the integration's: the clone URL decides what the provider hosts and may get its credential (VM-1364).
+  integration and the setting, and the git proxy's 502 carries the cause as text, which git prints. By itself
+  VibeMachine never swaps the host for the integration's: the clone URL decides what the provider hosts and may get its credential (VM-1364).
+- **Clone from this URL (task VM-3182)**: `settings.clone_from_url: true` of a Gitea, Forgejo or GitLab integration builds
+  every clone URL as `<integration url>/<owner>/<name>.git` (a path the server is served below included), for a server
+  whose own address cannot be changed. The provider answers with it, so new repos, the hosting check and the credential
+  all follow that one address; a remote on the advertised host is then foreign and gets no credential. Switching it, or
+  changing the URL while it is on, moves the stored remotes of the repos the integration hosts in the same transaction
+  (`repo.updated` each); SSH remotes and repos with no provider access stay. The server is asked which remotes are its
+  own: no answer = 503 and no change (a new URL needs no answer, the old address may be gone). Owner only, whatever
+  `permissions` open; `PATCH /git-providers/:name {url}` is refused while it is on. Not for the Gitea of `VIBEM_GITEA_URL`.
 - **Bitbucket Cloud (task VM-1160)**: the `bitbucket` adapter (kind git; no URL: api.bitbucket.org/2.0 only, Data
   Center is not supported; setting `owner` = the workspace slug, required). Auth `basic` = the account name (or the
   e-mail of an Atlassian API token) + the app password / API token; auth `token` = a workspace, project or repository
