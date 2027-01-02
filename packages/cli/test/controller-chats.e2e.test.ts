@@ -1,7 +1,7 @@
 // The global controller's chats in the CLI (VM-2117): `vibem controller chat ls|new|rename|main|close`, `--chat` on the
 // controller commands, and `vibem run ls --mode controller` naming each session's chat.
 import type { Project, Run } from '@vibem/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
@@ -123,5 +123,31 @@ describe('vibem controller chat (VM-2117)', () => {
     expect((await set('30')).code).toBe(0);
     expect((await vibem(['controller', 'chat', 'new', '--title', 'more'])).code).toBe(0);
     expect((await vibem(['controller', 'chat', 'ls'])).out.at(-1)).toMatch(/^2 of 30 chats open/);
+  });
+
+  it('say to a sleeping chat without room on its node says that the message waits and why (VM-3181)', async () => {
+    const main = m.db.repos.runs.list({ project_id: internal.id, mode: 'controller' }).find((r) => !r.chat_id)!;
+    const chat = await vibem(['controller', 'chat', 'new', '--title', 'Full node']);
+    const id = chat.out[0]!.split(' ')[0]!;
+    const side = session(id);
+    const resources = { limits: {}, requests: { cpus: 0, memory_mb: 2048, pids: 0, disk_gb: 0 } };
+    m.db.repos.runs.update(side.id, { status: 'idle', node_id: main.node_id, resources } as never);
+    m.db.repos.runs.update(main.id, { status: 'running' } as never);
+    m.db.repos.nodes.recordHeartbeat(main.node_id!, {
+      at: new Date().toISOString(),
+      ram: { total_mb: 8000, free_mb: 1100 },
+    } as never);
+    // The stand-in node holds no channel: only its room counts here.
+    vi.spyOn(m.app.runs!, 'wakeBlocker').mockReturnValue(null);
+    const before = sent.length;
+    const said = await vibem(['controller', 'say', '--chat', id, 'hello?']);
+    expect(said.code, said.err.join('\n')).toBe(0);
+    expect(said.out[0]).toMatch(
+      /^the message waits and goes in by itself: node \S+ has no room for another chat session/,
+    );
+    expect(sent).toHaveLength(before);
+    const ls = (await vibem(['controller', 'chat', 'ls'])).out;
+    expect(ls.find((l) => l.startsWith(id))).toMatch(/\swaiting\s/);
+    expect(ls.find((l) => l.startsWith(`${id} waits: `))).toMatch(/has no room/);
   });
 });
