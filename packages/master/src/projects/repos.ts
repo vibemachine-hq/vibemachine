@@ -308,10 +308,13 @@ export class RepoService {
   private async cloneHostWarning(git: GitProvider, remote: string, name: string): Promise<RepoWarning[]> {
     // The built-in server is this master itself.
     if (!this.opts.probe || git.name === 'builtin') return [];
-    const problem = await cloneHostProblem({ provider: git.name, advertised: remote, probe: this.opts.probe });
-    if (!problem) return [];
-    const then = `then give the repo its new clone URL (vibem repo set ${name} --remote <url>)`;
-    return [{ code: 'clone_host_unreachable', message: `${problem}; ${then}` }];
+    const problem = await cloneHostProblem({
+      provider: git.name,
+      advertised: remote,
+      then: `then give the repo its new clone URL (vibem repo set ${name} --remote <url>)`,
+      probe: this.opts.probe,
+    });
+    return problem ? [{ code: 'clone_host_unreachable', message: problem }] : [];
   }
 
   /** {@link RepoServiceOptions.inspectRemote}, never throwing (a check that fails adds nothing). */

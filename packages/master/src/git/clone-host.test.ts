@@ -75,6 +75,7 @@ describe.each(ADAPTERS)('%s: the advertised clone host', (name, Adapter, setting
       expect(r.warnings![0]).toContain(FOREIGN);
       expect(r.warnings![0]).toContain('its host name could not be resolved');
       expect(r.warnings![0]).toContain(setting);
+      expect(r.warnings![0]).toContain('Clone from this URL');
       // Only the bare address is asked; every request with the token stays on the integration's own server.
       expect(p.asked).toEqual([`${FOREIGN}/`]);
       expect(s.calls.every((c) => c.url.origin === BASE)).toBe(true);

@@ -25,7 +25,7 @@ import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
-import { cloneHostFix } from '../git/clone-host.js';
+import { CLONE_FROM_URL_INSTEAD, cloneHostFix } from '../git/clone-host.js';
 import { remoteOrigin } from '../projects/repos.js';
 import { looksLikeOutage } from '../runs/setup-retry.js';
 import type { ServiceProbe } from './probe.js';
@@ -445,7 +445,8 @@ export class ServiceOutages {
         if (!row || !fix || !remoteOrigin(row.url)) continue;
         return (
           `The integration ${row.name} (${remoteOrigin(row.url)}) gives this address for its clones. If only this ` +
-          `address does not answer, ${fix}, then give its repos their new clone URL (vibem repo set <repo> --remote <url>).`
+          `address does not answer, ${fix}, then give its repos their new clone URL (vibem repo set <repo> --remote <url>).` +
+          (row.source === 'env' ? '' : ` ${CLONE_FROM_URL_INSTEAD}.`)
         );
       }
     }

@@ -8856,7 +8856,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   when its origin is not the integration's, the master asks it once (5 s, the bare origin, no credential). No answer = the
   test still passes with a `warnings[]` line naming the host, the cause and the setting (card, dialog, CLI). Adding a repo
   on such a host answers the warning `clone_host_unreachable`, the outage card of that host (VM-3123) names the
-  integration and the setting, and the git proxy's 502 carries the cause as text, which git prints. By itself
+  integration and the setting (all three texts also name "Clone from this URL", below), and the git proxy's 502 carries the cause as text, which git prints. By itself
   VibeMachine never swaps the host for the integration's: the clone URL decides what the provider hosts and may get its credential (VM-1364).
 - **Clone from this URL (task VM-3182)**: `settings.clone_from_url: true` of a Gitea, Forgejo or GitLab integration builds
   every clone URL as `<integration url>/<owner>/<name>.git` (a path the server is served below included), for a server
