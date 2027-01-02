@@ -2253,6 +2253,12 @@ export const NodeMountsWatchMessage = z.object({
 });
 export type NodeMountsWatchMessage = z.infer<typeof NodeMountsWatchMessage>;
 
+/** Targets one alert can go out on: the `integrations` of {@link NodeWatchdogConfigMessage} and Web Push. */
+const WATCHDOG_CHANNELS_MAX = 21;
+const WatchdogChannelName = z.string().max(64);
+/** What `pushed` of a master before VM-2956 takes; one report over it was lost there without a word. */
+const WATCHDOG_PUSHED_LIMITS = { names: 10, length: 20 };
+
 export const WatchdogEvent = z.object({
   id: z.string().min(1).max(64),
   kind: z.literal('master_unreachable'),
@@ -2264,11 +2270,28 @@ export const WatchdogEvent = z.object({
   ended_at: Timestamp.nullable(),
   /** The last connection error the node saw. */
   reason: z.string().max(300),
-  /** Channels the direct alert went out on (`local` = only the node's own alert log). */
-  pushed: z.array(z.string().max(20)).max(10),
+  /**
+   * Channels the direct alert went out on (`local` = only the node's own alert log). Shortened by a node since VM-2956
+   * to what every master takes; nodes before it send all names here.
+   */
+  pushed: z.array(WatchdogChannelName).max(WATCHDOG_CHANNELS_MAX),
+  /** All of them in full, where `pushed` had to be shortened (VM-2956; older masters ignore it). */
+  channels: z.array(WatchdogChannelName).max(WATCHDOG_CHANNELS_MAX).optional(),
   errors: z.array(z.string().max(300)).max(10),
 });
 export type WatchdogEvent = z.infer<typeof WatchdogEvent>;
+
+/** An outage as a node reports it to a master of any version: {@link WatchdogEvent.pushed} within the old limits. */
+export function watchdogReport(event: WatchdogEvent): WatchdogEvent {
+  const { names, length } = WATCHDOG_PUSHED_LIMITS;
+  const all = event.channels ?? event.pushed;
+  if (all.length <= names && all.every((n) => n.length <= length)) return event;
+  return { ...event, pushed: all.slice(0, names).map((n) => n.slice(0, length)), channels: all };
+}
+
+/** The channels an outage was announced on; empty when only the node's own log has it. */
+export const watchdogChannels = (event: WatchdogEvent): string[] =>
+  (event.channels ?? event.pushed).filter((c) => c !== 'local');
 
 export const NodeWatchdogEventsMessage = z.object({
   type: z.literal('watchdog.events'),
