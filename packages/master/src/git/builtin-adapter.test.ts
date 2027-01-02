@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ExtensionRegistry, type GitProvider } from '@vibem/shared';
 import { afterAll, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
 import { contractConfig, describeIntegrationAdapterContract } from '../../test/integration-contract.js';
-import { giteaFactory, hostedFactory, registerMasterBuiltins, vaultBackedConfig } from '../extensions.js';
+import { giteaFactory, registerMasterBuiltins, vaultBackedConfig } from '../extensions.js';
+import { IntegrationService } from '../integrations/service.js';
 import { BuiltinGitProvider } from './builtin.js';
 import { BuiltinGitIntegrationAdapter } from './builtin-adapter.js';
 import { GiteaIntegrationAdapter } from './gitea-adapter.js';
@@ -127,23 +129,22 @@ describe('git adapters in the master registry (VM-828)', () => {
     };
     const reg = new ExtensionRegistry().register('adapter', new GitHubIntegrationAdapter({ fetch: fetchFn }));
     registerMasterBuiltins({ env, vault: undefined, registry: reg, processEnv: {} });
-    const gh = hostedFactory(
-      { reveal: () => token },
-      reg,
-    )({ kind: 'github', url: 'https://github.com', owner: null, tokenSecret: 'GH' });
+    const db = memoryDb();
+    const service = new IntegrationService({
+      repos: db.repos,
+      registry: reg,
+      vault: { get: () => ({}), reveal: () => token } as never,
+    });
+    service.create(
+      { name: 'gh', provider: 'github', url: 'https://github.com', auth: { method: 'token', secret: 'GH' } },
+      'owner',
+    );
+    const gh = service.integrationGit('gh')!;
     expect((await gh.check()).ok).toBe(true);
     token = 'gh-rotated-token';
     await gh.check();
     expect(new Set(auth)).toEqual(new Set(['Bearer gh-first-token', 'Bearer gh-rotated-token']));
-    // A registry without the adapter keeps the direct provider.
-    expect(
-      hostedFactory({ reveal: () => token })({
-        kind: 'github',
-        url: 'https://github.com',
-        owner: null,
-        tokenSecret: 'GH',
-      }).name,
-    ).toBe('github');
+    db.close();
   });
 
   it('builds Gitea through the adapter facet, reading the token from the vault on every call', async () => {

@@ -44,7 +44,7 @@ import { CI_TAIL_DEFAULT, CI_TAIL_MAX, readCiLogs } from '../git/ci-logs.js';
 import { ciResultTrust, protectedRefs, type CiTrust } from '../git/ci-trust.js';
 import { normalizeRemote, providerRepoName } from '../git/protect.js';
 import { remoteName } from '../git/provider-sync.js';
-import { gitHostName } from './legacy-bridge.js';
+import { gitHostName } from './git-host.js';
 import type { IntegrationService } from './service.js';
 import { trackerRepo, unconfirmedName } from './tracker-scope.js';
 
@@ -65,8 +65,8 @@ export interface IntegrationOpsDeps {
   repos: Pick<Repositories, 'projects' | 'repos'>;
   permissions?: PermissionService;
   events?: EventBus;
-  /** The legacy git provider a migrated git integration mirrors (key = git provider name, VM-819). */
-  legacyGit?: (name: string) => GitProvider | undefined;
+  /** The git provider of a host the environment made, by its name. */
+  hostGit?: (name: string) => GitProvider | undefined;
   /** The record name of the project's current git provider, not its kind (its repo host until the git code reads `integrations.roles`). */
   projectGitName?: (projectId: string) => string | undefined;
   ratePerMinute?: () => number;
@@ -636,10 +636,9 @@ export class IntegrationOpsService {
 
   // ── catalog ────────────────────────────────────────────────────────────────
 
-  /** The legacy git provider a migrated git integration mirrors. */
-  private legacyGit(row: IntegrationRow): GitProvider | undefined {
-    if (row.migrated_table !== 'git_providers' || !row.migrated_key) return undefined;
-    return this.deps.legacyGit?.(row.migrated_key);
+  /** The git provider the environment built for a row (`VIBEM_GITEA_*`, a plugin without an adapter). */
+  private envGit(row: IntegrationRow): GitProvider | undefined {
+    return row.source === 'env' ? this.deps.hostGit?.(row.name) : undefined;
   }
 
   /** Every op of an integration with how to run it. */
@@ -649,11 +648,11 @@ export class IntegrationOpsService {
     for (const op of adapter?.ops ?? []) if (row.kinds.includes(op.kind)) out.set(op.name, op);
     if (row.kinds.includes('git')) {
       const facet = adapter?.facets?.git;
-      const legacy = this.legacyGit(row);
-      const source = facet ?? (legacy ? () => legacy : undefined);
+      const built = this.envGit(row);
+      const source = facet ?? (built ? () => built : undefined);
       if (source) {
-        // Probe what the provider implements without credentials: the facet with an empty config, else the legacy one.
-        const probe = legacy ?? (facet ? safe(() => facet(this.blankConfig(row))) : undefined);
+        // Probe what the provider implements without credentials: the facet with an empty config, else the built one.
+        const probe = built ?? (facet ? safe(() => facet(this.blankConfig(row))) : undefined);
         for (const op of gitOps(source)) {
           if (!out.has(op.name) && probe && op.has(probe)) out.set(op.name, op);
         }
@@ -803,8 +802,8 @@ export class IntegrationOpsService {
 
   /** The integration's git provider with its credential on the master; undefined when it has none. */
   private async gitOf(row: IntegrationRow): Promise<{ git: GitProvider; cfg?: IntegrationConfig } | undefined> {
-    const legacy = this.legacyGit(row);
-    if (legacy) return { git: legacy };
+    const built = this.envGit(row);
+    if (built) return { git: built };
     const facet = this.deps.integrations.adapter(row.provider)?.facets?.git;
     if (!facet) return undefined;
     await this.deps.integrations.prepare(row);
@@ -1186,4 +1185,4 @@ function safe<T>(fn: () => T): T | undefined {
 
 /** Whether the integration is the project's git provider `git`, by its record or itself (VM-3178). */
 const hostsProject = (row: IntegrationRow, git: string | undefined): boolean =>
-  row.migrated_table !== 'builtin' && !!git && gitHostName(row) === git;
+  row.source !== 'builtin' && !!git && gitHostName(row) === git;

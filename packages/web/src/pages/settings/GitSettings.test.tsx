@@ -74,7 +74,6 @@ describe('A provider whose token cannot push or merge (VM-2516)', () => {
     kinds: ['git' as const],
     enabled,
     allowed_projects: [],
-    migrated_from: { table: 'git_providers', key: 'gitea-hunt' },
     mcp: { enabled: false },
     capabilities: { items, detected_at: '2026-12-22T00:00:00Z' },
   });
@@ -84,7 +83,16 @@ describe('A provider whose token cannot push or merge (VM-2516)', () => {
     const info = { kind: 'gitea', url: 'http://gitea.example.com', owner: null, error: null };
     const caps = { ...capabilities, merge: true, push_events: true };
     client.setQueryData(GIT_PROVIDERS_KEY, [
-      { ...info, name: 'gitea-hunt', version: 1, is_default: true, projects: 0, capabilities: caps, last_check },
+      {
+        ...info,
+        name: 'gitea-hunt',
+        integration: '01JINT00000000000000000001',
+        version: 1,
+        is_default: true,
+        projects: 0,
+        capabilities: caps,
+        last_check,
+      },
     ]);
     client.setQueryData(GIT_PROVIDER_KEY, {
       ...info,
@@ -170,11 +178,14 @@ describe('every git host is one row (VM-3178)', () => {
     ).replace(/<!-- -->/g, '');
   };
 
-  it('an integration without a record has the same row and actions as a provider record', () => {
+  it('every host has the same row and actions, whatever its kind', () => {
     const html = render(
-      [host('home', 'gitea'), host('codeberg', 'forgejo', { integration: 'F1', projects: 2, is_default: true })],
       [
-        integration('G1', 'home', { migrated_from: { table: 'git_providers', key: 'home' } }),
+        host('home', 'gitea', { integration: 'G1' }),
+        host('codeberg', 'forgejo', { integration: 'F1', projects: 2, is_default: true }),
+      ],
+      [
+        integration('G1', 'home'),
         integration('F1', 'codeberg', { last_test: { ok: true, warnings: ['the clone address is out of reach'] } }),
       ],
     );

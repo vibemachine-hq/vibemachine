@@ -4,8 +4,7 @@ import { NO_REGISTRY, registryOfRow, type RegistryRow } from './of-row.js';
 const row = (over: Partial<RegistryRow>): RegistryRow => ({
   source: 'owner',
   provider: 'oci',
-  migrated_table: null,
-  migrated_key: null,
+  name: 'images',
   kinds: ['registry'],
   url: 'https://registry.example.com',
   auth: { method: 'basic', username: 'ci', secret: 'REG_TOKEN', extra: {} },
@@ -33,8 +32,7 @@ describe('registryOfRow (VM-1694, the whole setting since VM-1695)', () => {
     const gitea = row({
       source: 'migrated',
       provider: 'gitea',
-      migrated_table: 'git_providers',
-      migrated_key: 'home',
+      name: 'home',
       kinds: ['git', 'registry'],
       auth: { method: 'token', username: null, secret: 'GITEA_TOKEN', extra: {} },
     });

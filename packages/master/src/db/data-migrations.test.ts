@@ -19,16 +19,28 @@ import {
   rollbackDataMigration,
   type DataMigration,
 } from './data-migrations.js';
+import { legacyGitProviders } from '../integrations/git-hosts-migration.js';
+import { seedGitProviders } from '../../test/legacy-git-providers.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
+
+const owners = (d: MasterDatabase) =>
+  new Map(
+    (
+      d.sqlite.prepare('SELECT name, owner FROM legacy_git_providers ORDER BY name').all() as {
+        name: string;
+        owner: string | null;
+      }[]
+    ).map((g) => [g.name, g.owner]),
+  );
 
 /** A stand-in for VM-819: git providers become integrations, the old row is re-pointed. */
 const toIntegrations: DataMigration = {
   id: 'TEST-integrations',
   title: 'git providers → integrations',
   infrastructure: true,
-  tables: ['integrations', 'git_providers', 'secrets'],
+  tables: ['integrations', 'legacy_git_providers', 'secrets'],
   up(db) {
-    for (const g of db.repos.gitProviders.list()) {
+    for (const g of legacyGitProviders(db)) {
       if (g.name === 'obsolete' || db.repos.integrations.byName(g.name)) continue;
       db.repos.integrations.create({
         name: g.name,
@@ -46,9 +58,9 @@ const toIntegrations: DataMigration = {
         migrated_table: 'git_providers',
         migrated_key: g.name,
       });
-      db.repos.gitProviders.update(g.name, { owner: 'migrated' });
+      db.sqlite.prepare("UPDATE legacy_git_providers SET owner = 'migrated' WHERE name = ?").run(g.name);
     }
-    db.sqlite.prepare("DELETE FROM git_providers WHERE name = 'obsolete'").run();
+    db.sqlite.prepare("DELETE FROM legacy_git_providers WHERE name = 'obsolete'").run();
   },
 };
 const plain: DataMigration = {
@@ -65,13 +77,10 @@ describe('data migrations (VM-858)', () => {
   let db: MasterDatabase;
 
   const seed = (d: MasterDatabase) => {
-    d.repos.gitProviders.create({
-      name: 'gitea-lan',
-      kind: 'gitea',
-      url: 'https://gitea.example.com',
-      token_secret: 'T',
-    });
-    d.repos.gitProviders.create({ name: 'obsolete', kind: 'gitea', url: 'https://old.example.com' });
+    seedGitProviders(d, [
+      { name: 'gitea-lan', kind: 'gitea', url: 'https://gitea.example.com', token_secret: 'T' },
+      { name: 'obsolete', kind: 'gitea', url: 'https://old.example.com' },
+    ]);
     d.sqlite
       .prepare(
         "INSERT INTO secrets (name, value_enc, project_ids, created_at, updated_at) VALUES ('T', 'ciphertext!', '[]', 'x', 'x')",
@@ -141,8 +150,8 @@ describe('data migrations (VM-858)', () => {
     expect(result.diff.integrations?.added).toEqual([
       expect.objectContaining({ name: 'gitea-lan', source: 'migrated', migrated_key: 'gitea-lan' }),
     ]);
-    expect(result.diff.git_providers?.removed).toEqual([expect.objectContaining({ name: 'obsolete' })]);
-    expect(result.diff.git_providers?.changed).toEqual([
+    expect(result.diff.legacy_git_providers?.removed).toEqual([expect.objectContaining({ name: 'obsolete' })]);
+    expect(result.diff.legacy_git_providers?.changed).toEqual([
       expect.objectContaining({ key: 'gitea-lan', after: expect.objectContaining({ owner: 'migrated' }) }),
     ]);
     expect(result.diff.secrets).toBeUndefined();
@@ -153,7 +162,7 @@ describe('data migrations (VM-858)', () => {
     expect(text).not.toContain('ciphertext!');
     // The source is untouched.
     expect(db.repos.integrations.list()).toEqual([]);
-    expect(db.repos.gitProviders.get('obsolete')).toBeDefined();
+    expect(owners(db).has('obsolete')).toBe(true);
     expect(pendingDataMigrations(db.sqlite, [toIntegrations])).toHaveLength(1);
     expect(formatDryRun(await dryRunDataMigrations(db.sqlite, []))).toEqual(['no pending data migrations']);
   });
@@ -161,20 +170,17 @@ describe('data migrations (VM-858)', () => {
   it('rollback restores the pre-migration state and holds the migration until retried', async () => {
     await applyDataMigrations(db, [toIntegrations], { backup: () => backupService(db).backupNow('data-migration') });
     // Work after the migration that the rollback discards with it.
-    db.repos.gitProviders.create({ name: 'later', kind: 'gitea', url: 'https://later.example.com' });
+    seedGitProviders(db, [{ name: 'later', kind: 'gitea', url: 'https://later.example.com' }]);
     db.close();
 
     const restored = await rollbackDataMigration('TEST-integrations', { dataDir: dir, dbPath });
     expect(restored).toMatch(/vibem-backup-/);
     db = createMasterDatabase({ path: dbPath });
     expect(db.repos.integrations.list()).toEqual([]);
-    expect(
-      db.repos.gitProviders
-        .list()
-        .map((g) => g.name)
-        .sort(),
-    ).toEqual(['gitea-lan', 'obsolete']);
-    expect(db.repos.gitProviders.get('gitea-lan')?.owner).toBeNull();
+    expect([...owners(db)]).toEqual([
+      ['gitea-lan', null],
+      ['obsolete', null],
+    ]);
     expect(dataMigrationRecords(db.sqlite)).toEqual([
       expect.objectContaining({ id: 'TEST-integrations', status: 'rolled_back', backup: restored }),
     ]);
