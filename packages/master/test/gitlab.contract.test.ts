@@ -18,6 +18,7 @@ import type { FetchLike } from '../src/git/fetch.js';
 import { GitLabIntegrationAdapter } from '../src/git/gitlab-adapter.js';
 import { recording, recordingFetch, replayFetch } from './http-fixtures.js';
 import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
+import { CI_SECRET_VALUES, describeRepoSettingsContract, type HostSettings } from './repo-settings-contract.js';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'integrations');
 const fixture = (scenario: string) => join(FIXTURES, `gitlab-${scenario}.json`);
@@ -70,9 +71,53 @@ describeIntegrationAdapterContract('gitlab on GitLab fixtures', {
   },
 });
 
+export const GITLAB_SETTINGS: HostSettings = {
+  unsupported: [
+    'homepage',
+    'discussions',
+    'merge_commit',
+    'rebase_merge',
+    'ci_allowed_actions',
+    'ci_allow_host_actions',
+    'ci_allow_verified_actions',
+    'ci_allowed_patterns',
+    'ci_token_permissions',
+    'ci_may_approve_pull_requests',
+    'rulesets',
+  ],
+  changes: {
+    description: 'Settings contract',
+    topics: ['alpha', 'beta'],
+    visibility: 'internal',
+    issues: false,
+    wiki: false,
+    squash_merge: false,
+    delete_branch_on_merge: false,
+    ci_enabled: false,
+  },
+  refused: {
+    changes: { visibility: 'public' },
+    setting: 'visibility',
+    reason: /restricted by your GitLab administrator/,
+  },
+};
+
+describeRepoSettingsContract('gitlab repository settings on fixtures (VM-3190)', {
+  ...GITLAB_SETTINGS,
+  setup() {
+    const token = REPLAY_TOKENS.ok;
+    const replay = replayFetch(fixture('settings'), {
+      secrets: { token, ...CI_SECRET_VALUES },
+      baseUrl: `${REPLAY_URL}/api/v4`,
+    });
+    const adapter = new GitLabIntegrationAdapter({ fetch: replay.fetch });
+    return { git: adapter.facets.git(config(REPLAY_URL, token, REPLAY_OWNER)), done: replay.done };
+  },
+});
+
 describe('gitlab adapter on fixtures (VM-831)', () => {
   it('the fixtures hold no credential or address', () => {
-    for (const s of RECORDED) {
+    for (const s of [...RECORDED, 'settings']) {
       const text = readFileSync(fixture(s), 'utf8');
       expect(text).toContain('{{base}}');
       expect(text).not.toMatch(/private-token|set-cookie|glpat-|\b172\.\d+\.\d+\.\d+/i);

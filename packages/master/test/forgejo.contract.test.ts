@@ -15,6 +15,8 @@ import { ForgejoIntegrationAdapter } from '../src/git/forgejo-adapter.js';
 import { recording, recordingFetch, replayFetch } from './http-fixtures.js';
 import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
 import { describeRegistryFacetContract } from './registry-contract.js';
+import { GITEA_LIKE_SETTINGS } from './gitea-settings-contract.js';
+import { CI_SECRET_VALUES, describeRepoSettingsContract, SETTINGS_REPO } from './repo-settings-contract.js';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'integrations');
 const fixture = (scenario: string) => join(FIXTURES, `forgejo-${scenario}.json`);
@@ -82,6 +84,16 @@ describeRegistryFacetContract('forgejo packages on recorded Forgejo fixtures', (
   return registrySubject(replay.fetch, REPLAY_URL, token, REPLAY_OWNER, replay.done);
 });
 
+describeRepoSettingsContract('forgejo repository settings on recorded Forgejo fixtures (VM-3190)', {
+  ...GITEA_LIKE_SETTINGS,
+  setup() {
+    const token = REPLAY_TOKENS.ok;
+    const replay = replayFetch(fixture('settings'), { secrets: { token, ...CI_SECRET_VALUES }, baseUrl: REPLAY_URL });
+    const adapter = new ForgejoIntegrationAdapter({ fetch: replay.fetch });
+    return { git: adapter.facets.git(config(REPLAY_URL, token, REPLAY_OWNER)), done: replay.done };
+  },
+});
+
 describe('forgejo adapter on recorded fixtures (VM-829)', () => {
   const adapterFor = (scenario: (typeof RECORDED)[number]) => {
     const token = REPLAY_TOKENS[scenario];
@@ -90,7 +102,7 @@ describe('forgejo adapter on recorded fixtures (VM-829)', () => {
   };
 
   it('the fixtures hold no host, address or credential', () => {
-    for (const s of [...RECORDED, 'registry']) {
+    for (const s of [...RECORDED, 'registry', 'settings']) {
       const text = readFileSync(fixture(s), 'utf8');
       expect(text).toContain('{{base}}');
       expect(text).not.toMatch(/vibem-test-forgejo|authorization|set-cookie|\b172\.\d+\.\d+\.\d+/i);
@@ -170,5 +182,25 @@ if (LIVE_URL && LIVE_TOKEN && LIVE_SCOPED) {
     return registrySubject(rec.fetch, LIVE_URL, LIVE_TOKEN, owner, () => {
       if (recording()) rec.save(fixture('registry'));
     });
+  });
+
+  const live = new ForgejoIntegrationAdapter().facets.git(config(LIVE_URL, LIVE_TOKEN, owner));
+  describeRepoSettingsContract('forgejo repository settings live (scripts/it-services.mjs run forgejo)', {
+    ...GITEA_LIKE_SETTINGS,
+    async setup() {
+      await live.createRepo({ name: SETTINGS_REPO, private: true });
+      const rec = recordingFetch((url, init) => fetch(url, init), {
+        secrets: { token: LIVE_TOKEN, ...CI_SECRET_VALUES },
+        baseUrl: LIVE_URL,
+        source: `forgejo (scripts/it-services.mjs, ${process.env.VIBEM_TEST_FORGEJO_IMAGE ?? 'codeberg.org/forgejo/forgejo:9'})`,
+      });
+      return {
+        git: new ForgejoIntegrationAdapter({ fetch: rec.fetch }).facets.git(config(LIVE_URL, LIVE_TOKEN, owner)),
+        done: () => {
+          if (recording()) rec.save(fixture('settings'));
+        },
+      };
+    },
+    cleanup: () => live.deleteRepo(SETTINGS_REPO),
   });
 }

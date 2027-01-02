@@ -12,6 +12,9 @@
  * account) and server-side merges through a pull request (VM-1161). Repo webhooks to the master signed with the
  * project's secret (`X-Hub-Signature`, VM-1162).
  */
+import type { RepoSettingChanges, RepoSettingFailure, RepoSettingKey, RepoSettingState } from '@vibem/shared';
+import { changeBitbucketSettings, bitbucketSettings } from './bitbucket-settings.js';
+import type { RepoCall } from './host-settings.js';
 import type { FetchLike } from './fetch.js';
 import { fetchFailure, followSameOrigin } from './fetch.js';
 import {
@@ -271,6 +274,20 @@ export class BitbucketProvider implements GitProvider {
   async resolveRepo(name: string): Promise<RemoteRepo | null> {
     const res = await this.request<BbRepo>('GET', this.repoPath(name), { allow: [404], follow: true });
     return res.status === 404 || !res.body ? null : toRemote(res.body, false);
+  }
+
+  repoSettings(name: string, only?: readonly RepoSettingKey[]): Promise<RepoSettingState[] | null> {
+    return bitbucketSettings(this.repoCall(name), only);
+  }
+
+  changeRepoSettings(name: string, changes: RepoSettingChanges): Promise<RepoSettingFailure[]> {
+    return changeBitbucketSettings(changes, this.repoCall(name));
+  }
+
+  private repoCall(name: string): RepoCall {
+    const repo = this.repoPath(name);
+    return async <T>(method: string, path: string, body?: unknown) =>
+      (await this.request<T>(method, `${repo}${path}`, body === undefined ? {} : { body })).body;
   }
 
   async deleteRepo(name: string): Promise<boolean> {

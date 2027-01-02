@@ -30,7 +30,8 @@ import {
   notOnHead,
 } from './provider-http.js';
 import type { RepoSettingChanges, RepoSettingFailure, RepoSettingKey, RepoSettingState } from '@vibem/shared';
-import { changeGithubSettings, githubSettings, type GitHubRepoCall } from './github-settings.js';
+import { changeGithubSettings, githubSettings } from './github-settings.js';
+import type { RepoCall } from './host-settings.js';
 import {
   GitProviderError,
   type BranchChecks,
@@ -356,7 +357,7 @@ export class GitHubProvider implements GitProvider {
     return changeGithubSettings(changes, await this.repoCall(name));
   }
 
-  private async repoCall(name: string): Promise<GitHubRepoCall> {
+  private async repoCall(name: string): Promise<RepoCall> {
     const repo = await this.repoPath(name);
     return async <T>(method: string, path: string, body?: unknown) =>
       (await this.request<T>(method, `${repo}${path}`, body === undefined ? {} : { body })).body;
