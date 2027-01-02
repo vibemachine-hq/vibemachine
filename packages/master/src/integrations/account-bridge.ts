@@ -5,13 +5,7 @@
  * then describe the same account. No other integration has a second record: git hosts left this bridge with their
  * table (VM-3179), notification channels and registries before (VM-1693, VM-1695).
  */
-import type {
-  IntegrationCreate,
-  IntegrationPatch,
-  Provider,
-  SecretInput,
-  UnusedSecrets,
-} from '@vibem/shared';
+import type { IntegrationCreate, IntegrationPatch, Provider, SecretInput, UnusedSecrets } from '@vibem/shared';
 import type { AccountService } from '../accounts/service.js';
 import type { MasterDatabase } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';

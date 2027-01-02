@@ -29,10 +29,7 @@ import { DOCKERHUB_REGISTRY, dockerhubNamespace } from './dockerhub-adapter.js';
 import { GHCR_ORIGIN, ghcrOwner } from './ghcr-adapter.js';
 import { harborProject } from './harbor-adapter.js';
 
-export type RegistryRow = Pick<
-  IntegrationRow,
-  'name' | 'source' | 'provider' | 'kinds' | 'url' | 'auth' | 'settings'
->;
+export type RegistryRow = Pick<IntegrationRow, 'name' | 'source' | 'provider' | 'kinds' | 'url' | 'auth' | 'settings'>;
 
 /** The registry setting a row means (null = the kind's default: the provider's owner, the token's user, …). */
 export interface RegistrySetting {

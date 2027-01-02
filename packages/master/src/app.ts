@@ -1247,9 +1247,7 @@ export async function buildApp({
         const event = eventOf(envelope);
         const moved = event.type === 'project.updated' && (event.data.fields as string[] | undefined);
         if (
-          /^account\.(created|updated|deleted|renamed)$|^accounts\.wipe$|^config\.changed$/.test(
-            event.type,
-          ) ||
+          /^account\.(created|updated|deleted|renamed)$|^accounts\.wipe$|^config\.changed$/.test(event.type) ||
           // A project on another git provider: its `repo_host` role follows (VM-2327).
           (moved && moved.includes('git_provider'))
         ) {

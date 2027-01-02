@@ -69,8 +69,7 @@ export function migrateGitHosts(db: MasterDatabase): { converted: string[]; enab
   const { repos, sqlite } = db;
   const report = { converted: [] as string[], enabled: [] as string[] };
   const records = legacyGitProviders(db);
-  const hosts = (name: string) =>
-    repos.projects.onGitProvider(name).length > 0 || repos.repos.onHost(name).length > 0;
+  const hosts = (name: string) => repos.projects.onGitProvider(name).length > 0 || repos.repos.onHost(name).length > 0;
   /** What a record's name is called from now on. */
   const names = new Map<string, string>();
   const mirrored = (p: LegacyGitProvider): IntegrationRow | undefined =>
@@ -125,9 +124,8 @@ export function migrateGitHosts(db: MasterDatabase): { converted: string[]; enab
   renameHosts(db, names);
 
   // The default for new projects.
-  const role = (
-    repos.config.get()?.data as { integrations?: { roles?: { repo_host?: unknown } } } | undefined
-  )?.integrations?.roles?.repo_host;
+  const role = (repos.config.get()?.data as { integrations?: { roles?: { repo_host?: unknown } } } | undefined)
+    ?.integrations?.roles?.repo_host;
   const converted = new Set(names.values());
   const own = typeof role === 'string' ? repos.integrations.byName(role) : undefined;
   const ownDefault = own && own.source !== 'builtin' && gitHostName(own) && !converted.has(own.name);
