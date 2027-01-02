@@ -131,8 +131,8 @@ describe('setup wizard: git provider choice (task VM-44)', () => {
     });
     const secrets = (await call('GET', '/secrets', undefined, cookie)).json().items as Secret[];
     expect(secrets.find((s) => s.name === added.token_secret)).toMatchObject({
-      created_for: `git_provider:${name}`,
-      used_by: [expect.objectContaining({ kind: 'git_provider', id: name })],
+      created_for: `integration:${added.integration}`,
+      used_by: [expect.objectContaining({ kind: 'integration', id: added.integration })],
     });
 
     const project = await call(

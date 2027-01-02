@@ -133,7 +133,7 @@ describe('git adapters in the master registry (VM-828)', () => {
     const service = new IntegrationService({
       repos: db.repos,
       registry: reg,
-      vault: { get: () => undefined, reveal: () => token } as never,
+      vault: { get: () => ({}), reveal: () => token } as never,
     });
     service.create(
       { name: 'gh', provider: 'github', url: 'https://github.com', auth: { method: 'token', secret: 'GH' } },

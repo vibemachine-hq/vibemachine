@@ -71,9 +71,8 @@ const ok = async (...args: Parameters<typeof api>) => {
   return res;
 };
 const setRole = (value: unknown) => ok('PATCH', '/config', { integrations: { roles: { repo_host: value } } });
-const defaultProvider = () =>
-  (db.repos.config.get()?.data as { integrations?: { roles?: { repo_host?: string } } } | undefined)?.integrations
-    ?.roles?.repo_host;
+const defaultProvider = async () =>
+  ((await ok('GET', '/git/providers')).json() as { items: GitProviderEntry[] }).items.find((p) => p.is_default)?.name;
 const storedRole = async () =>
   (
     (await ok('GET', '/config')).json() as ConfigDocument & {
@@ -91,9 +90,9 @@ const addGitea = () =>
 describe('the default git provider and the global repo_host role', () => {
   it('a first start and an unrelated config change keep the built-in git server', async () => {
     await start();
-    expect([defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
+    expect([await defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
     await ok('PATCH', '/config', { schedule: { timezone: 'Asia/Tokyo' } });
-    expect([defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
+    expect([await defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
   });
 
   it.each([
@@ -104,30 +103,30 @@ describe('the default git provider and the global repo_host role', () => {
     await addGitea();
     // Cleared right away, and after another provider held the role.
     await setRole(cleared);
-    expect([defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
+    expect([await defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
     await setRole('lab');
-    expect(defaultProvider()).toBe('lab');
+    expect(await defaultProvider()).toBe('lab');
     await setRole(cleared);
-    expect([defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
+    expect([await defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
   });
 
   it('a revert to a config version without the role keeps the built-in git server', async () => {
     await start();
-    // The data migration writes the first version before the providers exist: its role is null.
+    // The data migration writes the first version before the default is stored: it has no such role.
     const versions = (await ok('GET', '/history?entity=config&id=global&limit=50')).json() as {
       items: { version: number; data: object }[];
     };
     const first = versions.items.at(-1)!;
-    expect(first.data).toMatchObject({ data: { integrations: { roles: { repo_host: null } } } });
+    expect(JSON.stringify(first.data)).not.toContain('repo_host');
     await ok('POST', '/history/revert', { entity: 'config', id: 'global', version: first.version });
-    expect([defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
+    expect([await defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
   });
 
   it('an owner who chose none keeps it; the import and its dry run refuse with the same reason', async () => {
     await start();
     await ok('POST', '/git/providers/none/default');
     await ok('PATCH', '/config', { schedule: { timezone: 'Asia/Tokyo' } });
-    expect([defaultProvider(), await storedRole()]).toEqual(['none', null]);
+    expect([await defaultProvider(), await storedRole()]).toEqual(['none', 'none']);
 
     const upload = (query: string) =>
       app.inject({
@@ -188,7 +187,7 @@ describe('the default git provider and the global repo_host role', () => {
     await ok('DELETE', '/git/providers/lab');
     expect(await storedRole()).toBe('other');
     await setRole(EXPLICIT_NULL);
-    expect([defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
+    expect([await defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
   });
 
   it('an import does not take a limited or disabled integration of the archived name as its host (VM-3178)', async () => {
@@ -228,10 +227,10 @@ describe('the default git provider and the global repo_host role', () => {
 
   it('a master set up without a git server goes back to none', async () => {
     await start({ VIBEM_GIT_PROVIDER: 'none' });
-    expect(defaultProvider()).toBe('none');
+    expect(await defaultProvider()).toBe('none');
     await setRole('builtin');
-    expect(defaultProvider()).toBe('builtin');
+    expect(await defaultProvider()).toBe('builtin');
     await setRole(EXPLICIT_NULL);
-    expect([defaultProvider(), await storedRole()]).toEqual(['none', null]);
+    expect([await defaultProvider(), await storedRole()]).toEqual(['none', null]);
   });
 });

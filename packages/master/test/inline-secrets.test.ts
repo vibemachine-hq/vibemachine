@@ -88,9 +88,9 @@ describe('inline secrets: git provider token (task VM-65)', () => {
     // The secrets list shows it as auto-created and used by the provider.
     let list = await secrets();
     expect(list.find((s) => s.name === 'GITEA_TOKEN_GITEA_LAN')).toMatchObject({
-      created_for: 'git_provider:gitea-home',
+      created_for: `integration:${add.json().integration}`,
       project_ids: [],
-      used_by: [{ kind: 'git_provider', id: 'gitea-home', label: 'git provider gitea-home' }],
+      used_by: [{ kind: 'integration', id: add.json().integration, label: 'integration gitea-home' }],
     });
 
     // A new value rotates the same secret (same name, new value, version bumped).

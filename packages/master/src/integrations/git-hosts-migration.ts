@@ -75,6 +75,7 @@ export function migrateGitHosts(db: MasterDatabase): { converted: string[]; enab
   const mirrored = (p: LegacyGitProvider): IntegrationRow | undefined =>
     repos.integrations.list().find((r) => r.migrated_table === 'git_providers' && r.migrated_key === p.name);
 
+  const hadRows = records.some((p) => mirrored(p));
   for (const p of records) {
     if (p.kind === 'none' || p.kind === 'builtin') {
       names.set(p.name, p.name);
@@ -134,7 +135,8 @@ export function migrateGitHosts(db: MasterDatabase): { converted: string[]; enab
 
   db.db.delete(integrationLegacyState).where(like(integrationLegacyState.key, 'row:git_providers:%')).run();
   db.db.delete(integrationLegacyState).where(eq(integrationLegacyState.key, 'role:global:repo_host')).run();
-  if (report.converted.length) keepGiteaMcpToggle(db);
+  // A database from before VM-819 carries no toggle yet: the mirror that follows sets it.
+  if (hadRows) keepGiteaMcpToggle(db);
   sqlite.exec(`DROP TABLE IF EXISTS ${TABLE}`);
 
   if (report.enabled.length) {

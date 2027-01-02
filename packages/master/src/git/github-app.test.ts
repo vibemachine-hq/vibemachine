@@ -296,18 +296,26 @@ describe('GitHub App as the auth method (VM-1159)', () => {
 
   it('a git host built from its integration follows a token and a later App login', async () => {
     const g = scriptedGitHub();
-    const registry = new ExtensionRegistry().register('adapter', new GitHubIntegrationAdapter({ fetch: g.fetch }));
+    const fetch: typeof g.fetch = (url, init) =>
+      url.endsWith('/user') ? Promise.resolve(new Response('{"login":"octo"}', { status: 200 })) : g.fetch(url, init);
+    const registry = new ExtensionRegistry().register('adapter', new GitHubIntegrationAdapter({ fetch }));
     const db = memoryDb();
     try {
       const secrets: Record<string, string> = { GH: 'pat-first' };
       const service = new IntegrationService({
         repos: db.repos,
         registry,
-        vault: { get: () => undefined, reveal: (name: string) => secrets[name] } as never,
+        vault: { get: () => ({}), reveal: (name: string) => secrets[name] } as never,
       });
       const app = appCfg();
       const made = service.create(
-        { name: 'gh', provider: 'github', url: 'https://github.com', auth: { method: 'token', secret: 'GH' } },
+        {
+          name: 'gh',
+          provider: 'github',
+          url: 'https://github.com',
+          settings: { owner: 'acme' },
+          auth: { method: 'token', secret: 'GH' },
+        },
         'owner',
       );
       const held = service.integrationGit('gh')!;
