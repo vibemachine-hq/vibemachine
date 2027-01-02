@@ -17,6 +17,9 @@
  *   ({@link notScannedFingerprint}); allowing it merges this run's repo without a scan as long as none can run
  *   (VM-2314). It never covers a finding.
  *
+ * A remote without the merge branch (the first merge into an empty repo, VM-3180): every commit of the run branch is
+ * scanned, and diffs are against the empty tree.
+ *
  * SSH remotes are fetched with the repo's key and the pinned host keys, like the master's SSH merges (VM-963).
  */
 import { mkdir } from 'node:fs/promises';
@@ -67,6 +70,9 @@ export const MERGE_SCAN_OPTIONS = [
   { key: MERGE_SCAN_DISMISS, label: 'Leave unmerged', description: 'Do nothing; the branch stays unmerged.' },
 ];
 
+/** git's empty tree: what a branch is compared with while its merge branch does not exist (VM-3180). */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
 /** Largest blob the scan's size check passes: effectively off (gitleaks only here). */
 const NO_SIZE_LIMIT = 2 ** 50;
 
@@ -88,7 +94,9 @@ export const warnKey = (runId: string, repo: string) => `secret-scan:${runId}:${
 export type BuildProbe = 'contains' | 'lacks' | 'has_commit' | 'foreign';
 
 /** What the merge does after the scan. */
-export type MergeScanVerdict = { merge: true; note?: string } | { merge: false; message: string; findings: number };
+export type MergeScanVerdict =
+  /** `scanned: false` = merged although the scan could not run (VM-3180: a warning in the run log). */
+  { merge: true; note?: string; scanned?: false } | { merge: false; message: string; findings: number };
 
 export interface MergeSecretScanOptions {
   repos: Pick<Repositories, 'projects' | 'config' | 'inbox'> & Partial<Pick<Repositories, 'events'>>;
@@ -180,9 +188,9 @@ export class MergeSecretScan {
         500,
       );
       this.opts.log?.(`${repo.name} ${branch}: ${why}`);
-      if (!block) return { merge: true, note: why };
+      if (!block) return { merge: true, note: why, scanned: false };
       if (allow.includes(notScannedFingerprint(run.id, repo.name))) {
-        return { merge: true, note: `${why}; merged without a scan, as the owner allowed` };
+        return { merge: true, note: `${why}; merged without a scan, as the owner allowed`, scanned: false };
       }
       return this.notScanned(run, repo, branch, why);
     }
@@ -215,14 +223,14 @@ export class MergeSecretScan {
    */
   async diffStat(repo: Repo, branch: string): Promise<string | null> {
     try {
-      const cache = await this.fetchPair(repo, branch);
+      const { cache, hasBase } = await this.fetchPair(repo, branch);
       const out = await this.exec([
         '-C',
         cache,
         'diff',
         '--stat=120',
         '--stat-count=60',
-        `refs/heads/${repo.merge_to}...refs/heads/${branch}`,
+        ...this.sinceBase(repo, `refs/heads/${branch}`, hasBase),
       ]);
       return out.trim() || null;
     } catch (err) {
@@ -238,8 +246,8 @@ export class MergeSecretScan {
   async changedPaths(repo: Repo, branch: string, sha: string): Promise<string[] | null> {
     if (!/^[0-9a-f]{7,64}$/.test(sha)) return null;
     try {
-      const cache = await this.fetchPair(repo, branch);
-      return await this.diffPaths(cache, `refs/heads/${repo.merge_to}...${sha}`);
+      const { cache, hasBase } = await this.fetchPair(repo, branch);
+      return await this.diffPaths(cache, this.sinceBase(repo, sha, hasBase));
     } catch (err) {
       this.opts.log?.(
         `${repo.name} ${branch}: changed paths failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -254,8 +262,8 @@ export class MergeSecretScan {
    */
   async branchPaths(repo: Repo, branch: string): Promise<string[] | null> {
     try {
-      const cache = await this.fetchPair(repo, branch);
-      return await this.diffPaths(cache, `refs/heads/${repo.merge_to}...refs/heads/${branch}`);
+      const { cache, hasBase } = await this.fetchPair(repo, branch);
+      return await this.diffPaths(cache, this.sinceBase(repo, `refs/heads/${branch}`, hasBase));
     } catch (err) {
       this.opts.log?.(
         `${repo.name} ${branch}: branch paths failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -264,12 +272,17 @@ export class MergeSecretScan {
     }
   }
 
+  /** What `git diff` compares for the changes of `rev`: since its merge base, or all of it without a merge branch. */
+  private sinceBase(repo: Repo, rev: string, hasBase: boolean): string[] {
+    return hasBase ? [`refs/heads/${repo.merge_to}...${rev}`] : [EMPTY_TREE, rev];
+  }
+
   /**
    * Every path of a diff: a renamed file counts at its old path too (VM-2736, VM-2470), names stay as they are (`-z`:
    * git quotes none). Never cut here: the pre-merge gate judges the whole list, who stores one shortens it.
    */
-  private async diffPaths(cache: string, range: string): Promise<string[]> {
-    const out = await this.exec(['-C', cache, 'diff', '-z', '--name-only', '--no-renames', range]);
+  private async diffPaths(cache: string, revs: readonly string[]): Promise<string[]> {
+    const out = await this.exec(['-C', cache, 'diff', '-z', '--name-only', '--no-renames', ...revs]);
     return out.split('\0').filter(Boolean);
   }
 
@@ -286,7 +299,7 @@ export class MergeSecretScan {
     if (!/^https?:\/\//i.test(repo.remote)) return 'foreign';
     let cache: string;
     try {
-      cache = await this.fetchPair(repo, repo.merge_to);
+      ({ cache } = await this.fetchPair(repo, repo.merge_to));
     } catch (err) {
       this.opts.log?.(`${repo.name}: build probe fetch failed: ${err instanceof Error ? err.message : String(err)}`);
       return null;
@@ -320,8 +333,11 @@ export class MergeSecretScan {
     });
   }
 
-  /** Fetches the merge branch and `branch` into the repo's cache; returns the cache's path. */
-  private async fetchPair(repo: Repo, branch: string): Promise<string> {
+  /**
+   * Fetches the merge branch and `branch` into the repo's cache. `hasBase: false` = the remote answered that it has no
+   * merge branch (VM-3180); any other failure throws.
+   */
+  private async fetchPair(repo: Repo, branch: string): Promise<{ cache: string; hasBase: boolean }> {
     const { ssh, sshSource } = this.opts;
     const viaSsh = sshRemote(repo.remote) !== null;
     if (viaSsh && !(ssh && sshSource)) throw new Error('this master has no deploy key to fetch the SSH remote with');
@@ -333,41 +349,48 @@ export class MergeSecretScan {
     await mkdir(this.opts.cacheDir, { recursive: true });
     const cache = join(this.opts.cacheDir, `${repo.id}.git`);
     await this.exec(['init', '--quiet', '--bare', cache]).catch(() => '');
-    const fetch = (args: readonly string[], env?: Record<string, string>) =>
-      this.exec(
-        [
-          ...args,
-          '-C',
-          cache,
-          'fetch',
-          '--quiet',
-          '--no-tags',
-          repo.remote,
-          `+refs/heads/${repo.merge_to}:refs/heads/${repo.merge_to}`,
-          `+refs/heads/${branch}:refs/heads/${branch}`,
-        ],
-        env,
-      );
+    const baseRef = `refs/heads/${repo.merge_to}`;
+    const fetch = async (args: readonly string[], env?: Record<string, string>): Promise<boolean> => {
+      const refs = (...names: string[]) =>
+        this.exec(
+          [...args, '-C', cache, 'fetch', '--quiet', '--no-tags', repo.remote, ...names.map((ref) => `+${ref}:${ref}`)],
+          env,
+        );
+      try {
+        await refs(baseRef, `refs/heads/${branch}`);
+        return true;
+      } catch (err) {
+        // Ask the remote instead of reading git's message; no answer = the fetch's own error stands.
+        const heads = await this.exec([...args, 'ls-remote', '--heads', repo.remote, baseRef], env).catch(() => null);
+        if (heads === null || heads.split('\n').some((line) => line.split('\t')[1] === baseRef)) throw err;
+        if (branch === repo.merge_to) throw err;
+        await refs(`refs/heads/${branch}`);
+        // One cached from before the remote lost it would hide its commits from the scan.
+        await this.exec(['-C', cache, 'update-ref', '-d', baseRef]);
+        return false;
+      }
+    };
+    let hasBase: boolean;
     if (viaSsh) {
       // An SSH repo's credential is its key (sshSource), not a username/password.
-      await withSshGit(ssh!, sshSource!(repo), ({ env, transport }) => fetch(transport, env));
+      hasBase = await withSshGit(ssh!, sshSource!(repo), ({ env, transport }) => fetch(transport, env));
     } else {
       const src = credentialArgs(await this.credentials(repo));
-      await fetch(src.args, src.env);
+      hasBase = await fetch(src.args, src.env);
     }
-    return cache;
+    return { cache, hasBase };
   }
 
-  /** Fetches the merge branch and the run branch and scans `branch --not merge_to`. */
+  /** Fetches the merge branch and the run branch and scans `branch --not merge_to` (all of it without a merge branch). */
   private async scan(repo: Repo, branch: string, allow: readonly string[]): Promise<MirrorScan> {
-    const cache = await this.fetchPair(repo, branch);
+    const { cache, hasBase } = await this.fetchPair(repo, branch);
     const rev = async (ref: string) => (await this.exec(['-C', cache, 'rev-parse', `refs/heads/${ref}`])).trim();
     return scanRange({
       exec: this.exec,
       gitleaks: this.gitleaks,
       repoDir: cache,
       tip: await rev(branch),
-      exclude: [await rev(repo.merge_to)],
+      exclude: hasBase ? [await rev(repo.merge_to)] : [],
       maxBlobBytes: NO_SIZE_LIMIT,
       deniedPaths: [],
       allow,
