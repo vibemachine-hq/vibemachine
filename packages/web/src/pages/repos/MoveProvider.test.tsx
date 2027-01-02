@@ -56,6 +56,30 @@ describe('Move to another provider (VM-2832)', () => {
     expect(html).toContain('git clone --mirror');
   });
 
+  it("leaves out a host that is off, except the project's own (VM-3178)", () => {
+    const off = { ...provider('codeberg', 'forgejo'), error: 'the integration is disabled' } as GitProviderEntry;
+    expect(moveTargets([...PROVIDERS, off], 'builtin').map((g) => g.name)).toEqual(['work', 'builtin']);
+    expect(moveTargets([...PROVIDERS, off], 'codeberg').map((g) => g.name)).toEqual(['builtin', 'work', 'codeberg']);
+  });
+
+  it("says that a repo's own credential is taken off (VM-3178)", () => {
+    const html = view({
+      result: result({
+        repos: [
+          {
+            ...repo,
+            name: 'app',
+            hosted: true,
+            provider_access: true,
+            provider_access_before: false,
+            credential_removed: 'FORGEJO_TOKEN',
+          },
+        ],
+      }),
+    });
+    expect(html).toContain('own credential FORGEJO_TOKEN, which stays in the vault');
+  });
+
   it('says where to add a provider when there is no other one', () => {
     const html = view({ targets: moveTargets([provider('builtin')], 'builtin') });
     expect(html).toContain('There is no other git provider yet.');
