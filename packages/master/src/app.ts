@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { PACKAGES_UPDATE_JOB, packagesUpdateRunner } from './nodes/packages-update.js';
 import { cycleRunEvent } from './tasks/cycles.js';
 import { NodeAgentMemoryMonitor } from './nodes/agent-memory.js';
@@ -307,6 +308,9 @@ import { AgentTarget } from './pipelines/targets/agent.js';
 import { accountHeadroom } from './accounts/strategy.js';
 import { HttpTarget } from './pipelines/targets/http.js';
 import { NodeTarget } from './pipelines/targets/node.js';
+import { PublishTarget } from './pipelines/targets/publish.js';
+import { credentialArgs } from './git/mirrors.js';
+import { withSshGit } from './git/ssh-git.js';
 import { SshTarget, type SshTargetOptions } from './pipelines/targets/ssh.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
@@ -5787,9 +5791,55 @@ export async function buildApp({
               }),
             }
           : {};
+        // Publish steps (VM-3119): the export runs through the node target, commit, scan and push on the master.
+        const publishTarget = (node?: Pick<NodeTarget, 'runOnNode'>): PipelineTargets =>
+          artifactService
+            ? {
+                publish: new PublishTarget({
+                  ...(node ? { node } : {}),
+                  repos: db.repos,
+                  cacheDir: join(env.dataDir, 'publish-cache'),
+                  scan: (projectId) => mirrorScanConfig(db.repos, projectId),
+                  now,
+                  files: {
+                    read: (id) => artifactService.content(artifactService.load(id)),
+                    remove: (id) => artifactService.delete(id, 'system'),
+                    keep: async ({ project_id, run_id, name, text, actor }) =>
+                      (
+                        await artifactService.storeStepFile({
+                          projectId: project_id,
+                          pipelineRunId: run_id,
+                          name,
+                          mime: 'text/plain',
+                          data: Readable.from([Buffer.from(text)]),
+                          actor,
+                        })
+                      ).id,
+                  },
+                  access: async (repo, fn) => {
+                    if (sshRemote(repo.remote) !== null) {
+                      if (!deployKeys || !knownHosts) throw new Error('this master has no deploy key for SSH remotes');
+                      const ssh = { dir: join(env.dataDir, 'ssh-merge'), onHostKeyFailure: sshHostKeyFailure };
+                      return withSshGit(ssh, sshUpstreamOf(repo), (s) => fn(s.transport, s.env));
+                    }
+                    const creds = credentialArgs(
+                      await repoCredential(repo, {
+                        reveal: (name) => {
+                          if (!secretVault) throw new Error('the secrets vault is not available');
+                          return secretVault.reveal(name);
+                        },
+                        provider: () => (projectGit ? repoGit(projectGit, repo) : gitProvider).gitCredential?.(),
+                      }),
+                    );
+                    return fn(creds.args, creds.env);
+                  },
+                }),
+              }
+            : {};
         stepTargets = {
           ...agentTarget,
           ...gitTarget,
+          ...publishTarget(pipelineTargets?.node as NodeTarget | undefined),
           ...(pipelineTargets ??
             (() => {
               const onNodes = nodeScripts ? nodeTargets(nodeScripts) : {};
@@ -5803,6 +5853,7 @@ export async function buildApp({
                   ...(node ? { node } : {}),
                 }),
                 http: new HttpTarget(node ? { node } : {}),
+                ...publishTarget(node),
                 ...onNodes,
               };
             })()),
@@ -5839,16 +5890,16 @@ export async function buildApp({
                 ),
               // Approval cards (VM-989): owner-only, linked to the run by their dedup key.
               approvals: {
-                open: (run, plan) => {
+                open: (run, plan, hold) => {
                   inboxService?.raiseInternalApproval(
                     {
                       projectId: run.project_id,
-                      title: `Run pipeline ${run.pipeline_name}?`,
-                      context: plan,
+                      title: hold?.title ?? `Run pipeline ${run.pipeline_name}?`,
+                      context: hold?.context ?? plan,
                       actor: `pipeline:${run.pipeline_id}`,
                       gate: PIPELINE_GATE,
                       options: [
-                        { key: 'approve', label: 'Approve (run it)' },
+                        { key: 'approve', label: hold?.approve ?? 'Approve (run it)' },
                         { key: 'reject', label: 'Reject' },
                       ],
                     },

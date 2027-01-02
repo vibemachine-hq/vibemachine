@@ -96,6 +96,7 @@ export const UNBOUNDED_TABLES: readonly UnboundedSpec[] = [
     label: 'pipeline rollback points',
     retention: none('kept with the pipeline run'),
   },
+  { table: 'pipeline_publishes', label: 'published commits', retention: none('kept with the destination repo') },
   { table: 'telegram_messages', label: 'Telegram messages', retention: none() },
   { table: 'node_samples', label: 'node resource history', retention: fixed(HISTORY_BUCKETS) },
   { table: 'master_samples', label: 'master memory history', retention: fixed(HISTORY_BUCKETS) },

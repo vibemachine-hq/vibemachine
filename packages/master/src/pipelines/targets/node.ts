@@ -159,6 +159,10 @@ export class NodeTarget implements PipelineTargetRunner {
        * workspace, no commits recorded.
        */
       scratch?: boolean;
+      /** The input builds' files although `command` replaces the step's own (a publish step runs it inside, VM-3119). */
+      buildFiles?: boolean;
+      /** A file the command leaves in the checkout, stored as an artifact (the result's `file`). */
+      collect?: string;
     } = {},
   ): Promise<PipelineStepResult> {
     const projectId = ctx.run.project_id;
@@ -189,8 +193,8 @@ export class NodeTarget implements PipelineTargetRunner {
     const timeoutS = Math.min(minutes * 60, MAX_TIMEOUT_S);
     if (minutes * 60 > MAX_TIMEOUT_S) ctx.log(`vibem: the node stops a step after ${MAX_TIMEOUT_S / 3600} h\n`);
     // Commands of the pipeline's own (node and docker steps) get the input builds' files.
-    const files = extra.scratch || extra.command ? [] : buildFiles(ctx.run);
-    const file = extra.scratch || extra.command ? undefined : ctx.step.record_build?.file;
+    const files = extra.scratch || (extra.command && !extra.buildFiles) ? [] : buildFiles(ctx.run);
+    const file = extra.collect ?? (extra.scratch || extra.command ? undefined : ctx.step.record_build?.file);
     const marker = outputMarker();
     const command = wrapCommand(
       [
