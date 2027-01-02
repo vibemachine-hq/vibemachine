@@ -24,6 +24,10 @@ export function cloneHostFix(provider: string): string | null {
   return FIX[provider] ? `${FIX[provider]} to an address the master can reach` : null;
 }
 
+/** The way out when the server cannot be changed (VM-3182); the Gitea of `VIBEM_GITEA_URL` has no such setting. */
+export const CLONE_FROM_URL_INSTEAD =
+  'If the server cannot be changed, an integration added in VibeMachine has the setting "Clone from this URL": its repos follow';
+
 /** Whether the owner set the integration's own address as the base of its clone URLs (VM-3182). */
 export const clonesFromUrl = (cfg: Pick<IntegrationConfig, 'settings'>): boolean =>
   cfg.settings[CLONE_FROM_URL] === true;
@@ -60,11 +64,13 @@ function httpUrl(value: string | null | undefined): URL | null {
 /**
  * Why the master cannot use the clone address `advertised`, with the fix; null when its host answers, is the one of
  * `known` (the address the API just answered on) or is no http(s) address. The probe carries no credential and no path.
+ * `then` = what is left to do after that fix.
  */
 export async function cloneHostProblem(input: {
   provider: string;
   advertised: string | null | undefined;
   known?: string | null;
+  then?: string;
   probe: ServiceProbe;
 }): Promise<string | null> {
   const url = httpUrl(input.advertised);
@@ -74,6 +80,6 @@ export async function cloneHostProblem(input: {
   const fix = cloneHostFix(input.provider);
   return (
     `the server gives ${url.origin} as its clone address, which the master cannot reach (${error}): ` +
-    `clones, fetches and pushes will fail${fix ? `; ${fix}` : ''}`
+    `clones, fetches and pushes will fail${fix ? `; ${fix}` : ''}${input.then ? `; ${input.then}` : ''}${fix ? `. ${CLONE_FROM_URL_INSTEAD}` : ''}`
   );
 }

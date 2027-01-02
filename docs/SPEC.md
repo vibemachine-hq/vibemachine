@@ -1942,6 +1942,8 @@ devices. `VIBEM_NODE_MDNS=0` in a node's environment turns it off. A finding is 
 The master holds findings in memory and answers `GET /test-devices/found` with those that are not registered: not the
 same node device, address or Android serial number (one phone by cable and over Wi-Fi is one device). The Nodes page
 lists Android devices under the test devices and other machines with SSH folded; **Add…** opens the form filled in.
+The proposed name is what the device calls itself without accents and signs; with letters a registry name cannot have
+(another script) it is `Android device` or the machine's address (VM-3199).
 *New port:* when a registered `adb_wifi` device does not answer and exactly one ADB service is announced at its address,
 under another port that answers, the device gets that port, also while a run holds it (`vibem test-device take` again
 connects). Not when another device was announced there before. The address is never followed: announcements are not
@@ -8860,7 +8862,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   when its origin is not the integration's, the master asks it once (5 s, the bare origin, no credential). No answer = the
   test still passes with a `warnings[]` line naming the host, the cause and the setting (card, dialog, CLI). Adding a repo
   on such a host answers the warning `clone_host_unreachable`, the outage card of that host (VM-3123) names the
-  integration and the setting, and the git proxy's 502 carries the cause as text, which git prints. By itself
+  integration and the setting (all three texts also name "Clone from this URL", below), and the git proxy's 502 carries the cause as text, which git prints. By itself
   VibeMachine never swaps the host for the integration's: the clone URL decides what the provider hosts and may get its credential (VM-1364).
 - **Clone from this URL (task VM-3182)**: `settings.clone_from_url: true` of a Gitea, Forgejo or GitLab integration builds
   every clone URL as `<integration url>/<owner>/<name>.git` (a path the server is served below included), for a server

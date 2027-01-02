@@ -57,7 +57,8 @@ const server = (provider: 'gitea' | 'gitlab', base: string) => async (url: strin
   return json({ message: 'not found' }, 404);
 };
 
-async function outsidePush(provider: 'gitea' | 'gitlab', base: string, address = base) {
+/** `own`: clone URLs are on the integration's address, whatever the server gives (VM-3182). */
+async function outsidePush(provider: 'gitea' | 'gitlab', base: string, address = base, own = false) {
   const at = server(provider, base);
   // An internal address without the path reaches the same server.
   const fetch = (url: string) => at(address === base ? url : url.replace(address, base));
@@ -73,12 +74,18 @@ async function outsidePush(provider: 'gitea' | 'gitlab', base: string, address =
   });
   const secret = { value: 'fakepolltoken0000000000000000000000000' }; // secret-scan: allow (fake)
   integrations.create(
-    { name: 'git', provider, url: address, auth: { method: 'token', secret }, settings: { owner: 'acme' } },
+    {
+      name: 'git',
+      provider,
+      url: address,
+      auth: { method: 'token', secret },
+      settings: { owner: 'acme', ...(own ? { clone_from_url: true } : {}) },
+    },
     'owner',
   );
-  const remote = `${base}/acme/app.git`;
+  const remote = `${own ? address : base}/acme/app.git`;
   // The provider itself knows the repo by this remote: the project may use it.
-  const opts = { url: address, owner: 'acme', token: () => 't', fetch };
+  const opts = { url: address, owner: 'acme', token: () => 't', fetch, cloneFromUrl: () => own };
   const git = provider === 'gitea' ? new GiteaProvider(opts) : new GitLabProvider(opts);
   expect(await providerRepoName(git, remote)).toBe('app');
   const project_id = mdb.repos.projects.create({ slug: 'p', name: 'P', git_provider: 'git' }).id;
@@ -105,5 +112,10 @@ for (const provider of ['gitea', 'gitlab'] as const) {
 
 it('gitlab below a path with an internal address that lacks it: found by its clone URL', async () => {
   const seen = await outsidePush('gitlab', 'https://git.example.com/git', 'http://gitlab.internal:8080');
+  expect(seen).toEqual({ pushed: ['main'], error: null });
+});
+
+it.each(['gitea', 'gitlab'] as const)('%s with clone URLs on its own address, below another path', async (provider) => {
+  const seen = await outsidePush(provider, 'https://git.example.com', 'http://forge.internal:8080/git', true);
   expect(seen).toEqual({ pushed: ['main'], error: null });
 });
