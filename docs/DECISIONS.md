@@ -7839,6 +7839,17 @@ Run page keeps the answer rows: it shows no cards.
 - A known secret in the export blocks, although the diff would show it masked: the push would not be.
 - Following a release works on GitHub only, as `wait_ci` does; other hosts get the push and the tag.
 
+### 2027-01-02 — Repository settings of GitLab, Bitbucket, Gitea and Forgejo (agent decision, VM-3190)
+
+- A setting is mapped only where the host has the same switch. GitLab's one merge method is not presented as three
+  switches, and branch protections are not presented as rulesets: both show as unsupported with the reason.
+- Gitea and Forgejo take a repo's openness from its owner. `public` below a private organisation would open the repo to
+  that organisation and not be what was asked for, so the adapter refuses it first. `limited` counts as `internal`.
+- GitLab shows a maintainer the value of a masked variable; VibeMachine drops it when it reads the list.
+- A CI secret and a CI variable of one name are never converted into each other: that could make a secret readable.
+- Checked live: Gitea 1.22 and 1.24, Forgejo 9. The fixtures of GitLab and Bitbucket are scripted from their
+  documentation, not recorded. Bitbucket does not document that a `PUT` with a few fields keeps the others; assumed.
+
 ### 2027-01-02 — CI secrets, variables and rulesets in the repository settings (agent decision, VM-3189)
 
 - A controller that fills a CI secret from the vault waits for the owner, also for a secret of its own project: whoever can
@@ -7861,3 +7872,11 @@ Run page keeps the answer rows: it shows no cards.
   regardless of that switch, so leaving it off would stop the project's clones and merges (agent).
 - The default host is the global role `repo_host`, which may name `none`. A host limited to some projects cannot be the
   default (agent).
+
+### 2027-01-02 — The WIP commit of a lost host run runs in the host runtime (VM-2897)
+
+It always took a run-image container, so on a machine without Docker uncommitted work was never saved. A host run's
+commit now runs where the run did: a short unit as the run's user, hooks off, still never in the node process. This
+replaces the extra try "as soon as Docker answers" of VM-2494. The unit is `vibem-run-<id>-commit`, because units are
+named after the run: under the session's own name a node that dies during the commit would re-adopt it as the session.
+Docker runs keep their container. State files of nodes before VM-2494 do not say where the run ran and count as Docker.

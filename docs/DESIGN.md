@@ -397,7 +397,10 @@ palette still jumps to Activity, Jobs and History by name.
   chevron that opens the row in place (`?repo=<name>[,…]` opens rows from a link) with the run-branch pattern,
   credential, push rules (edited in the Edit dialog's "What runs may push", expert mode, with an example branch), the integration segmented `direct | pull request` with issue sync, the **Repository settings** of its git host (VM-3192: the values; "not supported" and "not shown" with
   the reason; "Edit settings…" opens a dialog in three steps: edit, the difference before anything is sent, the result
-  of each setting; making a repo public is a red button under a warning), and the mirrors; in expert mode a yellow
+  of each setting; making a repo public is a red button under a warning; CI permissions, CI variables, CI secrets and
+  rulesets are folded groups of the dialog (VM-3198): a variable is changed, removed or added in its row, a secret is
+  chosen from the vault by name and shown only as set, not set or replaced, a ruleset is switched active / only reports
+  / off or imported from a JSON file, and its difference is one line per rule), and the mirrors; in expert mode a yellow
   note when a rule of the git provider refuses the merges of runs (VM-2839; every rule: "Branch rules at the provider" in
   the Edit dialog). Below: reviews, in expert mode with a switch `From VibeMachine | All` (VM-2839: every pull request or
   issue of a repo, open or closed, 20 per page; an entry opens its text, checks and comments with "Comment" and "Make a

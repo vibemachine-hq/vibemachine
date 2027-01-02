@@ -511,15 +511,16 @@ one project.
   274). **A runtime that does not answer at the start (VM-2494)** — Docker comes up after a native node, or the machine
   has none — holds up only its own part: idle sessions are kept, host units reaped and lost host runs salvaged at once.
   The rest (re-adoption, containers, lost Docker runs and terminals) is tried every 5 s until the runtime answers, for
-  10 min; then lost runs and terminals are salvaged without it (commits are pushed, uncommitted work waits for the usual
-  retries). Leftover session dirs are removed only once every runtime has told what still runs. **Lost runs' work is salvaged first (task VM-155,
+  10 min; then lost Docker runs and terminals are salvaged without it (commits are pushed, uncommitted work waits for the
+  usual retries). Leftover session dirs are removed only once every runtime has told what still runs. **Lost runs' work is salvaged first (task VM-155,
   owner 2026-11-30):** while a run's session lives the node keeps its bookkeeping (`<data>/terminals/runs/<id>.json`:
   the run's repos and prepared checkout, never secrets). At the next start the node first asks the master for git credentials with
   `secrets.request` on the run: the master answers only for a run `lost` on that node within 7 days, with fresh
   read + push tokens of the project's machine account under a salvage name (plus generic-remote credentials and, for SSH repos, the node token of the master's git proxy, VM-963; never
   the run token, vault secrets or account credentials). Then the run's uncommitted changes become a
-  `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout,
-  hooks off (like workspace terminals, task 498); git locks (`index`, `HEAD`, the branch) the killed session left are
+  `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout
+  (a host run's in a unit of the host runtime, `vibem-run-<id>-commit`, as the run's user: its node may have no Docker,
+  **VM-2897**), hooks off (like workspace terminals, task 498); git locks (`index`, `HEAD`, the branch) the killed session left are
   removed first (**VM-2256**). The node pushes the run branch of every writable repo with
   commits (never forced) and only then removes the session dir and reports `run.salvaged {run_id, pushed[{repo,
   branch, commits}], errors}` (protocol 28); a failed push keeps the dir and the bookkeeping and is retried after a minute,
@@ -5750,7 +5751,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   (`refreshed (moved to claude-b: claude-a limited until 17:50 Z)`, its refresh summary carries the context; the chat
   shows it as an earlier session) and the messages, the failed turn's marked "again", go to the fresh session there
   now, with no "queued" note. Held messages also go out as soon as an account becomes usable (an `account.state` to
-  `ok`, an account added or switched on), not only at the original reset. Only with no usable account they wait: the
+  `ok`, an account added or switched on), not only at the original reset. Messages held because no session could take
+  them (no room on a node, no node) are tried again when a run ends, a session goes to sleep or a node changes or
+  connects, and with a node's heartbeat at most once a minute (VM-3200). Only with no usable account they wait: the
   master looks again just after the reset (`resetsAt` of the limit, else the account's `limited_until`; every 15 min at
   most) and
   sends every pending message of the controller together, oldest first, as one message (its session resumed, or a
@@ -7455,7 +7458,7 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   - `gitea` (existing), `github` / `gitlab` with APIs (repo creation, PR mode, issue sync).
     Implemented (task VM-16): owners add them like Gitea instances (`POST /git/providers {kind: github|gitlab}`,
     Settings › Git, `vibem git provider add --kind`). GitHub: github.com or a GitHub Enterprise Server, a personal
-    access token (classic `repo` + `delete_repo`, or fine-grained Administration/Contents/Issues/Pull requests); GitLab:
+    access token (classic `repo` + `delete_repo`, or a fine-grained one with `GITHUB_TOKEN_PERMISSIONS`, VM-3187); GitLab:
     gitlab.com or self-managed, a token with the `api` scope, repos in a group (`team/sub`) or the token user's
     namespace. Capabilities: repos, pull requests, branch protection, server merges; **no per-run tokens** (neither
     mints repo-scoped tokens from a personal token): like Gitea's regular mode the node clones, fetches and pushes
@@ -9206,7 +9209,7 @@ like `notifications.*`: a controller that could re-point a role could route code
   the credentials of the other hosts are still handed out.
 - **Repository settings** (VM-3118, VM-3188): one neutral model (`RepoSettings`): description, homepage, topics,
   visibility, issues, wiki, discussions, merge methods, delete branch on merge. A git adapter maps what its host has
-  (`GitProvider.repoSettings` / `changeRepoSettings`; GitHub so far), every other setting shows as `unsupported` with
+  (`GitProvider.repoSettings` / `changeRepoSettings`), every other setting shows as `unsupported` with
   the reason, one the credential may not see as `unreadable`. Nothing is stored: the host is the truth. A change names
   the settings it means and leaves the others alone; the master compares first and sends only what differs, a dry run
   sends nothing. Each setting has its own outcome (`applied`, `unchanged`, `refused`, `failed`, `unsupported`): one the
@@ -9226,6 +9229,19 @@ like `notifications.*`: a controller that could re-point a role could route code
   is taken as it is, without what belongs to its source (id, dates, links). The list of rules is replaced; conditions,
   bypass list and rule parameters that are left out stay. Rulesets are not deleted here (`enforcement: disabled` switches
   one off), and the one named `VibeMachine protected branches` is written again by branch protection.
+  The dialog of the opened repo edits these too (VM-3198): an entry that was not touched is not sent, a secret is chosen
+  from the vault secrets open to the project, and rulesets are imported from a JSON file (one or a list) or switched on
+  and off; an entry the host refused stays in the form for another try.
+  The other hosts (VM-3190) have no rulesets, no discussions and none of the rules for allowed actions and job tokens.
+  Gitea and Forgejo have the rest. A repo there is open as far as its owner is visible: one that is not private is
+  `public` below a public owner and `internal` below a limited or private one, and asking for the other is refused
+  before anything is sent. Their merge methods are unreadable and refused while pull requests are off in the repo, and
+  `delete_branch_on_merge` is what the merge dialog starts with. GitLab has no homepage and one merge method per project, so
+  `merge_commit` and `rebase_merge` are unsupported; `squash_merge` is its squash option (off = never). Its CI secrets
+  are masked variables, hidden where the server can (17.4); only variables for every environment are in the model.
+  Bitbucket has description, visibility, issues, wiki, CI on or off, and pipeline variables, of which the secured ones are
+  the secrets. GitLab and Bitbucket keep variables and secrets in one list: a name taken by the other kind is refused,
+  never converted.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).

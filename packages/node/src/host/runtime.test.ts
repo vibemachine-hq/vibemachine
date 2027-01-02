@@ -505,7 +505,8 @@ describe('HostRuntime', () => {
     });
     const it = h.output()[Symbol.asyncIterator]();
     const seen: string[] = [];
-    while (!seen.includes('got one')) seen.push((await it.next()).value as string);
+    // All three: of one poll the lines of stdout come before those of stderr, so "got one" may precede "err-start".
+    while (seen.length < 3) seen.push((await it.next()).value as string);
     expect(seen.sort()).toEqual(['err-start', 'got one', 'out-start']);
     const cursor = h.cursor!();
     expect(cursor).toBe(`${'out-start\ngot one\n'.length}:${'err-start\n'.length}`);

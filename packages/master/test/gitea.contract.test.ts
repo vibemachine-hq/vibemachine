@@ -13,6 +13,8 @@ import { GiteaIntegrationAdapter } from '../src/git/gitea-adapter.js';
 import { recording, recordingFetch, replayFetch } from './http-fixtures.js';
 import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
 import { describeRegistryFacetContract } from './registry-contract.js';
+import { GITEA_LIKE_SETTINGS } from './gitea-settings-contract.js';
+import { CI_SECRET_VALUES, describeRepoSettingsContract, SETTINGS_REPO } from './repo-settings-contract.js';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'integrations');
 const fixture = (scenario: string) => join(FIXTURES, `gitea-${scenario}.json`);
@@ -83,9 +85,19 @@ describeRegistryFacetContract('gitea packages on recorded Gitea fixtures', () =>
   return registrySubject(replay.fetch, REPLAY_URL, token, REPLAY_OWNER, replay.done);
 });
 
+describeRepoSettingsContract('gitea repository settings on recorded Gitea fixtures (VM-3190)', {
+  ...GITEA_LIKE_SETTINGS,
+  setup() {
+    const token = REPLAY_TOKENS.ok;
+    const replay = replayFetch(fixture('settings'), { secrets: { token, ...CI_SECRET_VALUES }, baseUrl: REPLAY_URL });
+    const adapter = new GiteaIntegrationAdapter({ fetch: replay.fetch });
+    return { git: adapter.facets.git(config(REPLAY_URL, token, REPLAY_OWNER)), done: replay.done };
+  },
+});
+
 describe('gitea adapter on recorded fixtures (VM-828)', () => {
   it('the fixtures hold no host, address or credential', () => {
-    for (const s of [...RECORDED, 'registry']) {
+    for (const s of [...RECORDED, 'registry', 'settings']) {
       const text = readFileSync(fixture(s), 'utf8');
       expect(text).toContain('{{base}}');
       expect(text).not.toMatch(/vibem-test-gitea|authorization|set-cookie|\b172\.\d+\.\d+\.\d+/i);
@@ -162,5 +174,25 @@ if (LIVE_URL && LIVE_TOKEN && LIVE_SCOPED) {
     return registrySubject(rec.fetch, LIVE_URL, LIVE_TOKEN, owner, () => {
       if (recording()) rec.save(fixture('registry'));
     });
+  });
+
+  const live = new GiteaIntegrationAdapter().facets.git(config(LIVE_URL, LIVE_TOKEN, owner));
+  describeRepoSettingsContract('gitea repository settings live (scripts/gitea-it.sh)', {
+    ...GITEA_LIKE_SETTINGS,
+    async setup() {
+      await live.createRepo({ name: SETTINGS_REPO, private: true });
+      const rec = recordingFetch((url, init) => fetch(url, init), {
+        secrets: { token: LIVE_TOKEN, ...CI_SECRET_VALUES },
+        baseUrl: LIVE_URL,
+        source: `gitea (scripts/gitea-it.sh, ${process.env.VIBEM_TEST_GITEA_IMAGE ?? 'gitea/gitea:1.22'})`,
+      });
+      return {
+        git: new GiteaIntegrationAdapter({ fetch: rec.fetch }).facets.git(config(LIVE_URL, LIVE_TOKEN, owner)),
+        done: () => {
+          if (recording()) rec.save(fixture('settings'));
+        },
+      };
+    },
+    cleanup: () => live.deleteRepo(SETTINGS_REPO),
   });
 }

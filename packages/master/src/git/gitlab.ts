@@ -6,6 +6,9 @@
  * Like GitHub, per-run tokens are not minted (`scopedTokens` false): the node clones, fetches and pushes with the
  * provider token, which never enters the run container (Gitea regular mode, VM-178).
  */
+import type { RepoSettingChanges, RepoSettingFailure, RepoSettingKey, RepoSettingState } from '@vibem/shared';
+import { changeGitlabSettings, gitlabSettings } from './gitlab-settings.js';
+import type { RepoCall } from './host-settings.js';
 import { followSameOrigin, type FetchLike } from './fetch.js';
 import {
   blobSha,
@@ -258,6 +261,20 @@ export class GitLabProvider implements GitProvider {
   private async readRepo(name: string, follow = false): Promise<RemoteRepo | null> {
     const res = await this.request<GlProject>('GET', await this.projectPath(name), { allow: [404], follow });
     return res.status === 404 || !res.body ? null : toRemote(res.body);
+  }
+
+  async repoSettings(name: string, only?: readonly RepoSettingKey[]): Promise<RepoSettingState[] | null> {
+    return gitlabSettings(await this.repoCall(name), only);
+  }
+
+  async changeRepoSettings(name: string, changes: RepoSettingChanges): Promise<RepoSettingFailure[]> {
+    return changeGitlabSettings(changes, await this.repoCall(name));
+  }
+
+  private async repoCall(name: string): Promise<RepoCall> {
+    const repo = await this.projectPath(name);
+    return async <T>(method: string, path: string, body?: unknown) =>
+      (await this.request<T>(method, `${repo}${path}`, body === undefined ? {} : { body })).body;
   }
 
   async deleteRepo(name: string): Promise<boolean> {

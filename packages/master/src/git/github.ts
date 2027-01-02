@@ -1,8 +1,8 @@
 /**
  * GitHub implementation of {@link GitProvider} over the REST API (task VM-16): github.com (`https://api.github.com`)
  * or GitHub Enterprise Server (`<url>/api/v3`), with a personal access token (classic: `repo`, plus `delete_repo` to
- * remove repos; fine-grained: Administration, Contents, Issues, Pull requests read/write on the repos; Commit
- * statuses read for the CI polling, VM-1356; GitHub shows such tokens no check runs, VM-2463).
+ * remove repos; fine-grained: `GITHUB_TOKEN_PERMISSIONS` on the repos; Commit statuses is for the CI polling,
+ * VM-1356; GitHub shows such tokens no check runs, VM-2463).
  *
  * GitHub cannot mint repo-scoped tokens from a personal token, so `scopedTokens` is false: like Gitea's regular mode
  * (VM-178) the node clones, fetches and pushes with the provider token ({@link GitHubProvider.gitCredential}), which
@@ -30,7 +30,8 @@ import {
   notOnHead,
 } from './provider-http.js';
 import type { RepoSettingChanges, RepoSettingFailure, RepoSettingKey, RepoSettingState } from '@vibem/shared';
-import { changeGithubSettings, githubSettings, type GitHubRepoCall } from './github-settings.js';
+import { changeGithubSettings, githubSettings } from './github-settings.js';
+import type { RepoCall } from './host-settings.js';
 import {
   GitProviderError,
   type BranchChecks,
@@ -356,7 +357,7 @@ export class GitHubProvider implements GitProvider {
     return changeGithubSettings(changes, await this.repoCall(name));
   }
 
-  private async repoCall(name: string): Promise<GitHubRepoCall> {
+  private async repoCall(name: string): Promise<RepoCall> {
     const repo = await this.repoPath(name);
     return async <T>(method: string, path: string, body?: unknown) =>
       (await this.request<T>(method, `${repo}${path}`, body === undefined ? {} : { body })).body;

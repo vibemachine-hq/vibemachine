@@ -1,3 +1,6 @@
+import type { RepoSettingChanges, RepoSettingFailure, RepoSettingKey, RepoSettingState } from '@vibem/shared';
+import { changeGiteaSettings, giteaSettings } from './gitea-settings.js';
+import type { RepoCall } from './host-settings.js';
 import { randomBytes } from 'node:crypto';
 import { maskUrlSecrets } from '../server-environment.js';
 import { fetchFailure, followSameOrigin, type FetchLike } from './fetch.js';
@@ -204,6 +207,20 @@ export class GiteaProvider implements GitProvider {
     const path = `/repos/${enc(owner.login)}/${enc(name)}`;
     const res = await this.request<GiteaRepo>('GET', path, { allow: [404], follow });
     return res.status === 404 ? null : toRemote(res.body as GiteaRepo);
+  }
+
+  async repoSettings(name: string, only?: readonly RepoSettingKey[]): Promise<RepoSettingState[] | null> {
+    return giteaSettings(await this.repoCall(name), this.label, only);
+  }
+
+  async changeRepoSettings(name: string, changes: RepoSettingChanges): Promise<RepoSettingFailure[]> {
+    return changeGiteaSettings(changes, await this.repoCall(name), this.label);
+  }
+
+  private async repoCall(name: string): Promise<RepoCall> {
+    const repo = await this.repoPath(name);
+    return async <T>(method: string, path: string, body?: unknown) =>
+      (await this.request<T>(method, `${repo}${path}`, body === undefined ? {} : { body })).body;
   }
 
   async deleteRepo(name: string): Promise<boolean> {

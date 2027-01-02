@@ -1,0 +1,357 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "synthetic: scripted from GitLab REST v4 answers (docs.gitlab.com, GitLab 17.5), not recorded (VM-3190)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/namespaces/vibem-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242002,\"path\":\"vibem-it\",\"full_path\":\"vibem-it\",\"kind\":\"group\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242100,\"description\":null,\"name\":\"vibem-settings-it\",\"path\":\"vibem-settings-it\",\"path_with_namespace\":\"vibem-it/vibem-settings-it\",\"created_at\":\"2026-12-01T09:00:00.000Z\",\"default_branch\":\"main\",\"tag_list\":[],\"topics\":[],\"web_url\":\"https://gitlab.com/vibem-it/vibem-settings-it\",\"http_url_to_repo\":\"https://gitlab.com/vibem-it/vibem-settings-it.git\",\"visibility\":\"private\",\"namespace\":{\"id\":4242002,\"path\":\"vibem-it\",\"kind\":\"group\",\"full_path\":\"vibem-it\"},\"archived\":false,\"issues_enabled\":true,\"wiki_enabled\":true,\"jobs_enabled\":true,\"issues_access_level\":\"enabled\",\"wiki_access_level\":\"enabled\",\"builds_access_level\":\"enabled\",\"merge_method\":\"merge\",\"squash_option\":\"default_off\",\"remove_source_branch_after_merge\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables?per_page=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "[]"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it",
+        "body": "{\"visibility\":\"internal\",\"description\":\"Settings contract\",\"topics\":[\"alpha\",\"beta\"],\"issues_access_level\":\"disabled\",\"wiki_access_level\":\"disabled\",\"squash_option\":\"never\",\"remove_source_branch_after_merge\":false,\"builds_access_level\":\"disabled\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242100,\"description\":\"Settings contract\",\"name\":\"vibem-settings-it\",\"path\":\"vibem-settings-it\",\"path_with_namespace\":\"vibem-it/vibem-settings-it\",\"created_at\":\"2026-12-01T09:00:00.000Z\",\"default_branch\":\"main\",\"tag_list\":[\"alpha\",\"beta\"],\"topics\":[\"alpha\",\"beta\"],\"web_url\":\"https://gitlab.com/vibem-it/vibem-settings-it\",\"http_url_to_repo\":\"https://gitlab.com/vibem-it/vibem-settings-it.git\",\"visibility\":\"internal\",\"namespace\":{\"id\":4242002,\"path\":\"vibem-it\",\"kind\":\"group\",\"full_path\":\"vibem-it\"},\"archived\":false,\"issues_enabled\":false,\"wiki_enabled\":false,\"jobs_enabled\":false,\"issues_access_level\":\"disabled\",\"wiki_access_level\":\"disabled\",\"builds_access_level\":\"disabled\",\"merge_method\":\"merge\",\"squash_option\":\"never\",\"remove_source_branch_after_merge\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242100,\"description\":\"Settings contract\",\"name\":\"vibem-settings-it\",\"path\":\"vibem-settings-it\",\"path_with_namespace\":\"vibem-it/vibem-settings-it\",\"created_at\":\"2026-12-01T09:00:00.000Z\",\"default_branch\":\"main\",\"tag_list\":[\"alpha\",\"beta\"],\"topics\":[\"alpha\",\"beta\"],\"web_url\":\"https://gitlab.com/vibem-it/vibem-settings-it\",\"http_url_to_repo\":\"https://gitlab.com/vibem-it/vibem-settings-it.git\",\"visibility\":\"internal\",\"namespace\":{\"id\":4242002,\"path\":\"vibem-it\",\"kind\":\"group\",\"full_path\":\"vibem-it\"},\"archived\":false,\"issues_enabled\":false,\"wiki_enabled\":false,\"jobs_enabled\":false,\"issues_access_level\":\"disabled\",\"wiki_access_level\":\"disabled\",\"builds_access_level\":\"disabled\",\"merge_method\":\"merge\",\"squash_option\":\"never\",\"remove_source_branch_after_merge\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables?per_page=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "[]"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it",
+        "body": "{\"visibility\":\"public\",\"description\":\"After a refusal\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"message\":{\"visibility_level\":[\"public has been restricted by your GitLab administrator\"]}}"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it",
+        "body": "{\"visibility\":\"public\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"message\":{\"visibility_level\":[\"public has been restricted by your GitLab administrator\"]}}"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it",
+        "body": "{\"description\":\"After a refusal\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242100,\"description\":\"After a refusal\",\"name\":\"vibem-settings-it\",\"path\":\"vibem-settings-it\",\"path_with_namespace\":\"vibem-it/vibem-settings-it\",\"created_at\":\"2026-12-01T09:00:00.000Z\",\"default_branch\":\"main\",\"tag_list\":[\"alpha\",\"beta\"],\"topics\":[\"alpha\",\"beta\"],\"web_url\":\"https://gitlab.com/vibem-it/vibem-settings-it\",\"http_url_to_repo\":\"https://gitlab.com/vibem-it/vibem-settings-it.git\",\"visibility\":\"internal\",\"namespace\":{\"id\":4242002,\"path\":\"vibem-it\",\"kind\":\"group\",\"full_path\":\"vibem-it\"},\"archived\":false,\"issues_enabled\":false,\"wiki_enabled\":false,\"jobs_enabled\":false,\"issues_access_level\":\"disabled\",\"wiki_access_level\":\"disabled\",\"builds_access_level\":\"disabled\",\"merge_method\":\"merge\",\"squash_option\":\"never\",\"remove_source_branch_after_merge\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242100,\"description\":\"After a refusal\",\"name\":\"vibem-settings-it\",\"path\":\"vibem-settings-it\",\"path_with_namespace\":\"vibem-it/vibem-settings-it\",\"created_at\":\"2026-12-01T09:00:00.000Z\",\"default_branch\":\"main\",\"tag_list\":[\"alpha\",\"beta\"],\"topics\":[\"alpha\",\"beta\"],\"web_url\":\"https://gitlab.com/vibem-it/vibem-settings-it\",\"http_url_to_repo\":\"https://gitlab.com/vibem-it/vibem-settings-it.git\",\"visibility\":\"internal\",\"namespace\":{\"id\":4242002,\"path\":\"vibem-it\",\"kind\":\"group\",\"full_path\":\"vibem-it\"},\"archived\":false,\"issues_enabled\":false,\"wiki_enabled\":false,\"jobs_enabled\":false,\"issues_access_level\":\"disabled\",\"wiki_access_level\":\"disabled\",\"builds_access_level\":\"disabled\",\"merge_method\":\"merge\",\"squash_option\":\"never\",\"remove_source_branch_after_merge\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables?per_page=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "[]"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables",
+        "body": "{\"key\":\"REGION\",\"value\":\"eu\",\"raw\":true}"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"variable_type\":\"env_var\",\"key\":\"REGION\",\"value\":\"eu\",\"hidden\":false,\"protected\":false,\"masked\":false,\"raw\":true,\"environment_scope\":\"*\",\"description\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables",
+        "body": "{\"key\":\"STAGE\",\"value\":\"test\",\"raw\":true}"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"variable_type\":\"env_var\",\"key\":\"STAGE\",\"value\":\"test\",\"hidden\":false,\"protected\":false,\"masked\":false,\"raw\":true,\"environment_scope\":\"*\",\"description\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables",
+        "body": "{\"key\":\"DEPLOY_KEY\",\"value\":\"{{secret:ci_secret}}\",\"raw\":true,\"masked\":true,\"masked_and_hidden\":true}"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"variable_type\":\"env_var\",\"key\":\"DEPLOY_KEY\",\"value\":null,\"hidden\":true,\"protected\":false,\"masked\":true,\"raw\":true,\"environment_scope\":\"*\",\"description\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables",
+        "body": "{\"key\":\"OLD\",\"value\":\"{{secret:ci_secret}}\",\"raw\":true,\"masked\":true,\"masked_and_hidden\":true}"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"variable_type\":\"env_var\",\"key\":\"OLD\",\"value\":null,\"hidden\":true,\"protected\":false,\"masked\":true,\"raw\":true,\"environment_scope\":\"*\",\"description\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242100,\"description\":\"After a refusal\",\"name\":\"vibem-settings-it\",\"path\":\"vibem-settings-it\",\"path_with_namespace\":\"vibem-it/vibem-settings-it\",\"created_at\":\"2026-12-01T09:00:00.000Z\",\"default_branch\":\"main\",\"tag_list\":[\"alpha\",\"beta\"],\"topics\":[\"alpha\",\"beta\"],\"web_url\":\"https://gitlab.com/vibem-it/vibem-settings-it\",\"http_url_to_repo\":\"https://gitlab.com/vibem-it/vibem-settings-it.git\",\"visibility\":\"internal\",\"namespace\":{\"id\":4242002,\"path\":\"vibem-it\",\"kind\":\"group\",\"full_path\":\"vibem-it\"},\"archived\":false,\"issues_enabled\":false,\"wiki_enabled\":false,\"jobs_enabled\":false,\"issues_access_level\":\"disabled\",\"wiki_access_level\":\"disabled\",\"builds_access_level\":\"disabled\",\"merge_method\":\"merge\",\"squash_option\":\"never\",\"remove_source_branch_after_merge\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables?per_page=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "[{\"variable_type\":\"env_var\",\"key\":\"REGION\",\"value\":\"eu\",\"hidden\":false,\"protected\":false,\"masked\":false,\"raw\":true,\"environment_scope\":\"*\",\"description\":null},{\"variable_type\":\"env_var\",\"key\":\"STAGE\",\"value\":\"test\",\"hidden\":false,\"protected\":false,\"masked\":false,\"raw\":true,\"environment_scope\":\"*\",\"description\":null},{\"variable_type\":\"env_var\",\"key\":\"DEPLOY_KEY\",\"value\":null,\"hidden\":true,\"protected\":false,\"masked\":true,\"raw\":true,\"environment_scope\":\"*\",\"description\":null},{\"variable_type\":\"env_var\",\"key\":\"OLD\",\"value\":null,\"hidden\":true,\"protected\":false,\"masked\":true,\"raw\":true,\"environment_scope\":\"*\",\"description\":null}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables?per_page=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "[{\"variable_type\":\"env_var\",\"key\":\"REGION\",\"value\":\"eu\",\"hidden\":false,\"protected\":false,\"masked\":false,\"raw\":true,\"environment_scope\":\"*\",\"description\":null},{\"variable_type\":\"env_var\",\"key\":\"STAGE\",\"value\":\"test\",\"hidden\":false,\"protected\":false,\"masked\":false,\"raw\":true,\"environment_scope\":\"*\",\"description\":null},{\"variable_type\":\"env_var\",\"key\":\"DEPLOY_KEY\",\"value\":null,\"hidden\":true,\"protected\":false,\"masked\":true,\"raw\":true,\"environment_scope\":\"*\",\"description\":null},{\"variable_type\":\"env_var\",\"key\":\"OLD\",\"value\":null,\"hidden\":true,\"protected\":false,\"masked\":true,\"raw\":true,\"environment_scope\":\"*\",\"description\":null}]"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables/REGION?filter%5Benvironment_scope%5D=*",
+        "body": "{\"value\":\"us\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"variable_type\":\"env_var\",\"key\":\"REGION\",\"value\":\"us\",\"hidden\":false,\"protected\":false,\"masked\":false,\"raw\":true,\"environment_scope\":\"*\",\"description\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables/STAGE?filter%5Benvironment_scope%5D=*",
+        "body": null
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables/DEPLOY_KEY?filter%5Benvironment_scope%5D=*",
+        "body": "{\"value\":\"{{secret:ci_secret_2}}\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"variable_type\":\"env_var\",\"key\":\"DEPLOY_KEY\",\"value\":null,\"hidden\":true,\"protected\":false,\"masked\":true,\"raw\":true,\"environment_scope\":\"*\",\"description\":null}"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables/OLD?filter%5Benvironment_scope%5D=*",
+        "body": null
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242100,\"description\":\"After a refusal\",\"name\":\"vibem-settings-it\",\"path\":\"vibem-settings-it\",\"path_with_namespace\":\"vibem-it/vibem-settings-it\",\"created_at\":\"2026-12-01T09:00:00.000Z\",\"default_branch\":\"main\",\"tag_list\":[\"alpha\",\"beta\"],\"topics\":[\"alpha\",\"beta\"],\"web_url\":\"https://gitlab.com/vibem-it/vibem-settings-it\",\"http_url_to_repo\":\"https://gitlab.com/vibem-it/vibem-settings-it.git\",\"visibility\":\"internal\",\"namespace\":{\"id\":4242002,\"path\":\"vibem-it\",\"kind\":\"group\",\"full_path\":\"vibem-it\"},\"archived\":false,\"issues_enabled\":false,\"wiki_enabled\":false,\"jobs_enabled\":false,\"issues_access_level\":\"disabled\",\"wiki_access_level\":\"disabled\",\"builds_access_level\":\"disabled\",\"merge_method\":\"merge\",\"squash_option\":\"never\",\"remove_source_branch_after_merge\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it/variables?per_page=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "[{\"variable_type\":\"env_var\",\"key\":\"REGION\",\"value\":\"us\",\"hidden\":false,\"protected\":false,\"masked\":false,\"raw\":true,\"environment_scope\":\"*\",\"description\":null},{\"variable_type\":\"env_var\",\"key\":\"DEPLOY_KEY\",\"value\":null,\"hidden\":true,\"protected\":false,\"masked\":true,\"raw\":true,\"environment_scope\":\"*\",\"description\":null}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/projects/vibem-it%2Fvibem-settings-it-none",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"message\":\"404 Project Not Found\"}"
+      }
+    }
+  ]
+}

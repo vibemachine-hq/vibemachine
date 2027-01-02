@@ -462,6 +462,7 @@ describe('integrations model (VM-1037)', () => {
     const choices = providerChoices('git');
     const hosted = renderToString(<ProviderTokenHelp choice={choices[0]!} url={choices[0]!.url} />);
     expect(hosted).toContain('repo (classic token)');
+    expect(hosted).toContain('Actions, Webhooks and Workflows (read and write) and Commit statuses (read)');
     expect(hosted).toContain('href="https://github.com/settings/tokens/new"');
     const enterprise = choices.find((c) => c.provider === 'github' && c.id === 'github')!;
     const selfHosted = renderToString(<ProviderTokenHelp choice={enterprise} url="https://git.example.com" />);

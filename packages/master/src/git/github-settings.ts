@@ -13,23 +13,48 @@ import type {
   RepoSettingState,
   RepoSettingValue,
 } from '@vibem/shared';
+import {
+  plainField,
+  readFields,
+  repoOrNull,
+  sameValue,
+  SettingsReader,
+  SettingsWriter,
+  writeFields,
+  type HostFields,
+  type HostObject,
+  type Reason,
+  type RepoCall,
+} from './host-settings.js';
 import { GitProviderError } from './provider.js';
 
-/** Setting → field of GitHub's repository object (topics are changed by a call of their own). */
-const FIELDS = {
-  description: 'description',
-  homepage: 'homepage',
-  topics: 'topics',
-  visibility: 'visibility',
-  issues: 'has_issues',
-  wiki: 'has_wiki',
-  discussions: 'has_discussions',
-  merge_commit: 'allow_merge_commit',
-  squash_merge: 'allow_squash_merge',
-  rebase_merge: 'allow_rebase_merge',
-  delete_branch_on_merge: 'delete_branch_on_merge',
-} as const satisfies Partial<Record<RepoSettingKey, string>>;
-type RepoField = keyof typeof FIELDS;
+const VISIBILITY: HostFields = {
+  visibility: {
+    read: (repo) => {
+      if (typeof repo.visibility === 'string') return repo.visibility;
+      return typeof repo.private === 'boolean' ? (repo.private ? 'private' : 'public') : undefined;
+    },
+    write: (visibility) => ({ visibility }),
+  },
+};
+const FIELDS: HostFields = {
+  description: plainField('description', 'text'),
+  homepage: plainField('homepage', 'text'),
+  issues: plainField('has_issues', 'switch'),
+  wiki: plainField('has_wiki', 'switch'),
+  discussions: plainField('has_discussions', 'switch'),
+  merge_commit: plainField('allow_merge_commit', 'switch'),
+  squash_merge: plainField('allow_squash_merge', 'switch'),
+  rebase_merge: plainField('allow_rebase_merge', 'switch'),
+  delete_branch_on_merge: plainField('delete_branch_on_merge', 'switch'),
+};
+/** In the repository object, but changed by a call of their own. */
+const TOPICS: HostFields = {
+  topics: {
+    read: (repo) => (Array.isArray(repo.topics) ? repo.topics.map(String).sort() : undefined),
+    write: (names) => ({ names }),
+  },
+};
 
 /** Settings of the Actions permissions, by the call (below `/actions/permissions`) that has them. */
 const CI_FIELDS = {
@@ -48,56 +73,21 @@ type CiCall = keyof typeof CI_FIELDS;
 const CI_CALLS = Object.keys(CI_FIELDS) as CiCall[];
 const ciFields = (call: CiCall) => CI_FIELDS[call] as Partial<Record<RepoSettingKey, string>>;
 
-type Repository = Record<string, unknown>;
-
-/** The value as the neutral model has it; undefined = GitHub did not show it. */
-function valueOf(repo: Repository, key: RepoField): RepoSettingValue | undefined {
-  const v = repo[FIELDS[key]];
-  if (key === 'description' || key === 'homepage') return v === null ? '' : typeof v === 'string' ? v : undefined;
-  if (key === 'topics') return Array.isArray(v) ? v.map(String).sort() : undefined;
-  if (key === 'visibility') {
-    if (typeof v === 'string') return v;
-    return typeof repo.private === 'boolean' ? (repo.private ? 'private' : 'public') : undefined;
-  }
-  return typeof v === 'boolean' ? v : undefined;
-}
-
-function repositorySettings(repo: Repository): RepoSettingState[] {
-  return (Object.keys(FIELDS) as RepoField[]).map((setting) => {
-    const value = valueOf(repo, setting);
-    return value === undefined
-      ? {
-          setting,
-          state: 'unreadable',
-          value: null,
-          reason: "GitHub shows it only to a credential that administers the repo ('Administration: read')",
-        }
-      : { setting, state: 'ok', value, reason: null };
-  });
-}
-
-/** A call to GitHub below `/repos/:owner/:repo`; it throws {@link GitProviderError}. */
-export type GitHubRepoCall = <T = Repository>(
-  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
-  path: string,
-  body?: unknown,
-) => Promise<T | undefined>;
-
 /** The value of one field of an Actions permissions answer; lists sorted. */
-function ciValue(answer: Repository, field: string): RepoSettingValue | undefined {
+function ciValue(answer: HostObject, field: string): RepoSettingValue | undefined {
   const v = answer[field];
   if (Array.isArray(v)) return v.map(String).sort();
   return typeof v === 'string' || typeof v === 'boolean' ? v : undefined;
 }
 
 /** GitHub's words, and the permission to add when they say that the credential lacks one. */
-function reasonOf(err: GitProviderError, permission: string): string {
+const reason: Reason = (err, permission) => {
   const lacks = err.status === 404 || /not accessible by|must have admin/i.test(err.message);
   return lacks ? `${err.message}; the credential needs the repository permission '${permission}'` : err.message;
-}
+};
 
 /** Every item of a counted list (`{total_count, <key>: []}`); variables come at most 30 to a page. */
-async function listed<T>(call: GitHubRepoCall, path: string, key: string): Promise<T[]> {
+async function listed<T>(call: RepoCall, path: string, key: string): Promise<T[]> {
   const out: T[] = [];
   for (let page = 1; page <= 40; page++) {
     const r = await call('GET', `${path}?per_page=30&page=${page}`);
@@ -140,79 +130,67 @@ function rulesetSpec(r: GhRuleset): RepoRulesetSpec {
 }
 
 /** The repo's own rulesets by name (GitHub allows 75 in a repo). */
-const ownRulesets = async (call: GitHubRepoCall) =>
+const ownRulesets = async (call: RepoCall) =>
   (await call<{ id: number; name: string }[]>('GET', '/rulesets?includes_parents=false&per_page=100')) ?? [];
 
 /** The settings, or null when the repo does not exist; with `only` no call is made for the others. */
 export async function githubSettings(
-  call: GitHubRepoCall,
+  call: RepoCall,
   only?: readonly RepoSettingKey[],
 ): Promise<RepoSettingState[] | null> {
-  let repo: Repository | undefined;
-  try {
-    repo = await call('GET', '');
-  } catch (err) {
-    if (err instanceof GitProviderError && err.status === 404) return null;
-    throw err;
-  }
+  const repo = await repoOrNull(call);
   if (!repo) return null;
-  const out = repositorySettings(repo);
-  const wants = (keys: RepoSettingKey[]) => !only || keys.some((k) => only.includes(k));
-  const unreadable = (settings: RepoSettingKey[], reason: string) => {
-    for (const setting of settings) out.push({ setting, state: 'unreadable', value: null, reason });
-  };
-  /** One refused read leaves the others readable; no answer at all is the caller's error. */
-  const read = async (settings: RepoSettingKey[], permission: string, fn: () => Promise<void>) => {
-    try {
-      await fn();
-    } catch (err) {
-      if (!(err instanceof GitProviderError) || err.code === 'unavailable') throw err;
-      unreadable(settings, reasonOf(err, permission));
-    }
-  };
+  const reader = new SettingsReader(reason, only);
+  readFields(
+    reader,
+    repo,
+    { ...VISIBILITY, ...FIELDS, ...TOPICS },
+    "GitHub shows it only to a credential that administers the repo ('Administration: read')",
+  );
 
   let allowed: unknown;
   for (const path of CI_CALLS) {
     const fields = ciFields(path);
     const settings = Object.keys(fields) as RepoSettingKey[];
-    // Whether the list of selected actions exists is in the first answer.
-    if (!wants(settings) && !(path === '' && wants(Object.keys(CI_FIELDS['/selected-actions']) as RepoSettingKey[])))
-      continue;
     if (path === '/selected-actions' && allowed !== 'selected') {
-      unreadable(settings, "GitHub has it only while the allowed actions are 'selected'");
+      if (reader.wants(...settings))
+        reader.without('unreadable', settings, "GitHub has it only while the allowed actions are 'selected'");
       continue;
     }
-    await read(settings, 'Administration: read', async () => {
-      const answer = (await call('GET', `/actions/permissions${path}`)) ?? {};
-      if (path === '') allowed = answer.allowed_actions;
-      for (const setting of settings) {
-        const value = ciValue(answer, fields[setting]!);
-        if (value === undefined) unreadable([setting], 'GitHub does not show it while Actions are switched off');
-        else out.push({ setting, state: 'ok', value, reason: null });
-      }
-    });
+    await reader.read(
+      settings,
+      'Administration: read',
+      async () => {
+        const answer = (await call('GET', `/actions/permissions${path}`)) ?? {};
+        if (path === '') allowed = answer.allowed_actions;
+        for (const setting of settings) {
+          const value = ciValue(answer, fields[setting]!);
+          if (value === undefined)
+            reader.without('unreadable', [setting], 'GitHub does not show it while Actions are switched off');
+          else reader.ok(setting, value);
+        }
+        // Whether the list of selected actions exists is in the first answer.
+      },
+      path === '' ? (Object.keys(CI_FIELDS['/selected-actions']) as RepoSettingKey[]) : [],
+    );
   }
-  if (wants(['variables']))
-    await read(['variables'], 'Variables: read', async () => {
-      const list = await listed<{ name: string; value: string }>(call, '/actions/variables', 'variables');
-      const value = Object.fromEntries(list.map((v) => [v.name, v.value]));
-      out.push({ setting: 'variables', state: 'ok', value, reason: null });
-    });
-  if (wants(['secrets']))
-    await read(['secrets'], 'Secrets: read', async () => {
-      const list = await listed<{ name: string }>(call, '/actions/secrets', 'secrets');
-      out.push({ setting: 'secrets', state: 'ok', value: list.map((s) => s.name).sort(), reason: null });
-    });
-  if (wants(['rulesets']))
-    await read(['rulesets'], 'Administration: read', async () => {
-      const value: RepoRulesetSpec[] = [];
-      for (const { id } of await ownRulesets(call)) {
-        const r = await call<GhRuleset>('GET', `/rulesets/${id}`);
-        if (r) value.push(rulesetSpec(r));
-      }
-      out.push({ setting: 'rulesets', state: 'ok', value, reason: null });
-    });
-  return out;
+  await reader.read(['variables'], 'Variables: read', async () => {
+    const list = await listed<{ name: string; value: string }>(call, '/actions/variables', 'variables');
+    reader.ok('variables', Object.fromEntries(list.map((v) => [v.name, v.value])));
+  });
+  await reader.read(['secrets'], 'Secrets: read', async () => {
+    const list = await listed<{ name: string }>(call, '/actions/secrets', 'secrets');
+    reader.ok('secrets', list.map((s) => s.name).sort());
+  });
+  await reader.read(['rulesets'], 'Administration: read', async () => {
+    const value: RepoRulesetSpec[] = [];
+    for (const { id } of await ownRulesets(call)) {
+      const r = await call<GhRuleset>('GET', `/rulesets/${id}`);
+      if (r) value.push(rulesetSpec(r));
+    }
+    reader.ok('rulesets', value);
+  });
+  return reader.states;
 }
 
 /** GitHub takes a secret only encrypted for the repo's key, as a libsodium sealed box. */
@@ -224,91 +202,26 @@ async function sealed(value: string, key: string): Promise<string> {
 
 const NOT_KEPT =
   "GitHub accepted the request but kept the old value: the account's plan or a rule of its owner does not allow it";
-const same = (a: RepoSettingValue, b: RepoSettingValue) => JSON.stringify(a) === JSON.stringify(b);
+const ADMIN = 'Administration: write';
 
 /** Sends the named settings; the ones not in the answer were applied. */
-export async function changeGithubSettings(
-  changes: RepoSettingChanges,
-  call: GitHubRepoCall,
-): Promise<RepoSettingFailure[]> {
-  const failures: RepoSettingFailure[] = [];
-  let down: string | null = null;
-  type Target = Pick<RepoSettingFailure, 'setting' | 'name'>;
-  const fail = (targets: Target[], err: unknown, permission: string) => {
-    if (!(err instanceof GitProviderError)) throw err;
-    // No clear answer: the change may have been made, and asking on makes no sense.
-    const unclear = err.code === 'unavailable';
-    if (unclear) down = err.message;
-    for (const t of targets)
-      failures.push({ ...t, outcome: unclear ? 'failed' : 'refused', reason: reasonOf(err, permission) });
-  };
-  const skip = (targets: Target[]) => {
-    for (const t of targets) failures.push({ ...t, outcome: 'failed', reason: `not tried: ${down}` });
-  };
-  const notKept = (t: Target) => failures.push({ ...t, outcome: 'refused', reason: NOT_KEPT });
-  const targetsOf = (settings: RepoSettingKey[]): Target[] => settings.map((setting) => ({ setting }));
-
-  /** Settings of one call: all in one request, or one by one when GitHub refuses it. */
-  const group = async <K extends RepoSettingKey>(settings: K[], send: (settings: K[]) => Promise<void>) => {
-    if (!settings.length) return;
-    if (down) return skip(targetsOf(settings));
-    try {
-      await send(settings);
-    } catch (err) {
-      if (settings.length === 1 || !(err instanceof GitProviderError) || err.code === 'unavailable') {
-        fail(targetsOf(settings), err, 'Administration: write');
-        return;
-      }
-      for (const one of settings) {
-        if (down) skip([{ setting: one }]);
-        else
-          try {
-            await send([one]);
-          } catch (e) {
-            fail([{ setting: one }], e, 'Administration: write');
-          }
-      }
-    }
-  };
-  /** Entries by name, each with a request of its own. */
-  const each = async (targets: Target[], permission: string, send: (t: Target) => Promise<void>) => {
-    for (const t of targets) {
-      if (down) skip([t]);
-      else
-        try {
-          await send(t);
-        } catch (err) {
-          fail([t], err, permission);
-        }
-    }
-  };
-  /** What is switched on before what is switched off: GitHub wants at least one merge method at any time. */
-  const onFirst = <K extends RepoSettingKey>(settings: K[]) =>
-    settings
-      .filter((k) => changes[k] !== undefined)
-      .sort((a, b) => Number(changes[a] === false) - Number(changes[b] === false));
-
-  const patch = async (settings: RepoField[]) => {
-    const repo = (await call('PATCH', '', Object.fromEntries(settings.map((k) => [FIELDS[k], changes[k]])))) ?? {};
-    for (const setting of settings) {
-      const now = valueOf(repo, setting);
-      if (now !== undefined && !same(now, changes[setting]!)) notKept({ setting });
-    }
-  };
+export async function changeGithubSettings(changes: RepoSettingChanges, call: RepoCall): Promise<RepoSettingFailure[]> {
+  const writer = new SettingsWriter(changes, reason, NOT_KEPT);
+  const patch = (body: HostObject) => call('PATCH', '', body);
   // Visibility first: what a plan allows in a repo depends on it.
-  await group(onFirst<RepoField>(['visibility']), patch);
-  await group(onFirst((Object.keys(FIELDS) as RepoField[]).filter((k) => k !== 'visibility' && k !== 'topics')), patch);
-  await group(onFirst<RepoField>(['topics']), async () => {
-    const r = await call<{ names?: string[] }>('PUT', '/topics', { names: changes.topics });
-    if (r?.names && !same([...r.names].sort(), changes.topics!)) notKept({ setting: 'topics' });
+  await writeFields(writer, changes, VISIBILITY, ADMIN, patch);
+  await writeFields(writer, changes, FIELDS, ADMIN, patch);
+  await writeFields(writer, changes, TOPICS, ADMIN, async (body) => {
+    const r = await call<{ names?: string[] }>('PUT', '/topics', body);
+    return { topics: r?.names };
   });
 
   // The Actions permissions: a PUT replaces everything its call has and answers nothing, so read before and after.
   for (const path of CI_CALLS) {
     const fields = ciFields(path);
     const url = `/actions/permissions${path}`;
-    await group(onFirst(Object.keys(fields) as RepoSettingKey[]), async (settings) => {
-      let now: Repository = {};
+    await writer.group(Object.keys(fields) as RepoSettingKey[], ADMIN, async (settings) => {
+      let now: HostObject = {};
       try {
         now = (await call('GET', url)) ?? {};
       } catch (err) {
@@ -320,14 +233,12 @@ export async function changeGithubSettings(
       const after = (await call('GET', url)) ?? {};
       for (const setting of settings) {
         const value = ciValue(after, fields[setting]!);
-        if (value !== undefined && !same(value, changes[setting] as RepoSettingValue)) notKept({ setting });
+        if (value !== undefined && !sameValue(value, changes[setting] as RepoSettingValue)) writer.notKept({ setting });
       }
     });
   }
 
-  const named = (setting: 'variables' | 'secrets'): Target[] =>
-    Object.keys(changes[setting] ?? {}).map((name) => ({ setting, name }));
-  await each(named('variables'), 'Variables: write', async ({ name }) => {
+  await writer.each(writer.entries('variables'), 'Variables: write', async ({ name }) => {
     const value = changes.variables![name!];
     const url = `/actions/variables/${name}`;
     if (value === null) {
@@ -343,7 +254,7 @@ export async function changeGithubSettings(
   });
 
   let key: { key: string; key_id: string } | undefined;
-  await each(named('secrets'), 'Secrets: write', async ({ name }) => {
+  await writer.each(writer.entries('secrets'), 'Secrets: write', async ({ name }) => {
     const value = changes.secrets![name!];
     const url = `/actions/secrets/${name}`;
     if (value === null || value === undefined) {
@@ -357,9 +268,9 @@ export async function changeGithubSettings(
 
   let ids: Map<string, number> | undefined;
   const specs = new Map((changes.rulesets ?? []).map((r) => [r.name, r]));
-  await each(
+  await writer.each(
     [...specs.keys()].map((name) => ({ setting: 'rulesets', name })),
-    'Administration: write',
+    ADMIN,
     async (t) => {
       const spec = specs.get(t.name!)!;
       ids ??= new Map((await ownRulesets(call)).map((r) => [r.name, r.id]));
@@ -372,8 +283,9 @@ export async function changeGithubSettings(
           .map((r) => r.type)
           .sort()
           .join();
-      if (now && (now.enforcement !== spec.enforcement || types(now.rules ?? []) !== types(spec.rules))) notKept(t);
+      if (now && (now.enforcement !== spec.enforcement || types(now.rules ?? []) !== types(spec.rules)))
+        writer.notKept(t);
     },
   );
-  return failures;
+  return writer.failures;
 }

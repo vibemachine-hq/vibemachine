@@ -1,0 +1,564 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "forgejo (scripts/it-services.mjs, codeberg.org/forgejo/forgejo:9)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/orgs/vibem-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":2,\"name\":\"vibem-it\",\"full_name\":\"\",\"email\":\"\",\"avatar_url\":\"{{base}}/avatars/4a0e17c12b1032b2b919b205f0e623ff\",\"description\":\"\",\"website\":\"\",\"location\":\"\",\"visibility\":\"private\",\"repo_admin_change_team_access\":false,\"username\":\"vibem-it\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":8,\"owner\":{\"id\":2,\"login\":\"vibem-it\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"\",\"avatar_url\":\"{{base}}/avatars/4a0e17c12b1032b2b919b205f0e623ff\",\"html_url\":\"{{base}}/vibem-it\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"0001-01-01T00:00:00Z\",\"created\":\"2027-01-02T19:08:40Z\",\"restricted\":false,\"active\":false,\"prohibit_login\":false,\"location\":\"\",\"pronouns\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"private\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-it\"},\"name\":\"vibem-settings-it\",\"full_name\":\"vibem-it/vibem-settings-it\",\"description\":\"\",\"empty\":true,\"private\":true,\"fork\":false,\"template\":false,\"parent\":null,\"mirror\":false,\"size\":22,\"language\":\"\",\"languages_url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it/languages\",\"html_url\":\"{{base}}/vibem-it/vibem-settings-it\",\"url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it\",\"link\":\"\",\"ssh_url\":\"git@localhost:vibem-it/vibem-settings-it.git\",\"clone_url\":\"{{base}}/vibem-it/vibem-settings-it.git\",\"original_url\":\"\",\"website\":\"\",\"stars_count\":0,\"forks_count\":0,\"watchers_count\":1,\"open_issues_count\":0,\"open_pr_counter\":0,\"release_counter\":0,\"default_branch\":\"main\",\"archived\":false,\"created_at\":\"2027-01-02T19:10:25Z\",\"updated_at\":\"2027-01-02T19:10:25Z\",\"archived_at\":\"1970-01-01T00:00:00Z\",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true},\"has_issues\":true,\"internal_tracker\":{\"enable_time_tracker\":true,\"allow_only_contributors_to_track_time\":true,\"enable_issue_dependencies\":true},\"has_wiki\":true,\"wiki_branch\":\"main\",\"globally_editable_wiki\":false,\"has_pull_requests\":true,\"has_projects\":true,\"has_releases\":true,\"has_packages\":true,\"has_actions\":true,\"ignore_whitespace_conflicts\":false,\"allow_merge_commits\":true,\"allow_rebase\":true,\"allow_rebase_explicit\":true,\"allow_squash_merge\":true,\"allow_fast_forward_only_merge\":true,\"allow_rebase_update\":true,\"default_delete_branch_after_merge\":false,\"default_merge_style\":\"merge\",\"default_allow_maintainer_edit\":false,\"avatar_url\":\"\",\"internal\":false,\"mirror_interval\":\"\",\"object_format_name\":\"sha1\",\"mirror_updated\":\"0001-01-01T00:00:00Z\",\"repo_transfer\":null,\"topics\":null}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/topics?limit=50",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "0"
+        },
+        "body": "{\"topics\":[]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables?limit=50&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "0"
+        },
+        "body": "[]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/secrets?limit=50&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "0"
+        },
+        "body": "[]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":8,\"owner\":{\"id\":2,\"login\":\"vibem-it\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"\",\"avatar_url\":\"{{base}}/avatars/4a0e17c12b1032b2b919b205f0e623ff\",\"html_url\":\"{{base}}/vibem-it\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"0001-01-01T00:00:00Z\",\"created\":\"2027-01-02T19:08:40Z\",\"restricted\":false,\"active\":false,\"prohibit_login\":false,\"location\":\"\",\"pronouns\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"private\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-it\"},\"name\":\"vibem-settings-it\",\"full_name\":\"vibem-it/vibem-settings-it\",\"description\":\"\",\"empty\":true,\"private\":true,\"fork\":false,\"template\":false,\"parent\":null,\"mirror\":false,\"size\":22,\"language\":\"\",\"languages_url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it/languages\",\"html_url\":\"{{base}}/vibem-it/vibem-settings-it\",\"url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it\",\"link\":\"\",\"ssh_url\":\"git@localhost:vibem-it/vibem-settings-it.git\",\"clone_url\":\"{{base}}/vibem-it/vibem-settings-it.git\",\"original_url\":\"\",\"website\":\"\",\"stars_count\":0,\"forks_count\":0,\"watchers_count\":1,\"open_issues_count\":0,\"open_pr_counter\":0,\"release_counter\":0,\"default_branch\":\"main\",\"archived\":false,\"created_at\":\"2027-01-02T19:10:25Z\",\"updated_at\":\"2027-01-02T19:10:25Z\",\"archived_at\":\"1970-01-01T00:00:00Z\",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true},\"has_issues\":true,\"internal_tracker\":{\"enable_time_tracker\":true,\"allow_only_contributors_to_track_time\":true,\"enable_issue_dependencies\":true},\"has_wiki\":true,\"wiki_branch\":\"main\",\"globally_editable_wiki\":false,\"has_pull_requests\":true,\"has_projects\":true,\"has_releases\":true,\"has_packages\":true,\"has_actions\":true,\"ignore_whitespace_conflicts\":false,\"allow_merge_commits\":true,\"allow_rebase\":true,\"allow_rebase_explicit\":true,\"allow_squash_merge\":true,\"allow_fast_forward_only_merge\":true,\"allow_rebase_update\":true,\"default_delete_branch_after_merge\":false,\"default_merge_style\":\"merge\",\"default_allow_maintainer_edit\":false,\"avatar_url\":\"\",\"internal\":false,\"mirror_interval\":\"\",\"object_format_name\":\"sha1\",\"mirror_updated\":\"0001-01-01T00:00:00Z\",\"repo_transfer\":null,\"topics\":null}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it",
+        "body": "{\"private\":false,\"description\":\"Settings contract\",\"website\":\"https://shop.example.com\",\"default_delete_branch_after_merge\":true,\"has_issues\":false,\"has_wiki\":false,\"allow_merge_commits\":false,\"allow_squash_merge\":false,\"allow_rebase\":false,\"has_actions\":false}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":8,\"owner\":{\"id\":2,\"login\":\"vibem-it\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"\",\"avatar_url\":\"{{base}}/avatars/4a0e17c12b1032b2b919b205f0e623ff\",\"html_url\":\"{{base}}/vibem-it\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"0001-01-01T00:00:00Z\",\"created\":\"2027-01-02T19:08:40Z\",\"restricted\":false,\"active\":false,\"prohibit_login\":false,\"location\":\"\",\"pronouns\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"private\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-it\"},\"name\":\"vibem-settings-it\",\"full_name\":\"vibem-it/vibem-settings-it\",\"description\":\"Settings contract\",\"empty\":true,\"private\":false,\"fork\":false,\"template\":false,\"parent\":null,\"mirror\":false,\"size\":22,\"language\":\"\",\"languages_url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it/languages\",\"html_url\":\"{{base}}/vibem-it/vibem-settings-it\",\"url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it\",\"link\":\"\",\"ssh_url\":\"git@localhost:vibem-it/vibem-settings-it.git\",\"clone_url\":\"{{base}}/vibem-it/vibem-settings-it.git\",\"original_url\":\"\",\"website\":\"https://shop.example.com\",\"stars_count\":0,\"forks_count\":0,\"watchers_count\":1,\"open_issues_count\":0,\"open_pr_counter\":0,\"release_counter\":0,\"default_branch\":\"main\",\"archived\":false,\"created_at\":\"2027-01-02T19:10:25Z\",\"updated_at\":\"2027-01-02T19:10:26Z\",\"archived_at\":\"1970-01-01T00:00:00Z\",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true},\"has_issues\":false,\"has_wiki\":false,\"wiki_branch\":\"main\",\"globally_editable_wiki\":false,\"has_pull_requests\":true,\"has_projects\":true,\"has_releases\":true,\"has_packages\":true,\"has_actions\":false,\"ignore_whitespace_conflicts\":false,\"allow_merge_commits\":false,\"allow_rebase\":false,\"allow_rebase_explicit\":true,\"allow_squash_merge\":false,\"allow_fast_forward_only_merge\":true,\"allow_rebase_update\":true,\"default_delete_branch_after_merge\":true,\"default_merge_style\":\"merge\",\"default_allow_maintainer_edit\":false,\"avatar_url\":\"\",\"internal\":true,\"mirror_interval\":\"\",\"object_format_name\":\"sha1\",\"mirror_updated\":\"0001-01-01T00:00:00Z\",\"repo_transfer\":null,\"topics\":null}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/topics",
+        "body": "{\"topics\":[\"alpha\",\"beta\"]}"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/topics?limit=50",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "2"
+        },
+        "body": "{\"topics\":[\"alpha\",\"beta\"]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":8,\"owner\":{\"id\":2,\"login\":\"vibem-it\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"\",\"avatar_url\":\"{{base}}/avatars/4a0e17c12b1032b2b919b205f0e623ff\",\"html_url\":\"{{base}}/vibem-it\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"0001-01-01T00:00:00Z\",\"created\":\"2027-01-02T19:08:40Z\",\"restricted\":false,\"active\":false,\"prohibit_login\":false,\"location\":\"\",\"pronouns\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"private\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-it\"},\"name\":\"vibem-settings-it\",\"full_name\":\"vibem-it/vibem-settings-it\",\"description\":\"Settings contract\",\"empty\":true,\"private\":false,\"fork\":false,\"template\":false,\"parent\":null,\"mirror\":false,\"size\":22,\"language\":\"\",\"languages_url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it/languages\",\"html_url\":\"{{base}}/vibem-it/vibem-settings-it\",\"url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it\",\"link\":\"\",\"ssh_url\":\"git@localhost:vibem-it/vibem-settings-it.git\",\"clone_url\":\"{{base}}/vibem-it/vibem-settings-it.git\",\"original_url\":\"\",\"website\":\"https://shop.example.com\",\"stars_count\":0,\"forks_count\":0,\"watchers_count\":1,\"open_issues_count\":0,\"open_pr_counter\":0,\"release_counter\":0,\"default_branch\":\"main\",\"archived\":false,\"created_at\":\"2027-01-02T19:10:25Z\",\"updated_at\":\"2027-01-02T19:10:26Z\",\"archived_at\":\"1970-01-01T00:00:00Z\",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true},\"has_issues\":false,\"has_wiki\":false,\"wiki_branch\":\"main\",\"globally_editable_wiki\":false,\"has_pull_requests\":true,\"has_projects\":true,\"has_releases\":true,\"has_packages\":true,\"has_actions\":false,\"ignore_whitespace_conflicts\":false,\"allow_merge_commits\":false,\"allow_rebase\":false,\"allow_rebase_explicit\":true,\"allow_squash_merge\":false,\"allow_fast_forward_only_merge\":true,\"allow_rebase_update\":true,\"default_delete_branch_after_merge\":true,\"default_merge_style\":\"merge\",\"default_allow_maintainer_edit\":false,\"avatar_url\":\"\",\"internal\":true,\"mirror_interval\":\"\",\"object_format_name\":\"sha1\",\"mirror_updated\":\"0001-01-01T00:00:00Z\",\"repo_transfer\":null,\"topics\":[\"alpha\",\"beta\"]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/topics?limit=50",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "2"
+        },
+        "body": "{\"topics\":[\"alpha\",\"beta\"]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables?limit=50&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "0"
+        },
+        "body": "[]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/secrets?limit=50&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "0"
+        },
+        "body": "[]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":8,\"owner\":{\"id\":2,\"login\":\"vibem-it\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"\",\"avatar_url\":\"{{base}}/avatars/4a0e17c12b1032b2b919b205f0e623ff\",\"html_url\":\"{{base}}/vibem-it\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"0001-01-01T00:00:00Z\",\"created\":\"2027-01-02T19:08:40Z\",\"restricted\":false,\"active\":false,\"prohibit_login\":false,\"location\":\"\",\"pronouns\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"private\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-it\"},\"name\":\"vibem-settings-it\",\"full_name\":\"vibem-it/vibem-settings-it\",\"description\":\"Settings contract\",\"empty\":true,\"private\":false,\"fork\":false,\"template\":false,\"parent\":null,\"mirror\":false,\"size\":22,\"language\":\"\",\"languages_url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it/languages\",\"html_url\":\"{{base}}/vibem-it/vibem-settings-it\",\"url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it\",\"link\":\"\",\"ssh_url\":\"git@localhost:vibem-it/vibem-settings-it.git\",\"clone_url\":\"{{base}}/vibem-it/vibem-settings-it.git\",\"original_url\":\"\",\"website\":\"https://shop.example.com\",\"stars_count\":0,\"forks_count\":0,\"watchers_count\":1,\"open_issues_count\":0,\"open_pr_counter\":0,\"release_counter\":0,\"default_branch\":\"main\",\"archived\":false,\"created_at\":\"2027-01-02T19:10:25Z\",\"updated_at\":\"2027-01-02T19:10:26Z\",\"archived_at\":\"1970-01-01T00:00:00Z\",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true},\"has_issues\":false,\"has_wiki\":false,\"wiki_branch\":\"main\",\"globally_editable_wiki\":false,\"has_pull_requests\":true,\"has_projects\":true,\"has_releases\":true,\"has_packages\":true,\"has_actions\":false,\"ignore_whitespace_conflicts\":false,\"allow_merge_commits\":false,\"allow_rebase\":false,\"allow_rebase_explicit\":true,\"allow_squash_merge\":false,\"allow_fast_forward_only_merge\":true,\"allow_rebase_update\":true,\"default_delete_branch_after_merge\":true,\"default_merge_style\":\"merge\",\"default_allow_maintainer_edit\":false,\"avatar_url\":\"\",\"internal\":true,\"mirror_interval\":\"\",\"object_format_name\":\"sha1\",\"mirror_updated\":\"0001-01-01T00:00:00Z\",\"repo_transfer\":null,\"topics\":[\"alpha\",\"beta\"]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it",
+        "body": "{\"description\":\"After a refusal\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":8,\"owner\":{\"id\":2,\"login\":\"vibem-it\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"\",\"avatar_url\":\"{{base}}/avatars/4a0e17c12b1032b2b919b205f0e623ff\",\"html_url\":\"{{base}}/vibem-it\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"0001-01-01T00:00:00Z\",\"created\":\"2027-01-02T19:08:40Z\",\"restricted\":false,\"active\":false,\"prohibit_login\":false,\"location\":\"\",\"pronouns\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"private\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-it\"},\"name\":\"vibem-settings-it\",\"full_name\":\"vibem-it/vibem-settings-it\",\"description\":\"After a refusal\",\"empty\":true,\"private\":false,\"fork\":false,\"template\":false,\"parent\":null,\"mirror\":false,\"size\":22,\"language\":\"\",\"languages_url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it/languages\",\"html_url\":\"{{base}}/vibem-it/vibem-settings-it\",\"url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it\",\"link\":\"\",\"ssh_url\":\"git@localhost:vibem-it/vibem-settings-it.git\",\"clone_url\":\"{{base}}/vibem-it/vibem-settings-it.git\",\"original_url\":\"\",\"website\":\"https://shop.example.com\",\"stars_count\":0,\"forks_count\":0,\"watchers_count\":1,\"open_issues_count\":0,\"open_pr_counter\":0,\"release_counter\":0,\"default_branch\":\"main\",\"archived\":false,\"created_at\":\"2027-01-02T19:10:25Z\",\"updated_at\":\"2027-01-02T19:10:26Z\",\"archived_at\":\"1970-01-01T00:00:00Z\",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true},\"has_issues\":false,\"has_wiki\":false,\"wiki_branch\":\"main\",\"globally_editable_wiki\":false,\"has_pull_requests\":true,\"has_projects\":true,\"has_releases\":true,\"has_packages\":true,\"has_actions\":false,\"ignore_whitespace_conflicts\":false,\"allow_merge_commits\":false,\"allow_rebase\":false,\"allow_rebase_explicit\":true,\"allow_squash_merge\":false,\"allow_fast_forward_only_merge\":true,\"allow_rebase_update\":true,\"default_delete_branch_after_merge\":true,\"default_merge_style\":\"merge\",\"default_allow_maintainer_edit\":false,\"avatar_url\":\"\",\"internal\":true,\"mirror_interval\":\"\",\"object_format_name\":\"sha1\",\"mirror_updated\":\"0001-01-01T00:00:00Z\",\"repo_transfer\":null,\"topics\":[\"alpha\",\"beta\"]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":8,\"owner\":{\"id\":2,\"login\":\"vibem-it\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"\",\"avatar_url\":\"{{base}}/avatars/4a0e17c12b1032b2b919b205f0e623ff\",\"html_url\":\"{{base}}/vibem-it\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"0001-01-01T00:00:00Z\",\"created\":\"2027-01-02T19:08:40Z\",\"restricted\":false,\"active\":false,\"prohibit_login\":false,\"location\":\"\",\"pronouns\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"private\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-it\"},\"name\":\"vibem-settings-it\",\"full_name\":\"vibem-it/vibem-settings-it\",\"description\":\"After a refusal\",\"empty\":true,\"private\":false,\"fork\":false,\"template\":false,\"parent\":null,\"mirror\":false,\"size\":22,\"language\":\"\",\"languages_url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it/languages\",\"html_url\":\"{{base}}/vibem-it/vibem-settings-it\",\"url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it\",\"link\":\"\",\"ssh_url\":\"git@localhost:vibem-it/vibem-settings-it.git\",\"clone_url\":\"{{base}}/vibem-it/vibem-settings-it.git\",\"original_url\":\"\",\"website\":\"https://shop.example.com\",\"stars_count\":0,\"forks_count\":0,\"watchers_count\":1,\"open_issues_count\":0,\"open_pr_counter\":0,\"release_counter\":0,\"default_branch\":\"main\",\"archived\":false,\"created_at\":\"2027-01-02T19:10:25Z\",\"updated_at\":\"2027-01-02T19:10:26Z\",\"archived_at\":\"1970-01-01T00:00:00Z\",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true},\"has_issues\":false,\"has_wiki\":false,\"wiki_branch\":\"main\",\"globally_editable_wiki\":false,\"has_pull_requests\":true,\"has_projects\":true,\"has_releases\":true,\"has_packages\":true,\"has_actions\":false,\"ignore_whitespace_conflicts\":false,\"allow_merge_commits\":false,\"allow_rebase\":false,\"allow_rebase_explicit\":true,\"allow_squash_merge\":false,\"allow_fast_forward_only_merge\":true,\"allow_rebase_update\":true,\"default_delete_branch_after_merge\":true,\"default_merge_style\":\"merge\",\"default_allow_maintainer_edit\":false,\"avatar_url\":\"\",\"internal\":true,\"mirror_interval\":\"\",\"object_format_name\":\"sha1\",\"mirror_updated\":\"0001-01-01T00:00:00Z\",\"repo_transfer\":null,\"topics\":[\"alpha\",\"beta\"]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables/REGION",
+        "body": "{\"value\":\"eu\"}"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"variable not found\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables/REGION",
+        "body": "{\"value\":\"eu\"}"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables/STAGE",
+        "body": "{\"value\":\"test\"}"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"variable not found\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables/STAGE",
+        "body": "{\"value\":\"test\"}"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/secrets/DEPLOY_KEY",
+        "body": "{\"data\":\"{{secret:ci_secret}}\"}"
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/secrets/OLD",
+        "body": "{\"data\":\"{{secret:ci_secret}}\"}"
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":8,\"owner\":{\"id\":2,\"login\":\"vibem-it\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"\",\"avatar_url\":\"{{base}}/avatars/4a0e17c12b1032b2b919b205f0e623ff\",\"html_url\":\"{{base}}/vibem-it\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"0001-01-01T00:00:00Z\",\"created\":\"2027-01-02T19:08:40Z\",\"restricted\":false,\"active\":false,\"prohibit_login\":false,\"location\":\"\",\"pronouns\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"private\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-it\"},\"name\":\"vibem-settings-it\",\"full_name\":\"vibem-it/vibem-settings-it\",\"description\":\"After a refusal\",\"empty\":true,\"private\":false,\"fork\":false,\"template\":false,\"parent\":null,\"mirror\":false,\"size\":22,\"language\":\"\",\"languages_url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it/languages\",\"html_url\":\"{{base}}/vibem-it/vibem-settings-it\",\"url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it\",\"link\":\"\",\"ssh_url\":\"git@localhost:vibem-it/vibem-settings-it.git\",\"clone_url\":\"{{base}}/vibem-it/vibem-settings-it.git\",\"original_url\":\"\",\"website\":\"https://shop.example.com\",\"stars_count\":0,\"forks_count\":0,\"watchers_count\":1,\"open_issues_count\":0,\"open_pr_counter\":0,\"release_counter\":0,\"default_branch\":\"main\",\"archived\":false,\"created_at\":\"2027-01-02T19:10:25Z\",\"updated_at\":\"2027-01-02T19:10:26Z\",\"archived_at\":\"1970-01-01T00:00:00Z\",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true},\"has_issues\":false,\"has_wiki\":false,\"wiki_branch\":\"main\",\"globally_editable_wiki\":false,\"has_pull_requests\":true,\"has_projects\":true,\"has_releases\":true,\"has_packages\":true,\"has_actions\":false,\"ignore_whitespace_conflicts\":false,\"allow_merge_commits\":false,\"allow_rebase\":false,\"allow_rebase_explicit\":true,\"allow_squash_merge\":false,\"allow_fast_forward_only_merge\":true,\"allow_rebase_update\":true,\"default_delete_branch_after_merge\":true,\"default_merge_style\":\"merge\",\"default_allow_maintainer_edit\":false,\"avatar_url\":\"\",\"internal\":true,\"mirror_interval\":\"\",\"object_format_name\":\"sha1\",\"mirror_updated\":\"0001-01-01T00:00:00Z\",\"repo_transfer\":null,\"topics\":[\"alpha\",\"beta\"]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables?limit=50&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "2"
+        },
+        "body": "[{\"owner_id\":0,\"repo_id\":8,\"name\":\"REGION\",\"data\":\"\"},{\"owner_id\":0,\"repo_id\":8,\"name\":\"STAGE\",\"data\":\"\"}]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables?limit=50&page=2",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "2"
+        },
+        "body": "[]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables/REGION",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"owner_id\":0,\"repo_id\":8,\"name\":\"REGION\",\"data\":\"eu\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables/STAGE",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"owner_id\":0,\"repo_id\":8,\"name\":\"STAGE\",\"data\":\"test\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/secrets?limit=50&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "2"
+        },
+        "body": "[{\"name\":\"DEPLOY_KEY\",\"created_at\":\"2027-01-02T19:10:27Z\"},{\"name\":\"OLD\",\"created_at\":\"2027-01-02T19:10:27Z\"}]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/secrets?limit=50&page=2",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "2"
+        },
+        "body": "[]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables/REGION",
+        "body": "{\"value\":\"us\"}"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables/STAGE",
+        "body": null
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/secrets/DEPLOY_KEY",
+        "body": "{\"data\":\"{{secret:ci_secret_2}}\"}"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/secrets/OLD",
+        "body": null
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":8,\"owner\":{\"id\":2,\"login\":\"vibem-it\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"\",\"avatar_url\":\"{{base}}/avatars/4a0e17c12b1032b2b919b205f0e623ff\",\"html_url\":\"{{base}}/vibem-it\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"0001-01-01T00:00:00Z\",\"created\":\"2027-01-02T19:08:40Z\",\"restricted\":false,\"active\":false,\"prohibit_login\":false,\"location\":\"\",\"pronouns\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"private\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-it\"},\"name\":\"vibem-settings-it\",\"full_name\":\"vibem-it/vibem-settings-it\",\"description\":\"After a refusal\",\"empty\":true,\"private\":false,\"fork\":false,\"template\":false,\"parent\":null,\"mirror\":false,\"size\":22,\"language\":\"\",\"languages_url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it/languages\",\"html_url\":\"{{base}}/vibem-it/vibem-settings-it\",\"url\":\"{{base}}/api/v1/repos/vibem-it/vibem-settings-it\",\"link\":\"\",\"ssh_url\":\"git@localhost:vibem-it/vibem-settings-it.git\",\"clone_url\":\"{{base}}/vibem-it/vibem-settings-it.git\",\"original_url\":\"\",\"website\":\"https://shop.example.com\",\"stars_count\":0,\"forks_count\":0,\"watchers_count\":1,\"open_issues_count\":0,\"open_pr_counter\":0,\"release_counter\":0,\"default_branch\":\"main\",\"archived\":false,\"created_at\":\"2027-01-02T19:10:25Z\",\"updated_at\":\"2027-01-02T19:10:26Z\",\"archived_at\":\"1970-01-01T00:00:00Z\",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true},\"has_issues\":false,\"has_wiki\":false,\"wiki_branch\":\"main\",\"globally_editable_wiki\":false,\"has_pull_requests\":true,\"has_projects\":true,\"has_releases\":true,\"has_packages\":true,\"has_actions\":false,\"ignore_whitespace_conflicts\":false,\"allow_merge_commits\":false,\"allow_rebase\":false,\"allow_rebase_explicit\":true,\"allow_squash_merge\":false,\"allow_fast_forward_only_merge\":true,\"allow_rebase_update\":true,\"default_delete_branch_after_merge\":true,\"default_merge_style\":\"merge\",\"default_allow_maintainer_edit\":false,\"avatar_url\":\"\",\"internal\":true,\"mirror_interval\":\"\",\"object_format_name\":\"sha1\",\"mirror_updated\":\"0001-01-01T00:00:00Z\",\"repo_transfer\":null,\"topics\":[\"alpha\",\"beta\"]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables?limit=50&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "1"
+        },
+        "body": "[{\"owner_id\":0,\"repo_id\":8,\"name\":\"REGION\",\"data\":\"\"}]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables?limit=50&page=2",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "1"
+        },
+        "body": "[]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/variables/REGION",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"owner_id\":0,\"repo_id\":8,\"name\":\"REGION\",\"data\":\"us\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/secrets?limit=50&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "1"
+        },
+        "body": "[{\"name\":\"DEPLOY_KEY\",\"created_at\":\"2027-01-02T19:10:27Z\"}]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it/actions/secrets?limit=50&page=2",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "1"
+        },
+        "body": "[]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/vibem-it/vibem-settings-it-none",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"The target couldn't be found.\",\"url\":\"{{base}}/api/swagger\",\"errors\":[]}\n"
+      }
+    }
+  ]
+}

@@ -86,23 +86,29 @@ async function reboot(
   exitCode: number,
   containerGone: boolean,
   agent: 'dies first' | 'stops too' | 'lives on' = 'dies first',
+  on: 'docker' | 'host' = 'docker',
 ) {
-  const boxes = new Machine();
+  const boxes = new Machine(on);
+  // A host run's machine without Docker (VM-2897): every call of its client fails.
+  const noDocker = new Containers();
+  const refuse = () => Promise.reject(new Error('connect ENOENT /var/run/docker.sock'));
+  Object.assign(noDocker, { start: refuse, list: refuse });
   const node = () => {
     const rec = recorder({
       // The master: the env of an active run for its re-adoption, git access for the salvage of a lost one.
       requestSecrets: (_id, o) =>
         Promise.resolve({ ...(o?.adopt || !rebooted ? freshCreds : salvageCreds), VIBEM_GIT_ORIGIN: server.url }),
     });
-    const ex = w.executor(boxes, {
+    const ex = w.executor(on === 'host' ? noDocker : boxes, {
       workspace: new WorkspaceManager(join(w.tmp, 'nodes'), undefined, { protocols: ['http'] }) as never,
+      ...(on === 'host' ? { hostRuntime: boxes, cleanUpRetry: { every: 5, tries: 1 } } : {}),
     });
     ex.attach(rec.channel);
     return { ex, rec };
   };
   let rebooted = false;
   const one = node();
-  await one.ex.start(run({ repos: [{ ...repo, remote: `${server.url}/ws.git` }] }));
+  await one.ex.start(run({ runtime: on, repos: [{ ...repo, remote: `${server.url}/ws.git` }] }));
   await until(() => boxes.boxes.size === 1 || one.rec.exits.length > 0, 8000, 'session started');
   expect(one.rec.exits).toEqual([]);
   const ws = join(w.tmp, 'nodes', 'alpha', 'sessions', RUN, 'ws');
@@ -156,6 +162,12 @@ describe('the uncommitted work of a session when its machine reboots', () => {
   it('is saved after a restart of Docker under a node agent that lives on', async () => {
     expect(await reboot(143, false, 'lives on')).toEqual(saved);
   });
+  it.each(['dies first', 'lives on'] as const)(
+    'is saved for a host run on a machine without Docker (node agent: %s)',
+    async (agent) => {
+      expect(await reboot(137, agent === 'dies first', agent, 'host')).toEqual(saved);
+    },
+  );
 });
 
 describe('a chat cut off mid-turn by a restart of its node, ended before its next message (VM-2961)', () => {
