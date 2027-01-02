@@ -127,22 +127,29 @@ export function decideIssueIntake(
   return { mode, status, rule: index, reason };
 }
 
+const TRUST_ORDER = [null, 'contributor', 'collaborator', 'owner'] as const;
+const rank = (trust: IssueIntakeIssue['trust']) => TRUST_ORDER.indexOf(trust ?? null);
+
 /**
  * An issue author's trust for one sync pass (task VM-1226): asks the provider's `issueAuthor` at most once per repo
  * and author, and not at all when the issue already says the author is the owner or a collaborator (GitHub's
  * `author_association`) — merged pull requests only matter below that. A provider without the lookup, or one that
  * fails, leaves what the issue reported (unknown = anyone); `failed` says why when asking again may answer (VM-2313).
  * Create one per pass: trust changes between passes.
- * A tracker's author is looked up by account id (`authorId`), never by name; without an id nobody is trusted.
+ * A tracker's author is looked up by account id (`authorId`), never by name; without an id nobody is trusted. An issue
+ * another account filed in the author's name (`creatorId`) has the weaker trust of the two.
  */
 export function issueAuthorLookup(
   git: Pick<GitProvider, 'issueAuthor'>,
 ): (
   repo: string,
-  issue: Pick<ProviderIssue, 'author' | 'authorId' | 'authorTrust'>,
+  issue: Pick<ProviderIssue, 'author' | 'authorId' | 'creatorId' | 'authorTrust'>,
 ) => Promise<Pick<IssueIntakeIssue, 'trust' | 'merged_prs'> & { failed?: string }> {
   const seen = new Map<string, Promise<IssueAuthorInfo | { failed?: string }>>();
-  return async (repo, issue) => {
+  const one = async (
+    repo: string,
+    issue: Pick<ProviderIssue, 'author' | 'authorId' | 'authorTrust'>,
+  ): Promise<Pick<IssueIntakeIssue, 'trust' | 'merged_prs'> & { failed?: string }> => {
     const reported = issue.authorTrust;
     if (reported === 'owner' || reported === 'collaborator') return { trust: reported };
     const who = issue.authorId === undefined ? issue.author : issue.authorId;
@@ -161,5 +168,13 @@ export function issueAuthorLookup(
     const found = await info;
     if (!('trust' in found)) return { trust: reported ?? null, ...found };
     return { trust: found.trust ?? reported ?? null, merged_prs: found.merged_prs };
+  };
+  return async (repo, issue) => {
+    const author = await one(repo, issue);
+    if (issue.creatorId === undefined || issue.creatorId === issue.authorId) return author;
+    const creator = await one(repo, { author: '', authorId: issue.creatorId });
+    const failed = author.failed ?? creator.failed;
+    const weaker = rank(creator.trust) < rank(author.trust) ? creator : author;
+    return { ...weaker, ...(failed ? { failed } : {}) };
   };
 }

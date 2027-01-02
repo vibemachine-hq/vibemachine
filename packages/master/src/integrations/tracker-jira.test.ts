@@ -199,6 +199,16 @@ describe('Jira issues in the provider sync: intake and status both ways (VM-846)
     expect(taskOf(6)).toMatchObject({ untrusted: false });
   });
 
+  it('an issue filed by another account than its reporter has the weaker trust of both (VM-2861)', async () => {
+    jira.add(1, { summary: 'Checkout is slow', reporter: JIRA_ME, creator: JIRA_DEV });
+    jira.add(2, { summary: 'Add a dark mode', reporter: JIRA_ME, creator: JIRA_GUEST });
+    jira.add(3, { summary: 'Print the invoice', reporter: JIRA_DEV, creator: JIRA_CUSTOMER });
+    jira.add(4, { summary: 'Forwarded by mail', reporter: JIRA_GUEST, creator: JIRA_ME });
+    expect(await pass()).toMatchObject({ tasks_created: 1, issues_pending: 3 });
+    expect(taskOf(1)).toMatchObject({ untrusted: true });
+    for (const n of [2, 3, 4]) expect(link(n)).toMatchObject({ intake: 'pending', task_ids: [] });
+  });
+
   it('the owner is the account of the current credential (VM-2860)', async () => {
     const keys: Record<string, { accountId: string }> = { 'key-a': JIRA_ME, 'key-b': JIRA_GUEST };
     const adapter = new JiraIntegrationAdapter({

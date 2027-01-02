@@ -15,6 +15,8 @@ export interface FakeJiraIssue {
   priority: string;
   labels: string[];
   reporter: { accountId: string; displayName: string; accountType: string };
+  /** Who filed it, when that is not the reporter. */
+  creator?: FakeJiraIssue['reporter'];
   updated: string;
   comments: { id: string; author: string; text: string; created: string; ours: boolean }[];
 }
@@ -125,6 +127,7 @@ export class FakeJira {
         issuetype: { name: issue.type },
         priority: { name: issue.priority },
         reporter: issue.reporter,
+        creator: issue.creator ?? issue.reporter,
         updated: issue.updated,
       },
     };

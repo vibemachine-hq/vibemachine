@@ -16,7 +16,8 @@
  * An issue is number `<n>` of scope `<KEY>` (`SHOP-12` = 12 in SHOP). Descriptions and comments are Atlassian
  * Document Format, turned into plain text; comments VibeMachine writes carry the comment property `vibemachine`, read
  * back as the provider sync's own mark. Author trust: the integration's own account is the owner, someone who may edit
- * the project's issues a collaborator, everyone else (and service desk customers) anyone.
+ * the project's issues a collaborator, everyone else (and service desk customers) anyone. The reporter can be set to
+ * someone else, the creator cannot: an issue has the weaker trust of the two.
  */
 import {
   TASK_STATUSES,
@@ -45,7 +46,7 @@ const TIMEOUT_MS = 15_000;
 /** At most this many issues per listing (pages of 100). */
 const MAX_ISSUES = 1000;
 const MAX_COMMENTS = 500;
-const FIELDS = 'summary,description,status,labels,issuetype,priority,reporter,updated';
+const FIELDS = 'summary,description,status,labels,issuetype,priority,reporter,creator,updated';
 /** Comment property of the comments VibeMachine writes. */
 export const JIRA_MARK_PROPERTY = 'vibemachine';
 
@@ -204,7 +205,7 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
     tracker: (cfg: IntegrationConfig): TrackerSource => this.tracker(cfg),
   };
   readonly ops: readonly IntegrationOpDef[];
-  /** Account types of the reporters read so far (per integration and account id). */
+  /** Account types of the reporters and creators read so far (per integration and account id). */
   private readonly accountTypes = new Map<string, string | null>();
   /** The integration's own account id (per integration and credential). */
   private readonly myself = new OwnAccounts();
@@ -306,7 +307,11 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
     const reporter = obj(f.reporter);
     const author = str(reporter.displayName) ?? str(reporter.accountId) ?? '';
     const accountId = str(reporter.accountId);
-    if (accountId) this.accountTypes.set(`${cfg.id}\n${accountId}`, str(reporter.accountType));
+    const creator = obj(f.creator);
+    for (const who of [reporter, creator]) {
+      const id = str(who.accountId);
+      if (id) this.accountTypes.set(`${cfg.id}\n${id}`, str(who.accountType));
+    }
     const type = str(obj(f.issuetype).name);
     const types = settings.issue_types ?? DEFAULT_TYPES;
     const taskType = type
@@ -328,6 +333,7 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
       url: `${this.base(cfg)}/browse/${key}`,
       author,
       authorId: accountId,
+      creatorId: str(creator.accountId),
       updatedAt: str(f.updated) ?? '',
       taskStatus: mapStatus(settings, status),
     };
@@ -469,7 +475,7 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
     });
   }
 
-  /** Trust of a reporter by account id (`ProviderIssue.authorId`). */
+  /** Trust of a reporter or creator by account id (`ProviderIssue.authorId`). */
   async issueAuthor(cfg: IntegrationConfig, scope: string, accountId: string): Promise<IssueAuthorInfo> {
     const none: IssueAuthorInfo = { trust: null, merged_prs: null };
     const type = this.accountTypes.get(`${cfg.id}\n${accountId}`);

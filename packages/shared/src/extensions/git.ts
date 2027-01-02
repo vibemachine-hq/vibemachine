@@ -228,6 +228,11 @@ export interface ProviderIssue {
    * there); null = the tracker names no account. Absent for git providers, whose `author` is a unique login.
    */
   authorId?: string | null;
+  /**
+   * Trackers where the author can be set to someone else: the account that filed the issue, which nobody can change;
+   * null = not known. The issue is trusted only as far as both. Absent = the author filed it.
+   */
+  creatorId?: string | null;
   updatedAt: string;
   /**
    * How far the provider trusts the author in this repo (task VM-1226, issue intake VM-843), when the issue itself says

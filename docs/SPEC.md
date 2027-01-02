@@ -6127,7 +6127,10 @@ as `priority:`). `SHOP-12` is number 12 of scope `SHOP`; an issue moved to anoth
 Descriptions and comments (Atlassian Document Format) are read as plain text; comments VibeMachine writes carry the
 comment property `vibemachine` instead of the HTML mark. Author trust (by account id, never by display
 name): the integration's own account = owner, an account with `EDIT_ISSUES` on the project = collaborator, everyone
-else (service desk customers, apps) = anyone.
+else (service desk customers, apps) = anyone. The reporter does not prove who filed an issue: by default only
+administrators may change it ("Modify reporter", in team-managed projects "Edit reporters"), but a permission scheme or a
+custom role can give that to anyone. The creator cannot be changed, so an issue has the weaker trust of its reporter and
+its creator (VM-2861); without a creator nobody is trusted.
 Statuses move by the issue's workflow transitions (none leading there = no move). A finished or cancelled task whose
 issue could not be closed that way keeps its status (VM-2425): the issue is read after the report, the link stays `open`
 with the status it has, a task note asks to close it by hand, and only a move of the issue moves the task again. Test/health: `serverInfo`, `myself`

@@ -185,6 +185,17 @@ describe('issue author lookup per sync pass (VM-1226)', () => {
   });
 
   it('a provider without the lookup, a failing one or no author: what the issue said, else unknown', async () => {
+    const filed = { author: 'Ann', authorId: 'ann' };
+    const byId = issueAuthorLookup({
+      issueAuthor: async (_repo, id) => {
+        if (id === 'down') throw new Error('timeout');
+        return { trust: id === 'ann' ? 'owner' : null, merged_prs: null };
+      },
+    });
+    expect((await byId('shop', { ...filed, creatorId: 'ann' })).trust).toBe('owner');
+    expect((await byId('shop', { ...filed, creatorId: 'eve' })).trust).toBeNull();
+    expect((await byId('shop', { ...filed, creatorId: null })).trust).toBeNull();
+    expect(await byId('shop', { ...filed, creatorId: 'down' })).toMatchObject({ trust: null, failed: 'timeout' });
     expect(await issueAuthorLookup({})('shop', { author: 'ann', authorTrust: 'contributor' })).toEqual({
       trust: 'contributor',
     });
