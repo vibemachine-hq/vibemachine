@@ -1,7 +1,7 @@
 // Pipeline editor (task VM-1192): command steps are the default; the agent check is the exception, listed apart, and
 // its form shows the instruction, inputs to pick, the token cap and the expected token cost.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { PipelineStep } from '@vibem/shared';
+import { PIPELINE_GIT_ACTIONS, type PipelineStep } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
@@ -309,5 +309,52 @@ describe('pipeline editor lines (VM-2580)', () => {
     expect(text(html)).toContain('Line 1: write path = value');
     expect(text(html)).toContain('Line 1: write KEY=value');
     expect(render(blankDraft(false))).not.toContain('aria-invalid="true"');
+  });
+});
+
+describe('pipeline editor git steps (VM-3196)', () => {
+  const git = (settings: object) =>
+    render({ ...blankDraft(false), steps: [{ name: 's', target: { git: settings } } as PipelineStep] });
+  /** The value of the input or textarea with this label; undefined = not shown. */
+  const value = (html: string, label: string) => {
+    const tag = new RegExp(`<(input|textarea)[^>]*aria-label="${label}"[^>]*>([^<]*)`).exec(html);
+    return tag?.[1] === 'textarea' ? tag[2] : /value="([^"]*)"/.exec(tag?.[0] ?? '')?.[1];
+  };
+
+  it('offers every action the schema knows and selects the one of the step', () => {
+    for (const action of PIPELINE_GIT_ACTIONS) {
+      expect(git({ action })).toMatch(new RegExp(`<option value="${action}" selected="">${action} — `));
+    }
+  });
+
+  it('run_ci: workflow, ref and inputs', () => {
+    const html = git({
+      action: 'run_ci',
+      workflow: 'nightly.yml',
+      ref: 'develop',
+      inputs: { force: 'true', 'dry-run': '' },
+    });
+    expect(value(html, 'Workflow')).toBe('nightly.yml');
+    expect(value(html, 'Ref')).toBe('develop');
+    expect(value(html, 'Inputs')).toBe('force=true\ndry-run=');
+    expect(value(html, 'Run ID')).toBeUndefined();
+  });
+
+  it('wait_ci: the run or the commit waited for', () => {
+    const html = git({ action: 'wait_ci', workflow: 'images.yml', ref: 'main', run_id: '42', sha: 'abcdef1' });
+    expect(value(html, 'Workflow')).toBe('images.yml');
+    expect(value(html, 'Run ID')).toBe('42');
+    expect(value(html, 'Commit')).toBe('abcdef1');
+    expect(value(html, 'Inputs')).toBeUndefined();
+  });
+
+  it('set_version: branch, version, next patch, files and message', () => {
+    const files = ['package.json', 'packages/a/package.json'];
+    const html = git({ action: 'set_version', ref: 'develop', version: '1.2.0', bump: 'patch', files, message: 'm' });
+    expect(value(html, 'Branch')).toBe('develop');
+    expect(value(html, 'Version')).toBe('1.2.0');
+    expect(value(html, 'Files')).toBe(files.join('\n'));
+    expect(value(html, 'Commit message')).toBe('m');
+    expect(html).toMatch(/aria-(checked|pressed|selected)="true"[^>]*>next patch/);
   });
 });

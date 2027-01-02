@@ -5,6 +5,7 @@
 import type {
   Build,
   Pipeline,
+  PipelineGitAction,
   PipelineRun,
   PipelineRunStep,
   PipelineStep,
@@ -47,20 +48,36 @@ export const TARGET_LABELS: Record<TargetKind, string> = {
 };
 
 /** What each `git` action does (VM-1359) and the fields it takes. */
-export const GIT_ACTION_LABELS: Record<string, string> = {
+export const GIT_ACTION_LABELS: Record<PipelineGitAction, string> = {
   merge: 'merge — a branch into another with a merge commit',
   tag: 'tag — a new tag at a branch or commit',
   check_ci: 'check_ci — every CI check of a commit green',
+  run_ci: 'run_ci — start a CI workflow',
+  wait_ci: 'wait_ci — wait for a CI workflow',
   read_file: 'read_file — a file (or one JSON field) of a branch as output value',
   check_tag: 'check_tag — fails when a tag exists already',
+  set_version: 'set_version — write a version into files',
 };
-export const GIT_ACTION_FIELDS: Record<string, readonly string[]> = {
+export const GIT_ACTION_FIELDS: Record<PipelineGitAction, readonly string[]> = {
   merge: ['from', 'into', 'message'],
   tag: ['name', 'ref', 'message'],
   check_ci: ['ref'],
+  run_ci: ['workflow', 'ref', 'inputs'],
+  wait_ci: ['workflow', 'ref', 'run_id', 'sha'],
   read_file: ['ref', 'path', 'field'],
   check_tag: ['name'],
+  set_version: ['ref', 'version', 'bump', 'files', 'message'],
 };
+
+/**
+ * The settings patch that switches a git step to `action`: fields the new action does not take go, also those only the
+ * YAML shows (`check`, `expect`), because the save would refuse them.
+ */
+export function gitActionPatch(t: Record<string, unknown>, action: string): Record<string, unknown> {
+  const keep = ['action', 'repo', 'integration', ...(GIT_ACTION_FIELDS[action as PipelineGitAction] ?? [])];
+  const drop = Object.keys(t).filter((k) => !keep.includes(k));
+  return { ...Object.fromEntries(drop.map((k) => [k, undefined])), action };
+}
 
 export const TRIGGER_TYPES = ['manual', 'task', 'milestone_done', 'merge', 'tag', 'schedule', 'webhook', 'ci'] as const;
 export type TriggerType = (typeof TRIGGER_TYPES)[number];
@@ -487,6 +504,11 @@ export function parseDraftJson(text: string): unknown {
   }) as unknown;
 }
 
+/** The workflow inputs of a git step; an agent step's `inputs` are a list of names, not lines. */
+function gitInputs(s: PipelineStep): object | undefined {
+  return targetKind(s.target) === 'git' ? (targetSettings(s.target).inputs as object | undefined) : undefined;
+}
+
 /** Every field of the draft with a line that cannot be read, named as in the form: Save waits for them. */
 export function lineProblems(d: Draft): string[] {
   const out: string[] = [];
@@ -503,6 +525,7 @@ export function lineProblems(d: Draft): string[] {
     for (const [i, s] of steps.entries()) {
       const name = `${kind} ${s.name || i + 1}`;
       add(`${name}: Headers`, targetSettings(s.target).headers as object | undefined);
+      add(`${name}: Inputs`, gitInputs(s));
       add(`${name}: Env`, s.env);
     }
   }
