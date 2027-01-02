@@ -7804,3 +7804,10 @@ Run page keeps the answer rows: it shows no cards.
   rollback: undoing what worked would need the same rights and could fail halfway.
 - `repos.edit` changes them, as it creates repos; only making a repo public asks the owner, like a new public repo
   (VM-3117), and is skipped by the same `allow_approvals` preset.
+
+### 2027-01-02 — The GitHub test asks for every permission the agent ops use (agent decision, VM-3184)
+
+- A git-only GitHub integration reports the issue capabilities too, as its ops read and comment issues. They stay
+  optional: a missing one is named by the test but raises no inbox item and does not degrade the integration.
+- `Actions: write` is asked with a workflow dispatch without its required `ref`, at a real workflow. In a repo without
+  one it is listed as not tested: an unknown workflow's 404 would not tell a missing permission from a missing workflow.

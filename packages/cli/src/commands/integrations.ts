@@ -245,7 +245,8 @@ function testLines(r: IntegrationTestResult): string[] {
         ]
       : []),
     ...missing.map(
-      (c) => `missing ${c.name}${c.missing_scopes.length ? `: needs ${c.missing_scopes.join(', ')}` : ''}`,
+      (c) =>
+        `missing ${c.name}${c.missing_scopes.length ? `: needs ${c.missing_scopes.join(', ')}` : c.detail ? `: ${oneLine(c.detail, 300)}` : ''}`,
     ),
     ...permissionLines(r),
   ];

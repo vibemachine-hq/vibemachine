@@ -8,7 +8,13 @@
  * (VM-178) the node clones, fetches and pushes with the provider token ({@link GitHubProvider.gitCredential}), which
  * never enters the run container; runs fetch through the master's read proxy.
  */
-import { githubAppEvents, githubAppPermissions, scopesOf, tokenPermissionsNote } from './github-permissions.js';
+import {
+  githubAppEvents,
+  githubAppPermissions,
+  NO_CHECKS_API,
+  scopesOf,
+  tokenPermissionsNote,
+} from './github-permissions.js';
 import { fetchFailure, followSameOrigin, type FetchLike } from './fetch.js';
 import {
   blobSha,
@@ -1643,9 +1649,6 @@ function rateLimited(res: JsonResponse<unknown>): boolean {
 
 /** Pages of 100 check runs or statuses of one commit read at most (VM-2463). */
 const CHECK_PAGES = 20;
-
-/** GitHub's documentation lists the Checks API among what fine-grained tokens cannot use. */
-const NO_CHECKS_API = 'GitHub shows check runs to no fine-grained token';
 
 /** Pages of 100 runs read at most: GitHub lists no more than 1000 runs of a filtered list (VM-2394). */
 const WORKFLOW_RUN_PAGES = 10;
