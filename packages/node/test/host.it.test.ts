@@ -12,7 +12,10 @@ import { HostRuntime, hostCommands, type HostCommands } from '../src/host/runtim
 import { HostSetups } from '../src/host/setup.js';
 import { localGitVersion, readProxyBase } from '../src/master-tls.js';
 import { RUN_MASTER_CA_PATH } from '../src/runs.js';
-import { sessionGitConfig } from '../src/workspace.js';
+import { WorkspaceManager, sessionGitConfig } from '../src/workspace.js';
+import { gitSeeds } from './git-seeds.js';
+import { startHttpGit, type HttpGitServer } from './http-git.js';
+import { Containers, PROJECT, RUN, branch, recorder, repo, salvageCreds, until, world } from './run-harness.js';
 
 const enabled = process.env.VIBEM_IT_HOST === '1';
 const sudo = typeof process.getuid === 'function' && process.getuid() !== 0;
@@ -243,6 +246,83 @@ describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
     expect(await lines(h)).toEqual(['$HOME 100% %n [ x', 'got:on']);
     expect((await h.wait()).exitCode).toBe(3);
   });
+
+  it('a lost host run without Docker: its uncommitted work is committed by the run user and pushed (VM-2897)', async () => {
+    const w = await world();
+    chmodSync(w.tmp, 0o755); // only the data dir below is closed to the run user
+    const remotes = join(w.tmp, 'remotes');
+    mkdirSync(remotes);
+    const seeds = gitSeeds();
+    seeds.copy(remotes, 'ws', { 'README.md': 'seed\n' });
+    const auth = { username: salvageCreds.VIBEM_GIT_USER, password: salvageCreds.VIBEM_GIT_PUSH_TOKEN };
+    let server!: HttpGitServer;
+    await listenOnTestPort(async (p) => {
+      server = await startHttpGit(remotes, p, auth);
+    });
+    try {
+      // As a node has it: the run user cannot enter the data dir, the checkout is handed over for the unit.
+      const closedDir = join(w.tmp, 'node-data');
+      mkdirSync(closedDir, { mode: 0o700 });
+      const host = new HostRuntime({
+        stateDir: join(closedDir, 'host'),
+        commands,
+        chownRw: true,
+        ...(sudo ? {} : { closedDir }),
+      });
+      const units: string[] = [];
+      const start = host.start.bind(host);
+      host.start = async (spec) => {
+        const h = await start(spec);
+        units.push(h.id);
+        return h;
+      };
+      const workspace = new WorkspaceManager(join(closedDir, 'workspaces'), undefined, { protocols: ['http'] });
+      const repos = [{ ...repo, remote: `${server.url}/ws.git` }];
+      const ws = await workspace.prepare({
+        projectSlug: 'alpha',
+        sessionId: RUN,
+        branch,
+        repos,
+        credentials: { username: auth.username, token: auth.password, origin: server.url },
+      });
+      writeFileSync(join(ws.dir, 'left.txt'), 'not committed yet\n');
+      mkdirSync(join(w.tmp, 'run-state'), { recursive: true });
+      const lost = { id: RUN, project_id: PROJECT, project_slug: 'alpha', branch, repos, memory_mb: 512, host: true };
+      writeFileSync(w.stateFile(), JSON.stringify({ run: lost, ws }));
+      const docker = new Containers();
+      const refuse = () => Promise.reject(new Error('connect ENOENT /var/run/docker.sock'));
+      Object.assign(docker, { start: refuse, list: refuse });
+      const logs: string[] = [];
+      const ex = w.executor(docker, {
+        hostRuntime: host,
+        hostRunUser: `${uid}:${uid}`,
+        workspace: workspace as never,
+        cleanUpRetry: { every: 5, tries: 1 },
+        log: (m) => logs.push(m),
+      });
+      const rec = recorder({
+        requestSecrets: () => Promise.resolve({ ...salvageCreds, VIBEM_GIT_ORIGIN: server.url }),
+      });
+      ex.attach(rec.channel);
+      await ex.reapOrphans();
+      await until(() => rec.salvaged.length > 0, 30_000, `salvage reported: ${logs.join('\n')}`).catch((e: Error) => {
+        throw new Error(`${e.message}\n${logs.join('\n')}`);
+      });
+      expect(rec.salvaged, logs.join('\n')).toMatchObject([{ pushed: [{ branch }], errors: [] }]);
+      const git = (...args: string[]) =>
+        spawnSync('git', ['--git-dir', join(remotes, 'ws.git'), ...args], { encoding: 'utf8' }).stdout.trim();
+      expect(git('show', `${branch}:left.txt`)).toBe('not committed yet');
+      expect(git('log', '-1', '--format=%s', branch)).toContain(`WIP from lost run ${RUN}`);
+      // Its unit has a name of its own and is gone.
+      expect(units).toEqual([`vibem-run-${RUN.toLowerCase()}-commit`]);
+      expect((await commands.run(['systemctl', 'is-active', `${units[0]}.service`])).stdout.trim()).toBe('inactive');
+    } finally {
+      await server.close();
+      seeds.cleanup();
+      // The checkout belongs to the run user now.
+      await commands.run(['rm', '-rf', w.tmp]);
+    }
+  }, 60_000);
 
   it('runs as root when asked', async () => {
     const h = await rt.start({ runId: 'it-root', argv: ['id', '-u'], env: {}, cwd: '/', user: '0:0' });

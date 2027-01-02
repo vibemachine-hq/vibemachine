@@ -7861,3 +7861,11 @@ Run page keeps the answer rows: it shows no cards.
 - New dependency `libsodium-wrappers` (ISC): GitHub takes secrets only as a libsodium sealed box, and Node's crypto has
   neither XSalsa20 nor BLAKE2b with a chosen length. It is loaded on first use.
 - A GitHub App now shows `Variables: write` and `Secrets: write` among the permissions it may lack.
+
+### 2027-01-02 — The WIP commit of a lost host run runs in the host runtime (VM-2897)
+
+It always took a run-image container, so on a machine without Docker uncommitted work was never saved. A host run's
+commit now runs where the run did: a short unit as the run's user, hooks off, still never in the node process. This
+replaces the extra try "as soon as Docker answers" of VM-2494. The unit is `vibem-run-<id>-commit`, because units are
+named after the run: under the session's own name a node that dies during the commit would re-adopt it as the session.
+Docker runs keep their container. State files of nodes before VM-2494 do not say where the run ran and count as Docker.

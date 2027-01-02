@@ -376,6 +376,8 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       on('description', 'A shop'),
       on('visibility', 'private'),
       on('wiki', true),
+      on('variables', { REGION: 'eu' }),
+      on('secrets', ['DEPLOY_KEY']),
       { setting: 'discussions', state: 'unsupported', value: null, reason: 'this host has none' },
     ];
     const sent: { dry_run: boolean; settings: Record<string, unknown> }[] = [];
@@ -384,16 +386,27 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       if (route.request().method() !== 'PATCH') return route.fulfill({ json: { ...head, settings } });
       const body = route.request().postDataJSON() as (typeof sent)[number];
       sent.push(body);
-      const items = Object.entries(body.settings).map(([setting, to]) => {
+      const item = (setting: string, name: string | null, from: unknown, to: unknown) => {
         const refused = !body.dry_run && setting === 'wiki';
         return {
           setting,
-          from: settings.find((s) => s.setting === setting)!.value,
+          name,
+          from,
           to,
           outcome: body.dry_run ? 'would_change' : refused ? 'refused' : 'applied',
           reason: refused ? 'the plan does not allow it' : null,
         };
-      });
+      };
+      const { variables, secrets, ...flat } = body.settings as {
+        variables?: Record<string, string>;
+        secrets?: Record<string, unknown>;
+      };
+      const items = [
+        ...Object.entries(flat).map(([k, to]) => item(k, null, settings.find((s) => s.setting === k)!.value, to)),
+        ...Object.entries(variables ?? {}).map(([name, to]) => item('variables', name, 'eu', to)),
+        // As the master: never where a secret comes from.
+        ...Object.keys(secrets ?? {}).map((name) => item('secrets', name, 'set', 'replaced')),
+      ];
       return route.fulfill({ json: { ...head, dry_run: body.dry_run, items } });
     });
     for (const width of [1280, 390]) {
@@ -407,9 +420,18 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Description').fill('The shop');
       await dialog.getByLabel('Wiki').uncheck();
+      await dialog.locator('summary', { hasText: 'CI variables' }).click();
+      await dialog.getByLabel('Value of REGION').fill('us');
+      await dialog.locator('summary', { hasText: 'CI secrets' }).click();
+      await dialog.getByLabel('Vault secret for DEPLOY_KEY').selectOption('CLAUDE_SETUP_TOKEN');
       await dialog.getByRole('button', { name: 'Review changes' }).click();
       await expect(dialog.getByRole('list', { name: 'Settings' })).toContainText('The shop');
-      const change = { description: 'The shop', wiki: false };
+      const change = {
+        description: 'The shop',
+        wiki: false,
+        variables: { REGION: 'us' },
+        secrets: { DEPLOY_KEY: { secret: 'CLAUDE_SETUP_TOKEN' } },
+      };
       expect(sent).toEqual([{ dry_run: true, settings: change }]);
       await check(page, w, info, `vm3192-review-${width}`);
       await dialog.getByRole('button', { name: 'Apply', exact: true }).click();

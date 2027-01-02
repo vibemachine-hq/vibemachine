@@ -511,15 +511,16 @@ one project.
   274). **A runtime that does not answer at the start (VM-2494)** — Docker comes up after a native node, or the machine
   has none — holds up only its own part: idle sessions are kept, host units reaped and lost host runs salvaged at once.
   The rest (re-adoption, containers, lost Docker runs and terminals) is tried every 5 s until the runtime answers, for
-  10 min; then lost runs and terminals are salvaged without it (commits are pushed, uncommitted work waits for the usual
-  retries). Leftover session dirs are removed only once every runtime has told what still runs. **Lost runs' work is salvaged first (task VM-155,
+  10 min; then lost Docker runs and terminals are salvaged without it (commits are pushed, uncommitted work waits for the
+  usual retries). Leftover session dirs are removed only once every runtime has told what still runs. **Lost runs' work is salvaged first (task VM-155,
   owner 2026-11-30):** while a run's session lives the node keeps its bookkeeping (`<data>/terminals/runs/<id>.json`:
   the run's repos and prepared checkout, never secrets). At the next start the node first asks the master for git credentials with
   `secrets.request` on the run: the master answers only for a run `lost` on that node within 7 days, with fresh
   read + push tokens of the project's machine account under a salvage name (plus generic-remote credentials and, for SSH repos, the node token of the master's git proxy, VM-963; never
   the run token, vault secrets or account credentials). Then the run's uncommitted changes become a
-  `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout,
-  hooks off (like workspace terminals, task 498); git locks (`index`, `HEAD`, the branch) the killed session left are
+  `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout
+  (a host run's in a unit of the host runtime, `vibem-run-<id>-commit`, as the run's user: its node may have no Docker,
+  **VM-2897**), hooks off (like workspace terminals, task 498); git locks (`index`, `HEAD`, the branch) the killed session left are
   removed first (**VM-2256**). The node pushes the run branch of every writable repo with
   commits (never forced) and only then removes the session dir and reports `run.salvaged {run_id, pushed[{repo,
   branch, commits}], errors}` (protocol 28); a failed push keeps the dir and the bookkeeping and is retried after a minute,
@@ -9230,6 +9231,9 @@ like `notifications.*`: a controller that could re-point a role could route code
   is taken as it is, without what belongs to its source (id, dates, links). The list of rules is replaced; conditions,
   bypass list and rule parameters that are left out stay. Rulesets are not deleted here (`enforcement: disabled` switches
   one off), and the one named `VibeMachine protected branches` is written again by branch protection.
+  The dialog of the opened repo edits these too (VM-3198): an entry that was not touched is not sent, a secret is chosen
+  from the vault secrets open to the project, and rulesets are imported from a JSON file (one or a list) or switched on
+  and off; an entry the host refused stays in the form for another try.
   The other hosts (VM-3190) have no rulesets, no discussions and none of the rules for allowed actions and job tokens.
   Gitea and Forgejo have the rest. A repo there is open as far as its owner is visible: one that is not private is
   `public` below a public owner and `internal` below a limited or private one, and asking for the other is refused

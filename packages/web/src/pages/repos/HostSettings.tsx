@@ -13,7 +13,7 @@ import type {
   RepoSettingState,
   RepoSettingsView,
 } from '@vibem/shared';
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useMe } from '../../auth/AuthGate.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { PROVIDER_KIND } from '../../ui/git.js';
@@ -268,10 +268,11 @@ function HostSettingsDialog({
       }
     >
       {result ? (
-        <ChangeList items={result.items} intro={resultLine(result.items)} />
+        <ChangeList key="result" items={result.items} intro={resultLine(result.items)} />
       ) : review ? (
         <>
           <ChangeList
+            key="review"
             items={review.items}
             intro={
               nothing
@@ -435,8 +436,13 @@ export function SettingsForm({
 }
 
 export function ChangeList({ items, intro }: { items: readonly SettingItem[]; intro: string }) {
+  const top = useRef<HTMLDivElement>(null);
+  // The step before may have been scrolled down: a new one starts with what it says, not in the middle of its list.
+  useEffect(() => {
+    top.current?.scrollIntoView?.({ block: 'start' });
+  }, []);
   return (
-    <div className="flex min-w-0 flex-col gap-2 text-[13px]">
+    <div ref={top} className="flex min-w-0 scroll-mt-4 flex-col gap-2 text-[13px]">
       <p role="status" className="text-tx2">
         {intro}
       </p>
