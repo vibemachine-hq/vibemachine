@@ -199,6 +199,31 @@ describe('Jira issues in the provider sync: intake and status both ways (VM-846)
     expect(taskOf(6)).toMatchObject({ untrusted: false });
   });
 
+  it('the owner is the account of the current credential (VM-2860)', async () => {
+    const keys: Record<string, { accountId: string }> = { 'key-a': JIRA_ME, 'key-b': JIRA_GUEST };
+    const adapter = new JiraIntegrationAdapter({
+      fetch: (url, init) => {
+        if (!url.endsWith('/rest/api/3/myself')) return jira.fetch(url, init);
+        const { authorization } = init.headers as Record<string, string>;
+        const key = Buffer.from(authorization!.replace('Basic ', ''), 'base64').toString().split(':')[1]!;
+        return Promise.resolve(Response.json(keys[key]));
+      },
+    });
+    const use = (secret: string) => {
+      tracker = adapter.facets.tracker({ ...config(), auth: { ...config().auth, secret } });
+    };
+    use('key-a');
+    jira.add(1, { summary: 'By the first account', reporter: JIRA_ME });
+    await pass();
+    expect(taskOf(1)).toMatchObject({ untrusted: false });
+    use('key-b');
+    jira.add(2, { summary: 'Checkout is slow', reporter: JIRA_ME });
+    jira.add(3, { summary: 'Add a dark mode', reporter: JIRA_GUEST });
+    await pass();
+    expect(taskOf(2)).toMatchObject({ untrusted: true });
+    expect(taskOf(3)).toMatchObject({ untrusted: false });
+  });
+
   it('counts the daily limit per account: a new name does not reset it, a shared name does not use it up', async () => {
     for (let n = 1; n <= 5; n++) {
       jira.add(n, { summary: `Wish number ${n}`, reporter: { ...JIRA_GUEST, displayName: `Name ${n}` } });

@@ -38,6 +38,7 @@ import {
 import { z } from 'zod';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
 import { VIBEM_MARK } from '../runs/merge.js';
+import { OwnAccounts } from './own-account.js';
 import { TRACKER_KEY_MAX, trackerScope } from './tracker-scope.js';
 
 const TIMEOUT_MS = 15_000;
@@ -206,7 +207,7 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
   /** Account types of the reporters read so far (per integration and account id). */
   private readonly accountTypes = new Map<string, string | null>();
   /** The integration's own account id (per integration and credential). */
-  private readonly myself = new Map<string, string | null>();
+  private readonly myself = new OwnAccounts();
 
   constructor(private readonly opts: JiraAdapterOptions = {}) {
     this.ops = jiraOps((cfg) => this.tracker(cfg));
@@ -461,13 +462,11 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
     return true;
   }
 
-  private async ownAccount(cfg: IntegrationConfig): Promise<string | null> {
-    const k = `${cfg.id}\n${cfg.auth.username ?? ''}\n${(cfg.auth.secret ?? '').length}`;
-    if (this.myself.has(k)) return this.myself.get(k)!;
-    const me = await this.call(cfg, '/rest/api/3/myself');
-    const id = !('error' in me) && me.status === 200 ? str(obj(me.body).accountId) : null;
-    if (id) this.myself.set(k, id);
-    return id;
+  private ownAccount(cfg: IntegrationConfig): Promise<string | null> {
+    return this.myself.of(cfg, async () => {
+      const me = await this.call(cfg, '/rest/api/3/myself');
+      return !('error' in me) && me.status === 200 ? str(obj(me.body).accountId) : null;
+    });
   }
 
   /** Trust of a reporter by account id (`ProviderIssue.authorId`). */
