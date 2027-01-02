@@ -62,7 +62,7 @@ function hostRuntime(rt: FakeRuntime): Runtime {
   } as unknown as Runtime;
 }
 
-async function nodeProcess(engine: FakeRuntime, host: FakeRuntime): Promise<RunExecutor> {
+async function nodeProcess(engine: FakeRuntime, host: FakeRuntime, user = '995:995'): Promise<RunExecutor> {
   const data = new NodeDataDir(join(tmp, 'data'), { homes: [join(tmp, 'home')] });
   await data.init();
   const ex = new RunExecutor({
@@ -76,7 +76,7 @@ async function nodeProcess(engine: FakeRuntime, host: FakeRuntime): Promise<RunE
           dir: join(tmp, 'w'),
           metaDir: join(tmp, 'm'),
           mounts: [],
-          user: '995:995',
+          user,
           env: {},
           repos: [
             {
@@ -153,12 +153,12 @@ const start = (extra: object = {}) =>
   }) as RunStart;
 
 /** The machine reboots while a run works (a host run where there is no Docker). */
-async function dies(host = false) {
+async function dies(host = false, asRoot = false) {
   docker = { up: !host };
   const rt = new FakeRuntime();
   rt.script({ hang: true });
-  const dead = await nodeProcess(rt, rt);
-  await dead.start(start(host ? { runtime: 'host' } : {}));
+  const dead = await nodeProcess(rt, rt, asRoot ? '0:0' : undefined);
+  await dead.start(start({ ...(host ? { runtime: 'host' } : {}), as_root: asRoot }));
   await vi.waitFor(() => expect(existsSync(join(tmp, 'run-state', `${RUN}.json`))).toBe(true), 4000);
 }
 /** The machine reboots while a chat sleeps. */
@@ -202,7 +202,6 @@ const NAMES = {
   never: 'a machine without Docker (runs use the host runtime), as after every node update',
 };
 for (const when of ['there', 'late', 'never'] as const) {
-  // Without Docker there is no container for the WIP commit, but what the run committed is pushed all the same.
   it(`${NAMES[when]}: the work of the lost run is saved`, async () => {
     await dies(when === 'never');
     await boot(when, () => order.includes(`pushed ws ${BRANCH}`));
@@ -258,24 +257,41 @@ it('Docker comes late: a chat resumed and put to sleep again meanwhile is no los
   expect(order.filter((o) => o.startsWith('pushed') || o.startsWith('released'))).toEqual([]);
 });
 
-it('a host run is pushed at once, and its uncommitted work follows as soon as Docker answers', async () => {
-  await dies(true);
-  const rt = new FakeRuntime();
-  rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT c1\n' });
-  const next = await nodeProcess(rt, rt);
+// VM-2897: the uncommitted work of a host run needs no Docker either.
+it.each([
+  ['the run user', false, '995:995'],
+  ['root for a run as root', true, '0:0'],
+])('without Docker a lost host run is committed by the host runtime as %s', async (_who, asRoot, user) => {
+  await dies(true, asRoot);
+  const engine = new FakeRuntime();
+  const host = new FakeRuntime();
+  host.script({
+    hang: true,
+    exec: () => {
+      order.push('committed');
+      return 'VIBEM_AUTOCOMMIT c1\n';
+    },
+  });
+  const next = await nodeProcess(engine, host, asRoot ? '0:0' : '1000:1000');
   order = [];
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  try {
-    await next.reapOrphans();
-    await vi.waitFor(() => expect(logs.join('\n')).toContain('kept for another try'));
-    expect(order).toContain(`pushed ws ${BRANCH}`);
-    expect(order).not.toContain(`released ${RUN}`);
-    docker.up = true;
-    await vi.advanceTimersByTimeAsync(5_000);
-    await vi.waitFor(() => expect(order).toContain(`released ${RUN}`));
-  } finally {
-    vi.useRealTimers();
-  }
+  await next.reapOrphans();
+  await vi.waitFor(() => expect(order).toContain(`released ${RUN}`), 4000);
+  expect(order.slice(order.indexOf('committed'))).toEqual(['committed', `pushed ws ${BRANCH}`, `released ${RUN}`]);
+  expect(engine.started).toEqual([]);
+  // Not the name of the session's own unit: a node that dies meanwhile would re-adopt this one as the session.
+  expect(host.started).toMatchObject([{ runId: `${RUN}-commit`, user, network: 'none' }]);
+});
+
+it('a lost Docker run is committed in a container, also where there is a host runtime', async () => {
+  await dies();
+  const engine = new FakeRuntime();
+  const host = new FakeRuntime();
+  engine.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT c1\n' });
+  const next = await nodeProcess(engine, host);
+  await next.reapOrphans();
+  await vi.waitFor(() => expect(order).toContain(`released ${RUN}`), 4000);
+  expect(host.started).toEqual([]);
+  expect(engine.started).toMatchObject([{ runId: RUN, image: 'img', user: '995:995' }]);
 });
 
 it('a session that still runs when Docker answers late is taken over, not removed', async () => {
