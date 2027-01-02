@@ -7779,3 +7779,9 @@ Run page keeps the answer rows: it shows no cards.
   missing branch in any other case (a pipeline creating `main` from `develop`) leaves the default branch alone.
 - The platform deletes the branch in a request of its own after the merge, not with the host's "delete source branch"
   option: Gitea answers the whole merge with an error when only that deletion fails, GitLab keeps the branch silently.
+
+### 2027-01-02 — The first merge into an empty repo is scanned whole (VM-3180)
+
+- Whether the merge branch is missing is asked of the remote (`git ls-remote`) after a failed fetch, never read from
+  git's message. Any other failure stays "could not run": a warning under `warn`, a block under `block`.
+- The changed paths then count the whole branch, so a configured pre-merge gate also applies to a first merge.

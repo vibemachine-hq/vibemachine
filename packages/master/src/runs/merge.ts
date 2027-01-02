@@ -281,14 +281,14 @@ export interface MergeServiceOptions {
   identity?: (projectId: string) => GitIdentity;
   /**
    * Secret scan before each merge (task VM-1133, `security.secret_scan`): `merge: false` keeps the branch unmerged
-   * (status `blocked`). `allow` = findings the owner allowed for this merge. Not for pull requests.
+   * (status `blocked`); `scanned: false` = merged although the scan could not run (a warning, VM-3180). `allow` = findings the owner allowed for this merge. Not for pull requests.
    */
   secretScan?: (
     run: Run,
     repo: Repo,
     branch: string,
     allow: readonly string[],
-  ) => Promise<{ merge: true; note?: string } | { merge: false; message: string; findings: number }>;
+  ) => Promise<{ merge: true; note?: string; scanned?: false } | { merge: false; message: string; findings: number }>;
   /**
    * Opens the owner-only approval of a held merge (task VM-856, gate {@link MERGE_HOLD_GATE},
    * {@link MERGE_HOLD_OPTIONS}), linked to these tasks. Without it untrusted runs are held all the same.
@@ -362,6 +362,10 @@ export interface TerminalPush {
   node_id: string;
   pushed: readonly { repo: string; branch: string; commits: number }[];
 }
+
+/** A scan that threw: merged with a warning, never logged as ok (VM-3180). */
+const scanFailed = (err: unknown) =>
+  ({ merge: true, note: `secret scan failed: ${String(err)}`, scanned: false }) as const;
 
 export class MergeService {
   private readonly queue = new Map<string, Promise<unknown>>();
@@ -773,9 +777,7 @@ export class MergeService {
       let result: RepoMerge['result'] | null = null;
       // Secret scan first (task VM-1133): a block keeps the branch as it is.
       const verdict = this.opts.secretScan
-        ? await this.opts
-            .secretScan(fresh, repo, branch, again?.allow ?? [])
-            .catch((err: unknown) => ({ merge: true, note: `secret scan failed: ${String(err)}` }) as const)
+        ? await this.opts.secretScan(fresh, repo, branch, again?.allow ?? []).catch(scanFailed)
         : null;
       if (verdict && !verdict.merge) {
         const merge: RepoMerge = {
@@ -791,7 +793,7 @@ export class MergeService {
       if (verdict?.note && !this.terminals.has(run.id)) {
         this.opts.runLog?.record(run.id, {
           step: 'merge',
-          state: 'ok',
+          state: verdict.scanned === false ? 'warn' : 'ok',
           detail: `${branch} (${repo.name}) ${verdict.note}`,
         });
       }
@@ -1441,16 +1443,14 @@ export class MergeService {
         continue;
       }
       const verdict = this.opts.secretScan
-        ? await this.opts
-            .secretScan(fresh, repo, branch, [])
-            .catch((err: unknown) => ({ merge: true, note: `secret scan failed: ${String(err)}` }) as const)
+        ? await this.opts.secretScan(fresh, repo, branch, []).catch(scanFailed)
         : null;
       if (verdict && !verdict.merge) {
         log(repo.name, branch, 'failed', `not merged: ${verdict.message}`);
         out.push({ repo: repo.name, status: 'blocked', message: verdict.message });
         continue;
       }
-      if (verdict?.note) log(repo.name, branch, 'ok', verdict.note);
+      if (verdict?.note) log(repo.name, branch, verdict.scanned === false ? 'warn' : 'ok', verdict.note);
       const listed = (await this.opts.changedPaths?.(repo, branch, item.sha).catch(() => null)) ?? null;
       const paths = listed ?? [];
       // The pre-merge gate (VM-1702): a change to a shared area is not merged on review; the run-end merge holds it.

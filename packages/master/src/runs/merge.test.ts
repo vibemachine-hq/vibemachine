@@ -829,6 +829,35 @@ describe('secret scan before the merge (task VM-1133)', () => {
     });
     expect(await scanned.mergeAgain('01M97Z0000000000000000NONE', 'workspace', [])).toEqual([]);
   });
+
+  it('a scan that could not run is a warning in the run log, never ok (VM-3180)', async () => {
+    const log: { state: string; detail: string }[] = [];
+    const make = (secretScan: NonNullable<ConstructorParameters<typeof MergeService>[0]['secretScan']>) =>
+      new MergeService({
+        repos: mdb.repos,
+        git,
+        tasks: new TaskService({ db: mdb, events }),
+        prompts,
+        events,
+        secretScan,
+        runLog: { record: (_id: string, e: never) => void log.push(e) } as never,
+      });
+    const services = [
+      make(async () => ({ merge: true, note: 'SCAN clean' })),
+      make(async () => ({ merge: true, note: 'SCAN could not run', scanned: false })),
+      make(() => Promise.reject(new Error('SCAN broke'))),
+    ];
+    const states = () => log.splice(0).flatMap((e) => (e.detail.includes('SCAN') ? [e.state] : []));
+    for (const service of services) await service.afterRun(endedRun('succeeded', ['workspace']));
+    expect(states()).toEqual(['ok', 'warn', 'warn']);
+    // The same for a merge on review.
+    for (const service of services) {
+      const task = mdb.repos.tasks.create({ project_id: projectId, title: 'Feature' } as never);
+      const run = endedRun('running', ['workspace'], 'dev', [task.id]);
+      await service.integrateTask(run, task, [{ repo: 'workspace', sha: 'c0' }]);
+    }
+    expect(states()).toEqual(['ok', 'warn', 'warn']);
+  });
 });
 
 describe('held merges of runs that worked on untrusted input (VM-856)', () => {
