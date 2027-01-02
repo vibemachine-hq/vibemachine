@@ -127,8 +127,8 @@ export function decideIssueIntake(
   return { mode, status, rule: index, reason };
 }
 
-const TRUST_ORDER = [null, 'contributor', 'collaborator', 'owner'] as const;
-const rank = (trust: IssueIntakeIssue['trust']) => TRUST_ORDER.indexOf(trust ?? null);
+const TRUST_ORDER = ['anyone', 'contributor', 'collaborator', 'owner'] as const;
+const rank = (trust: IssueIntakeIssue['trust']) => TRUST_ORDER.indexOf(trust ?? 'anyone');
 
 /**
  * An issue author's trust for one sync pass (task VM-1226): asks the provider's `issueAuthor` at most once per repo
