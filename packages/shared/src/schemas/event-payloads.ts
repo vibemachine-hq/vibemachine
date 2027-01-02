@@ -14,6 +14,7 @@ import { Ulid } from './common.js';
 import { Account, AccountState } from './account.js';
 import { Job } from './job.js';
 import { Repo } from './repo.js';
+import { RepoSettingValue } from './repo-settings.js';
 import { Milestone } from './milestone.js';
 import { Lane } from './lane.js';
 import { Memory } from './memory.js';
@@ -738,6 +739,23 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
     ),
   )
   .define(v1('repo.created', loose({ repo: Repo, provisioned: z.boolean() })))
+  .define(
+    v1(
+      'repo.settings_changed',
+      loose({
+        repo_id: z.string(),
+        repo: z.string(),
+        changes: z.array(
+          z.object({
+            setting: z.string(),
+            outcome: z.enum(['applied', 'failed']),
+            from: RepoSettingValue.nullable(),
+            to: RepoSettingValue,
+          }),
+        ),
+      }),
+    ),
+  )
   .define(v1('repo.updated', loose({ repo: Repo, fields: z.array(z.string()) })))
   .define(v1('repo.deleted', loose({ id: Ulid, name: z.string(), remote: z.string() })))
   // Polling of generic remotes (task 334): a branch moved, appeared (`before` null) or vanished (`after` null) outside
