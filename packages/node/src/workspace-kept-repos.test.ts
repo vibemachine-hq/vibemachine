@@ -12,6 +12,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -195,6 +196,41 @@ for (const [who, start] of [
         expect(pushUrl(ws())).toBe('http://master.example.com/git-proxy/ws.git');
       },
     );
+
+    it('resumes with a note when a killed git left locks behind, and once more without one (VM-3201)', async () => {
+      const input = await start([repo('ws', 'workspace'), repo('api', 'code')]);
+      for (const lock of ['config.lock', 'index.lock', 'HEAD.lock']) writeFileSync(ws('api', '.git', lock), '');
+      const future = new Date(Date.now() + 86_400_000);
+      utimesSync(ws('api', '.git', 'config.lock'), future, future);
+      const moved = { ...input, readProxy: 'http://moved.example.com/git-proxy' };
+      const kept = await wm.prepare(moved);
+      expect(kept.repos.map((r) => r.name)).toEqual(['ws', 'api']);
+      expect(kept.warnings).toEqual(['api: removed a .git/config.lock that a killed git left behind']);
+      expect(pushUrl(ws('api'))).toBe('http://moved.example.com/git-proxy/api.git');
+      expect((await wm.prepare(moved)).warnings).toEqual([]);
+    });
+
+    it('resumes with a note when the config lock is no plain file, and leaves it alone (VM-3201)', async () => {
+      const input = await start([repo('ws', 'workspace'), repo('api', 'code')]);
+      const other = join(tmp, 'other');
+      writeFileSync(other, 'kept');
+      symlinkSync(other, ws('api', '.git', 'config.lock'));
+      const kept = await wm.prepare(input);
+      expect(kept.warnings).toEqual([expect.stringMatching(/^api: its \.git\/config\.lock is not a plain file/)]);
+      expect(readFileSync(other, 'utf8')).toBe('kept');
+      expect(pushUrl(ws())).toBe('http://master.example.com/git-proxy/ws.git');
+    });
+
+    it('waits for a git that holds the config lock right now, and says nothing (VM-3201)', async () => {
+      const input = await start([repo('ws', 'workspace'), repo('api', 'code')]);
+      const lock = ws('api', '.git', 'config.lock');
+      writeFileSync(lock, '');
+      const release = setTimeout(() => rmSync(lock), 150);
+      const kept = await wm.prepare(input);
+      clearTimeout(release);
+      expect(kept.warnings).toEqual([]);
+      expect(pushUrl(ws('api'))).toBe('http://master.example.com/git-proxy/api.git');
+    });
 
     it('writes the repo it was given, not one its git folder names as its common one', async () => {
       const input = await start([repo('ws', 'workspace'), repo('api', 'code')]);

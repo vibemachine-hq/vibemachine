@@ -804,6 +804,15 @@ export class WorkspaceManager {
           );
           continue;
         }
+        // A git killed while it wrote leaves its lock, and every resume would fail on it (VM-3201).
+        const lock = await dropStaleLock(`${join(ws, rel)}.lock`);
+        if (lock === 'stuck') {
+          warnings.push(
+            `${repo.name}: its .git/config.lock is not a plain file; the push URL of this session is not set in it`,
+          );
+          continue;
+        }
+        if (lock === 'removed') warnings.push(`${repo.name}: removed a .git/config.lock that a killed git left behind`);
         const config = ['config', '--file', join(ws, rel)];
         await this.run([...config, 'remote.origin.pushurl', `${base}/${repo.name}.git`]);
         await this.run([...config, ...PROXY_PUSH_CONFIG]);
@@ -2291,6 +2300,29 @@ function keptRepoNotes(repo: WorkspaceRepo, kept: SessionState['repos'][number] 
 /** A prepared repo as `state.json` keeps it. */
 function stateRepo(ws: string, r: PreparedRepo): SessionState['repos'][number] {
   return { name: r.name, base: r.base, path: relPath(ws, r.dir) || '.', ...(r.missing ? { missing: true } : {}) };
+}
+
+/** A lock on a config file is held for milliseconds; one that stays the same this long belongs to no live git. */
+const LOCK_STALE_MS = 1_000;
+
+/**
+ * Removes the lock file a killed git left (VM-3201). A lock that goes or changes within {@link LOCK_STALE_MS} is a live
+ * git's and stays (`free`: the caller's git takes its turn); `stuck` = it is no plain file. The caller has checked that
+ * the folders above it are no links.
+ */
+async function dropStaleLock(path: string): Promise<'free' | 'removed' | 'stuck'> {
+  // The run may have set any time on the file: a future one counts as new.
+  const look = () => lstat(path).catch(() => null);
+  const first = await look();
+  if (!first) return 'free';
+  if (!first.isFile()) return 'stuck';
+  for (let waited = Math.max(0, Date.now() - first.mtimeMs); waited < LOCK_STALE_MS; waited += 100) {
+    await new Promise((r) => setTimeout(r, 100));
+    const now = await look();
+    if (!now || now.ino !== first.ino || now.mtimeMs !== first.mtimeMs) return 'free';
+  }
+  await rm(path, { force: true });
+  return 'removed';
 }
 
 /** Whether `dir` still holds a clone of its own (a real `.git` directory). */
