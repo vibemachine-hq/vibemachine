@@ -12,7 +12,7 @@ import { nextModeKey } from '../ui/phase.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { ProjectSchedulerLine, SCHEDULER_KEY, workingTaskId } from '../ui/scheduler.js';
 import { RUNS_OVERVIEW_KEY } from '../ui/slots.js';
-import { pauseChoices } from './pause-points/PausePoints.js';
+import { pauseChoices, pausePointsKey } from './pause-points/PausePoints.js';
 import { projectKey, ProjectPage } from './ProjectPage.js';
 import { preloadPages } from '../ui/lazyPage.js';
 
@@ -115,15 +115,39 @@ describe('project header (VM-2198)', () => {
   });
 
   it('Pause reads "Pause now" / "Pause when the current work is done" in simple mode', () => {
-    expect(pauseChoices(true, false, 'header').now.label).toBe('Pause now');
-    expect(pauseChoices(true, false, 'header').after.label).toBe('Pause when the current work is done');
-    expect(pauseChoices(true, true, 'bar').after.hint).toContain('under the bar');
+    expect(pauseChoices(true, false).now.label).toBe('Pause now');
+    expect(pauseChoices(true, false).after.label).toBe('Pause when the current work is done');
+    expect(pauseChoices(true, true).after.label).toBe('Cancel pause');
     // Expert keeps its words.
-    expect(pauseChoices(false, false, 'header').after).toEqual({
+    expect(pauseChoices(false, false).after).toEqual({
       label: 'Pause after cycle',
       hint: 'no new tasks; let running work merge and get tested, then pause',
     });
-    expect(pauseChoices(false, true, 'header').after.hint).toBe('already draining: see the line under the header');
+    expect(pauseChoices(false, true).after.label).toBe('Cancel drain');
+  });
+
+  it('a draining project says so with Cancel drain in sight, the status details closed (VM-3195)', () => {
+    const drain = [
+      {
+        id: 'PP1',
+        project_id: shop.id,
+        trigger: { kind: 'cycle', task_ids: ['T1'], fixups: 'leave' },
+        label: 'after this cycle',
+        focus: false,
+        allow: [],
+        recurring: false,
+        fired_at: null,
+        waiting: ['SH-1 in review, waits for a test run'],
+      },
+    ];
+    const seed = (c: QueryClient) => c.setQueryData(pausePointsKey(shop.id), drain);
+    const { simple, expert } = page(shop, seed);
+    expect(headline(expert)).toContain('aria-expanded="false"');
+    expect(expert).toContain('>Cancel drain</button>');
+    expect(text(expert)).toContain('SH-1 in review, waits for a test run');
+    expect(simple).toContain('>Cancel pause</button>');
+    // Paused by hand meanwhile: paused is the state; Resume ends the drain.
+    expect(page({ ...shop, status: 'paused' } as Project, seed).expert).not.toContain('data-testid="draining"');
   });
 });
 

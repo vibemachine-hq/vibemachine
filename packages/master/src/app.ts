@@ -5096,7 +5096,7 @@ export async function buildApp({
             now,
           });
           registerPausePointRoutes(api, { repos: db.repos }, pausePoints);
-          // Resuming an active, draining project cancels the drain (VM-945).
+          // Resuming a project cancels its drain: an active, draining one (VM-945) or one paused meanwhile (VM-3195).
           projectService.onResume = (p, actor) => pausePoints.cancelDrain(p, actor);
           // A merge may end without a task event: draining projects are checked every 30 s too.
           const drainTimer = setInterval(() => {

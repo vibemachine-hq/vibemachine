@@ -217,6 +217,8 @@ export function agentHeapMismatchMessage(
 }
 
 const UNCORDON = { action: 'uncordon', label: 'Uncordon' } as const;
+/** The same action on a node that still drains (VM-3195). */
+const CANCEL_DRAIN = { action: 'uncordon', label: 'Cancel drain' } as const;
 
 export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
   const out: NodeProblem[] = [];
@@ -291,7 +293,7 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
       title: 'Draining',
       message: 'It takes no new runs; it is cordoned once its active runs have ended.',
       since,
-      fix: UNCORDON,
+      fix: CANCEL_DRAIN,
     });
   }
 

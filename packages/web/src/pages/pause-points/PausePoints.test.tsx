@@ -107,7 +107,7 @@ describe('pause points UI', () => {
     expect(html).toContain('aria-label="Remove pause point after milestone M5 — Этап «пять»"');
   });
 
-  it('pause after cycle (VM-945): "Draining" with what still runs and Cancel; not in the pending list', () => {
+  it('pause after cycle (VM-945): "Draining" with what it waits for and Cancel drain; not in the pending list', () => {
     const cycle = point({
       id: '01M8PAUS000000000000000003',
       trigger: { kind: 'cycle', task_ids: [T1], fixups: 'leave' },
@@ -121,7 +121,8 @@ describe('pause points UI', () => {
     expect(html).toContain('Draining');
     expect(html).toContain('no new tasks');
     expect(html).toContain('dev run ABC123 running (VM-12) · VM-13 in review, waits for a test run — Проверка');
-    expect(html).toContain('>Cancel</button>');
+    expect(html).toContain('Draining: pauses after this cycle');
+    expect(html).toContain('>Cancel drain</button>');
     expect(render([cycle], <PendingPausePoints projectId={P} />)).toBe('');
     expect(render([{ ...cycle, waiting: [] }], <DrainingLine projectId={P} />)).toContain('Nothing left in flight');
     expect(render([point({})], <DrainingLine projectId={P} />)).toBe('');

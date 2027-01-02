@@ -59,6 +59,7 @@ import {
   PauseAfterCycleDialog,
   PendingPausePoints,
   pauseChoices,
+  useCancelDrain,
   useDraining,
   usePauseAfterCycle,
 } from './pause-points/PausePoints.js';
@@ -771,7 +772,8 @@ function ProjectHeader({
   // Run now › Start a run… (VM-956): the start dialog with the mode of the menu.
   const [choose, setChoose] = useState<{ mode: StartMode } | null>(null);
   // Pause after cycle (VM-945): drain the work in flight, then pause; the header says "draining" meanwhile.
-  const draining = useDraining(project.id) !== null;
+  // Paused by hand meanwhile: paused is the state, and Resume ends the drain too (VM-3195).
+  const draining = useDraining(project.id) !== null && project.status === 'active';
   // The phone frame's status strip (VM-1626) takes the scheduler line, draining, pause points and missing secrets.
   const { inStrip, items, limited } = useProjectStatusStrip(project, { blocker, liveRuns: stats.liveRuns, draining });
   // Expert mode asks first what happens to fixes the tests ask for (VM-2846).
@@ -780,6 +782,7 @@ function ProjectHeader({
     setAskCycle(false);
     void client.invalidateQueries({ queryKey: projectKey(project.slug) });
   });
+  const cancelDrain = useCancelDrain(project.id);
   const startAfterCycle = () => {
     if (simple) return afterCycle.mutate(undefined);
     afterCycle.reset();
@@ -794,11 +797,11 @@ function ProjectHeader({
     />
   ) : null;
   // The open dialog shows its own refusal.
-  const error = askCycle ? latestError(pause, run) : latestError(pause, run, afterCycle);
+  const error = askCycle ? latestError(pause, run) : latestError(pause, run, afterCycle, cancelDrain);
   // A refusal belongs to the page it was given on: another tab of the project starts without it (VM-2697).
-  const actionsNow = useRef([pause, run, afterCycle]);
+  const actionsNow = useRef([pause, run, afterCycle, cancelDrain]);
   useEffect(() => {
-    actionsNow.current = [pause, run, afterCycle];
+    actionsNow.current = [pause, run, afterCycle, cancelDrain];
   });
   useEffect(() => {
     for (const a of actionsNow.current) if (a.isError) a.reset();
@@ -810,7 +813,7 @@ function ProjectHeader({
   const state =
     project.dormant_since && project.status === 'active' ? (
       <DormantPill project={project} />
-    ) : draining && project.status === 'active' ? (
+    ) : draining ? (
       <span title="Pause after cycle: no new tasks; the project pauses when the work in flight is merged and tested">
         <Pill tone="yellow">{simple ? 'stopping after current work' : 'draining'}</Pill>
       </span>
@@ -839,10 +842,11 @@ function ProjectHeader({
           )}
           {project.status === 'active' && (
             <PauseButton
-              disabled={pause.isPending || afterCycle.isPending}
+              disabled={pause.isPending || afterCycle.isPending || cancelDrain.isPending}
               draining={draining}
               onPause={() => pause.mutate()}
               onAfterCycle={startAfterCycle}
+              onCancelDrain={() => cancelDrain.mutate()}
             />
           )}
           {cycleDialog}
@@ -873,6 +877,8 @@ function ProjectHeader({
       )}
     </div>
   );
+  // Always in sight while the project drains (VM-3195), not inside the details a click opens.
+  const drainLine = draining ? <DrainingLine projectId={project.id} /> : null;
   const status = (unfolded: boolean) => (
     <>
       {blocker ? (
@@ -889,7 +895,6 @@ function ProjectHeader({
       {putAway ? null : <ReviewQueueLine projectId={project.id} />}
       {/* Review tasks no test run takes now, with why (VM-2175). */}
       {putAway ? null : <ReviewSkippedLine projectId={project.id} />}
-      <DrainingLine projectId={project.id} />
       <PendingPausePoints projectId={project.id} />
     </>
   );
@@ -900,7 +905,7 @@ function ProjectHeader({
         ? simple
           ? 'asleep' // VM-2204: the plain word of DormantPill
           : 'dormant'
-        : draining && project.status === 'active'
+        : draining
           ? simple
             ? 'stopping after current work'
             : 'draining'
@@ -949,10 +954,11 @@ function ProjectHeader({
                   : {
                       paused: reactivate !== null,
                       resumeLabel: reactivate ?? 'Resume',
-                      disabled: pause.isPending || afterCycle.isPending,
+                      disabled: pause.isPending || afterCycle.isPending || cancelDrain.isPending,
                       draining,
                       onPause: () => pause.mutate(),
                       onAfterCycle: startAfterCycle,
+                      onCancelDrain: () => cancelDrain.mutate(),
                       onResume: () => pause.mutate(),
                     }
               }
@@ -995,6 +1001,7 @@ function ProjectHeader({
             <ProjectFullAccess projectId={project.id} />
           </div>
         </div>
+        {drainLine}
         {notice}
         {cycleDialog}
         {choose ? (
@@ -1056,6 +1063,7 @@ function ProjectHeader({
           </div>
         ) : null}
       </header>
+      {drainLine}
       {error ? (
         <p role="alert" className="text-[13px] text-red">
           {refusalText(errorMessage(error), simple ? 'simple' : 'expert')}
@@ -1322,14 +1330,16 @@ function PauseButton({
   draining,
   onPause,
   onAfterCycle,
+  onCancelDrain,
 }: {
   disabled: boolean;
   draining: boolean;
   onPause: () => void;
   onAfterCycle: () => void;
+  onCancelDrain: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const choices = pauseChoices(useKitMode() === 'simple', draining, 'header');
+  const choices = pauseChoices(useKitMode() === 'simple', draining);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -1343,11 +1353,10 @@ function PauseButton({
     };
   }, [open]);
   useBackCloses(open, () => setOpen(false));
-  const item = (label: string, hint: string, act: () => void, off = false) => (
+  const item = (label: string, hint: string, act: () => void) => (
     <button
       type="button"
       role="menuitem"
-      disabled={off}
       onClick={() => {
         setOpen(false);
         act();
@@ -1376,7 +1385,7 @@ function PauseButton({
       {open && (
         <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
           {item(choices.now.label, choices.now.hint, onPause)}
-          {item(choices.after.label, choices.after.hint, onAfterCycle, draining)}
+          {item(choices.after.label, choices.after.hint, draining ? onCancelDrain : onAfterCycle)}
         </div>
       )}
     </div>

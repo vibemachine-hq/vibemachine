@@ -1430,7 +1430,8 @@ next hello. Cordons from before the reason existed count as `protocol_mismatch` 
 global controller) stops new runs and lets the active (queued/starting/running) ones finish: `draining` while any is
 left, then `cordoned` with `cordon_reason: drain` (at once on an empty node; else on the next drain call or the 10 s
 sweep), so the node stays empty until uncordoned: a run kept there on a usage limit waits for the uncordon, a sleeping
-chat or controller wakes on another node (VM-2331). Uncordon ends a drain in progress. An offline node holds the drain
+chat or controller wakes on another node (VM-2331). Uncordon ends a drain in progress
+(the UI's button reads **Cancel drain** then, VM-3195). An offline node holds the drain
 like an owner's cordon (VM-557), and a draining node that goes offline keeps it: either comes back `cordoned` (drain).
 `?finish=1` (`--finish`, the dialog's "Finish tasks and drain", VM-1713) also asks each running task run on it to
 "Finish and stop" (§17.19): finish its current task, take no new one, end; `vibem node update <node> --drain` (body
@@ -2669,8 +2670,10 @@ test runs verify the cycle's tasks as usual. Fix-ups a test run sends back stay 
 are the cycle's work (`include`: dev runs take only them). When no run of the project is active (chats and controllers
 aside), no merge of an ended run is in flight and none of the cycle's tasks waits for its merge or test (or, with
 `include`, a dev run; a review task waiting for the owner or for dev work the drain does not move is left over, VM-2037, VM-2243), the point fires: the normal pause plus the question "Paused after the cycle — check and resume"
-with the cycle's tasks done, merged, tested and left over. The header shows a `draining` pill and a line with what
-still runs and Cancel; resuming a draining project (`vibem project resume`, Cancel) removes the point. `pause.draining
+with the cycle's tasks done, merged, tested and left over. The header shows a `draining` pill and, always in
+sight, "Draining: pauses after this cycle" with what it waits for and **Cancel drain** (simple mode: Cancel pause); the
+project's row in the project list, the Dashboard and the Pause menu offer it too (VM-3195). Resuming a project (`vibem project resume`,
+Cancel drain) removes the point, also when the draining project was paused by hand meanwhile: a resumed project takes tasks. `pause.draining
 {id, since, fixups, waiting[]}` in `next-mode` / `GET /scheduler`, whose reason appends "draining (pause after cycle)".
 
 #### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
