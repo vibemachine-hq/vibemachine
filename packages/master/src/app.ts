@@ -357,12 +357,12 @@ import type {
   MergeBranchResult,
   RunPreview,
 } from '@vibem/shared';
-import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
+import { giteaFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { moveLoopbackRemotes } from './git/builtin-remotes.js';
 import { dataMigrationRecords } from './db/data-migrations.js';
 import { INTEGRATIONS_MIGRATION_ID, setGlobalRepoHost, syncLegacyIntegrations } from './integrations/legacy.js';
-import { legacyBridge, type LegacyBridge } from './integrations/legacy-bridge.js';
+import { accountBridge } from './integrations/account-bridge.js';
 import { registerGitHttp, type OnBuiltinPush } from './git/http.js';
 import { builtinRemote, publishRefUpdates } from './git/ref-events.js';
 import {
@@ -1106,26 +1106,6 @@ export async function buildApp({
         for (const a of db.repos.accounts.list()) if (a.secret === from) db.repos.accounts.update(a.id, { secret: to });
       },
     );
-    inlineSecrets.addSource(
-      function* () {
-        for (const g of db.repos.gitProviders.list()) {
-          if (!g.token_secret) continue;
-          yield {
-            secret: g.token_secret,
-            kind: 'git_provider',
-            id: g.name,
-            label: `git provider ${g.name}`,
-            // The env-seeded provider takes its secret name from VIBEM_GITEA_TOKEN_SECRET on every start.
-            ...(g.env ? { fixed: 'named by VIBEM_GITEA_TOKEN_SECRET in the master environment' } : {}),
-          };
-        }
-      },
-      (from, to) => {
-        for (const g of db.repos.gitProviders.list()) {
-          if (!g.env && g.token_secret === from) db.repos.gitProviders.update(g.name, { token_secret: to });
-        }
-      },
-    );
   }
   // The built-in registry's facet deps (VM-834), set below once the master serves its registry.
   let builtinRegistryFacet: BuiltinRegistryDeps | undefined;
@@ -1143,34 +1123,36 @@ export async function buildApp({
   // An explicit `git` (tests, embedders) is the only provider.
   // VIBEM_GIT_PROVIDER must name a registered provider (unknown name → startup error), with or without a registry.
   const envGit = git ?? selectGitProvider(registry, env);
-  // A git provider record's integration row (VM-1159: a GitHub App row's auth reaches its provider); set below.
+  // The git integrations behind it, set once their service exists below.
   let integrationHosts: GitIntegrationHosts | undefined;
-  let integrationRowConfig: ((providerName: string) => IntegrationConfig | undefined) | undefined;
+  const hosts = (): GitIntegrationHosts => {
+    if (!integrationHosts) throw new Error('integrations not ready');
+    return integrationHosts;
+  };
   const gitProviders =
     !git && db
       ? new GitProviderService({
           repos: db.repos,
           registry,
           env,
-          createGitea: giteaFactory(secretVault, registry),
           // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
           probeGitea: ({ token, ...cfg }) =>
             giteaFactory({ reveal: () => token }, registry)({ ...cfg, tokenSecret: 'probe' }),
+          canStoreToken: inlineSecrets !== undefined,
           integrations: {
-            git: (name) => integrationHosts?.git(name),
-            get: (name) => integrationHosts?.get(name),
-            list: () => integrationHosts?.list() ?? [],
-            resolve: (ref) => integrationHosts?.resolve(ref),
-            default: () => integrationHosts?.default(),
-            setDefault: (name) => integrationHosts?.setDefault(name),
+            git: (name) => hosts().git(name),
+            get: (name) => hosts().get(name),
+            list: () => hosts().list(),
+            resolve: (ref) => hosts().resolve(ref),
+            default: () => hosts().default(),
+            setDefault: (name) => hosts().setDefault(name),
+            create: (...args) => hosts().create(...args),
+            patch: (...args) => hosts().patch(...args),
+            delete: (...args) => hosts().delete(...args),
           },
-          createHosted: hostedFactory(secretVault, registry, (name) => integrationRowConfig?.(name)),
-          ...(secretVault ? { vault: secretVault } : {}),
-          ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           ...(bus ? { events: bus } : {}),
         })
       : undefined;
-  gitProviders?.seed();
   // Created with the run services below; the integrations' own failure items ask it (task VM-3123).
   let serviceOutages: ServiceOutages | undefined;
   // Integrations (SPEC §17.44, task VM-817): adapters come from the extension registry (kind `adapter`).
@@ -1215,13 +1197,8 @@ export async function buildApp({
       })
     : undefined;
   if (integrationService && db) {
-    integrationHosts = integrationService.gitIntegrations((name) => setGlobalRepoHost(db, name, { now }));
-    integrationRowConfig = (name) => {
-      const row = db.repos.integrations
-        .list()
-        .find((r) => r.migrated_table === 'git_providers' && r.migrated_key === name);
-      return row ? integrationService.adapterConfig(row) : undefined;
-    };
+    integrationHosts = integrationService.gitIntegrations((name) => setGlobalRepoHost(db, name));
+    gitProviders?.seed();
   }
   // External secret refs (VM-852): `<integration>:<mount>/<path>#<key>` resolve through secrets integrations.
   if (integrationService && secretVault) secretVault.attachExternal(integrationService.externalSecrets);
@@ -1232,9 +1209,8 @@ export async function buildApp({
       () => integrationService.storedExternalRefs(),
     );
   }
-  // Legacy mirror (SPEC §17.44.8, task VM-819): once the integrations migration is applied, the integration rows
-  // follow the legacy records the platform still runs on — at start and after writes through the old paths.
-  let legacyBridgeRef: LegacyBridge | undefined;
+  // The mirror (SPEC §17.44.8, task VM-819): once the integrations migration is applied, the rows of AI accounts and the
+  // pinned roles follow what they are made from — at start and after writes that change it.
   let legacyMirrorActive: (() => boolean) | undefined;
   if (db && integrationService) {
     const mirrorActive = () =>
@@ -1249,8 +1225,7 @@ export async function buildApp({
         try {
           if (mirrorActive()) {
             db.transaction(() => syncLegacyIntegrations(db, { now, log: (line) => app.log.info(line) }));
-            // Global roles the owner changed go back to the legacy settings the platform still runs on.
-            legacyBridgeRef?.rolesToLegacy('system');
+            gitProviders?.storeDefault();
           }
         } catch (err) {
           app.log.warn({ err }, 'integrations mirror failed');
@@ -1258,10 +1233,10 @@ export async function buildApp({
       });
     };
     mirror();
-    // Old-path writes that change what the mirror reads: providers, accounts, config, setup, and project create/patch
-    // (its git provider, its overrides) — not every write under a project (tasks, runs).
+    // Writes that change what the mirror reads: accounts, config, setup, and project create/patch
+    // (its git host, its overrides) — not every write under a project (tasks, runs).
     const LEGACY_WRITE =
-      /^\/api\/v1\/(?:(?:git\/providers|accounts|config|setup)(?:\/[^?]*)?|projects(?:\/[^/?]+(?:\/config)?)?)(?:\?|$)/;
+      /^\/api\/v1\/(?:(?:accounts|config|setup)(?:\/[^?]*)?|projects(?:\/[^/?]+(?:\/config)?)?)(?:\?|$)/;
     app.addHook('onResponse', (request, reply, done) => {
       if (request.method !== 'GET' && reply.statusCode < 400 && LEGACY_WRITE.test(request.url)) mirror();
       done();
@@ -1272,9 +1247,7 @@ export async function buildApp({
         const event = eventOf(envelope);
         const moved = event.type === 'project.updated' && (event.data.fields as string[] | undefined);
         if (
-          /^account\.(created|updated|deleted|renamed)$|^accounts\.wipe$|^config\.changed$|^git_provider\./.test(
-            event.type,
-          ) ||
+          /^account\.(created|updated|deleted|renamed)$|^accounts\.wipe$|^config\.changed$/.test(event.type) ||
           // A project on another git provider: its `repo_host` role follows (VM-2327).
           (moved && moved.includes('git_provider'))
         ) {
@@ -1357,7 +1330,7 @@ export async function buildApp({
           repos: db.repos,
           ...(permissionService ? { permissions: permissionService } : {}),
           ...(bus ? { events: bus } : {}),
-          ...(gitProviders ? { legacyGit: (name: string) => gitProviders.get(name) } : {}),
+          ...(gitProviders ? { hostGit: (name: string) => gitProviders.get(name) } : {}),
           projectGitName: (projectId: string) => {
             try {
               return projectGit.nameFor(projectId);
@@ -2382,15 +2355,11 @@ export async function buildApp({
         now,
       })
     : undefined;
-  // Writes through /integrations reach the legacy records once the integrations migration is applied (VM-819).
+  // Writes on an AI integration reach its account once the integrations migration is applied (VM-819).
   if (db && integrationService && legacyMirrorActive?.()) {
-    legacyBridgeRef = legacyBridge({
-      db,
-      ...(accountService ? { accounts: accountService } : {}),
-      ...(gitProviders ? { git: gitProviders } : {}),
-      now,
-    });
-    integrationService.setLegacyBridge(legacyBridgeRef);
+    integrationService.setAccountBridge(
+      accountBridge({ db, ...(accountService ? { accounts: accountService } : {}), now }),
+    );
   }
   const transcriptStore = transcripts ?? new MemoryTranscriptStore();
   const transcriptService = db

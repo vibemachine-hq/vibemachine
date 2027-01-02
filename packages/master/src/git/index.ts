@@ -5,7 +5,7 @@ export type { FetchLike } from './fetch.js';
 export { FakeGitProvider } from './fake.js';
 export { GitHubProvider, GITHUB_DEGRADED, type GitHubProviderOptions } from './github.js';
 export { GitLabProvider, GITLAB_DEGRADED, type GitLabProviderOptions } from './gitlab.js';
-export { createGitProvider, createHostedProvider, type GitProviderEnv, type HostedProviderConfig } from './factory.js';
+export { createGitProvider, type GitProviderEnv } from './factory.js';
 export {
   isSshRemote,
   normalizeRemote,
