@@ -24,17 +24,23 @@ export function announcedSerial(f: NetworkFinding): string | null {
   return (f.service === 'adb_tls' ? /^adb-(.+)-[A-Za-z0-9]{6}$/ : /^adb-(.+)$/).exec(f.instance)?.[1] ?? null;
 }
 
-/** A name the registry accepts, from what a device calls itself (accents dropped, other scripts cannot be kept). */
+/** A letter or digit the registry does not take; not the apostrophe-like modifier letters. */
+const FOREIGN_LETTER = /(?![A-Za-z0-9])[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{N}]/u;
+
+/**
+ * A name the registry accepts, from what a device calls itself: accents and signs are dropped. With a letter that
+ * cannot be kept the rest would be no name (`Планшет №7` → `No7`, VM-3199): then it is `fallback`.
+ */
 export function proposedName(text: string, fallback: string): string {
-  const name = text
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
+  const plain = text.normalize('NFKD').replace(/\p{M}/gu, '');
+  if (FOREIGN_LETTER.test(plain)) return fallback;
+  const name = plain
     .replace(/[^A-Za-z0-9 ._-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/^[ ._-]+/, '')
     .slice(0, 100)
     .trim();
-  return /[A-Za-z0-9]/.test(name) ? name : fallback;
+  return name || fallback;
 }
 
 export class FoundDevices {

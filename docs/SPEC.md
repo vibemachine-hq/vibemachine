@@ -1942,6 +1942,8 @@ devices. `VIBEM_NODE_MDNS=0` in a node's environment turns it off. A finding is 
 The master holds findings in memory and answers `GET /test-devices/found` with those that are not registered: not the
 same node device, address or Android serial number (one phone by cable and over Wi-Fi is one device). The Nodes page
 lists Android devices under the test devices and other machines with SSH folded; **Add…** opens the form filled in.
+The proposed name is what the device calls itself without accents and signs; with letters a registry name cannot have
+(another script) it is `Android device` or the machine's address (VM-3199).
 *New port:* when a registered `adb_wifi` device does not answer and exactly one ADB service is announced at its address,
 under another port that answers, the device gets that port, also while a run holds it (`vibem test-device take` again
 connects). Not when another device was announced there before. The address is never followed: announcements are not

@@ -25,6 +25,7 @@ import { SessionSecrets } from '../secrets/session.js';
 import { SecretVault } from '../secrets/vault.js';
 import { TaskService } from '../tasks/service.js';
 import { DeviceService } from './devices.js';
+import { proposedName } from './found-devices.js';
 import { TestDeviceService } from './test-devices.js';
 
 const PASSWORD = 'device-login-4711'; // secret-scan: allow (fake)
@@ -443,6 +444,28 @@ describe('devices nodes found (VM-3128)', () => {
     expect(() => net.take('nas', newRun().id)).toThrow('not found');
     for (const p of net.proposals()) add(p.name, p.connection);
     expect(net.proposals()).toEqual([]);
+  });
+
+  it.each([
+    ['Планшет у майстерні №7', null],
+    ['Galaxy планшет', null],
+    ['工作室の平板 2', null],
+    ['Michał', null],
+    ['📱 ❤', null],
+    ['Tablet №7', 'Tablet No7'],
+    ['Zoëʼs phone 📱', 'Zoe s phone'],
+    ['_Ｐｉｘｅｌ 7', 'Pixel 7'],
+  ])('proposes the name of "%s" only when its letters can be kept (VM-3199)', (name, kept) => {
+    expect(proposedName(name, '192.0.2.40')).toBe(kept ?? '192.0.2.40');
+  });
+
+  it('a name that cannot be kept: the address of a machine, "Android device" for Android (VM-3199)', () => {
+    const name = 'Планшет №7';
+    report(
+      [{ ...usbPhone('USB1'), name }],
+      [seen('ssh', '192.0.2.40', 22, name), seen('adb', '192.0.2.30', 5555, 'adb-S1', name)],
+    );
+    expect(proposed()).toEqual(['Android device: adb_usb', 'Android device: adb_wifi', '192.0.2.40: ssh']);
   });
 
   it('one phone by cable and over Wi-Fi is not proposed a second time', () => {
