@@ -78,6 +78,8 @@ export function SwitchField({
   );
 }
 
+const countOf = (s: RepoSettingState, list: readonly unknown[]) => (s.state === 'unreadable' ? undefined : list.length);
+
 function Group({
   title,
   count,
@@ -85,7 +87,8 @@ function Group({
   children,
 }: {
   title: string;
-  count?: number;
+  /** Absent while the host does not show them: that is not none. */
+  count?: number | undefined;
   problem?: string | undefined;
   children: ReactNode;
 }) {
@@ -194,7 +197,11 @@ export function CiFields({
         </Group>
       ) : null}
       {variables ? (
-        <Group title="CI variables" count={Object.keys(hostVariables(states)).length} problem={problems.variables}>
+        <Group
+          title="CI variables"
+          count={countOf(variables, Object.keys(hostVariables(states)))}
+          problem={problems.variables}
+        >
           {variables.state === 'unreadable' ? <p className={HINT}>{HIDDEN}</p> : null}
           <Entries
             what="variable"
@@ -202,23 +209,27 @@ export function CiFields({
             entries={draft.variables ?? []}
             disabled={disabled}
             onChange={(v) => onChange('variables', v)}
-            render={(name, value, set) => (
-              <textarea
-                aria-label={`Value of ${name || 'the new variable'}`}
-                rows={1}
-                spellCheck={false}
-                autoCapitalize="none"
-                disabled={disabled}
-                className={`${MONO_AREA} min-h-9!`}
-                value={value ?? hostVariables(states)[name] ?? ''}
-                onChange={(e) => set(e.target.value)}
-              />
-            )}
+            render={(name, value, set) => {
+              const text = value ?? hostVariables(states)[name] ?? '';
+              return (
+                <textarea
+                  aria-label={`Value of ${name || 'the new variable'}`}
+                  // A longer value shows whole lines, not one and a half.
+                  rows={text.length > 30 || text.includes('\n') ? 3 : 1}
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  disabled={disabled}
+                  className={`${MONO_AREA} min-h-9!`}
+                  value={text}
+                  onChange={(e) => set(e.target.value)}
+                />
+              );
+            }}
           />
         </Group>
       ) : null}
       {secrets ? (
-        <Group title="CI secrets" count={hostSecrets(states).length} problem={problems.secrets}>
+        <Group title="CI secrets" count={countOf(secrets, hostSecrets(states))} problem={problems.secrets}>
           <p className={HINT}>
             Filled from a secret of the vault. The host never shows a value; whoever can change a workflow of this repo
             can read it there.
@@ -418,7 +429,7 @@ export function RulesetFields({
   );
   const ROW = 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2';
   return (
-    <Group title="Rulesets" count={sets.length} problem={problem}>
+    <Group title="Rulesets" count={countOf(state, sets)} problem={problem}>
       {state.state === 'unreadable' ? <p className={HINT}>The host does not show them now.</p> : null}
       {sets.length || imported.length ? (
         <ul className="flex min-w-0 flex-col gap-2" aria-label="Rulesets">

@@ -253,6 +253,19 @@ describe('CI settings and rulesets in a draft (VM-3198)', () => {
     for (const s of ['REGION', 'Will be removed', 'Remove TOKEN', 'Enforcement of main', 'Import JSON'])
       expect(form).toContain(s);
     expect(form).not.toContain('Allowed action names</label>');
+    expect(form).toMatch(/CI variables<span[^>]*> \d/);
+    // Entries the host does not show are not "0".
+    const hidden = renderInMode(
+      <SettingsForm
+        view={view({ settings: [none('variables', 'unreadable', 'needs an admin')] })}
+        draft={{}}
+        problems={{}}
+        projectId="P1"
+        onChange={() => undefined}
+      />,
+      'simple',
+    );
+    expect(hidden).toContain('CI variables</summary>');
     const list = renderInMode(
       <ChangeList
         intro="x"

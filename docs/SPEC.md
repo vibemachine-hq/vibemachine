@@ -9228,6 +9228,9 @@ like `notifications.*`: a controller that could re-point a role could route code
   is taken as it is, without what belongs to its source (id, dates, links). The list of rules is replaced; conditions,
   bypass list and rule parameters that are left out stay. Rulesets are not deleted here (`enforcement: disabled` switches
   one off), and the one named `VibeMachine protected branches` is written again by branch protection.
+  The dialog of the opened repo edits these too (VM-3198): an entry that was not touched is not sent, a secret is chosen
+  from the vault secrets open to the project, and rulesets are imported from a JSON file (one or a list) or switched on
+  and off; an entry the host refused stays in the form for another try.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).
