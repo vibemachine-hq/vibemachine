@@ -96,6 +96,16 @@ describe('markdown links (task VM-2680)', () => {
     expect(JSON.stringify(parseInline(src))).not.toContain('"link"');
   });
 
+  it('a file of the API opens in a new tab, it is no page of the app (VM-3119)', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <Markdown text="[diff](/api/v1/artifacts/1/content) [item](/inbox?item=1)" />
+      </MemoryRouter>,
+    );
+    expect(html).toMatch(/<a href="\/api\/v1\/artifacts\/1\/content" target="_blank"/);
+    expect(html).not.toMatch(/href="\/inbox\?item=1" target/);
+  });
+
   it('***x*** is bold and italic, without stray asterisks', () => {
     expect(parseInline('***bold italic*** x')).toEqual([
       { t: 'em', children: [{ t: 'strong', children: [text('bold italic')] }] },

@@ -447,7 +447,8 @@ function renderInline(nodes: MdInline[], keys = true): ReactNode[] {
       case 'del':
         return <del key={k}>{renderInline(n.children, keys)}</del>;
       case 'link':
-        if (isAppPath(n.href)) {
+        // A file of the API (a pipeline's diff, VM-3119) is no page of the app.
+        if (isAppPath(n.href) && !n.href.startsWith('/api/')) {
           return (
             <AppLink key={k} href={n.href}>
               {renderInline(n.children, false)}

@@ -60,6 +60,7 @@ describe('createBackup (task VM-6)', () => {
     put('transcripts/r1.jsonl.gz');
     put('registry/blobs/sha');
     put('mirror-cache/a.git/HEAD');
+    put('publish-cache/a.git/HEAD');
     put('nixpkgs/index.json');
     put('spool/1.json');
     put('master.lock');
@@ -84,7 +85,7 @@ describe('createBackup (task VM-6)', () => {
     expect(existsSync(join(path, 'node/accounts/acc1/.credentials.json'))).toBe(true);
     expect(existsSync(join(path, 'node/tools'))).toBe(false);
     expect(existsSync(join(path, 'node/workspaces'))).toBe(false);
-    for (const gone of ['registry', 'mirror-cache', 'nixpkgs', 'spool', 'master.lock', 'backups'])
+    for (const gone of ['registry', 'mirror-cache', 'publish-cache', 'nixpkgs', 'spool', 'master.lock', 'backups'])
       expect(existsSync(join(path, gone)), gone).toBe(false);
     expect(statSync(path).mode & 0o777).toBe(0o700);
     expect(statSync(join(path, 'vibemachine.db')).mode & 0o777).toBe(0o600);

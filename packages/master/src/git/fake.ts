@@ -597,6 +597,14 @@ export class FakeGitProvider implements GitProvider {
       .sort();
   }
 
+  /** Release addresses by `<repo>:<tag>`. */
+  readonly releases = new Map<string, string>();
+
+  async releaseUrl(repo: string, tag: string): Promise<string | null> {
+    this.guard(`releaseUrl:${repo}:${tag}`);
+    return this.releases.get(`${repo}:${tag}`) ?? null;
+  }
+
   async tagSha(repo: string, name: string): Promise<string | null> {
     this.guard(`tagSha:${repo}:${name}`);
     return this.tags.get(`${repo}:${name}`) ?? null;

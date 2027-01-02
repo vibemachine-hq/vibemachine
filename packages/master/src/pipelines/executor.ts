@@ -634,6 +634,7 @@ export class PipelineRunService {
     // A run held by one of its steps (VM-3119) has begun: it goes on at once, like one a restart interrupted.
     const held = run.started_at ? run.steps.find((s) => s.phase === 'main' && s.status === 'pending') : undefined;
     if (held) {
+      if (this.endIfClosed(run)) return this.runs.get(run.id);
       const step = this.definition(run.pipeline_id, run.pipeline_version).steps.find((s) => s.name === held.name);
       if (step) this.deps.targets[pipelineTargetKind(step.target)]?.approved?.(run.id, held.name);
     }

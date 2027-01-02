@@ -1364,6 +1364,15 @@ export class GitHubProvider implements GitProvider {
     return out.sort();
   }
 
+  /** The release of a tag (VM-3119). GitHub answers 404 for a draft too. */
+  async releaseUrl(name: string, tag: string): Promise<string | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<{ html_url?: string }>('GET', `${repo}/releases/tags/${encPath(tag)}`, {
+      allow: [404],
+    });
+    return r.status === 200 ? (r.body?.html_url ?? null) : null;
+  }
+
   /**
    * A tag (task VM-1359): a lightweight ref, or with `message` an annotated tag object first. An existing tag is never
    * moved; a ruleset that refuses the tag is an error with GitHub's message.

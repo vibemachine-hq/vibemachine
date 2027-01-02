@@ -41,7 +41,7 @@ import type {
 } from '../targets.js';
 import { fill } from './http.js';
 import type { NodeSettings, NodeTarget } from './node.js';
-import { addedPrivateAddresses } from './publish-scan.js';
+import { addedPrivateAddresses, addedSecrets } from './publish-scan.js';
 
 type PublishSettings = NonNullable<PipelineStep['target']['publish']>;
 
@@ -323,6 +323,9 @@ export class PublishTarget implements PipelineTargetRunner {
       return { exit_code: 0, output: `sha=${base}\nbranch=${branch}\nchanged=false\n`, end_run: why };
     }
     const text = this.message(ctx, t, tag);
+    if (!same && ctx.redact(text) !== text) {
+      return { exit_code: 1, error: 'the commit message holds a secret VibeMachine knows: nothing was published' };
+    }
     const commit = same ? base : await this.commit(cache, t.author, tree, base, text);
     await git('update-ref', ref, commit);
 
@@ -531,9 +534,11 @@ export class PublishTarget implements PipelineTargetRunner {
       commit,
     ]);
     const addresses = addedPrivateAddresses(diff, allow);
-    ctx.log(`${scanSummary(scan)}; ${addresses.length} private address(es)\n`);
+    const secrets = addedSecrets(diff, allow, (text) => ctx.redact(text));
+    ctx.log(`${scanSummary(scan)}; ${addresses.length} private address(es), ${secrets.length} known secret(s)\n`);
     const rows = [
       ...scan.findings.map((f) => `${findingLine(f)} [${anyCommit(f.fingerprint)}]`),
+      ...secrets.map((s) => `a secret VibeMachine knows in ${s.file} line ${s.line} [${s.fingerprint}]`),
       ...addresses.map((a) => `private address ${a.address} in ${a.file} line ${a.line} [${a.fingerprint}]`),
     ];
     if (!rows.length) return scanSummary(scan);
@@ -583,22 +588,18 @@ export class PublishTarget implements PipelineTargetRunner {
         // No force and no lease: the remote refuses the push when the branch moved on or the tag exists.
         this.exec([...args, '-C', cache, 'push', '--quiet', repo.remote, `${commit}:${ref}`], env),
       );
+    const at = tag ? await this.remoteRef(repo, cache, `refs/tags/${tag}`) : null;
+    if (at !== null && at !== commit) {
+      const where = head === commit ? `${short(commit)} is on ${branch}, but` : 'nothing was pushed:';
+      return { exit_code: 1, error: `${where} tag ${tag} was created meanwhile at ${short(at)}` };
+    }
     if (head !== commit) {
       ctx.log(`approved: pushing ${short(commit)} to ${repo.name} ${branch}\n`);
       await send(`refs/heads/${branch}`);
     }
-    if (tag) {
-      const at = await this.remoteRef(repo, cache, `refs/tags/${tag}`);
-      if (at !== null && at !== commit) {
-        return {
-          exit_code: 1,
-          error: `${short(commit)} is on ${branch}, but tag ${tag} was created meanwhile at ${short(at)}`,
-        };
-      }
-      if (at === null) {
-        ctx.log(`tag ${tag} at ${short(commit)}\n`);
-        await send(`refs/tags/${tag}`);
-      }
+    if (tag && at === null) {
+      ctx.log(`tag ${tag} at ${short(commit)}\n`);
+      await send(`refs/tags/${tag}`);
     }
     this.opts.repos.pipelineRuns.setPublishState(ctx.run.id, ctx.step.name, 'pushed');
     const ref = `refs/vibem-publish/${ctx.run.id.toLowerCase()}/${ctx.step.name}`;
@@ -633,12 +634,12 @@ export VIBEM_EXPORT_DIR
 unset VIBEM_PUBLISH_RUN VIBEM_PUBLISH_CHECK VIBEM_PUBLISH_BUNDLE VIBEM_PUBLISH_DIR
 if [ -n "$vibem_run" ]; then
   mkdir -p "$VIBEM_EXPORT_DIR"
-  sh -c "$vibem_run"
+  sh -e -c "$vibem_run"
 fi
 [ -d "$VIBEM_EXPORT_DIR" ] || { echo "vibem: there is no folder $VIBEM_EXPORT_DIR" >&2; exit 1; }
 cd "$VIBEM_EXPORT_DIR"
 if [ -n "$vibem_check" ]; then
-  sh -c "$vibem_check" || { echo "vibem: the check failed (exit code $?)" >&2; exit ${CHECK_FAILED}; }
+  sh -e -c "$vibem_check" || { echo "vibem: the check failed (exit code $?)" >&2; exit ${CHECK_FAILED}; }
 fi
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null

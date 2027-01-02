@@ -103,6 +103,8 @@ const CONFLICT_PATHS = 20;
 const EXPECT_SEARCH = 100;
 /** `wait_ci`: provider errors in a row before the step fails (a short outage does not end a 3-hour wait). */
 export const WAIT_ERRORS_MAX = 10;
+/** Tags at a commit whose release `wait_ci` looks for at most. */
+const RELEASE_TAGS = 5;
 const WAIT_POLL_MS = 30_000;
 const SHA = /^[0-9a-f]{7,64}$/;
 const RUN_ID = /^\d{1,20}$/;
@@ -557,10 +559,38 @@ export class GitTarget implements PipelineTargetRunner {
     if (target.git.tagsAt && run.sha) {
       ctx.log(tags.length ? `tags at ${short(run.sha)}: ${tags.join(' ')}\n` : `no tags at ${short(run.sha)}\n`);
     }
+    const release = await this.release(ctx, t, target, tags);
     return {
       exit_code: 0,
-      output: `run_id=${run.id}\nconclusion=${conclusion}\nurl=${run.url}\nsha=${run.sha}\ntags=${tags.join(' ')}\n`,
+      output:
+        `run_id=${run.id}\nconclusion=${conclusion}\nurl=${run.url}\nsha=${run.sha}\ntags=${tags.join(' ')}\n` +
+        `release=${release}\n`,
     };
+  }
+
+  /** The address of the release of `ref` (when that is a tag) or of a tag at the run's commit; `''` without one. */
+  private async release(
+    ctx: PipelineStepContext,
+    t: GitSettings,
+    target: GitStepTarget,
+    tags: readonly string[],
+  ): Promise<string> {
+    if (!target.git.releaseUrl) return '';
+    const names = t.ref && tags.includes(t.ref) ? [t.ref] : tags.slice(-RELEASE_TAGS).reverse();
+    for (const tag of names) {
+      try {
+        const url = await target.git.releaseUrl(target.repo, tag);
+        if (!url) continue;
+        ctx.log(`release ${tag}: ${url}\n`);
+        return url;
+      } catch (err) {
+        // The CI result stands without it.
+        ctx.log(`the release of ${tag} could not be read: ${target.scrub(message(err))}\n`);
+        return '';
+      }
+    }
+    if (names.length) ctx.log(`no release of ${names.join(', ')}\n`);
+    return '';
   }
 
   private written(projectId: string, target: GitStepTarget, ref: { branch: string } | { tag: string }): void {

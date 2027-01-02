@@ -42,6 +42,7 @@ import {
   COMMAND_KINDS,
   GIT_ACTION_FIELDS,
   GIT_ACTION_LABELS,
+  PROJECT_KINDS,
   TARGET_KINDS,
   TARGET_LABELS,
   TRIGGER_LABELS,
@@ -1398,8 +1399,7 @@ function StepForm({
   const bad = useInvalid();
   const cost = agentCostText(step, typical);
   // Script steps first (VM-1192): the agent check is the exception, listed apart.
-  // `git` (VM-1359) acts on the project's repos: project pipelines only.
-  const kinds = TARGET_KINDS.filter((k) => k !== 'agent' && !(global && (k === 'node' || k === 'git')));
+  const kinds = TARGET_KINDS.filter((k) => k !== 'agent' && !(global && PROJECT_KINDS.includes(k)));
   return (
     <div className="flex min-w-0 flex-col gap-3 border-t border-bd px-3 py-3 max-md:px-2">
       <Row label="Name">
@@ -1441,7 +1441,14 @@ function StepForm({
       ) : null}
       <TargetFields kind={kind} t={t} setT={setT} pickers={pickers} listId={listId} inputChoices={inputChoices} />
       {COMMAND_KINDS.includes(kind) ? (
-        <Row label="Command" help="Run with sh -c. Values arrive as environment variables ($APP_URL), never pasted in.">
+        <Row
+          label="Command"
+          help={
+            kind === 'publish'
+              ? 'Writes the export into $VIBEM_EXPORT_DIR and stops at the first command that fails. Empty = the folder above is published as it is.'
+              : 'Run with sh -c. Values arrive as environment variables ($APP_URL), never pasted in.'
+          }
+        >
           <textarea
             aria-label="Command"
             aria-invalid={bad(`${at}.run`)}
@@ -1449,7 +1456,7 @@ function StepForm({
             spellCheck={false}
             onChange={(e) => onChange({ ...step, run: e.target.value })}
             rows={Math.max(3, (step.run ?? '').split('\n').length)}
-            placeholder="scripts/deploy.sh"
+            placeholder={kind === 'publish' ? 'scripts/export.sh "$VIBEM_EXPORT_DIR"' : 'scripts/deploy.sh'}
             className={`${MONO_AREA} ${BAD}`}
           />
         </Row>
@@ -1555,8 +1562,13 @@ function TargetFields({
   // The node or integration the target names, as a link to its page (VM-2162).
   const named = targetEntity({ [kind]: t } as PipelineTarget, pickers.nodes, pickers.integrations);
   const open = named?.exists ? <OpenEntity e={named} /> : null;
-  const text = (key: string, label: string, placeholder = '', opts: { list?: string; after?: ReactNode } = {}) => (
-    <Row label={label}>
+  const text = (
+    key: string,
+    label: string,
+    placeholder = '',
+    opts: { list?: string; after?: ReactNode; help?: string } = {},
+  ) => (
+    <Row label={label} help={opts.help}>
       <input
         aria-label={label}
         aria-invalid={bad(`${at}.target.${kind}.${key}`)}
@@ -1570,6 +1582,34 @@ function TargetFields({
     </Row>
   );
   const secret = (key: string, label: string) => text(key, label, 'vault secret', { list: listId });
+  const nodePick = () => (
+    <Row label="Node" help={unreadHelp('the nodes', pickers.reads.nodes)}>
+      <select
+        aria-label="Node"
+        value={String(t.node ?? '')}
+        onChange={(e) => setT({ node: e.target.value })}
+        className={SELECT}
+      >
+        <option value="">Any ready node</option>
+        {pickers.nodes.map((n) => (
+          <option key={n.id} value={n.name}>
+            {n.name} ({n.status})
+          </option>
+        ))}
+      </select>
+      {open}
+    </Row>
+  );
+  const reposList = () => (
+    <Row label="Repos" help="Checked out fresh at the trigger's commits; empty = all of the project's.">
+      <ListInput
+        label="Repos"
+        value={t.repos as string[] | undefined}
+        onChange={(v) => setT({ repos: v })}
+        placeholder="web, api"
+      />
+    </Row>
+  );
   const integrationPick = (provider: string) => {
     const list = pickers.integrations.filter((i) => i.provider === provider);
     return (
@@ -1612,30 +1652,8 @@ function TargetFields({
       ];
       return (
         <>
-          <Row label="Node" help={unreadHelp('the nodes', pickers.reads.nodes)}>
-            <select
-              aria-label="Node"
-              value={String(t.node ?? '')}
-              onChange={(e) => setT({ node: e.target.value })}
-              className={SELECT}
-            >
-              <option value="">Any ready node</option>
-              {pickers.nodes.map((n) => (
-                <option key={n.id} value={n.name}>
-                  {n.name} ({n.status})
-                </option>
-              ))}
-            </select>
-            {open}
-          </Row>
-          <Row label="Repos" help="Checked out fresh at the trigger's commits; empty = all of the project's.">
-            <ListInput
-              label="Repos"
-              value={t.repos as string[] | undefined}
-              onChange={(v) => setT({ repos: v })}
-              placeholder="web, api"
-            />
-          </Row>
+          {nodePick()}
+          {reposList()}
           <Row label="Docker target" help="A deploy target the owner declared on the node; empty = no Docker access.">
             <select
               aria-label="Docker target"
@@ -1839,6 +1857,84 @@ function TargetFields({
               )}
             </Fragment>
           ))}
+        </>
+      );
+    }
+    case 'publish': {
+      const author = (t.author ?? {}) as Record<string, string>;
+      return (
+        <>
+          <p className="rounded-md bg-s3 px-3 py-2 text-[12px] text-tx2" role="note">
+            The export becomes one commit on top of the destination&apos;s branch. It is scanned first, and nothing is
+            pushed before you approve the diff in the inbox.
+          </p>
+          {text('to', 'Destination', 'public-site', { help: 'A repo of this project, on any git host.' })}
+          {text('branch', 'Branch', "the destination's merge branch")}
+          <Row label="Author" help="The only author of the publish commits.">
+            <div className="grid min-w-0 grid-cols-2 gap-2 max-md:grid-cols-1">
+              {(['name', 'email'] as const).map((k) => (
+                <input
+                  key={k}
+                  aria-label={`Author ${k}`}
+                  aria-invalid={bad(`${at}.target.publish.author.${k}`)}
+                  value={author[k] ?? ''}
+                  placeholder={k === 'name' ? 'Release Bot' : 'release@example.com'}
+                  onChange={(e) => setT({ author: { ...author, [k]: e.target.value } })}
+                  className={`${INPUT} ${BAD} font-mono`}
+                />
+              ))}
+            </div>
+          </Row>
+          {text('dir', 'Folder', 'a fresh folder the command fills', {
+            help: 'The folder of the checkout that is published, such as dist or docs.',
+          })}
+          <Row label="Check" help="Run in the exported folder; if it fails, nothing is published.">
+            <textarea
+              aria-label="Check"
+              aria-invalid={bad(`${at}.target.publish.check`)}
+              value={String(t.check ?? '')}
+              spellCheck={false}
+              onChange={(e) => setT({ check: e.target.value })}
+              rows={Math.max(2, String(t.check ?? '').split('\n').length)}
+              placeholder="test -f LICENSE"
+              className={`${MONO_AREA} ${BAD}`}
+            />
+          </Row>
+          <Row label="Commit message">
+            <textarea
+              aria-label="Commit message"
+              aria-invalid={bad(`${at}.target.publish.message`)}
+              value={String(t.message ?? '')}
+              onChange={(e) => setT({ message: e.target.value })}
+              rows={Math.max(2, String(t.message ?? '').split('\n').length)}
+              placeholder="Publish <tag or date>"
+              className={`${AREA} ${BAD}`}
+            />
+          </Row>
+          {text('tag', 'Tag', 'none, v1.2.0 or {{trigger.ref}}', { help: 'A new tag on the publish commit.' })}
+          <Row label="Largest file">
+            <span className="flex items-center gap-1.5 text-[12px] text-tx3">
+              <NumberInput
+                label="Largest file MB"
+                value={t.max_file_mb as number | undefined}
+                onChange={(v) => setT({ max_file_mb: v })}
+                placeholder="10"
+              />
+              MB
+            </span>
+          </Row>
+          <Row label="Allowed findings" help="One per line: a fingerprint from the step's log, or a private address.">
+            <textarea
+              aria-label="Allowed findings"
+              value={((t.allow as string[] | undefined) ?? []).join('\n')}
+              spellCheck={false}
+              onChange={(e) => setT({ allow: e.target.value.split('\n') })}
+              rows={2}
+              className={MONO_AREA}
+            />
+          </Row>
+          {nodePick()}
+          {reposList()}
         </>
       );
     }

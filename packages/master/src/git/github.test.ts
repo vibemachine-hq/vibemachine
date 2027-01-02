@@ -1425,6 +1425,16 @@ describe('GitHubProvider (VM-16)', () => {
       });
     });
 
+    it('releaseUrl: the address of the release of a tag, null without one (VM-3119)', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/releases/tags/v1.0.0': () => [200, { html_url: 'https://github.com/octo/app/releases/1' }],
+        'GET /repos/octo/app/releases/tags/v2': () => [404, { message: 'Not Found' }],
+      });
+      expect(await provider(s.fetchFn).releaseUrl('app', 'v1.0.0')).toBe('https://github.com/octo/app/releases/1');
+      expect(await provider(s.fetchFn).releaseUrl('app', 'v2')).toBeNull();
+    });
+
     it('tagsAt: lightweight tags at the commit and annotated ones dereferenced, sorted (VM-1846)', async () => {
       const s = scripted({
         ...me,

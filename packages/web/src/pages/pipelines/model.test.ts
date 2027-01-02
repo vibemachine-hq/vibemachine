@@ -469,6 +469,29 @@ describe('git steps (VM-1359)', () => {
     } as unknown as PipelineStep;
     expect(cleanStep(edited)).toEqual({ name: 'tag', target: { git: { action: 'tag', name: 'v1', ref: 'main' } } });
   });
+
+  it('a publish step (VM-3119): its kind, one line, and what is sent', () => {
+    const author = { name: 'Bot', email: 'bot@example.com' };
+    const s = {
+      name: 'out',
+      target: { publish: { to: 'public', author, tag: 'v1' } },
+      run: './export.sh',
+    } as PipelineStep;
+    expect(targetKind(s.target)).toBe('publish');
+    expect(stepSummary(s)).toBe('./export.sh → public as v1');
+    expect(
+      stepSummary({ name: 'out', target: { publish: { to: 'public', branch: 'main', author, dir: 'docs' } } }),
+    ).toBe('docs → public main');
+    const edited = {
+      name: 'out',
+      target: { publish: { to: 'public', author, dir: 'docs', allow: ['', 'x'] } },
+      run: '',
+    };
+    expect(cleanStep(edited as PipelineStep)).toEqual({
+      name: 'out',
+      target: { publish: { to: 'public', author, dir: 'docs', allow: ['x'] } },
+    });
+  });
 });
 
 describe('YAML errors in parts (VM-1252)', () => {

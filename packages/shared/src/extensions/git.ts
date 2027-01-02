@@ -803,6 +803,8 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * Images run wrote), sorted by name; annotated tags dereferenced. Empty when there are none.
    */
   tagsAt?(repo: string, sha: string): Promise<string[]>;
+  /** The address of the published release of a tag (VM-3119: what `wait_ci` reports); null without one. */
+  releaseUrl?(repo: string, tag: string): Promise<string | null>;
   /**
    * The repository rulesets (VM-1769; GitHub rulesets, the organisation's that apply included), with their rules; only
    * those that apply to `branch` when given. Needs read access to the repo's administration settings where the host

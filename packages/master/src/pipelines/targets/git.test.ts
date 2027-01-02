@@ -627,7 +627,7 @@ describe('GitTarget', () => {
       const res = await waiting().run(ctx);
       expect(res).toEqual({
         exit_code: 0,
-        output: `run_id=1000\nconclusion=success\nurl=https://forge.example.com/acme/app/actions/runs/77\nsha=${MAIN}\ntags=0.5.1-nightly.20261213\n`,
+        output: `run_id=1000\nconclusion=success\nurl=https://forge.example.com/acme/app/actions/runs/77\nsha=${MAIN}\ntags=0.5.1-nightly.20261213\nrelease=\n`,
       });
       expect(sleeps).toBe(2);
       // Each state is logged once.
@@ -635,7 +635,8 @@ describe('GitTarget', () => {
         'waiting for run 1000 of nightly.yml in workspace on github-hq\n' +
           `nightly.yml run 1000 (${MAIN.slice(0, 12)}): in_progress https://forge.example.com/acme/app/actions/runs/77\n` +
           `nightly.yml run 1000 (${MAIN.slice(0, 12)}): completed https://forge.example.com/acme/app/actions/runs/77\n` +
-          `tags at ${MAIN.slice(0, 12)}: 0.5.1-nightly.20261213\n`,
+          `tags at ${MAIN.slice(0, 12)}: 0.5.1-nightly.20261213\n` +
+          'no release of 0.5.1-nightly.20261213\n',
       );
       expect((await target.dryRun(st, pipeline))[0]).toEqual({
         check: 'git',
@@ -681,6 +682,27 @@ describe('GitTarget', () => {
       );
       expect(ctx.logged()).toContain('no run listed yet\n');
       expect(sleeps).toBe(3);
+    });
+
+    it('a tag run (VM-3119): outputs the address of its release; one that cannot be read fails nothing', async () => {
+      git.ciRunList.set('app', [ciRun({ branch: 'v1.0.0', status: 'completed', conclusion: 'success' })]);
+      git.tags.set('app:v1.0.0', MAIN);
+      git.tags.set('app:v1', MAIN);
+      git.releases.set('app:v1.0.0', 'https://forge.example.com/acme/app/releases/v1.0.0');
+      const st = step({ action: 'wait_ci', workflow: 'images.yml', ref: 'v1.0.0', sha: MAIN });
+      const ctx = stepContext(st);
+      const res = await waiting().run(ctx);
+      expect(res.output).toContain('release=https://forge.example.com/acme/app/releases/v1.0.0\n');
+      expect(ctx.logged()).toContain('release v1.0.0: https://forge.example.com/acme/app/releases/v1.0.0');
+      git.releaseUrl = async () => {
+        throw new GitProviderError('unauthorized', 'no access with s3cret');
+      };
+      const refused = stepContext(st);
+      expect(await waiting().run(refused)).toMatchObject({
+        exit_code: 0,
+        output: expect.stringMatching(/release=\n$/),
+      });
+      expect(refused.logged()).toContain('the release of v1.0.0 could not be read: no access with ***');
     });
 
     it('a host outage is asked again; other errors and a host without CI runs fail; an abort stops the wait', async () => {

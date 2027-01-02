@@ -396,7 +396,9 @@ export class ProjectTrash {
     for (const run of runs) this.opts.transcripts?.remove(run.id);
     if (this.opts.dataDir) {
       for (const r of this.repos.repos.list(project.id)) {
-        rmSync(join(this.opts.dataDir, 'mirror-cache', `${r.id}.git`), { recursive: true, force: true });
+        for (const cache of ['mirror-cache', 'publish-cache']) {
+          rmSync(join(this.opts.dataDir, cache, `${r.id}.git`), { recursive: true, force: true });
+        }
       }
     }
     log(`artifacts removed: ${artifacts}; transcripts removed: ${runs.length}`);

@@ -17,10 +17,22 @@ import { conditionValuesText, parseConditionValues } from '../../ui/conditionVal
 import { INTEGRATION_TABS } from '../integrations/model.js';
 import { describeCron } from '../../ui/cronText.js';
 
-export const TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'git', 'agent'] as const;
+export const TARGET_KINDS = [
+  'node',
+  'ssh',
+  'docker',
+  'portainer',
+  'kubernetes',
+  'http',
+  'git',
+  'publish',
+  'agent',
+] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
 /** Targets whose steps take a shell command (`run`). */
-export const COMMAND_KINDS: readonly TargetKind[] = ['node', 'ssh', 'docker'];
+export const COMMAND_KINDS: readonly TargetKind[] = ['node', 'ssh', 'docker', 'publish'];
+/** Targets on the project's own repos: none in a global pipeline. */
+export const PROJECT_KINDS: readonly TargetKind[] = ['node', 'git', 'publish', 'agent'];
 
 export const TARGET_LABELS: Record<TargetKind, string> = {
   node: 'Node container',
@@ -30,6 +42,7 @@ export const TARGET_LABELS: Record<TargetKind, string> = {
   kubernetes: 'Kubernetes',
   http: 'HTTP request',
   git: 'Git (merge, tag, CI)',
+  publish: 'Publish to another repo',
   agent: 'Agent check',
 };
 
@@ -104,6 +117,8 @@ export function defaultTarget(kind: TargetKind): PipelineTarget {
       return { agent: { mode: 'test', instruction: '', token_cap: DEFAULT_AGENT_TOKEN_CAP } };
     case 'git':
       return { git: { action: 'merge' } } as PipelineTarget;
+    case 'publish':
+      return { publish: { to: '', author: { name: '', email: '' } } };
   }
 }
 
@@ -683,6 +698,10 @@ export function stepSummary(s: PipelineStep): string {
       return `${str('integration') || '?'} · ${str('namespace') || '?'}`;
     case 'http':
       return `${str('method') || 'GET'} ${str('url') || '?'}`;
+    case 'publish': {
+      const where = `${str('to') || '?'}${str('branch') ? ` ${str('branch')}` : ''}${str('tag') ? ` as ${str('tag')}` : ''}`;
+      return `${cmd || str('dir') || '?'} → ${where}`;
+    }
     case 'agent':
       return `${str('mode')} run${t.token_cap ? ` · ≤ ${Number(t.token_cap).toLocaleString('en-US')} tokens` : ''}`;
     case 'git':
