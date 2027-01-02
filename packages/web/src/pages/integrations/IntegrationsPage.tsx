@@ -73,7 +73,6 @@ import {
   lackingReasons,
   managedElsewhere,
   nameProblem,
-  needsIntegrationCard,
   notUsed,
   PANEL_TABS,
   projectRolesKey,
