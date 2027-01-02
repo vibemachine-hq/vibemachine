@@ -8,6 +8,7 @@ import type {
   TestDeviceConnectionType,
   TestDeviceFacts,
 } from './schemas/test-device.js';
+import { TestDeviceRequirement } from './schemas/test-device.js';
 
 export interface ConnectionInfo {
   title: string;
@@ -123,3 +124,108 @@ export function factsText(f: TestDeviceFacts | null): string {
 
 /** Where a run's session keeps the credentials of the devices it took: `vibem test-device take` writes them there. */
 export const testDeviceDir = (runId: string): string => `/tmp/vibem-devices-${runId}`;
+
+/** `aarch64` → `arm64`: as Docker and nodes name it. */
+const archName = (a: string): string => ARCH[a.trim().toLowerCase()] ?? a.trim().toLowerCase();
+
+/** `os=android, arch=arm64, version>=14, api>=30, label=tv`: a requirement as people write and read it (VM-3129). */
+export function formatDeviceRequirement(r: TestDeviceRequirement): string {
+  return [
+    r.os && `os=${r.os}`,
+    r.arch && `arch=${archName(r.arch)}`,
+    r.min_os_version && `version>=${r.min_os_version}`,
+    r.min_api_level && `api>=${r.min_api_level}`,
+    ...(r.labels ?? []).map((l) => `label=${l}`),
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** Whether a text asks for a device by its properties: the name of a test device never holds `=`. */
+export const isDeviceRequirement = (text: string): boolean => text.includes('=');
+
+/** Reads {@link formatDeviceRequirement}'s text; an `Error` says in words what is wrong. */
+export function parseDeviceRequirement(text: string): TestDeviceRequirement {
+  const r: { -readonly [K in keyof TestDeviceRequirement]: TestDeviceRequirement[K] } = {};
+  const once = (key: keyof TestDeviceRequirement, word: string) => {
+    if (r[key] !== undefined) throw new Error(`"${word}" is given twice`);
+  };
+  for (const part of text.split(',').map((p) => p.trim())) {
+    if (!part) continue;
+    const m = /^([a-z]+)\s*(>=|=)\s*(.+)$/i.exec(part);
+    const word = m ? `${m[1]!.toLowerCase()}${m[2]}` : '';
+    const value = m?.[3]!.trim() ?? '';
+    if (word === 'os=') {
+      once('os', 'os');
+      r.os = value;
+    } else if (word === 'arch=') {
+      once('arch', 'arch');
+      r.arch = archName(value);
+    } else if (word === 'version>=') {
+      once('min_os_version', 'version');
+      r.min_os_version = value;
+    } else if (word === 'api>=') {
+      once('min_api_level', 'api');
+      if (!/^\d+$/.test(value)) throw new Error(`"${part}": the API level is a whole number`);
+      r.min_api_level = Number(value);
+    } else if (word === 'label=') {
+      r.labels = [...(r.labels ?? []), value];
+    } else {
+      throw new Error(`"${part}": use os=, arch=, version>=, api>= or label=`);
+    }
+  }
+  const res = TestDeviceRequirement.safeParse(r);
+  if (!res.success) {
+    const issue = res.error.issues[0]!;
+    const at = issue.path[0];
+    throw new Error(`${at ? `${String(at).replace(/^min_/, '').replaceAll('_', ' ')}: ` : ''}${issue.message}`);
+  }
+  return res.data;
+}
+
+/** Several requirements separated by `;`. */
+export const parseDeviceRequirements = (text: string): TestDeviceRequirement[] =>
+  text
+    .split(';')
+    .filter((t) => t.trim())
+    .map(parseDeviceRequirement);
+
+/** The numbers of the first version in a text (`Debian GNU/Linux 13` → `[13]`); null when it has none. */
+const versionOf = (text: string): number[] | null => /\d+(?:\.\d+)*/.exec(text)?.[0].split('.').map(Number) ?? null;
+
+function olderThan(have: number[], want: number[]): boolean {
+  for (let i = 0; i < want.length; i++) {
+    const d = (have[i] ?? 0) - want[i]!;
+    if (d !== 0) return d < 0;
+  }
+  return false;
+}
+
+/**
+ * Why a device is not what a requirement asks for, null when it is. What is not known about it never counts as
+ * fitting: its facts are read when a run first takes it or the owner pairs it.
+ */
+export function deviceMisfit(d: Pick<TestDevice, 'facts' | 'labels'>, r: TestDeviceRequirement): string | null {
+  const f = d.facts;
+  const has = new Set(d.labels.map((l) => l.trim().toLowerCase()));
+  const missing = (r.labels ?? []).find((l) => !has.has(l.trim().toLowerCase()));
+  if (missing !== undefined) return `no label ${missing}`;
+  if (r.os) {
+    if (!f?.os) return 'its OS is not known yet';
+    if (f.os.toLowerCase() !== r.os.toLowerCase()) return `its OS is ${f.os}`;
+  }
+  if (r.arch) {
+    if (!f?.arch) return 'its architecture is not known yet';
+    if (archName(f.arch) !== archName(r.arch)) return `its architecture is ${f.arch}`;
+  }
+  if (r.min_api_level) {
+    if (!f?.api_level) return f?.os && f.os !== 'android' ? 'it has no Android API' : 'its API level is not known yet';
+    if (f.api_level < r.min_api_level) return `API ${f.api_level} is below ${r.min_api_level}`;
+  }
+  if (r.min_os_version) {
+    const have = f?.os_version ? versionOf(f.os_version) : null;
+    if (!have) return 'its OS version is not known yet';
+    if (olderThan(have, versionOf(r.min_os_version)!)) return `version ${have.join('.')} is below ${r.min_os_version}`;
+  }
+  return null;
+}

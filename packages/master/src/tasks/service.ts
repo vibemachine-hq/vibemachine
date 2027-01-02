@@ -12,6 +12,7 @@ import {
   type Footprint,
   type CrossProjectRequest,
   type CrossProjectRequestResult,
+  type Device,
   type GpuRequest,
   type InboxItem,
   type JsonObject,
@@ -74,7 +75,15 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { OPEN_TASK_STATUSES } from '../db/repositories/tasks.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { checkRunProfile, strictPinMet } from './run-profile.js';
-import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nodes/devices.js';
+import {
+  describeWants,
+  deviceWants,
+  gpuRequestCovers,
+  pickDevices,
+  pickGpus,
+  wantsDevices,
+  type DeviceWants,
+} from '../nodes/devices.js';
 import { drainingProject, pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { kindOfType, projectConfigOf, runKind, sideRoutes, sideRulesOf, type SideRoute } from '../runs/side-modes.js';
@@ -575,17 +584,19 @@ export class TaskService {
     return this.select(projectId, 'test', { count: true }).count ?? 0;
   }
 
-  /** Whether a ready node has every device of `labels` usable and free for the project's runs (VM-2). */
-  private devicesAvailable(projectId: string, labels: readonly string[]): boolean {
+  /** Whether a ready node has every wanted device usable and free for the project's runs (VM-2). */
+  private devicesAvailable(projectId: string, wants: DeviceWants): boolean {
     const { devices, nodes } = this.repos;
-    const { short, picked, rest } = this.testDevices(projectId, labels);
-    if (short) return false;
-    if (!rest.length && picked.every((d) => attachedDevice(d) === null)) return true;
+    // Devices on the network alone need no certain node.
+    const net = this.testDevices(projectId, wants, []);
+    if (!net.short && !net.rest.length && net.picked.every((d) => attachedDevice(d) === null)) return true;
     if (!devices || !nodes) return false;
     return nodes.list().some((n) => {
       if (n.status !== 'ready') return false;
       const own = devices.list(n.id);
+      const { short, picked, rest } = this.testDevices(projectId, wants, own);
       return (
+        !short &&
         !attachedElsewhere(picked, own) &&
         'picked' in pickDevices(own, rest, projectId, null, (id) => this.runActive(id))
       );
@@ -597,10 +608,13 @@ export class TaskService {
     return !!run && (ACTIVE_RUN as readonly string[]).includes(run.status);
   }
 
-  /** The test devices among `labels` (VM-3120), and why the first of them is not to be had now. */
-  private testDevices(projectId: string, labels: readonly string[]) {
+  /** The wanted test devices (VM-3120), on a node with `nodeDevices`, and why the first is not to be had now. */
+  private testDevices(projectId: string, { labels, match }: DeviceWants, nodeDevices?: readonly Device[]) {
     const all = this.repos.testDevices?.list() ?? [];
-    return pickTestDevices(all, labels, projectId, null, (id) => this.runActive(id), this.now());
+    return pickTestDevices(all, labels, projectId, null, (id) => this.runActive(id), this.now(), {
+      match,
+      ...(nodeDevices ? { nodeDevices } : {}),
+    });
   }
 
   /** Whether a ready node has the GPUs of `req` usable and free for the project's runs (task VM-435). */
@@ -663,8 +677,8 @@ export class TaskService {
     // passes them into its container), so a run never picks one up later; anyone else (mode choice, the scheduler, the
     // owner's `vibem next`) sees one only while a ready node can give it every device it requires.
     const devicesReady = (t: Task) => {
-      const labels = requiredDevices(t);
-      return labels.length === 0 || (!context.runId && this.devicesAvailable(t.project_id, labels));
+      const wants = deviceWants(t);
+      return !wantsDevices(wants) || (!context.runId && this.devicesAvailable(t.project_id, wants));
     };
     // GPU tasks (VM-435) likewise: a run has only the GPUs it was started with (`run.resources.gpu`), so it takes a
     // GPU task only when those cover the task's request; anyone else sees one only while a ready node can give it.
@@ -829,7 +843,7 @@ export class TaskService {
       !designReview?.has(t.id) &&
       depsDone(t) &&
       this.openSubtasks(t).length === 0 &&
-      (!context.hardware || requiredDevices(t).length > 0 || !!t.requirements?.gpu) &&
+      (!context.hardware || wantsDevices(deviceWants(t)) || !!t.requirements?.gpu) &&
       devicesReady(t) &&
       gpusReady(t) &&
       placeable(t, context) &&
@@ -873,9 +887,10 @@ export class TaskService {
         return `${t.key} has open subtasks ${subs.map((c) => `${c.key} (${c.status}${outside(c)})`).join(', ')}`;
       }
       if (!devicesReady(t)) {
-        const { short } = this.testDevices(t.project_id, requiredDevices(t));
+        const wants = deviceWants(t);
+        const { short } = this.testDevices(t.project_id, wants);
         if (short) return `${t.key} waits for device ${short.label}: ${short.why}`;
-        return `${t.key} needs devices ${requiredDevices(t).join(', ')} (none free on a ready node)`;
+        return `${t.key} needs devices ${describeWants(wants)} (none free on a ready node)`;
       }
       if (!gpusReady(t)) return `${t.key} needs GPUs no ready node can give now`;
       if (!placeable(t, context)) return `${t.key}: no node meets its requirements`;

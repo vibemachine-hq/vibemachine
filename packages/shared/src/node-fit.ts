@@ -4,8 +4,8 @@
  */
 import type { TaskRequirements } from './schemas/task.js';
 import type { Device, GpuRequest } from './schemas/device.js';
-import type { TestDevice } from './schemas/test-device.js';
-import { attachedDevice } from './test-devices.js';
+import type { TestDevice, TestDeviceRequirement } from './schemas/test-device.js';
+import { attachedDevice, deviceMisfit, formatDeviceRequirement } from './test-devices.js';
 import type { Node } from './schemas/node.js';
 import { isTestNode } from './schemas/test-machines.js';
 
@@ -94,11 +94,126 @@ export function ownerUses(d: Pick<TestDevice, 'owner_use'>, now: number): boolea
   return !!d.owner_use && (d.owner_use.until === null || Date.parse(d.owner_use.until) > now);
 }
 
+/** Why a run cannot have a test device it may use now, null when it can. A run keeps what it holds. */
+function testDeviceBusy(
+  d: TestDevice,
+  runId: string | null,
+  runActive: (runId: string) => boolean,
+  now: number,
+): { why: string; run_id?: string } | null {
+  if (runId !== null && d.lock_run_id === runId) return null;
+  if (d.lock_run_id && runActive(d.lock_run_id)) {
+    return { why: `it is in use by run ${d.lock_run_id}`, run_id: d.lock_run_id };
+  }
+  if (ownerUses(d, now)) {
+    return { why: `the owner is using it${d.owner_use!.until ? ` until ${d.owner_use!.until}` : ''}` };
+  }
+  if (d.online) return null;
+  return {
+    why: d.online === null ? 'it was not reached yet' : `it is offline (last seen ${d.last_seen_at ?? 'never'})`,
+  };
+}
+
+const mayUse = (d: Pick<TestDevice, 'all_projects' | 'allowed_projects'>, projectId: string) =>
+  d.all_projects || d.allowed_projects.includes(projectId);
+
+/**
+ * One device for each requirement, or the index of the first requirement left without one (bipartite matching with
+ * augmenting paths): a requirement that several devices fit never takes the only one another needs. Earlier devices
+ * are preferred.
+ */
+function assign<T extends TestDevice>(
+  devices: readonly T[],
+  match: readonly TestDeviceRequirement[],
+): { given: T[] } | { failed: number } {
+  const owner = new Map<T, number>();
+  const place = (r: number, seen: Set<T>): boolean => {
+    for (const d of devices) {
+      if (seen.has(d) || deviceMisfit(d, match[r]!) !== null) continue;
+      seen.add(d);
+      const other = owner.get(d);
+      if (other !== undefined && !place(other, seen)) continue;
+      owner.set(d, r);
+      return true;
+    }
+    return false;
+  };
+  for (let r = 0; r < match.length; r++) if (!place(r, new Set())) return { failed: r };
+  const given: T[] = [];
+  for (const [d, r] of owner) given[r] = d;
+  return { given };
+}
+
+/** How many devices a reason names before it only counts them. */
+const REASON_DEVICES = 5;
+
+/** What a task asks for by properties (VM-3129), and the node it is for. */
+export interface TestDeviceMatch {
+  match?: readonly TestDeviceRequirement[];
+  /** The devices of the node the run is for: an attached test device counts only there. Absent = any node. */
+  nodeDevices?: readonly Pick<Device, 'id'>[];
+  /** The run keeps what it took for its requirements, also when the facts read since say otherwise. */
+  keepHeld?: boolean;
+}
+
+/** The devices for a run's requirements among those it did not name; the reason names only devices it may use. */
+function matchTestDevices<T extends TestDevice>(
+  devices: readonly T[],
+  projectId: string,
+  runId: string | null,
+  runActive: (runId: string) => boolean,
+  now: number,
+  { match = [], nodeDevices, keepHeld }: TestDeviceMatch,
+): { given: T[] } | { short: DeviceShortage } {
+  const held = runId === null ? [] : devices.filter((d) => d.lock_run_id === runId);
+  const kept = assign(held, match);
+  if ('given' in kept) return kept;
+  if (keepHeld && held.length >= match.length) return { given: held.slice(0, match.length) };
+
+  const allowed = devices.filter((d) => held.includes(d) || mayUse(d, projectId));
+  const busy = (d: T): { why: string; run_id?: string } | null => {
+    const state = testDeviceBusy(d, runId, runActive, now);
+    if (state || held.includes(d)) return state;
+    return nodeDevices && attachedElsewhere([d], nodeDevices) ? { why: 'it is attached to another node' } : null;
+  };
+  const rank = (d: T) => (held.includes(d) ? 0 : attachedDevice(d) === null ? 1 : 2);
+  const free = allowed
+    .filter((d) => busy(d) === null)
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  const res = assign(free, match);
+  if ('given' in res) return res;
+
+  const want = match[res.failed]!;
+  const fits = allowed.filter((d) => deviceMisfit(d, want) === null).map((d) => ({ d, state: busy(d) }));
+  const reasons = [
+    ...fits.map(({ d, state }) => `${d.name}: ${state?.why ?? 'another requirement of the task needs it'}`),
+    ...allowed.flatMap((d) => {
+      const why = deviceMisfit(d, want);
+      return why === null ? [] : [`${d.name}: ${why}`];
+    }),
+  ];
+  const more = reasons.length - REASON_DEVICES;
+  const why = reasons.length
+    ? `no free device fits (${reasons.slice(0, REASON_DEVICES).join('; ')}${more > 0 ? `; and ${more} more` : ''})`
+    : 'this project may use no other test device';
+  const run_id = fits.find((f) => f.state?.run_id)?.state?.run_id;
+  return {
+    short: {
+      label: formatDeviceRequirement(want),
+      reason: run_id ? 'device_locked' : 'device_unavailable',
+      why,
+      ...(run_id ? { run_id } : {}),
+    },
+  };
+}
+
 /**
  * The test devices among a run's required labels (task VM-3120) and the labels left for the node's devices.
  * Names of test devices and labels of node devices never overlap (the master refuses it), so a label is one or the
  * other. `short` = the first device the run cannot have now and why; the rules are those of {@link pickDevices}, except
  * that a test device is always exclusive. A run keeps what it holds, also when the owner takes the device next.
+ *
+ * `more.match` asks for further devices by their properties (VM-3129): each entry gets one of the devices not named.
  */
 export function pickTestDevices<T extends TestDevice>(
   all: readonly T[],
@@ -107,6 +222,7 @@ export function pickTestDevices<T extends TestDevice>(
   runId: string | null,
   runActive: (runId: string) => boolean,
   now: number,
+  more: TestDeviceMatch = {},
 ): { picked: T[]; rest: string[]; short?: DeviceShortage } {
   const picked: T[] = [];
   const rest: string[] = [];
@@ -120,19 +236,16 @@ export function pickTestDevices<T extends TestDevice>(
     if (picked.includes(d)) continue;
     picked.push(d);
     if (short || (runId !== null && d.lock_run_id === runId)) continue;
-    const unavailable = (why: string): DeviceShortage => ({ label: d.name, reason: 'device_unavailable', why });
-    if (!d.all_projects && !d.allowed_projects.includes(projectId)) {
-      short = unavailable('it is not allowed for this project');
-    } else if (d.lock_run_id && runActive(d.lock_run_id)) {
-      const why = `it is in use by run ${d.lock_run_id}`;
-      short = { label: d.name, reason: 'device_locked', why, run_id: d.lock_run_id };
-    } else if (ownerUses(d, now)) {
-      short = unavailable(`the owner is using it${d.owner_use!.until ? ` until ${d.owner_use!.until}` : ''}`);
-    } else if (!d.online) {
-      short = unavailable(
-        d.online === null ? 'it was not reached yet' : `it is offline (last seen ${d.last_seen_at ?? 'never'})`,
-      );
-    }
+    const no = mayUse(d, projectId)
+      ? testDeviceBusy(d, runId, runActive, now)
+      : { why: 'it is not allowed for this project' };
+    if (no) short = { label: d.name, reason: 'run_id' in no ? 'device_locked' : 'device_unavailable', ...no };
+  }
+  if (!short && more.match?.length) {
+    const others = all.filter((d) => !picked.includes(d));
+    const res = matchTestDevices(others, projectId, runId, runActive, now, more);
+    if ('short' in res) short = res.short;
+    else picked.push(...res.given);
   }
   return { picked, rest, ...(short ? { short } : {}) };
 }
@@ -245,7 +358,9 @@ export function pickGpus(
 
 /** Whether a task asks for anything of its node. */
 export function hasRequirements(req: TaskRequirements | null | undefined): boolean {
-  return Boolean(req && (Object.keys(req.labels ?? {}).length || req.devices?.length || req.gpu));
+  return Boolean(
+    req && (Object.keys(req.labels ?? {}).length || req.devices?.length || req.test_devices?.length || req.gpu),
+  );
 }
 
 /**
@@ -289,14 +404,23 @@ export function unmetRequirements(
   testDevices: readonly TestDevice[] = [],
 ): { node: string; why: string }[] | null {
   if (!req || !hasRequirements(req)) return null;
-  const wanted = pickTestDevices(testDevices, req.devices ?? [], projectId, null, () => false, 0);
-  const barred = wanted.picked.find((d) => !d.all_projects && !d.allowed_projects.includes(projectId));
+  // Whatever state the devices are in now: only what they are counts here.
+  const idle = testDevices.map((d) => ({ ...d, online: true, lock_run_id: null, owner_use: null }));
+  const { devices = [], test_devices: match = [] } = req;
+  const pick = (nodeDevices?: readonly Device[]) =>
+    pickTestDevices(idle, devices, projectId, null, () => false, 0, { match, ...(nodeDevices ? { nodeDevices } : {}) });
+  const wanted = pick();
+  const barred = wanted.picked.find((d) => !mayUse(d, projectId));
   if (barred) return [{ node: barred.name, why: 'this test device is not allowed for this project' }];
+  if (wanted.short) return [{ node: wanted.short.label, why: wanted.short.why }];
   if (wanted.picked.length) req = { ...req, devices: wanted.rest };
   const out: { node: string; why: string }[] = [];
   for (const node of nodes) {
     if (isTestNode(node)) continue;
-    const why = attachedElsewhere(wanted.picked, node.devices) ?? requirementsShort(req, node, projectId);
+    const here = pick(node.devices);
+    const why =
+      (here.short ? `${here.short.label}: ${here.short.why}` : attachedElsewhere(here.picked, node.devices)) ??
+      requirementsShort(req, node, projectId);
     if (why === null) return null;
     out.push({ node: node.name, why });
   }

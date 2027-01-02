@@ -12,8 +12,18 @@ import type {
   GpuRequest,
   NetworkFinding,
   NodeRunStartMessage,
+  TaskRequirements,
+  TestDeviceRequirement,
 } from '@vibem/shared';
-import { attachedDevice, deviceHost, gpuName, pickDevices, pickGpus, sharedHolders } from '@vibem/shared';
+import {
+  attachedDevice,
+  deviceHost,
+  formatDeviceRequirement,
+  gpuName,
+  pickDevices,
+  pickGpus,
+  sharedHolders,
+} from '@vibem/shared';
 
 // Pure picking rules, shared with the web UI's requirements warning (VM-2826).
 export { pickDevices, pickGpus, sharedHolders };
@@ -79,6 +89,35 @@ export function gpuRequestCovers(have: GpuRequest | null | undefined, want: GpuR
 export function requiredDevices(task: { requirements?: { devices?: readonly string[] } | null } | undefined): string[] {
   return (task?.requirements?.devices ?? []).map((l) => l.trim()).filter(Boolean);
 }
+
+/** The devices a run is to get: names and labels, and test devices by their properties (VM-3129). */
+export interface DeviceWants {
+  labels: readonly string[];
+  match: readonly TestDeviceRequirement[];
+}
+
+/**
+ * What the tasks of a run ask for together. A requirement two tasks share is one device for both; one a single task
+ * names twice is two devices.
+ */
+export function deviceWants(...tasks: ({ requirements?: TaskRequirements | null } | null | undefined)[]): DeviceWants {
+  const most = new Map<string, TestDeviceRequirement[]>();
+  for (const t of tasks) {
+    const own = new Map<string, TestDeviceRequirement[]>();
+    for (const r of t?.requirements?.test_devices ?? []) {
+      const key = formatDeviceRequirement(r);
+      own.set(key, [...(own.get(key) ?? []), r]);
+    }
+    for (const [key, list] of own) if (list.length > (most.get(key)?.length ?? 0)) most.set(key, list);
+  }
+  return { labels: tasks.flatMap((t) => requiredDevices(t ?? undefined)), match: [...most.values()].flat() };
+}
+
+export const wantsDevices = (w: DeviceWants): boolean => w.labels.length > 0 || w.match.length > 0;
+
+/** The wanted devices in words, for reasons. */
+export const describeWants = (w: DeviceWants): string =>
+  [...w.labels, ...w.match.map((r) => `"${formatDeviceRequirement(r)}"`)].join(', ');
 
 export class DeviceService {
   private readonly now: () => number;
@@ -209,8 +248,14 @@ export class DeviceService {
    * task 521). Exclusive devices are locked for the run (`lock_run_id`) until it ends; a lock of
    * an ended run is stale and taken over. 409 when a label has no usable device or it is locked by another run.
    */
-  acquire(runId: string, nodeId: string, required: readonly string[], projectId: string): RunDevice[] {
-    const labels = this.opts.testDevices?.acquire(runId, required, projectId) ?? required;
+  acquire(
+    runId: string,
+    nodeId: string,
+    required: readonly string[],
+    projectId: string,
+    match: DeviceWants['match'] = [],
+  ): RunDevice[] {
+    const labels = this.opts.testDevices?.acquire(runId, { labels: required, match }, projectId, nodeId) ?? required;
     const attached = this.attached(runId, nodeId);
     if (!labels.length) return attached;
     const node = this.opts.repos.nodes.get(nodeId);
@@ -277,9 +322,9 @@ export class DeviceService {
     return (this.opts.testDevices?.held(runId) ?? []).flatMap((d) => deviceHost(d) ?? []);
   }
 
-  /** The prompt's paragraph about the test devices among `labels`. */
-  testDeviceNote(labels: readonly string[]): string {
-    return this.opts.testDevices?.promptNote(labels) ?? '';
+  /** The prompt's paragraph about the test devices among `labels` and those the run got by their properties. */
+  testDeviceNote(labels: readonly string[], runId: string): string {
+    return this.opts.testDevices?.promptNote(labels, runId) ?? '';
   }
 
   /** The attached test devices the run holds, for its container (VM-3120). */

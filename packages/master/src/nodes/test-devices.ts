@@ -5,6 +5,7 @@
  * run gets it. The credential is a vault secret kept out of every session except that of the holder.
  */
 import type {
+  DeviceShortage,
   DiscoveredDevice,
   NetworkFinding,
   TestDevice,
@@ -15,6 +16,7 @@ import type {
   TestDeviceFacts,
   TestDevicePatch,
   TestDeviceProposal,
+  TestDeviceRequirement,
   TestDeviceUse,
   TestDeviceView,
   Run,
@@ -26,7 +28,9 @@ import {
   connectionAddress,
   CONNECTIONS,
   factsText,
+  isDeviceRequirement,
   ownerUses,
+  parseDeviceRequirement,
   parseFacts,
   pickTestDevices,
   testDeviceDir,
@@ -38,6 +42,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { InlineSecrets } from '../secrets/inline.js';
 import type { SecretVault } from '../secrets/vault.js';
+import type { DeviceWants } from './devices.js';
 import { hostAdb, newAdbKey, type AdbTool } from './adb.js';
 import { FoundDevices } from './found-devices.js';
 import {
@@ -190,30 +195,60 @@ export class TestDeviceService {
    * Locks the test devices among `labels` for the run, all or none, and returns the labels left for the node's
    * devices. 409 with the reason when one cannot be had now.
    */
-  acquire(runId: string, labels: readonly string[], projectId: string): string[] {
+  acquire(runId: string, wants: DeviceWants, projectId: string, nodeId: string): string[] {
     const { repos, runActive } = this.opts;
-    const res = pickTestDevices(repos.testDevices.list(), labels, projectId, runId, runActive, this.now());
-    if (res.short) {
-      const { label, reason, why, run_id } = res.short;
-      throw new HttpError(409, 'conflict', `device "${label}" is not available: ${why}`, {
-        reason,
-        device: label,
-        ...(run_id ? { run_id } : {}),
-      });
-    }
-    for (const d of res.picked) {
+    const res = pickTestDevices(repos.testDevices.list(), wants.labels, projectId, runId, runActive, this.now(), {
+      match: wants.match,
+      nodeDevices: repos.devices.list(nodeId),
+      keepHeld: true,
+    });
+    if (res.short) throw this.unavailable(res.short);
+    this.lock(res.picked, runId);
+    return res.rest;
+  }
+
+  private unavailable({ label, reason, why, run_id }: DeviceShortage): HttpError {
+    return new HttpError(409, 'conflict', `device "${label}" is not available: ${why}`, {
+      reason,
+      device: label,
+      ...(run_id ? { run_id } : {}),
+    });
+  }
+
+  private lock(devices: readonly TestDevice[], runId: string): void {
+    for (const d of devices) {
       if (d.lock_run_id === runId) continue;
       this.set(d, { lock_run_id: runId });
       this.publish('test_device.taken', d, `run:${runId}`, `run ${runId} holds test device "${d.name}"`, {
         run_id: runId,
       });
     }
-    return res.rest;
   }
 
-  /** `take` of a running session: a device its task did not name. */
+  /**
+   * `take` of a running session: a device its task did not ask for, by name or by what it has to be (`os=android,
+   * api>=30`, VM-3129: one on the network, or one the run holds already).
+   */
   take(ref: string, runId: string): TestDeviceView {
     const run = this.activeRun(runId);
+    const { repos, runActive } = this.opts;
+    const pick = (labels: string[], match: TestDeviceRequirement[]): TestDeviceView => {
+      const all = repos.testDevices.list();
+      const more = { match, nodeDevices: [] };
+      const res = pickTestDevices(all, labels, run.project_id, runId, runActive, this.now(), more);
+      if (res.short) throw this.unavailable(res.short);
+      this.lock(res.picked, runId);
+      return this.view(this.load(res.picked[0]!.id));
+    };
+    if (isDeviceRequirement(ref)) {
+      let want: TestDeviceRequirement;
+      try {
+        want = parseDeviceRequirement(ref);
+      } catch (err) {
+        throw HttpError.badRequest((err as Error).message);
+      }
+      return pick([], [want]);
+    }
     const d = this.visible(ref, run.project_id);
     if (attachedDevice(d) !== null && d.lock_run_id !== runId) {
       throw HttpError.conflict(
@@ -221,8 +256,7 @@ export class TestDeviceService {
         { reason: 'device_attached', device: d.name },
       );
     }
-    this.acquire(runId, [d.name], run.project_id);
-    return this.view(this.load(d.id));
+    return pick([d.name], []);
   }
 
   giveBack(ref: string, runId: string): TestDeviceView {
@@ -315,9 +349,11 @@ export class TestDeviceService {
     return new Set(this.opts.repos.testDevices.list().flatMap((d) => (d.credential ? [d.credential] : [])));
   }
 
-  /** What the run is told about the devices its task named (its prompt); empty when none. */
-  promptNote(labels: readonly string[]): string {
-    const { picked } = pickTestDevices(this.opts.repos.testDevices.list(), labels, '', null, () => false, 0);
+  /** What the run is told about the devices its task asked for (its prompt); empty when none. */
+  promptNote(labels: readonly string[], runId: string): string {
+    const all = this.opts.repos.testDevices.list();
+    const named = pickTestDevices(all, labels, '', null, () => false, 0).picked;
+    const picked = all.filter((d) => named.includes(d) || d.lock_run_id === runId);
     if (!picked.length) return '';
     return [
       'Test devices of this run (only this run uses them until it ends):',

@@ -102,7 +102,7 @@ import { hostAdminBlock } from './host-admin.js';
 import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
 import { SALVAGE_WINDOW_MS } from './salvage.js';
-import type { DeviceService, RunDevice } from '../nodes/devices.js';
+import { deviceWants, type DeviceService, type DeviceWants, type RunDevice } from '../nodes/devices.js';
 import { liveLayers, PermissionService } from '../auth/permissions.js';
 import { permissionsSummary } from './permissions-summary.js';
 import { READ_PROXY_PREFIX, type GitReadProxy } from '../git/read-proxy.js';
@@ -365,7 +365,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       if (files.files.length) payload.attachments = taskFileAttachments(task.key, files.files);
     }
     // Its test devices (VM-3120): the address and what the owner says must not be touched.
-    const deviceNote = this.opts.devices?.testDeviceNote?.(this.deviceLabels(run));
+    const deviceNote = this.opts.devices?.testDeviceNote?.(this.deviceWants(run).labels, run.id);
     if (deviceNote) payload.prompt = `${payload.prompt.trimEnd()}\n\n${deviceNote}\n`;
     // The project's files (VM-3075) are at a fixed path in every run; the node fetches what it lacks first.
     const shared = this.opts.projectFiles?.forRun(run.project_id);
@@ -515,7 +515,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
   }
 
-  /** The devices the run's tasks require (`requirements.devices` labels, task 519) and its GPUs (VM-271), locked for it. */
+  /** The devices the run's tasks require (`requirements.devices` labels, task 519; `requirements.test_devices`, VM-3129) and its GPUs (VM-271), locked for it. */
   private attachDevices(run: Run, payload: NodeRunStartMessage['run']): void {
     try {
       const devices = this.lockDevices(run);
@@ -532,13 +532,14 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
   }
 
-  private deviceLabels(run: Run): string[] {
-    return (run.task_ids ?? []).flatMap((id) => this.opts.repos.tasks.get(id)?.requirements?.devices ?? []);
+  private deviceWants(run: Run): DeviceWants {
+    return deviceWants(...(run.task_ids ?? []).map((id) => this.opts.repos.tasks.get(id)));
   }
 
   private lockDevices(run: Run): RunDevice[] {
     if (!this.opts.devices || !run.node_id) return [];
-    const devices = this.opts.devices.acquire(run.id, run.node_id, this.deviceLabels(run), run.project_id);
+    const { labels, match } = this.deviceWants(run);
+    const devices = this.opts.devices.acquire(run.id, run.node_id, labels, run.project_id, match);
     // GPUs the run asked for (task VM-271): chosen and locked (exclusive) or counted (shared) on its node.
     const gpus = this.opts.devices.acquireGpus?.(run.id, run.node_id, run.resources?.gpu, run.project_id) ?? [];
     return [...devices, ...gpus];

@@ -18,6 +18,7 @@ import {
 } from './common.js';
 import { listQuery, type FilterSpec } from '../api/list.js';
 import { ASSUMPTION_RISKS } from '../constants.js';
+import { MAX_TEST_DEVICE_REQUIREMENTS, TestDeviceRequirement } from './test-device.js';
 import { GpuRequest } from './device.js';
 import { InboxItem } from './inbox.js';
 import { OWNER_CHECK_VERIFIED_IN, placeKey, type OwnerCheckVerifiedIn, type OwnerStep } from './owner-check.js';
@@ -85,6 +86,8 @@ export const TaskRequirements = named(
   z.object({
     labels: LabelMap.optional(),
     devices: z.array(LabelText).max(TEXT_LIMITS.labels).optional(),
+    /** Test devices by their properties instead of their names (VM-3129): one free device for each entry. */
+    test_devices: z.array(TestDeviceRequirement).max(MAX_TEST_DEVICE_REQUIREMENTS).optional(),
     /** GPUs the task needs (task VM-271); wins over the config `resources.limits.gpu`. */
     gpu: GpuRequest.optional(),
   }),

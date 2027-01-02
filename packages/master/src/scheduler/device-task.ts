@@ -1,5 +1,5 @@
 import type { TaskService } from '../tasks/service.js';
-import { requiredDevices } from '../nodes/devices.js';
+import { deviceWants, wantsDevices } from '../nodes/devices.js';
 
 /**
  * The scheduler's device question ({@link SchedulerOptions.deviceTask}): the task a planned start of a stream should
@@ -18,5 +18,5 @@ export function deviceTaskFor(
 ): string | null {
   if (mode === 'test') return tasks.next(projectId, 'test', { hardware: true }).task?.key ?? null;
   const task = tasks.next(projectId, 'dev', { lane, answers: false }).task;
-  return task && (requiredDevices(task).length > 0 || task.requirements?.gpu) ? task.key : null;
+  return task && (wantsDevices(deviceWants(task)) || task.requirements?.gpu) ? task.key : null;
 }

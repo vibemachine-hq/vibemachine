@@ -163,6 +163,66 @@ const envOf = (run: Run) =>
     sources: [(r) => net.sessionEnv(r.id)],
   }).forRun(nodeId, run.id, { secure: true } as never);
 
+describe('test devices by their properties (VM-3129)', () => {
+  const wanting = (test_devices: unknown[], title = 'Play a film') =>
+    db.repos.tasks.create({ project_id: shop.id, title, status: 'ready', requirements: { test_devices } } as never);
+  const phone = (name: string, api_level: number, over: object = {}) => {
+    const made = net.create(
+      {
+        name,
+        connection: { type: 'adb_wifi', host: '192.0.2.30', port: 5000 + api_level },
+        credential: null,
+        labels: ['tv'],
+        notes: '',
+        allowed_projects: ['shop'],
+        all_projects: false,
+        ...over,
+      },
+      'owner',
+    );
+    db.repos.testDevices.setState(made.id, {
+      facts: parseFacts(`vibem.os=android\nvibem.api_level=${api_level}\nvibem.arch=aarch64`),
+      online: true,
+    });
+    return made;
+  };
+  const want = { os: 'android', arch: 'arm64', min_api_level: 30, labels: ['tv'] };
+  const next = () => new TaskService({ db }).next(shop.id, 'dev', { explain: true });
+
+  it('the run holds the one that fits from its creation and is told its name; the next task waits and says why', async () => {
+    phone('Old TV', 28);
+    const tv = phone('New TV', 34);
+    const first = await runs.start(shop, { mode: 'dev', task: wanting([want]).key } as never, 'owner');
+    expect(net.held(first.id).map((d) => d.name)).toEqual([tv.name]);
+    await dispatcher.start(db.repos.runs.get(first.id)!);
+    expect(net.held(first.id).map((d) => d.name)).toEqual([tv.name]);
+    expect(started[0]!.prompt).toContain('- New TV: Android over Wi-Fi (ADB)');
+    expect(started[0]!.prompt).not.toContain('Old TV');
+
+    const waiting = wanting([want], 'Play another');
+    expect(next().task).toBeNull();
+    expect(next().reason).toContain(
+      `${waiting.key} waits for device os=android, arch=arm64, api>=30, label=tv: no free device fits ` +
+        `(New TV: it is in use by run ${first.id}; `,
+    );
+    expect(next().reason).toContain('Old TV: API 28 is below 30');
+    await expect(runs.start(shop, { mode: 'dev', task: waiting.key } as never, 'owner')).rejects.toThrow(
+      `it is in use by run ${first.id}`,
+    );
+    net.release(first.id);
+    expect(next().task?.key).toBe(waiting.key);
+  });
+
+  it('take by properties: a free one on the network, the same again, a bad text is refused', () => {
+    phone('New TV', 34);
+    const run = newRun();
+    expect(net.take('os=android, api>=30', run.id).name).toBe('New TV');
+    expect(net.take('label=tv', run.id).name).toBe('New TV');
+    expect(() => net.take('os=android', newRun().id)).toThrow(`New TV: it is in use by run ${run.id}`);
+    expect(() => net.take('api=30', run.id)).toThrow('use os=, arch=, version>=, api>= or label=');
+  });
+});
+
 describe('test devices (VM-3120)', () => {
   it('two runs never hold a device at once; the waiting one shows why and gets it afterwards', async () => {
     const [first, second] = [newRun([task().id]), newRun([task('Test input').id])];

@@ -89,7 +89,15 @@ import { keptLimitText } from '../accounts/limits.js';
 import { isVariant, isVariantRun, runVariant, variantName } from '../tasks/design-variants.js';
 import { chatModel, chooseModel, variantModel, type ModelChoice, type ProfileInput } from './model-policy.js';
 import { explainPlacement, modeLimitRefusal, placeRun } from './placement.js';
-import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
+import {
+  pickDevices,
+  deviceWants,
+  pickGpus,
+  runGpuRequest,
+  spareGpus,
+  wantsDevices,
+  type DeviceWants,
+} from '../nodes/devices.js';
 import type { TestDeviceService } from '../nodes/test-devices.js';
 import { projectFilesRefusal, requiredMountRefusal } from '../nodes/mounts.js';
 import type { NodeScopeTarget } from '@vibem/shared';
@@ -1025,7 +1033,7 @@ export class RunService {
       prefer: { ...config.placement[cfgMode].prefer },
     };
     // Devices the task requires (VM-2): only a node that can give them takes the run (dispatch then locks them).
-    const devices = interactive ? [] : requiredDevices(task);
+    const devices = deviceWants(interactive ? null : task);
     // GPUs (task VM-271): the task's requirement, else the config; controllers and chats take none.
     const gpu = interactive ? null : runGpuRequest([task], config.resources.limits.gpu);
     // Runtime (SPEC §3.4, task 467): host runs cannot enforce egress rules, so only `full` network runs go there.
@@ -1279,7 +1287,7 @@ export class RunService {
         },
       }) as Run;
       // Held from now on (VM-3120), not only from its dispatch: two starts at once cannot both count on the device.
-      if (!interactive) this.opts.testDevices?.acquire(created.id, requiredDevices(task), project.id);
+      if (!interactive) this.opts.testDevices?.acquire(created.id, deviceWants(task), project.id, node.id);
       this.opts.events?.publish({
         type: 'run.queued',
         actor,
@@ -2073,7 +2081,7 @@ export class RunService {
         false,
         run.mode,
         run.full_access,
-        requiredDevices(task),
+        deviceWants(task),
         run.resources?.gpu ?? null,
         // A design variant's run keeps to the variant's accounts (VM-2302).
         this.variantOf(run, config)?.accounts,
@@ -5273,8 +5281,8 @@ export class RunService {
     runMode?: Run['mode'],
     /** Full machine access (task VM-36): only nodes with `runtime.allow_full_access`. */
     fullAccess = false,
-    /** Device labels the run's task requires (VM-2). */
-    devices: readonly string[] = [],
+    /** The devices the run's task requires (VM-2, VM-3129). */
+    devices: DeviceWants = { labels: [], match: [] },
     /** GPUs the run asks for (task VM-271). */
     gpu: GpuRequest | null = null,
     /** A design variant's account names (VM-504): only those when they name accounts of the provider. */
@@ -5359,20 +5367,22 @@ export class RunService {
       const holder = repos.runs.get(id);
       return !!holder && !ENDED_RUN_STATUSES.has(holder.status);
     };
-    // Test devices (VM-3120): one that cannot be had now refuses every node, an attached one all but its own.
-    const wantedDevices = pickTestDevices(
-      repos.testDevices?.list() ?? [],
-      devices,
-      project.id,
-      forRun ?? null,
-      holds,
-      this.now(),
-    );
+    // Test devices (VM-3120): one that cannot be had now refuses every node, an attached one all but its own. One asked
+    // for by its properties (VM-3129) is picked per node, as `acquire` does for the chosen one.
+    const testDevices = wantsDevices(devices) ? (repos.testDevices?.list() ?? []) : [];
     const hasFiles = this.opts.hasProjectFiles?.(project.id) ?? false;
     const deviceRefusal = (node: Node): string | null => {
-      const { short, picked, rest } = wantedDevices;
-      if (short) return `device "${short.label}": ${short.why}`;
       const own = repos.devices?.list(node.id) ?? [];
+      const { short, picked, rest } = pickTestDevices(
+        testDevices,
+        devices.labels,
+        project.id,
+        forRun ?? null,
+        holds,
+        this.now(),
+        { match: devices.match, nodeDevices: own, keepHeld: true },
+      );
+      if (short) return `device "${short.label}": ${short.why}`;
       const away = attachedElsewhere(picked, own);
       if (away) return away;
       const res = pickDevices(own, rest, project.id, null, holds);
@@ -5414,7 +5424,9 @@ export class RunService {
         ...(runMode ? { mode: configModeOf(runMode) } : {}),
         projectSlug: project.slug,
         ...(fullAccess ? { fullAccess } : {}),
-        ...(devices.length || gpu ? { deviceRefusal: (node: Node) => deviceRefusal(node) ?? gpuRefusal(node) } : {}),
+        ...(wantsDevices(devices) || gpu
+          ? { deviceRefusal: (node: Node) => deviceRefusal(node) ?? gpuRefusal(node) }
+          : {}),
         mountRefusal: (node: Node) =>
           requiredMountRefusal(node, {
             projectId: project.id,

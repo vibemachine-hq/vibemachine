@@ -88,6 +88,43 @@ const Label = z
   .max(50)
   .regex(/^[A-Za-z0-9][A-Za-z0-9 ._=-]*$/, 'letters, digits, spaces, dots, dashes, underscores and =');
 
+const FactWord = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(50)
+  .regex(/^[a-z0-9][a-z0-9._-]*$/, 'letters, digits, dots, dashes and underscores');
+
+/**
+ * A test device asked for by what it is instead of by its name (VM-3129): every key given has to fit, the run gets one
+ * device exclusively. Its text form (`os=android, api>=30`) is in `test-devices.ts`.
+ */
+export const TestDeviceRequirement = named(
+  'TestDeviceRequirement',
+  z
+    .strictObject({
+      os: FactWord.optional(),
+      arch: FactWord.optional(),
+      /** Compared number by number: `13.1` is at least `13`. */
+      min_os_version: z
+        .string()
+        .trim()
+        .max(50)
+        .regex(/^\d+(?:\.\d+)*$/, 'a version like 14 or 24.04')
+        .optional(),
+      min_api_level: z.int().min(1).max(10_000).optional(),
+      /** All of them; upper and lower case are the same. */
+      labels: z.array(Label).min(1).max(30).optional(),
+    })
+    .refine((r) => Object.values(r).some((v) => v !== undefined), { message: 'Name at least one property' }),
+  'A test device by its properties: each run gets one free device that fits',
+);
+export type TestDeviceRequirement = z.infer<typeof TestDeviceRequirement>;
+
+/** Most devices one task asks for by their properties. */
+export const MAX_TEST_DEVICE_REQUIREMENTS = 10;
+
 export const TestDevice = named(
   'TestDevice',
   z.object({
