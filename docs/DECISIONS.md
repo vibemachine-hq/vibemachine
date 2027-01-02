@@ -7839,6 +7839,17 @@ Run page keeps the answer rows: it shows no cards.
 - A known secret in the export blocks, although the diff would show it masked: the push would not be.
 - Following a release works on GitHub only, as `wait_ci` does; other hosts get the push and the tag.
 
+### 2027-01-02 — Repository settings of GitLab, Bitbucket, Gitea and Forgejo (agent decision, VM-3190)
+
+- A setting is mapped only where the host has the same switch. GitLab's one merge method is not presented as three
+  switches, and branch protections are not presented as rulesets: both show as unsupported with the reason.
+- Gitea and Forgejo take a repo's openness from its owner. `public` below a private organisation would open the repo to
+  that organisation and not be what was asked for, so the adapter refuses it first. `limited` counts as `internal`.
+- GitLab shows a maintainer the value of a masked variable; VibeMachine drops it when it reads the list.
+- A CI secret and a CI variable of one name are never converted into each other: that could make a secret readable.
+- Checked live: Gitea 1.22 and 1.24, Forgejo 9. The fixtures of GitLab and Bitbucket are scripted from their
+  documentation, not recorded. Bitbucket does not document that a `PUT` with a few fields keeps the others; assumed.
+
 ### 2027-01-02 — CI secrets, variables and rulesets in the repository settings (agent decision, VM-3189)
 
 - A controller that fills a CI secret from the vault waits for the owner, also for a secret of its own project: whoever can

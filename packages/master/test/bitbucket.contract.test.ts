@@ -19,6 +19,7 @@ import { BITBUCKET_API } from '../src/git/bitbucket.js';
 import type { FetchLike } from '../src/git/fetch.js';
 import { recording, recordingFetch, replayFetch } from './http-fixtures.js';
 import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
+import { CI_SECRET_VALUES, describeRepoSettingsContract, type HostSettings } from './repo-settings-contract.js';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'integrations');
 const fixture = (scenario: string) => join(FIXTURES, `bitbucket-${scenario}.json`);
@@ -75,9 +76,43 @@ describeIntegrationAdapterContract('bitbucket on Bitbucket Cloud fixtures', {
   },
 });
 
+export const BITBUCKET_SETTINGS: HostSettings = {
+  unsupported: [
+    'homepage',
+    'topics',
+    'discussions',
+    'merge_commit',
+    'squash_merge',
+    'rebase_merge',
+    'delete_branch_on_merge',
+    'ci_allowed_actions',
+    'ci_allow_host_actions',
+    'ci_allow_verified_actions',
+    'ci_allowed_patterns',
+    'ci_token_permissions',
+    'ci_may_approve_pull_requests',
+    'rulesets',
+  ],
+  changes: { description: 'Settings contract', visibility: 'public', issues: true, wiki: true, ci_enabled: true },
+  refused: { changes: { visibility: 'internal' }, setting: 'visibility', reason: /no visibility 'internal'/ },
+};
+
+describeRepoSettingsContract('bitbucket repository settings on fixtures (VM-3190)', {
+  ...BITBUCKET_SETTINGS,
+  setup() {
+    const token = REPLAY_TOKENS.ok;
+    const replay = replayFetch(fixture('settings'), {
+      secrets: { token, ...CI_SECRET_VALUES },
+      baseUrl: BITBUCKET_API,
+    });
+    const adapter = new BitbucketIntegrationAdapter({ fetch: replay.fetch });
+    return { git: adapter.facets.git(config(token, REPLAY_WS, REPLAY_USER)), done: replay.done };
+  },
+});
+
 describe('bitbucket adapter on fixtures (VM-1160)', () => {
   it('the fixtures hold no credential or address', () => {
-    for (const s of RECORDED) {
+    for (const s of [...RECORDED, 'settings']) {
       const text = readFileSync(fixture(s), 'utf8');
       expect(text).toContain('{{base}}');
       expect(text).not.toMatch(/authorization|set-cookie|ATBB|ATAT|\b172\.\d+\.\d+\.\d+/i);
