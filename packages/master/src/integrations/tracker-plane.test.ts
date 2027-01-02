@@ -1,4 +1,4 @@
-import type { IntegrationConfig, Project, Repo } from '@vibem/shared';
+import type { IntegrationConfig, Project, Repo, TrackerSource } from '@vibem/shared';
 import { NoGitProvider } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakePlane, PLANE_DEV, PLANE_GUEST, PLANE_ME } from '../../test/fake-plane.js';
@@ -72,6 +72,8 @@ describe('Plane issues in the provider sync: intake and status both ways (VM-847
   let repo: Repo;
   let plane: FakePlane;
   let fetchPlane: FetchLike;
+  let adapter: PlaneIntegrationAdapter;
+  let tracker: TrackerSource;
   let tasks: TaskService;
   let sync: ProviderSync;
 
@@ -90,9 +92,8 @@ describe('Plane issues in the provider sync: intake and status both ways (VM-847
     tasks = new TaskService({ db: mdb, events });
     const inbox = new InboxService({ db: mdb, tasks, events });
     fetchPlane = plane.fetch;
-    const tracker = new PlaneIntegrationAdapter({ fetch: (url, init) => fetchPlane(url, init) }).facets.tracker(
-      config(),
-    );
+    adapter = new PlaneIntegrationAdapter({ fetch: (url, init) => fetchPlane(url, init) });
+    tracker = adapter.facets.tracker(config());
     sync = new ProviderSync({
       repos: mdb.repos,
       gitFor: { forProject: () => new NoGitProvider() },
@@ -129,6 +130,27 @@ describe('Plane issues in the provider sync: intake and status both ways (VM-847
       author: PLANE_ME.display_name,
       author_id: PLANE_GUEST.id,
     });
+  });
+
+  it('the owner is the user of the current API key (VM-2860)', async () => {
+    const keys: Record<string, { id: string }> = { 'key-a': PLANE_ME, 'key-b': PLANE_DEV };
+    fetchPlane = (url, init) =>
+      new URL(url).pathname === '/api/v1/users/me/'
+        ? Promise.resolve(Response.json(keys[(init.headers as Record<string, string>)['x-api-key']!]))
+        : plane.fetch(url, init);
+    const use = (secret: string) => {
+      tracker = adapter.facets.tracker({ ...config(), auth: { ...config().auth, secret } });
+    };
+    use('key-a');
+    plane.add(1, { name: 'By the first account', by: PLANE_ME });
+    await pass();
+    expect(taskOf(1)).toMatchObject({ untrusted: false });
+    use('key-b');
+    plane.add(2, { name: 'Checkout is slow', by: PLANE_ME });
+    plane.add(3, { name: 'Add a dark mode', by: PLANE_DEV });
+    await pass();
+    expect(taskOf(2)).toMatchObject({ untrusted: true });
+    expect(taskOf(3)).toMatchObject({ untrusted: false });
   });
 
   it('a member’s issue becomes a task, a guest’s waits; statuses follow both ways', async () => {
