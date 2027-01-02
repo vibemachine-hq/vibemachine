@@ -177,6 +177,8 @@ interface ActivityWatch {
   url(since: string | null): string;
   /** Since-mode (Gitea issues have no sort): any item updated after the previous check is a change. */
   since?: boolean;
+  /** The server answers 404 here while the repo has no commits (Gitea and Forgejo pull requests): nothing to list yet. */
+  missingWhenEmpty?: boolean;
   sig(body: unknown): string;
 }
 
@@ -314,6 +316,7 @@ export function watchPlan(cfg: IntegrationConfig, path: string): WatchPlan | nul
         activity: [
           {
             key: 'pulls',
+            missingWhenEmpty: true,
             url: () => `${base}/pulls?state=all&sort=recentupdate&limit=1`,
             sig: (b) => firstSig(arr(b), 'updated_at'),
           },
@@ -745,6 +748,7 @@ export class IntegrationPoller {
       return false;
     }
     const { heads, cut } = list;
+    const noBranches = !cut && Object.keys(heads).length === 0;
     const before = at - rs.headsAt <= HEADS_MAX_AGE_MS ? rs.heads : undefined;
     const beforeAt = rs.headsAt;
     const wasPartial = rs.partial;
@@ -809,6 +813,11 @@ export class IntegrationPoller {
         ans = await this.get(row, st, rs, w.url(since), plan.headers, !w.since);
       } catch (err) {
         if (err instanceof RateLimited) throw err;
+        // The branch list was read, so the repo exists; without a branch it is new and empty (VM-3183).
+        if (w.missingWhenEmpty && noBranches && err instanceof Refused && err.status === 404) {
+          rs.sigs.set(w.key, '');
+          continue;
+        }
         errors.push(err);
         if (err instanceof Unreachable) break;
         continue; // e.g. pull requests are off in this repo
