@@ -7458,7 +7458,7 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   - `gitea` (existing), `github` / `gitlab` with APIs (repo creation, PR mode, issue sync).
     Implemented (task VM-16): owners add them like Gitea instances (`POST /git/providers {kind: github|gitlab}`,
     Settings › Git, `vibem git provider add --kind`). GitHub: github.com or a GitHub Enterprise Server, a personal
-    access token (classic `repo` + `delete_repo`, or fine-grained Administration/Contents/Issues/Pull requests); GitLab:
+    access token (classic `repo` + `delete_repo`, or a fine-grained one with `GITHUB_TOKEN_PERMISSIONS`, VM-3187); GitLab:
     gitlab.com or self-managed, a token with the `api` scope, repos in a group (`team/sub`) or the token user's
     namespace. Capabilities: repos, pull requests, branch protection, server merges; **no per-run tokens** (neither
     mints repo-scoped tokens from a personal token): like Gitea's regular mode the node clones, fetches and pushes

@@ -15,6 +15,7 @@ export * from './footprint.js';
 export * from './node-fit.js';
 export * from './test-devices.js';
 export * from './permissions.js';
+export * from './github-token.js';
 export * from './mcp/index.js';
 export * from './deprecation.js';
 export * from './suggest.js';
