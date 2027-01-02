@@ -15,6 +15,7 @@ import {
   type InboxItem,
   type IntegrationConfig,
   type NodeWatchdogConfigMessage,
+  watchdogChannels,
   type WatchdogEvent,
   type WatchdogTarget,
   notifyChannelsOn,
@@ -246,7 +247,7 @@ const minute = (iso: string) => iso.replace('T', ' ').slice(0, 16);
 export function outageLine(nodeName: string, e: WatchdogEvent): string {
   const end = e.ended_at ?? e.detected_at;
   const lasted = durationText(Math.max(0, Date.parse(end) - Date.parse(e.started_at)));
-  const via = e.pushed.filter((c) => c !== 'local');
+  const via = watchdogChannels(e);
   const alerted = via.length > 0 ? `alerted via ${via.join(', ')}` : 'no push channel reached you (node log only)';
   const failed = e.errors.length > 0 ? `; failed: ${e.errors.join('; ')}` : '';
   return (
@@ -285,7 +286,7 @@ export class MasterDownItems {
       this.health.resolve(MASTER_DOWN_KEY);
     }
     const longest = Math.max(...events.map((e) => Date.parse(e.ended_at ?? e.detected_at) - Date.parse(e.started_at)));
-    const announced = events.every((e) => e.pushed.some((c) => c !== 'local'));
+    const announced = events.every((e) => watchdogChannels(e).length > 0);
     const { item } = this.health.raise({
       key: MASTER_DOWN_KEY,
       title: `The master was unreachable for ${durationText(longest)}`,

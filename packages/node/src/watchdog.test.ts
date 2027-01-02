@@ -250,6 +250,23 @@ describe('master-down watchdog (task VM-144)', () => {
     expect(event!.pushed.sort()).toEqual(['ntfy-phone', 'tg-ops']);
   });
 
+  it('reports long names and many channels so that a master before VM-2956 takes them too', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `${i}-`.padEnd(64, 'x'));
+    const target = { provider: 'ntfy' as const, server: 'https://n.example.com', topic: 'a', authorization: null };
+    const t = await setup();
+    await t.wd.configure(config({ integrations: names.map((name) => ({ ...target, name })) }));
+    t.wd.onState('waiting');
+    t.advance(180_000);
+    t.wd.tick();
+    await t.wd.idle();
+    t.wd.onState('connected');
+    const [event] = await t.wd.pending();
+    // The limits of that master's schema.
+    expect(event!.pushed).toHaveLength(10);
+    expect(Math.max(...event!.pushed.map((n) => n.length))).toBe(20);
+    expect([...event!.channels!].sort()).toEqual([...names].sort());
+  });
+
   /** Down for `minutes`, one check a minute; the HTTP answer of each channel comes from `answer(minute, channel)`. */
   async function outage(
     minutes: number,
