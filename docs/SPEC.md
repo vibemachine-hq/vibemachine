@@ -9213,7 +9213,8 @@ like `notifications.*`: a controller that could re-point a role could route code
   request, so the fields are then sent one by one; an answer that kept the old value counts as refused. After an answer
   that is none (timeout, 5xx) the rest is not tried. A controller's `visibility: public` waits for the owner's approval.
   Only repos the host serves for the project (`provider_access`); a reference repo's settings are only read. Event
-  `repo.settings_changed`.
+  `repo.settings_changed`. The opened repo in Settings › Repos & Git shows them and edits them (VM-3192): only what the
+  owner changed is compared (dry run), and exactly the settings that review showed as a change are sent.
   Also in the model (VM-3189): the CI permissions (on or off, allowed actions, default rights of a job's token), CI
   variables, CI secrets and rulesets. The last three hold entries by name: each has its own outcome, null removes a
   variable or secret, and what is not named stays. A secret names a vault secret that is global or open to the project;

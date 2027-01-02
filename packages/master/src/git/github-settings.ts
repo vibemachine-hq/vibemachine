@@ -179,7 +179,7 @@ export async function githubSettings(
     if (!wants(settings) && !(path === '' && wants(Object.keys(CI_FIELDS['/selected-actions']) as RepoSettingKey[])))
       continue;
     if (path === '/selected-actions' && allowed !== 'selected') {
-      unreadable(settings, "GitHub has it only while ci_allowed_actions is 'selected'");
+      unreadable(settings, "GitHub has it only while the allowed actions are 'selected'");
       continue;
     }
     await read(settings, 'Administration: read', async () => {

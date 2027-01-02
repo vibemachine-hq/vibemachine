@@ -12,7 +12,7 @@ async function step(page: Page, title: string, body: () => Promise<void>): Promi
 }
 
 /** A repo `shop` on a host that answers its operations from `adapter`: the seeded shop has no repo and no such provider. */
-async function playHost(page: Page, adapter: FakeIntegrationAdapter): Promise<void> {
+async function playHost(page: Page, adapter: FakeIntegrationAdapter, over: object = {}): Promise<void> {
   await page.route('**/api/v1/projects/*/repos?*', (route) =>
     route.fulfill({
       json: {
@@ -24,6 +24,7 @@ async function playHost(page: Page, adapter: FakeIntegrationAdapter): Promise<vo
             name: 'shop',
             role: 'workspace',
             remote: 'https://hub.example.com/acme/shop.git',
+            ...over,
             path: '.',
             default_branch: 'main',
             merge_to: 'main',
@@ -365,6 +366,60 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       await expect(list.getByRole('button', { name: 'Make a task of it…' })).toBeVisible();
       await check(page, w, info, `vm2839-review-all-${width}`);
     }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+  await step(page, 'repos: the host settings show the difference first, then each result (VM-3192)', async () => {
+    const w = watch(page);
+    await playHost(page, new FakeIntegrationAdapter(), { provider_access: true });
+    const on = (setting: string, value: unknown) => ({ setting, state: 'ok', value, reason: null });
+    const settings = [
+      on('description', 'A shop'),
+      on('visibility', 'private'),
+      on('wiki', true),
+      { setting: 'discussions', state: 'unsupported', value: null, reason: 'this host has none' },
+    ];
+    const sent: { dry_run: boolean; settings: Record<string, unknown> }[] = [];
+    await page.route('**/api/v1/projects/*/repos/*/settings', (route) => {
+      const head = { repo: 'shop', provider: 'github', remote_name: 'shop' };
+      if (route.request().method() !== 'PATCH') return route.fulfill({ json: { ...head, settings } });
+      const body = route.request().postDataJSON() as (typeof sent)[number];
+      sent.push(body);
+      const items = Object.entries(body.settings).map(([setting, to]) => {
+        const refused = !body.dry_run && setting === 'wiki';
+        return {
+          setting,
+          from: settings.find((s) => s.setting === setting)!.value,
+          to,
+          outcome: body.dry_run ? 'would_change' : refused ? 'refused' : 'applied',
+          reason: refused ? 'the plan does not allow it' : null,
+        };
+      });
+      return route.fulfill({ json: { ...head, dry_run: body.dry_run, items } });
+    });
+    for (const width of [1280, 390]) {
+      sent.length = 0;
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto(`${base()}/projects/shop/settings?section=repos&repo=shop`);
+      await settle(page);
+      const section = page.getByRole('region', { name: 'Repository settings of shop' });
+      await expect(section).toContainText('this host has none');
+      await section.getByRole('button', { name: 'Edit settings…' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('Description').fill('The shop');
+      await dialog.getByLabel('Wiki').uncheck();
+      await dialog.getByRole('button', { name: 'Review changes' }).click();
+      await expect(dialog.getByRole('list', { name: 'Settings' })).toContainText('The shop');
+      const change = { description: 'The shop', wiki: false };
+      expect(sent).toEqual([{ dry_run: true, settings: change }]);
+      await check(page, w, info, `vm3192-review-${width}`);
+      await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+      await expect(dialog.getByText('the plan does not allow it')).toBeVisible();
+      expect(sent[1]).toEqual({ dry_run: false, settings: change });
+      await check(page, w, info, `vm3192-result-${width}`);
+      await dialog.getByRole('button', { name: 'Done' }).click();
+    }
+    await page.unroute('**/api/v1/projects/*/repos/*/settings');
+    await playHost(page, new FakeIntegrationAdapter());
     await page.setViewportSize({ width: 1280, height: 860 });
   });
   await step(page, 'repos: adding an empty remote shows its warning', async () => {

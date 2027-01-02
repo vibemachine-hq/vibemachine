@@ -395,7 +395,9 @@ palette still jumps to Activity, Jobs and History by name.
   equal, the path only when it differs from the name); "direct · n mirrors"; a list under 640 px stacks the row: name
   and pills, the remote on one line (whole in the opened row), the branches (VM-2793); Edit, Remove (not on the workspace repo) and a
   chevron that opens the row in place (`?repo=<name>[,…]` opens rows from a link) with the run-branch pattern,
-  credential, push rules (edited in the Edit dialog's "What runs may push", expert mode, with an example branch), the integration segmented `direct | pull request` with issue sync, and the mirrors; in expert mode a yellow
+  credential, push rules (edited in the Edit dialog's "What runs may push", expert mode, with an example branch), the integration segmented `direct | pull request` with issue sync, the **Repository settings** of its git host (VM-3192: the values; "not supported" and "not shown" with
+  the reason; "Edit settings…" opens a dialog in three steps: edit, the difference before anything is sent, the result
+  of each setting; making a repo public is a red button under a warning), and the mirrors; in expert mode a yellow
   note when a rule of the git provider refuses the merges of runs (VM-2839; every rule: "Branch rules at the provider" in
   the Edit dialog). Below: reviews, in expert mode with a switch `From VibeMachine | All` (VM-2839: every pull request or
   issue of a repo, open or closed, 20 per page; an entry opens its text, checks and comments with "Comment" and "Make a

@@ -60,6 +60,7 @@ import { ReviewsCard } from './Reviews.js';
 import { BlockingRuleNote, BranchRules } from './BranchRules.js';
 import { projectRolesKey, providerLabel } from '../integrations/model.js';
 import { MoveProvider } from './MoveProvider.js';
+import { HostSettings } from './HostSettings.js';
 import { MirrorsSection } from './Mirrors.js';
 import { PushRules } from './PushRules.js';
 import { ExpertOnly } from '../../ui/simple.js';
@@ -640,6 +641,7 @@ function RepoRow({
           ) : null}
           {r.role === 'reference' || r.readonly ? null : <IntegrationField repo={r} project={project} />}
           <BlockingRuleNote repo={r} project={project} />
+          <HostSettings repo={r} project={project} />
           <MirrorsSection repo={r} project={project} owner={owner} />
         </div>
       ) : null}
