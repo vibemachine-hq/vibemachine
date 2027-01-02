@@ -281,7 +281,8 @@ export interface MergeServiceOptions {
   identity?: (projectId: string) => GitIdentity;
   /**
    * Secret scan before each merge (task VM-1133, `security.secret_scan`): `merge: false` keeps the branch unmerged
-   * (status `blocked`); `scanned: false` = merged although the scan could not run (a warning, VM-3180). `allow` = findings the owner allowed for this merge. Not for pull requests.
+   * (status `blocked`); `scanned: false` = merged although the scan could not run (a warning, VM-3180). `allow` =
+   * findings the owner allowed for this merge. Not for pull requests.
    */
   secretScan?: (
     run: Run,
