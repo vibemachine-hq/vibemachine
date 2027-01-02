@@ -410,6 +410,7 @@ describe('GiteaProvider.mergeBranch on an empty repo (VM-69)', () => {
       'GET /repos/vibem/shop-code/branches/main': () => [404, { message: 'not found' }],
       'GET /repos/vibem/shop-code/branches/vibem%2Frun-1': () => [200, { commit: { id: 'abc123' } }],
       'POST /repos/vibem/shop-code/branches': () => [201, { name: 'main' }],
+      'GET /repos/vibem/shop-code': () => [200, repoJson('vibem', 'shop-code')],
       'DELETE /repos/vibem/shop-code/branches/vibem%2Frun-1': () => [204],
     });
     const p = provider(fetchFn);
@@ -425,6 +426,51 @@ describe('GiteaProvider.mergeBranch on an empty repo (VM-69)', () => {
     expect(await p.mergeBranch({ repo: 'shop-code', head: 'nope', base: 'main', title: 'm' })).toMatchObject({
       status: 'missing',
       message: expect.stringContaining('nope'),
+    });
+    // main is the default branch already: it is not set again.
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  });
+
+  it('the run branch became the default: the base takes its place before it is deleted (VM-3177)', async () => {
+    const R = '/repos/vibem/shop-code';
+    const input = { repo: 'shop-code', head: 'vibem/run-1', base: 'main', title: 'm', deleteHead: true };
+    let defaultBranch = 'vibem/run-1';
+    let main = false;
+    let allowed = true;
+    const { calls, fetchFn } = scripted({
+      ...base,
+      [`GET ${R}/branches/main`]: () => (main ? [200, { commit: { id: 'abc123' } }] : [404, { message: 'not found' }]),
+      [`GET ${R}/branches/vibem%2Frun-1`]: () => [200, { commit: { id: 'abc123' } }],
+      [`GET ${R}/compare/main...vibem%2Frun-1`]: () => [200, { total_commits: 0 }],
+      [`POST ${R}/branches`]: () => [201, { name: 'main' }],
+      [`GET ${R}`]: () => [200, { ...repoJson('vibem', 'shop-code'), default_branch: defaultBranch }],
+      [`PATCH ${R}`]: (c) => {
+        if (!allowed) return [403, { message: 'no admin right' }];
+        defaultBranch = (c.body as { default_branch: string }).default_branch;
+        return [200, {}];
+      },
+      [`DELETE ${R}/branches/vibem%2Frun-1`]: () =>
+        defaultBranch === 'vibem/run-1' ? [403, { message: 'can not delete default branch' }] : [204],
+    });
+    const p = provider(fetchFn);
+    expect(await p.mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'abc123' });
+    expect(defaultBranch).toBe('main');
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(true);
+
+    // Merged on review before: the run-end cleanup does the same.
+    defaultBranch = 'vibem/run-1';
+    main = true;
+    expect(await p.deleteMergedBranch({ repo: 'shop-code', branch: 'vibem/run-1', base: 'main' })).toBe('deleted');
+    expect(defaultBranch).toBe('main');
+
+    // Without the right to change it, the merge still counts and says what is left.
+    defaultBranch = 'vibem/run-1';
+    main = false;
+    allowed = false;
+    expect(await p.mergeBranch(input)).toEqual({
+      status: 'fast_forward',
+      sha: 'abc123',
+      cleanup: expect.stringContaining('no admin right'),
     });
   });
 });
@@ -551,6 +597,15 @@ describe('GiteaProvider.mergeBranch fast-forward vs merge commit (VM-137)', () =
     const { calls, fetchFn } = gitea({ behind: 0, ff: [tryLater, tryLater, [200, null]], merge: [200, null] });
     expect(await provider(fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'base0' });
     expect(dos(calls)).toEqual(['fast-forward-only', 'fast-forward-only', 'fast-forward-only']);
+  });
+
+  it('a branch that cannot be deleted after the merge is a warning of the merge (VM-3177)', async () => {
+    const { calls, fetchFn } = gitea({ behind: 0, ff: [[200, null]], merge: [200, null] });
+    const r = await provider(fetchFn).mergeBranch({ ...input, deleteHead: true });
+    expect(r).toEqual({ status: 'fast_forward', sha: 'base0', cleanup: expect.any(String) });
+    expect(calls.find((c) => c.path.endsWith('/pulls/7/merge'))?.body).toMatchObject({
+      delete_branch_after_merge: false,
+    });
   });
 
   it('a diverged branch gets a merge commit without a fast-forward attempt', async () => {

@@ -7766,3 +7766,10 @@ Run page keeps the answer rows: it shows no cards.
 - A running test run is told to clean up, never killed: it may hold a device, a mount or a changed setting.
 - An explicit choice (`test_verification`) also closes a task a test run already has; an automatic close leaves the
   answer to that run.
+
+### 2027-01-02 — A failed branch cleanup is a warning, and a run branch never stays the host's default (VM-3177)
+
+- The host's default branch changes only when it is the merged branch about to be deleted. A merge that creates a
+  missing branch in any other case (a pipeline creating `main` from `develop`) leaves the default branch alone.
+- The platform deletes the branch in a request of its own after the merge, not with the host's "delete source branch"
+  option: Gitea answers the whole merge with an error when only that deletion fails, GitLab keeps the branch silently.

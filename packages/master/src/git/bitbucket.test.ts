@@ -297,6 +297,8 @@ describe('BitbucketProvider (VM-1160)', () => {
           200,
           { values: [{ new: { path: 'src/a.ts' } }, { old: { path: 'gone.md' }, new: null }] },
         ],
+        [`GET ${R}`]: () => [200, { mainbranch: { name: 'main' } }],
+        [`DELETE ${R}/refs/branches/vibem/run-1`]: () => [204],
         ...extra,
       });
     const own = { repository: { full_name: 'acme/app' } };
@@ -313,7 +315,7 @@ describe('BitbucketProvider (VM-1160)', () => {
         destination: { branch: { name: 'main' } },
       });
       expect(merges(s)).toEqual([
-        { type: 'pullrequest', message: 'Merge run 1', close_source_branch: true, merge_strategy: 'fast_forward' },
+        { type: 'pullrequest', message: 'Merge run 1', close_source_branch: false, merge_strategy: 'fast_forward' },
       ]);
     });
 
@@ -412,7 +414,13 @@ describe('BitbucketProvider (VM-1160)', () => {
       const contained = merging(HEAD);
       expect(await provider(contained.fetchFn).mergeBranch(input)).toEqual({ status: 'up_to_date' });
       expect(contained.calls.some((c) => c.method === 'POST')).toBe(false);
+      let mainbranch = 'vibem/run-1'; // the first branch pushed to an empty repo (VM-3177)
       const s = merging(null, {
+        [`GET ${R}`]: () => [200, { mainbranch: { name: mainbranch } }],
+        [`PUT ${R}`]: ({ init }) => {
+          mainbranch = (json(init.body).mainbranch as { name: string }).name;
+          return [200, {}];
+        },
         [`GET ${R}/refs/branches/main`]: () => [404],
         [`POST ${R}/refs/branches`]: () => [201, {}],
         [`DELETE ${R}/refs/branches/vibem/run-1`]: () => [204],
@@ -420,7 +428,8 @@ describe('BitbucketProvider (VM-1160)', () => {
       const p = provider(s.fetchFn);
       expect(await p.mergeBranch(input)).toEqual({ status: 'fast_forward', sha: HEAD });
       expect(json(s.calls.find((c) => c.method === 'POST')!.body)).toEqual({ name: 'main', target: { hash: HEAD } });
-      expect(s.calls.some((c) => c.method === 'DELETE')).toBe(true);
+      expect(mainbranch).toBe('main');
+      expect(s.calls.at(-1)!.method).toBe('DELETE');
       expect(await p.mergeBranch({ ...input, head: 'gone' })).toMatchObject({ status: 'missing' });
     });
 
@@ -496,6 +505,7 @@ describe('BitbucketProvider (VM-1160)', () => {
         [`GET ${R}/refs/branches/old`]: () => [200, { target: { hash: HEAD } }],
         [`GET ${R}/refs/branches/main`]: () => [200, { target: { hash: BASE } }],
         [`GET ${R}/merge-base/${BASE}..${HEAD}`]: () => [200, { hash: mergeBase }],
+        [`GET ${R}`]: () => [200, { mainbranch: { name: 'main' } }],
         [`DELETE ${R}/refs/branches/old`]: () => [204],
       });
       const p = provider(s.fetchFn);

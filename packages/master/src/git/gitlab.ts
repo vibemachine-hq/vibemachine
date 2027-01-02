@@ -17,6 +17,8 @@ import {
   serverMessage,
   sleep,
   type JsonResponse,
+  deleteMergedHead,
+  mergeCleanup,
   notOnHead,
 } from './provider-http.js';
 import {
@@ -379,9 +381,8 @@ export class GitLabProvider implements GitProvider {
       await this.request('POST', `${project}/repository/branches?branch=${enc(temp)}&ref=${enc(sha)}`);
       try {
         const r = await this.mergeBranch({ ...input, head: temp, sha: undefined, deleteHead: false });
-        if (input.deleteHead && r.status !== 'conflict' && r.status !== 'refused')
-          await this.deleteBranch(project, input.head);
-        return r;
+        if (r.status === 'conflict' || r.status === 'refused' || r.status === 'missing') return r;
+        return { ...r, ...(await this.dropHead(project, input)) };
       } finally {
         await this.deleteBranch(project, temp);
       }
@@ -391,8 +392,7 @@ export class GitLabProvider implements GitProvider {
     const baseSha = await this.branchHead(input.repo, input.base);
     if (baseSha === null) {
       await this.request('POST', `${project}/repository/branches?branch=${enc(input.base)}&ref=${enc(headSha)}`);
-      if (input.deleteHead) await this.deleteBranch(project, input.head);
-      return { status: 'fast_forward', sha: headSha };
+      return { status: 'fast_forward', sha: headSha, ...(await this.dropHead(project, input)) };
     }
     if (baseSha === headSha) return { status: 'up_to_date' };
     const ahead = await this.compare(project, input.base, input.head);
@@ -415,7 +415,8 @@ export class GitLabProvider implements GitProvider {
       }
       if (!CHECKING.has(detail)) {
         const merged = await this.request('PUT', `${project}/merge_requests/${mr.iid}/merge`, {
-          body: { merge_commit_message: input.title, should_remove_source_branch: input.deleteHead === true },
+          // Deleted apart, after the merge: GitLab silently keeps a source branch it may not delete.
+          body: { merge_commit_message: input.title, should_remove_source_branch: false },
           allow: [405, 406, 409, 422],
         });
         if (merged.status < 300) break;
@@ -433,7 +434,11 @@ export class GitLabProvider implements GitProvider {
       }
     }
     const sha = await this.branchHead(input.repo, input.base);
-    return { status: sha === headSha ? 'fast_forward' : 'merged', sha };
+    return {
+      status: sha === headSha ? 'fast_forward' : 'merged',
+      sha,
+      ...(await this.dropHead(project, input)),
+    };
   }
 
   async deleteMergedBranch(input: DeleteMergedBranchInput): Promise<DeleteMergedBranchResult> {
@@ -443,7 +448,19 @@ export class GitLabProvider implements GitProvider {
     const cmp = await this.compare(project, input.base, input.branch);
     if (!cmp) return 'missing';
     if (cmp.commits > 0) return 'not_merged';
-    return (await this.deleteBranch(project, input.branch)) ? 'deleted' : 'missing';
+    return (await this.deleteMerged(project, input.branch, input.base)) ? 'deleted' : 'missing';
+  }
+
+  private deleteMerged(project: string, head: string, base: string): Promise<boolean> {
+    return deleteMergedHead(head, base, {
+      defaultBranch: async () => (await this.request<GlProject>('GET', project)).body?.default_branch,
+      setDefaultBranch: (branch) => this.request('PUT', project, { body: { default_branch: branch } }),
+      remove: () => this.deleteBranch(project, head),
+    });
+  }
+
+  private dropHead(project: string, input: MergeBranchInput): Promise<{ cleanup?: string }> {
+    return mergeCleanup(input.deleteHead === true && (() => this.deleteMerged(project, input.head, input.base)));
   }
 
   async openPullRequest(input: OpenPullRequestInput): Promise<PullRequestInfo> {

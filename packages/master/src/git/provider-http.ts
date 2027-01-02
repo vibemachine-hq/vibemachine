@@ -172,3 +172,31 @@ export const mergeBranchAt = (sha: string) => `vibem-merge-${sha.slice(0, 12)}`;
  */
 export const notOnHead = (sha: string, head: string, repo: string) =>
   `commit ${sha} is not on branch ${head} of ${repo}: only a commit of the branch is merged`;
+
+/**
+ * Deletes a merged `head`. The first branch pushed to an empty repo becomes the host's default branch, which no host
+ * deletes: `base` takes its place first (VM-3177). False = `head` was gone already.
+ */
+export async function deleteMergedHead(
+  head: string,
+  base: string,
+  host: {
+    defaultBranch: () => Promise<string | null | undefined>;
+    setDefaultBranch: (branch: string) => Promise<unknown>;
+    remove: () => Promise<boolean>;
+  },
+): Promise<boolean> {
+  if ((await host.defaultBranch()) === head) await host.setDefaultBranch(base);
+  return host.remove();
+}
+
+/** Runs the branch cleanup of a merge that succeeded: a failure is the result's `cleanup` warning, never thrown. */
+export async function mergeCleanup(remove: (() => Promise<unknown>) | false): Promise<{ cleanup?: string }> {
+  if (!remove) return {};
+  try {
+    await remove();
+    return {};
+  } catch (err) {
+    return { cleanup: err instanceof Error ? err.message : String(err) };
+  }
+}

@@ -26,6 +26,8 @@ import {
   sleep,
   stripQuery,
   type JsonResponse,
+  deleteMergedHead,
+  mergeCleanup,
   notOnHead,
 } from './provider-http.js';
 import {
@@ -629,9 +631,8 @@ export class BitbucketProvider implements GitProvider {
       await this.request('POST', `${repo}/refs/branches`, { body: { name: temp, target: { hash: sha } } });
       try {
         const r = await this.mergeBranch({ ...input, head: temp, sha: undefined, deleteHead: false });
-        if (input.deleteHead && r.status !== 'conflict' && r.status !== 'refused')
-          await this.deleteBranch(input.repo, input.head);
-        return r;
+        if (r.status === 'conflict' || r.status === 'refused' || r.status === 'missing') return r;
+        return { ...r, ...(await this.dropHead(input)) };
       } finally {
         await this.deleteBranch(input.repo, temp);
       }
@@ -641,8 +642,7 @@ export class BitbucketProvider implements GitProvider {
     const baseSha = await this.branchHead(input.repo, input.base);
     if (baseSha === null) {
       await this.request('POST', `${repo}/refs/branches`, { body: { name: input.base, target: { hash: headSha } } });
-      if (input.deleteHead) await this.deleteBranch(input.repo, input.head);
-      return { status: 'fast_forward', sha: headSha };
+      return { status: 'fast_forward', sha: headSha, ...(await this.dropHead(input)) };
     }
     if (baseSha === headSha) return { status: 'up_to_date' };
     const mergeBase = await this.mergeBase(input.repo, baseSha, headSha);
@@ -670,7 +670,8 @@ export class BitbucketProvider implements GitProvider {
         body: {
           type: 'pullrequest',
           message: input.title,
-          close_source_branch: input.deleteHead === true,
+          // Deleted apart, after the merge, so a branch that cannot be deleted is told.
+          close_source_branch: false,
           merge_strategy: strategy,
         },
         allow: [202, 400, 409],
@@ -683,7 +684,7 @@ export class BitbucketProvider implements GitProvider {
         const sha = ff
           ? headSha
           : ((await this.branchHead(input.repo, input.base)) ?? merged.merge_commit?.hash ?? null);
-        return { status: ff ? 'fast_forward' : 'merged', sha };
+        return { status: ff ? 'fast_forward' : 'merged', sha, ...(await this.dropHead(input)) };
       }
       const msg = serverMessage(res.body);
       if (strategy === 'fast_forward' && !/conflict/i.test(msg)) continue;
@@ -706,7 +707,21 @@ export class BitbucketProvider implements GitProvider {
     const sha = await this.branchHead(input.repo, input.branch);
     if (sha === null) return 'missing';
     if (sha !== baseSha && (await this.mergeBase(input.repo, baseSha, sha)) !== sha) return 'not_merged';
-    return (await this.deleteBranch(input.repo, input.branch)) ? 'deleted' : 'missing';
+    return (await this.deleteMerged(input.repo, input.branch, input.base)) ? 'deleted' : 'missing';
+  }
+
+  private deleteMerged(repo: string, head: string, base: string): Promise<boolean> {
+    const path = this.repoPath(repo);
+    return deleteMergedHead(head, base, {
+      defaultBranch: async () => (await this.request<BbRepo>('GET', path)).body?.mainbranch?.name,
+      setDefaultBranch: (branch) =>
+        this.request('PUT', path, { body: { mainbranch: { type: 'branch', name: branch } } }),
+      remove: () => this.deleteBranch(repo, head),
+    });
+  }
+
+  private dropHead(input: MergeBranchInput): Promise<{ cleanup?: string }> {
+    return mergeCleanup(input.deleteHead === true && (() => this.deleteMerged(input.repo, input.head, input.base)));
   }
 
   /** The `uuid` of the credential's account; null when Bitbucket names none. */

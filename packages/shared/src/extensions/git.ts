@@ -41,7 +41,10 @@ export interface MergeBranchInput {
   base: string;
   /** Subject of a merge commit (fast-forwards create none). */
   title: string;
-  /** Delete `head` after a successful merge. */
+  /**
+   * Delete `head` after a successful merge. A host that made `head` its default branch (the first branch pushed to an
+   * empty repo) gets `base` as the default branch first. A failure never fails the merge: the result's `cleanup`.
+   */
   deleteHead?: boolean;
   /** Author and committer of a merge commit (VM-1337: the project's `git.identity`); default {@link DEFAULT_GIT_IDENTITY}. */
   identity?: GitIdentity;
@@ -80,9 +83,9 @@ export type CreateTagResult =
 
 export type MergeBranchResult =
   /** `base` moved to the merge commit or, fast-forwarded, to `head`. */
-  | { status: 'fast_forward' | 'merged'; sha: string | null }
-  /** `head` adds nothing to `base`. */
-  | { status: 'up_to_date' }
+  | { status: 'fast_forward' | 'merged'; sha: string | null; cleanup?: string }
+  /** `head` adds nothing to `base`. `cleanup` (here and above): why `head` could not be deleted, a warning. */
+  | { status: 'up_to_date'; cleanup?: string }
   /** `head` does not merge cleanly; `files` = the files it changes (the conflicts are among them). */
   | { status: 'conflict'; files: string[] }
   /**
@@ -93,7 +96,10 @@ export type MergeBranchResult =
   /** The repo, `head` or `base` does not exist. */
   | { status: 'missing'; message: string };
 
-/** `deleteMergedBranch` (task 300): delete `branch` only when `base` already contains its head. */
+/**
+ * `deleteMergedBranch` (task 300): delete `branch` only when `base` already contains its head. When `branch` is the
+ * host's default branch, `base` becomes the default branch first.
+ */
 export interface DeleteMergedBranchInput {
   /** Repo name under the provider owner. */
   repo: string;

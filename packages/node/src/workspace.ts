@@ -1884,7 +1884,7 @@ export class WorkspaceManager {
    * remote into a throwaway bare repo, then merges `head` into `base` like the provider would — up to date, fast-forward, else a merge commit
    * built with `git merge-tree` (no worktree) — and pushes `base` without force (a `base` that moved meanwhile is
    * refused by the remote and reported as an error). A conflict changes nothing; `files` lists what `head` changes.
-   * With `deleteHead` the merged branch is deleted on the remote (best effort). A `head` that is gone is `missing`,
+   * With `deleteHead` the merged branch is deleted on the remote; a failure is the result's `cleanup` warning. A `head` that is gone is `missing`,
    * unless `sha` names a commit `base` contains: `up_to_date`.
    */
   async mergeBranch(
@@ -1969,11 +1969,16 @@ export class WorkspaceManager {
     if (!head)
       return { status: 'missing', message: `${repo.name}: commit ${input.sha} is not on branch ${input.head}` };
     const remote = [...this.remoteArgs(repo, env), ...credentialArgs(input.credentials)];
-    const deleteHead = async () => {
-      if (!input.deleteHead || head !== tip) return;
-      await this.run(['-C', dir, ...remote, 'push', '--quiet', repo.remote, `:refs/heads/${input.head}`], {
-        env,
-      }).catch(() => undefined);
+    // Git cannot change the remote's default branch: one it refuses to delete is a warning of the merge (VM-3177).
+    const deleteHead = async (): Promise<{ cleanup?: string }> => {
+      if (!input.deleteHead || head !== tip) return {};
+      try {
+        await this.run(['-C', dir, ...remote, 'push', '--quiet', repo.remote, `:refs/heads/${input.head}`], { env });
+        return {};
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return /remote ref does not exist/i.test(message) ? {} : { cleanup: message };
+      }
     };
     if (!base) {
       // The base branch does not exist yet (an empty remote, task VM-69): the merge creates it at `head`.
@@ -1981,8 +1986,7 @@ export class WorkspaceManager {
         env,
       });
       await this.run(['-C', dir, 'update-ref', `refs/remotes/origin/${input.base}`, head]).catch(() => undefined);
-      await deleteHead();
-      return { status: 'fast_forward', sha: head };
+      return { status: 'fast_forward', sha: head, ...(await deleteHead()) };
     }
     const isAncestor = (a: string, b: string) =>
       this.run(['-C', dir, 'merge-base', '--is-ancestor', a, b]).then(
@@ -1990,8 +1994,7 @@ export class WorkspaceManager {
         () => false,
       );
     if (await isAncestor(head, base)) {
-      await deleteHead();
-      return { status: 'up_to_date' };
+      return { status: 'up_to_date', ...(await deleteHead()) };
     }
     let sha: string;
     let status: 'fast_forward' | 'merged';
@@ -2023,8 +2026,7 @@ export class WorkspaceManager {
       env,
     });
     await this.run(['-C', dir, 'update-ref', `refs/remotes/origin/${input.base}`, sha]).catch(() => undefined);
-    await deleteHead();
-    return { status, sha };
+    return { status, sha, ...(await deleteHead()) };
   }
 
   /** An empty bare repo (origin = the record URL) at `dir` unless one is there. Callers hold its lock. */

@@ -1383,7 +1383,7 @@ any `--json` answer is `--field <name>`; several are `--fields a,b`.
   `run.merged` / `run.merge_conflict` / `run.merge_failed` / `run.merge_held` (VM-856: the run worked on untrusted
   input; `result {status: held, message, sources[]}`, `task` = the hold task; VM-1702: held for the pre-merge gate,
   `result {status: held, message, sources: [], gate: [reasons]}`) with `{repo, branch, base, result {status:
-  fast_forward|merged|up_to_date|conflict|missing|error|blocked|held, sha?, files?, message?}, task?}` (one per repo), and once
+  fast_forward|merged|up_to_date|conflict|missing|error|blocked|held, sha?, files?, message?, cleanup? (merged, but the run branch could not be deleted: why)}, task?}` (one per repo), and once
   per run or workspace terminal afterwards, when at least one repo got new commits, `run.integrated {mode (the run's
   mode, or `terminal`), repos [{repo, base, status, sha?}], terminal_id?}` — repos the run's reviews merged per task
   (VM-1603) count as landed, so it still fires once per run; a pipeline's `merged` trigger

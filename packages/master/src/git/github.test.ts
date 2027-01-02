@@ -229,6 +229,7 @@ describe('GitHubProvider (VM-16)', () => {
         'GET /repos/octo/app/git/ref/heads/vibem/run-1': () => [200, { object: { sha: 'head1' } }],
         'GET /repos/octo/app/compare/main...vibem/run-1': () => [200, cmp],
         'PATCH /repos/octo/app/git/refs/heads/main': () => [200, {}],
+        'GET /repos/octo/app': () => [200, repoJson('octo', 'app')],
         'DELETE /repos/octo/app/git/refs/heads/vibem/run-1': () => [204],
         'POST /repos/octo/app/merges': () => [201, { sha: 'merge1' }],
         ...extra,
@@ -269,9 +270,15 @@ describe('GitHubProvider (VM-16)', () => {
       expect(await provider(behind.fetchFn).mergeBranch(input)).toEqual({ status: 'up_to_date' });
     });
 
-    it('a missing head is missing; a missing base is created at the head', async () => {
+    it('a missing head is missing; a missing base is created at the head and the default branch (VM-3177)', async () => {
+      let defaultBranch = 'vibem/run-1';
       const s = scripted({
         ...me,
+        'GET /repos/octo/app': () => [200, { ...repoJson('octo', 'app'), default_branch: defaultBranch }],
+        'PATCH /repos/octo/app': (c) => {
+          defaultBranch = (c.body as { default_branch: string }).default_branch;
+          return [200, {}];
+        },
         'GET /repos/octo/app/git/ref/heads/vibem/run-1': () => [200, { object: { sha: 'head1' } }],
         'POST /repos/octo/app/git/refs': () => [201, {}],
         'DELETE /repos/octo/app/git/refs/heads/vibem/run-1': () => [204],
@@ -279,7 +286,26 @@ describe('GitHubProvider (VM-16)', () => {
       const gh = provider(s.fetchFn);
       expect(await gh.mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'head1' });
       expect(s.calls.find((c) => c.method === 'POST')!.body).toEqual({ ref: 'refs/heads/main', sha: 'head1' });
+      expect(defaultBranch).toBe('main');
+      expect(s.calls.at(-1)!.method).toBe('DELETE');
       expect(await gh.mergeBranch({ ...input, head: 'gone' })).toMatchObject({ status: 'missing' });
+    });
+
+    it('a deletion GitHub refuses is a warning of the merge; a branch already gone is none (VM-3177)', async () => {
+      const refusing = (message: string) =>
+        merging(
+          { status: 'ahead', ahead_by: 2, files: [] },
+          { 'DELETE /repos/octo/app/git/refs/heads/vibem/run-1': () => [422, { message }] },
+        );
+      expect(await provider(refusing('Cannot delete this branch').fetchFn).mergeBranch(input)).toEqual({
+        status: 'fast_forward',
+        sha: 'head1',
+        cleanup: expect.stringContaining('Cannot delete this branch'),
+      });
+      expect(await provider(refusing('Reference does not exist').fetchFn).mergeBranch(input)).toEqual({
+        status: 'fast_forward',
+        sha: 'head1',
+      });
     });
   });
 
@@ -290,6 +316,7 @@ describe('GitHubProvider (VM-16)', () => {
       'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: 'b' } }],
       'GET /repos/octo/app/git/ref/heads/old': () => [200, { object: { sha: 'o' } }],
       'GET /repos/octo/app/compare/main...old': () => [200, { status: 'diverged', ahead_by: ahead }],
+      'GET /repos/octo/app': () => [200, repoJson('octo', 'app')],
       'DELETE /repos/octo/app/git/refs/heads/old': () => [204],
     });
     const gh = provider(s.fetchFn);

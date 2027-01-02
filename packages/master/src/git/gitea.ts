@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { maskUrlSecrets } from '../server-environment.js';
 import { fetchFailure, followSameOrigin, type FetchLike } from './fetch.js';
 import { machineUsername } from './naming.js';
+import { deleteMergedHead, mergeCleanup } from './provider-http.js';
 import {
   GitProviderError,
   type CommitFilesInput,
@@ -371,8 +372,7 @@ export class GiteaProvider implements GitProvider {
       await this.request('POST', `${repo}/branches`, {
         body: { new_branch_name: input.base, old_branch_name: input.head },
       });
-      if (input.deleteHead) await this.request('DELETE', `${repo}/branches/${enc(input.head)}`, { allow: [404] });
-      return { status: 'fast_forward', sha: tips[1] || null };
+      return { status: 'fast_forward', sha: tips[1] || null, ...(await this.dropHead(repo, input)) };
     }
     if (tips[0] && tips[0] === tips[1]) return { status: 'up_to_date' };
     const created = await this.request<{ number?: number; message?: string }>('POST', `${repo}/pulls`, {
@@ -738,8 +738,20 @@ export class GiteaProvider implements GitProvider {
     if (cmp.status === 404) return 'missing';
     const ahead = cmp.body?.total_commits ?? cmp.body?.commits?.length ?? 1;
     if (ahead > 0) return 'not_merged';
-    const del = await this.request('DELETE', `${repo}/branches/${enc(input.branch)}`, { allow: [404] });
-    return del.status === 404 ? 'missing' : 'deleted';
+    return (await this.deleteMerged(repo, input.branch, input.base)) ? 'deleted' : 'missing';
+  }
+
+  private deleteMerged(repo: string, head: string, base: string): Promise<boolean> {
+    return deleteMergedHead(head, base, {
+      defaultBranch: async () => (await this.request<GiteaRepo>('GET', repo)).body?.default_branch,
+      setDefaultBranch: (branch) => this.request('PATCH', repo, { body: { default_branch: branch } }),
+      remove: async () =>
+        (await this.request('DELETE', `${repo}/branches/${enc(head)}`, { allow: [404] })).status !== 404,
+    });
+  }
+
+  private dropHead(repo: string, input: MergeBranchInput): Promise<{ cleanup?: string }> {
+    return mergeCleanup(input.deleteHead === true && (() => this.deleteMerged(repo, input.head, input.base)));
   }
 
   /**
@@ -797,7 +809,8 @@ export class GiteaProvider implements GitProvider {
         body: {
           Do,
           ...(Do === 'merge' ? { MergeTitleField: input.title } : {}),
-          delete_branch_after_merge: input.deleteHead === true,
+          // Deleted apart, after the merge: Gitea answers the whole merge with an error when only the deletion fails.
+          delete_branch_after_merge: false,
         },
         // Gitea 1.22 answers a diverged fast-forward-only merge with 500 "DivergingFastForwardOnly".
         allow: Do === 'fast-forward-only' ? [405, 409, 500] : [405, 409],
@@ -860,7 +873,7 @@ export class GiteaProvider implements GitProvider {
       }
     }
     const head = await this.request<{ commit?: { id?: string } }>('GET', `${repo}/branches/${enc(input.base)}`);
-    return { status: merged, sha: head.body?.commit?.id ?? null };
+    return { status: merged, sha: head.body?.commit?.id ?? null, ...(await this.dropHead(repo, input)) };
   }
 
   async revokeScopedTokens(principal: string, tokenNames: readonly string[]): Promise<void> {
